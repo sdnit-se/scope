@@ -71,16 +71,35 @@ RUN find /app/packages/twenty-server/dist -name '*.d.ts' -delete \
 RUN yarn workspaces focus --production twenty-emails twenty-shared twenty-client-sdk twenty-server
 
 
-FROM front-deps AS twenty-front-build
+FROM front-deps AS twenty-front-deps-build
+
+COPY ./packages/twenty-shared /app/packages/twenty-shared
+COPY ./packages/twenty-client-sdk /app/packages/twenty-client-sdk
+COPY ./packages/twenty-ui /app/packages/twenty-ui
+COPY ./packages/twenty-sdk /app/packages/twenty-sdk
+COPY ./packages/twenty-front-component-renderer /app/packages/twenty-front-component-renderer
+RUN npx nx run-many -t build -p twenty-shared twenty-client-sdk twenty-ui twenty-sdk twenty-front-component-renderer && \
+    npx nx run-many -t build:individual -p twenty-shared twenty-ui
+
+
+FROM twenty-front-deps-build AS twenty-front-locales
+
+COPY ./packages/twenty-front/lingui.config.ts /app/packages/twenty-front/
+COPY ./packages/twenty-front/src/locales /app/packages/twenty-front/src/locales
+RUN cd /app/packages/twenty-front && npx lingui compile --typescript
+
+
+FROM twenty-front-deps-build AS twenty-front-build
 
 COPY ./packages/twenty-front /app/packages/twenty-front
-COPY ./packages/twenty-front-component-renderer /app/packages/twenty-front-component-renderer
-COPY ./packages/twenty-ui /app/packages/twenty-ui
-COPY ./packages/twenty-shared /app/packages/twenty-shared
-COPY ./packages/twenty-sdk /app/packages/twenty-sdk
-COPY ./packages/twenty-client-sdk /app/packages/twenty-client-sdk
-RUN npx nx run twenty-front:lingui:extract && \
-    npx nx run twenty-front:lingui:compile
+COPY --from=twenty-front-locales /app/packages/twenty-front/src/locales/generated /app/packages/twenty-front/src/locales/generated
+RUN cd /app/packages/twenty-front && \
+    sha256sum src/locales/*.po > /tmp/po.sha256 && \
+    npx lingui extract --overwrite --clean && \
+    if ! sha256sum -c --status /tmp/po.sha256; then \
+      npx lingui compile --typescript; \
+    fi && \
+    rm -f /tmp/po.sha256
 # To skip the memory-intensive frontend build, pre-build on the host:
 #   npx nx build twenty-front
 # The check below will use packages/twenty-front/build/ if it already exists.
