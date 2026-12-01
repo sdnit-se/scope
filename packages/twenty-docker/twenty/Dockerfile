@@ -93,6 +93,13 @@ FROM twenty-front-deps-build AS twenty-front-build
 
 COPY ./packages/twenty-front /app/packages/twenty-front
 COPY --from=twenty-front-locales /app/packages/twenty-front/src/locales/generated /app/packages/twenty-front/src/locales/generated
+RUN cd /app/packages/twenty-front && \
+    sha256sum src/locales/*.po > /tmp/po.sha256 && \
+    npx lingui extract --overwrite --clean && \
+    if ! sha256sum -c --status /tmp/po.sha256; then \
+      npx lingui compile --typescript; \
+    fi && \
+    rm -f /tmp/po.sha256
 # To skip the memory-intensive frontend build, pre-build on the host:
 #   npx nx build twenty-front
 # The check below will use packages/twenty-front/build/ if it already exists.
