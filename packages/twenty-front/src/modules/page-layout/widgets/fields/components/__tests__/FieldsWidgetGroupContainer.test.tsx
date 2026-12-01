@@ -113,10 +113,6 @@ describe('FieldsWidgetGroupContainer', () => {
 
       const freshStore = createStore();
 
-      expect(freshStore.get(fieldsWidgetGroupExpandedByKeyState.atom)).toEqual(
-        {},
-      );
-
       renderGroup(
         {
           title: 'General',
@@ -125,7 +121,33 @@ describe('FieldsWidgetGroupContainer', () => {
         freshStore,
       );
 
+      expect(freshStore.get(fieldsWidgetGroupExpandedByKeyState.atom)).toEqual(
+        {},
+      );
       expect(screen.getByText('Field content')).toBeInTheDocument();
     },
   );
+
+  it('handles stored JSON null without throwing on render or toggle', async () => {
+    localStorage.setItem(STORAGE_KEY, 'null');
+
+    const freshStore = createStore();
+
+    renderGroup(
+      {
+        title: 'General',
+        persistenceKey: 'member-1:widget-company:group-general',
+      },
+      freshStore,
+    );
+
+    expect(screen.getByText('Field content')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('General'));
+
+    expect(screen.queryByText('Field content')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
+      'member-1:widget-company:group-general': false,
+    });
+  });
 });

@@ -48,16 +48,22 @@ export const FieldsWidgetGroupContainer = ({
     useAtomState(fieldsWidgetGroupExpandedByKeyState);
   const [localIsExpanded, setLocalIsExpanded] = useState(defaultExpanded);
 
+  const expandedMap = fieldsWidgetGroupExpandedByKey ?? {};
+
   const isExpanded = isDefined(persistenceKey)
-    ? (fieldsWidgetGroupExpandedByKey[persistenceKey] ?? defaultExpanded)
+    ? (expandedMap[persistenceKey] ?? defaultExpanded)
     : localIsExpanded;
 
   const handleToggleGroup = () => {
     if (isDefined(persistenceKey)) {
-      setFieldsWidgetGroupExpandedByKey((previous) => ({
-        ...previous,
-        [persistenceKey]: !(previous[persistenceKey] ?? defaultExpanded),
-      }));
+      setFieldsWidgetGroupExpandedByKey((previous) => {
+        const previousMap = previous ?? {};
+
+        return {
+          ...previousMap,
+          [persistenceKey]: !(previousMap[persistenceKey] ?? defaultExpanded),
+        };
+      });
 
       return;
     }
