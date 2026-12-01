@@ -13,7 +13,7 @@ export const useRecordTableRowFocusHotkeys = ({
   const { moveFocusedRow } = useRecordTableMoveFocusedRow(recordTableId);
 
   useHotkeysOnFocusedElement({
-    keys: [Key.ArrowUp, `${Key.Shift}+${Key.Enter}`, 'k'],
+    keys: [Key.ArrowUp, `${Key.Shift}+${Key.Enter}`],
     callback: () => {
       moveFocusedRow('up');
     },
@@ -22,7 +22,7 @@ export const useRecordTableRowFocusHotkeys = ({
   });
 
   useHotkeysOnFocusedElement({
-    keys: [Key.ArrowDown, 'j'],
+    keys: [Key.ArrowDown],
     callback: () => {
       moveFocusedRow('down');
     },

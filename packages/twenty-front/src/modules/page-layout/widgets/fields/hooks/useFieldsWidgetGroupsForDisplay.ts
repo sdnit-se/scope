@@ -111,5 +111,5 @@ export const useFieldsWidgetGroupsForDisplay = ({
     return viewGroups.displayMode;
   })();
 
-  return { groups, displayMode };
+  return { groups, displayMode, isFromView: viewGroups.isFromView };
 };

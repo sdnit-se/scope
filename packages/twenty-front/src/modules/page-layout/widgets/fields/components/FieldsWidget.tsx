@@ -1,3 +1,4 @@
+import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { useObjectMetadataItem } from '@/object-metadata/hooks/useObjectMetadataItem';
 import { RecordFieldListComponentInstanceContext } from '@/object-record/record-field-list/states/contexts/RecordFieldListComponentInstanceContext';
 import { FieldDescriptionTooltipProvider } from '@/object-record/record-field/ui/components/FieldDescriptionTooltipProvider';
@@ -14,8 +15,10 @@ import { StyledWidgetScrollContainer } from '@/ui/layout/components/WidgetConten
 import { useTargetRecord } from '@/ui/layout/contexts/useTargetRecord';
 import { useWorkspaceSurface } from '@/ui/layout/hooks/useWorkspaceSurface';
 import { SidePanelProvider } from '@/ui/layout/side-panel/contexts/SidePanelContext';
+import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
+import { isDefined } from 'twenty-shared/utils';
 
 import { themeCssVariables } from 'twenty-ui/theme';
 import { type FieldsConfiguration } from '~/generated-metadata/graphql';
@@ -57,13 +60,19 @@ export const FieldsWidget = ({ widget }: FieldsWidgetProps) => {
     objectNameSingular: targetRecord.targetObjectNameSingular,
   });
 
+  const currentWorkspaceMember = useAtomStateValue(currentWorkspaceMemberState);
+
   const fieldsConfiguration = widget.configuration as FieldsConfiguration;
 
-  const { groups, displayMode } = useFieldsWidgetGroupsForDisplay({
+  const { groups, displayMode, isFromView } = useFieldsWidgetGroupsForDisplay({
     widgetId: widget.id,
     viewId: fieldsConfiguration.viewId ?? null,
     objectNameSingular: targetRecord.targetObjectNameSingular,
   });
+
+  const persistencePrefix = isDefined(currentWorkspaceMember?.id)
+    ? `${currentWorkspaceMember.id}:${widget.id}`
+    : widget.id;
 
   const { hiddenFields } = useFieldsWidgetHiddenFieldsForDisplay({
     widgetId: widget.id,
@@ -124,7 +133,11 @@ export const FieldsWidget = ({ widget }: FieldsWidgetProps) => {
         >
           {shouldDisplayGroupHeaders ? (
             groups.map((group) => (
-              <FieldsWidgetGroupContainer key={group.id} title={group.name}>
+              <FieldsWidgetGroupContainer
+                key={group.id}
+                title={group.name}
+                persistenceKey={`${persistencePrefix}:${isFromView ? group.id : `default:${group.position}`}`}
+              >
                 <StyledPropertyBox>
                   <FieldsWidgetFieldList
                     fields={group.fields}
@@ -148,6 +161,7 @@ export const FieldsWidget = ({ widget }: FieldsWidgetProps) => {
             <FieldsWidgetGroupContainer
               title={t`More (${hiddenFieldsWithOffsetGlobalIndex.length})`}
               defaultExpanded={false}
+              persistenceKey={`${persistencePrefix}:more`}
             >
               <StyledPropertyBox>
                 <FieldsWidgetFieldList
