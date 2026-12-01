@@ -1,5 +1,8 @@
+import { fieldsWidgetGroupExpandedByKeyState } from '@/page-layout/widgets/fields/states/fieldsWidgetGroupExpandedByKeyState';
+import { useAtomState } from '@/ui/utilities/state/jotai/hooks/useAtomState';
 import { styled } from '@linaria/react';
 import { useState } from 'react';
+import { isDefined } from 'twenty-shared/utils';
 import { Section } from 'twenty-ui/components/layout';
 import { IconChevronDown } from 'twenty-ui/icon';
 import { Collapsible } from 'twenty-ui/primitives/layout';
@@ -31,18 +34,42 @@ type FieldsWidgetGroupContainerProps = {
   children: React.ReactNode;
   title: string;
   defaultExpanded?: boolean;
+  persistenceKey?: string;
 };
 
 export const FieldsWidgetGroupContainer = ({
   children,
   title,
   defaultExpanded = true,
+  persistenceKey,
 }: FieldsWidgetGroupContainerProps) => {
   const theme = useTheme();
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded);
+  const [fieldsWidgetGroupExpandedByKey, setFieldsWidgetGroupExpandedByKey] =
+    useAtomState(fieldsWidgetGroupExpandedByKeyState);
+  const [localIsExpanded, setLocalIsExpanded] = useState(defaultExpanded);
 
-  const handleToggleGroup = () =>
-    setIsExpanded((previousIsExpanded) => !previousIsExpanded);
+  const expandedMap = fieldsWidgetGroupExpandedByKey ?? {};
+
+  const isExpanded = isDefined(persistenceKey)
+    ? (expandedMap[persistenceKey] ?? defaultExpanded)
+    : localIsExpanded;
+
+  const handleToggleGroup = () => {
+    if (isDefined(persistenceKey)) {
+      setFieldsWidgetGroupExpandedByKey((previous) => {
+        const previousMap = previous ?? {};
+
+        return {
+          ...previousMap,
+          [persistenceKey]: !(previousMap[persistenceKey] ?? defaultExpanded),
+        };
+      });
+
+      return;
+    }
+
+    setLocalIsExpanded((previousIsExpanded) => !previousIsExpanded);
+  };
 
   return (
     <Section.Root>
