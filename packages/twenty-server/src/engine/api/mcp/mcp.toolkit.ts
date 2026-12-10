@@ -22,9 +22,9 @@ import { type CommonDestroyManyQueryRunnerService } from 'src/engine/api/common/
 import { type CommonDestroyOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-destroy-one-query-runner.service';
 import { type CommonFindManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-find-many-query-runner.service';
 import { type CommonRestoreManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-restore-many-query-runner.service';
-import { type CommonRestoreOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-restore-one-query-runner.service';
 import { type CommonUpdateManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-many-query-runner.service';
 import { type CommonUpdateOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-one-query-runner.service';
+import { CommonSelectFieldsBuilder } from 'src/engine/api/common/common-select-fields/common-select-fields-builder';
 import { DEFAULT_ID_ORDER_BY_TIEBREAKER } from 'src/engine/api/common/constants/default-id-order-by-tiebreaker.constant';
 import { withWorkspaceAuthContext } from 'src/engine/core-modules/auth/storage/workspace-auth-context.storage';
 import { type WorkspaceAuthContext } from 'src/engine/core-modules/auth/types/workspace-auth-context.type';
@@ -37,6 +37,7 @@ import { type WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/me
 import { computeMorphOrRelationFieldJoinColumnName } from 'src/engine/metadata-modules/field-metadata/utils/compute-morph-or-relation-field-join-column-name.util';
 import { findFlatEntityByIdInFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps.util';
 import { isMorphOrRelationFlatFieldMetadata } from 'src/engine/metadata-modules/flat-field-metadata/utils/is-morph-or-relation-flat-field-metadata.util';
+import { resolveEffectiveFlatEntityProperty } from 'src/engine/metadata-modules/overrides/utils/resolve-effective-flat-entity-property.util';
 
 export type McpServices = {
   context: CommonApiContextBuilderService;
@@ -52,7 +53,6 @@ export type McpServices = {
     update: CommonUpdateOneQueryRunnerService;
     remove: CommonDeleteOneQueryRunnerService;
     destroy: CommonDestroyOneQueryRunnerService;
-    restore: CommonRestoreOneQueryRunnerService;
   };
   search: SearchService;
   maps: WorkspaceManyOrAllFlatEntityMapsCacheService;
@@ -60,8 +60,7 @@ export type McpServices = {
 
 export type McpCaller = {
   authContext: WorkspaceAuthContext;
-  authorization: string | undefined;
-  metadataUrl: string;
+  metadata: (operation: typeof graphql.Type) => Promise<unknown>;
 };
 
 class Caller extends Context.Service<Caller, McpCaller>()('Caller') {}
@@ -176,7 +175,8 @@ const Mcp = Toolkit.make(
       ),
       fields: optional(
         Schema.Array(Schema.String).annotate({
-          description: 'Fields to return; all readable fields by default',
+          description:
+            'Fields to return, relations such as company included; all readable fields without relations by default',
         }),
       ),
       limit: optional(Schema.Finite.annotate({ description: 'At most 200' })),
@@ -216,7 +216,7 @@ const Mcp = Toolkit.make(
   ),
   tool(
     'update',
-    [false, true, true],
+    [false, true, false],
     'Set `data` on the record `id`, or on every record matching `filter`.',
     { object, ...target, data: Row },
     Rows,
@@ -230,8 +230,8 @@ const Mcp = Toolkit.make(
   ),
   tool(
     'restore',
-    [false, false, true],
-    'Bring the record `id`, or every record matching `filter`, back from the trash.',
+    [false, false, false],
+    'Bring the record `id`, or every record matching `filter`, back from the trash. Live records are left alone.',
     { object, ...target },
     Rows,
   ),
@@ -274,18 +274,6 @@ const run = <A>(work: (caller: McpCaller) => Promise<A>) =>
     });
   });
 
-const pick = (
-  selected: CommonApiContext['selectedFields'],
-  fields?: ReadonlyArray<string>,
-) =>
-  isDefined(fields)
-    ? Object.fromEntries(
-        Object.entries(selected).filter(
-          ([name]) => name === 'id' || fields.includes(name),
-        ),
-      )
-    : selected;
-
 const asFilter = (value: Record<string, unknown> = {}) =>
   value as ObjectRecordFilter;
 
@@ -316,7 +304,13 @@ const handlers = (services: McpServices) => {
           });
         const all = Object.values(flatObjectMetadataMaps.byUniversalIdentifier)
           .filter(isDefined)
-          .filter((flatObject) => flatObject.isActive)
+          .filter((flatObject) =>
+            resolveEffectiveFlatEntityProperty({
+              metadataName: 'objectMetadata',
+              flatEntity: flatObject,
+              property: 'isActive',
+            }),
+          )
           .sort((a, b) => a.nameSingular.localeCompare(b.nameSingular));
         const nameById = new Map(
           all.map((flatObject) => [flatObject.id, flatObject.nameSingular]),
@@ -330,7 +324,13 @@ const handlers = (services: McpServices) => {
               }),
             )
             .filter(isDefined)
-            .filter((field) => field.isActive)
+            .filter((field) =>
+              resolveEffectiveFlatEntityProperty({
+                metadataName: 'fieldMetadata',
+                flatEntity: field,
+                property: 'isActive',
+              }),
+            )
             .map((field) => {
               const subfields = compositeTypeDefinitions
                 .get(field.type)
@@ -406,7 +406,7 @@ const handlers = (services: McpServices) => {
       }),
     find: ({ object, filter, orderBy, fields, limit, after }) =>
       run(async ({ authContext }) => {
-        const { queryRunnerContext, selectedFields } =
+        const { queryRunnerContext, selectedFields, objectsPermissions } =
           await services.context.build({ authContext, objectName: object });
         const { results } = await services.find.execute(
           {
@@ -418,7 +418,15 @@ const handlers = (services: McpServices) => {
             first: Math.min(limit ?? QUERY_MAX_RECORDS, QUERY_MAX_RECORDS),
             after,
             selectedFields: {
-              ...pick(selectedFields, fields),
+              ...(isDefined(fields)
+                ? new CommonSelectFieldsBuilder().buildFromDepth({
+                    ...queryRunnerContext,
+                    objectsPermissions,
+                    depth: 1,
+                    requestedFields: new Set(fields),
+                    onlyUseLabelIdentifierFieldsInRelations: true,
+                  }).selectedFields
+                : selectedFields),
               totalCount: true,
             },
           },
@@ -518,34 +526,32 @@ const handlers = (services: McpServices) => {
         ).results;
       }),
     restore: ({ object, id, filter }) =>
-      write(object, async (context) =>
-        isDefined(id)
-          ? (
-              await services.one.restore.execute(
-                { id, selectedFields: { id: true } },
-                context,
-              )
-            ).results
-          : (
-              await services.many.restore.execute(
-                { filter: asFilter(filter), selectedFields: { id: true } },
-                context,
-              )
-            ).results,
+      write(
+        object,
+        async (context) =>
+          (
+            await services.many.restore.execute(
+              {
+                filter: asFilter({
+                  ...(isDefined(id) ? { id: { eq: id } } : filter),
+                  deletedAt: { is: 'NOT_NULL' },
+                }),
+                selectedFields: { id: true },
+              },
+              context,
+            )
+          ).results,
       ),
     metadata: (request) => metadataApi(request, 'query'),
     configure: (request) => metadataApi(request),
   });
 };
 
-const metadataApi = (
-  { query, variables }: typeof graphql.Type,
-  only?: 'query',
-) =>
-  run(async ({ authorization, metadataUrl }) => {
+const metadataApi = (operation: typeof graphql.Type, only?: 'query') =>
+  run(async ({ metadata }) => {
     if (
       isDefined(only) &&
-      parse(query).definitions.some(
+      parse(operation.query).definitions.some(
         (definition) =>
           definition.kind === 'OperationDefinition' &&
           definition.operation !== only,
@@ -553,16 +559,8 @@ const metadataApi = (
     ) {
       throw new Error('metadata only reads; change settings with configure');
     }
-    const response = await fetch(metadataUrl, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(isDefined(authorization) ? { authorization } : {}),
-      },
-      body: JSON.stringify({ query, variables }),
-    });
     const { data, errors } = Schema.decodeUnknownSync(GraphqlResponse)(
-      await response.json(),
+      await metadata(operation),
     );
 
     if (isDefined(errors) && errors.length > 0) {

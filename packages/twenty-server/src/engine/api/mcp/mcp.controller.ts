@@ -8,6 +8,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
+import { ModuleRef } from '@nestjs/core';
+import { AbstractGraphQLDriver } from '@nestjs/graphql';
+
+import { YogaDriver } from '@graphql-yoga/nestjs';
 import { type Request, type Response } from 'express';
 import { Readable } from 'node:stream';
 import { type ReadableStream } from 'node:stream/web';
@@ -21,11 +25,10 @@ import { CommonDestroyManyQueryRunnerService } from 'src/engine/api/common/commo
 import { CommonDestroyOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-destroy-one-query-runner.service';
 import { CommonFindManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-find-many-query-runner.service';
 import { CommonRestoreManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-restore-many-query-runner.service';
-import { CommonRestoreOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-restore-one-query-runner.service';
 import { CommonUpdateManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-many-query-runner.service';
 import { CommonUpdateOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-one-query-runner.service';
 import { McpAuthGuard } from 'src/engine/api/mcp/guards/mcp-auth.guard';
-import { makeMcpHandler } from 'src/engine/api/mcp/mcp.toolkit';
+import { type McpCaller, makeMcpHandler } from 'src/engine/api/mcp/mcp.toolkit';
 import { AuthRestApiExceptionFilter } from 'src/engine/core-modules/auth/filters/auth-rest-api-exception.filter';
 import { buildWorkspaceAuthContextFromRequest } from 'src/engine/core-modules/auth/utils/build-workspace-auth-context-from-request.util';
 import { CommonApiContextBuilderService } from 'src/engine/core-modules/record-crud/services/common-api-context-builder.service';
@@ -41,6 +44,7 @@ export class McpHandler {
   readonly serve: ReturnType<typeof makeMcpHandler>;
 
   constructor(
+    private readonly moduleRef: ModuleRef,
     context: CommonApiContextBuilderService,
     find: CommonFindManyQueryRunnerService,
     create: CommonCreateManyQueryRunnerService,
@@ -51,7 +55,6 @@ export class McpHandler {
     updateOne: CommonUpdateOneQueryRunnerService,
     removeOne: CommonDeleteOneQueryRunnerService,
     destroyOne: CommonDestroyOneQueryRunnerService,
-    restoreOne: CommonRestoreOneQueryRunnerService,
     search: SearchService,
     maps: WorkspaceManyOrAllFlatEntityMapsCacheService,
   ) {
@@ -60,16 +63,40 @@ export class McpHandler {
       find,
       create,
       many: { update, remove, destroy, restore },
-      one: {
-        update: updateOne,
-        remove: removeOne,
-        destroy: destroyOne,
-        restore: restoreOne,
-      },
+      one: { update: updateOne, remove: removeOne, destroy: destroyOne },
       search,
       maps,
     });
   }
+
+  // Runs the metadata API in process as the MCP caller, so guards see the same request.
+  metadata =
+    (request: Request, response: Response): McpCaller['metadata'] =>
+    async (operation) => {
+      const api = this.moduleRef
+        .get(AbstractGraphQLDriver, { strict: false, each: true })
+        .filter((driver) => driver instanceof YogaDriver)
+        .map((driver) => driver['yoga'])
+        .find(
+          ({ graphqlEndpoint }) => graphqlEndpoint === `/${ApiPath.Metadata}`,
+        );
+
+      if (!isDefined(api)) {
+        throw new Error('The metadata API is not running');
+      }
+
+      const answer = await api.fetch(
+        `http://localhost/${ApiPath.Metadata}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(operation),
+        },
+        { req: request, res: response },
+      );
+
+      return answer.json();
+    };
 }
 
 @Controller(ApiPath.Mcp)
@@ -98,9 +125,12 @@ export class McpController {
     const aborted = new AbortController();
     const headers = new Headers();
 
+    // CookieSessionCsrfMiddleware has already enforced the origin policy.
     for (let index = 0; index < request.rawHeaders.length; index += 2) {
       if (
-        !/^(content-length|transfer-encoding)$/i.test(request.rawHeaders[index])
+        !/^(content-length|transfer-encoding|origin)$/i.test(
+          request.rawHeaders[index],
+        )
       ) {
         headers.append(
           request.rawHeaders[index],
@@ -122,8 +152,7 @@ export class McpController {
       }),
       {
         authContext: buildWorkspaceAuthContextFromRequest(request),
-        authorization: request.headers.authorization,
-        metadataUrl: `http://127.0.0.1:${request.socket.localPort}/${ApiPath.Metadata}`,
+        metadata: this.mcp.metadata(request, response),
       },
     );
 

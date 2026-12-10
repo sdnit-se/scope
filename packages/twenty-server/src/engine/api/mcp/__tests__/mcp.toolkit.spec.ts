@@ -38,11 +38,14 @@ const services = {
     update: { execute: jest.fn(async () => ({ results: { id: 'p-1' } })) },
     remove: { execute: jest.fn(async () => ({ results: { id: 'p-1' } })) },
     destroy: { execute: jest.fn(async () => ({ results: { id: 'p-1' } })) },
-    restore: { execute: jest.fn(async () => ({ results: { id: 'p-1' } })) },
   },
   search: {},
   maps: {},
 } as unknown as McpServices;
+
+const metadata = jest.fn(async () => ({
+  data: { createOneField: { id: 'f' } },
+}));
 
 let handle: ReturnType<typeof makeMcpHandler>;
 
@@ -76,11 +79,7 @@ const post = async (
         params: { ...params, _meta: META },
       }),
     }),
-    {
-      authContext,
-      authorization: 'Bearer token',
-      metadataUrl: 'http://127.0.0.1:3000/metadata',
-    },
+    { authContext, metadata },
   );
 
   return { response, body: await response.json() };
@@ -116,9 +115,9 @@ describe('MCP toolkit', () => {
       find: [true, false, true],
       search: [true, false, true],
       create: [false, false, false],
-      update: [false, true, true],
+      update: [false, true, false],
       delete: [false, true, true],
-      restore: [false, false, true],
+      restore: [false, false, false],
       metadata: [true, false, true],
       configure: [false, true, false],
     });
@@ -140,7 +139,6 @@ describe('MCP toolkit', () => {
     const result = await call('find', {
       object: 'person',
       filter: { city: { eq: 'Oslo' } },
-      fields: ['city'],
       limit: 500,
     });
 
@@ -154,7 +152,12 @@ describe('MCP toolkit', () => {
         orderBy: [{ id: 'AscNullsLast' }],
         first: 200,
         after: undefined,
-        selectedFields: { id: true, city: true, totalCount: true },
+        selectedFields: {
+          id: true,
+          name: { firstName: true },
+          city: true,
+          totalCount: true,
+        },
       },
       queryRunnerContext,
     );
@@ -185,6 +188,18 @@ describe('MCP toolkit', () => {
     expect(services.one.destroy.execute).not.toHaveBeenCalled();
   });
 
+  it('restores only records that are in the trash', async () => {
+    await call('restore', { object: 'person', id: 'p-1' });
+
+    expect(services.many.restore.execute).toHaveBeenCalledWith(
+      {
+        filter: { id: { eq: 'p-1' }, deletedAt: { is: 'NOT_NULL' } },
+        selectedFields: { id: true },
+      },
+      queryRunnerContext,
+    );
+  });
+
   it('reports a refused write as a tool error', async () => {
     jest
       .mocked(services.create.execute)
@@ -196,34 +211,21 @@ describe('MCP toolkit', () => {
     expect(result.content[0].text).toContain('Permission denied');
   });
 
-  it('keeps metadata read-only and sends configure as the caller', async () => {
-    const fetch = jest
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ data: { createOneField: { id: 'f' } } })),
-      );
-
+  it('keeps metadata read-only and runs configure as the caller', async () => {
     const refused = await call('metadata', {
       query: 'mutation { deleteOneField(input: { id: "f" }) { id } }',
     });
 
     expect(refused.isError).toBe(true);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(metadata).not.toHaveBeenCalled();
 
-    const changed = await call('configure', {
-      query: 'mutation { createOneField(input: $input) { id } }',
-    });
+    const query = 'mutation { createOneField(input: $input) { id } }';
+    const changed = await call('configure', { query });
 
     expect(changed.structuredContent).toEqual({
       data: { createOneField: { id: 'f' } },
     });
-    expect(fetch).toHaveBeenCalledWith(
-      'http://127.0.0.1:3000/metadata',
-      expect.objectContaining({
-        headers: expect.objectContaining({ authorization: 'Bearer token' }),
-      }),
-    );
-    fetch.mockRestore();
+    expect(metadata).toHaveBeenCalledWith({ query });
   });
 
   it('serves legacy clients that start with initialize', async () => {
@@ -245,7 +247,7 @@ describe('MCP toolkit', () => {
           },
         }),
       }),
-      { authContext, authorization: undefined, metadataUrl: '' },
+      { authContext, metadata },
     );
 
     expect(response.status).toBe(200);

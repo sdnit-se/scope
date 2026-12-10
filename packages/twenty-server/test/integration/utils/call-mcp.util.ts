@@ -1,5 +1,8 @@
 import request from 'supertest';
 
+// A bearer token, or headers such as a session cookie with its origin.
+type McpCredentials = string | Record<string, string>;
+
 export const callMcp = ({
   method,
   params = {},
@@ -7,11 +10,13 @@ export const callMcp = ({
 }: {
   method: string;
   params?: Record<string, unknown>;
-  token: string;
+  token: McpCredentials;
 }) =>
   request(`http://localhost:${APP_PORT}`)
     .post('/mcp')
-    .set('Authorization', `Bearer ${token}`)
+    .set(
+      typeof token === 'string' ? { Authorization: `Bearer ${token}` } : token,
+    )
     .set('Content-Type', 'application/json')
     .set('Accept', 'application/json, text/event-stream')
     .set('MCP-Protocol-Version', '2026-07-28')
@@ -37,7 +42,7 @@ export const callMcpTool = async ({
 }: {
   toolName: string;
   toolArguments?: object;
-  token: string;
+  token: McpCredentials;
 }): Promise<{
   content: { type: string; text: string }[];
   structuredContent?: Record<string, unknown>;
