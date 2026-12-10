@@ -37,7 +37,7 @@ ruleTester.run(RULE_NAME, rule, {
     {
       code: "export const RECALL_API_MAX_ATTEMPTS = 3;",
       filename:
-        'packages/twenty-apps/public/companion/src/logic-functions/constants/RECALL_API_MAX_ATTEMPTS.ts',
+        'packages/twenty-server/src/constants/RECALL_API_MAX_ATTEMPTS.ts',
     },
     {
       code: 'export const GET_AUTHORIZATION_URL_FOR_SSO = gql``;',
