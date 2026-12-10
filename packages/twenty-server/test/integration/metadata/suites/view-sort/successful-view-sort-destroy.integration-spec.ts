@@ -107,4 +107,30 @@ describe('View Sort deletion should succeed', () => {
 
     expect(destroyData.destroyViewSort).toBe(true);
   });
+
+  it('should replace a sort with another one on the same field', async () => {
+    const sortOnField = async (direction: ViewSortDirection) =>
+      (
+        await createOneViewSort({
+          expectToFail: false,
+          input: {
+            viewId: createdViewId,
+            fieldMetadataId: testFieldMetadataId,
+            direction,
+          },
+        })
+      ).data?.createViewSort;
+
+    const ascending = await sortOnField(ViewSortDirection.ASC);
+
+    jestExpectToBeDefined(ascending);
+    await destroyOneViewSort({
+      input: { id: ascending.id },
+      expectToFail: false,
+    });
+
+    expect(await sortOnField(ViewSortDirection.DESC)).toMatchObject({
+      direction: ViewSortDirection.DESC,
+    });
+  });
 });
