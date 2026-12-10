@@ -1,4 +1,5 @@
 // Source: https://github.com/epoberezkin/fast-deep-equal/blob/master/src/index.jst
+import { isObject } from '@sniptt/guards';
 
 const hasCustomMethod = (
   value: object,
@@ -6,9 +7,6 @@ const hasCustomMethod = (
 ): boolean =>
   typeof value[methodName] === 'function' &&
   value[methodName] !== Object.prototype[methodName];
-
-const isNonNullObject = (value: unknown) =>
-  typeof value === 'object' && value !== null;
 
 // isLoose compares primitives with ==, so null equals undefined, as the deep-equal package does by default.
 export const fastDeepEqual = (
@@ -129,8 +127,8 @@ export const fastDeepEqual = (
 
   if (isLoose) {
     return (
-      !isNonNullObject(firstValue) &&
-      !isNonNullObject(secondValue) &&
+      !isObject(firstValue) &&
+      !isObject(secondValue) &&
       firstValue == secondValue
     );
   }

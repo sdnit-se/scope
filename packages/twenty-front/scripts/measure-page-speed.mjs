@@ -1,9 +1,6 @@
-// Times Twenty page loads in an already signed-in Chromium over the DevTools protocol, in a tab of its own:
+// Times page loads in a signed-in Chromium, in its own tab; it only navigates and types into search, so it is safe on production.
 //   node measure-page-speed.mjs <cdp url> <origin> <runs> <path>... [--search <text>]
-// Each path loads once to warm up, then <runs> times. It only navigates, and --search types into a list's
-// search box, which saves nothing, so it is safe against production. Dev-server numbers compare only with
-// each other. first: a list's first row has cells, or a record page shows its fields. quiet: the last
-// request or long task before a second of neither. long tasks: main-thread tasks over 50 ms, summed.
+// first: first row or record fields shown; quiet: 1 s without requests or long tasks; long tasks: main-thread tasks over 50 ms, summed.
 const [cdp, origin, runs, ...paths] = process.argv.slice(2);
 const search = paths.includes('--search') ? paths.splice(paths.indexOf('--search'), 2)[1] : undefined;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
