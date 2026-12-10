@@ -1,4 +1,4 @@
-import { MCP_PROTOCOL_VERSION } from 'src/engine/api/mcp/constants/mcp-protocol-version.const';
+import { MCP_PROTOCOL_VERSIONS } from 'src/engine/api/mcp/mcp.toolkit';
 
 type BuildMcpServerCardArgs = {
   baseUrl: string;
@@ -25,7 +25,9 @@ export const buildMcpServerCard = ({
     {
       type: 'streamable-http',
       url: `${baseUrl}/mcp`,
-      supportedProtocolVersions: [MCP_PROTOCOL_VERSION],
+      supportedProtocolVersions: MCP_PROTOCOL_VERSIONS.map(
+        ({ protocolVersion }) => protocolVersion,
+      ),
       headers: [
         {
           name: 'Authorization',

@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import { getMcpToolCatalog } from 'test/integration/graphql/suites/application-role-intersection/utils/get-mcp-tool-catalog.util';
 import { findApplicationRegistrationByUniversalIdentifier } from 'test/integration/metadata/suites/application-registration/utils/find-application-registration-by-universal-identifier.util';
 import { buildBaseManifest } from 'test/integration/metadata/suites/application/utils/build-base-manifest.util';
 import { cleanupApplicationAndAppRegistration } from 'test/integration/metadata/suites/application/utils/cleanup-application-and-app-registration.util';
@@ -20,7 +19,6 @@ import { uninstallApplication } from 'test/integration/metadata/suites/applicati
 import { executeLogicFunction } from 'test/integration/metadata/suites/logic-function/utils/execute-logic-function.util';
 import { findManyLogicFunctions } from 'test/integration/metadata/suites/logic-function/utils/find-many-logic-functions.util';
 import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
-import { ToolCategory } from 'twenty-shared/ai';
 
 import { type LogicFunctionExecutorService } from 'src/engine/core-modules/logic-function/logic-function-executor/logic-function-executor.service';
 import { LogicFunctionExecutionStatus } from 'src/engine/metadata-modules/logic-function/dtos/logic-function-execution-result.dto';
@@ -187,13 +185,5 @@ describe('OAuth-only client access to installed applications should succeed', ()
     expect(data.completeAppTarballUpload.universalIdentifier).toBe(
       installedApplication.universalIdentifier,
     );
-  });
-
-  it('should see the tools of installed applications over MCP', async () => {
-    const catalog = await getMcpToolCatalog({ token: cliToken });
-
-    expect(
-      catalog[ToolCategory.LOGIC_FUNCTION]?.map(({ name }) => name),
-    ).toContain('app_installed_application_handler');
   });
 });

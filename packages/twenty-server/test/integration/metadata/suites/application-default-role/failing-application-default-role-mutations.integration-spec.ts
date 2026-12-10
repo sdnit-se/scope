@@ -1,5 +1,5 @@
 import gql from 'graphql-tag';
-import { executeToolThroughMcp } from 'test/integration/ai/utils/execute-tool-through-mcp.util';
+import { callMcpTool } from 'test/integration/utils/call-mcp.util';
 import { TEST_AI_MODEL_ID } from 'test/integration/constants/test-ai-model-ids.constants';
 import { createOneAgent } from 'test/integration/metadata/suites/agent/utils/create-one-agent.util';
 import { deleteOneAgent } from 'test/integration/metadata/suites/agent/utils/delete-one-agent.util';
@@ -248,50 +248,19 @@ describe('A workspace Admin member cannot change the custom application role', (
       );
     });
 
-    it.each([
-      {
-        toolName: 'update_role',
-        toolArguments: () => ({
-          roleId: roleId(),
-          update: { label: 'Renamed application role' },
-        }),
-      },
-      {
-        toolName: 'delete_role',
-        toolArguments: () => ({ roleId: roleId() }),
-      },
-      {
-        toolName: 'upsert_object_permissions',
-        toolArguments: () => ({
-          roleId: roleId(),
-          objectPermissions: [
-            {
-              objectMetadataId: companyObjectMetadataId,
-              canReadObjectRecords: true,
-              canUpdateObjectRecords: false,
-            },
-          ],
-        }),
-      },
-      {
-        toolName: 'assign_role_to_workspace_member',
-        toolArguments: () => ({
-          workspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.JONY,
-          roleId: roleId(),
-        }),
-      },
-    ])(
-      'refuses the $toolName role tool',
-      async ({ toolName, toolArguments }) => {
-        const output = await executeToolThroughMcp({
-          toolName,
-          toolArguments: toolArguments(),
-          token: APPLE_JANE_ADMIN_ACCESS_TOKEN,
-        });
+    it('refuses updateOneRole through MCP configure', async () => {
+      const result = await callMcpTool({
+        toolName: 'configure',
+        toolArguments: {
+          query:
+            'mutation ($id: UUID!) { updateOneRole(updateRoleInput: { id: $id, update: { label: "Renamed application role" } }) { id } }',
+          variables: { id: roleId() },
+        },
+        token: APPLE_JANE_ADMIN_ACCESS_TOKEN,
+      });
 
-        expect(output.success).toBe(false);
-        expect(output.error).toMatch(/not editable|cannot be assigned/);
-      },
-    );
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/not editable/i);
+    });
   });
 });

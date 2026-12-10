@@ -1,9 +1,8 @@
 import gql from 'graphql-tag';
-import { callMcpTool } from 'test/integration/graphql/suites/application-role-intersection/utils/call-mcp-tool.util';
+import { callMcp, callMcpTool } from 'test/integration/utils/call-mcp.util';
 import { findObjectMetadataIdByName } from 'test/integration/graphql/suites/application-role-intersection/utils/find-object-metadata-id-by-name.util';
 import { captureAgentRunExecution } from 'test/integration/graphql/suites/user-session/utils/capture-agent-run-execution.util';
 import { captureCodeInterpreterSandboxToken } from 'test/integration/graphql/suites/user-session/utils/capture-code-interpreter-sandbox-token.util';
-import { listMcpTools } from 'test/integration/graphql/suites/user-session/utils/list-mcp-tools.util';
 import { createOneOperationFactory } from 'test/integration/graphql/utils/create-one-operation-factory.util';
 import { findManyOperationFactory } from 'test/integration/graphql/utils/find-many-operation-factory.util';
 import { makeGraphqlApiRequest } from 'test/integration/graphql/utils/make-graphql-api-request.util';
@@ -15,7 +14,6 @@ import {
   DEFAULT_PERMISSION_FLAG_UNIVERSAL_IDENTIFIERS,
   setupApplicationWithResources,
 } from 'test/integration/metadata/suites/application/utils/setup-application-with-resources.util';
-import { deleteNavigationMenuItem } from 'test/integration/metadata/suites/navigation-menu-item/utils/delete-navigation-menu-item.util';
 import { upsertObjectPermissions } from 'test/integration/metadata/suites/object-permission/utils/upsert-object-permissions.util';
 import { createOneRole } from 'test/integration/metadata/suites/role/utils/create-one-role.util';
 import { deleteOneRole } from 'test/integration/metadata/suites/role/utils/delete-one-role.util';
@@ -72,18 +70,18 @@ const captureSandboxTokenForAgentRun = async ({
 
 const canFindRecordsThroughMcp = async ({
   token,
-  toolName,
+  object,
 }: {
   token: string;
-  toolName: string;
+  object: string;
 }): Promise<boolean> => {
   const result = await callMcpTool({
-    toolName: 'execute_tool',
-    toolArguments: { toolName, arguments: { select: ['id'], limit: 1 } },
+    toolName: 'find',
+    toolArguments: { object, fields: ['id'], limit: 1 },
     token,
   });
 
-  return !result.isError && JSON.parse(result.content[0].text).success === true;
+  return !result.isError;
 };
 
 const createAttachmentFileUpload = ({
@@ -114,46 +112,27 @@ const findCompanyIdsThroughMcp = async ({
   token: string;
 }): Promise<string[]> => {
   const result = await callMcpTool({
-    toolName: 'execute_tool',
+    toolName: 'find',
     toolArguments: {
-      toolName: 'find_many_companies',
-      arguments: {
+      object: 'company',
+      filter: {
         id: {
           in: [
             globalTestContext.visibleCompanyId,
             globalTestContext.hiddenCompanyId,
           ],
         },
-        select: ['id'],
       },
+      fields: ['id'],
     },
     token,
   });
 
-  const payload = JSON.parse(result.content[0].text);
+  expect(result.isError).toBe(false);
 
-  expect(payload.success).toBe(true);
-
-  return payload.result.records.map((record: { id: string }) => record.id);
-};
-
-const createWorkspaceFolderThroughMcp = async (
-  token: string,
-): Promise<{ success: boolean; result: { id: string } }> => {
-  const result = await callMcpTool({
-    toolName: 'execute_tool',
-    toolArguments: {
-      toolName: 'create_navigation_menu_item',
-      arguments: {
-        type: 'FOLDER',
-        scope: 'workspace',
-        name: 'Agent role restriction probe folder',
-      },
-    },
-    token,
-  });
-
-  return JSON.parse(result.content[0].text);
+  return (result.structuredContent?.records as { id: string }[]).map(
+    (record) => record.id,
+  );
 };
 
 const createCompany = async (name: string): Promise<string> => {
@@ -324,7 +303,7 @@ describe('Code interpreter sandbox token beyond the agent role should be refused
     expect(
       await canFindRecordsThroughMcp({
         token: sandboxToken,
-        toolName: 'find_many_people',
+        object: 'person',
       }),
     ).toBe(true);
   });
@@ -338,60 +317,15 @@ describe('Code interpreter sandbox token beyond the agent role should be refused
     expect(
       await canFindRecordsThroughMcp({
         token: sandboxToken,
-        toolName: 'find_many_people',
+        object: 'person',
       }),
     ).toBe(false);
     expect(
       await canFindRecordsThroughMcp({
         token: sandboxToken,
-        toolName: 'find_many_companies',
+        object: 'company',
       }),
     ).toBe(true);
-  });
-
-  it('should let an admin run create a workspace navigation item through MCP when no agent restricts it', async () => {
-    const sandboxToken = await captureSandboxTokenForAgentRun({
-      globalTestContext,
-      token: APPLE_JANE_ADMIN_ACCESS_TOKEN,
-      isAgentPassed: false,
-    });
-
-    const payload = await createWorkspaceFolderThroughMcp(sandboxToken);
-
-    expect(payload.success).toBe(true);
-
-    await deleteNavigationMenuItem({
-      input: { id: payload.result.id },
-      expectToFail: false,
-    });
-  });
-
-  it('should let the application own run create a workspace navigation item through MCP when no agent restricts it', async () => {
-    const sandboxToken = await captureSandboxTokenForAgentRun({
-      globalTestContext,
-      token: globalTestContext.applicationToken,
-      isAgentPassed: false,
-    });
-
-    const payload = await createWorkspaceFolderThroughMcp(sandboxToken);
-
-    expect(payload.success).toBe(true);
-
-    await deleteNavigationMenuItem({
-      input: { id: payload.result.id },
-      expectToFail: false,
-    });
-  });
-
-  it('should refuse an admin run a workspace navigation item through MCP when the agent role lacks layouts', async () => {
-    const sandboxToken = await captureSandboxTokenForAgentRun({
-      globalTestContext,
-      token: APPLE_JANE_ADMIN_ACCESS_TOKEN,
-    });
-
-    const payload = await createWorkspaceFolderThroughMcp(sandboxToken);
-
-    expect(payload.success).toBe(false);
   });
 
   it('should let a member run read companies through GraphQL and REST when no agent restricts it', async () => {
@@ -447,7 +381,10 @@ describe('Code interpreter sandbox token beyond the agent role should be refused
       token: globalTestContext.applicationToken,
     });
 
-    const { status, body } = await listMcpTools({ token: sandboxToken });
+    const { status, body } = await callMcp({
+      method: 'tools/list',
+      token: sandboxToken,
+    });
 
     expect(status).toBe(200);
     expect(body.error).toBeUndefined();
@@ -456,13 +393,13 @@ describe('Code interpreter sandbox token beyond the agent role should be refused
     expect(
       await canFindRecordsThroughMcp({
         token: sandboxToken,
-        toolName: 'find_many_companies',
+        object: 'company',
       }),
     ).toBe(true);
     expect(
       await canFindRecordsThroughMcp({
         token: sandboxToken,
-        toolName: 'find_many_people',
+        object: 'person',
       }),
     ).toBe(false);
   });

@@ -1,5 +1,4 @@
-import { callMcpTool } from 'test/integration/graphql/suites/application-role-intersection/utils/call-mcp-tool.util';
-import { pingMcp } from 'test/integration/graphql/suites/user-session/utils/ping-mcp.util';
+import { callMcp, callMcpTool } from 'test/integration/utils/call-mcp.util';
 import {
   type CodeInterpreterSandboxTokens,
   captureCodeInterpreterSandboxTokens,
@@ -69,29 +68,26 @@ describe('Workspace operations with a code interpreter sandbox token should succ
     '$title',
     ({ context }) => {
       it('should authenticate on the MCP endpoint', async () => {
-        const { status, body } = await pingMcp({
+        const { status, body } = await callMcp({
+          method: 'server/discover',
           token: context.token(globalTestContext),
         });
 
         expect(status).toBe(200);
         expect(body.error).toBeUndefined();
-        expect(body.result).toEqual({});
+        expect(body.result.supportedVersions).toContain('2026-07-28');
       });
     },
   );
 
   it('should run a workspace tool through MCP as Jane from a direct run', async () => {
     const result = await callMcpTool({
-      toolName: 'execute_tool',
-      toolArguments: {
-        toolName: 'find_many_companies',
-        arguments: { select: ['id'], limit: 1 },
-      },
+      toolName: 'find',
+      toolArguments: { object: 'company', fields: ['id'], limit: 1 },
       token: globalTestContext.janeDirectRunToken,
     });
 
     expect(result.isError).toBe(false);
-    expect(JSON.parse(result.content[0].text).success).toBe(true);
   });
 
   it('should credit a record created from a direct run to Jane', async () => {
