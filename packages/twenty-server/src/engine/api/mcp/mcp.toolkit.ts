@@ -22,6 +22,7 @@ import { type CommonDestroyManyQueryRunnerService } from 'src/engine/api/common/
 import { type CommonDestroyOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-destroy-one-query-runner.service';
 import { type CommonFindManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-find-many-query-runner.service';
 import { type CommonRestoreManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-restore-many-query-runner.service';
+import { isRecordFilterEmpty } from 'src/engine/api/common/common-query-runners/utils/is-record-filter-empty.util';
 import { type CommonUpdateManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-many-query-runner.service';
 import { type CommonUpdateOneQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-update-one-query-runner.service';
 import { CommonSelectFieldsBuilder } from 'src/engine/api/common/common-select-fields/common-select-fields-builder';
@@ -179,7 +180,7 @@ const Mcp = Toolkit.make(
             'Fields to return, relations such as company included; all readable fields without relations by default',
         }),
       ),
-      limit: optional(Schema.Finite.annotate({ description: 'At most 200' })),
+      limit: optional(Schema.Finite.annotate({ description: '1 to 200' })),
       after: optional(Schema.String),
     },
     Schema.Struct({
@@ -195,7 +196,7 @@ const Mcp = Toolkit.make(
     {
       query: Schema.String,
       objects: optional(Schema.Array(Schema.String)),
-      limit: optional(Schema.Finite.annotate({ description: 'At most 100' })),
+      limit: optional(Schema.Finite.annotate({ description: '1 to 100' })),
     },
     Schema.Struct({
       records: Schema.Array(
@@ -276,6 +277,9 @@ const run = <A>(work: (caller: McpCaller) => Promise<A>) =>
 
 const asFilter = (value: Record<string, unknown> = {}) =>
   value as ObjectRecordFilter;
+
+const clamp = (value: number, max: number) =>
+  Math.min(max, Math.max(1, Math.trunc(value)));
 
 const handlers = (services: McpServices) => {
   const write = (
@@ -415,7 +419,7 @@ const handlers = (services: McpServices) => {
               ...((orderBy ?? []) as ObjectRecordOrderBy),
               DEFAULT_ID_ORDER_BY_TIEBREAKER,
             ],
-            first: Math.min(limit ?? QUERY_MAX_RECORDS, QUERY_MAX_RECORDS),
+            first: clamp(limit ?? QUERY_MAX_RECORDS, QUERY_MAX_RECORDS),
             after,
             selectedFields: {
               ...(isDefined(fields)
@@ -443,7 +447,7 @@ const handlers = (services: McpServices) => {
       }),
     search: ({ query, objects, limit: wanted = 20 }) =>
       run(async ({ authContext }) => {
-        const limit = Math.min(wanted, 100);
+        const limit = clamp(wanted, 100);
         const { flatObjectMetadataMaps, flatFieldMetadataMaps } =
           await services.maps.getOrRecomputeManyOrAllFlatEntityMaps({
             workspaceId: authContext.workspace.id,
@@ -530,7 +534,7 @@ const handlers = (services: McpServices) => {
       write(object, async (context) => {
         const target = isDefined(id) ? { id: { eq: id } } : filter;
 
-        if (!isDefined(target) || Object.keys(target).length === 0) {
+        if (!isDefined(target) || isRecordFilterEmpty(target)) {
           throw new Error('restore needs an id or a filter');
         }
 

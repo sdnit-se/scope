@@ -201,9 +201,11 @@ describe('MCP toolkit', () => {
       queryRunnerContext,
     );
 
-    const untargeted = await call('restore', { object: 'person' });
+    for (const untargeted of [{}, { filter: { and: [{}] } }]) {
+      const result = await call('restore', { object: 'person', ...untargeted });
 
-    expect(untargeted.isError).toBe(true);
+      expect(result.isError).toBe(true);
+    }
     expect(services.many.restore.execute).toHaveBeenCalledTimes(1);
   });
 

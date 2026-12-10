@@ -164,8 +164,11 @@ export class McpController {
       }
     }
     response.on('close', () => response.writableFinished || aborted.abort());
-    request.mcpMethod = request.body?.method;
-    request.mcpToolName = request.body?.params?.name;
+    const text = (value: unknown) =>
+      typeof value === 'string' ? value : undefined;
+
+    request.mcpMethod = text(request.body?.method);
+    request.mcpToolName = text(request.body?.params?.name);
 
     const answer = await this.mcp.serve(
       new Request(new URL(request.originalUrl, 'http://localhost'), {
