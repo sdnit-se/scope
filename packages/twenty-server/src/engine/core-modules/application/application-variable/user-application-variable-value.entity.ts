@@ -17,17 +17,12 @@ import {
   type ApplicationVariableScope,
 } from 'twenty-shared/application';
 
-import { ADD_USER_APPLICATION_VARIABLE_VALUE_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-46/add-user-application-variable-value-upgrade-command-name.constant';
 import { ApplicationVariableEntity } from 'src/engine/core-modules/application/application-variable/application-variable.entity';
 import { type EncryptedString } from 'src/engine/core-modules/secret-encryption/branded-strings/encrypted-string.type';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { WorkspaceRelatedEntity } from 'src/engine/workspace-manager/types/workspace-related-entity.type';
 
 @Entity({ name: 'userApplicationVariableValue', schema: 'core' })
-@WasIntroducedInUpgrade({
-  upgradeCommandName: ADD_USER_APPLICATION_VARIABLE_VALUE_UPGRADE_COMMAND_NAME,
-})
 @Unique('IDX_USER_APPLICATION_VARIABLE_VALUE_VARIABLE_USER_UNIQUE', [
   'applicationVariableId',
   'userWorkspaceId',

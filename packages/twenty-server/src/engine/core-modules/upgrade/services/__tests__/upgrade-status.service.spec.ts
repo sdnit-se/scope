@@ -1,7 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-import { TWENTY_CROSS_UPGRADE_SUPPORTED_VERSIONS } from 'src/engine/core-modules/upgrade/constants/twenty-cross-upgrade-supported-version.constant';
 import { UpgradeMigrationService } from 'src/engine/core-modules/upgrade/services/upgrade-migration.service';
 import { UpgradeSequenceReaderService } from 'src/engine/core-modules/upgrade/services/upgrade-sequence-reader.service';
 import { UpgradeStatusCacheService } from 'src/engine/core-modules/upgrade/services/upgrade-status-cache.service';
@@ -9,8 +8,18 @@ import { UpgradeStatusService } from 'src/engine/core-modules/upgrade/services/u
 import { type UpgradeCursor } from 'src/engine/core-modules/upgrade/utils/resolve-completed-version-from-cursor.util';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 
-const [OLDEST_VERSION, MIDDLE_VERSION, NEWEST_VERSION] =
-  TWENTY_CROSS_UPGRADE_SUPPORTED_VERSIONS.slice(-3);
+jest.mock(
+  'src/engine/core-modules/upgrade/constants/twenty-cross-upgrade-supported-version.constant',
+  () => ({
+    TWENTY_CROSS_UPGRADE_SUPPORTED_VERSIONS: ['1.0.0', '1.1.0', '1.2.0'],
+  }),
+);
+
+const [OLDEST_VERSION, MIDDLE_VERSION, NEWEST_VERSION] = [
+  '1.0.0',
+  '1.1.0',
+  '1.2.0',
+];
 const OLDEST_COMMAND = `${OLDEST_VERSION}_WorkspaceCommand_1`;
 const MIDDLE_COMMAND = `${MIDDLE_VERSION}_WorkspaceCommand_2`;
 const MIDDLE_LAST_COMMAND = `${MIDDLE_VERSION}_WorkspaceCommand_3`;

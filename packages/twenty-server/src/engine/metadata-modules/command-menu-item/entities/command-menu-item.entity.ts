@@ -15,11 +15,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-15/is-system-side-effect-upgrade-command-name.constant';
-import { ADD_COMMAND_MENU_ITEM_TARGET_OBJECT_METADATA_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-35/add-command-menu-item-target-object-metadata-upgrade-command-name.constant';
-import { ADD_COMMAND_MENU_ITEM_CONDITIONAL_PINNED_EXPRESSION_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-39/add-command-menu-item-conditional-pinned-expression-upgrade-command-name.constant';
-import { ADD_CORE_VERSION_POINTERS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-41/add-core-version-pointers-upgrade-command-name.constant';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { type PathCommandMenuItemPayload } from 'src/engine/metadata-modules/command-menu-item/dtos/types/path-command-menu-item-payload.type';
 import { EngineComponentKey } from 'src/engine/metadata-modules/command-menu-item/enums/engine-component-key.enum';
 import { FrontComponentEntity } from 'src/engine/metadata-modules/front-component/entities/front-component.entity';
@@ -75,9 +70,6 @@ export class CommandMenuItemEntity
   @Column({ nullable: true, type: 'uuid' })
   workflowVersionId: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_CORE_VERSION_POINTERS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   coreWorkflowVersionId: string | null;
 
@@ -126,10 +118,6 @@ export class CommandMenuItemEntity
   @Column({ nullable: true, type: 'varchar' })
   conditionalAvailabilityExpression: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_COMMAND_MENU_ITEM_CONDITIONAL_PINNED_EXPRESSION_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'varchar' })
   conditionalPinnedExpression: string | null;
 
@@ -143,10 +131,6 @@ export class CommandMenuItemEntity
   @JoinColumn({ name: 'availabilityObjectMetadataId' })
   availabilityObjectMetadata: Relation<ObjectMetadataEntity> | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_COMMAND_MENU_ITEM_TARGET_OBJECT_METADATA_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   navigationTargetObjectMetadataId: string | null;
 
@@ -167,9 +151,6 @@ export class CommandMenuItemEntity
   @JoinColumn({ name: 'pageLayoutId' })
   pageLayout: Relation<PageLayoutEntity> | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: false, default: false, type: 'boolean' })
   isSystemSideEffect: boolean;
 
@@ -179,15 +160,3 @@ export class CommandMenuItemEntity
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }
-
-const COMMAND_MENU_ITEM_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME =
-  '2.13.0_CommandMenuItemOverridableEntityFastInstanceCommand_1781253016028';
-
-WasIntroducedInUpgrade({
-  upgradeCommandName:
-    COMMAND_MENU_ITEM_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME,
-})(CommandMenuItemEntity.prototype, 'overrides');
-WasIntroducedInUpgrade({
-  upgradeCommandName:
-    COMMAND_MENU_ITEM_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME,
-})(CommandMenuItemEntity.prototype, 'isActive');

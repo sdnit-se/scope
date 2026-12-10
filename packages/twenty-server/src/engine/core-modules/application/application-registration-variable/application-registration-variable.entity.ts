@@ -18,10 +18,8 @@ import {
   type ApplicationVariableType,
 } from 'twenty-shared/application';
 
-import { ADD_IS_DEPRECATED_TO_APPLICATION_VARIABLES_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-31/add-is-deprecated-to-application-variables-upgrade-command-name.constant';
 import { ApplicationRegistrationEntity } from 'src/engine/core-modules/application/application-registration/application-registration.entity';
 import { type EncryptedString } from 'src/engine/core-modules/secret-encryption/branded-strings/encrypted-string.type';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 
 @Entity({ name: 'applicationRegistrationVariable', schema: 'core' })
 @Unique('IDX_APP_REG_VAR_KEY_APP_REGISTRATION_ID_UNIQUE', [
@@ -59,10 +57,6 @@ export class ApplicationRegistrationVariableEntity {
   @Column({ nullable: false, type: 'boolean', default: false })
   isRequired: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_IS_DEPRECATED_TO_APPLICATION_VARIABLES_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: false, type: 'boolean', default: false })
   isDeprecated: boolean;
 

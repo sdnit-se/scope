@@ -15,7 +15,6 @@ import {
 
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
 import { ApplicationEntity } from 'src/engine/core-modules/application/application.entity';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { UserEntity } from 'src/engine/core-modules/user/user.entity';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 
@@ -106,10 +105,6 @@ export class KeyValuePairEntity {
   application: Relation<ApplicationEntity> | null;
 
   @Column({ nullable: true, type: 'uuid' })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.24.0_RepairKeyValuePairApplicationIdFastInstanceCommand_1784897347051',
-  })
   applicationId: string | null;
 
   @Field(() => String)

@@ -18,7 +18,6 @@ import { WorkspaceCacheProvider } from 'src/engine/workspace-cache/interfaces/wo
 import { buildResolveMorphRelationPermissionFieldIds } from 'src/engine/metadata-modules/role/utils/build-resolve-morph-relation-permission-field-ids.util';
 import { mergeRestrictedFieldPermissions } from 'src/engine/metadata-modules/role/utils/merge-restricted-field-permissions.util';
 import { hasRoleWideAccessToPermissionFlag } from 'src/engine/metadata-modules/permissions/utils/has-role-wide-access-to-permission-flag.util';
-import { type RolePermissionFlagEntity } from 'src/engine/metadata-modules/role-permission-flag/role-permission-flag.entity';
 import { WorkspaceCache } from 'src/engine/workspace-cache/decorators/workspace-cache.decorator';
 import { type WorkspaceCacheProviderContext } from 'src/engine/workspace-cache/types/workspace-cache-provider-context.type';
 import { type WorkspaceCacheRowsRequirement } from 'src/engine/workspace-cache/types/workspace-cache-rows-requirement.type';
@@ -87,12 +86,8 @@ export class WorkspaceRolesPermissionsCacheService extends WorkspaceCacheProvide
       const assignedPermissionFlagUniversalIdentifiers = new Set(
         (rolePermissionFlags.byRoleId.get(role.id) ?? []).map(
           (rolePermissionFlagRow) =>
-            this.getRolePermissionFlagUniversalIdentifier({
-              ...rolePermissionFlagRow,
-              permissionFlag: permissionFlagById.get(
-                rolePermissionFlagRow.permissionFlagId,
-              ),
-            } as RolePermissionFlagEntity),
+            permissionFlagById.get(rolePermissionFlagRow.permissionFlagId)
+              ?.universalIdentifier,
         ),
       );
       const isRolePermissionFlagGranted = (
@@ -234,15 +229,5 @@ export class WorkspaceRolesPermissionsCacheService extends WorkspaceCacheProvide
     }
 
     return permissionsByRoleId;
-  }
-
-  private getRolePermissionFlagUniversalIdentifier(
-    rolePermissionFlag: RolePermissionFlagEntity,
-  ): string {
-    // The permissionFlag relation is stripped until the 2.6.0 upgrade cursor, so fall back to the legacy flag column
-    return (
-      rolePermissionFlag.permissionFlag?.universalIdentifier ??
-      SystemPermissionFlag[rolePermissionFlag.flag as PermissionFlagType]
-    );
   }
 }

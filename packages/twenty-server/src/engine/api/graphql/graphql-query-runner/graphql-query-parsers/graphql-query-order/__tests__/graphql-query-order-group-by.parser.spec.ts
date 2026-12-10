@@ -53,7 +53,6 @@ describe('GraphqlQueryOrderGroupByParser - object alias in order-by clauses', ()
     id: OBJECT_ID,
     nameSingular: 'rocket',
     namePlural: 'rockets',
-    isCustom: true,
     fieldIds: [NAME_FIELD_ID, DATE_FIELD_ID],
   });
 

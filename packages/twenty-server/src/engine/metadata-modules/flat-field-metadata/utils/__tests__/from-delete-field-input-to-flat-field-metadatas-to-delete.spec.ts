@@ -102,7 +102,6 @@ describe('fromDeleteFieldInputToFlatFieldMetadatasToDelete', () => {
       universalIdentifier: 'custom-field-uid',
       objectMetadataId: objectId,
       type: FieldMetadataType.TEXT,
-      isCustom: true,
     });
 
     const result = fromDeleteFieldInputToFlatFieldMetadatasToDelete({
@@ -143,7 +142,6 @@ describe('fromDeleteFieldInputToFlatFieldMetadatasToDelete', () => {
       objectMetadataId: objectId,
       type: FieldMetadataType.TEXT,
       name: 'standardAppField',
-      isCustom: true,
       isSystem: false,
       applicationUniversalIdentifier:
         TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,

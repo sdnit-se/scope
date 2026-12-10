@@ -12,17 +12,11 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_APPLICATION_REGISTRATION_VERSIONS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-48/add-application-registration-versions-upgrade-command-name.constant';
 import { ApplicationRegistrationEntity } from 'src/engine/core-modules/application/application-registration/application-registration.entity';
 import { ApplicationRegistrationSourceType } from 'src/engine/core-modules/application/application-registration/enums/application-registration-source-type.enum';
 import { FileEntity } from 'src/engine/core-modules/file/entities/file.entity';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 
 @Entity({ name: 'applicationRegistrationVersion', schema: 'core' })
-@WasIntroducedInUpgrade({
-  upgradeCommandName:
-    ADD_APPLICATION_REGISTRATION_VERSIONS_UPGRADE_COMMAND_NAME,
-})
 @Unique('IDX_APP_REG_VERSION_APP_REGISTRATION_ID_VERSION_UNIQUE', [
   'applicationRegistrationId',
   'version',

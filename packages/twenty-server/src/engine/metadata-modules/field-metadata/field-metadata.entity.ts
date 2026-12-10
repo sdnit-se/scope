@@ -22,19 +22,11 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-15/is-system-side-effect-upgrade-command-name.constant';
-import { ADD_METADATA_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-19/add-metadata-overrides-column-upgrade-command-name.constant';
-import { ADD_FIELD_METADATA_DISABLED_FIELD_PERMISSION_ACTIONS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-53/add-field-metadata-disabled-field-permission-actions-upgrade-command-name.constant';
-import { ADD_METADATA_WRITABILITY_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-32/add-metadata-writability-upgrade-command-name.constant';
-import { ADD_FIELD_METADATA_IS_AUDIT_LOGGED_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-40/add-field-metadata-is-audit-logged-upgrade-command-name.constant';
-import { DROP_METADATA_STANDARD_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/drop-metadata-standard-overrides-column-upgrade-command-name.constant';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { WasRemovedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-removed-in-upgrade.decorator';
 import { AssignIfIsGivenFieldMetadataType } from 'src/engine/metadata-modules/field-metadata/types/assign-if-is-given-field-metadata-type.type';
 import { AssignTypeIfIsMorphOrRelationFieldMetadataType } from 'src/engine/metadata-modules/field-metadata/types/assign-type-if-is-morph-or-relation-field-metadata-type.type';
 import { type FieldMetadataOverrides } from 'src/engine/metadata-modules/field-metadata/types/field-metadata-overrides.type';
 import { IndexFieldMetadataEntity } from 'src/engine/metadata-modules/index-metadata/index-field-metadata.entity';
-import { RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME } from 'src/engine/metadata-modules/object-metadata/constants/rename-is-ui-read-only-to-is-ui-editable-upgrade-command-name.constant';
 import { ObjectMetadataEntity } from 'src/engine/metadata-modules/object-metadata/object-metadata.entity';
 import { FieldPermissionEntity } from 'src/engine/metadata-modules/object-permission/field-permission/field-permission.entity';
 import { SearchFieldMetadataEntity } from 'src/engine/metadata-modules/search-field-metadata/search-field-metadata.entity';
@@ -108,21 +100,8 @@ export class FieldMetadataEntity<
   @Column({ nullable: true, type: 'varchar' })
   icon: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_METADATA_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME,
-  })
   @Column({ type: 'jsonb', nullable: true })
   overrides: JsonbProperty<AuthoredOverrides<FieldMetadataOverrides>> | null;
-
-  /**
-   * @deprecated Please use `overrides` instead.
-   */
-  @WasRemovedInUpgrade({
-    upgradeCommandName:
-      DROP_METADATA_STANDARD_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME,
-  })
-  @Column({ type: 'jsonb', nullable: true })
-  standardOverrides: WasRemovedInUpgrade<JsonbProperty<FieldMetadataOverrides> | null>;
 
   @Column('jsonb', { nullable: true })
   options: JsonbProperty<FieldMetadataOptions<TFieldMetadataType>>;
@@ -130,35 +109,18 @@ export class FieldMetadataEntity<
   @Column('jsonb', { nullable: true })
   settings: JsonbProperty<FieldMetadataSettings<TFieldMetadataType>>;
 
-  @WasRemovedInUpgrade({
-    upgradeCommandName:
-      '2.12.0_DropIsCustomFromObjectAndFieldMetadataFastInstanceCommand_1780579070012',
-  })
-  @Column({ type: 'boolean', default: false })
-  isCustom: WasRemovedInUpgrade<boolean>;
-
   @Column({ default: false })
   isActive: boolean;
 
   @Column({ default: false })
   isSystem: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: false, default: false, type: 'boolean' })
   isSystemSideEffect: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME,
-  })
   @Column({ default: true })
   isUIEditable: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_METADATA_WRITABILITY_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(MetadataWritability),
@@ -166,10 +128,6 @@ export class FieldMetadataEntity<
   })
   writability: MetadataWritability;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_FIELD_METADATA_DISABLED_FIELD_PERMISSION_ACTIONS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ type: 'jsonb', nullable: true })
   disabledFieldPermissionActions: JsonbProperty<FieldPermissionAction[]> | null;
 
@@ -188,9 +146,6 @@ export class FieldMetadataEntity<
   @Column({ default: false })
   isLabelSyncedWithName: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_FIELD_METADATA_IS_AUDIT_LOGGED_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: false, default: true, type: 'boolean' })
   isAuditLogged: boolean;
 

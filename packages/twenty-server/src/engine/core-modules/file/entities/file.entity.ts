@@ -13,8 +13,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_STATUS_TO_FILE_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-19/add-status-to-file-upgrade-command-name.constant';
-import { ALLOW_SERVER_SCOPED_FILE_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/allow-server-scoped-file-upgrade-command-name.constant';
 import { type ApplicationRegistrationEntity } from 'src/engine/core-modules/application/application-registration/application-registration.entity';
 import { ApplicationEntity } from 'src/engine/core-modules/application/application.entity';
 import { FileSettings } from 'src/engine/core-modules/file/types/file-settings.type';
@@ -22,7 +20,6 @@ import {
   FILE_STATUS,
   FileStatus,
 } from 'src/engine/core-modules/file/types/file-status.type';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { type WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { nullableBigintColumnTransformer } from 'src/engine/twenty-orm/utils/nullable-bigint-column-transformer.util';
 
@@ -73,9 +70,6 @@ export class FileEntity {
   @JoinColumn({ name: 'applicationId' })
   application: Relation<ApplicationEntity>;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ALLOW_SERVER_SCOPED_FILE_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   applicationRegistrationId: string | null;
 
@@ -118,9 +112,6 @@ export class FileEntity {
   })
   mimeType: string;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_STATUS_TO_FILE_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(FILE_STATUS),
@@ -129,10 +120,6 @@ export class FileEntity {
   })
   status: FileStatus;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.51.0_AddContentSha256ToFileFastInstanceCommand_1792581115000',
-  })
   @Column({ type: 'varchar', nullable: true })
   contentSha256: string | null;
 }

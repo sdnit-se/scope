@@ -10,17 +10,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import {
-  ADD_TIMELINE_ACTIVITY_TYPE_REPLACEMENT_UPGRADE_COMMAND_NAME,
-  ADD_TIMELINE_ACTIVITY_ROUTING_UPGRADE_COMMAND_NAME,
-  REFACTOR_TIMELINE_ACTIVITY_TYPE_RENDERING_UPGRADE_COMMAND_NAME,
-  TIMELINE_ACTIVITY_TYPE_OVERRIDABLE_ENTITY_UPGRADE_COMMAND_NAME,
-} from 'src/database/commands/upgrade-version-command/2-34/timeline-activity-type-upgrade-command-name.constants';
-import { DROP_TIMELINE_ACTIVITY_TYPE_RENDERER_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-35/drop-timeline-activity-type-renderer-upgrade-command-name.constant';
-import { ADD_TIMELINE_ACTIVITY_HAPPENS_AT_FIELD_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-38/timeline-activity-happens-at-upgrade-command-name.constant';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
-import { WasRemovedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-removed-in-upgrade.decorator';
-
 import { OverridableEntity } from 'src/engine/workspace-manager/types/overridable-entity.type';
 
 export type TimelineActivityTypeOverrides = {
@@ -64,17 +53,6 @@ export class TimelineActivityTypeEntity
   @Column({ nullable: true, type: 'varchar' })
   icon: string | null;
 
-  @WasRemovedInUpgrade({
-    upgradeCommandName:
-      DROP_TIMELINE_ACTIVITY_TYPE_RENDERER_UPGRADE_COMMAND_NAME,
-  })
-  @Column({ nullable: true, type: 'varchar' })
-  renderer: WasRemovedInUpgrade<string | null>;
-
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      REFACTOR_TIMELINE_ACTIVITY_TYPE_RENDERING_UPGRADE_COMMAND_NAME,
-  })
   // Native renderers reserve identifiers here so snapshots resolve live-first like application front components
   @Column({ nullable: true, type: 'uuid' })
   frontComponentUniversalIdentifier: string | null;
@@ -83,30 +61,16 @@ export class TimelineActivityTypeEntity
   @Column({ nullable: true, type: 'uuid' })
   objectUniversalIdentifier: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_TIMELINE_ACTIVITY_ROUTING_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   targetRelationFieldUniversalIdentifier: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_TIMELINE_ACTIVITY_ROUTING_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid', array: true })
   triggerFieldUniversalIdentifiers: string[] | null;
 
   // Source field holding the moment linked activities anchor at (email receivedAt, event startsAt); null keeps the write time
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_TIMELINE_ACTIVITY_HAPPENS_AT_FIELD_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   happensAtFieldUniversalIdentifier: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_TIMELINE_ACTIVITY_TYPE_REPLACEMENT_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   replacesTimelineActivityTypeUniversalIdentifier: string | null;
 
@@ -116,12 +80,3 @@ export class TimelineActivityTypeEntity
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }
-
-WasIntroducedInUpgrade({
-  upgradeCommandName:
-    TIMELINE_ACTIVITY_TYPE_OVERRIDABLE_ENTITY_UPGRADE_COMMAND_NAME,
-})(TimelineActivityTypeEntity.prototype, 'overrides');
-WasIntroducedInUpgrade({
-  upgradeCommandName:
-    TIMELINE_ACTIVITY_TYPE_OVERRIDABLE_ENTITY_UPGRADE_COMMAND_NAME,
-})(TimelineActivityTypeEntity.prototype, 'isActive');

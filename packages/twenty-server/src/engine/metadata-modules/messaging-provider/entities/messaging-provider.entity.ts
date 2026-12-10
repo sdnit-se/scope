@@ -8,14 +8,9 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_MESSAGING_PROVIDER_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-52/add-messaging-provider-upgrade-command-name.constant';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { SyncableEntity } from 'src/engine/workspace-manager/types/syncable-entity.interface';
 
 @Entity({ name: 'messagingProvider', schema: 'core' })
-@WasIntroducedInUpgrade({
-  upgradeCommandName: ADD_MESSAGING_PROVIDER_UPGRADE_COMMAND_NAME,
-})
 @Unique('IDX_MESSAGING_PROVIDER_NAME_APPLICATION_UNIQUE', [
   'name',
   'applicationId',

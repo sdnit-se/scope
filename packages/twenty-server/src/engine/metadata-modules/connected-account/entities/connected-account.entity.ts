@@ -59,10 +59,6 @@ export class ConnectedAccountEntity extends WorkspaceRelatedEntity {
     length: EXTERNAL_ACCOUNT_ID_MAX_LENGTH,
     nullable: true,
   })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.48.0_AddIdentifyAccountLogicFunctionAndExternalAccountIdFastInstanceCommand_1791975194413',
-  })
   externalAccountId: string | null;
 
   @Column({ type: 'varchar', nullable: false })
@@ -88,10 +84,6 @@ export class ConnectedAccountEntity extends WorkspaceRelatedEntity {
   authFailedAt: Date | null;
 
   @Column({ type: 'varchar', nullable: true })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.40.0_AddAuthFailedReasonToConnectedAccountFastInstanceCommand_1788781233982',
-  })
   authFailedReason: string | null;
 
   @Column({ type: 'timestamptz', nullable: true })
@@ -139,10 +131,6 @@ export class ConnectedAccountEntity extends WorkspaceRelatedEntity {
   name: string | null;
 
   @Column({ type: 'varchar', nullable: false, default: 'USER' })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.49.0_AddConnectedAccountScopeFastInstanceCommand_1792170228100',
-  })
   scope: ConnectedAccountScope;
 
   // TODO: drop with the sync trigger next release; only previous-release servers use it

@@ -16,7 +16,7 @@ helm install my-twenty ./packages/twenty-docker/helm/twenty \
 That's it! The chart will:
 - Auto-generate a secure access token
 - Create the PostgreSQL database "twenty" and schema "core" automatically
-- Run TypeORM migrations via server init
+- Run database migrations via server init
 - Enable TLS via cert-manager (acme: true by default for letsencrypt-prod)
 
 ## Access the App
