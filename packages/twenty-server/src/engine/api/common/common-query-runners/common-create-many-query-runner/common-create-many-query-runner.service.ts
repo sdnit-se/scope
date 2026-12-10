@@ -399,7 +399,7 @@ export class CommonCreateManyQueryRunnerService extends CommonBaseQueryRunnerSer
       partialRecordInputs: recordsToInsert,
       workspaceId,
       objectMetadata: {
-        isCustom: flatObjectMetadata.isCustom ?? false,
+        isCustom: false,
         nameSingular: flatObjectMetadata.nameSingular,
         fieldIdByName,
       },

@@ -2,8 +2,6 @@ import { getWorkspaceSchemaName } from 'src/engine/workspace-datasource/utils/ge
 import { randomUUID } from 'crypto';
 
 import { gql } from 'graphql-tag';
-import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
-import { type AgentHistoryUpgradeStorageService } from 'src/database/commands/agent-history/agent-history-upgrade-storage.service';
 import { type AgentHistoryObjectName } from 'src/engine/metadata-modules/ai/ai-history/types/agent-history-object-name.type';
 import { escapeIdentifier } from 'src/engine/workspace-manager/workspace-migration/utils/remove-sql-injection.util';
 
@@ -39,8 +37,10 @@ const GET_ADMIN_CHAT_THREAD_MESSAGES = gql`
   }
 `;
 
+const historyTable = (name: AgentHistoryObjectName) =>
+  `${escapeIdentifier(getWorkspaceSchemaName(SEED_APPLE_WORKSPACE_ID))}.${escapeIdentifier(name)}`;
+
 describe('Admin panel chat thread messages (integration)', () => {
-  let storage: AgentHistoryUpgradeStorageService;
   let workspaceMemberId: string;
   let kickoffThreadId: string;
   const seededThreadIds: string[] = [];
@@ -53,12 +53,10 @@ describe('Admin panel chat thread messages (integration)', () => {
     values: unknown[],
     onConflict = '',
   ): Promise<void> => {
-    await storage.run(SEED_APPLE_WORKSPACE_ID, async (context) => {
-      await context.manager.query(
-        `INSERT INTO ${context.table(name)} (${columns.map(escapeIdentifier).join(', ')}) VALUES (${values.map((_, index) => `$${index + 1}`).join(', ')}) ${onConflict}`,
-        values,
-      );
-    });
+    await global.testDataSource.query(
+      `INSERT INTO ${historyTable(name)} (${columns.map(escapeIdentifier).join(', ')}) VALUES (${values.map((_, index) => `$${index + 1}`).join(', ')}) ${onConflict}`,
+      values,
+    );
   };
 
   const insertThread = async ({
@@ -163,10 +161,6 @@ describe('Admin panel chat thread messages (integration)', () => {
   };
 
   beforeAll(async () => {
-    storage = getAppProviderByClassName<AgentHistoryUpgradeStorageService>(
-      'AgentHistoryUpgradeStorageService',
-    );
-
     const [firstUserWorkspace] = await global.testDataSource.query(
       `SELECT "workspaceMember".id AS "workspaceMemberId"
        FROM core."userWorkspace" "userWorkspace"
@@ -228,20 +222,18 @@ describe('Admin panel chat thread messages (integration)', () => {
   });
 
   afterAll(async () => {
-    await storage.run(SEED_APPLE_WORKSPACE_ID, async (context) => {
-      for (const { name, ids } of [
-        { name: 'agentMessagePart' as const, ids: seededPartIds },
-        { name: 'agentMessage' as const, ids: seededMessageIds },
-        { name: 'agentChatThread' as const, ids: seededThreadIds },
-      ]) {
-        if (ids.length > 0) {
-          await context.manager.query(
-            `DELETE FROM ${context.table(name)} WHERE id = ANY($1)`,
-            [ids],
-          );
-        }
+    for (const { name, ids } of [
+      { name: 'agentMessagePart' as const, ids: seededPartIds },
+      { name: 'agentMessage' as const, ids: seededMessageIds },
+      { name: 'agentChatThread' as const, ids: seededThreadIds },
+    ]) {
+      if (ids.length > 0) {
+        await global.testDataSource.query(
+          `DELETE FROM ${historyTable(name)} WHERE id = ANY($1)`,
+          [ids],
+        );
       }
-    });
+    }
   });
 
   describe('getAdminChatThreadMessages', () => {

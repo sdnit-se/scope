@@ -25,8 +25,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_WORKSPACE_DISCOVERABILITY_TO_WORKSPACE_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-19/add-workspace-discoverability-to-workspace-upgrade-command-name.constant';
-import { ADD_CAMPAIGN_TRACKING_FLAGS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-44/add-campaign-tracking-flags-upgrade-command-name.constant';
 import { ADD_WORKSPACE_CHAT_ASSISTANT_MODES_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-54/add-workspace-chat-assistant-modes-upgrade-command-name.constant';
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
 import { ApiKeyEntity } from 'src/engine/core-modules/api-key/api-key.entity';
@@ -126,23 +124,13 @@ export class WorkspaceEntity {
   @Column({ default: true })
   isPublicInviteLinkEnabled: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_CAMPAIGN_TRACKING_FLAGS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ default: false })
   isCampaignClickTrackingEnabled: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_CAMPAIGN_TRACKING_FLAGS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ default: false })
   isCampaignOpenTrackingEnabled: boolean;
 
   @Field(() => WorkspaceDiscoverability)
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_WORKSPACE_DISCOVERABILITY_TO_WORKSPACE_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enumName: 'workspace_discoverability_enum',
@@ -309,10 +297,6 @@ export class WorkspaceEntity {
   isInternalMessagesImportEnabled: boolean;
 
   @Field(() => [String], { nullable: true })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.43.0_AddWorkspaceAllowedIframeOriginsFastInstanceCommand_1790232481570',
-  })
   @Column({ type: 'varchar', array: true, default: '{}' })
   allowedIframeOrigins: string[];
 

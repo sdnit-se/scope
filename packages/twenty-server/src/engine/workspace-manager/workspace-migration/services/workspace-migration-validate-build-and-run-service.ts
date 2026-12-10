@@ -282,7 +282,6 @@ export class WorkspaceMigrationValidateBuildAndRunService {
    * side-effect engine landed in v2.19. These commands declare their operation
    * matrix literally and must not flow through expandWithSideEffects, which
    * would inject engine-owned companions and collide on reserved identifiers.
-   * See packages/twenty-server/docs/UPGRADE_COMMANDS.md.
    */
   public async validateBuildAndRunLegacyWorkspaceMigration({
     allFlatEntityOperationByMetadataName,

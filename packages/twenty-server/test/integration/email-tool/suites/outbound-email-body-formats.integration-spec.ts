@@ -4,25 +4,15 @@ import { isNonEmptyString } from '@sniptt/guards';
 import {
   EMAIL_DOCUMENT_SCHEMA_VERSION,
   type EmailDocument,
-  parseCanonicalEmailDocument,
-  parseJson,
 } from 'twenty-shared/utils';
 
-import { type ConvertWorkflowEmailBodiesToEmailDocumentsCommand } from 'src/database/commands/upgrade-version-command/2-47/2-47-workspace-command-1791811310066-convert-workflow-email-bodies-to-email-documents.command';
 import { EmailConnectionSecurity } from 'src/engine/core-modules/imap-smtp-caldav-connection/enums/email-connection-security.enum';
 import { type SendEmailTool } from 'src/engine/core-modules/tool/tools/email-tool/send-email-tool';
 import { type EmailToolInput } from 'src/engine/core-modules/tool/tools/email-tool/types/email-tool-input.type';
 import { MessageChannelEntity } from 'src/engine/metadata-modules/message-channel/entities/message-channel.entity';
-import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
-import { type WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager';
-import { getWorkspaceSchemaName } from 'src/engine/workspace-datasource/utils/get-workspace-schema-name.util';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
 import { USER_WORKSPACE_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-user-workspaces.util';
 
-import {
-  deleteLegacyWorkspaceWorkflowRecords,
-  linkCoreWorkflowToLegacyWorkspaceIds,
-} from 'test/integration/graphql/suites/workflow/utils/core-workflow.util';
 import {
   runWorkflowActionStep,
   type WorkflowActionStepRun,
@@ -62,23 +52,6 @@ const findPersistedMessageText = async (subject: string) => {
   );
 
   return message?.text;
-};
-
-const WORKSPACE_SCHEMA = getWorkspaceSchemaName(SEED_APPLE_WORKSPACE_ID);
-
-const EMAIL_STEP_BODY_PATH = `jsonb_path_query_first(steps, '$[*] ? (@.type == "SEND_EMAIL" || @.type == "DRAFT_EMAIL").settings.input.body') #>> '{}'`;
-
-const readStoredBodies = async (coreWorkflowVersionId: string) => {
-  const [workspaceRow] = await global.testDataSource.query(
-    `SELECT ${EMAIL_STEP_BODY_PATH} AS body FROM "${WORKSPACE_SCHEMA}"."workflowVersion" WHERE "coreWorkflowVersionId" = $1`,
-    [coreWorkflowVersionId],
-  );
-  const [coreRow] = await global.testDataSource.query(
-    `SELECT ${EMAIL_STEP_BODY_PATH} AS body FROM core."workflowVersion" WHERE "id" = $1`,
-    [coreWorkflowVersionId],
-  );
-
-  return { workspaceBody: workspaceRow.body, coreBody: coreRow.body };
 };
 
 const storeBodyAsBeforeTheUpgrade = async (
@@ -391,176 +364,5 @@ describe('Outbound email body formats (integration)', () => {
 
       expect(result.success).toBe(true);
     }, 300000);
-  });
-
-  describe('upgrade command', () => {
-    const legacyWorkspaceWorkflowIds: string[] = [];
-
-    const linkLegacyWorkspaceCopy = async (coreWorkflowVersionId: string) => {
-      const [{ coreWorkflowId }] = await global.testDataSource.query(
-        `SELECT "coreWorkflowId" FROM core."workflowVersion" WHERE id = $1`,
-        [coreWorkflowVersionId],
-      );
-      const { workspaceWorkflowId } =
-        await linkCoreWorkflowToLegacyWorkspaceIds({
-          coreWorkflowId,
-          withWorkspaceRecords: true,
-        });
-
-      legacyWorkspaceWorkflowIds.push(workspaceWorkflowId);
-    };
-
-    afterAll(async () => {
-      for (const workspaceWorkflowId of legacyWorkspaceWorkflowIds) {
-        await deleteLegacyWorkspaceWorkflowRecords({ workspaceWorkflowId });
-      }
-    });
-
-    const runUpgradeCommand = (dryRun: boolean) =>
-      getAppProviderByClassName<WorkspaceOrmManager>(
-        'WorkspaceOrmManager',
-      ).executeInWorkspaceContext(
-        () =>
-          getAppProviderByClassName<ConvertWorkflowEmailBodiesToEmailDocumentsCommand>(
-            'ConvertWorkflowEmailBodiesToEmailDocumentsCommand',
-          ).runOnWorkspace({
-            workspaceId: SEED_APPLE_WORKSPACE_ID,
-            options: { dryRun },
-            index: 0,
-            total: 1,
-            dataSource: global.testDataSource,
-          }),
-        buildSystemAuthContext(SEED_APPLE_WORKSPACE_ID),
-      );
-
-    const convertStoredBodyBeforeRun =
-      (legacyBody: string) => async (coreWorkflowVersionId: string) => {
-        await linkLegacyWorkspaceCopy(coreWorkflowVersionId);
-
-        expect(await readStoredBodies(coreWorkflowVersionId)).toEqual({
-          workspaceBody: legacyBody,
-          coreBody: legacyBody,
-        });
-
-        await runUpgradeCommand(true);
-
-        expect(await readStoredBodies(coreWorkflowVersionId)).toEqual({
-          workspaceBody: legacyBody,
-          coreBody: legacyBody,
-        });
-
-        await runUpgradeCommand(false);
-
-        const convertedBodies = await readStoredBodies(coreWorkflowVersionId);
-
-        expect(convertedBodies.coreBody).toBe(convertedBodies.workspaceBody);
-        expect(
-          parseCanonicalEmailDocument(
-            parseJson<unknown>(convertedBodies.workspaceBody),
-          ).success,
-        ).toBe(true);
-
-        await runUpgradeCommand(false);
-
-        expect(await readStoredBodies(coreWorkflowVersionId)).toEqual(
-          convertedBodies,
-        );
-      };
-
-    it('converts the core and workspace copies each from its own steps', async () => {
-      const readEmailStepNames = async (coreWorkflowVersionId: string) => {
-        const selectEmailStepName = `jsonb_path_query_first(steps, '$[*] ? (@.type == "SEND_EMAIL").name') #>> '{}'`;
-        const [workspaceRow] = await global.testDataSource.query(
-          `SELECT ${selectEmailStepName} AS name FROM "${WORKSPACE_SCHEMA}"."workflowVersion" WHERE "coreWorkflowVersionId" = $1`,
-          [coreWorkflowVersionId],
-        );
-        const [coreRow] = await global.testDataSource.query(
-          `SELECT ${selectEmailStepName} AS name FROM core."workflowVersion" WHERE "id" = $1`,
-          [coreWorkflowVersionId],
-        );
-
-        return { workspaceName: workspaceRow.name, coreName: coreRow.name };
-      };
-
-      await runSendEmailWorkflow({
-        body: '<p>Hello</p>',
-        beforeRun: async (coreWorkflowVersionId) => {
-          await linkLegacyWorkspaceCopy(coreWorkflowVersionId);
-          await global.testDataSource.query(
-            `UPDATE core."workflowVersion"
-             SET steps = jsonb_set(steps, '{0,name}', '"Renamed in core only"')
-             WHERE "id" = $1`,
-            [coreWorkflowVersionId],
-          );
-          const namesBeforeUpgrade = await readEmailStepNames(
-            coreWorkflowVersionId,
-          );
-
-          await runUpgradeCommand(false);
-
-          expect(await readEmailStepNames(coreWorkflowVersionId)).toEqual(
-            namesBeforeUpgrade,
-          );
-          expect(namesBeforeUpgrade.coreName).toBe('Renamed in core only');
-
-          const { workspaceBody, coreBody } = await readStoredBodies(
-            coreWorkflowVersionId,
-          );
-
-          for (const body of [workspaceBody, coreBody]) {
-            expect(
-              parseCanonicalEmailDocument(parseJson<unknown>(body)).success,
-            ).toBe(true);
-          }
-        },
-      });
-    }, 300000);
-
-    it.each([
-      {
-        kind: 'plain text with variables',
-        body: 'Hi {{trigger.name}},\n\nSee you soon',
-        payload: { name: 'Tom & <Jerry>' },
-      },
-      {
-        kind: 'HTML with raw variable values',
-        body: '<p>Hello {{trigger.name}}</p>',
-        payload: { name: '<b>Ada</b>' },
-      },
-      {
-        kind: 'a single variable holding HTML',
-        body: '{{trigger.html}}',
-        payload: { html: '<h1>Report</h1><p>All good</p>' },
-      },
-      {
-        kind: 'a versionless document',
-        body: JSON.stringify({
-          type: 'doc',
-          content: [
-            { type: 'paragraph', content: [{ type: 'text', text: 'Hi' }] },
-          ],
-        }),
-        payload: {},
-      },
-    ])(
-      'sends the same email from a stored body made of $kind before and after the upgrade',
-      async ({ body, payload }) => {
-        const beforeUpgrade = await runSendEmailWorkflow({
-          body,
-          payload,
-        });
-        const afterUpgrade = await runSendEmailWorkflow({
-          body,
-          payload,
-          beforeRun: convertStoredBodyBeforeRun(body),
-        });
-
-        expect(afterUpgrade.sanitizedHtmlBody).toBe(
-          beforeUpgrade.sanitizedHtmlBody,
-        );
-        expect(afterUpgrade.plainTextBody).toBe(beforeUpgrade.plainTextBody);
-      },
-      600000,
-    );
   });
 });

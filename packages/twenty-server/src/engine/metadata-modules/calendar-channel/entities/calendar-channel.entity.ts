@@ -20,7 +20,6 @@ import {
   WebhookSubscriptionStatus,
 } from 'twenty-shared/types';
 
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { ConnectedAccountEntity } from 'src/engine/metadata-modules/connected-account/entities/connected-account.entity';
 import { WorkspaceRelatedEntity } from 'src/engine/workspace-manager/types/workspace-related-entity.type';
 
@@ -90,10 +89,6 @@ export class CalendarChannelEntity extends WorkspaceRelatedEntity {
   contactAutoCreationPolicy: CalendarChannelContactAutoCreationPolicy;
 
   @Column({ type: 'boolean', nullable: false, default: false })
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      '2.49.0_AddExcludePrivateEventsToCalendarChannelFastInstanceCommand_1792319637000',
-  })
   excludePrivateEvents: boolean;
 
   @Column({ type: 'boolean', nullable: false, default: true })

@@ -11,8 +11,6 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { ADD_AGENT_CHAT_CHANNEL_NAVIGATION_MENU_ITEM_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-51/add-agent-chat-channel-navigation-menu-item-upgrade-command-name.constant';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { AgentChatChannelEntity } from 'src/engine/metadata-modules/agent-chat-channel/entities/agent-chat-channel.entity';
 import { ObjectMetadataEntity } from 'src/engine/metadata-modules/object-metadata/object-metadata.entity';
@@ -149,10 +147,6 @@ export class NavigationMenuItemEntity
   @JoinColumn({ name: 'agentChatChannelId' })
   agentChatChannel: Relation<AgentChatChannelEntity> | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_AGENT_CHAT_CHANNEL_NAVIGATION_MENU_ITEM_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   agentChatChannelId: string | null;
 

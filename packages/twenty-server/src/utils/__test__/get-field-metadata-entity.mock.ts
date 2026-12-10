@@ -52,8 +52,6 @@ export const getMockFieldMetadataEntity = <
     relationTargetObjectMetadata: null,
     relationTargetObjectMetadataId: null,
     overrides: null,
-    standardOverrides:
-      null as unknown as FieldMetadataEntity['standardOverrides'],
     id: faker.string.uuid(),
     name: 'defaultFieldMetadataName',
     label: 'Default field metadata entity label',
@@ -64,7 +62,6 @@ export const getMockFieldMetadataEntity = <
     createdAt: new Date(),
     updatedAt: new Date(),
     isActive: true,
-    isCustom: false,
     isUIReadOnly: false,
     application: {} as ApplicationEntity,
     applicationId: faker.string.uuid(),

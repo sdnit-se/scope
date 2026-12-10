@@ -18,22 +18,12 @@ import {
 } from 'twenty-shared/types';
 import { type ObjectPermissionAction } from 'twenty-shared/application';
 
-import { ADD_OBJECT_METADATA_DISABLED_OBJECT_PERMISSION_ACTIONS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-53/add-object-metadata-disabled-object-permission-actions-upgrade-command-name.constant';
-import { ADD_OBJECT_METADATA_SHARING_REACH_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-45/add-object-metadata-sharing-reach-upgrade-command-name.constant';
-import { ADD_METADATA_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-19/add-metadata-overrides-column-upgrade-command-name.constant';
-import { ADD_METADATA_WRITABILITY_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-32/add-metadata-writability-upgrade-command-name.constant';
-import { ADD_OBJECT_METADATA_OPEN_RECORD_IN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-27/add-object-metadata-open-record-in-upgrade-command-name.constant';
-import { ADD_OBJECT_METADATA_READABILITY_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-39/add-object-metadata-readability-upgrade-command-name.constant';
-import { ADD_OBJECT_METADATA_READABILITY_PARENT_FIELDS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-41/add-object-metadata-readability-parent-fields-upgrade-command-name.constant';
-import { DROP_METADATA_STANDARD_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/drop-metadata-standard-overrides-column-upgrade-command-name.constant';
 import { type WorkspaceEntityDuplicateCriteria } from 'src/engine/api/graphql/workspace-query-builder/types/workspace-entity-duplicate-criteria.type';
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { WasRemovedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-removed-in-upgrade.decorator';
 import { CommandMenuItemEntity } from 'src/engine/metadata-modules/command-menu-item/entities/command-menu-item.entity';
 import { FieldMetadataEntity } from 'src/engine/metadata-modules/field-metadata/field-metadata.entity';
 import { IndexMetadataEntity } from 'src/engine/metadata-modules/index-metadata/index-metadata.entity';
 import { NavigationMenuItemEntity } from 'src/engine/metadata-modules/navigation-menu-item/entities/navigation-menu-item.entity';
-import { RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME } from 'src/engine/metadata-modules/object-metadata/constants/rename-is-ui-read-only-to-is-ui-editable-upgrade-command-name.constant';
 import { type ObjectMetadataOverrides } from 'src/engine/metadata-modules/object-metadata/types/object-metadata-overrides.type';
 import { FieldPermissionEntity } from 'src/engine/metadata-modules/object-permission/field-permission/field-permission.entity';
 import { ObjectPermissionEntity } from 'src/engine/metadata-modules/object-permission/object-permission.entity';
@@ -86,9 +76,6 @@ export class ObjectMetadataEntity
   @Column({ nullable: true, type: 'text' })
   color: string | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_OBJECT_METADATA_OPEN_RECORD_IN_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(ObjectOpenRecordIn),
@@ -96,34 +83,14 @@ export class ObjectMetadataEntity
   })
   openRecordIn: ObjectOpenRecordIn;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_METADATA_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME,
-  })
   @Column({ type: 'jsonb', nullable: true })
   overrides: JsonbProperty<AuthoredOverrides<ObjectMetadataOverrides>> | null;
-
-  /**
-   * @deprecated Please use `overrides` instead.
-   */
-  @WasRemovedInUpgrade({
-    upgradeCommandName:
-      DROP_METADATA_STANDARD_OVERRIDES_COLUMN_UPGRADE_COMMAND_NAME,
-  })
-  @Column({ type: 'jsonb', nullable: true })
-  standardOverrides: WasRemovedInUpgrade<JsonbProperty<ObjectMetadataOverrides> | null>;
 
   /**
    * @deprecated
    */
   @Column({ nullable: false })
   targetTableName: string;
-
-  @WasRemovedInUpgrade({
-    upgradeCommandName:
-      '2.12.0_DropIsCustomFromObjectAndFieldMetadataFastInstanceCommand_1780579070012',
-  })
-  @Column({ type: 'boolean', default: false })
-  isCustom: WasRemovedInUpgrade<boolean>;
 
   @Column({ default: false })
   isRemote: boolean;
@@ -134,10 +101,6 @@ export class ObjectMetadataEntity
   @Column({ default: false })
   isSystem: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME,
-  })
   @Column({ default: true })
   isUIEditable: boolean;
 
@@ -145,16 +108,9 @@ export class ObjectMetadataEntity
   @Column({ type: 'boolean', default: false })
   isUIReadOnly: WasRemovedInUpgrade<boolean>;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      RENAME_IS_UI_READ_ONLY_TO_IS_UI_EDITABLE_UPGRADE_COMMAND_NAME,
-  })
   @Column({ default: true })
   isUICreatable: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_METADATA_WRITABILITY_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(MetadataWritability),
@@ -162,9 +118,6 @@ export class ObjectMetadataEntity
   })
   writability: MetadataWritability;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_OBJECT_METADATA_READABILITY_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(MetadataReadability),
@@ -172,16 +125,9 @@ export class ObjectMetadataEntity
   })
   readability: MetadataReadability;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_OBJECT_METADATA_READABILITY_PARENT_FIELDS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid', array: true })
   readabilityParentFieldUniversalIdentifiers: string[] | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_OBJECT_METADATA_SHARING_REACH_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     type: 'enum',
     enum: Object.values(ObjectSharingReach),
@@ -189,10 +135,6 @@ export class ObjectMetadataEntity
   })
   sharingReach: ObjectSharingReach;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_OBJECT_METADATA_DISABLED_OBJECT_PERMISSION_ACTIONS_UPGRADE_COMMAND_NAME,
-  })
   @Column({ type: 'jsonb', nullable: true })
   disabledObjectPermissionActions: JsonbProperty<
     ObjectPermissionAction[]

@@ -24,13 +24,8 @@ import {
   ViewVisibility,
 } from 'twenty-shared/types';
 
-import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { WasRemovedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-removed-in-upgrade.decorator';
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
-import { ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-15/is-system-side-effect-upgrade-command-name.constant';
-import { ADD_VIEW_KANBAN_COLUMN_WIDTH_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-15/add-view-kanban-column-width-upgrade-command-name.constant';
-import { ADD_CALENDAR_END_FIELD_METADATA_ID_TO_VIEW_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-22/add-calendar-end-field-metadata-id-to-view-upgrade-command-name.constant';
-import { ADD_VIEW_GROUP_LOAD_LIMIT_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-42/add-view-group-load-limit-upgrade-command-name.constant';
 import { DROP_IS_CUSTOM_FROM_AGENT_SKILL_VIEW_INDEX_AND_AGENT_CHAT_CHANNEL_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-54/drop-is-custom-from-agent-skill-view-index-and-agent-chat-channel-upgrade-command-name.constant';
 import { FieldMetadataEntity } from 'src/engine/metadata-modules/field-metadata/field-metadata.entity';
 import { NavigationMenuItemEntity } from 'src/engine/metadata-modules/navigation-menu-item/entities/navigation-menu-item.entity';
@@ -190,10 +185,6 @@ export class ViewEntity
   @JoinColumn({ name: 'calendarFieldMetadataId' })
   calendarFieldMetadata: Relation<FieldMetadataEntity> | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName:
-      ADD_CALENDAR_END_FIELD_METADATA_ID_TO_VIEW_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'uuid' })
   calendarEndFieldMetadataId: string | null;
 
@@ -225,15 +216,9 @@ export class ViewEntity
   @Column({ nullable: false, default: false, type: 'boolean' })
   shouldHideEmptyGroups: boolean;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_VIEW_KANBAN_COLUMN_WIDTH_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: true, type: 'int', default: null })
   kanbanColumnWidth: number | null;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_VIEW_GROUP_LOAD_LIMIT_UPGRADE_COMMAND_NAME,
-  })
   @Column({
     nullable: false,
     type: 'int',
@@ -261,9 +246,6 @@ export class ViewEntity
   })
   visibility: ViewVisibility;
 
-  @WasIntroducedInUpgrade({
-    upgradeCommandName: ADD_IS_SYSTEM_SIDE_EFFECT_UPGRADE_COMMAND_NAME,
-  })
   @Column({ nullable: false, default: false, type: 'boolean' })
   isSystemSideEffect: boolean;
 
@@ -306,13 +288,3 @@ export class ViewEntity
   )
   navigationMenuItems: Relation<NavigationMenuItemEntity[]>;
 }
-
-const VIEW_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME =
-  '2.12.0_ViewOverridableEntityFastInstanceCommand_1781114009075';
-
-WasIntroducedInUpgrade({
-  upgradeCommandName: VIEW_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME,
-})(ViewEntity.prototype, 'overrides');
-WasIntroducedInUpgrade({
-  upgradeCommandName: VIEW_OVERRIDABLE_COLUMNS_UPGRADE_COMMAND_NAME,
-})(ViewEntity.prototype, 'isActive');
