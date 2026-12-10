@@ -1,6 +1,6 @@
 import { i18n } from '@lingui/core';
 import { I18nProvider } from '@lingui/react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useAtomValue } from 'jotai';
 
@@ -36,7 +36,7 @@ const FocusStackProbe = () => {
 };
 
 describe('ViewBarSearchInput', () => {
-  it('is always visible and searches the list as you type', async () => {
+  it('is always visible and searches the list once typing pauses', async () => {
     render(
       <BaseWrapper>
         <I18nProvider i18n={i18n}>
@@ -54,10 +54,16 @@ describe('ViewBarSearchInput', () => {
 
     await userEvent.type(searchBox, 'Saab');
 
-    expect(screen.getByRole('status')).toHaveTextContent('Saab');
+    expect(searchBox).toHaveValue('Saab');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saab'),
+    );
+    expect(searchBox).toHaveValue('Saab');
   });
 
-  it('pushes text-input focus while active and removes it on blur so j, k and other keys type freely', async () => {
+  it('pushes text-input focus while active so j, k and other keys type freely, and on blur removes it and searches at once', async () => {
     render(
       <BaseWrapper>
         <I18nProvider i18n={i18n}>
@@ -85,10 +91,11 @@ describe('ViewBarSearchInput', () => {
 
     await userEvent.type(searchBox, 'Jakob Ax');
 
-    expect(screen.getByRole('status')).toHaveTextContent('Jakob Ax');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Jakob Ax');
 
     await userEvent.click(screen.getByRole('button', { name: 'Outside' }));
 
+    expect(screen.getByRole('status')).toHaveTextContent('Jakob Ax');
     expect(screen.getByTestId('focus-top')).toHaveTextContent('empty');
   });
 });

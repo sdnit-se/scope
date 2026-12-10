@@ -5,7 +5,8 @@ export const groupArrayItemsBy = <ArrayItem, Key extends string | number>(
 ) =>
   array.reduce<Partial<Record<Key, ArrayItem[]>>>((result, item) => {
     const groupKey = computeGroupKey(item);
-    const previousGroup = result[groupKey] || [];
+    const previousGroup =
+      (Object.hasOwn(result, groupKey) && result[groupKey]) || [];
 
     return {
       ...result,

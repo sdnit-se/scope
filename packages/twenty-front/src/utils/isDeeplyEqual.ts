@@ -1,4 +1,4 @@
-import deepEqual from 'deep-equal';
+import { fastDeepEqual } from 'twenty-shared/utils';
 
 export const isDeeplyEqual = <T>(a: T, b: T, options?: { strict: boolean }) =>
-  deepEqual(a, b, options);
+  fastDeepEqual(a, b, !options?.strict);

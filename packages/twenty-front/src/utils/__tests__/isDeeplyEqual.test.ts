@@ -34,4 +34,14 @@ describe('isDeeplyEqual', () => {
     expect(isDeeplyEqual([1, 2], [1, 3])).toBe(false);
     expect(isDeeplyEqual([1, 2], [1, 2, 3])).toBe(false);
   });
+
+  it('should compare primitives with == unless strict, but never an object with a primitive', () => {
+    expect(
+      isDeeplyEqual<unknown>({ a: [null, 1] }, { a: [undefined, '1'] }),
+    ).toBe(true);
+    expect(
+      isDeeplyEqual<unknown>({ a: null }, { a: undefined }, { strict: true }),
+    ).toBe(false);
+    expect(isDeeplyEqual<unknown>([], '')).toBe(false);
+  });
 });

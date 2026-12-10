@@ -8,7 +8,7 @@ import { useIsRecordFieldReadOnly } from '@/object-record/read-only/hooks/useIsR
 import { RecordFieldsScopeContextProvider } from '@/object-record/record-field-list/contexts/RecordFieldsScopeContext';
 import { RecordDetailRecordsListContainer } from '@/object-record/record-field-list/record-detail-section/components/RecordDetailRecordsListContainer';
 import { RecordDetailRelationRecordsListItem } from '@/object-record/record-field-list/record-detail-section/relation/components/RecordDetailRelationRecordsListItem';
-import { RecordDetailRelationRecordsListItemEffect } from '@/object-record/record-field-list/record-detail-section/relation/components/RecordDetailRelationRecordsListItemEffect';
+import { RecordDetailRelationRecordsListEffect } from '@/object-record/record-field-list/record-detail-section/relation/components/RecordDetailRelationRecordsListEffect';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import {
   FieldInputEventContext,
@@ -30,6 +30,7 @@ import { StyledWidgetContentContainer } from '@/ui/layout/components/WidgetConte
 import { useTargetRecord } from '@/ui/layout/contexts/useTargetRecord';
 import { SidePanelProvider } from '@/ui/layout/side-panel/contexts/SidePanelContext';
 import { isDefined } from 'twenty-shared/utils';
+import { groupArrayItemsBy } from '~/utils/array/groupArrayItemsBy';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 const StyledShowMoreButtonContainer = styled.div`
@@ -137,6 +138,12 @@ export const FieldWidgetRelationRecordsCard = ({
   }
 
   const visibleRelationRecords = relationRecords.slice(0, visibleItemsCount);
+  const visibleRelationRecordsByObjectNameSingular = Object.entries(
+    groupArrayItemsBy(
+      visibleRelationRecords,
+      ({ objectNameSingular }) => objectNameSingular,
+    ),
+  );
   // Nested relations are capped server-side, so the loaded records can undercount.
   const totalRecordsCount = Math.max(
     relationRecordsTotalCount ?? 0,
@@ -161,15 +168,20 @@ export const FieldWidgetRelationRecordsCard = ({
           <FieldInputEventContext.Provider value={{ onSubmit: handleSubmit }}>
             <StyledWidgetContentContainer>
               <RecordDetailRecordsListContainer>
+                {visibleRelationRecordsByObjectNameSingular.map(
+                  ([objectNameSingular, records = []]) => (
+                    <RecordDetailRelationRecordsListEffect
+                      key={objectNameSingular}
+                      relationObjectMetadataNameSingular={objectNameSingular}
+                      relationRecordIds={records.map(({ record }) => record.id)}
+                    />
+                  ),
+                )}
                 {visibleRelationRecords.map(
                   ({ record, objectNameSingular, fieldMetadataId }) => (
                     <Fragment
                       key={`${objectNameSingular}-${record.id}-${fieldMetadataId}`}
                     >
-                      <RecordDetailRelationRecordsListItemEffect
-                        relationRecordId={record.id}
-                        relationObjectMetadataNameSingular={objectNameSingular}
-                      />
                       <RecordDetailRelationRecordsListItem
                         isExpanded={expandedItem === record.id}
                         onClick={handleItemClick}

@@ -19,4 +19,10 @@ describe('groupArrayItemsBy', () => {
       vegetable: [{ id: '3', type: 'vegetable', value: 'carrot' }],
     });
   });
+
+  it('groups under keys that name Object.prototype members', () => {
+    expect(groupArrayItemsBy(['constructor'], (key) => key)).toEqual({
+      constructor: ['constructor'],
+    });
+  });
 });
