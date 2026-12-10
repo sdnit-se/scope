@@ -7,9 +7,14 @@ const hasCustomMethod = (
   typeof value[methodName] === 'function' &&
   value[methodName] !== Object.prototype[methodName];
 
+const isNonNullObject = (value: unknown) =>
+  typeof value === 'object' && value !== null;
+
+// isLoose compares primitives with ==, so null equals undefined, as the deep-equal package does by default.
 export const fastDeepEqual = (
   firstValue: unknown,
   secondValue: unknown,
+  isLoose = false,
 ): boolean => {
   if (firstValue === secondValue) return true;
 
@@ -28,7 +33,8 @@ export const fastDeepEqual = (
       if (firstArray.length !== secondArray.length) return false;
 
       for (let index = firstArray.length; index-- !== 0;) {
-        if (!fastDeepEqual(firstArray[index], secondArray[index])) return false;
+        if (!fastDeepEqual(firstArray[index], secondArray[index], isLoose))
+          return false;
       }
 
       return true;
@@ -42,7 +48,7 @@ export const fastDeepEqual = (
       }
 
       for (const [key, value] of firstValue.entries()) {
-        if (!fastDeepEqual(value, secondValue.get(key))) return false;
+        if (!fastDeepEqual(value, secondValue.get(key), isLoose)) return false;
       }
 
       return true;
@@ -111,6 +117,7 @@ export const fastDeepEqual = (
         !fastDeepEqual(
           (firstValue as Record<string, unknown>)[key],
           (secondValue as Record<string, unknown>)[key],
+          isLoose,
         )
       ) {
         return false;
@@ -118,6 +125,14 @@ export const fastDeepEqual = (
     }
 
     return true;
+  }
+
+  if (isLoose) {
+    return (
+      !isNonNullObject(firstValue) &&
+      !isNonNullObject(secondValue) &&
+      firstValue == secondValue
+    );
   }
 
   // true if both NaN, false otherwise
