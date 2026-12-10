@@ -441,8 +441,9 @@ const handlers = (services: McpServices) => {
             : null,
         };
       }),
-    search: ({ query, objects, limit = 20 }) =>
+    search: ({ query, objects, limit: wanted = 20 }) =>
       run(async ({ authContext }) => {
+        const limit = Math.min(wanted, 100);
         const { flatObjectMetadataMaps, flatFieldMetadataMaps } =
           await services.maps.getOrRecomputeManyOrAllFlatEntityMaps({
             workspaceId: authContext.workspace.id,
@@ -455,7 +456,7 @@ const handlers = (services: McpServices) => {
             ).filter(isDefined),
             flatFieldMetadataMaps,
             searchInput: query,
-            limit: Math.min(limit, 100),
+            limit,
             includedObjectNameSingulars: objects ? [...objects] : undefined,
           });
         const ranked = found.flatMap(({ objectMetadataItem, records }) =>
@@ -526,22 +527,25 @@ const handlers = (services: McpServices) => {
         ).results;
       }),
     restore: ({ object, id, filter }) =>
-      write(
-        object,
-        async (context) =>
-          (
-            await services.many.restore.execute(
-              {
-                filter: asFilter({
-                  ...(isDefined(id) ? { id: { eq: id } } : filter),
-                  deletedAt: { is: 'NOT_NULL' },
-                }),
-                selectedFields: { id: true },
-              },
-              context,
-            )
-          ).results,
-      ),
+      write(object, async (context) => {
+        const target = isDefined(id) ? { id: { eq: id } } : filter;
+
+        if (!isDefined(target) || Object.keys(target).length === 0) {
+          throw new Error('restore needs an id or a filter');
+        }
+
+        return (
+          await services.many.restore.execute(
+            {
+              filter: asFilter({
+                and: [target, { deletedAt: { is: 'NOT_NULL' } }],
+              }),
+              selectedFields: { id: true },
+            },
+            context,
+          )
+        ).results;
+      }),
     metadata: (request) => metadataApi(request, 'query'),
     configure: (request) => metadataApi(request),
   });

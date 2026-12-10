@@ -193,11 +193,18 @@ describe('MCP toolkit', () => {
 
     expect(services.many.restore.execute).toHaveBeenCalledWith(
       {
-        filter: { id: { eq: 'p-1' }, deletedAt: { is: 'NOT_NULL' } },
+        filter: {
+          and: [{ id: { eq: 'p-1' } }, { deletedAt: { is: 'NOT_NULL' } }],
+        },
         selectedFields: { id: true },
       },
       queryRunnerContext,
     );
+
+    const untargeted = await call('restore', { object: 'person' });
+
+    expect(untargeted.isError).toBe(true);
+    expect(services.many.restore.execute).toHaveBeenCalledTimes(1);
   });
 
   it('reports a refused write as a tool error', async () => {

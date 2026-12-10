@@ -16,6 +16,7 @@ import { type Request, type Response } from 'express';
 import { Readable } from 'node:stream';
 import { type ReadableStream } from 'node:stream/web';
 import { ApiPath } from 'twenty-shared/types';
+import { isNonEmptyString } from '@sniptt/guards';
 import { isDefined } from 'twenty-shared/utils';
 
 import { CommonCreateManyQueryRunnerService } from 'src/engine/api/common/common-query-runners/common-create-many-query-runner/common-create-many-query-runner.service';
@@ -33,6 +34,8 @@ import { AuthRestApiExceptionFilter } from 'src/engine/core-modules/auth/filters
 import { buildWorkspaceAuthContextFromRequest } from 'src/engine/core-modules/auth/utils/build-workspace-auth-context-from-request.util';
 import { CommonApiContextBuilderService } from 'src/engine/core-modules/record-crud/services/common-api-context-builder.service';
 import { SearchService } from 'src/engine/core-modules/search/services/search.service';
+import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twenty-config.service';
+import { isRequestOriginAllowed } from 'src/engine/core-modules/user-session/utils/is-request-origin-allowed.util';
 import { AuthPrincipalGuard } from 'src/engine/guards/auth-principal.guard';
 import { NoPermissionGuard } from 'src/engine/guards/no-permission.guard';
 import { WorkspaceNotSuspendedGuard } from 'src/engine/guards/workspace-not-suspended.guard';
@@ -118,14 +121,36 @@ export class McpHandler {
 )
 @UseFilters(AuthRestApiExceptionFilter)
 export class McpController {
-  constructor(private readonly mcp: McpHandler) {}
+  constructor(
+    private readonly mcp: McpHandler,
+    private readonly twentyConfigService: TwentyConfigService,
+  ) {}
 
   @All()
   async serve(@Req() request: Request, @Res() response: Response) {
+    const origin = request.headers.origin;
+
+    // The MCP transport spec requires refusing a foreign Origin whatever the credential (DNS rebinding).
+    if (
+      isNonEmptyString(origin) &&
+      !isRequestOriginAllowed({
+        origin,
+        request,
+        twentyConfigService: this.twentyConfigService,
+      })
+    ) {
+      response.status(403).json({
+        statusCode: 403,
+        messages: ['Request origin is not allowed'],
+        error: 'ORIGIN_NOT_ALLOWED',
+      });
+
+      return;
+    }
+
     const aborted = new AbortController();
     const headers = new Headers();
 
-    // CookieSessionCsrfMiddleware has already enforced the origin policy.
     for (let index = 0; index < request.rawHeaders.length; index += 2) {
       if (
         !/^(content-length|transfer-encoding|origin)$/i.test(
