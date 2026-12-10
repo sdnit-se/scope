@@ -5,8 +5,9 @@ import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentTyp
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
 import { styled } from '@linaria/react';
 import { useLingui } from '@lingui/react/macro';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { SearchInput } from 'twenty-ui/components/input';
+import { useDebouncedCallback } from 'use-debounce';
 
 const StyledContainer = styled.div`
   width: 220px;
@@ -19,6 +20,14 @@ export const ViewBarSearchInput = () => {
   const [anyFieldFilterValue, setAnyFieldFilterValue] = useAtomComponentState(
     anyFieldFilterValueComponentState,
   );
+
+  // Each change of the search queries the list and its counts, so typed text waits for a pause.
+  const [typedValue, setTypedValue] = useState<string | null>(null);
+
+  const applyTypedValue = useDebouncedCallback((value: string) => {
+    setAnyFieldFilterValue(value);
+    setTypedValue(null);
+  }, 300);
 
   const { pushFocusItemToFocusStack } = usePushFocusItemToFocusStack();
   const { removeFocusItemFromFocusStackById } =
@@ -45,6 +54,7 @@ export const ViewBarSearchInput = () => {
   };
 
   const handleBlur = () => {
+    applyTypedValue.flush();
     removeFocusItemFromFocusStackById({ focusId });
   };
 
@@ -52,9 +62,12 @@ export const ViewBarSearchInput = () => {
     <StyledContainer>
       <SearchInput
         size="sm"
-        value={anyFieldFilterValue}
+        value={typedValue ?? anyFieldFilterValue}
         placeholder={t`Search`}
-        onChange={(event) => setAnyFieldFilterValue(event.target.value)}
+        onChange={(event) => {
+          setTypedValue(event.target.value);
+          applyTypedValue(event.target.value);
+        }}
         onFocus={handleFocus}
         onBlur={handleBlur}
       />
