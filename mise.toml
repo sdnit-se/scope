@@ -107,3 +107,31 @@ run = [
     test/integration/graphql/suites/file-upload/ test/integration/workflow-actions/send-email/ test/integration/mcp/
   ''',
 ]
+
+[tasks."check:rust"]
+description = "Format, lint, budget and test the Rust workspace, and fail when the front end's Scope types are stale; the tests need a Postgres 16 at SCOPE_TEST_DATABASE_URL"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo test --locked",
+  "cargo run -q --locked -p scope -- schema | node packages/twenty-front/scripts/scope-types.mjs | diff -u packages/twenty-front/src/generated/scope.ts - || (echo 'The Scope types are stale. Run: mise run types:scope' && false)",
+]
+
+[tasks."types:scope"]
+description = "Rewrite the front end's Scope types from the Rust server's operations"
+run = "cargo run -q --locked -p scope -- schema | node packages/twenty-front/scripts/scope-types.mjs > packages/twenty-front/src/generated/scope.ts"
+
+[tasks."twenty:snapshot"]
+description = "Rewrite crates/twenty/schema.sql from a real Twenty at this commit; needs an empty Postgres 16 at PG_DATABASE_URL, a Redis at REDIS_URL, a built twenty-server, and pg_dump 16 (or PG_DUMP)"
+dir = "packages/twenty-server"
+env = { NODE_ENV = "development", APP_SECRET = "twenty-snapshot", IS_BILLING_ENABLED = "false" }
+run = [
+  "node dist/database/scripts/setup-db.js",
+  "node dist/command/command.js run-instance-commands --force --include-slow",
+  "node dist/command/command.js cache:flush",
+  "node dist/command/command.js workspace:seed:dev --light",
+  '''
+  ${PG_DUMP:-pg_dump} --schema-only --no-owner --no-privileges --no-comments -n 'workspace_*' -n public -e '*' -d "$PG_DATABASE_URL" \
+    | grep -v -e '^\\' -e '^--' | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' | cat -s > ../../crates/twenty/schema.sql
+  ''',
+]
