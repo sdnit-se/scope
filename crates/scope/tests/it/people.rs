@@ -1,0 +1,43 @@
+use model::{Actor, MemberId};
+use ops::Registry;
+use serde_json::{Value, json};
+use store::Store;
+
+use crate::db::{ANNA, twenty};
+
+async fn find(registry: &Registry, input: Value) -> Result<Value, &'static str> {
+    let actor = Actor { member: MemberId(uuid::Uuid::nil()) };
+    registry.call(actor, "people.find", input).await.map_err(|refusal| refusal.code)
+}
+
+fn names(found: &Value) -> Vec<&str> {
+    let people = found["people"].as_array().unwrap();
+    people.iter().map(|person| person["lastName"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn an_agent_pages_through_people_in_swedish_name_order_without_the_deleted_ones() {
+    let store = Store::connect(&twenty().await, None).await.unwrap();
+    let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
+    let registry = Registry { name: "scope", instructions: "", operations };
+
+    let first = find(&registry, json!({ "limit": 3 })).await.unwrap();
+    assert_eq!(names(&first), ["Berg", "", "Lund"]);
+    assert_eq!(first["people"][0]["id"], ANNA);
+    assert_eq!(first["people"][0]["company"]["name"], "Nordkraft AB");
+    assert_eq!(first["people"][0]["jobTitle"], "VD");
+    assert_eq!(first["people"][1]["firstName"], "Cecilia");
+    assert_eq!(first["people"][2]["email"], Value::Null);
+    let second = find(&registry, json!({ "limit": 3, "after": first["next"] })).await.unwrap();
+    assert_eq!(names(&second), ["Lind", "Ågren", "Holm"]);
+    assert_eq!(second["people"][0]["company"], Value::Null);
+    let last = find(&registry, json!({ "limit": 3, "after": second["next"] })).await.unwrap();
+    assert_eq!(names(&last), ["Öberg"]);
+    assert_eq!(last["people"][0]["jobTitle"], Value::Null);
+    assert_eq!(last["next"], Value::Null);
+
+    let found = find(&registry, json!({ "search": " NORDKRAFT " })).await.unwrap();
+    assert_eq!(names(&found), ["Berg"]);
+    assert_eq!(find(&registry, json!({ "limit": 0 })).await, Err("input.invalid"));
+    assert_eq!(find(&registry, json!({ "serach": "Berg" })).await, Err("input.invalid"));
+}
