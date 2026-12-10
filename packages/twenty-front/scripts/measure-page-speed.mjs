@@ -4,7 +4,7 @@
 const [cdp, origin, runs, ...paths] = process.argv.slice(2);
 const search = paths.includes('--search') ? paths.splice(paths.indexOf('--search'), 2)[1] : undefined;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
+const median = (values) => { const sorted = values.toSorted((a, b) => a - b), middle = sorted.length >> 1; return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2; };
 
 const PROBE = `if (window === top && location.protocol !== 'about:') {
   const page = (window.__pageSpeed = { longTasks: [], firstAt: null, wasHidden: document.hidden });
@@ -62,7 +62,7 @@ const waitForQuiet = async (needsFirst) => {
 };
 
 // A background tab skips rendering and throttles timers, so a load that was hidden at any point is redone.
-const load = async (url) => {
+const load = async (url, retries = 3) => {
   await send('Page.navigate', { url: 'about:blank' });
   await sleep(300);
   resetLog();
@@ -70,8 +70,9 @@ const load = async (url) => {
   const settled = await waitForQuiet(true);
   const page = await evaluate('window.__pageSpeed');
   if (page.wasHidden) {
+    if (!retries) throw new Error('the measuring tab stayed in the background; bring it to the front and run again');
     console.log('  (the tab was in the background; loading again)');
-    return load(url);
+    return load(url, retries - 1);
   }
   return {
     firstMs: page.firstAt,
