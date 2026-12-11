@@ -83,6 +83,9 @@ where
     R: for<'r> FromRow<'r, PgRow> + Send + Unpin,
 {
     let object = change.object.name();
+    if change.set.is_empty() {
+        return Err(Refusal::on("set", "input.invalid", "set must name at least one field."));
+    }
     if !actor.rights.updates.iter().any(|name| name == object) {
         return Err(Refusal::new(
             "forbidden",
@@ -164,7 +167,7 @@ where
     } else {
         transaction.rollback().await.map_err(failed)?;
     }
-    tracing::info!(target: "store", request, object, record = %change.id, ?changed, dry_run = change.dry_run, "written");
+    tracing::info!(request, object, record = %change.id, ?changed, dry_run = change.dry_run, "written");
     Ok(Written { row, changed, updated_at })
 }
 

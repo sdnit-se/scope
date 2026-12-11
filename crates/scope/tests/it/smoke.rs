@@ -1,16 +1,66 @@
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use reqwest::Url;
 use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, PgPool};
 
-use crate::db::{captured, twenty};
+use crate::db::{ANNA, captured, database};
 
-struct Running(Child);
+struct Running {
+    child: Child,
+    base: String,
+    log: PathBuf,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        let _ = self.child.kill();
+        let _ = std::fs::remove_file(&self.log);
     }
+}
+
+fn scratch(text: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("scope-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+async fn serve(url: &str, password: Option<&PathBuf>) -> Running {
+    let address = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let log = scratch("");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scope"));
+    command
+        .arg("api")
+        .env("SCOPE_DATABASE_URL", url)
+        .env("SCOPE_LISTEN", address.to_string())
+        .stdout(std::fs::File::create(&log).unwrap());
+    if let Some(password) = password {
+        command.env("SCOPE_DATABASE_PASSWORD_FILE", password);
+    }
+    let running =
+        Running { child: command.spawn().unwrap(), base: format!("http://{address}"), log };
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(address).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    running
+}
+
+async fn health(server: &Running, expected: u16) {
+    let mut status = 0;
+    for _ in 0..50 {
+        let response = reqwest::get(format!("{}/healthz", server.base)).await.unwrap();
+        status = response.status().as_u16();
+        if status == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(status, expected, "/healthz");
 }
 
 async fn mcp(base: &str, token: &str, method: &str, mut params: Value) -> Value {
@@ -35,11 +85,11 @@ async fn mcp(base: &str, token: &str, method: &str, mut params: Value) -> Value 
     answer["result"].clone()
 }
 
-async fn http(base: &str, key: &str) -> (u16, Value) {
+async fn http(base: &str, key: &str, name: &str, input: Value) -> (u16, Value) {
     let response = reqwest::Client::new()
-        .post(format!("{base}/api/people.find"))
+        .post(format!("{base}/api/{name}"))
         .bearer_auth(key)
-        .json(&json!({ "limit": 200 }))
+        .json(&input)
         .send()
         .await
         .unwrap();
@@ -48,28 +98,12 @@ async fn http(base: &str, key: &str) -> (u16, Value) {
 
 #[tokio::test]
 async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http() {
-    let database = twenty().await;
-    let address = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let _server = Running(
-        Command::new(env!("CARGO_BIN_EXE_scope"))
-            .arg("api")
-            .env("SCOPE_DATABASE_URL", database)
-            .env("SCOPE_LISTEN", address.to_string())
-            .spawn()
-            .unwrap(),
-    );
-    let base = format!("http://{address}");
-    for _ in 0..100 {
-        if tokio::net::TcpStream::connect(address).await.is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
+    let server = serve(&database().await.server, None).await;
+    let base = &server.base;
     let member = captured("admin", "token");
-    let discovered = mcp(&base, &member, "server/discover", json!({})).await;
+    let discovered = mcp(base, &member, "server/discover", json!({})).await;
     assert_eq!(discovered["supportedVersions"], json!(["2026-07-28"]));
-    let listed = mcp(&base, &member, "tools/list", json!({})).await;
+    let listed = mcp(base, &member, "tools/list", json!({})).await;
     let tool = &listed["tools"][0];
     assert_eq!(tool["name"], "people.find");
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -77,8 +111,9 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
     assert!(output.contains("updatedAt") && !output.contains("$ref"), "{output}");
     let arguments = json!({ "limit": 200 });
     let call = json!({ "name": "people.find", "arguments": arguments });
-    let called = mcp(&base, &member, "tools/call", call).await;
-    let (status, over_http) = http(&base, &captured("key", "token")).await;
+    let called = mcp(base, &member, "tools/call", call).await;
+    let key = captured("key", "token");
+    let (status, over_http) = http(base, &key, "people.find", arguments.clone()).await;
     assert_eq!(status, 200);
     assert_eq!(called["structuredContent"], over_http);
     assert_eq!(over_http["people"].as_array().unwrap().len(), 7);
@@ -87,7 +122,55 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
         (captured("revoked", "token"), 401, "auth.refused"),
         (captured("blind", "token"), 403, "forbidden"),
     ] {
-        let (answered, refusal) = http(&base, &token).await;
+        let (answered, refusal) = http(base, &token, "people.find", arguments.clone()).await;
         assert_eq!((answered, refusal["code"].as_str()), (status, Some(code)));
     }
+    let anna = over_http["people"].as_array().unwrap().iter().find(|one| one["id"] == ANNA);
+    let input = json!({ "id": ANNA, "ifUpdatedAt": anna.unwrap()["updatedAt"], "set": { "jobTitle": "Loggad" } });
+    assert_eq!(http(base, &key, "people.update", input).await.0, 200);
+    let log = std::fs::read_to_string(&server.log).unwrap();
+    let written = log.lines().filter(|line| line.contains(r#""message":"written""#));
+    assert_eq!(written.count(), 1, "an operator sees one line per write:\n{log}");
+}
+
+#[tokio::test]
+async fn a_deployment_sets_the_servers_password_and_the_server_signs_in_with_it() {
+    let database = database().await;
+    let admin = PgPool::connect(&database.admin).await.unwrap();
+    let verifier = "SELECT rolpassword FROM pg_authid WHERE rolname = 'scope_server'";
+    let before: String = sqlx::query_scalar(verifier).fetch_one(&admin).await.unwrap();
+    let password = scratch("scope-server\n");
+    let migrated = Command::new(env!("CARGO_BIN_EXE_scope"))
+        .arg("migrate")
+        .env("SCOPE_ADMIN_DATABASE_URL", &database.admin)
+        .env("SCOPE_DATABASE_PASSWORD_FILE", &password)
+        .status()
+        .unwrap();
+    assert!(migrated.success());
+    let after: String = sqlx::query_scalar(verifier).fetch_one(&admin).await.unwrap();
+    assert_ne!(after, before, "the password was not set again");
+    let mut url = Url::parse(&database.server).unwrap();
+    url.set_password(None).unwrap();
+    let server = serve(url.as_str(), Some(&password)).await;
+    health(&server, 200).await;
+    let _ = std::fs::remove_file(password);
+}
+
+#[tokio::test]
+async fn health_answers_without_sign_in_and_follows_whether_the_database_can_be_read() {
+    let database = database().await;
+    let server = serve(&database.server, None).await;
+    health(&server, 200).await;
+    let name = Url::parse(&database.admin).unwrap().path().trim_start_matches('/').to_owned();
+    let maintenance = std::env::var("SCOPE_TEST_DATABASE_URL").unwrap();
+    let maintenance = PgPool::connect(&maintenance).await.unwrap();
+    let close = format!(
+        "ALTER DATABASE {name} ALLOW_CONNECTIONS false;
+        SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}'"
+    );
+    sqlx::raw_sql(AssertSqlSafe(close)).execute(&maintenance).await.unwrap();
+    health(&server, 503).await;
+    let open = format!("ALTER DATABASE {name} ALLOW_CONNECTIONS true");
+    sqlx::raw_sql(AssertSqlSafe(open)).execute(&maintenance).await.unwrap();
+    health(&server, 200).await;
 }

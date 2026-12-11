@@ -218,19 +218,18 @@ async fn history_credits_the_caller_and_the_request_of_each_write() {
 }
 
 #[tokio::test]
-async fn a_missing_or_deleted_person_is_not_found() {
+async fn a_missing_person_or_an_unusable_change_is_refused_naming_what_is_wrong() {
     let scope = scope().await;
     let anna = scope.anna().await;
-    for id in ["10000000-0000-4000-8000-000000000005", "10000000-0000-4000-8000-0000000000ff"] {
-        let refusal = scope
-            .update("admin", id, &anna["updatedAt"], json!({ "jobTitle": "X" }))
-            .await
-            .unwrap_err();
-        assert_eq!(refusal["code"], "not_found", "{id}");
+    let at = &anna["updatedAt"];
+    let title = json!({ "jobTitle": "X" });
+    for (id, at, set, code, field) in [
+        ("10000000-0000-4000-8000-000000000005", at, &title, "not_found", Value::Null),
+        ("10000000-0000-4000-8000-0000000000ff", at, &title, "not_found", Value::Null),
+        (ANNA, &json!("yesterday-ish"), &title, "input.invalid", json!("ifUpdatedAt")),
+        (ANNA, at, &json!({}), "input.invalid", json!("set")),
+    ] {
+        let refusal = scope.update("admin", id, at, set.clone()).await.unwrap_err();
+        assert_eq!((&refusal["code"], &refusal["field"]), (&json!(code), &field), "{id} {set}");
     }
-    let bad = scope
-        .update("admin", ANNA, &json!("yesterday-ish"), json!({ "jobTitle": "X" }))
-        .await
-        .unwrap_err();
-    assert_eq!((&bad["code"], &bad["field"]), (&json!("input.invalid"), &json!("ifUpdatedAt")));
 }

@@ -103,11 +103,8 @@ describe('the bridge from Scope writes to Twenty events', () => {
     );
   });
 
-  it('stays off when the server started without scope.event', async () => {
-    await global.testDataSource.query('NOTIFY scope_event');
-    await new Promise((resolve) => setTimeout(resolve, 6000));
-
-    expect(await payload()).toEqual({ carried: true, bridged: false });
+  it('starts by itself when scope.event appears after the server started', async () => {
+    expect(await delivered()).toBe(true);
   });
 
   it('hands Twenty the event once and clears its payload', async () => {
@@ -116,14 +113,15 @@ describe('the bridge from Scope writes to Twenty events', () => {
       'emitDatabaseBatchEvent',
     );
 
-    await bridge().onApplicationBootstrap();
+    await writeAsScope('Written again by Scope');
 
+    expect(await delivered()).toBe(true);
     expect(await payload()).toEqual({ carried: false, bridged: true });
     expect(emitted(spy)).toHaveLength(1);
     expect(emitted(spy)[0][0]).toMatchObject({
       objectMetadataNameSingular: 'person',
       action: 'updated',
-      events: [{ properties: { updatedFields: ['jobTitle', 'updatedBy'] } }],
+      events: [{ properties: { updatedFields: ['jobTitle'] } }],
     });
 
     await global.testDataSource.query('NOTIFY scope_event');
