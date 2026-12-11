@@ -25,12 +25,9 @@ pub struct Store {
 impl Store {
     pub async fn connect(url: &str, password: Option<&str>) -> Result<Self, String> {
         let unreachable = |error: sqlx::Error| format!("The database cannot be reached: {error}");
-        let mut options: PgConnectOptions =
-            url.parse().map_err(|_| "SCOPE_DATABASE_URL is not a Postgres URL".to_owned())?;
-        if let Some(password) = password {
-            options = options.password(password);
-        }
-        let options = options.application_name("scope").options([("statement_timeout", "10000")]);
+        let options = options("SCOPE_DATABASE_URL", url, password)?
+            .application_name("scope")
+            .options([("statement_timeout", "10000")]);
         let mut first = PgConnection::connect_with(&options).await.map_err(unreachable)?;
         let (schema, workspace) = workspace(&mut first).await?;
         first.close().await.map_err(unreachable)?;
@@ -47,6 +44,19 @@ impl Store {
             .connect_lazy_with(options);
         Ok(Self { pool, writer, workspace })
     }
+
+    pub async fn readable(&self) -> bool {
+        sqlx::query("SELECT 1").execute(&self.pool).await.is_ok()
+    }
+}
+
+fn options(name: &str, url: &str, password: Option<&str>) -> Result<PgConnectOptions, String> {
+    let options: PgConnectOptions =
+        url.parse().map_err(|_| format!("{name} is not a Postgres URL"))?;
+    Ok(match password {
+        Some(password) => options.password(password),
+        None => options,
+    })
 }
 
 async fn workspace(connection: &mut PgConnection) -> Result<(String, Uuid), String> {

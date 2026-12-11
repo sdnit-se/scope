@@ -207,13 +207,13 @@ async fn migrating_again_changes_nothing_even_after_twenty_adds_a_field() {
     let catalog =
         || async { sqlx::query_scalar::<_, String>(CATALOG).fetch_one(&admin).await.unwrap() };
     let before = catalog().await;
-    store::migrate(&database.admin).await.unwrap();
+    store::migrate(&database.admin, None, None).await.unwrap();
     assert_eq!(catalog().await, before);
     let twenty = PgPool::connect(&database.twenty).await.unwrap();
     sqlx::raw_sql(r#"ALTER TABLE workspace_snapshot.person ADD COLUMN "addedLater" text"#)
         .execute(&twenty)
         .await
         .unwrap();
-    store::migrate(&database.admin).await.unwrap();
+    store::migrate(&database.admin, None, None).await.unwrap();
     assert_eq!(catalog().await, before);
 }

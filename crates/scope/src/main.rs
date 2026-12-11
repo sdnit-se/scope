@@ -1,7 +1,10 @@
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::http::StatusCode;
+use axum::routing::get;
 
 use model::Object;
 use ops::{Registry, schema_document};
@@ -27,15 +30,16 @@ fn file(name: &str) -> Result<String, String> {
     Some(text.trim().to_owned()).filter(|text| !text.is_empty()).ok_or(format!("{name} is empty"))
 }
 
+fn secret(name: &str) -> Result<Option<String>, String> {
+    variable(name).map(|_| file(name)).transpose()
+}
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |since| since.as_secs())
 }
 
 async fn api() -> Result<(), String> {
-    let password = match variable("SCOPE_DATABASE_PASSWORD_FILE") {
-        Some(_) => Some(file("SCOPE_DATABASE_PASSWORD_FILE")?),
-        None => None,
-    };
+    let password = secret("SCOPE_DATABASE_PASSWORD_FILE")?;
     let store = Store::connect(&required("SCOPE_DATABASE_URL")?, password.as_deref()).await?;
     let signing_in = store.clone();
     let admit: Admit = Arc::new(move |token| {
@@ -48,12 +52,22 @@ async fn api() -> Result<(), String> {
         instructions: "Scope is Shebang's CRM. Find people with people.find and change one with people.update.",
         operations,
     };
+    let health = store.clone();
+    let healthz = get(move || {
+        let store = health.clone();
+        async move {
+            match tokio::time::timeout(Duration::from_secs(2), store.readable()).await {
+                Ok(true) => StatusCode::OK,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            }
+        }
+    });
     let address = variable("SCOPE_LISTEN").unwrap_or_else(|| "127.0.0.1:8791".to_owned());
     let listener = tokio::net::TcpListener::bind(&address)
         .await
         .map_err(|error| format!("SCOPE_LISTEN {address} cannot be bound: {error}"))?;
     tracing::info!(address, "listening");
-    axum::serve(listener, router(registry, admit))
+    axum::serve(listener, router(registry, admit).route("/healthz", healthz))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -64,14 +78,22 @@ async fn api() -> Result<(), String> {
 #[tokio::main]
 async fn main() -> ExitCode {
     let ours = filter_fn(|meta| {
-        ["scope", "ops", "serve", "store"].iter().any(|crate_name| meta.target() == *crate_name)
-            || *meta.level() <= Level::WARN
+        let target = meta.target();
+        ["scope", "ops", "serve", "store"].iter().any(|name| {
+            target.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        }) || *meta.level() <= Level::WARN
     });
     tracing_subscriber::registry().with(fmt::layer().json().with_filter(ours)).init();
     let answer = match std::env::args().nth(1).as_deref() {
         Some("api") => api().await,
         Some("migrate") => {
-            async { store::migrate(&required("SCOPE_ADMIN_DATABASE_URL")?).await }.await
+            async {
+                let password = secret("SCOPE_ADMIN_DATABASE_PASSWORD_FILE")?;
+                let server = secret("SCOPE_DATABASE_PASSWORD_FILE")?;
+                let url = required("SCOPE_ADMIN_DATABASE_URL")?;
+                store::migrate(&url, password.as_deref(), server.as_deref()).await
+            }
+            .await
         }
         Some("schema") => writeln!(std::io::stdout(), "{:#}", schema_document(&crm::operations()))
             .map_err(|error| error.to_string()),

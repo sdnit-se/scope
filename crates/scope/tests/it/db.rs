@@ -70,7 +70,7 @@ pub async fn database() -> Database {
     let create = format!("CREATE DATABASE {name} TEMPLATE {template}");
     sqlx::raw_sql(AssertSqlSafe(create)).execute(&mut server).await.unwrap();
     url.set_path(&name);
-    store::migrate(url.as_str()).await.unwrap();
+    store::migrate(url.as_str(), None, None).await.unwrap();
     let as_role = |role: &str, password: &str| {
         let mut url = url.clone();
         url.set_username(role).unwrap();
