@@ -69,6 +69,10 @@ pub async fn database() -> Database {
     let name = format!("scope_{}", uuid::Uuid::new_v4().simple());
     let create = format!("CREATE DATABASE {name} TEMPLATE {template}");
     sqlx::raw_sql(AssertSqlSafe(create)).execute(&mut server).await.unwrap();
+    let revoke = format!(
+        "REVOKE CONNECT ON DATABASE {name} FROM PUBLIC; GRANT CONNECT ON DATABASE {name} TO scope_twenty"
+    );
+    sqlx::raw_sql(AssertSqlSafe(revoke)).execute(&mut server).await.unwrap();
     url.set_path(&name);
     store::migrate(url.as_str(), None, None).await.unwrap();
     let as_role = |role: &str, password: &str| {
