@@ -75,7 +75,7 @@ describe('Role update should fail', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });

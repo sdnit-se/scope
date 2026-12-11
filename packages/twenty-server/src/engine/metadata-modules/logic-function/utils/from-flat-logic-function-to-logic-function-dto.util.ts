@@ -25,8 +25,5 @@ export const fromFlatLogicFunctionToLogicFunctionDto = ({
       flatLogicFunction.databaseEventTriggerSettings ?? undefined,
     httpRouteTriggerSettings:
       flatLogicFunction.httpRouteTriggerSettings ?? undefined,
-    toolTriggerSettings: flatLogicFunction.toolTriggerSettings ?? undefined,
-    workflowActionTriggerSettings:
-      flatLogicFunction.workflowActionTriggerSettings ?? undefined,
   };
 };

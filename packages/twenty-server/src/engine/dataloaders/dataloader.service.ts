@@ -25,7 +25,6 @@ import { findFlatEntitiesByApplicationId } from 'src/engine/metadata-modules/fla
 import { fromFlatFrontComponentToFrontComponentDto } from 'src/engine/metadata-modules/flat-front-component/utils/from-flat-front-component-to-front-component-dto.util';
 import { fromFlatSettingsMenuItemToSettingsMenuItemDto } from 'src/engine/metadata-modules/flat-settings-menu-item/utils/from-flat-settings-menu-item-to-settings-menu-item-dto.util';
 import { fromFlatLogicFunctionToLogicFunctionDto } from 'src/engine/metadata-modules/logic-function/utils/from-flat-logic-function-to-logic-function-dto.util';
-import { type FlatAgent } from 'src/engine/metadata-modules/flat-agent/types/flat-agent.type';
 import { type FlatApplicationVariable } from 'src/engine/metadata-modules/flat-application-variable/types/flat-application-variable.type';
 import { type FlatLogicFunction } from 'src/engine/metadata-modules/logic-function/types/flat-logic-function.type';
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
@@ -54,8 +53,6 @@ import { type ObjectMetadataEntity } from 'src/engine/metadata-modules/object-me
 import { type SearchFieldMetadataDTO } from 'src/engine/metadata-modules/search-field-metadata/dtos/search-field-metadata.dto';
 import { resolveEffectiveFlatEntityProperty } from 'src/engine/metadata-modules/overrides/utils/resolve-effective-flat-entity-property.util';
 import { resolveEffectiveTranslatedFlatEntity } from 'src/engine/metadata-modules/overrides/utils/resolve-effective-translated-flat-entity.util';
-import { type AgentDTO } from 'src/engine/metadata-modules/ai/ai-agent/dtos/agent.dto';
-import { fromFlatAgentWithRoleIdToAgentDto } from 'src/engine/metadata-modules/flat-agent/utils/from-agent-entity-to-agent-dto.util';
 import { type ApiKeyForRoleDTO } from 'src/engine/metadata-modules/role/dtos/role.dto';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 
@@ -143,11 +140,6 @@ export type WorkspaceMembersByRoleIdLoaderPayload = {
   roleId: string;
 };
 
-export type AgentsByRoleIdLoaderPayload = {
-  workspaceId: string;
-  roleId: string;
-};
-
 export type ApiKeysByRoleIdLoaderPayload = {
   workspaceId: string;
   roleId: string;
@@ -210,28 +202,6 @@ export class DataloaderService {
     const viewGroupsByViewIdLoader = this.createViewGroupsByViewIdLoader();
     const viewFilterGroupsByViewIdLoader =
       this.createViewFilterGroupsByViewIdLoader();
-    const agentsByApplicationIdLoader =
-      this.createFlatEntitiesByApplicationIdLoader({
-        loadFlatEntityMaps: async (workspaceId) => {
-          const { flatAgentMaps, flatRoleTargetByAgentIdMaps } =
-            await this.workspaceCacheService.getOrRecompute(workspaceId, [
-              'flatAgentMaps',
-              'flatRoleTargetByAgentIdMaps',
-            ]);
-
-          return {
-            flatEntityMaps: flatAgentMaps,
-            toDtos: (flatAgents: FlatAgent[]) =>
-              flatAgents.map((flatAgent) =>
-                fromFlatAgentWithRoleIdToAgentDto({
-                  ...flatAgent,
-                  roleId:
-                    flatRoleTargetByAgentIdMaps[flatAgent.id]?.roleId ?? null,
-                }),
-              ),
-          };
-        },
-      });
     const frontComponentsByApplicationIdLoader =
       this.createFlatEntitiesByApplicationIdLoader({
         loadFlatEntityMaps: async (workspaceId) => ({
@@ -326,7 +296,6 @@ export class DataloaderService {
       this.createApplicationTranslationCatalogLoader();
     const workspaceMembersByRoleIdLoader =
       this.createWorkspaceMembersByRoleIdLoader();
-    const agentsByRoleIdLoader = this.createAgentsByRoleIdLoader();
     const apiKeysByRoleIdLoader = this.createApiKeysByRoleIdLoader();
 
     return {
@@ -346,7 +315,6 @@ export class DataloaderService {
       viewSortsByViewIdLoader,
       viewGroupsByViewIdLoader,
       viewFilterGroupsByViewIdLoader,
-      agentsByApplicationIdLoader,
       frontComponentsByApplicationIdLoader,
       commandMenuItemsByApplicationIdLoader,
       settingsMenuItemsByApplicationIdLoader,
@@ -358,7 +326,6 @@ export class DataloaderService {
       applicationAuthorIdentifiersLoader,
       applicationTranslationCatalogLoader,
       workspaceMembersByRoleIdLoader,
-      agentsByRoleIdLoader,
       apiKeysByRoleIdLoader,
     };
   }
@@ -1117,61 +1084,6 @@ export class DataloaderService {
           .filter(isDefined),
       );
     });
-  }
-
-  private createAgentsByRoleIdLoader() {
-    return new DataLoader<AgentsByRoleIdLoaderPayload, AgentDTO[]>(
-      async (dataLoaderParams: AgentsByRoleIdLoaderPayload[]) => {
-        const workspaceId = dataLoaderParams[0].workspaceId;
-
-        const {
-          flatRoleMaps,
-          flatRoleTargetMaps,
-          flatAgentMaps,
-          flatApplicationMaps,
-        } =
-          await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
-            {
-              workspaceId,
-              flatMapsKeys: [
-                'flatRoleMaps',
-                'flatRoleTargetMaps',
-                'flatAgentMaps',
-                'flatApplicationMaps',
-              ],
-            },
-          );
-
-        return dataLoaderParams.map(({ roleId }) => {
-          const flatRole = findFlatEntityByIdInFlatEntityMaps({
-            flatEntityId: roleId,
-            flatEntityMaps: flatRoleMaps,
-          });
-
-          if (!isDefined(flatRole)) {
-            return [];
-          }
-
-          const agentIds = findManyFlatEntityByIdInFlatEntityMaps({
-            flatEntityIds: flatRole.roleTargetIds,
-            flatEntityMaps: flatRoleTargetMaps,
-          })
-            .map((flatRoleTarget) => flatRoleTarget.agentId)
-            .filter(isDefined);
-
-          return findManyFlatEntityByIdInFlatEntityMaps({
-            flatEntityIds: agentIds,
-            flatEntityMaps: flatAgentMaps,
-          })
-            .filter((flatAgent) =>
-              isDefined(flatApplicationMaps.byId[flatAgent.applicationId]),
-            )
-            .map((flatAgent) =>
-              fromFlatAgentWithRoleIdToAgentDto({ ...flatAgent, roleId }),
-            );
-        });
-      },
-    );
   }
 
   private createApiKeysByRoleIdLoader() {

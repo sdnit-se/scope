@@ -97,10 +97,6 @@ export const useCommandMenuItemClick = ({
         contextStoreInstanceId,
         engineComponentKey: item.engineComponentKey,
         frontComponentId: item.frontComponentId ?? undefined,
-        workflowVersionId: item.workflowVersionId ?? undefined,
-        coreWorkflowVersionId: item.coreWorkflowVersionId ?? undefined,
-        availabilityType: item.availabilityType,
-        availabilityObjectMetadataId: item.availabilityObjectMetadataId,
         payload:
           isDefined(item.payload) && isPathCommandMenuItemPayload(item.payload)
             ? item.payload

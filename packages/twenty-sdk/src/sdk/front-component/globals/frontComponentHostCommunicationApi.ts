@@ -61,17 +61,6 @@ type OpenPurposeBuiltSidePanelPageParams =
       resetNavigationStack?: boolean;
     }
   | {
-      page: SidePanelPages.AskAI;
-      pageTitle: string;
-      pageIcon?: string;
-      shouldResetSearchState?: boolean;
-      preprompt?: {
-        text: string;
-        mode?: 'PREFILL' | 'SEND';
-        model?: 'FAST' | 'SMART';
-      };
-    }
-  | {
       page: Exclude<
         SidePanelPages,
         | SidePanelPages.RoutedPage
@@ -79,9 +68,7 @@ type OpenPurposeBuiltSidePanelPageParams =
         | SidePanelPages.EditRichText
         | SidePanelPages.ComposeEmail
         | SidePanelPages.ViewFrontComponent
-        | SidePanelPages.AskAI
         | SidePanelPages.ViewRecords
-        | SidePanelPages.Copilot
       >;
       pageTitle: string;
       pageIcon?: string;

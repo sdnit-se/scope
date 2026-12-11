@@ -31,7 +31,6 @@ import { WORKSPACE_CUSTOM_APPLICATION_NAME } from 'src/engine/core-modules/appli
 import { type FlatApplication } from 'src/engine/core-modules/application/types/flat-application.type';
 import { FileStorageService } from 'src/engine/core-modules/file-storage/services/file-storage.service';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
-import { AgentEntity } from 'src/engine/metadata-modules/ai/ai-agent/entities/agent.entity';
 import { CommandMenuItemEntity } from 'src/engine/metadata-modules/command-menu-item/entities/command-menu-item.entity';
 import { ALL_FLAT_ENTITY_MAPS_PROPERTIES } from 'src/engine/metadata-modules/flat-entity/constant/all-flat-entity-maps-properties.constant';
 import { FrontComponentEntity } from 'src/engine/metadata-modules/front-component/entities/front-component.entity';
@@ -63,8 +62,6 @@ export class ApplicationService {
     private readonly workspaceRepository: Repository<WorkspaceEntity>,
     @InjectWorkspaceScopedRepository(LogicFunctionEntity)
     private readonly logicFunctionRepository: WorkspaceScopedRepository<LogicFunctionEntity>,
-    @InjectWorkspaceScopedRepository(AgentEntity)
-    private readonly agentRepository: WorkspaceScopedRepository<AgentEntity>,
     @InjectWorkspaceScopedRepository(FrontComponentEntity)
     private readonly frontComponentRepository: WorkspaceScopedRepository<FrontComponentEntity>,
     @InjectWorkspaceScopedRepository(CommandMenuItemEntity)
@@ -254,7 +251,6 @@ export class ApplicationService {
 
     const [
       logicFunctions,
-      agents,
       frontComponents,
       commandMenuItems,
       settingsMenuItems,
@@ -262,9 +258,6 @@ export class ApplicationService {
       applicationVariables,
     ] = await Promise.all([
       this.logicFunctionRepository.find(workspaceId, {
-        where: { applicationId: application.id },
-      }),
-      this.agentRepository.find(workspaceId, {
         where: { applicationId: application.id },
       }),
       this.frontComponentRepository.find(workspaceId, {
@@ -285,7 +278,6 @@ export class ApplicationService {
     ]);
 
     application.logicFunctions = logicFunctions;
-    application.agents = agents;
     application.frontComponents = frontComponents;
     application.commandMenuItems = commandMenuItems;
     application.settingsMenuItems = settingsMenuItems;

@@ -27,7 +27,6 @@ export const workspaceGraphqlApiExceptionHandler = (error: Error) => {
       case WorkspaceExceptionCode.WORKSPACE_CUSTOM_DOMAIN_DISABLED:
         throw new ForbiddenError(error);
       case WorkspaceExceptionCode.IFRAME_ORIGIN_LIMIT_EXCEEDED:
-      case WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID:
         throw new UserInputError(error);
       default: {
         return assertUnreachable(error.code);

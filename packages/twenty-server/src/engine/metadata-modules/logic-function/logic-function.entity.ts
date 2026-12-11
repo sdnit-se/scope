@@ -13,8 +13,6 @@ import {
   DatabaseEventTriggerSettings,
   HttpRouteTriggerSettings,
   ServerRouteTriggerSettings,
-  ToolTriggerSettings,
-  WorkflowActionTriggerSettings,
 } from 'twenty-shared/application';
 
 import { SyncableEntity } from 'src/engine/workspace-manager/types/syncable-entity.interface';
@@ -89,12 +87,6 @@ export class LogicFunctionEntity
 
   @Column({ nullable: true, type: 'jsonb' })
   serverRouteTriggerSettings: JsonbProperty<ServerRouteTriggerSettings> | null;
-
-  @Column({ nullable: true, type: 'jsonb' })
-  toolTriggerSettings: JsonbProperty<ToolTriggerSettings> | null;
-
-  @Column({ nullable: true, type: 'jsonb' })
-  workflowActionTriggerSettings: JsonbProperty<WorkflowActionTriggerSettings> | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

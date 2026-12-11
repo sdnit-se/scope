@@ -8,7 +8,6 @@ import { SettingsTextInput } from '@/ui/input/components/SettingsTextInput';
 import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { SettingsPath } from 'twenty-shared/types';
 import { Section } from 'twenty-ui/components/layout';
 import { IconSearch } from 'twenty-ui/icon';
@@ -56,8 +55,6 @@ export const SettingsRolePermissionsObjectLevelObjectPicker = ({
   const theme = useTheme();
   const navigate = useNavigateSettings();
   const getIsMetadataItemCustom = useGetIsMetadataItemCustom();
-  const [searchParams] = useSearchParams();
-  const fromAgentId = searchParams.get('fromAgent');
   const [searchFilter, setSearchFilter] = useState('');
 
   const { objectMetadataItemsThatCanHavePermission } =
@@ -68,11 +65,7 @@ export const SettingsRolePermissionsObjectLevelObjectPicker = ({
   };
 
   const handleSelectObjectMetadata = (objectMetadataId: string) => {
-    navigate(
-      SettingsPath.RoleObjectLevel,
-      { roleId, objectMetadataId },
-      fromAgentId ? { fromAgent: fromAgentId } : undefined,
-    );
+    navigate(SettingsPath.RoleObjectLevel, { roleId, objectMetadataId });
   };
 
   const { filterObjectMetadataItemsWithPermissionOverride } =

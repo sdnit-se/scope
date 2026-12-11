@@ -439,7 +439,7 @@ failures restore the previous files and baseline.
 
 Failures in reconciliation report `error.details.outcome`: `unchanged` after an acknowledged refusal, cancellation before writing or successful rollback; `unknown` if a worker stops without acknowledging completion or rollback fails; `pulled` if writes and baseline completed but temporary-file cleanup failed. An interrupted worker can leave files partially written; inspect the changes and retained `.twenty/cli/pull-backup-*` files before retrying. A failed rollback also reports `backupDirectory`. Ctrl+C exits 130 unless the worker acknowledges a completed commit, in which case pull returns its result.
 
-The current export contains metadata, translations and stored dependency files. Public assets and application source files are not exported yet. Workflows are written as `defineWorkflow` files in `src/workflows`; a workflow changed in the workflow builder, or one using steps or references an application cannot declare, is reported as a coverage gap and its local file is kept. The workspace Custom application is published from the builder too, so its workflows are written from their active version, and apply publishes a changed definition as a new version. Skills and agents are written as `defineSkill` and `defineAgent` files in `src/skills` and `src/agents`; one the server cannot reproduce from a definition, such as an agent on more than one role, is reported as a coverage gap and its local file is kept. Logic-function/front-component code and unsupported metadata are not regenerated. Pull restores `package.json` and `yarn.lock` from the application’s `dependencies` folder. If the exported package omits `twenty-sdk`, as the workspace Custom application does, pull keeps your local SDK dependency. Other exported files are refused before writing. Dependency files unchanged on the workspace keep local edits; changed remote files replace them. Missing remote files leave local files untouched. The installed generated client is left alone; pull never installs dependencies. Run `yarn install` after pulling dependency changes. Each export response is limited to 16 MiB. See the [pull implementation](../src/app/pull/README.md) for reconciliation and compatibility details.
+The current export contains metadata, translations and stored dependency files. Public assets and application source files are not exported yet. Logic-function/front-component code and unsupported metadata are not regenerated. Pull restores `package.json` and `yarn.lock` from the application’s `dependencies` folder. If the exported package omits `twenty-sdk`, as the workspace Custom application does, pull keeps your local SDK dependency. Other exported files are refused before writing. Dependency files unchanged on the workspace keep local edits; changed remote files replace them. Missing remote files leave local files untouched. The installed generated client is left alone; pull never installs dependencies. Run `yarn install` after pulling dependency changes. Each export response is limited to 16 MiB. See the [pull implementation](../src/app/pull/README.md) for reconciliation and compatibility details.
 
 ## Install a registered app
 
@@ -491,8 +491,8 @@ Payloads must be JSON objects, supplied inline, through `@file`, or through `-`
 for stdin; the default is `{}`. The selected function must belong to both the
 local app manifest and the installed app on the target workspace.
 
-The current server requires a signed-in user and the `APPLICATIONS` and
-`WORKFLOWS` settings permissions. Sign in with `twenty auth login --url <url>
+The current server requires a signed-in user and the `APPLICATIONS` settings
+permission. Sign in with `twenty auth login --url <url>
 --name dev`, then pass `--remote dev`. API keys, including environment API-key
 targets, cannot execute logic functions. The server additionally restricts
 which functions the user may run on demand.
@@ -542,7 +542,7 @@ backpressure; each SSE frame is limited to 16 MiB, with no session-size cap.
 Connection setup and gaps between received body chunks each have a 60-second
 deadline; server heartbeat comments keep quiet subscriptions alive.
 
-This uses the existing app-log subscription and its `WORKFLOWS` permission and
+This uses the existing app-log subscription and its `APPLICATIONS` permission and
 application access checks. API keys and browser-login remotes are supported.
 It does not require the paid audit-log entitlement, ClickHouse history or the
 workspace-wide Settings logs API. See the [log subscription implementation](../src/app/function-logs/README.md).

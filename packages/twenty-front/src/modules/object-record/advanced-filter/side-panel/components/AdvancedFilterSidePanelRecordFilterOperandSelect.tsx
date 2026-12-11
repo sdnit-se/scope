@@ -8,7 +8,6 @@ import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/use
 import { t } from '@lingui/core/macro';
 import { useContext } from 'react';
 import { isDefined } from 'twenty-shared/utils';
-import { doNotTranslate } from 'twenty-shared/i18n';
 
 type AdvancedFilterSidePanelRecordFilterOperandSelectProps = {
   recordFilterId: string;
@@ -17,7 +16,7 @@ type AdvancedFilterSidePanelRecordFilterOperandSelectProps = {
 export const AdvancedFilterSidePanelRecordFilterOperandSelect = ({
   recordFilterId,
 }: AdvancedFilterSidePanelRecordFilterOperandSelectProps) => {
-  const { readonly, isWorkflowFindRecords } = useContext(AdvancedFilterContext);
+  const { readonly } = useContext(AdvancedFilterContext);
   const currentRecordFilters = useAtomComponentStateValue(
     currentRecordFiltersComponentState,
   );
@@ -37,17 +36,12 @@ export const AdvancedFilterSidePanelRecordFilterOperandSelect = ({
       })
     : [];
 
-  const shouldUseUTCTimeZone = isWorkflowFindRecords === true;
-  const timeZoneAbbreviation = shouldUseUTCTimeZone
-    ? doNotTranslate('UTC')
-    : undefined;
-
   if (isDisabled === true) {
     return (
       <SelectControl
         selectedOption={{
           label: filter?.operand
-            ? getOperandLabel(filter.operand, timeZoneAbbreviation)
+            ? getOperandLabel(filter.operand)
             : t`Select operand`,
           value: null,
         }}

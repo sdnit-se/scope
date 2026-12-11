@@ -105,7 +105,6 @@ const meta: Meta<typeof ArrayInputWithContext> = {
   title: 'UI/Input/ArrayFieldInput',
   component: ArrayInputWithContext,
   parameters: { mockingDate: null },
-  decorators: [],
 };
 
 export default meta;

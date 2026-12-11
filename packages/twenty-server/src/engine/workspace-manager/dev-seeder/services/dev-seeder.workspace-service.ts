@@ -1,12 +1,7 @@
-import { seedAgentChatThreadInboxState } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-agent-chat-thread-inbox-state.util';
-import { AgentHistoryWorkspaceStorageService } from 'src/engine/metadata-modules/ai/ai-history/services/agent-history-workspace-storage.service';
-import { getWorkspaceSchemaName } from 'src/engine/workspace-datasource/utils/get-workspace-schema-name.util';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 
 import { DataSource, Repository } from 'typeorm';
-import { ViewKey } from 'twenty-shared/types';
-import { isDefined } from 'twenty-shared/utils';
 import { v4 } from 'uuid';
 
 import { ApplicationRegistrationService } from 'src/engine/core-modules/application/application-registration/application-registration.service';
@@ -21,8 +16,6 @@ import { UpgradeSequenceReaderService } from 'src/engine/core-modules/upgrade/se
 import { type UpgradeMigrationStatus } from 'src/engine/core-modules/upgrade/upgrade-migration.entity';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { ObjectMetadataEntity } from 'src/engine/metadata-modules/object-metadata/object-metadata.entity';
-import { RoleEntity } from 'src/engine/metadata-modules/role/role.entity';
-import { ViewEntity } from 'src/engine/metadata-modules/view/entities/view.entity';
 import { WorkspaceCacheStorageService } from 'src/engine/workspace-cache-storage/workspace-cache-storage.service';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 import { WorkspaceSchemaService } from 'src/engine/workspace-datasource/workspace-schema.service';
@@ -31,10 +24,6 @@ import {
   SEEDER_CREATE_WORKSPACE_INPUT,
 } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
 import { DevSeederPermissionsService } from 'src/engine/workspace-manager/dev-seeder/core/services/dev-seeder-permissions.service';
-import {
-  type ChatReferenceIds,
-  seedAgents,
-} from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-agents.util';
 import { seedApiKeys } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-api-keys.util';
 import { seedEmailingDomains } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-emailing-domains.util';
 import { seedFeatureFlags } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-feature-flags.util';
@@ -46,23 +35,16 @@ import { seedUnsubscribeTopics } from 'src/engine/workspace-manager/dev-seeder/c
 import { seedUserWorkspaces } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-user-workspaces.util';
 import { seedUsers } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-users.util';
 import { createWorkspace } from 'src/engine/workspace-manager/dev-seeder/core/utils/seed-workspace.util';
-import { DevSeederAgentChatChannelWorkspaceService } from 'src/engine/workspace-manager/dev-seeder/data/services/dev-seeder-agent-chat-channel.workspace-service';
-import { DevSeederAgentChatPendingInputWorkspaceService } from 'src/engine/workspace-manager/dev-seeder/data/services/dev-seeder-agent-chat-pending-input.workspace-service';
 import { DevSeederDataService } from 'src/engine/workspace-manager/dev-seeder/data/services/dev-seeder-data.service';
-import { DevSeederWorkflowPendingInputWorkspaceService } from 'src/engine/workspace-manager/dev-seeder/data/services/dev-seeder-workflow-pending-input.workspace-service';
 import { DevSeederMetadataService } from 'src/engine/workspace-manager/dev-seeder/metadata/services/dev-seeder-metadata.service';
 import { PrefillFrontComponentService } from 'src/engine/workspace-manager/standard-objects-prefill-data/services/prefill-front-component.service';
-import { PrefillLogicFunctionService } from 'src/engine/workspace-manager/standard-objects-prefill-data/services/prefill-logic-function.service';
 import { getSeedFrontComponentDefinitions } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-front-component-definitions.util';
-import { getCreateCompanyWhenAddingNewPersonCodeStepLogicFunctionDefinitions } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflow-code-step-logic-functions.util';
-import { STANDARD_ROLE } from 'src/engine/workspace-manager/twenty-standard-application/constants/standard-role.constant';
 import { TwentyStandardApplicationService } from 'src/engine/workspace-manager/twenty-standard-application/services/twenty-standard-application.service';
 import { WorkspaceMigrationValidateBuildAndRunService } from 'src/engine/workspace-manager/workspace-migration/services/workspace-migration-validate-build-and-run-service';
 
 @Injectable()
 export class DevSeederWorkspaceService {
   constructor(
-    private readonly agentHistoryStorageService: AgentHistoryWorkspaceStorageService,
     private readonly workspaceCacheStorageService: WorkspaceCacheStorageService,
     private readonly twentyConfigService: TwentyConfigService,
     private readonly workspaceSchemaService: WorkspaceSchemaService,
@@ -70,9 +52,6 @@ export class DevSeederWorkspaceService {
     private readonly devSeederMetadataService: DevSeederMetadataService,
     private readonly devSeederPermissionsService: DevSeederPermissionsService,
     private readonly devSeederDataService: DevSeederDataService,
-    private readonly devSeederWorkflowPendingInputService: DevSeederWorkflowPendingInputWorkspaceService,
-    private readonly devSeederAgentChatPendingInputService: DevSeederAgentChatPendingInputWorkspaceService,
-    private readonly devSeederAgentChatChannelService: DevSeederAgentChatChannelWorkspaceService,
     private readonly applicationService: ApplicationService,
     private readonly applicationRegistrationService: ApplicationRegistrationService,
     private readonly workspaceCacheService: WorkspaceCacheService,
@@ -81,7 +60,6 @@ export class DevSeederWorkspaceService {
     private readonly upgradeSequenceReaderService: UpgradeSequenceReaderService,
     private readonly workspaceMigrationValidateBuildAndRunService: WorkspaceMigrationValidateBuildAndRunService,
     private readonly prefillFrontComponentService: PrefillFrontComponentService,
-    private readonly prefillLogicFunctionService: PrefillLogicFunctionService,
     private readonly secretEncryptionService: SecretEncryptionService,
     @InjectDataSource()
     private readonly coreDataSource: DataSource,
@@ -169,40 +147,9 @@ export class DevSeederWorkspaceService {
       light,
     });
 
-    const objectMetadataRepository =
-      this.coreDataSource.getRepository(ObjectMetadataEntity);
-    const objectMetadataItems = await objectMetadataRepository.find({
-      where: { workspaceId },
-      relations: { fields: true },
-    });
-
-    const companyObjectMetadataItem = objectMetadataItems.find(
-      (objectMetadataItem) => objectMetadataItem.nameSingular === 'company',
-    );
-
-    if (!isDefined(companyObjectMetadataItem)) {
-      throw new Error('Company object metadata is required to seed AI chat');
-    }
-
-    const [allCompaniesView, adminRole] = await Promise.all([
-      this.coreDataSource.getRepository(ViewEntity).findOneByOrFail({
-        workspaceId,
-        objectMetadataId: companyObjectMetadataItem.id,
-        key: ViewKey.INDEX,
-      }),
-      this.coreDataSource.getRepository(RoleEntity).findOneByOrFail({
-        workspaceId,
-        universalIdentifier: STANDARD_ROLE.admin.universalIdentifier,
-      }),
-    ]);
-
-    await this.prefillLogicFunctionService.ensureSeeded({
-      workspaceId,
-      definitions:
-        getCreateCompanyWhenAddingNewPersonCodeStepLogicFunctionDefinitions(
-          workspaceId,
-        ),
-    });
+    const objectMetadataItems = await this.coreDataSource
+      .getRepository(ObjectMetadataEntity)
+      .find({ where: { workspaceId }, relations: { fields: true } });
 
     await this.prefillFrontComponentService.ensureSeeded({
       workspaceId,
@@ -224,50 +171,7 @@ export class DevSeederWorkspaceService {
       light,
     });
 
-    // Before the chat seed, whose owner grants then cover these threads too.
-    await this.devSeederAgentChatPendingInputService.seed({ workspaceId });
-    await this.devSeederAgentChatChannelService.seed({ workspaceId });
-
-    await this.seedAgentChat({
-      workspaceId,
-      chatReferenceIds: {
-        applicationId: twentyStandardFlatApplication.id,
-        objectMetadataId: companyObjectMetadataItem.id,
-        roleId: adminRole.id,
-        viewId: allCompaniesView.id,
-      },
-    });
-
-    await this.devSeederWorkflowPendingInputService.seed({
-      workspaceId,
-      applicationId: workspaceCustomFlatApplication.id,
-    });
-
     await this.workspaceCacheStorageService.flush(workspaceId);
-  }
-
-  private async seedAgentChat({
-    workspaceId,
-    chatReferenceIds,
-  }: {
-    workspaceId: SeededWorkspacesIds;
-    chatReferenceIds: ChatReferenceIds;
-  }) {
-    await this.agentHistoryStorageService.run(
-      workspaceId,
-      async ({ manager, table }) => {
-        await seedAgents({
-          queryRunner: manager.queryRunner!,
-          schemaName: getWorkspaceSchemaName(workspaceId),
-          workspaceId,
-          chatReferenceIds,
-        });
-        await seedAgentChatThreadInboxState({
-          context: { manager, table },
-          workspaceId,
-        });
-      },
-    );
   }
 
   private async seedCoreSchema({

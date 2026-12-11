@@ -378,7 +378,6 @@ describe('buildPermissionSummaryFromRoleManifest', () => {
           'Upload files',
           'Install and manage workspace apps',
           'Manage own app preferences and accounts',
-          'Run AI agents',
           'Manage billing',
           'Manage MCP, API keys, and webhooks',
         ]),
@@ -390,12 +389,12 @@ describe('buildPermissionSummaryFromRoleManifest', () => {
         getLabels({
           ...baseRole,
           permissionFlagUniversalIdentifiers: [
-            SystemPermissionFlag.WORKFLOWS,
-            SystemPermissionFlag.WORKFLOWS,
+            SystemPermissionFlag.VIEWS,
+            SystemPermissionFlag.VIEWS,
             'unknown-flag-00000000-0000-0000-0000-000000000000',
           ],
         }),
-      ).toEqual(['Manage workflows']);
+      ).toEqual(['Manage views']);
     });
 
     it('ignores identifiers that name Object prototype properties', () => {
@@ -406,10 +405,10 @@ describe('buildPermissionSummaryFromRoleManifest', () => {
             'constructor',
             'toString',
             '__proto__',
-            SystemPermissionFlag.WORKFLOWS,
+            SystemPermissionFlag.VIEWS,
           ],
         }),
-      ).toEqual(['Manage workflows']);
+      ).toEqual(['Manage views']);
     });
   });
 
@@ -423,7 +422,7 @@ describe('buildPermissionSummaryFromRoleManifest', () => {
           canUpdateAllSettings: true,
           canAccessAllTools: true,
           permissionFlagUniversalIdentifiers: [
-            SystemPermissionFlag.WORKFLOWS,
+            SystemPermissionFlag.VIEWS,
             SystemPermissionFlag.DATA_MODEL,
           ],
         }),
@@ -432,7 +431,7 @@ describe('buildPermissionSummaryFromRoleManifest', () => {
         'Read and write data model configuration',
         'Update all workspace settings',
         'Use all tools',
-        'Manage workflows',
+        'Manage views',
       ]);
     });
 

@@ -118,7 +118,6 @@ export const PageChangeEffect = () => {
       if (!hasRoutedSidePanelTarget) {
         const currentPage = store.get(sidePanelPageInfoSelector.atom).page;
         const shouldKeepSidePanelOpen =
-          currentPage === SidePanelPages.AskAI ||
           currentPage === SidePanelPages.RoutedPage;
 
         if (!shouldKeepSidePanelOpen) {
@@ -252,32 +251,6 @@ export const PageChangeEffect = () => {
 
           store.set(newRecordTitleCellToOpenState.atom, null);
         }
-        break;
-      }
-      case isMatchingLocation(location, AppPath.AiChatInbox): {
-        const isEnteringAiChatInbox = !matchPath(
-          AppPath.AiChatInbox,
-          previousLocation,
-        );
-
-        if (!isEnteringAiChatInbox) {
-          break;
-        }
-
-        resetFocusStackToFocusItem({
-          focusStackItem: {
-            focusId: PageFocusId.AiChatInbox,
-            componentInstance: {
-              componentType: FocusComponentType.PAGE,
-              componentInstanceId: PageFocusId.AiChatInbox,
-            },
-            globalHotkeysConfig: {
-              enableGlobalHotkeysWithModifiers: true,
-              enableGlobalHotkeysConflictingWithKeyboard: true,
-            },
-          },
-          shouldKeepItemsAbovePage: store.get(isSidePanelOpenedState.atom),
-        });
         break;
       }
       case isMatchingLocation(location, AppPath.PageLayoutPage): {

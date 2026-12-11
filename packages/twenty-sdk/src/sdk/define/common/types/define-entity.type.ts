@@ -15,16 +15,12 @@ import { type UninstallLogicFunctionConfig } from '@/sdk/define/logic-functions/
 import { type RoleConfig } from '@/sdk/define/roles/role-config';
 import { type SettingsMenuItemConfig } from '@/sdk/define/settings-menu-items/settings-menu-item-config';
 import {
-  type AgentManifest,
   type ConnectionProviderManifest,
   type FieldManifest,
-  type McpServerManifest,
   type MessagingProviderManifest,
   type NavigationMenuItemManifest,
-  type SkillManifest,
   type StandalonePageLayoutWidgetManifest,
   type StandaloneViewFieldManifest,
-  type WorkflowManifest,
 } from 'twenty-shared/application';
 
 export type ValidationResult<T> = {
@@ -44,12 +40,9 @@ export type DefinableEntity =
   | PostInstallLogicFunctionConfig
   | PreInstallLogicFunctionConfig
   | UninstallLogicFunctionConfig
-  | AgentManifest
   | ConnectionProviderManifest
   | MessagingProviderManifest
-  | McpServerManifest
   | RoleConfig
-  | SkillManifest
   | ViewConfig
   | StandaloneViewFieldManifest
   | NavigationMenuItemManifest
@@ -58,8 +51,7 @@ export type DefinableEntity =
   | StandalonePageLayoutWidgetManifest
   | PermissionFlagConfig
   | CommandMenuItemConfig
-  | SettingsMenuItemConfig
-  | WorkflowManifest;
+  | SettingsMenuItemConfig;
 
 export type DefineEntity<T extends DefinableEntity = DefinableEntity> = (
   config: LooseEnumValues<T>,

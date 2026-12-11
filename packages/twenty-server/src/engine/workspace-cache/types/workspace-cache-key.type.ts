@@ -12,8 +12,6 @@ import { type UserApplicationVariableValueMaps } from 'src/engine/core-modules/a
 import { type FlatApplicationCacheMaps } from 'src/engine/core-modules/application/types/flat-application-cache-maps.type';
 
 import { type FlatWorkspaceMemberMaps } from 'src/engine/core-modules/user/types/flat-workspace-member-maps.type';
-import { type WorkflowAutomatedTriggerMaps } from 'src/engine/core-modules/workflow/types/workflow-automated-trigger-maps.type';
-import { type FlatRoleTargetByAgentIdMaps } from 'src/engine/metadata-modules/flat-agent/types/flat-role-target-by-agent-id-maps.type';
 import { type AllFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/types/all-flat-entity-maps.type';
 import { type UserWorkspaceRoleMap } from 'src/engine/metadata-modules/role-target/types/user-workspace-role-map.type';
 
@@ -25,7 +23,6 @@ export type AdditionalCacheDataMaps = {
   flatFieldMetadataMapsOrm: FlatEntityMaps<OrmFlatFieldMetadata>;
   flatWorkspaceMemberMaps: FlatWorkspaceMemberMaps;
   userApplicationVariableValueMaps: UserApplicationVariableValueMaps;
-  workflowAutomatedTriggerMaps: WorkflowAutomatedTriggerMaps;
 };
 
 export type WorkspaceCacheDataMap = AllFlatEntityMaps<true> &
@@ -40,7 +37,6 @@ export type WorkspaceDerivedCacheDataMap = {
   roleIdsWithAllRecordsAccess: string[];
   userWorkspaceRoleMap: UserWorkspaceRoleMap;
   apiKeyRoleMap: Record<string, string>;
-  flatRoleTargetByAgentIdMaps: FlatRoleTargetByAgentIdMaps;
   graphQLResolverNameMap: Record<string, ResolverNameMapEntry>;
 };
 

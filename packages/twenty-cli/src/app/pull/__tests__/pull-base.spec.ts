@@ -47,8 +47,6 @@ const MANIFEST: Manifest = {
   frontComponents: [],
   permissionFlags: [],
   roles: [],
-  skills: [],
-  agents: [],
   views: [],
   viewFields: [],
   navigationMenuItems: [],

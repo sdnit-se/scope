@@ -103,12 +103,6 @@ export const STANDARD_PAGE_LAYOUT_UNIVERSAL_IDENTIFIERS = {
           emails: 'Emails',
         },
       },
-      conversations: {
-        title: 'Conversations',
-        widgets: {
-          conversations: 'Conversations',
-        },
-      },
       calendar: {
         title: 'Calendar',
         widgets: {
@@ -157,12 +151,6 @@ export const STANDARD_PAGE_LAYOUT_UNIVERSAL_IDENTIFIERS = {
         title: 'Emails',
         widgets: {
           emails: 'Emails',
-        },
-      },
-      conversations: {
-        title: 'Conversations',
-        widgets: {
-          conversations: 'Conversations',
         },
       },
       calendar: {
@@ -214,12 +202,6 @@ export const STANDARD_PAGE_LAYOUT_UNIVERSAL_IDENTIFIERS = {
         title: 'Emails',
         widgets: {
           emails: 'Emails',
-        },
-      },
-      conversations: {
-        title: 'Conversations',
-        widgets: {
-          conversations: 'Conversations',
         },
       },
       calendar: {
@@ -286,67 +268,6 @@ export const STANDARD_PAGE_LAYOUT_UNIVERSAL_IDENTIFIERS = {
         title: 'Files',
         widgets: {
           files: 'Files',
-        },
-      },
-    },
-  }),
-  workflowRecordPage: buildStandardObjectRecordPageLayout({
-    objectUniversalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-    tabs: {
-      flow: {
-        title: 'Flow',
-        widgets: {
-          workflow: 'Flow',
-        },
-      },
-    },
-  }),
-  workflowVersionRecordPage: buildStandardObjectRecordPageLayout({
-    objectUniversalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-    tabs: {
-      home: {
-        title: 'Home',
-        widgets: {
-          fields: 'Fields',
-          workflow: 'Workflow',
-        },
-      },
-      flow: {
-        title: 'Flow',
-        widgets: {
-          workflowVersion: 'Flow',
-        },
-      },
-    },
-  }),
-  workflowRunRecordPage: buildStandardObjectRecordPageLayout({
-    objectUniversalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-    tabs: {
-      home: {
-        title: 'Home',
-        widgets: {
-          fields: 'Fields',
-          workflow: 'Workflow',
-        },
-      },
-      flow: {
-        title: 'Flow',
-        widgets: {
-          workflowRun: 'Flow',
-        },
-      },
-    },
-  }),
-  agentChatThreadRecordPage: buildStandardObjectRecordPageLayout({
-    objectUniversalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThread,
-    tabs: {
-      chat: {
-        title: 'Chat',
-        widgets: {
-          chat: 'Chat',
         },
       },
     },
@@ -508,24 +429,6 @@ export const STANDARD_PAGE_LAYOUT_UNIVERSAL_IDENTIFIERS = {
   messageParticipantRecordPage: buildStandardObjectRecordPageLayout({
     objectUniversalIdentifier:
       STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.messageParticipant,
-    tabs: {
-      home: {
-        title: 'Home',
-        widgets: {
-          fields: 'Fields',
-        },
-      },
-      timeline: {
-        title: 'Timeline',
-        widgets: {
-          timeline: 'Timeline',
-        },
-      },
-    },
-  }),
-  workflowAutomatedTriggerRecordPage: buildStandardObjectRecordPageLayout({
-    objectUniversalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowAutomatedTrigger,
     tabs: {
       home: {
         title: 'Home',

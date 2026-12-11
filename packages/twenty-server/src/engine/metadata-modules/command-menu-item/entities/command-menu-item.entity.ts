@@ -38,10 +38,6 @@ export type CommandMenuItemOverrides = {
 
 @Entity({ name: 'commandMenuItem', schema: 'core' })
 @Index('IDX_COMMAND_MENU_ITEM_APPLICATION_ID', ['applicationId'])
-@Index('IDX_COMMAND_MENU_ITEM_WORKFLOW_VERSION_ID_WORKSPACE_ID', [
-  'workflowVersionId',
-  'workspaceId',
-])
 @Index('IDX_COMMAND_MENU_ITEM_FRONT_COMPONENT_ID_WORKSPACE_ID', [
   'frontComponentId',
   'workspaceId',
@@ -66,12 +62,6 @@ export class CommandMenuItemEntity
 {
   @PrimaryGeneratedColumn('uuid')
   id: string;
-
-  @Column({ nullable: true, type: 'uuid' })
-  workflowVersionId: string | null;
-
-  @Column({ nullable: true, type: 'uuid' })
-  coreWorkflowVersionId: string | null;
 
   @Column({ nullable: true, type: 'uuid' })
   frontComponentId: string | null;

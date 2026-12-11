@@ -80,15 +80,6 @@ export class FlatPageLayoutWidgetTypeValidatorService {
       FIELD_RICH_TEXT: validateSimpleRecordPageWidgetForCreation(
         WidgetConfigurationType.FIELD_RICH_TEXT,
       ),
-      WORKFLOW: validateSimpleRecordPageWidgetForCreation(
-        WidgetConfigurationType.WORKFLOW,
-      ),
-      WORKFLOW_VERSION: validateSimpleRecordPageWidgetForCreation(
-        WidgetConfigurationType.WORKFLOW_VERSION,
-      ),
-      WORKFLOW_RUN: validateSimpleRecordPageWidgetForCreation(
-        WidgetConfigurationType.WORKFLOW_RUN,
-      ),
       RECORD_TABLE: validateSimpleRecordPageWidgetForCreation(
         WidgetConfigurationType.RECORD_TABLE,
       ),
@@ -100,12 +91,6 @@ export class FlatPageLayoutWidgetTypeValidatorService {
       ),
       CALL_RECORDING_TRANSCRIPT: validateSimpleRecordPageWidgetForCreation(
         WidgetConfigurationType.CALL_RECORDING_TRANSCRIPT,
-      ),
-      CHAT_THREADS: validateSimpleRecordPageWidgetForCreation(
-        WidgetConfigurationType.CHAT_THREADS,
-      ),
-      CHAT: validateSimpleRecordPageWidgetForCreation(
-        WidgetConfigurationType.CHAT,
       ),
       MESSAGE_CAMPAIGN_BODY: validateSimpleRecordPageWidgetForCreation(
         WidgetConfigurationType.MESSAGE_CAMPAIGN_BODY,
@@ -155,15 +140,6 @@ export class FlatPageLayoutWidgetTypeValidatorService {
       FIELD_RICH_TEXT: validateSimpleRecordPageWidgetForUpdate(
         WidgetConfigurationType.FIELD_RICH_TEXT,
       ),
-      WORKFLOW: validateSimpleRecordPageWidgetForUpdate(
-        WidgetConfigurationType.WORKFLOW,
-      ),
-      WORKFLOW_VERSION: validateSimpleRecordPageWidgetForUpdate(
-        WidgetConfigurationType.WORKFLOW_VERSION,
-      ),
-      WORKFLOW_RUN: validateSimpleRecordPageWidgetForUpdate(
-        WidgetConfigurationType.WORKFLOW_RUN,
-      ),
       RECORD_TABLE: validateSimpleRecordPageWidgetForUpdate(
         WidgetConfigurationType.RECORD_TABLE,
       ),
@@ -175,12 +151,6 @@ export class FlatPageLayoutWidgetTypeValidatorService {
       ),
       CALL_RECORDING_TRANSCRIPT: validateSimpleRecordPageWidgetForUpdate(
         WidgetConfigurationType.CALL_RECORDING_TRANSCRIPT,
-      ),
-      CHAT_THREADS: validateSimpleRecordPageWidgetForUpdate(
-        WidgetConfigurationType.CHAT_THREADS,
-      ),
-      CHAT: validateSimpleRecordPageWidgetForUpdate(
-        WidgetConfigurationType.CHAT,
       ),
       MESSAGE_CAMPAIGN_BODY: validateSimpleRecordPageWidgetForUpdate(
         WidgetConfigurationType.MESSAGE_CAMPAIGN_BODY,

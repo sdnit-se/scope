@@ -1,11 +1,9 @@
 import { Injectable } from '@nestjs/common';
 
 import { isNonEmptyString } from '@sniptt/guards';
-import { WorkflowVisibility } from 'twenty-shared/types';
 import { isDefined, isNonEmptyArray } from 'twenty-shared/utils';
 
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
-import { findFlatEntityByIdInFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps.util';
 import { NavigationMenuItemRecordIdentifierService } from 'src/engine/metadata-modules/navigation-menu-item/services/navigation-menu-item-record-identifier.service';
 import { type MetadataEventBatch } from 'src/engine/subscriptions/metadata-event/types/metadata-event-batch.type';
 import { enrichFieldMetadataEventWithRelations } from 'src/engine/subscriptions/metadata-event/utils/enrich-field-metadata-event-with-relations.util';
@@ -16,20 +14,12 @@ import { WorkspaceEventBroadcaster } from 'src/engine/subscriptions/workspace-ev
 
 type BroadcastEventRecord = {
   userWorkspaceId?: string | null;
-  visibility?: WorkflowVisibility | null;
-  createdByUserWorkspaceId?: string | null;
-  coreWorkflowId?: string | null;
 };
 
 const getBroadcastEventRecord = (event: MetadataEventBatch['events'][number]) =>
   (event.type === 'deleted'
     ? event.properties.before
     : event.properties.after) as BroadcastEventRecord | undefined;
-
-const getPrivateWorkflowOwner = (record: BroadcastEventRecord | undefined) =>
-  record?.visibility === WorkflowVisibility.PRIVATE
-    ? (record.createdByUserWorkspaceId ?? undefined)
-    : undefined;
 
 @Injectable()
 export class MetadataEventPublisher {
@@ -48,7 +38,7 @@ export class MetadataEventPublisher {
       await this.enrichMetadataEventBatch(metadataEventBatch);
 
     const recipientUserWorkspaceIdsByRecordId =
-      await this.resolveRecipientUserWorkspaceIdsByRecordId(enrichedBatch);
+      this.resolveRecipientUserWorkspaceIdsByRecordId(enrichedBatch);
 
     await this.workspaceEventBroadcaster.broadcast({
       workspaceId: enrichedBatch.workspaceId,
@@ -73,67 +63,17 @@ export class MetadataEventPublisher {
     });
   }
 
-  // Unowned private workflows stay workspace-wide on purpose, as the read path opens them once the creator leaves;
-  // versions whose parent is gone fail closed, since a parent is deleted before its versions are published
-  private async resolveRecipientUserWorkspaceIdsByRecordId({
+  private resolveRecipientUserWorkspaceIdsByRecordId({
     metadataName,
-    workspaceId,
     events,
-  }: MetadataEventBatch): Promise<Map<string, string[]>> {
-    const flatWorkflowMaps =
-      metadataName === 'workflowVersion'
-        ? (
-            await this.workspaceManyOrAllFlatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
-              { workspaceId, flatMapsKeys: ['flatWorkflowMaps'] },
-            )
-          ).flatWorkflowMaps
-        : undefined;
-
+  }: MetadataEventBatch): Map<string, string[]> {
     const resolveRecipients = (
       record: BroadcastEventRecord | undefined,
-    ): string[] | undefined => {
-      switch (metadataName) {
-        case 'navigationMenuItem':
-          return isNonEmptyString(record?.userWorkspaceId)
-            ? [record.userWorkspaceId]
-            : undefined;
-        case 'workflow': {
-          const ownerUserWorkspaceId = getPrivateWorkflowOwner(record);
-
-          return isNonEmptyString(ownerUserWorkspaceId)
-            ? [ownerUserWorkspaceId]
-            : undefined;
-        }
-        case 'workflowVersion': {
-          const coreWorkflowId = record?.coreWorkflowId;
-
-          if (
-            !isNonEmptyString(coreWorkflowId) ||
-            !isDefined(flatWorkflowMaps)
-          ) {
-            return undefined;
-          }
-
-          const parentFlatWorkflow = findFlatEntityByIdInFlatEntityMaps({
-            flatEntityMaps: flatWorkflowMaps,
-            flatEntityId: coreWorkflowId,
-          });
-
-          if (!isDefined(parentFlatWorkflow)) {
-            return [];
-          }
-
-          const ownerUserWorkspaceId =
-            getPrivateWorkflowOwner(parentFlatWorkflow);
-
-          return isNonEmptyString(ownerUserWorkspaceId)
-            ? [ownerUserWorkspaceId]
-            : undefined;
-        }
-        default:
-          return undefined;
-      }
-    };
+    ): string[] | undefined =>
+      metadataName === 'navigationMenuItem' &&
+      isNonEmptyString(record?.userWorkspaceId)
+        ? [record.userWorkspaceId]
+        : undefined;
 
     const recipientUserWorkspaceIdsByRecordId = new Map<string, string[]>();
 

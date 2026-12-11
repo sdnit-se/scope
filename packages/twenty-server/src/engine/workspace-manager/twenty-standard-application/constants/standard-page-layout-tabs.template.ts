@@ -111,20 +111,6 @@ export const TAB_PROPS = {
     icon: 'IconMail',
     layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
   },
-  conversations: {
-    title: i18nLabel(
-      msg({ message: `Conversations`, context: 'pageLayoutTab.title' }),
-    ),
-    position: 65,
-    icon: 'IconMessage',
-    layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
-  },
-  chat: {
-    title: i18nLabel(msg({ message: `Chat`, context: 'pageLayoutTab.title' })),
-    position: 10,
-    icon: 'IconMessage',
-    layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
-  },
   calendar: {
     title: i18nLabel(
       msg({ message: `Calendar`, context: 'pageLayoutTab.title' }),
@@ -147,22 +133,10 @@ export const TAB_PROPS = {
     icon: 'IconUsers',
     layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
   },
-  flow: {
-    title: i18nLabel(msg({ message: `Flow`, context: 'pageLayoutTab.title' })),
-    position: 10,
-    icon: 'IconSettings',
-    layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
-  },
   composer: {
     title: i18nLabel(msg({ message: `Email`, context: 'pageLayoutTab.title' })),
     position: 15,
     icon: 'IconMail',
-    layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
-  },
-  flowSecondary: {
-    title: i18nLabel(msg({ message: `Flow`, context: 'pageLayoutTab.title' })),
-    position: 20,
-    icon: 'IconSettings',
     layoutMode: PageLayoutTabLayoutMode.VERTICAL_LIST,
   },
 } as const;
@@ -210,14 +184,6 @@ export const WIDGET_PROPS = {
     type: WidgetType.EMAILS,
     position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
   },
-  conversations: {
-    title: i18nLabel(
-      msg({ message: `Conversations`, context: 'pageLayoutWidget.title' }),
-    ),
-    type: WidgetType.CHAT_THREADS,
-    position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
-    conditionalAvailabilityExpression: 'featureFlags.IS_AI_CHAT_INBOX_ENABLED',
-  },
   calendar: {
     title: i18nLabel(
       msg({ message: `Calendar`, context: 'pageLayoutWidget.title' }),
@@ -239,39 +205,11 @@ export const WIDGET_PROPS = {
     type: WidgetType.FIELD_RICH_TEXT,
     position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
   },
-  workflow: {
-    title: i18nLabel(
-      msg({ message: `Flow`, context: 'pageLayoutWidget.title' }),
-    ),
-    type: WidgetType.WORKFLOW,
-    position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
-  },
   messageCampaign: {
     title: i18nLabel(
       msg({ message: `Email`, context: 'pageLayoutWidget.title' }),
     ),
     type: WidgetType.MESSAGE_CAMPAIGN_BODY,
-    position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
-  },
-  workflowVersion: {
-    title: i18nLabel(
-      msg({ message: `Flow`, context: 'pageLayoutWidget.title' }),
-    ),
-    type: WidgetType.WORKFLOW_VERSION,
-    position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
-  },
-  workflowRun: {
-    title: i18nLabel(
-      msg({ message: `Flow`, context: 'pageLayoutWidget.title' }),
-    ),
-    type: WidgetType.WORKFLOW_RUN,
-    position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
-  },
-  chat: {
-    title: i18nLabel(
-      msg({ message: `Chat`, context: 'pageLayoutWidget.title' }),
-    ),
-    type: WidgetType.CHAT,
     position: VERTICAL_LIST_LAYOUT_POSITIONS.FIRST,
   },
   emailThread: {

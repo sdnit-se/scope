@@ -148,7 +148,7 @@ describe('systemObjectRecordsPermissions', () => {
         canSoftDeleteAllObjectRecords: true,
         canDestroyAllObjectRecords: true,
         canBeAssignedToUsers: false,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: true,
       },
     });
@@ -192,7 +192,7 @@ describe('systemObjectRecordsPermissions', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: false,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: true,
       },
     });

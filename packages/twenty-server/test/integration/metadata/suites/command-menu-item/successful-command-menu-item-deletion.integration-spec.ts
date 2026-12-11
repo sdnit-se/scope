@@ -1,4 +1,3 @@
-import { faker } from '@faker-js/faker';
 import { createCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/create-command-menu-item.util';
 import { deleteCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/delete-command-menu-item.util';
 import { findCommandMenuItems } from 'test/integration/metadata/suites/command-menu-item/utils/find-command-menu-items.util';
@@ -7,13 +6,10 @@ import { EngineComponentKey } from 'src/engine/metadata-modules/command-menu-ite
 
 describe('CommandMenuItem deletion should succeed', () => {
   it('should delete an existing command menu item', async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data: createData } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Command Menu Item To Delete',
       },
     });

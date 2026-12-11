@@ -58,18 +58,4 @@ describe('findInvalidTranslationOverrideProperties', () => {
       ),
     ).toEqual(['icon']);
   });
-
-  it('rejects every property for a metadata name that translates nothing', () => {
-    expect(
-      findInvalidTranslationOverrideProperties(
-        [
-          { locale: 'fr-FR', property: 'label', value: 'Entreprise' },
-          { locale: 'fr-FR', property: 'name', value: 'entreprise' },
-        ],
-        // Absent from the registry, so the `?? []` fallback makes every
-        // property invalid rather than silently accepting the write.
-        'agent',
-      ),
-    ).toEqual(['label', 'name']);
-  });
 });

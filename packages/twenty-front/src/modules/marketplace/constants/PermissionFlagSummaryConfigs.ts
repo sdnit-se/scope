@@ -1,11 +1,9 @@
 import { t } from '@lingui/core/macro';
 import { PermissionFlagType } from 'twenty-shared/constants';
 import {
-  IconApi,
   IconApps,
   IconAppWindow,
   IconCalendarEvent,
-  IconCode,
   type IconComponent,
   IconCreditCard,
   IconDownload,
@@ -18,10 +16,8 @@ import {
   IconMail,
   IconPlug,
   IconSettings,
-  IconSettingsAutomation,
   IconShield,
   IconShoppingBag,
-  IconSparkles,
   IconSpy,
   IconTable,
   IconUser,
@@ -61,10 +57,6 @@ export const PERMISSION_FLAG_SUMMARY_CONFIGS: Record<
     Icon: IconKey,
     getLabel: () => t`Manage security settings`,
   },
-  [PermissionFlagType.WORKFLOWS]: {
-    Icon: IconSettingsAutomation,
-    getLabel: () => t`Manage workflows`,
-  },
   [PermissionFlagType.IMPERSONATE]: {
     Icon: IconSpy,
     getLabel: () => t`Impersonate workspace members`,
@@ -89,14 +81,6 @@ export const PERMISSION_FLAG_SUMMARY_CONFIGS: Record<
     Icon: IconCreditCard,
     getLabel: () => t`Manage billing`,
   },
-  [PermissionFlagType.AI_SETTINGS]: {
-    Icon: IconSparkles,
-    getLabel: () => t`Configure AI agents`,
-  },
-  [PermissionFlagType.AI]: {
-    Icon: IconSparkles,
-    getLabel: () => t`Run AI agents`,
-  },
   [PermissionFlagType.VIEWS]: {
     Icon: IconTable,
     getLabel: () => t`Manage views`,
@@ -116,14 +100,6 @@ export const PERMISSION_FLAG_SUMMARY_CONFIGS: Record<
   [PermissionFlagType.CREATE_CALENDAR_EVENT_TOOL]: {
     Icon: IconCalendarEvent,
     getLabel: () => t`Create calendar events`,
-  },
-  [PermissionFlagType.HTTP_REQUEST_TOOL]: {
-    Icon: IconApi,
-    getLabel: () => t`Make HTTP requests to external services`,
-  },
-  [PermissionFlagType.CODE_INTERPRETER_TOOL]: {
-    Icon: IconCode,
-    getLabel: () => t`Run code`,
   },
   [PermissionFlagType.IMPORT_CSV]: {
     Icon: IconFileImport,

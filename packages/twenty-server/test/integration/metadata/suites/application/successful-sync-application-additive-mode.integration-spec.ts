@@ -6,25 +6,14 @@ import { setupApplicationForSync } from 'test/integration/metadata/suites/applic
 import { syncApplication } from 'test/integration/metadata/suites/application/utils/sync-application.util';
 import { uploadApplicationFile } from 'test/integration/metadata/suites/application/utils/upload-application-file.util';
 import { findManyObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/find-many-object-metadata.util';
-import { deactivateSkill } from 'test/integration/metadata/suites/skill/utils/deactivate-skill.util';
-import { findSkills } from 'test/integration/metadata/suites/skill/utils/find-skills.util';
-import { type Manifest, type SkillManifest } from 'twenty-shared/application';
-import { isDefined } from 'twenty-shared/utils';
+import { type Manifest } from 'twenty-shared/application';
 import { v4 as uuidv4 } from 'uuid';
 
 const TEST_APP_ID = uuidv4();
 const TEST_ROLE_ID = uuidv4();
-const SKILL_NAME = 'additiveModeSkill';
 const CLEANUP_LOGIC_FUNCTION_ID = uuidv4();
 const SETTINGS_FRONT_COMPONENT_ID = uuidv4();
 const BUILT_SETTINGS_COMPONENT_PATH = 'src/front-components/settings.mjs';
-
-const skill: SkillManifest = {
-  universalIdentifier: uuidv4(),
-  name: SKILL_NAME,
-  label: 'Additive Mode Skill',
-  content: 'Summarize the record in one sentence.',
-};
 
 const ticketObject = buildDefaultObjectManifest({
   applicationUniversalIdentifier: TEST_APP_ID,
@@ -44,14 +33,8 @@ const invoiceObject = buildDefaultObjectManifest({
   description: 'A billing invoice',
 });
 
-const buildManifest = (
-  overrides?: Partial<Pick<Manifest, 'objects' | 'skills'>>,
-) =>
-  buildBaseManifest({
-    appId: TEST_APP_ID,
-    roleId: TEST_ROLE_ID,
-    overrides: { skills: [skill], ...overrides },
-  });
+const buildManifest = (overrides?: Partial<Pick<Manifest, 'objects'>>) =>
+  buildBaseManifest({ appId: TEST_APP_ID, roleId: TEST_ROLE_ID, overrides });
 
 const buildManifestWithApplicationReferences = (): Manifest => {
   const baseManifest = buildManifest({
@@ -122,22 +105,6 @@ const findObjectNames = async (): Promise<string[]> => {
   });
 
   return objects.map((object) => object.nameSingular);
-};
-
-const findTestSkill = async () => {
-  const { data } = await findSkills({
-    input: undefined,
-    gqlFields: 'id name isActive',
-    expectToFail: false,
-  });
-
-  const found = data.skills.find(
-    (candidate: { name: string }) => candidate.name === SKILL_NAME,
-  );
-
-  expect(isDefined(found)).toBe(true);
-
-  return found as { id: string; name: string; isActive: boolean };
 };
 
 describe('Manifest sync - additive mode', () => {
@@ -251,27 +218,5 @@ describe('Manifest sync - additive mode', () => {
       settingsCustomTabFrontComponentId: null,
       uninstallLogicFunctionId: null,
     });
-  }, 60000);
-
-  it('keeps a skill deactivated by the workspace across a sync', async () => {
-    const skillBefore = await findTestSkill();
-
-    expect(skillBefore.isActive).toBe(true);
-
-    const deactivation = await deactivateSkill({
-      input: { id: skillBefore.id },
-      expectToFail: false,
-    });
-
-    expect(deactivation.errors).toBeUndefined();
-
-    await syncApplication({
-      manifest: buildManifest({ objects: [ticketObject, invoiceObject] }),
-      expectToFail: false,
-    });
-
-    const skillAfter = await findTestSkill();
-
-    expect(skillAfter.isActive).toBe(false);
   }, 60000);
 });

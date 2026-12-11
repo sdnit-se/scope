@@ -13,7 +13,7 @@ const readable = { ...denied, canRead: true };
 const buildResolver = () => {
   const objectMetadata = {
     id: 'object',
-    universalIdentifier: STANDARD_OBJECTS.agentChatThread.universalIdentifier,
+    universalIdentifier: STANDARD_OBJECTS.company.universalIdentifier,
     readability: MetadataReadability.PRIVATE,
   };
   const recordPermissionsService = {

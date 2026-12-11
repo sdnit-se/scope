@@ -30,13 +30,12 @@ export const buildWorkspaceCustomApplicationFlatRole = ({
     isEditable: false,
     canUpdateAllSettings: true,
     canAccessAllTools: true,
-    canAccessAllAgentChatChannels: true,
     canReadAllObjectRecords: true,
     canUpdateAllObjectRecords: true,
     canSoftDeleteAllObjectRecords: true,
     canDestroyAllObjectRecords: true,
     canBeAssignedToUsers: false,
-    canBeAssignedToAgents: false,
+
     canBeAssignedToApiKeys: false,
     workspaceId,
     createdAt: now,
@@ -52,7 +51,5 @@ export const buildWorkspaceCustomApplicationFlatRole = ({
     rolePermissionFlagUniversalIdentifiers: [],
     fieldPermissionIds: [],
     fieldPermissionUniversalIdentifiers: [],
-    agentChatChannelRoleIds: [],
-    agentChatChannelRoleUniversalIdentifiers: [],
   };
 };

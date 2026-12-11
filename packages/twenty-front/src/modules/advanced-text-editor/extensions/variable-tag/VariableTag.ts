@@ -1,8 +1,10 @@
+import {
+  extractRawVariableNamePart,
+  parseTemplateVariableWithFallback,
+} from 'twenty-shared/utils';
 import { VariableTagChip } from '@/advanced-text-editor/extensions/variable-tag/VariableTagChip';
 import { Node } from '@tiptap/core';
 import { mergeAttributes, ReactNodeViewRenderer } from '@tiptap/react';
-import { parseTemplateVariableWithFallback } from 'twenty-shared/utils';
-import { extractRawVariableNamePart } from 'twenty-shared/workflow';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {

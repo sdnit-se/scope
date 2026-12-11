@@ -8,274 +8,6 @@ import { buildStandardObjectSystemFields } from '@/metadata/utils/internal/build
 // System field ids come from buildStandardObjectSystemFields and getSystemRelationFieldUniversalIdentifier;
 // name is a default field, not a system one, and keeps its hardcoded id.
 export const STANDARD_OBJECT_FIELDS = {
-  agentChatThread: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThread,
-    ),
-    archivedAt: { universalIdentifier: 'b42eaf6f-240f-41ef-af61-51d5ac9cde7d' },
-    workspaceMember: {
-      universalIdentifier: '6f3ed3b5-0642-4a2a-9558-98376adb60f4',
-    },
-    title: { universalIdentifier: '9283c05e-127c-46ec-82e9-6424a7c0a2f1' },
-    conversationType: {
-      universalIdentifier: '66f93c2f-ae10-4c1a-8510-355a521f7899',
-    },
-    isAssistantParticipant: {
-      universalIdentifier: 'd901f5bc-23ba-48ac-9103-145da4b76afe',
-    },
-    totalInputTokens: {
-      universalIdentifier: '2705f4af-24b8-4660-a8a8-8eff689298d1',
-    },
-    totalOutputTokens: {
-      universalIdentifier: '77790c9c-0e91-4142-8482-d70576b8093b',
-    },
-    contextWindowTokens: {
-      universalIdentifier: 'c58dc0b0-bd0e-4ee2-8a80-615a2d8fc7c8',
-    },
-    conversationSize: {
-      universalIdentifier: 'f34617ff-a0de-4116-a5ad-7cfd1d0c6d5a',
-    },
-    totalInputCredits: {
-      universalIdentifier: '3c0a9aa3-01b8-4191-bce4-dc9e77e2fe7a',
-    },
-    totalOutputCredits: {
-      universalIdentifier: '40b2f6e5-eced-44f7-b391-0278ea7df7ef',
-    },
-    totalCacheReadTokens: {
-      universalIdentifier: '494abfc8-d2f6-452c-913e-1f55d148f47f',
-    },
-    totalCacheCreationTokens: {
-      universalIdentifier: '68bdb978-5ccb-4f64-9df2-8203b100c76a',
-    },
-    activeStreamId: {
-      universalIdentifier: 'bcead20f-75b3-45be-92b9-ea7ec4bddfcd',
-    },
-    pendingQuestionMessageId: {
-      universalIdentifier: '51a9b421-7d90-4a59-9712-036ea9721e65',
-    },
-    turns: { universalIdentifier: 'd5c88fbc-d318-4ee1-b70a-751a925bef5b' },
-    messages: { universalIdentifier: '5c851a60-e5d9-4b1e-9926-c2eab6fc9e62' },
-    attachments: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThread,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.attachment,
-      }),
-    },
-    recordTargets: {
-      universalIdentifier: '5b37eceb-2992-4d27-9897-14af3e3ce9b2',
-    },
-    participants: {
-      universalIdentifier: '2ede85e4-216b-4308-8556-b045971414e7',
-    },
-    assignee: {
-      universalIdentifier: 'e77858ef-4b01-4a32-b921-8b88b1fd3020',
-    },
-    channelId: {
-      universalIdentifier: '5a3f55ff-a486-4a69-a673-7873deb306bd',
-    },
-    channelArchivedAt: {
-      universalIdentifier: 'ec6f5b94-277e-4f06-85f9-08d724518eda',
-    },
-    channelSnoozedUntil: {
-      universalIdentifier: '6d2963a4-7266-42b9-8d76-a06c3f2b7520',
-    },
-    lastActivityAt: {
-      universalIdentifier: 'b3847509-8e98-4038-88de-dd891767d6fc',
-    },
-    lastMessageText: {
-      universalIdentifier: '1c16eaef-172b-4778-b14b-f302bc6021e4',
-    },
-    lastMessageSenderWorkspaceMemberId: {
-      universalIdentifier: '5c3611a7-7324-472e-9b43-4c7779e5e7cf',
-    },
-    writerWorkspaceMemberIds: {
-      universalIdentifier: 'c8fe2406-ad9c-4274-aeb5-9beb74d4b353',
-    },
-  },
-  agentChatThreadParticipant: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadParticipant,
-    ),
-    thread: { universalIdentifier: '7d0282a5-11ce-4da8-a165-30909ffdf383' },
-    workspaceMember: {
-      universalIdentifier: '4345764d-878b-4a3a-b1c9-822378f868e6',
-    },
-    lastReadAt: { universalIdentifier: '7e3a8319-c127-4c4f-add4-6feac37ea555' },
-    archivedAt: { universalIdentifier: 'ee092c9d-f27e-4fbc-8dad-9ec950936216' },
-    snoozedUntil: {
-      universalIdentifier: '65bc5785-877d-4363-b65c-95175ba20fd0',
-    },
-    isSubscribed: {
-      universalIdentifier: '146b1d5e-6603-4493-944b-c3bd2817569b',
-    },
-    lastMentionedAt: {
-      universalIdentifier: '52a54602-633f-496a-966a-9a70437fa887',
-    },
-    mentionsResolvedAt: {
-      universalIdentifier: '12c0b0c8-86b2-48e5-8e2f-56a9eb9162c4',
-    },
-  },
-  agentChatThreadTarget: {
-    target: { universalIdentifier: '2c4cc537-39a2-4df9-81a1-dda26eb19658' },
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-    ),
-    thread: { universalIdentifier: '54664c16-3c3d-4d5e-904c-59e1b3707cfb' },
-    targetPerson: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.person,
-      }),
-    },
-    targetCompany: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.company,
-      }),
-    },
-    targetOpportunity: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.opportunity,
-      }),
-    },
-  },
-  agentTurn: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentTurn,
-    ),
-    agentId: { universalIdentifier: '4ac55a9a-95e8-4fd9-8c03-47ee3b618ae7' },
-    thread: { universalIdentifier: '4e9b4f1f-c1bb-42d0-bb38-eb2b2f830e64' },
-    messages: { universalIdentifier: '737c3559-ea1a-4269-aea4-e672b17afbb1' },
-    status: { universalIdentifier: 'c17a4d49-f4f5-40e2-b084-11c5c4bae431' },
-    error: { universalIdentifier: 'b0ed90f6-5953-4c85-aff8-407a28ec8cc7' },
-    startedAt: { universalIdentifier: '578977d7-b0d9-48d1-83f7-29ad6215a6f0' },
-    endedAt: { universalIdentifier: '2b13f528-738b-402c-a033-7bbb0cce73a4' },
-    modelId: { universalIdentifier: 'b1e1c27b-03dc-40b1-8052-4474c15b8233' },
-    inputTokens: {
-      universalIdentifier: '0e419986-4255-4858-b252-e6a161d55f58',
-    },
-    outputTokens: {
-      universalIdentifier: '3e7f5fb8-f9cf-45b2-b1a7-b36c1e8ff2fd',
-    },
-    cacheReadTokens: {
-      universalIdentifier: 'c2bcbbf5-81ce-4679-8f08-f6a3cc00569c',
-    },
-    cacheCreationTokens: {
-      universalIdentifier: '4d9feae2-2a80-43b2-965d-8ad40f129503',
-    },
-    inputCredits: {
-      universalIdentifier: '740456a7-c0be-4bc9-8429-52dc3e3a3707',
-    },
-    outputCredits: {
-      universalIdentifier: '1ca5da82-b797-43a8-a2ee-d1a062a24ca5',
-    },
-    createdBy: { universalIdentifier: 'c3d5e8a2-fde8-452d-a74d-04436aaf17bc' },
-  },
-  agentMessage: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessage,
-    ),
-    agentId: { universalIdentifier: '880a91ad-4ab1-4067-87f6-970a53aa2234' },
-    senderWorkspaceMember: {
-      universalIdentifier: '69bea8e1-451d-4c3c-9d34-505b5a67e06e',
-    },
-    senderApplicationId: {
-      universalIdentifier: 'd204d45a-6ccc-40cb-8281-b6ed635c247b',
-    },
-    role: { universalIdentifier: '5dc985f3-edad-4ebf-9844-b34ca686855b' },
-    status: { universalIdentifier: '3845ccfa-9394-4cb9-a75c-4ca704414b83' },
-    processedAt: {
-      universalIdentifier: 'b1a72274-095e-41f6-95d3-e5b407ff3f0b',
-    },
-    thread: { universalIdentifier: '48ea202f-ed6d-4ad9-8c9b-71a419b96237' },
-    turn: { universalIdentifier: 'b36513fc-ffaf-4e99-8686-b1aefca70b76' },
-    parts: { universalIdentifier: '017e4930-118d-4624-8ce4-4e574f89f86d' },
-    reactions: { universalIdentifier: '945e1e83-af08-45c9-8d6c-fb49f1e4a21c' },
-  },
-  agentMessageReaction: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessageReaction,
-    ),
-    message: { universalIdentifier: '18fec29f-89bd-4f33-8b80-f7a83a9a2e31' },
-    workspaceMember: {
-      universalIdentifier: '77265b6b-b634-426a-8972-8601947ca6ad',
-    },
-    agentId: { universalIdentifier: '08851641-cb7e-442c-a698-145ade9dd611' },
-    emoji: { universalIdentifier: '88eeecdd-08a7-4744-bdd1-86b7f4a14394' },
-  },
-  agentMessagePart: {
-    ...buildStandardObjectBaseFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessagePart,
-    ),
-    orderIndex: { universalIdentifier: 'd2b3e277-380c-4133-977d-f23f8092aebc' },
-    type: { universalIdentifier: '16a59a7f-dc43-4483-84be-19c8ffd6c7a7' },
-    textContent: {
-      universalIdentifier: 'd66ed60a-6c09-4427-a62a-1735e31b02de',
-    },
-    reasoningContent: {
-      universalIdentifier: '34c24bb6-a34a-4373-b8b3-8be22fea3325',
-    },
-    toolName: { universalIdentifier: 'ed705120-349b-4fce-afd4-15b8cab0df07' },
-    toolCallId: { universalIdentifier: '151b6115-7071-4a1b-920d-43818907c69b' },
-    toolInput: { universalIdentifier: '14476bb3-8b73-4428-b138-37bd7931e1d6' },
-    toolOutput: { universalIdentifier: '5fe8ca78-52ab-466f-8fe7-cbfa618c5463' },
-    state: { universalIdentifier: '6fa1fb8e-2335-4b48-838b-dd227958cab2' },
-    providerExecuted: {
-      universalIdentifier: 'cbfee5eb-748e-4296-88be-ddc13393d88d',
-    },
-    errorMessage: {
-      universalIdentifier: 'f910bb7a-d1f8-4893-ad97-40342af62c21',
-    },
-    errorDetails: {
-      universalIdentifier: 'b9e6f2cf-b2ce-44fe-9507-d47805582654',
-    },
-    sourceUrlSourceId: {
-      universalIdentifier: 'cb66237e-f48a-4858-a882-2330978dcfdc',
-    },
-    sourceUrlUrl: {
-      universalIdentifier: '31a94d35-03f2-41b7-aa2b-5615f286d2bb',
-    },
-    sourceUrlTitle: {
-      universalIdentifier: 'ad17f626-17fc-45e0-a09f-a61790a0f906',
-    },
-    sourceDocumentSourceId: {
-      universalIdentifier: 'a2afae35-4e3e-4fe5-bc96-9bb654adb810',
-    },
-    sourceDocumentMediaType: {
-      universalIdentifier: '44a4e4f9-d005-493d-9832-3a217730eaf8',
-    },
-    sourceDocumentTitle: {
-      universalIdentifier: '2951cfaa-d05e-47be-af17-c7af4685e4c0',
-    },
-    sourceDocumentFilename: {
-      universalIdentifier: '2cdea0b3-0a4d-4fa8-b713-c0fbf0e0a2d4',
-    },
-    fileFilename: {
-      universalIdentifier: 'e908f82c-88d0-477b-a5f2-1798fc4090b8',
-    },
-    fileId: { universalIdentifier: '060b366e-bb3d-40b5-83e6-166629a40444' },
-    providerMetadata: {
-      universalIdentifier: '689d988e-3883-4ab6-9cf3-c36a3002f865',
-    },
-    message: { universalIdentifier: 'efd41407-a49d-4a3a-97b4-94fd180e7652' },
-  },
   campaignDelivery: {
     ...buildStandardObjectBaseFields(
       STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.campaignDelivery,
@@ -396,36 +128,6 @@ export const STANDARD_OBJECT_FIELDS = {
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.note,
       }),
     },
-    targetWorkflow: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-      }),
-    },
-    targetWorkflowVersion: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-      }),
-    },
-    targetWorkflowRun: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-      }),
-    },
     targetDashboard: {
       universalIdentifier: getSystemRelationFieldUniversalIdentifier({
         applicationUniversalIdentifier:
@@ -537,26 +239,6 @@ export const STANDARD_OBJECT_FIELDS = {
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.attachment,
         relationTargetObjectUniversalIdentifier:
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.dashboard,
-      }),
-    },
-    targetWorkflow: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.attachment,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-      }),
-    },
-    targetAgentChatThread: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.attachment,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThread,
       }),
     },
   },
@@ -788,16 +470,6 @@ export const STANDARD_OBJECT_FIELDS = {
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.company,
         relationTargetObjectUniversalIdentifier:
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.noteTarget,
-      }),
-    },
-    agentChatThreadTargets: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.company,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
       }),
     },
     calendarEventTargets: {
@@ -1226,16 +898,6 @@ export const STANDARD_OBJECT_FIELDS = {
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.noteTarget,
       }),
     },
-    agentChatThreadTargets: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.opportunity,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-      }),
-    },
     calendarEventTargets: {
       universalIdentifier: getSystemRelationFieldUniversalIdentifier({
         applicationUniversalIdentifier:
@@ -1314,15 +976,6 @@ export const STANDARD_OBJECT_FIELDS = {
         objectUniversalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.person,
         relationTargetObjectUniversalIdentifier:
           STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.noteTarget,
-      }),
-    },
-    agentChatThreadTargets: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.person,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
       }),
     },
     calendarEventTargets: {
@@ -1479,128 +1132,6 @@ export const STANDARD_OBJECT_FIELDS = {
       }),
     },
   },
-  workflow: {
-    ...buildStandardObjectSystemFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-    ),
-    name: { universalIdentifier: '20202020-b3d3-478f-acc0-5d901e725b20' },
-    lastPublishedVersionId: {
-      universalIdentifier: '20202020-326a-4fba-8639-3456c0a169e8',
-    },
-    coreWorkflowId: {
-      universalIdentifier: '20202020-058a-42ad-8eb8-0662a5552aad',
-    },
-    statuses: { universalIdentifier: '20202020-357c-4432-8c50-8c31b4a552d9' },
-    versions: { universalIdentifier: '20202020-9432-416e-8f3c-27ee3153d099' },
-    runs: { universalIdentifier: '20202020-759b-4340-b58b-e73595c4df4f' },
-    automatedTriggers: {
-      universalIdentifier: '20202020-3319-4234-a34c-117ecad2b8a9',
-    },
-    timelineActivities: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-      }),
-    },
-    attachments: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.attachment,
-      }),
-    },
-  },
-  workflowAutomatedTrigger: {
-    ...buildStandardObjectSystemFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowAutomatedTrigger,
-    ),
-    type: {
-      universalIdentifier: '20202020-3319-4234-a34c-3f92c1ab56e7',
-    },
-    settings: {
-      universalIdentifier: '20202020-3319-4234-a34c-bac8f903de12',
-    },
-    workflow: {
-      universalIdentifier: '20202020-3319-4234-a34c-8e1a4d2f7c03',
-    },
-  },
-  workflowRun: {
-    ...buildStandardObjectSystemFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-    ),
-    name: { universalIdentifier: '20202020-b840-4253-aef9-4e5013694587' },
-    workflowVersion: {
-      universalIdentifier: '20202020-2f52-4ba8-8dc4-d0d6adb9578d',
-    },
-    workflow: {
-      universalIdentifier: '20202020-8c57-4e7f-84f5-f373f68e1b82',
-    },
-    enqueuedAt: {
-      universalIdentifier: '20202020-f1e3-4de1-a461-b5c4fdbc861d',
-    },
-    startedAt: {
-      universalIdentifier: '20202020-a234-4e2d-bd15-85bcea6bb183',
-    },
-    endedAt: { universalIdentifier: '20202020-e1c1-4b6b-bbbd-b2beaf2e159e' },
-    status: { universalIdentifier: '20202020-6b3e-4f9c-8c2b-2e5b8e6d6f3b' },
-    state: { universalIdentifier: '20202020-611f-45f3-9cde-d64927e8ec57' },
-    stepLogs: {
-      universalIdentifier: '20202020-7c4e-4e1a-8fc1-1e3a55d6c2a1',
-    },
-    coreWorkflowId: {
-      universalIdentifier: 'e07d8ac0-6b6e-4685-81fa-50d82ae7f880',
-    },
-    coreWorkflowVersionId: {
-      universalIdentifier: '58e3f476-425d-4c66-b391-779d0412e107',
-    },
-    timelineActivities: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-      }),
-    },
-  },
-  workflowVersion: {
-    ...buildStandardObjectSystemFields(
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-    ),
-    name: { universalIdentifier: '20202020-a12f-4cca-9937-a2e40cc65509' },
-    workflow: {
-      universalIdentifier: '20202020-afa3-46c3-91b0-0631ca6aa1c8',
-    },
-    trigger: {
-      universalIdentifier: '20202020-4eae-43e7-86e0-212b41a30b48',
-    },
-    status: {
-      universalIdentifier: '20202020-5a34-440e-8a25-39d8c3d1d4cf',
-    },
-    runs: { universalIdentifier: '20202020-1d08-46df-901a-85045f18099a' },
-    steps: { universalIdentifier: '20202020-5988-4a64-b94a-1f9b7b989039' },
-    coreWorkflowVersionId: {
-      universalIdentifier: '20202020-58b4-46e8-b6d2-f1f3c74cf7f4',
-    },
-    timelineActivities: {
-      universalIdentifier: getSystemRelationFieldUniversalIdentifier({
-        applicationUniversalIdentifier:
-          TWENTY_STANDARD_APPLICATION_UNIVERSAL_IDENTIFIER,
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-        relationTargetObjectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.timelineActivity,
-      }),
-    },
-  },
   workspaceMember: {
     ...buildStandardObjectSystemFields(
       STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workspaceMember,
@@ -1650,21 +1181,6 @@ export const STANDARD_OBJECT_FIELDS = {
     },
     timelineActivities: {
       universalIdentifier: '20202020-e15b-47b8-94fe-8200e3c66615',
-    },
-    agentMessages: {
-      universalIdentifier: '211b2717-450a-4f5f-808f-39695c819319',
-    },
-    agentChatThreads: {
-      universalIdentifier: 'fbaf92a6-44ae-4b6d-9d10-2c15d84eaea1',
-    },
-    agentChatThreadParticipants: {
-      universalIdentifier: 'd1de909f-a0eb-4e94-8903-abec012864c9',
-    },
-    agentMessageReactions: {
-      universalIdentifier: '9242d7b0-bb3a-4bb6-a830-5e84e722c684',
-    },
-    assignedAgentChatThreads: {
-      universalIdentifier: 'a89c46f5-cdb7-40e9-9a87-a8ecf0818c3c',
     },
     timeZone: {
       universalIdentifier: '20202020-2d33-4c21-a86e-5943b050dd54',

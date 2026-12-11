@@ -12,8 +12,6 @@ import { addMissingFieldOptionIds } from '@/app/manifest/utils/add-missing-field
 import { fromRoleConfigToRoleManifest } from '@/app/manifest/utils/from-role-config-to-role-manifest';
 import { extractFrontComponentSharedDependencies } from '@/app/manifest/utils/extract-front-component-shared-dependencies';
 import { validateConditionalAvailabilityUsage } from '@/app/manifest/utils/validate-conditional-availability-usage';
-import { validateAgentRolesWithinApplicationRole } from '@/app/manifest/utils/validate-agent-roles-within-application-role';
-import { resolveAppSystemPermissionFlag } from '@/app/project/resolve-app-system-permission-flag';
 import { validateViewFilterOperands } from '@/app/manifest/utils/validate-view-filter-operands';
 import { getEngineVersionRange } from '@/app/manifest/get-engine-version-range';
 import { type ApplicationConfig } from '@/app/manifest/types/application-config.type';
@@ -34,13 +32,11 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname, join, relative } from 'path';
 import { glob } from 'tinyglobby';
 import {
-  type AgentManifest,
   type ApplicationManifest,
   type AssetManifest,
   ASSETS_DIR,
   type CommandMenuItemManifest,
   type ConnectionProviderManifest,
-  type McpServerManifest,
   type MessagingProviderManifest,
   type FieldManifest,
   type FrontComponentManifest,
@@ -57,13 +53,11 @@ import {
   type UninstallLogicFunctionApplicationManifest,
   type HealthCheckLogicFunctionApplicationManifest,
   type RoleManifest,
-  type SkillManifest,
   type StandalonePageLayoutWidgetManifest,
   type StandaloneViewFieldManifest,
   type SettingsMenuItemManifest,
   type TimelineActivityTypeManifest,
   type ViewManifest,
-  type WorkflowManifest,
 } from 'twenty-shared/application';
 import { assertUnreachable, isDefined } from 'twenty-shared/utils';
 
@@ -111,12 +105,8 @@ export const buildManifest = async (
   const indexes: IndexManifest[] = [];
   const permissionFlags: PermissionFlagManifest[] = [];
   const roles: RoleManifest[] = [];
-  const skills: SkillManifest[] = [];
-  const agents: AgentManifest[] = [];
-  const workflows: WorkflowManifest[] = [];
   const connectionProviders: ConnectionProviderManifest[] = [];
   const messagingProviders: MessagingProviderManifest[] = [];
-  const mcpServers: McpServerManifest[] = [];
   const logicFunctions: LogicFunctionManifest[] = [];
   const frontComponents: FrontComponentManifest[] = [];
   const publicAssets: AssetManifest[] = [];
@@ -145,12 +135,8 @@ export const buildManifest = async (
   const indexesFilePaths: string[] = [];
   const permissionFlagsFilePaths: string[] = [];
   const rolesFilePaths: string[] = [];
-  const skillsFilePaths: string[] = [];
-  const agentsFilePaths: string[] = [];
-  const workflowsFilePaths: string[] = [];
   const connectionProvidersFilePaths: string[] = [];
   const messagingProvidersFilePaths: string[] = [];
-  const mcpServersFilePaths: string[] = [];
   const logicFunctionsFilePaths: string[] = [];
   const frontComponentsFilePaths: string[] = [];
   const publicAssetsFilePaths: string[] = [];
@@ -247,39 +233,6 @@ export const buildManifest = async (
 
         break;
       }
-      case 'skills': {
-        const extract = await extractManifestFromFile<SkillManifest>({
-          appPath,
-          filePath,
-        });
-        skills.push(extract.config);
-        errors.push(...extract.errors);
-        warnings.push(...(extract.warnings ?? []));
-        skillsFilePaths.push(relativePath);
-        break;
-      }
-      case 'agents': {
-        const extract = await extractManifestFromFile<AgentManifest>({
-          appPath,
-          filePath,
-        });
-        agents.push(extract.config);
-        errors.push(...extract.errors);
-        warnings.push(...(extract.warnings ?? []));
-        agentsFilePaths.push(relativePath);
-        break;
-      }
-      case 'workflows': {
-        const extract = await extractManifestFromFile<WorkflowManifest>({
-          appPath,
-          filePath,
-        });
-        workflows.push(extract.config);
-        errors.push(...extract.errors);
-        warnings.push(...(extract.warnings ?? []));
-        workflowsFilePaths.push(relativePath);
-        break;
-      }
       case 'connectionProviders': {
         const extract =
           await extractManifestFromFile<ConnectionProviderManifest>({
@@ -304,17 +257,6 @@ export const buildManifest = async (
         messagingProvidersFilePaths.push(relativePath);
         break;
       }
-      case 'mcpServers': {
-        const extract = await extractManifestFromFile<McpServerManifest>({
-          appPath,
-          filePath,
-        });
-        mcpServers.push(extract.config);
-        errors.push(...extract.errors);
-        warnings.push(...(extract.warnings ?? []));
-        mcpServersFilePaths.push(relativePath);
-        break;
-      }
       case 'logicFunctions': {
         const extract = await extractManifestFromFile<LogicFunctionConfig>({
           appPath,
@@ -335,7 +277,6 @@ export const buildManifest = async (
 
         const config = await fromLogicFunctionConfigToLogicFunctionManifest({
           logicFunctionConfig: extract.config,
-          sourceCode: fileContent,
           sourcePath: relativePath,
         });
 
@@ -651,22 +592,6 @@ export const buildManifest = async (
     }),
   );
 
-  if (
-    isDefined(applicationConfig) &&
-    isDefined(resolvedDefaultRoleUniversalIdentifier)
-  ) {
-    errors.push(
-      ...validateAgentRolesWithinApplicationRole({
-        agents,
-        roles,
-        objects,
-        permissionFlags,
-        defaultRoleUniversalIdentifier: resolvedDefaultRoleUniversalIdentifier,
-        systemPermissionFlag: resolveAppSystemPermissionFlag(appPath),
-      }),
-    );
-  }
-
   const application: ApplicationManifest | undefined =
     applicationConfig && resolvedDefaultRoleUniversalIdentifier
       ? (() => {
@@ -732,12 +657,8 @@ export const buildManifest = async (
         indexes: indexes.sort(byId),
         permissionFlags: permissionFlags.sort(byId),
         roles: roles.sort(byId),
-        skills: skills.sort(byId),
-        agents: agents.sort(byId),
-        workflows: workflows.sort(byId),
         connectionProviders: connectionProviders.sort(byId),
         messagingProviders: messagingProviders.sort(byId),
-        mcpServers: mcpServers.sort(byId),
         logicFunctions: logicFunctions.sort(byId),
         frontComponents: frontComponents.sort(byId),
         publicAssets: publicAssets.sort(byPath),
@@ -759,12 +680,8 @@ export const buildManifest = async (
     indexes: indexesFilePaths,
     permissionFlags: permissionFlagsFilePaths,
     roles: rolesFilePaths,
-    skills: skillsFilePaths,
-    agents: agentsFilePaths,
-    workflows: workflowsFilePaths,
     connectionProviders: connectionProvidersFilePaths,
     messagingProviders: messagingProvidersFilePaths,
-    mcpServers: mcpServersFilePaths,
     logicFunctions: logicFunctionsFilePaths,
     frontComponents: frontComponentsFilePaths,
     publicAssets: publicAssetsFilePaths,

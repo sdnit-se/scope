@@ -1,4 +1,3 @@
-import { faker } from '@faker-js/faker';
 import { createCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/create-command-menu-item.util';
 import { deleteCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/delete-command-menu-item.util';
 import { createFrontComponent } from 'test/integration/metadata/suites/front-component/utils/create-front-component.util';
@@ -74,13 +73,10 @@ describe('CommandMenuItem creation should succeed', () => {
   });
 
   it('should create a basic command menu item with minimal input', async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Test Command Menu Item',
       },
     });
@@ -89,7 +85,6 @@ describe('CommandMenuItem creation should succeed', () => {
 
     expect(data.createCommandMenuItem).toMatchObject({
       id: expect.any(String),
-      workflowVersionId,
       label: 'Test Command Menu Item',
       icon: null,
       isPinned: false,
@@ -99,13 +94,10 @@ describe('CommandMenuItem creation should succeed', () => {
   });
 
   it('should create command menu item with all optional fields', async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Full Command Menu Item',
         icon: 'IconSparkles',
         isPinned: true,
@@ -118,7 +110,6 @@ describe('CommandMenuItem creation should succeed', () => {
 
     expect(data.createCommandMenuItem).toMatchObject({
       id: expect.any(String),
-      workflowVersionId,
       label: 'Full Command Menu Item',
       icon: 'IconSparkles',
       isPinned: true,
@@ -128,13 +119,10 @@ describe('CommandMenuItem creation should succeed', () => {
   });
 
   it('should create command menu item with BULK_RECORDS availability', async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Bulk Records Command',
         availabilityType: CommandMenuItemAvailabilityType.RECORD_SELECTION,
         availabilityObjectMetadataId: personObjectMetadataId,
@@ -145,7 +133,6 @@ describe('CommandMenuItem creation should succeed', () => {
 
     expect(data.createCommandMenuItem).toMatchObject({
       id: expect.any(String),
-      workflowVersionId,
       label: 'Bulk Records Command',
       availabilityType: CommandMenuItemAvailabilityType.RECORD_SELECTION,
       availabilityObjectMetadataId: personObjectMetadataId,
@@ -153,13 +140,10 @@ describe('CommandMenuItem creation should succeed', () => {
   });
 
   it('should create command menu item with GLOBAL availability (default)', async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Global Command',
       },
     });
@@ -168,7 +152,6 @@ describe('CommandMenuItem creation should succeed', () => {
 
     expect(data.createCommandMenuItem).toMatchObject({
       id: expect.any(String),
-      workflowVersionId,
       label: 'Global Command',
       availabilityType: CommandMenuItemAvailabilityType.GLOBAL,
     });

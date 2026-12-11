@@ -17,7 +17,6 @@ const ADMIN_PERMISSIONS = {
   isEditable: false,
   canUpdateAllSettings: true,
   canAccessAllTools: true,
-  canAccessAllAgentChatChannels: true,
   canReadAllObjectRecords: true,
   canUpdateAllObjectRecords: true,
   canSoftDeleteAllObjectRecords: true,
@@ -26,7 +25,7 @@ const ADMIN_PERMISSIONS = {
 
 const UNASSIGNABLE_ROLE = {
   canBeAssignedToUsers: false,
-  canBeAssignedToAgents: false,
+
   canBeAssignedToApiKeys: false,
 };
 

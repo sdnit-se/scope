@@ -28,7 +28,6 @@ import {
   IconMessageCircle,
   IconServer,
   IconSettings2,
-  IconSparkles,
   IconUserCircle,
   IconUsers,
 } from 'twenty-ui/icon';
@@ -163,12 +162,6 @@ const useSettingsNavigationItems = (): SettingsNavigationSection[] => {
           path: SettingsPath.Applications,
           Icon: IconApps,
           isHidden: !permissionFlagMap[PermissionFlagType.APPLICATIONS],
-        },
-        {
-          label: t`AI`,
-          path: SettingsPath.AI,
-          Icon: IconSparkles,
-          isHidden: !permissionFlagMap[PermissionFlagType.AI_SETTINGS],
         },
         {
           label: t`Communication`,

@@ -136,16 +136,16 @@ describe('SidePanelToggleButton', () => {
       isSidePanelOpened: true,
       sidePanelNavigationStack: [
         {
-          page: SidePanelPages.WorkflowStepEdit,
-          pageTitle: 'Edit step',
+          page: SidePanelPages.MergeRecords,
+          pageTitle: 'Merge records',
           pageIcon: IconDotsVertical,
-          pageId: 'workflow-step-edit',
+          pageId: 'merge-records',
         },
         {
-          page: SidePanelPages.WorkflowStepCreate,
-          pageTitle: 'Create step',
+          page: SidePanelPages.UpdateRecords,
+          pageTitle: 'Update records',
           pageIcon: IconDotsVertical,
-          pageId: 'workflow-step-create',
+          pageId: 'update-records',
         },
       ],
     });
@@ -160,10 +160,10 @@ describe('SidePanelToggleButton', () => {
       isSidePanelOpened: true,
       sidePanelNavigationStack: [
         {
-          page: SidePanelPages.AskAI,
-          pageTitle: 'Ask AI',
+          page: SidePanelPages.MergeRecords,
+          pageTitle: 'Merge records',
           pageIcon: IconDotsVertical,
-          pageId: 'ask-ai',
+          pageId: 'merge-records',
         },
       ],
     });
@@ -181,26 +181,10 @@ describe('SidePanelToggleButton', () => {
       isLayoutCustomizationModeEnabled: true,
       sidePanelNavigationStack: [
         {
-          page: SidePanelPages.AskAI,
-          pageTitle: 'Ask AI',
+          page: SidePanelPages.MergeRecords,
+          pageTitle: 'Merge records',
           pageIcon: IconDotsVertical,
-          pageId: 'ask-ai',
-        },
-      ],
-    });
-
-    expect(screen.getByTestId('page-header-side-panel-button')).toBeVisible();
-  });
-
-  it('keeps the navbar command menu button on desktop while the AI chat is open', () => {
-    renderSidePanelToggleButton({
-      isSidePanelOpened: true,
-      sidePanelNavigationStack: [
-        {
-          page: SidePanelPages.AskAI,
-          pageTitle: 'Ask AI',
-          pageIcon: IconDotsVertical,
-          pageId: 'ask-ai',
+          pageId: 'merge-records',
         },
       ],
     });

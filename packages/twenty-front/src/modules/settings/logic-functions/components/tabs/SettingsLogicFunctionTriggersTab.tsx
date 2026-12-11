@@ -2,8 +2,6 @@ import { type LogicFunctionFormValues } from '@/logic-functions/hooks/useLogicFu
 import { SettingsLogicFunctionCronTriggerSection } from '@/settings/logic-functions/components/triggers/SettingsLogicFunctionCronTriggerSection';
 import { SettingsLogicFunctionDatabaseEventTriggerSection } from '@/settings/logic-functions/components/triggers/SettingsLogicFunctionDatabaseEventTriggerSection';
 import { SettingsLogicFunctionHttpTriggerSection } from '@/settings/logic-functions/components/triggers/SettingsLogicFunctionHttpTriggerSection';
-import { SettingsLogicFunctionToolTriggerSection } from '@/settings/logic-functions/components/triggers/SettingsLogicFunctionToolTriggerSection';
-import { SettingsLogicFunctionWorkflowActionTriggerSection } from '@/settings/logic-functions/components/triggers/SettingsLogicFunctionWorkflowActionTriggerSection';
 import { styled } from '@linaria/react';
 import { useLingui } from '@lingui/react/macro';
 import { isDefined } from 'twenty-shared/utils';
@@ -43,9 +41,7 @@ export const SettingsLogicFunctionTriggersTab = ({
   const hasAnyTrigger =
     isDefined(formValues.httpRouteTriggerSettings) ||
     isDefined(formValues.cronTriggerSettings) ||
-    isDefined(formValues.databaseEventTriggerSettings) ||
-    isDefined(formValues.toolTriggerSettings) ||
-    isDefined(formValues.workflowActionTriggerSettings);
+    isDefined(formValues.databaseEventTriggerSettings);
 
   if (readonly && !hasAnyTrigger) {
     return isDefined(applicationName) ? (
@@ -84,16 +80,6 @@ export const SettingsLogicFunctionTriggersTab = ({
       <SettingsLogicFunctionDatabaseEventTriggerSection
         value={formValues.databaseEventTriggerSettings}
         onChange={onChange('databaseEventTriggerSettings')}
-        readonly={readonly}
-      />
-      <SettingsLogicFunctionToolTriggerSection
-        value={formValues.toolTriggerSettings}
-        onChange={onChange('toolTriggerSettings')}
-        readonly={readonly}
-      />
-      <SettingsLogicFunctionWorkflowActionTriggerSection
-        value={formValues.workflowActionTriggerSettings}
-        onChange={onChange('workflowActionTriggerSettings')}
         readonly={readonly}
       />
       {!readonly && !hasAnyTrigger && (

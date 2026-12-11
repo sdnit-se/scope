@@ -58,7 +58,6 @@ export class UploadProfilePicturePermissionGuard implements CanActivate {
         setting: PermissionFlagType.WORKSPACE_MEMBERS,
         apiKeyId,
         applicationId,
-        agentId,
       });
 
     if (hasWorkspaceMembersPermission) {
@@ -72,7 +71,6 @@ export class UploadProfilePicturePermissionGuard implements CanActivate {
         setting: PermissionFlagType.PROFILE_INFORMATION,
         apiKeyId,
         applicationId,
-        agentId,
       });
 
     if (hasProfileInformationPermission) {

@@ -1,6 +1,5 @@
 import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
-import { sidePanelPageInfoSelector } from '@/side-panel/states/sidePanelPageInfoSelector';
 import { MAIN_CONTEXT_STORE_INSTANCE_ID } from '@/context-store/constants/MainContextStoreInstanceId';
 import { contextStoreRecordShowParentViewComponentState } from '@/context-store/states/contextStoreRecordShowParentViewComponentState';
 import { currentRecordFilterGroupsComponentState } from '@/object-record/record-filter-group/states/currentRecordFilterGroupsComponentState';
@@ -12,7 +11,7 @@ import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/h
 import { useWorkspaceSurface } from '@/ui/layout/hooks/useWorkspaceSurface';
 import { useStore } from 'jotai';
 import { useCallback } from 'react';
-import { AppPath, OpenRecordIn, SidePanelPages } from 'twenty-shared/types';
+import { AppPath, OpenRecordIn } from 'twenty-shared/types';
 import { useNavigateApp } from '~/hooks/useNavigateApp';
 
 export const useOpenRecordFromIndexView = () => {
@@ -95,13 +94,7 @@ export const useOpenRecordFromIndexView = () => {
       } else {
         setParentViewOn(MAIN_CONTEXT_STORE_INSTANCE_ID);
 
-        const isSidePanelAiChat =
-          store.get(sidePanelPageInfoSelector.atom).page ===
-          SidePanelPages.AskAI;
-
-        if (!isSidePanelAiChat) {
-          closeSidePanelMenu();
-        }
+        closeSidePanelMenu();
 
         navigate(AppPath.RecordShowPage, {
           objectNameSingular,

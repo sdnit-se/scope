@@ -13,8 +13,6 @@ export const LOGIC_FUNCTION_FRAGMENT = gql`
     cronTriggerSettings
     databaseEventTriggerSettings
     httpRouteTriggerSettings
-    toolTriggerSettings
-    workflowActionTriggerSettings
     applicationId
     universalIdentifier
     createdAt

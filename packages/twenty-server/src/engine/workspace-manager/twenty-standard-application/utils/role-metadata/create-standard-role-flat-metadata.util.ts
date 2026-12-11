@@ -14,13 +14,11 @@ export type CreateStandardRoleContext = {
   isEditable: boolean;
   canUpdateAllSettings: boolean;
   canAccessAllTools: boolean;
-  canAccessAllAgentChatChannels: boolean;
   canReadAllObjectRecords: boolean;
   canUpdateAllObjectRecords: boolean;
   canSoftDeleteAllObjectRecords: boolean;
   canDestroyAllObjectRecords: boolean;
   canBeAssignedToUsers: boolean;
-  canBeAssignedToAgents: boolean;
   canBeAssignedToApiKeys: boolean;
 };
 
@@ -37,13 +35,11 @@ export const createStandardRoleFlatMetadata = ({
     isEditable,
     canUpdateAllSettings,
     canAccessAllTools,
-    canAccessAllAgentChatChannels,
     canReadAllObjectRecords,
     canUpdateAllObjectRecords,
     canSoftDeleteAllObjectRecords,
     canDestroyAllObjectRecords,
     canBeAssignedToUsers,
-    canBeAssignedToAgents,
     canBeAssignedToApiKeys,
   },
   workspaceId,
@@ -61,13 +57,11 @@ export const createStandardRoleFlatMetadata = ({
     isEditable,
     canUpdateAllSettings,
     canAccessAllTools,
-    canAccessAllAgentChatChannels,
     canReadAllObjectRecords,
     canUpdateAllObjectRecords,
     canSoftDeleteAllObjectRecords,
     canDestroyAllObjectRecords,
     canBeAssignedToUsers,
-    canBeAssignedToAgents,
     canBeAssignedToApiKeys,
     workspaceId,
     applicationId: twentyStandardApplicationId,
@@ -83,7 +77,5 @@ export const createStandardRoleFlatMetadata = ({
     objectPermissionIds: [],
     roleTargetIds: [],
     roleTargetUniversalIdentifiers: [],
-    agentChatChannelRoleIds: [],
-    agentChatChannelRoleUniversalIdentifiers: [],
   };
 };

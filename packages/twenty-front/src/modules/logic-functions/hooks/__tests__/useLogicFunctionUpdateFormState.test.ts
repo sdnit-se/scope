@@ -44,8 +44,6 @@ describe('useLogicFunctionUpdateFormState', () => {
       cronTriggerSettings: null,
       databaseEventTriggerSettings: null,
       httpRouteTriggerSettings: null,
-      toolTriggerSettings: null,
-      workflowActionTriggerSettings: null,
     });
   });
 

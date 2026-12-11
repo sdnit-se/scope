@@ -43,7 +43,6 @@ const ADMINISTRATION_PERMISSION_FLAGS = [
   SystemPermissionFlag.WORKSPACE,
   SystemPermissionFlag.WORKSPACE_MEMBERS,
   SystemPermissionFlag.BILLING,
-  SystemPermissionFlag.WORKFLOWS,
 ];
 
 type OperationName = keyof typeof ADMINISTRATION_OPERATION_QUERY_FACTORIES;

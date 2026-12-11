@@ -13,7 +13,6 @@ import {
 } from 'typeorm';
 
 import { ApiKeyEntity } from 'src/engine/core-modules/api-key/api-key.entity';
-import { AgentEntity } from 'src/engine/metadata-modules/ai/ai-agent/entities/agent.entity';
 import { RoleEntity } from 'src/engine/metadata-modules/role/role.entity';
 import { SyncableEntity } from 'src/engine/workspace-manager/types/syncable-entity.interface';
 
@@ -22,10 +21,8 @@ import { SyncableEntity } from 'src/engine/workspace-manager/types/syncable-enti
   'workspaceId',
   'userWorkspaceId',
 ])
-@Unique('IDX_ROLE_TARGET_UNIQUE_AGENT', ['workspaceId', 'agentId'])
 @Unique('IDX_ROLE_TARGET_UNIQUE_API_KEY', ['workspaceId', 'apiKeyId'])
 @Index('IDX_ROLE_TARGET_WORKSPACE_ID', ['userWorkspaceId', 'workspaceId'])
-@Index('IDX_ROLE_TARGET_AGENT_ID', ['agentId'])
 @Index('IDX_ROLE_TARGET_API_KEY_ID', ['apiKeyId'])
 @Index('IDX_ROLE_TARGET_ROLE_ID', ['roleId'])
 @Check(
@@ -47,16 +44,6 @@ export class RoleTargetEntity extends SyncableEntity {
 
   @Column({ nullable: true, type: 'uuid' })
   userWorkspaceId: string | null;
-
-  @Column({ nullable: true, type: 'uuid' })
-  agentId: string | null;
-
-  @ManyToOne(() => AgentEntity, {
-    onDelete: 'CASCADE',
-    nullable: true,
-  })
-  @JoinColumn({ name: 'agentId' })
-  agent: Relation<AgentEntity> | null;
 
   @Column({ nullable: true, type: 'uuid' })
   apiKeyId: string | null;

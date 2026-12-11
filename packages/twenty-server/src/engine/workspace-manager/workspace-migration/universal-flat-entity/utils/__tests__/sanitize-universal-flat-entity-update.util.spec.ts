@@ -104,19 +104,6 @@ describe('sanitizeFlatEntityUpdate', () => {
     expect(result).toMatchSnapshot();
   });
 
-  it('should handle agent metadata updates', () => {
-    const result = sanitizeUniversalFlatEntityUpdate({
-      flatEntityUpdate: {
-        name: 'My Agent',
-        description: 'Agent description',
-        invalidProperty: 'should be removed',
-      } as any,
-      metadataName: 'agent' as AllMetadataName,
-    });
-
-    expect(result).toMatchSnapshot();
-  });
-
   it('should handle webhook metadata updates', () => {
     const result = sanitizeUniversalFlatEntityUpdate({
       flatEntityUpdate: {

@@ -5,7 +5,6 @@ import { useExecuteLogicFunction } from '@/logic-functions/hooks/useExecuteLogic
 import {
   buildDatabaseEventPayload,
   buildHttpPayload,
-  buildToolPayloadFromSchema,
   type TriggerKind,
 } from '@/settings/logic-functions/utils/getTriggerSamplePayload';
 import { styled } from '@linaria/react';
@@ -17,7 +16,6 @@ import {
   IconClock,
   IconDatabase,
   IconPlayerPlay,
-  IconTool,
   IconWebhook,
   type IconComponent,
 } from 'twenty-ui/icon';
@@ -75,7 +73,6 @@ export const SettingsLogicFunctionTestTab = ({
     httpRouteTriggerSettings,
     cronTriggerSettings,
     databaseEventTriggerSettings,
-    toolTriggerSettings,
   } = formValues;
 
   const triggerButtons: TriggerButton[] = [];
@@ -91,9 +88,6 @@ export const SettingsLogicFunctionTestTab = ({
       label: t`Database event`,
       Icon: IconDatabase,
     });
-  }
-  if (isDefined(toolTriggerSettings)) {
-    triggerButtons.push({ kind: 'tool', label: t`AI tool`, Icon: IconTool });
   }
 
   const onChange = (value: string | undefined) => {
@@ -121,8 +115,6 @@ export const SettingsLogicFunctionTestTab = ({
           return isDefined(databaseEventTriggerSettings)
             ? buildDatabaseEventPayload(databaseEventTriggerSettings)
             : {};
-        case 'tool':
-          return buildToolPayloadFromSchema(toolTriggerSettings?.inputSchema);
       }
     })();
     updateLogicFunctionInput(payload);

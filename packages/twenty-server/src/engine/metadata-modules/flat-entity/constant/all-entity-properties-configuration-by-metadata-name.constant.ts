@@ -759,16 +759,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       toStringify: true,
       universalProperty: undefined,
     },
-    toolTriggerSettings: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
-    workflowActionTriggerSettings: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
     createdAt: {
       toCompare: false,
       toStringify: false,
@@ -865,11 +855,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       toStringify: false,
       universalProperty: undefined,
     },
-    canAccessAllAgentChatChannels: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
     canReadAllObjectRecords: {
       toCompare: true,
       toStringify: false,
@@ -891,11 +876,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       universalProperty: undefined,
     },
     canBeAssignedToUsers: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    canBeAssignedToAgents: {
       toCompare: true,
       toStringify: false,
       universalProperty: undefined,
@@ -937,98 +917,12 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       toStringify: false,
       universalProperty: undefined,
     },
-    agentId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: 'agentUniversalIdentifier',
-    },
     createdAt: {
       toCompare: false,
       toStringify: false,
       universalProperty: undefined,
     },
     updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
-  agent: {
-    name: { toCompare: true, toStringify: false, universalProperty: undefined },
-    label: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    icon: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    description: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    prompt: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    modelId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    responseFormat: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    modelConfiguration: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    triggers: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
-    isActive: {
-      isOverridable: true,
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    overrides: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
-    isSystem: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    deletedAt: {
       toCompare: false,
       toStringify: false,
       universalProperty: undefined,
@@ -1214,59 +1108,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       universalProperty: undefined,
     },
   },
-  skill: {
-    name: { toCompare: true, toStringify: false, universalProperty: undefined },
-    label: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    icon: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    description: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    content: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-      isOverridable: true,
-    },
-    isActive: {
-      isOverridable: true,
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    overrides: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
-    isSystem: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
   commandMenuItem: {
     isSystemSideEffect: {
       toCompare: false,
@@ -1362,16 +1203,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       universalProperty: undefined,
       isOverridable: true,
     },
-    workflowVersionId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    coreWorkflowVersionId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
     pageLayoutId: {
       toCompare: false,
       toStringify: false,
@@ -1452,11 +1283,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       toCompare: false,
       toStringify: false,
       universalProperty: 'pageLayoutUniversalIdentifier',
-    },
-    agentChatChannelId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: 'agentChatChannelUniversalIdentifier',
     },
   },
   rolePermissionFlag: {
@@ -1761,43 +1587,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       universalProperty: undefined,
     },
   },
-  mcpServer: {
-    name: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    label: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    url: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    connectionProviderId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: 'connectionProviderUniversalIdentifier',
-    },
-    isActive: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
   applicationVariable: {
     key: {
       toCompare: true,
@@ -2076,151 +1865,6 @@ export const ALL_ENTITY_PROPERTIES_CONFIGURATION_BY_METADATA_NAME = {
       toCompare: true,
       toStringify: false,
       universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
-  workflow: {
-    versionDefinitionHash: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    name: { toCompare: true, toStringify: false, universalProperty: undefined },
-    isSystem: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    visibility: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdByUserWorkspaceId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    lastPublishedVersionId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    lastPublishedCoreWorkflowVersionId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    workspaceWorkflowId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
-  workflowVersion: {
-    isSystemSideEffect: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    status: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    triggers: {
-      toCompare: true,
-      toStringify: true,
-      universalProperty: undefined,
-    },
-    steps: { toCompare: true, toStringify: true, universalProperty: undefined },
-    coreWorkflowId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    workflowId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    workspaceWorkflowVersionId: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
-  agentChatChannel: {
-    name: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    icon: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    color: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    position: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    createdAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-    updatedAt: {
-      toCompare: false,
-      toStringify: false,
-      universalProperty: undefined,
-    },
-  },
-  agentChatChannelRole: {
-    channelId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: 'channelUniversalIdentifier',
-    },
-    roleId: {
-      toCompare: true,
-      toStringify: false,
-      universalProperty: 'roleUniversalIdentifier',
     },
     createdAt: {
       toCompare: false,

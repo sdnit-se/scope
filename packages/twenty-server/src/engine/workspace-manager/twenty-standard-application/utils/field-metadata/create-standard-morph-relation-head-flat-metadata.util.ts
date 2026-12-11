@@ -8,7 +8,6 @@ import { createStandardFieldFlatMetadata } from 'src/engine/workspace-manager/tw
 import { i18nLabel } from 'src/engine/workspace-manager/twenty-standard-application/utils/i18n-label.util';
 
 type StandardObjectNameWithTargetMorphField =
-  | 'agentChatThreadTarget'
   | 'attachment'
   | 'calendarEventTarget'
   | 'messageThreadTarget'

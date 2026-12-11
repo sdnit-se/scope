@@ -5,7 +5,6 @@ import { isDenyingRoleIdsBySource } from 'src/engine/twenty-orm/utils/is-denying
 
 // Keyed by every source so none can be left out. The key order is the intersection order
 const ROLE_SOURCES_IN_INTERSECTION_ORDER = Object.keys({
-  agentRoleId: true,
   userWorkspaceRoleId: true,
   apiKeyRoleId: true,
   applicationRoleId: true,

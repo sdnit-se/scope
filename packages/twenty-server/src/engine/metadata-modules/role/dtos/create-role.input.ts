@@ -39,11 +39,6 @@ export class CreateRoleInput {
   @IsBoolean()
   @IsOptional()
   @Field({ nullable: true })
-  canAccessAllAgentChatChannels?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  @Field({ nullable: true })
   canReadAllObjectRecords?: boolean;
 
   @IsBoolean()
@@ -65,11 +60,6 @@ export class CreateRoleInput {
   @IsOptional()
   @Field({ nullable: true })
   canBeAssignedToUsers?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  @Field({ nullable: true })
-  canBeAssignedToAgents?: boolean;
 
   @IsBoolean()
   @IsOptional()

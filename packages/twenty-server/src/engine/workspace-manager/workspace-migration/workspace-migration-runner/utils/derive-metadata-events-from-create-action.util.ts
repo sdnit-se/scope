@@ -82,8 +82,6 @@ const deriveAllMetadataEventsFromCreateAction = (
     case 'viewFilter':
     case 'role':
     case 'roleTarget':
-    case 'agent':
-    case 'skill':
     case 'pageLayout':
     case 'pageLayoutWidget':
     case 'pageLayoutTab':
@@ -96,14 +94,9 @@ const deriveAllMetadataEventsFromCreateAction = (
     case 'fieldPermission':
     case 'viewSort':
     case 'webhook':
-    case 'mcpServer':
-    case 'workflow':
-    case 'workflowVersion':
     case 'connectionProvider':
     case 'messagingProvider':
     case 'timelineActivityType':
-    case 'agentChatChannel':
-    case 'agentChatChannelRole':
     case 'settingsMenuItem':
     case 'searchFieldMetadata': {
       return [

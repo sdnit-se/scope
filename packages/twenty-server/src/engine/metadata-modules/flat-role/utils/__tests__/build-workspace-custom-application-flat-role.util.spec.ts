@@ -35,7 +35,6 @@ describe('buildWorkspaceCustomApplicationFlatRole', () => {
     expect(customApplicationRole).toMatchObject({
       canUpdateAllSettings: adminRole.canUpdateAllSettings,
       canAccessAllTools: adminRole.canAccessAllTools,
-      canAccessAllAgentChatChannels: adminRole.canAccessAllAgentChatChannels,
       canReadAllObjectRecords: adminRole.canReadAllObjectRecords,
       canUpdateAllObjectRecords: adminRole.canUpdateAllObjectRecords,
       canSoftDeleteAllObjectRecords: adminRole.canSoftDeleteAllObjectRecords,
@@ -47,7 +46,7 @@ describe('buildWorkspaceCustomApplicationFlatRole', () => {
     expect(customApplicationRole).toMatchObject({
       isEditable: false,
       canBeAssignedToUsers: false,
-      canBeAssignedToAgents: false,
+
       canBeAssignedToApiKeys: false,
     });
   });

@@ -29,15 +29,10 @@ export type CurrentWorkspace = Pick<
   | 'workspaceUrls'
   | 'isTwoFactorAuthenticationEnforced'
   | 'trashRetentionDays'
-  | 'aiChatModelTier'
-  | 'aiAgentModelTier'
-  | 'isAutoModelSelectionEnabled'
-  | 'aiModelIdByTier'
-  | 'aiAdditionalInstructions'
   | 'editableProfileFields'
   | 'isInternalMessagesImportEnabled'
 > & {
-  defaultRole?: Omit<Role, 'workspaceMembers' | 'agents' | 'apiKeys'> | null;
+  defaultRole?: Omit<Role, 'workspaceMembers' | 'apiKeys'> | null;
   workspaceCustomApplication: Pick<Application, 'id'> | null;
   installedApplications: Pick<
     Application,

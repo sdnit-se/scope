@@ -196,7 +196,7 @@ export class BullMQDriver
     }
 
     const closeResults = await Promise.allSettled(
-      workers.map(([queueName, worker]) => this.closeWorker(queueName, worker)),
+      workers.map(([, worker]) => worker.close()),
     );
 
     const failedClose = closeResults.find(
@@ -206,34 +206,6 @@ export class BullMQDriver
 
     if (isDefined(failedClose)) {
       throw failedClose.reason;
-    }
-  }
-
-  private async closeWorker(
-    queueName: MessageQueue,
-    worker: Worker,
-  ): Promise<void> {
-    if (!this.workerOptionsMap[queueName]?.boundedShutdownDrain) {
-      await worker.close();
-
-      return;
-    }
-
-    const shutdownTimeoutMs = this.twentyConfigService.get(
-      'AI_STREAM_SHUTDOWN_DRAIN_MS',
-    );
-
-    const abortTimer = setTimeout(() => {
-      this.logger.warn(
-        `Queue ${queueName} still has active jobs after draining for ${shutdownTimeoutMs}ms, aborting them`,
-      );
-      worker.cancelAllJobs('worker shutdown');
-    }, shutdownTimeoutMs);
-
-    try {
-      await worker.close();
-    } finally {
-      clearTimeout(abortTimer);
     }
   }
 

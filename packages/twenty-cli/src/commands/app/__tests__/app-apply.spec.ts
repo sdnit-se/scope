@@ -71,8 +71,6 @@ const EXPORTED_MANIFEST = {
   frontComponents: [],
   permissionFlags: [],
   roles: [],
-  skills: [],
-  agents: [],
   views: [],
   viewFields: [],
   navigationMenuItems: [],

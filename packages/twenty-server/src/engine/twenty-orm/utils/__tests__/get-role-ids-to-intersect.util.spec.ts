@@ -7,14 +7,13 @@ describe('getRoleIdsToIntersect', () => {
     ]);
   });
 
-  it('returns every restricting role once, the agent role first', () => {
+  it('returns every restricting role once, in intersection order', () => {
     expect(
       getRoleIdsToIntersect({
         applicationRoleId: 'application-role-id',
         userWorkspaceRoleId: 'member-role-id',
-        agentRoleId: 'agent-role-id',
       }),
-    ).toEqual(['agent-role-id', 'member-role-id', 'application-role-id']);
+    ).toEqual(['member-role-id', 'application-role-id']);
   });
 
   it('returns a role shared by several sources once', () => {
@@ -38,7 +37,7 @@ describe('getRoleIdsToIntersect', () => {
   it('denies when an actor takes part without a role, whatever the others hold', () => {
     expect(
       getRoleIdsToIntersect({
-        agentRoleId: null,
+        apiKeyRoleId: null,
         userWorkspaceRoleId: 'member-role-id',
         applicationRoleId: 'application-role-id',
       }),
@@ -46,7 +45,6 @@ describe('getRoleIdsToIntersect', () => {
   });
 
   const OTHER_SOURCES_WITH_ROLES = {
-    agentRoleId: 'agent-role-id',
     userWorkspaceRoleId: 'member-role-id',
     apiKeyRoleId: 'api-key-role-id',
     applicationRoleId: 'application-role-id',
@@ -66,7 +64,11 @@ describe('getRoleIdsToIntersect', () => {
       [{}],
     );
 
-  it.each(['userWorkspaceRoleId', 'apiKeyRoleId', 'agentRoleId'] as const)(
+  it.each([
+    'userWorkspaceRoleId',
+    'apiKeyRoleId',
+    'applicationRoleId',
+  ] as const)(
     'denies a %s without a role in every combination',
     (sourceWithoutRole) => {
       const otherSources = (

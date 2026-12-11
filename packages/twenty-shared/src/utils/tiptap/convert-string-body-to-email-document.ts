@@ -1,8 +1,8 @@
 import { isNonEmptyString } from '@sniptt/guards';
 import { escapeText } from 'entities';
 
+import { isStandaloneVariableString } from '@/utils/isStandaloneVariableString';
 import { isVariableReference } from '@/utils/variable-resolver';
-import { isStandaloneVariableString } from '@/workflow/utils/isStandaloneVariableString';
 
 import { type EmailDocument } from './email-document-schema';
 import { EMAIL_DOCUMENT_SCHEMA_VERSION } from './email-document-schema-version';

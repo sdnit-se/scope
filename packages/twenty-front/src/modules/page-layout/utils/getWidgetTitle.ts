@@ -36,9 +36,6 @@ export const getWidgetTitle = (
     case WidgetConfigurationType.TASKS:
     case WidgetConfigurationType.NOTES:
     case WidgetConfigurationType.FILES:
-    case WidgetConfigurationType.WORKFLOW:
-    case WidgetConfigurationType.WORKFLOW_VERSION:
-    case WidgetConfigurationType.WORKFLOW_RUN:
     case WidgetConfigurationType.VIEW:
     case WidgetConfigurationType.TIMELINE:
     case WidgetConfigurationType.FIELD_RICH_TEXT:

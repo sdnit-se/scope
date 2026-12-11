@@ -19,7 +19,6 @@ const GET_ROLES_QUERY = `
       canSoftDeleteAllObjectRecords
       canDestroyAllObjectRecords
       canBeAssignedToUsers
-      canBeAssignedToAgents
       canBeAssignedToApiKeys
       applicationId
       workspaceMembers {

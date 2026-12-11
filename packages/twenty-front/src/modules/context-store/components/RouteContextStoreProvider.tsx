@@ -11,7 +11,7 @@ import { viewsSelector } from '@/views/states/selectors/viewsSelector';
 import { computeObjectViewTargetIds } from '@/views/utils/computeObjectViewTargetIds';
 import { isUsableLastVisitedView } from '@/views/utils/isUsableLastVisitedView';
 import { matchRoutes, useLocation, useSearchParams } from 'react-router-dom';
-import { AppPath, CoreObjectNameSingular } from 'twenty-shared/types';
+import { AppPath } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { ViewType } from '~/generated-metadata/graphql';
 import { isMatchingLocation } from '~/utils/isMatchingLocation';
@@ -53,20 +53,8 @@ export const RouteContextStoreProvider = () => {
     location,
     AppPath.RecordIndexPage,
   );
-  const isCoreWorkflowShowPage = isMatchingLocation(
-    location,
-    AppPath.WorkflowCoreShowPage,
-  );
   const routeParams = matchRoutes(routeObjects, location)?.at(-1)?.params;
-  // The chat page and the whole inbox act on chats: the chat on screen, or
-  // the chats selected in the inbox list
-  const isAiChatPage =
-    isMatchingLocation(location, AppPath.AiChat) ||
-    isMatchingLocation(location, AppPath.AiChatInbox);
-  const isRecordShowPage =
-    isCoreWorkflowShowPage ||
-    isAiChatPage ||
-    isMatchingLocation(location, AppPath.RecordShowPage);
+  const isRecordShowPage = isMatchingLocation(location, AppPath.RecordShowPage);
   // A hosted page has no object or view; the store must drop the last list's.
   const isStandalonePage =
     isMatchingLocation(location, AppPath.PageLayoutPage) ||
@@ -74,11 +62,7 @@ export const RouteContextStoreProvider = () => {
   const isSettingsPage = useIsSettingsPage();
 
   const objectNamePlural = routeParams?.objectNamePlural;
-  const objectNameSingular = isCoreWorkflowShowPage
-    ? CoreObjectNameSingular.Workflow
-    : isAiChatPage
-      ? CoreObjectNameSingular.AgentChatThread
-      : routeParams?.objectNameSingular;
+  const objectNameSingular = routeParams?.objectNameSingular;
 
   const [searchParams] = useSearchParams();
   const viewIdQueryParamRaw = searchParams.get('viewId');
@@ -146,7 +130,7 @@ export const RouteContextStoreProvider = () => {
 
   return (
     <RouteContextStoreProviderEffect
-      viewId={isCoreWorkflowShowPage || isAiChatPage ? undefined : viewId}
+      viewId={viewId}
       objectMetadataItem={objectMetadataItem}
       isRecordIndexPage={isRecordIndexPage}
       isRecordShowPage={isRecordShowPage}

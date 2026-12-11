@@ -12,7 +12,7 @@ describe('isDenyingRoleIdsBySource', () => {
     expect(
       isDenyingRoleIdsBySource({
         userWorkspaceRoleId: 'member-role-id',
-        agentRoleId: null,
+        applicationRoleId: null,
       }),
     ).toBe(true);
   });

@@ -6,8 +6,6 @@ import { useIsLayoutCustomizationAllowedOnCurrentPage } from '@/layout-customiza
 
 describe('useIsLayoutCustomizationAllowedOnCurrentPage', () => {
   it.each([
-    ['/chat', false],
-    ['/chat/20202020-0000-4000-8000-000000000014', false],
     ['/settings/profile', false],
     ['/settings/objects/companies', false],
     ['/object/companies', true],

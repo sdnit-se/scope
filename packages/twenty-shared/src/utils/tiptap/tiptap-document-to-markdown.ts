@@ -1,5 +1,3 @@
-import { formatRecordReference } from '@/ai/utils/format-record-reference.util';
-import { formatSkillReference } from '@/ai/utils/format-skill-reference.util';
 import { isDefined } from '@/utils/validation';
 
 import { parseTipTapJsonDocument } from './parse-tiptap-json-document';
@@ -113,11 +111,7 @@ const renderMention = (node: TipTapNode): string => {
   const label = node.attrs?.label;
 
   if (typeof objectName === 'string' && typeof recordId === 'string') {
-    return formatRecordReference({
-      objectNameSingular: objectName,
-      recordId,
-      displayName: typeof label === 'string' ? label : '',
-    });
+    return `[[record:${objectName}:${recordId}:${typeof label === 'string' ? label : ''}]]`;
   }
 
   if (typeof label === 'string') {
@@ -125,17 +119,6 @@ const renderMention = (node: TipTapNode): string => {
   }
 
   return '';
-};
-
-const renderSkillTag = (node: TipTapNode): string => {
-  const skillId = node.attrs?.skillId;
-  const label = node.attrs?.label;
-
-  if (typeof skillId === 'string' && typeof label === 'string') {
-    return formatSkillReference({ skillId, label });
-  }
-
-  return typeof label === 'string' ? label : '';
 };
 
 const renderListItem = (
@@ -183,8 +166,6 @@ const renderTipTapNodeToMarkdown = (node: TipTapNode): string => {
         : '';
     case TIPTAP_NODE_TYPES.MENTION_TAG:
       return renderMention(node);
-    case TIPTAP_NODE_TYPES.SKILL_TAG:
-      return renderSkillTag(node);
     case TIPTAP_NODE_TYPES.HEADING: {
       const level =
         typeof node.attrs?.level === 'number' ? node.attrs.level : 1;

@@ -72,21 +72,6 @@ describe('MobileNavigationBar', () => {
     expect(onSearchClick).toHaveBeenCalledTimes(3);
   });
 
-  it('hides the bar and skips its buttons on chat pages', async () => {
-    const user = userEvent.setup();
-    renderMobileNavigationBar('/chat/20202020-0687-4c41-b707-ed1bfca972a7');
-
-    expect(screen.getByRole('navigation', { hidden: true })).toHaveAttribute(
-      'aria-hidden',
-      'true',
-    );
-    expect(
-      screen.queryByRole('button', { name: 'Home' }),
-    ).not.toBeInTheDocument();
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'Page action' })).toHaveFocus();
-  });
-
   it('removes and restores keyboard access when the side panel opens and closes', async () => {
     const user = userEvent.setup();
     const { store } = renderMobileNavigationBar();

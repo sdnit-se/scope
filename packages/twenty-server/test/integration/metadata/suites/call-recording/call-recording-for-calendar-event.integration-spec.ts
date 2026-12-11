@@ -99,7 +99,7 @@ describe('callRecordingIdForCalendarEvent (integration)', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: false,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: true,
       },
     });

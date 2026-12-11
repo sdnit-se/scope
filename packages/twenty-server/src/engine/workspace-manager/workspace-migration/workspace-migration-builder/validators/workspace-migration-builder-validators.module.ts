@@ -1,10 +1,7 @@
-import { FlatWorkflowVersionValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-workflow-version-validator.service';
-import { FlatWorkflowValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-workflow-validator.service';
 import { Module } from '@nestjs/common';
 
 import { FlatFieldMetadataTypeValidatorService } from 'src/engine/metadata-modules/flat-field-metadata/services/flat-field-metadata-type-validator.service';
 import { FlatPageLayoutWidgetTypeValidatorService } from 'src/engine/metadata-modules/flat-page-layout-widget/services/flat-page-layout-widget-type-validator.service';
-import { FlatAgentValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-agent-validator.service';
 import { FlatCommandMenuItemValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-command-menu-item-validator.service';
 import { FlatFieldMetadataValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-field-metadata-validator.service';
 import { FlatFieldPermissionValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-field-permission-validator.service';
@@ -20,27 +17,21 @@ import { FlatPageLayoutWidgetValidatorService } from 'src/engine/workspace-manag
 import { FlatRolePermissionFlagValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-role-permission-flag-validator.service';
 import { FlatRoleTargetValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-role-target-validator.service';
 import { FlatRoleValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-role-validator.service';
-import { FlatSkillValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-skill-validator.service';
 import { FlatViewFieldGroupValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-view-field-group-validator.service';
 import { FlatViewFieldValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-view-field-validator.service';
 import { FlatViewFilterGroupValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-view-filter-group-validator.service';
 import { FlatViewGroupValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-view-group-validator.service';
 import { FlatViewSortValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-view-sort-validator.service';
 import { FlatApplicationVariableValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-application-variable-validator.service';
-import { FlatMcpServerValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-mcp-server-validator.service';
 import { FlatWebhookValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-webhook-validator.service';
 import { FlatConnectionProviderValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-connection-provider-validator.service';
 import { FlatMessagingProviderValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-messaging-provider-validator.service';
 import { FlatTimelineActivityTypeValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-timeline-activity-type-validator.service';
-import { FlatAgentChatChannelRoleValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-agent-chat-channel-role-validator.service';
-import { FlatAgentChatChannelValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-agent-chat-channel-validator.service';
 import { FlatSettingsMenuItemValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-settings-menu-item-validator.service';
 import { FlatSearchFieldMetadataValidatorService } from 'src/engine/workspace-manager/workspace-migration/workspace-migration-builder/validators/services/flat-search-field-metadata-validator.service';
 
 @Module({
   providers: [
-    FlatWorkflowValidatorService,
-    FlatWorkflowVersionValidatorService,
     FlatViewFieldValidatorService,
     FlatViewFilterGroupValidatorService,
     FlatViewGroupValidatorService,
@@ -57,8 +48,6 @@ import { FlatSearchFieldMetadataValidatorService } from 'src/engine/workspace-ma
     FlatPageLayoutWidgetTypeValidatorService,
     FlatRoleValidatorService,
     FlatRoleTargetValidatorService,
-    FlatAgentValidatorService,
-    FlatSkillValidatorService,
     FlatCommandMenuItemValidatorService,
     FlatNavigationMenuItemValidatorService,
     FlatPageLayoutValidatorService,
@@ -66,19 +55,14 @@ import { FlatSearchFieldMetadataValidatorService } from 'src/engine/workspace-ma
     FlatPageLayoutTabValidatorService,
     FlatFrontComponentValidatorService,
     FlatWebhookValidatorService,
-    FlatMcpServerValidatorService,
     FlatApplicationVariableValidatorService,
     FlatConnectionProviderValidatorService,
     FlatMessagingProviderValidatorService,
     FlatTimelineActivityTypeValidatorService,
     FlatSettingsMenuItemValidatorService,
-    FlatAgentChatChannelValidatorService,
-    FlatAgentChatChannelRoleValidatorService,
     FlatSearchFieldMetadataValidatorService,
   ],
   exports: [
-    FlatWorkflowValidatorService,
-    FlatWorkflowVersionValidatorService,
     FlatViewFieldValidatorService,
     FlatViewFilterGroupValidatorService,
     FlatViewGroupValidatorService,
@@ -93,8 +77,6 @@ import { FlatSearchFieldMetadataValidatorService } from 'src/engine/workspace-ma
     FlatLogicFunctionValidatorService,
     FlatRoleValidatorService,
     FlatRoleTargetValidatorService,
-    FlatAgentValidatorService,
-    FlatSkillValidatorService,
     FlatCommandMenuItemValidatorService,
     FlatNavigationMenuItemValidatorService,
     FlatPageLayoutValidatorService,
@@ -102,14 +84,11 @@ import { FlatSearchFieldMetadataValidatorService } from 'src/engine/workspace-ma
     FlatPageLayoutTabValidatorService,
     FlatFrontComponentValidatorService,
     FlatWebhookValidatorService,
-    FlatMcpServerValidatorService,
     FlatApplicationVariableValidatorService,
     FlatConnectionProviderValidatorService,
     FlatMessagingProviderValidatorService,
     FlatTimelineActivityTypeValidatorService,
     FlatSettingsMenuItemValidatorService,
-    FlatAgentChatChannelValidatorService,
-    FlatAgentChatChannelRoleValidatorService,
     FlatSearchFieldMetadataValidatorService,
   ],
 })

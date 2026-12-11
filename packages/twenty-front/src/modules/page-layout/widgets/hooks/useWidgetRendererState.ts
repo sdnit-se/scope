@@ -52,11 +52,7 @@ export const useWidgetRendererState = (widget: PageLayoutWidget) => {
     widget.type === WidgetType.STANDALONE_RICH_TEXT ||
     widget.type === WidgetType.EMAIL_THREAD ||
     widget.type === WidgetType.MESSAGE_CAMPAIGN_BODY ||
-    widget.type === WidgetType.MESSAGE_CAMPAIGN_DETAILS ||
-    widget.type === WidgetType.WORKFLOW ||
-    widget.type === WidgetType.WORKFLOW_VERSION ||
-    widget.type === WidgetType.WORKFLOW_RUN ||
-    widget.type === WidgetType.CHAT;
+    widget.type === WidgetType.MESSAGE_CAMPAIGN_DETAILS;
   const hideHeaderInViewMode =
     isHeaderHiddenInViewMode && !isPageLayoutInEditMode;
 

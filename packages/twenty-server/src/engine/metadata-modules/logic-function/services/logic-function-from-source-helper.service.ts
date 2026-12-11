@@ -115,7 +115,6 @@ export class LogicFunctionFromSourceHelperService {
     } = await this.findLogicFunctionAndApplicationOrThrow({ id, workspaceId });
 
     const isRunnableOnDemand = await this.isRunnableOnDemand({
-      flatLogicFunction,
       ownerFlatApplication,
       workspaceCustomFlatApplication,
       workspaceId,
@@ -123,7 +122,7 @@ export class LogicFunctionFromSourceHelperService {
 
     if (!isRunnableOnDemand) {
       throw new LogicFunctionException(
-        'Only logic functions written in this workspace or exposed as workflow actions can be run on demand',
+        'Only logic functions written in this workspace can be run on demand',
         LogicFunctionExceptionCode.LOGIC_FUNCTION_FORBIDDEN,
       );
     }
@@ -145,7 +144,6 @@ export class LogicFunctionFromSourceHelperService {
     } = await this.findLogicFunctionAndApplicationOrThrow({ id, workspaceId });
 
     return this.isRunnableOnDemand({
-      flatLogicFunction,
       ownerFlatApplication,
       workspaceCustomFlatApplication,
       workspaceId,
@@ -153,20 +151,15 @@ export class LogicFunctionFromSourceHelperService {
   }
 
   private async isRunnableOnDemand({
-    flatLogicFunction,
     ownerFlatApplication,
     workspaceCustomFlatApplication,
     workspaceId,
   }: {
-    flatLogicFunction: FlatLogicFunction;
     ownerFlatApplication: FlatApplication;
     workspaceCustomFlatApplication: FlatApplication;
     workspaceId: string;
   }): Promise<boolean> {
-    if (
-      ownerFlatApplication.id === workspaceCustomFlatApplication.id ||
-      isDefined(flatLogicFunction.workflowActionTriggerSettings)
-    ) {
+    if (ownerFlatApplication.id === workspaceCustomFlatApplication.id) {
       return true;
     }
 

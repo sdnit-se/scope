@@ -33,12 +33,6 @@ export const STANDARD_OBJECTS = {
       dashboardIdIndex: {
         universalIdentifier: 'c10eba2d-ff1a-4eab-9285-50481c12a003',
       },
-      workflowIdIndex: {
-        universalIdentifier: 'fadeab4b-79ee-4173-af79-72c51fbad888',
-      },
-      agentChatThreadIdIndex: {
-        universalIdentifier: '69857371-6ff9-48fa-a9de-db4f71593431',
-      },
     },
     views: {
       allAttachments: buildStandardObjectIndexView({
@@ -56,7 +50,6 @@ export const STANDARD_OBJECTS = {
           'targetTask',
           'targetNote',
           'targetDashboard',
-          'targetWorkflow',
         ],
       }),
       attachmentRecordPageFields: buildStandardObjectRecordPageFieldsView({
@@ -1250,15 +1243,6 @@ export const STANDARD_OBJECTS = {
       taskIdIndex: {
         universalIdentifier: '609cf622-86ef-48d1-812b-e1cab610a46c',
       },
-      workflowIdIndex: {
-        universalIdentifier: 'd6059ec2-92b0-4cfc-9fd8-78050f03108f',
-      },
-      workflowVersionIdIndex: {
-        universalIdentifier: 'd94329b3-5dc8-4141-ae28-31afe28f7135',
-      },
-      workflowRunIdIndex: {
-        universalIdentifier: '1a2bd046-7c23-4e0a-9f8a-c3ca3a16d3b9',
-      },
       dashboardIdIndex: {
         universalIdentifier: 'e8821da9-728d-470a-bf5b-5a981fff7880',
       },
@@ -1286,151 +1270,8 @@ export const STANDARD_OBJECTS = {
           'targetOpportunity',
           'targetTask',
           'targetNote',
-          'targetWorkflow',
-          'targetWorkflowVersion',
-          'targetWorkflowRun',
           'targetDashboard',
         ],
-      }),
-    },
-  },
-  workflow: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-    fields: STANDARD_OBJECT_FIELDS.workflow,
-    indexes: {
-      searchVectorGinIndex: {
-        universalIdentifier: 'c7e64c55-eb0c-4b93-b076-5cfcf2e2e042',
-      },
-    },
-    views: {
-      allWorkflows: buildStandardObjectIndexView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflow,
-        fields: STANDARD_OBJECT_FIELDS.workflow,
-        viewFieldNames: [
-          'name',
-          'statuses',
-          'updatedAt',
-          'createdBy',
-          'versions',
-          'runs',
-        ],
-      }),
-    },
-  },
-  workflowAutomatedTrigger: {
-    universalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowAutomatedTrigger,
-    fields: STANDARD_OBJECT_FIELDS.workflowAutomatedTrigger,
-    indexes: {
-      workflowIdIndex: {
-        universalIdentifier: '7331ff89-a3f9-4ac0-9fa9-0de5663ae7b2',
-      },
-    },
-    views: {
-      allWorkflowAutomatedTriggers: buildStandardObjectIndexView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowAutomatedTrigger,
-        fields: STANDARD_OBJECT_FIELDS.workflowAutomatedTrigger,
-        viewFieldNames: ['type', 'workflow', 'createdAt'],
-      }),
-      workflowAutomatedTriggerRecordPageFields:
-        buildStandardObjectRecordPageFieldsView({
-          objectUniversalIdentifier:
-            STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowAutomatedTrigger,
-          fields: STANDARD_OBJECT_FIELDS.workflowAutomatedTrigger,
-          viewFieldNames: ['type', 'workflow', 'createdAt', 'createdBy'],
-          viewFieldGroupNames: {
-            general: 'General',
-            system: 'System',
-          },
-        }),
-    },
-  },
-  workflowRun: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-    fields: STANDARD_OBJECT_FIELDS.workflowRun,
-    indexes: {
-      workflowVersionIdIndex: {
-        universalIdentifier: '8183c8d2-9114-4b6e-8c5d-12a3b14a5a14',
-      },
-      workflowIdIndex: {
-        universalIdentifier: '9294d9e3-0225-4c7f-9d6e-23b4c25b6b25',
-      },
-      searchVectorGinIndex: {
-        universalIdentifier: 'e0ac5ad2-d0c8-4f72-b710-8e53b9dc18d9',
-      },
-    },
-    views: {
-      allWorkflowRuns: buildStandardObjectIndexView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-        fields: STANDARD_OBJECT_FIELDS.workflowRun,
-        viewFieldNames: ['name', 'workflow', 'status'],
-      }),
-      workflowRunRecordPageFields: buildStandardObjectRecordPageFieldsView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowRun,
-        fields: STANDARD_OBJECT_FIELDS.workflowRun,
-        viewFieldNames: [
-          'status',
-          'workflow',
-          'workflowVersion',
-          'startedAt',
-          'endedAt',
-          'createdAt',
-          'createdBy',
-          'enqueuedAt',
-          'state',
-          'updatedAt',
-          'updatedBy',
-          'timelineActivities',
-        ],
-        viewFieldGroupNames: {
-          general: 'General',
-          system: 'System',
-        },
-      }),
-    },
-  },
-  workflowVersion: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-    fields: STANDARD_OBJECT_FIELDS.workflowVersion,
-    indexes: {
-      workflowIdIndex: {
-        universalIdentifier: '8138c3b3-0b14-4ee1-be0e-debdde6b3219',
-      },
-      searchVectorGinIndex: {
-        universalIdentifier: '6f3a65eb-2aee-4108-b8a0-c62da419d1dc',
-      },
-    },
-    views: {
-      allWorkflowVersions: buildStandardObjectIndexView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-        fields: STANDARD_OBJECT_FIELDS.workflowVersion,
-        viewFieldNames: ['name', 'workflow', 'status', 'updatedAt', 'runs'],
-      }),
-      workflowVersionRecordPageFields: buildStandardObjectRecordPageFieldsView({
-        objectUniversalIdentifier:
-          STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.workflowVersion,
-        fields: STANDARD_OBJECT_FIELDS.workflowVersion,
-        viewFieldNames: [
-          'status',
-          'workflow',
-          'trigger',
-          'createdAt',
-          'steps',
-          'createdBy',
-          'updatedAt',
-          'updatedBy',
-          'runs',
-          'timelineActivities',
-        ],
-        viewFieldGroupNames: {
-          general: 'General',
-          system: 'System',
-        },
       }),
     },
   },
@@ -1476,122 +1317,6 @@ export const STANDARD_OBJECTS = {
           'assignedTasks',
         ],
       }),
-    },
-  },
-  agentChatThread: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThread,
-    fields: STANDARD_OBJECT_FIELDS.agentChatThread,
-    indexes: {
-      workspaceMemberIndex: {
-        universalIdentifier: '079f2dd7-6c11-4eae-be8a-cce2d1bee0fb',
-      },
-      assigneeIndex: {
-        universalIdentifier: 'a65524f8-c999-448b-b9f4-c9ecce15fd13',
-      },
-      channelLastActivityIndex: {
-        universalIdentifier: 'bd129bd1-db66-4c74-a64e-819d2edd3062',
-      },
-    },
-  },
-  agentChatThreadParticipant: {
-    universalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadParticipant,
-    fields: STANDARD_OBJECT_FIELDS.agentChatThreadParticipant,
-    indexes: {
-      threadWorkspaceMemberUniqueIndex: {
-        universalIdentifier: 'e5bbe244-cf74-49a3-938a-e6fff7a8710b',
-      },
-      workspaceMemberIndex: {
-        universalIdentifier: '73d8bb5d-18eb-47bb-89e6-12d8f89aecf6',
-      },
-    },
-  },
-  agentChatThreadTarget: {
-    universalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentChatThreadTarget,
-    fields: STANDARD_OBJECT_FIELDS.agentChatThreadTarget,
-    morphIds: {
-      targetMorphId: {
-        morphId:
-          STANDARD_OBJECT_FIELDS.agentChatThreadTarget.target
-            .universalIdentifier,
-      },
-    },
-    indexes: {
-      threadIdIndex: {
-        universalIdentifier: '19291d2c-15ab-43a0-91f7-1694b34813dd',
-      },
-      personIdIndex: {
-        universalIdentifier: 'fe9c48d0-5b2a-4a51-bd47-f9205ea0c09d',
-      },
-      companyIdIndex: {
-        universalIdentifier: 'ab45593a-3614-41c8-aab1-20aa91f1095c',
-      },
-      opportunityIdIndex: {
-        universalIdentifier: 'b68e2031-73c6-4bc4-b062-5f795539e452',
-      },
-      threadPersonUniqueIndex: {
-        universalIdentifier: '5a12050f-4de2-4076-aecc-959b863e14b2',
-      },
-      threadCompanyUniqueIndex: {
-        universalIdentifier: 'd9067628-fd16-4843-955b-5fd47fea52a9',
-      },
-      threadOpportunityUniqueIndex: {
-        universalIdentifier: '1b9bec10-2788-40be-9435-44937b9f7018',
-      },
-    },
-    views: {},
-  },
-  agentTurn: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentTurn,
-    fields: STANDARD_OBJECT_FIELDS.agentTurn,
-    indexes: {
-      agentIndex: {
-        universalIdentifier: '606e8ba3-f322-426b-bef8-2208f67a541a',
-      },
-      threadIndex: {
-        universalIdentifier: '7d351559-4546-4307-ba28-de9fc4c40ef4',
-      },
-    },
-  },
-  agentMessage: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessage,
-    fields: STANDARD_OBJECT_FIELDS.agentMessage,
-    indexes: {
-      agentIndex: {
-        universalIdentifier: '465b20e1-d4cd-4d80-a85b-78bd1f0e70ad',
-      },
-      threadIndex: {
-        universalIdentifier: '2054f1a5-554f-42ac-a41a-b8ccd6ba72ec',
-      },
-      turnIndex: {
-        universalIdentifier: 'dc46f804-a55f-4283-884e-9cb938741da3',
-      },
-      senderWorkspaceMemberIndex: {
-        universalIdentifier: '8ecdac01-7bbe-411e-8461-6ff265c90759',
-      },
-    },
-  },
-  agentMessageReaction: {
-    universalIdentifier:
-      STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessageReaction,
-    fields: STANDARD_OBJECT_FIELDS.agentMessageReaction,
-    indexes: {
-      messageWorkspaceMemberEmojiUniqueIndex: {
-        universalIdentifier: '4089a239-e2d0-4e3e-83e8-e9b555a8a31d',
-      },
-      workspaceMemberIndex: {
-        universalIdentifier: '565d89ab-2c11-4ebe-aaaf-8dbc4d79a9e5',
-      },
-    },
-  },
-  agentMessagePart: {
-    universalIdentifier: STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.agentMessagePart,
-    fields: STANDARD_OBJECT_FIELDS.agentMessagePart,
-    indexes: {
-      messageOrderIndex: {
-        universalIdentifier: 'f5a08f6f-cf91-4996-9c21-2af64a17ca83',
-      },
     },
   },
   campaignDelivery: {

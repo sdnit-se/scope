@@ -6,8 +6,6 @@ export type HealthCheckLogicFunctionConfig = Omit<
   | 'cronTriggerSettings'
   | 'databaseEventTriggerSettings'
   | 'httpRouteTriggerSettings'
-  | 'toolTriggerSettings'
-  | 'workflowActionTriggerSettings'
   | 'serverRouteTriggerSettings'
   | 'handler'
 > & {

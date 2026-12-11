@@ -1,8 +1,5 @@
 import gql from 'graphql-tag';
 import { callMcpTool } from 'test/integration/utils/call-mcp.util';
-import { TEST_AI_MODEL_ID } from 'test/integration/constants/test-ai-model-ids.constants';
-import { createOneAgent } from 'test/integration/metadata/suites/agent/utils/create-one-agent.util';
-import { deleteOneAgent } from 'test/integration/metadata/suites/agent/utils/delete-one-agent.util';
 import {
   findApplicationDefaultRole,
   findWorkspaceCustomApplicationId,
@@ -10,13 +7,11 @@ import {
 import { upsertFieldPermissions } from 'test/integration/metadata/suites/field-permission/utils/upsert-field-permissions.util';
 import { findManyObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/find-many-object-metadata.util';
 import { upsertObjectPermissions } from 'test/integration/metadata/suites/object-permission/utils/upsert-object-permissions.util';
-import { upsertPermissionFlags } from 'test/integration/metadata/suites/role-permission-flag/utils/upsert-permission-flags.util';
 import { deleteOneRole } from 'test/integration/metadata/suites/role/utils/delete-one-role.util';
 import { updateOneRole } from 'test/integration/metadata/suites/role/utils/update-one-role.util';
 import { updateWorkspaceMemberRole } from 'test/integration/metadata/suites/role/utils/update-workspace-member-role.util';
 import { makeMetadataApiRequest } from 'test/integration/metadata/suites/utils/make-metadata-api-request.util';
 import { jestExpectToBeDefined } from 'test/utils/jest-expect-to-be-defined.util.test';
-import { PermissionFlagType } from 'twenty-shared/constants';
 
 import { API_KEY_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/data/constants/api-key-data-seeds.constant';
 import { WORKSPACE_MEMBER_DATA_SEED_IDS } from 'src/engine/workspace-manager/dev-seeder/data/constants/workspace-member-data-seeds.constant';
@@ -29,16 +24,13 @@ const ROLE_STATE_GQL_FIELDS = `
   isEditable
   canUpdateAllSettings
   canAccessAllTools
-  canAccessAllAgentChatChannels
   canReadAllObjectRecords
   canUpdateAllObjectRecords
   canSoftDeleteAllObjectRecords
   canDestroyAllObjectRecords
   canBeAssignedToUsers
-  canBeAssignedToAgents
   canBeAssignedToApiKeys
   workspaceMembers { id }
-  agents { id }
   apiKeys { id }
   permissionFlags { flag }
   objectPermissions { objectMetadataId }
@@ -55,7 +47,6 @@ describe('A workspace Admin member cannot change the custom application role', (
   let customApplicationRoleId: string;
   let companyObjectMetadataId: string;
   let companyNameFieldMetadataId: string;
-  let agentId: string;
 
   beforeAll(async () => {
     const customApplicationRole = await readCustomApplicationRoleState();
@@ -87,21 +78,6 @@ describe('A workspace Admin member cannot change the custom application role', (
 
     jestExpectToBeDefined(companyNameFieldMetadata);
     companyNameFieldMetadataId = companyNameFieldMetadata.id;
-
-    const { data } = await createOneAgent({
-      expectToFail: false,
-      input: {
-        label: 'Application default role assignment probe',
-        prompt: 'Answer what you are asked',
-        modelId: TEST_AI_MODEL_ID,
-      },
-    });
-
-    agentId = data.createOneAgent.id;
-  });
-
-  afterAll(async () => {
-    await deleteOneAgent({ expectToFail: false, input: { id: agentId } });
   });
 
   describe('custom application role', () => {
@@ -188,21 +164,6 @@ describe('A workspace Admin member cannot change the custom application role', (
       );
     });
 
-    it('refuses permission flags', async () => {
-      const { errors } = await upsertPermissionFlags({
-        expectToFail: true,
-        input: {
-          roleId: roleId(),
-          permissionFlagKeys: [PermissionFlagType.WORKFLOWS],
-        },
-      });
-
-      expect(errors?.[0]?.extensions?.code).toBeDefined();
-      expect(JSON.stringify(errors)).toMatch(
-        /not editable|cannot be assigned/i,
-      );
-    });
-
     it('refuses assigning it to a member', async () => {
       const { errors } = await updateWorkspaceMemberRole({
         expectToFail: true,
@@ -226,21 +187,6 @@ describe('A workspace Admin member cannot change the custom application role', (
           }
         `,
         variables: { apiKeyId: API_KEY_DATA_SEED_IDS.ID_1, roleId: roleId() },
-      });
-
-      expect(JSON.stringify(response.body.errors)).toMatch(
-        /cannot be assigned/i,
-      );
-    });
-
-    it('refuses assigning it to an agent', async () => {
-      const response = await makeMetadataApiRequest({
-        query: gql`
-          mutation AssignRoleToAgent($agentId: UUID!, $roleId: UUID!) {
-            assignRoleToAgent(agentId: $agentId, roleId: $roleId)
-          }
-        `,
-        variables: { agentId, roleId: roleId() },
       });
 
       expect(JSON.stringify(response.body.errors)).toMatch(

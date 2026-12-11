@@ -37,12 +37,6 @@ import { getRecordFromRecordNode } from '@/object-record/cache/utils/getRecordFr
 import { mockedApiKeys } from '~/testing/mock-data/generated/metadata/api-keys/mock-api-keys-data';
 import { mockedMinimalMetadata } from '~/testing/mock-data/generated/metadata/minimal/mock-minimal-metadata';
 import { mockedNavigationMenuItems } from '~/testing/mock-data/generated/metadata/navigation-menu-items/mock-navigation-menu-items-data';
-import {
-  getWorkflowMock,
-  getWorkflowVersionsMock,
-  workflowQueryResult,
-} from '~/testing/mock-data/workflow';
-import { oneSucceededWorkflowRunQueryResult } from '~/testing/mock-data/workflow-run';
 
 const peopleMock = [...mockedPersonRecords];
 const companiesMock = [...mockedCompanyRecords];
@@ -496,30 +490,6 @@ export const graphqlMocks = {
         });
       },
     ),
-    graphql.query('FindManyWorkflows', () => {
-      return HttpResponse.json({
-        data: workflowQueryResult,
-      });
-    }),
-    graphql.query('FindOneWorkflow', () => {
-      return HttpResponse.json({
-        data: {
-          workflow: getWorkflowMock(),
-        },
-      });
-    }),
-    graphql.query('FindOneWorkflowRun', () => {
-      return HttpResponse.json({
-        data: oneSucceededWorkflowRunQueryResult,
-      });
-    }),
-    graphql.query('FindManyWorkflowVersions', () => {
-      return HttpResponse.json({
-        data: {
-          workflowVersions: getWorkflowVersionsMock(),
-        },
-      });
-    }),
     graphql.query(getOperationName(GET_ROLES) ?? '', () => {
       return HttpResponse.json({
         data: {

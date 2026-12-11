@@ -1,4 +1,4 @@
-import { type WidgetContentPadding } from '@/page-layout/widgets/utils/getWidgetContentPadding';
+import { type WidgetContentPadding } from '@/page-layout/widgets/types/WidgetContentPadding';
 import { isWidgetCardFlushInViewMode } from '@/page-layout/widgets/utils/isWidgetCardFlushInViewMode';
 import { styled } from '@linaria/react';
 import { themeCssVariables } from 'twenty-ui/theme';

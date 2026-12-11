@@ -1,12 +1,11 @@
 import type { MentionSearchResult } from '@/mention/types/MentionSearchResult';
-import { isTeammateMentionSearchResult } from '@/mention/utils/isTeammateMentionSearchResult';
 import { isWorkspaceMemberMentionSearchResult } from '@/mention/utils/isWorkspaceMemberMentionSearchResult';
 
 export const groupMentionSearchResultsBySection = (
   items: MentionSearchResult[],
 ): MentionSearchResult[] => {
   const recordItems = items.filter(
-    (item) => !isTeammateMentionSearchResult(item),
+    (item) => !isWorkspaceMemberMentionSearchResult(item),
   );
   const objectNamesInRankOrder = [
     ...new Set(recordItems.map(({ objectNameSingular }) => objectNameSingular)),
@@ -15,7 +14,7 @@ export const groupMentionSearchResultsBySection = (
   return [
     ...items.filter(
       (item) =>
-        isTeammateMentionSearchResult(item) &&
+        isWorkspaceMemberMentionSearchResult(item) &&
         !isWorkspaceMemberMentionSearchResult(item),
     ),
     ...items.filter(isWorkspaceMemberMentionSearchResult),

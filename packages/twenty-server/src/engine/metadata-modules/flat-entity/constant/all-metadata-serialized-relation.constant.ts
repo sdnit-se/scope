@@ -16,8 +16,6 @@ export type MetadataSerializedRelatedMetadataName<T extends AllMetadataName> =
   keyof (typeof ALL_METADATA_SERIALIZED_RELATION)[T];
 
 export const ALL_METADATA_SERIALIZED_RELATION = {
-  agent: {},
-  skill: {},
   commandMenuItem: {},
   navigationMenuItem: {},
   fieldMetadata: {
@@ -51,17 +49,12 @@ export const ALL_METADATA_SERIALIZED_RELATION = {
     objectMetadata: true,
   },
   webhook: {},
-  mcpServer: {},
   applicationVariable: {},
   connectionProvider: {},
   messagingProvider: {},
   timelineActivityType: {},
   searchFieldMetadata: {},
   settingsMenuItem: {},
-  workflow: {},
-  workflowVersion: {},
-  agentChatChannel: {},
-  agentChatChannelRole: {},
 } as const satisfies MetadataSerializedRelationProperties;
 
 // satisfies with complex mapped types involving nested generics doesn't always catch missing required keys

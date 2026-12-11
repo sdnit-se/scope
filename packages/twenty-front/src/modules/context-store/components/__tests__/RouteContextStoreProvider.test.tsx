@@ -110,16 +110,6 @@ const routeObjects: WorkspaceRouteObject[] = [
     element: null,
     handle: { workspaceSurfaces: MAIN_AND_SIDE_PANEL },
   },
-  {
-    path: AppPath.WorkflowCoreShowPage,
-    element: null,
-    handle: { workspaceSurfaces: MAIN_AND_SIDE_PANEL },
-  },
-  {
-    path: AppPath.AiChat,
-    element: null,
-    handle: { workspaceSurfaces: MAIN_AND_SIDE_PANEL },
-  },
   { path: '/shebang/*', element: null },
   {
     path: `/${AppPath.Settings}`,
@@ -189,35 +179,6 @@ describe('RouteContextStoreProvider', () => {
       'data-view-id',
       'company-view',
     );
-  });
-
-  it('provides workflow context on the core workflow show page', () => {
-    renderAt('/workflow/core-workflow-id', <MainSurfaceRoutes />);
-
-    expect(screen.getByTestId('route-context-store')).toHaveAttribute(
-      'data-object-metadata-id',
-      'workflow-object',
-    );
-    expect(screen.getByTestId('route-context-store')).toHaveAttribute(
-      'data-is-record-index-page',
-      'false',
-    );
-  });
-
-  it('treats the chat page as the record page of a chat', () => {
-    renderAt('/chat/chat-id', <MainSurfaceRoutes />);
-
-    const routeContextStore = screen.getByTestId('route-context-store');
-
-    expect(routeContextStore).toHaveAttribute(
-      'data-object-metadata-id',
-      'chat-object',
-    );
-    expect(routeContextStore).toHaveAttribute(
-      'data-is-record-show-page',
-      'true',
-    );
-    expect(routeContextStore).not.toHaveAttribute('data-view-id');
   });
 
   it('resolves the object on settings object pages', () => {

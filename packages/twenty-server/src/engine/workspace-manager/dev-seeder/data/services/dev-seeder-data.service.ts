@@ -125,8 +125,6 @@ import {
 } from 'src/engine/workspace-manager/dev-seeder/data/constants/workspace-member-data-seeds.constant';
 import { TimelineActivitySeederService } from 'src/engine/workspace-manager/dev-seeder/data/services/timeline-activity-seeder.service';
 import { prefillFrontComponentCommandMenuItems } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-front-component-command-menu-items.util';
-import { prefillWorkflowCommandMenuItems } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflow-command-menu-items.util';
-import { prefillWorkflows } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflows.util';
 import { TWENTY_STANDARD_APPLICATION } from 'src/engine/workspace-manager/twenty-standard-application/constants/twenty-standard-applications';
 import { WorkspaceMigrationValidateBuildAndRunService } from 'src/engine/workspace-manager/workspace-migration/services/workspace-migration-validate-build-and-run-service';
 
@@ -331,14 +329,6 @@ export class DevSeederDataService {
     const objectMetadataItems =
       await this.objectMetadataService.findManyWithinWorkspace(workspaceId);
 
-    const { flatObjectMetadataMaps, flatFieldMetadataMaps } =
-      await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
-        {
-          workspaceId,
-          flatMapsKeys: ['flatObjectMetadataMaps', 'flatFieldMetadataMaps'],
-        },
-      );
-
     const { seeds: attachmentSeeds, fileSeedMetadata: attachmentFileMeta } =
       generateAttachmentSeedsForWorkspace(workspaceId);
 
@@ -373,23 +363,8 @@ export class DevSeederDataService {
             attachmentFileMeta,
           );
         }
-
-        await prefillWorkflows(
-          entityManager,
-          workspaceId,
-          flatObjectMetadataMaps,
-          flatFieldMetadataMaps,
-        );
       },
     );
-
-    await prefillWorkflowCommandMenuItems({
-      workspaceId,
-      applicationService: this.applicationService,
-      flatEntityMapsCacheService: this.flatEntityMapsCacheService,
-      workspaceMigrationValidateBuildAndRunService:
-        this.workspaceMigrationValidateBuildAndRunService,
-    });
 
     await prefillFrontComponentCommandMenuItems({
       workspaceId,

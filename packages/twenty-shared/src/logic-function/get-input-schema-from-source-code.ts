@@ -1,8 +1,5 @@
 import { isDefined } from '@/utils/validation/isDefined';
-import {
-  DEFAULT_TOOL_INPUT_SCHEMA,
-  type InputJsonSchema,
-} from '@/logic-function';
+import { type InputJsonSchema } from '@/logic-function';
 
 export const getInputSchemaFromSourceCode = async (
   sourceCode: string,
@@ -20,5 +17,5 @@ export const getInputSchemaFromSourceCode = async (
     };
   }
 
-  return DEFAULT_TOOL_INPUT_SCHEMA;
+  return { type: 'object', properties: {} };
 };

@@ -5,11 +5,9 @@ import { Provider as JotaiProvider } from 'jotai';
 import { currentUserState } from '@/auth/states/currentUserState';
 import { currentUserWorkspaceState } from '@/auth/states/currentUserWorkspaceState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
-import { isOnboardingAiChatEnabledState } from '@/client-config/states/isOnboardingAiChatEnabledState';
 import { useSetNextOnboardingStatus } from '@/onboarding/hooks/useSetNextOnboardingStatus';
 import { type OnboardingStepHistoryEffect } from '@/onboarding/types/OnboardingStepHistoryEffect';
 import { isWelcomeAnimationVisibleState } from '@/onboarding/states/isWelcomeAnimationVisibleState';
-import { shouldOpenAiChatAfterOnboardingState } from '@/onboarding/states/shouldOpenAiChatAfterOnboardingState';
 import { useAtomState } from '@/ui/utilities/state/jotai/hooks/useAtomState';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { useSetAtomState } from '@/ui/utilities/state/jotai/hooks/useSetAtomState';
@@ -29,7 +27,6 @@ const Wrapper = ({ children }: { children: React.ReactNode }) =>
 
 type RenderHooksOptions = {
   withOneWorkspaceMember?: boolean;
-  isOnboardingAiChatEnabled?: boolean;
   stepHistoryEffect?: OnboardingStepHistoryEffect;
   isWorkspaceCreator?: boolean;
 };
@@ -38,16 +35,10 @@ const renderHooks = (
   onboardingStatus: OnboardingStatus | null,
   {
     withOneWorkspaceMember = true,
-    isOnboardingAiChatEnabled = false,
     stepHistoryEffect = 'leaveUnchanged',
     isWorkspaceCreator = true,
   }: RenderHooksOptions = {},
 ) => {
-  jotaiStore.set(
-    isOnboardingAiChatEnabledState.atom,
-    isOnboardingAiChatEnabled,
-  );
-
   const { result } = renderHook(
     () => {
       const [currentUser, setCurrentUser] = useAtomState(currentUserState);
@@ -59,9 +50,6 @@ const renderHooks = (
       const isWelcomeAnimationVisible = useAtomStateValue(
         isWelcomeAnimationVisibleState,
       );
-      const shouldOpenAiChatAfterOnboarding = useAtomStateValue(
-        shouldOpenAiChatAfterOnboardingState,
-      );
       return {
         currentUser,
         setCurrentUser,
@@ -69,7 +57,6 @@ const renderHooks = (
         setCurrentUserWorkspace,
         setNextOnboardingStatus,
         isWelcomeAnimationVisible,
-        shouldOpenAiChatAfterOnboarding,
       };
     },
     {
@@ -96,8 +83,6 @@ const renderHooks = (
     previousOnboardingStatus:
       result.current.currentUser?.previousOnboardingStatus,
     isWelcomeAnimationVisible: result.current.isWelcomeAnimationVisible,
-    shouldOpenAiChatAfterOnboarding:
-      result.current.shouldOpenAiChatAfterOnboarding,
   };
 };
 
@@ -109,60 +94,46 @@ describe('useSetNextOnboardingStatus', () => {
   });
 
   it('should sync emails right after workspace activation', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.WORKSPACE_ACTIVATION);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.WORKSPACE_ACTIVATION,
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.SYNC_EMAIL);
     expect(isWelcomeAnimationVisible).toBe(false);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should create profile after syncing emails', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.SYNC_EMAIL);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.SYNC_EMAIL,
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.PROFILE_CREATION);
     expect(isWelcomeAnimationVisible).toBe(false);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should invite the team right after profile creation', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.PROFILE_CREATION);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.PROFILE_CREATION,
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.INVITE_TEAM);
     expect(isWelcomeAnimationVisible).toBe(false);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should complete after profile creation when more than 1 workspaceMember exist', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.PROFILE_CREATION, {
-      withOneWorkspaceMember: false,
-    });
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.PROFILE_CREATION,
+      {
+        withOneWorkspaceMember: false,
+      },
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.COMPLETED);
     expect(isWelcomeAnimationVisible).toBe(true);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should complete after inviting the team', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.INVITE_TEAM);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.INVITE_TEAM,
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.COMPLETED);
     expect(isWelcomeAnimationVisible).toBe(true);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should complete after booking a call', () => {
@@ -174,53 +145,25 @@ describe('useSetNextOnboardingStatus', () => {
   });
 
   it('should not show the welcome animation when the onboarding was already completed', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(OnboardingStatus.COMPLETED);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.COMPLETED,
+    );
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.COMPLETED);
     expect(isWelcomeAnimationVisible).toBe(false);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should not show the welcome animation when the onboarding status is unknown', () => {
-    const {
-      nextOnboardingStatus,
-      isWelcomeAnimationVisible,
-      shouldOpenAiChatAfterOnboarding,
-    } = renderHooks(null);
+    const { nextOnboardingStatus, isWelcomeAnimationVisible } =
+      renderHooks(null);
     expect(nextOnboardingStatus).toEqual(OnboardingStatus.COMPLETED);
     expect(isWelcomeAnimationVisible).toBe(false);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
-  it('should open the ai chat after onboarding when it is enabled', () => {
-    const { isWelcomeAnimationVisible, shouldOpenAiChatAfterOnboarding } =
-      renderHooks(OnboardingStatus.INVITE_TEAM, {
-        isOnboardingAiChatEnabled: true,
-      });
+  it('should show the welcome animation after the last step', () => {
+    const { isWelcomeAnimationVisible } = renderHooks(
+      OnboardingStatus.INVITE_TEAM,
+    );
     expect(isWelcomeAnimationVisible).toBe(true);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(true);
-  });
-
-  it('should not open the ai chat after onboarding for an invitee', () => {
-    const { isWelcomeAnimationVisible, shouldOpenAiChatAfterOnboarding } =
-      renderHooks(OnboardingStatus.INVITE_TEAM, {
-        isOnboardingAiChatEnabled: true,
-        isWorkspaceCreator: false,
-      });
-    expect(isWelcomeAnimationVisible).toBe(true);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
-  });
-
-  it('should still show the welcome animation when the ai chat is disabled', () => {
-    const { isWelcomeAnimationVisible, shouldOpenAiChatAfterOnboarding } =
-      renderHooks(OnboardingStatus.INVITE_TEAM, {
-        isOnboardingAiChatEnabled: false,
-      });
-    expect(isWelcomeAnimationVisible).toBe(true);
-    expect(shouldOpenAiChatAfterOnboarding).toBe(false);
   });
 
   it('should make the left step the one to go back to when it was reversible', () => {

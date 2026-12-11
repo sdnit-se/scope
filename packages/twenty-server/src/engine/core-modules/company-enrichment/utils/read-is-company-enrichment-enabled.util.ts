@@ -9,12 +9,8 @@ import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twent
 export const readIsCompanyEnrichmentEnabled = (
   twentyConfigService: TwentyConfigService,
 ): boolean => {
-  const hasConsumer =
-    twentyConfigService.get('IS_ONBOARDING_AI_CHAT_ENABLED') ||
-    isDefined(readBookCallStepMinEmployeeCount(twentyConfigService));
-
   return (
-    hasConsumer &&
+    isDefined(readBookCallStepMinEmployeeCount(twentyConfigService)) &&
     isNonEmptyString(twentyConfigService.get('PEOPLE_DATA_LABS_API_KEY'))
   );
 };

@@ -1,3 +1,4 @@
+import { isStandaloneVariableString, isDefined } from 'twenty-shared/utils';
 import { FormArrayFieldInput } from '@/object-record/record-field/ui/form-types/components/FormArrayFieldInput';
 import { FormNestedFieldInputContainer } from '@/object-record/record-field/ui/form-types/components/FormNestedFieldInputContainer';
 import { FormTextFieldInput } from '@/object-record/record-field/ui/form-types/components/FormTextFieldInput';
@@ -9,8 +10,6 @@ import {
 } from '@/object-record/record-field/ui/types/FieldMetadata';
 import { FormFieldInputContainer } from '@/ui/input/components/FormFieldInputContainer';
 import { t } from '@lingui/core/macro';
-import { isDefined } from 'twenty-shared/utils';
-import { isStandaloneVariableString } from 'twenty-shared/workflow';
 import { Field } from 'twenty-ui/primitives/input';
 
 type FormLinksFieldInputProps = {

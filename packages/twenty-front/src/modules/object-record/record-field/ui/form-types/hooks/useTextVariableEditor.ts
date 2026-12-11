@@ -1,6 +1,7 @@
+import { TextVariableTag } from '@/object-record/record-field/ui/form-types/extensions/TextVariableTag';
+import { CAPTURE_ALL_VARIABLE_TAG_INNER_REGEX } from 'twenty-shared/constants';
 import { TemplateVariableWithFallbackTag } from '@/advanced-text-editor/extensions/variable-tag/TemplateVariableWithFallbackTag';
 import { getInitialEditorContent } from '@/advanced-text-editor/utils/getInitialEditorContent';
-import { WorkflowVariableTag } from '@/workflow/workflow-variables/extensions/WorkflowVariableTag';
 import Document from '@tiptap/extension-document';
 import HardBreak from '@tiptap/extension-hard-break';
 import Paragraph from '@tiptap/extension-paragraph';
@@ -12,7 +13,6 @@ import { Slice } from '@tiptap/pm/model';
 import { type Editor, useEditor } from '@tiptap/react';
 import { useEffect } from 'react';
 import { isDefined, parseJson } from 'twenty-shared/utils';
-import { CAPTURE_ALL_VARIABLE_TAG_INNER_REGEX } from 'twenty-shared/workflow';
 import { type JsonValue } from 'type-fest';
 
 type UseTextVariableEditorProps = {
@@ -47,7 +47,7 @@ export const useTextVariableEditor = ({
 }: UseTextVariableEditorProps) => {
   const variableTagExtension = enableTemplateVariableFallback
     ? TemplateVariableWithFallbackTag
-    : WorkflowVariableTag;
+    : TextVariableTag;
 
   const editor = useEditor({
     extensions: [

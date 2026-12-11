@@ -21,7 +21,6 @@ import {
   IconApps,
   IconFilter,
   IconKey,
-  IconLego,
   IconPlus,
   IconSearch,
 } from 'twenty-ui/icon';
@@ -55,7 +54,6 @@ const StyledCreateRoleContainer = styled.div`
 export const SettingsRolesList = () => {
   const navigateSettings = useNavigateSettings();
   const [searchTerm, setSearchTerm] = useState('');
-  const [showAgentRoles, setShowAgentRoles] = useState(false);
   const [showApiKeyRoles, setShowApiKeyRoles] = useState(false);
   const [showApplicationRoles, setShowApplicationRoles] = useState(false);
 
@@ -88,7 +86,6 @@ export const SettingsRolesList = () => {
     const matchesType = isApplicationRole(role)
       ? showApplicationRoles
       : role.canBeAssignedToUsers ||
-        (showAgentRoles && role.canBeAssignedToAgents) ||
         (showApiKeyRoles && role.canBeAssignedToApiKeys);
 
     const matchesSearch = role.label
@@ -128,11 +125,6 @@ export const SettingsRolesList = () => {
           />
           <DropdownContent align="end" sideOffset={8}>
             <Dropdown.Section>
-              <SettingsRow
-                startElement={<IconLego />}
-                onCheckedChange={() => setShowAgentRoles(!showAgentRoles)}
-                checked={showAgentRoles}
-              >{t`Agent roles`}</SettingsRow>
               <SettingsRow
                 startElement={<IconKey />}
                 onCheckedChange={() => setShowApiKeyRoles(!showApiKeyRoles)}

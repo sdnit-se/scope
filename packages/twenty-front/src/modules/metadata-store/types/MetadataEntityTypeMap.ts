@@ -1,4 +1,3 @@
-import { type FlatAgent } from '@/metadata-store/types/FlatAgent';
 import { type FlatApplication } from '@/metadata-store/types/FlatApplication';
 import { type FlatCommandMenuItem } from '@/metadata-store/types/FlatCommandMenuItem';
 import { type FlatFieldMetadataItem } from '@/metadata-store/types/FlatFieldMetadataItem';
@@ -12,7 +11,6 @@ import { type FlatPageLayoutTab } from '@/metadata-store/types/FlatPageLayoutTab
 import { type FlatPageLayoutWidget } from '@/metadata-store/types/FlatPageLayoutWidget';
 import { type FlatRole } from '@/metadata-store/types/FlatRole';
 import { type FlatRoleTarget } from '@/metadata-store/types/FlatRoleTarget';
-import { type FlatSkill } from '@/metadata-store/types/FlatSkill';
 import { type FlatView } from '@/metadata-store/types/FlatView';
 import { type FlatViewField } from '@/metadata-store/types/FlatViewField';
 import { type FlatViewFieldGroup } from '@/metadata-store/types/FlatViewFieldGroup';
@@ -43,7 +41,5 @@ export type MetadataEntityTypeMap = {
   webhooks: FlatWebhook;
   roles: FlatRole;
   roleTargets: FlatRoleTarget;
-  agents: FlatAgent;
-  skills: FlatSkill;
   applications: FlatApplication;
 };

@@ -25,7 +25,7 @@ describe('Role creation should succeed', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });
@@ -47,7 +47,7 @@ describe('Role creation should succeed', () => {
       canSoftDeleteAllObjectRecords: false,
       canDestroyAllObjectRecords: false,
       canBeAssignedToUsers: true,
-      canBeAssignedToAgents: false,
+
       canBeAssignedToApiKeys: false,
     });
   });

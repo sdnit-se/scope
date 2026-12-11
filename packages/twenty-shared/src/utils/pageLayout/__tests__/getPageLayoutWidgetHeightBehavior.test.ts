@@ -8,8 +8,6 @@ const EXPECTED_IS_VIEWPORT_FILLING_BY_WIDGET_TYPE = {
   [WidgetType.CALENDAR]: true,
   [WidgetType.CALL_RECORDING_SUMMARY]: true,
   [WidgetType.CALL_RECORDING_TRANSCRIPT]: true,
-  [WidgetType.CHAT]: true,
-  [WidgetType.CHAT_THREADS]: true,
   [WidgetType.EMAILS]: true,
   [WidgetType.EMAIL_THREAD]: true,
   [WidgetType.FIELD]: false,
@@ -28,9 +26,6 @@ const EXPECTED_IS_VIEWPORT_FILLING_BY_WIDGET_TYPE = {
   [WidgetType.TASKS]: true,
   [WidgetType.TIMELINE]: true,
   [WidgetType.VIEW]: false,
-  [WidgetType.WORKFLOW]: true,
-  [WidgetType.WORKFLOW_RUN]: true,
-  [WidgetType.WORKFLOW_VERSION]: true,
 } satisfies Record<WidgetType, boolean>;
 
 describe('getPageLayoutWidgetHeightBehavior', () => {

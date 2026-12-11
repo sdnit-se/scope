@@ -1111,8 +1111,6 @@ describe('Marketplace Catalog Sync (integration)', () => {
             description: 'Default role',
           },
         ],
-        skills: [],
-        agents: [],
         objects: [],
         fields: [],
         logicFunctions: [],

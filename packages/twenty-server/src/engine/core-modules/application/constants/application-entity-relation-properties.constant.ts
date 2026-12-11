@@ -2,7 +2,6 @@ import { type ApplicationEntity } from 'src/engine/core-modules/application/appl
 
 export const APPLICATION_ENTITY_RELATION_PROPERTIES = [
   'workspace',
-  'agents',
   'frontComponents',
   'commandMenuItems',
   'settingsMenuItems',

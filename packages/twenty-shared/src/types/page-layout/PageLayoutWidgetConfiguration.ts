@@ -187,26 +187,6 @@ export type CalendarConfiguration = {
   configurationType: 'CALENDAR';
 };
 
-export type WorkflowConfiguration = {
-  configurationType: 'WORKFLOW';
-};
-
-export type WorkflowVersionConfiguration = {
-  configurationType: 'WORKFLOW_VERSION';
-};
-
-export type WorkflowRunConfiguration = {
-  configurationType: 'WORKFLOW_RUN';
-};
-
-export type ChatThreadsConfiguration = {
-  configurationType: 'CHAT_THREADS';
-};
-
-export type ChatConfiguration = {
-  configurationType: 'CHAT';
-};
-
 export type PageLayoutWidgetConfiguration =
   | AggregateChartConfiguration
   | PieChartConfiguration
@@ -227,13 +207,8 @@ export type PageLayoutWidgetConfiguration =
   | FilesConfiguration
   | EmailsConfiguration
   | CalendarConfiguration
-  | WorkflowConfiguration
-  | WorkflowVersionConfiguration
-  | WorkflowRunConfiguration
   | EmailThreadConfiguration
   | MessageCampaignBodyConfiguration
   | MessageCampaignDetailsConfiguration
   | CallRecordingSummaryConfiguration
-  | CallRecordingTranscriptConfiguration
-  | ChatThreadsConfiguration
-  | ChatConfiguration;
+  | CallRecordingTranscriptConfiguration;

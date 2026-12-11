@@ -1,6 +1,5 @@
 import { type CurrentWorkspaceMember } from '@/auth/states/currentWorkspaceMemberState';
 import { t } from '@lingui/core/macro';
-import { type FlatAgent } from '@/metadata-store/types/FlatAgent';
 import { type ApiKeyForRole } from '~/generated-metadata/graphql';
 import {
   type PartialWorkspaceMember,
@@ -29,18 +28,6 @@ export const ROLE_TARGET_CONFIG = {
       shouldShow: (allWorkspaceMembersHaveThisRole?: boolean) =>
         allWorkspaceMembersHaveThisRole ?? false,
     },
-  },
-  agent: {
-    dropdownId: 'role-agent-select',
-    getRoleMap: (maps: RoleMaps) => maps.agent,
-    getName: (entity: FlatAgent) => entity.label,
-    getAssignedIds: (settingsDraftRole: RoleWithPartialMembers) =>
-      (settingsDraftRole.agents ?? []).map((agent: FlatAgent) => agent.id),
-    getExcludedIds: (assignedIds: string[]) => assignedIds,
-    canBeAssigned: (settingsDraftRole: RoleWithPartialMembers) =>
-      settingsDraftRole.canBeAssignedToAgents,
-    buttonTitle: () => t`Assign to agent`,
-    tooltip: null,
   },
   apiKey: {
     dropdownId: 'role-api-key-select',

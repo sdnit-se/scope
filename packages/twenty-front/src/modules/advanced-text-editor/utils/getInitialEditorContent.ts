@@ -1,6 +1,6 @@
+import { isStandaloneVariableString } from 'twenty-shared/utils';
 import { isNonEmptyString } from '@sniptt/guards';
 import type { JSONContent } from '@tiptap/react';
-import { isStandaloneVariableString } from 'twenty-shared/workflow';
 
 export const CAPTURE_VARIABLE_TAG_REGEX = /({{[^{}]+}})/;
 

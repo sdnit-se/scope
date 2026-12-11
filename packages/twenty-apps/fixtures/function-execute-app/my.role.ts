@@ -12,7 +12,6 @@ export default defineRole({
   canSoftDeleteAllObjectRecords: false,
   canDestroyAllObjectRecords: false,
   canUpdateAllSettings: false,
-  canBeAssignedToAgents: false,
   canBeAssignedToUsers: true,
   canBeAssignedToApiKeys: false,
 });

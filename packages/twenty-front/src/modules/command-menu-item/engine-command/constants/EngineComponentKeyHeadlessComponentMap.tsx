@@ -1,6 +1,5 @@
 import { HeadlessFrontComponentRendererEngineCommand } from '@/command-menu-item/engine-command/components/HeadlessFrontComponentRendererEngineCommand';
 import { HeadlessNavigateEngineCommand } from '@/command-menu-item/engine-command/components/HeadlessNavigateEngineCommand';
-import { NewAiChatCommand } from '@/command-menu-item/engine-command/global/components/NewAiChatCommand';
 import { HeadlessOpenSidePanelPageEngineCommand } from '@/command-menu-item/engine-command/components/HeadlessOpenSidePanelPageEngineCommand';
 import { NavigationEngineCommand } from '@/command-menu-item/engine-command/components/NavigationEngineCommand';
 import { ComposeCampaignCommand } from '@/command-menu-item/engine-command/global/components/ComposeCampaignCommand';
@@ -15,7 +14,6 @@ import { ExportRecordsCommand } from '@/command-menu-item/engine-command/record/
 import { AddRecordsToMessageListCommand } from '@/command-menu-item/engine-command/record/components/AddRecordsToMessageListCommand';
 import { AddViewToMessageListNoSelectionRecordCommand } from '@/command-menu-item/engine-command/record/no-selection/components/AddViewToMessageListNoSelectionRecordCommand';
 import { RestoreRecordsCommand } from '@/command-menu-item/engine-command/record/components/RestoreRecordsCommand';
-import { TriggerWorkflowVersionEngineCommand } from '@/command-menu-item/engine-command/record/components/TriggerWorkflowVersionEngineCommand';
 import { MergeMultipleRecordsCommand } from '@/command-menu-item/engine-command/record/multiple-records/components/MergeMultipleRecordsCommand';
 import { UpdateMultipleRecordsCommand } from '@/command-menu-item/engine-command/record/multiple-records/components/UpdateMultipleRecordsCommand';
 import { CreateNewRecordCommand } from '@/command-menu-item/engine-command/record/no-selection/components/CreateNewRecordCommand';
@@ -34,34 +32,11 @@ import { DuplicateMessageListSingleRecordCommand } from '@/command-menu-item/eng
 import { EditDashboardSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/dashboard/components/EditDashboardSingleRecordCommand';
 import { SaveDashboardSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/dashboard/components/SaveDashboardSingleRecordCommand';
 import { ReplyToEmailThreadCommand } from '@/command-menu-item/engine-command/record/single-record/message-thread/components/ReplyToEmailThreadCommand';
-import { AgentChatThreadInboxCommand } from '@/command-menu-item/engine-command/record/components/AgentChatThreadInboxCommand';
-import { SeeVersionWorkflowRunSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-runs/components/SeeVersionWorkflowRunSingleRecordCommand';
-import { SeeWorkflowWorkflowRunSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-runs/components/SeeWorkflowWorkflowRunSingleRecordCommand';
-import { RetryWorkflowRunSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-runs/components/RetryWorkflowRunSingleRecordCommand';
-import { StopWorkflowRunSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-runs/components/StopWorkflowRunSingleRecordCommand';
-import { SeeRunsWorkflowVersionSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-versions/components/SeeRunsWorkflowVersionSingleRecordCommand';
-import { SeeVersionsWorkflowVersionSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-versions/components/SeeVersionsWorkflowVersionSingleRecordCommand';
-import { SeeWorkflowWorkflowVersionSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-versions/components/SeeWorkflowWorkflowVersionSingleRecordCommand';
-import { UseAsDraftWorkflowVersionSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow-versions/components/UseAsDraftWorkflowVersionSingleRecordCommand';
-import { ActivateWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/ActivateWorkflowSingleRecordCommand';
-import { AddNodeWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/AddNodeWorkflowSingleRecordCommand';
-import { DeactivateWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/DeactivateWorkflowSingleRecordCommand';
-import { DiscardDraftWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/DiscardDraftWorkflowSingleRecordCommand';
-import { DuplicateWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/DuplicateWorkflowSingleRecordCommand';
-import { ToggleWorkflowVisibilitySingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/ToggleWorkflowVisibilitySingleRecordCommand';
-import { SeeActiveVersionWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/SeeActiveVersionWorkflowSingleRecordCommand';
-import { SeeRunsWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/SeeRunsWorkflowSingleRecordCommand';
-import { SeeVersionsWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/SeeVersionsWorkflowSingleRecordCommand';
-import { TestWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/TestWorkflowSingleRecordCommand';
-import { TidyUpWorkflowSingleRecordCommand } from '@/command-menu-item/engine-command/record/single-record/workflow/components/TidyUpWorkflowSingleRecordCommand';
 import { CoreObjectNamePlural } from '@/object-metadata/types/CoreObjectNamePlural';
 import { msg } from '@lingui/core/macro';
 import { AppPath, SettingsPath, SidePanelPages } from 'twenty-shared/types';
-import { IconMessage, IconSearch, IconSparkles } from 'twenty-ui/icon';
-import {
-  AgentChatInboxAction,
-  EngineComponentKey,
-} from '~/generated-metadata/graphql';
+import { IconSearch } from 'twenty-ui/icon';
+import { EngineComponentKey } from '~/generated-metadata/graphql';
 
 export const ENGINE_COMPONENT_KEY_COMPONENT_MAP: Record<
   EngineComponentKey,
@@ -87,35 +62,9 @@ export const ENGINE_COMPONENT_KEY_COMPONENT_MAP: Record<
   [EngineComponentKey.ADD_VIEW_TO_MESSAGE_LIST]: (
     <AddViewToMessageListNoSelectionRecordCommand />
   ),
-  [EngineComponentKey.DUPLICATE_WORKFLOW]: (
-    <DuplicateWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.TOGGLE_WORKFLOW_VISIBILITY]: (
-    <ToggleWorkflowVisibilitySingleRecordCommand />
-  ),
-  [EngineComponentKey.ACTIVATE_WORKFLOW]: (
-    <ActivateWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.DEACTIVATE_WORKFLOW]: (
-    <DeactivateWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.DISCARD_DRAFT_WORKFLOW]: (
-    <DiscardDraftWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.TEST_WORKFLOW]: <TestWorkflowSingleRecordCommand />,
-  [EngineComponentKey.STOP_WORKFLOW_RUN]: (
-    <StopWorkflowRunSingleRecordCommand />
-  ),
-  [EngineComponentKey.RETRY_WORKFLOW_RUN]: (
-    <RetryWorkflowRunSingleRecordCommand />
-  ),
-  [EngineComponentKey.USE_AS_DRAFT_WORKFLOW_VERSION]: (
-    <UseAsDraftWorkflowVersionSingleRecordCommand />
-  ),
   [EngineComponentKey.SAVE_DASHBOARD_LAYOUT]: (
     <SaveDashboardSingleRecordCommand />
   ),
-  [EngineComponentKey.TIDY_UP_WORKFLOW]: <TidyUpWorkflowSingleRecordCommand />,
   [EngineComponentKey.NAVIGATE_TO_NEXT_RECORD]: (
     <NavigateToNextRecordSingleRecordCommand />
   ),
@@ -194,18 +143,6 @@ export const ENGINE_COMPONENT_KEY_COMPONENT_MAP: Record<
       params={{ objectNamePlural: CoreObjectNamePlural.Note }}
     />
   ),
-  [EngineComponentKey.GO_TO_WORKFLOWS]: (
-    <HeadlessNavigateEngineCommand
-      to={AppPath.RecordIndexPage}
-      params={{ objectNamePlural: CoreObjectNamePlural.Workflow }}
-    />
-  ),
-  [EngineComponentKey.GO_TO_RUNS]: (
-    <HeadlessNavigateEngineCommand
-      to={AppPath.RecordIndexPage}
-      params={{ objectNamePlural: CoreObjectNamePlural.WorkflowRun }}
-    />
-  ),
   [EngineComponentKey.SEARCH_RECORDS]: (
     <HeadlessOpenSidePanelPageEngineCommand
       page={SidePanelPages.SearchRecords}
@@ -221,81 +158,11 @@ export const ENGINE_COMPONENT_KEY_COMPONENT_MAP: Record<
       pageIcon={IconSearch}
     />
   ),
-  [EngineComponentKey.ASK_AI]: (
-    <HeadlessOpenSidePanelPageEngineCommand
-      page={SidePanelPages.AskAI}
-      pageTitle={msg`Ask AI`}
-      pageIcon={IconSparkles}
-    />
-  ),
-  [EngineComponentKey.VIEW_PREVIOUS_AI_CHATS]: (
-    <HeadlessOpenSidePanelPageEngineCommand
-      page={SidePanelPages.SearchAiChats}
-      pageTitle={msg`Open chat`}
-      pageIcon={IconMessage}
-      shouldResetSearchState
-    />
-  ),
-  [EngineComponentKey.SEE_ACTIVE_VERSION_WORKFLOW]: (
-    <SeeActiveVersionWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_RUNS_WORKFLOW]: (
-    <SeeRunsWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_VERSIONS_WORKFLOW]: (
-    <SeeVersionsWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.ADD_NODE_WORKFLOW]: (
-    <AddNodeWorkflowSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_VERSION_WORKFLOW_RUN]: (
-    <SeeVersionWorkflowRunSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_WORKFLOW_WORKFLOW_RUN]: (
-    <SeeWorkflowWorkflowRunSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_RUNS_WORKFLOW_VERSION]: (
-    <SeeRunsWorkflowVersionSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_WORKFLOW_WORKFLOW_VERSION]: (
-    <SeeWorkflowWorkflowVersionSingleRecordCommand />
-  ),
-  [EngineComponentKey.SEE_VERSIONS_WORKFLOW_VERSION]: (
-    <SeeVersionsWorkflowVersionSingleRecordCommand />
-  ),
-  [EngineComponentKey.TRIGGER_WORKFLOW_VERSION]: (
-    <TriggerWorkflowVersionEngineCommand />
-  ),
   [EngineComponentKey.FRONT_COMPONENT_RENDERER]: (
     <HeadlessFrontComponentRendererEngineCommand />
   ),
   [EngineComponentKey.REPLY_TO_EMAIL_THREAD]: <ReplyToEmailThreadCommand />,
-  [EngineComponentKey.NEW_AI_CHAT]: <NewAiChatCommand />,
   [EngineComponentKey.SHARE_RECORD]: null,
-  [EngineComponentKey.MARK_AI_CHAT_AS_READ]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.READ} />
-  ),
-  [EngineComponentKey.MARK_AI_CHAT_AS_UNREAD]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.UNREAD} />
-  ),
-  [EngineComponentKey.MARK_AI_CHAT_AS_DONE]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.ARCHIVE} />
-  ),
-  [EngineComponentKey.REOPEN_AI_CHAT]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.MOVE_TO_INBOX} />
-  ),
-  [EngineComponentKey.SNOOZE_AI_CHAT]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.SNOOZE} />
-  ),
-  [EngineComponentKey.SUBSCRIBE_TO_AI_CHAT]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.SUBSCRIBE} />
-  ),
-  [EngineComponentKey.UNSUBSCRIBE_FROM_AI_CHAT]: (
-    <AgentChatThreadInboxCommand action={AgentChatInboxAction.UNSUBSCRIBE} />
-  ),
-  [EngineComponentKey.ASSIGN_AI_CHAT]: (
-    <AgentChatThreadInboxCommand action="assign" />
-  ),
   [EngineComponentKey.COMPOSE_EMAIL]: <ComposeEmailCommand />,
   [EngineComponentKey.COMPOSE_CAMPAIGN]: <ComposeCampaignCommand />,
   // Twenty's own campaign sending is removed; existing rows for these keys are hidden from the menu.

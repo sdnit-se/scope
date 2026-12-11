@@ -5,5 +5,6 @@ export const SETTINGS_DEVELOPERS_TABS = {
     WEBHOOKS: 'webhooks',
     APPS: 'apps',
     CLI: 'cli',
+    MCP: 'mcp',
   },
 } as const;

@@ -50,19 +50,16 @@ export const SettingsRoleCreateEffect = ({
       icon: 'IconUser',
       canUpdateAllSettings: true,
       canAccessAllTools: true,
-      canAccessAllAgentChatChannels: true,
       canReadAllObjectRecords: true,
       canUpdateAllObjectRecords: true,
       canSoftDeleteAllObjectRecords: true,
       canDestroyAllObjectRecords: true,
       canBeAssignedToUsers: true,
-      canBeAssignedToAgents: true,
       canBeAssignedToApiKeys: true,
       applicationId: '',
       isEditable: true,
       workspaceMembers: [],
       apiKeys: [],
-      agents: [],
     };
 
     setSettingsPersistedRole(undefined);

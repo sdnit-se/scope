@@ -5,8 +5,6 @@ import {
   type CronTriggerSettings,
   type DatabaseEventTriggerSettings,
   type HttpRouteTriggerSettings,
-  type ToolTriggerSettings,
-  type WorkflowActionTriggerSettings,
 } from 'twenty-shared/application';
 import { type LogicFunction } from '~/generated-metadata/graphql';
 import { useGetLogicFunctionSourceCode } from '@/logic-functions/hooks/useGetLogicFunctionSourceCode';
@@ -19,8 +17,6 @@ export type LogicFunctionFormValues = {
   cronTriggerSettings: CronTriggerSettings | null;
   databaseEventTriggerSettings: DatabaseEventTriggerSettings | null;
   httpRouteTriggerSettings: HttpRouteTriggerSettings | null;
-  toolTriggerSettings: ToolTriggerSettings | null;
-  workflowActionTriggerSettings: WorkflowActionTriggerSettings | null;
 };
 
 type SetLogicFunctionFormValues = Dispatch<
@@ -47,8 +43,6 @@ export const useLogicFunctionUpdateFormState = ({
     cronTriggerSettings: null,
     databaseEventTriggerSettings: null,
     httpRouteTriggerSettings: null,
-    toolTriggerSettings: null,
-    workflowActionTriggerSettings: null,
   });
 
   const { sourceHandlerCode, loading: logicFunctionSourceCodeLoading } =
@@ -73,9 +67,6 @@ export const useLogicFunctionUpdateFormState = ({
           logicFunction.databaseEventTriggerSettings ?? null,
         httpRouteTriggerSettings:
           logicFunction.httpRouteTriggerSettings ?? null,
-        toolTriggerSettings: logicFunction.toolTriggerSettings ?? null,
-        workflowActionTriggerSettings:
-          logicFunction.workflowActionTriggerSettings ?? null,
       }));
     }
   }, [logicFunction]);

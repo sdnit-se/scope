@@ -57,7 +57,7 @@ const SettingsRolePermissionsFlagSections = ({
   isEditable,
 }: {
   isEditable: boolean;
-  assignment: 'users' | 'agents' | 'apiKeys';
+  assignment: 'users' | 'apiKeys';
 }) => (
   <>
     <section aria-label="Layout permissions">
@@ -91,7 +91,6 @@ const meta: Meta<typeof SettingsRolePermissionsFlagSections> = {
       ...jotaiStore.get(roleAtom),
       id: ROLE_ID,
       canBeAssignedToUsers: args.assignment === 'users',
-      canBeAssignedToAgents: args.assignment === 'agents',
       canBeAssignedToApiKeys: args.assignment === 'apiKeys',
       permissionFlags: [
         { id: 'app-tool-grant', roleId: ROLE_ID, flag: APP_TOOL_FLAG },
@@ -154,10 +153,6 @@ export const ForUsers: Story = {
   },
 };
 
-export const ForAgents: Story = {
-  args: { assignment: 'agents' },
-  play: ForUsers.play,
-};
 export const ForApiKeys: Story = {
   args: { assignment: 'apiKeys' },
   play: ForUsers.play,

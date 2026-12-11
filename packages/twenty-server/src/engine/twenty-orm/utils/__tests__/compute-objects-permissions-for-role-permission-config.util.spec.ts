@@ -109,11 +109,6 @@ describe('computeObjectsPermissionsForRolePermissionConfig', () => {
       canDestroy: false,
     },
     {
-      actor: "an agent holding the owning application's default role",
-      intersectionOf: { agentRoleId: 'owning-application-role-id' },
-      canDestroy: false,
-    },
-    {
       actor: 'the owning application with a user holding its default role',
       intersectionOf: {
         userWorkspaceRoleId: 'owning-application-role-id',

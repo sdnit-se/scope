@@ -1,6 +1,3 @@
-import { agentChatThreadParticipantsState } from '@/ai/states/agentChatThreadParticipantsState';
-import { agentChatShownChannelViewSelector } from '@/ai/states/selectors/agentChatShownChannelViewSelector';
-import { agentChatThreadInboxStatusByThreadIdFamilySelector } from '@/ai/states/selectors/agentChatThreadInboxStatusByThreadIdFamilySelector';
 import { currentUserState } from '@/auth/states/currentUserState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
 import { EMPTY_COMMAND_MENU_CONTEXT_API } from '@/command-menu-item/constants/EmptyCommandMenuContextApi';
@@ -33,19 +30,14 @@ import { isNonEmptyArray } from '@sniptt/guards';
 import { useAtomValue } from 'jotai';
 import {
   ContextStorePageType,
-  CoreObjectNameSingular,
   type CommandMenuContextApi,
 } from 'twenty-shared/types';
 import { isDefined, resolveObjectMetadataLabel } from 'twenty-shared/utils';
-import { useLocation } from 'react-router-dom';
-
-import { isAiChatInboxPath } from '~/utils/isAiChatInboxPath';
 
 export const useCurrentCommandMenuContextApi = (): CommandMenuContextApi => {
   const workspaceSurface = useWorkspaceSurface();
   const isInSidePanel = workspaceSurface.type === 'side-panel';
   const contextStoreInstanceId = useContextStoreInstanceId();
-  const location = useLocation();
 
   const contextStoreCurrentObjectMetadataItemId = useAtomComponentStateValue(
     contextStoreCurrentObjectMetadataItemIdComponentState,
@@ -88,33 +80,6 @@ export const useCurrentCommandMenuContextApi = (): CommandMenuContextApi => {
     { recordIds: recordIds ?? [] },
   );
 
-  // A chat's read and done state belongs to the member, not to the record,
-  // so the inbox commands read it from here. They stay hidden until the
-  // member state loads rather than offering the wrong half of a pair
-  const agentChatThreadParticipants = useAtomStateValue(
-    agentChatThreadParticipantsState,
-  );
-  const inboxStatusThreadIds =
-    objectMetadataItem?.nameSingular ===
-      CoreObjectNameSingular.AgentChatThread &&
-    isDefined(agentChatThreadParticipants)
-      ? (recordIds ?? [])
-      : [];
-  const agentChatShownChannelView = useAtomStateValue(
-    agentChatShownChannelViewSelector,
-  );
-  const agentChatThreadInboxStatusByThreadId = useAtomFamilySelectorValue(
-    agentChatThreadInboxStatusByThreadIdFamilySelector,
-    {
-      threadIds: inboxStatusThreadIds,
-      // Every menu on the inbox page, the open chat's included, files the
-      // chats of the channel on screen for the channel
-      channelId: isAiChatInboxPath(location.pathname)
-        ? (agentChatShownChannelView?.channelId ?? null)
-        : null,
-    },
-  );
-
   const currentObjectPermissions = useObjectPermissionsForObject(
     objectMetadataItem?.id ?? '',
   );
@@ -134,9 +99,6 @@ export const useCurrentCommandMenuContextApi = (): CommandMenuContextApi => {
   const selectedRecords = storedSelectedRecords.map((record): ObjectRecord => ({
     ...record,
     recordPermissions,
-    ...(isDefined(agentChatThreadInboxStatusByThreadId[record.id]) && {
-      inboxStatus: agentChatThreadInboxStatusByThreadId[record.id],
-    }),
   }));
 
   const currentPageLayoutId = useAtomStateValue(currentPageLayoutIdState);

@@ -9,48 +9,18 @@ import { NodeEnvironment } from 'src/engine/core-modules/twenty-config/interface
 import { SupportDriver } from 'src/engine/core-modules/twenty-config/interfaces/support.interface';
 
 import { MaintenanceModeService } from 'src/engine/core-modules/admin-panel/maintenance-mode.service';
-import {
-  type ClientAiEvaluationModelConfig,
-  type ClientAiModelConfig,
-  type ClientConfig,
-} from 'src/engine/core-modules/client-config/client-config.entity';
+import { type ClientConfig } from 'src/engine/core-modules/client-config/client-config.entity';
 import { DomainServerConfigService } from 'src/engine/core-modules/domain/domain-server-config/services/domain-server-config.service';
 import { PUBLIC_FEATURE_FLAGS } from 'src/engine/core-modules/feature-flag/constants/public-feature-flag.const';
 import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twenty-config.service';
-import { AI_MODEL_TIERS, parseAiModelVariantId } from 'twenty-shared/ai';
-import { MODEL_FAMILY_LABELS } from 'src/engine/metadata-modules/ai/ai-models/constants/model-family-labels.const';
-import { getAvailableEfforts } from 'src/engine/metadata-modules/ai/ai-models/utils/get-available-efforts.util';
-import { getNativeModelCapabilities } from 'src/engine/metadata-modules/ai/ai-models/utils/get-native-model-capabilities.util';
-import { AiModelRegistryService } from 'src/engine/metadata-modules/ai/ai-models/services/ai-model-registry.service';
-import { type AiModelBenchmark } from 'src/engine/metadata-modules/ai/ai-models/types/ai-model-benchmark.type';
-import { type AiModelConfig } from 'src/engine/metadata-modules/ai/ai-models/types/ai-model-config.type';
 
 @Injectable()
 export class ClientConfigService {
   constructor(
     private twentyConfigService: TwentyConfigService,
     private domainServerConfigService: DomainServerConfigService,
-    private aiModelRegistryService: AiModelRegistryService,
     private maintenanceModeService: MaintenanceModeService,
   ) {}
-
-  private resolveBenchmark(modelConfig: AiModelConfig | undefined): {
-    benchmark?: AiModelBenchmark;
-    isInherited: boolean;
-  } {
-    if (isDefined(modelConfig?.benchmark)) {
-      return { benchmark: modelConfig.benchmark, isInherited: false };
-    }
-
-    const { modelId: baseModelId, effort } = parseAiModelVariantId(
-      modelConfig?.modelId ?? '',
-    );
-    const baseBenchmark = isDefined(effort)
-      ? this.aiModelRegistryService.getModelConfig(baseModelId)?.benchmark
-      : undefined;
-
-    return { benchmark: baseBenchmark, isInherited: isDefined(baseBenchmark) };
-  }
 
   async getClientConfig(): Promise<ClientConfig> {
     const captchaProvider = this.twentyConfigService.get('CAPTCHA_DRIVER');
@@ -65,92 +35,8 @@ export class ClientConfigService {
       this.twentyConfigService,
     );
 
-    const availableModels =
-      this.aiModelRegistryService.getAdminFilteredModels();
-    const resolvedProviders =
-      this.aiModelRegistryService.getResolvedProvidersForAdmin();
-
-    const getProviderLabel = (providerName?: string | null) =>
-      providerName
-        ? (resolvedProviders[providerName]?.label ?? providerName)
-        : undefined;
-
-    const aiModels: ClientAiModelConfig[] = availableModels.map(
-      (registeredModel) => {
-        const modelConfig = this.aiModelRegistryService.getModelConfig(
-          registeredModel.modelId,
-        );
-
-        const modelFamily = modelConfig?.modelFamily;
-        const providerName = registeredModel.providerName;
-        const { benchmark, isInherited } = this.resolveBenchmark(modelConfig);
-
-        return {
-          modelId: registeredModel.modelId,
-          label: modelConfig?.label || registeredModel.modelId,
-          modelFamily,
-          modelFamilyLabel: modelFamily
-            ? MODEL_FAMILY_LABELS[modelFamily]
-            : undefined,
-          sdkPackage: registeredModel.sdkPackage,
-          providerName,
-          providerLabel: getProviderLabel(providerName),
-          nativeCapabilities: getNativeModelCapabilities(
-            registeredModel.sdkPackage,
-          ),
-          inputCostPerMillionTokens: modelConfig?.inputCostPerMillionTokens,
-          outputCostPerMillionTokens: modelConfig?.outputCostPerMillionTokens,
-          contextWindowTokens: modelConfig?.contextWindowTokens,
-          maxOutputTokens: modelConfig?.maxOutputTokens,
-          isDeprecated: modelConfig?.isDeprecated,
-          dataResidency: modelConfig?.dataResidency,
-          intelligenceIndex: benchmark?.intelligenceIndex,
-          outputTokensPerSecond: benchmark?.outputTokensPerSecond,
-          costPerTask: benchmark?.costPerTask,
-          isBenchmarkInherited: isInherited,
-          efforts:
-            isDefined(modelConfig) && !isDefined(modelConfig.effort)
-              ? getAvailableEfforts(modelConfig)
-              : undefined,
-          effort: modelConfig?.effort,
-        };
-      },
-    );
-
-    const aiEvaluationModels: ClientAiEvaluationModelConfig[] =
-      this.aiModelRegistryService
-        .getAvailableEvaluationModelConfigs()
-        .filter((modelConfig) =>
-          this.aiModelRegistryService.isModelAdminAllowed(modelConfig.modelId),
-        )
-        .map((modelConfig) => ({
-          modelId: modelConfig.modelId,
-          label: modelConfig.label,
-          description: modelConfig.description,
-          providerLabel: getProviderLabel(modelConfig.modelId.split('/')[0]),
-          isAvailable: isDefined(
-            this.aiModelRegistryService.getEvaluationModel(modelConfig.modelId),
-          ),
-          supportedQuestionTypes: modelConfig.supportedQuestionTypes,
-          maxCriteriaPerQuestion: modelConfig.maxCriteriaPerQuestion,
-          maxScoreLevels: modelConfig.maxScoreLevels,
-          medianLatencyMs: modelConfig.medianLatencyMs,
-          inputCostPerMillionTokens: modelConfig.inputCostPerMillionTokens,
-          outputCostPerMillionTokens: modelConfig.outputCostPerMillionTokens,
-          isDeprecated: modelConfig.isDeprecated,
-        }));
-
-    const aiModelTiers = AI_MODEL_TIERS.flatMap((tier) => {
-      const model = this.aiModelRegistryService.findDefaultModelForTier(tier);
-
-      return isDefined(model) ? [{ tier, modelId: model.modelId }] : [];
-    });
-
     const clientConfig: ClientConfig = {
       appVersion: this.twentyConfigService.get('APP_VERSION'),
-      aiModels,
-      aiEvaluationModels,
-      aiModelTiers,
       authProviders: {
         google: this.twentyConfigService.get('AUTH_GOOGLE_ENABLED'),
         magicLink: false,
@@ -232,9 +118,6 @@ export class ClientConfigService {
       isClickHouseConfigured: !!this.twentyConfigService.get('CLICKHOUSE_URL'),
       isWorkspaceSchemaDDLLocked: this.twentyConfigService.get(
         'WORKSPACE_SCHEMA_DDL_LOCKED',
-      ),
-      isOnboardingAiChatEnabled: this.twentyConfigService.get(
-        'IS_ONBOARDING_AI_CHAT_ENABLED',
       ),
     };
 

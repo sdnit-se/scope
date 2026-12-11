@@ -58,11 +58,6 @@ export const fromCreateLogicFunctionFromSourceInputToUniversalFlatLogicFunctionT
         createLogicFunctionFromSourceInput.httpRouteTriggerSettings ?? null,
       serverRouteTriggerSettings:
         createLogicFunctionFromSourceInput.serverRouteTriggerSettings ?? null,
-      toolTriggerSettings:
-        createLogicFunctionFromSourceInput.toolTriggerSettings ?? null,
-      workflowActionTriggerSettings:
-        createLogicFunctionFromSourceInput.workflowActionTriggerSettings ??
-        null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,

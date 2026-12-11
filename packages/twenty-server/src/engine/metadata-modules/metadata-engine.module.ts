@@ -1,12 +1,8 @@
 import { RecordPermissionsModule } from 'src/engine/metadata-modules/record-permissions/record-permissions.module';
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
+import { FilesFieldModule } from 'src/engine/core-modules/file/files-field/files-field.module';
 
-import { AiAgentModule } from 'src/engine/metadata-modules/ai/ai-agent/ai-agent.module';
-import { AiAgentRunsModule } from 'src/engine/metadata-modules/ai/ai-agent-runs/ai-agent-runs.module';
-import { AiChatModule } from 'src/engine/metadata-modules/ai/ai-chat/ai-chat.module';
-import { AiGenerateTextModule } from 'src/engine/metadata-modules/ai/ai-generate-text/ai-generate-text.module';
-import { AiWorkspaceStatsModule } from 'src/engine/metadata-modules/ai/ai-workspace-stats/ai-workspace-stats.module';
 import { ApplicationConnectionsModule } from 'src/engine/core-modules/application/connection-provider/connections/application-connections.module';
 import { ApplicationJobModule } from 'src/engine/core-modules/application/application-job/application-job.module';
 import { ApplicationKeyValueModule } from 'src/engine/core-modules/application/application-key-value/application-key-value.module';
@@ -34,9 +30,7 @@ import { ServerRouteTriggerModule } from 'src/engine/core-modules/server-route-t
 import { RoleModule } from 'src/engine/metadata-modules/role/role.module';
 import { RouteTriggerModule } from 'src/engine/metadata-modules/route-trigger/route-trigger.module';
 import { SearchFieldMetadataModule } from 'src/engine/metadata-modules/search-field-metadata/search-field-metadata.module';
-import { SkillModule } from 'src/engine/metadata-modules/skill/skill.module';
 import { ViewModule } from 'src/engine/metadata-modules/view/view.module';
-import { McpServerModule } from 'src/engine/metadata-modules/mcp-server/mcp-server.module';
 import { WebhookModule } from 'src/engine/metadata-modules/webhook/webhook.module';
 import { WorkspaceMetadataVersionModule } from 'src/engine/metadata-modules/workspace-metadata-version/workspace-metadata-version.module';
 
@@ -44,22 +38,17 @@ import { WorkspaceMetadataVersionModule } from 'src/engine/metadata-modules/work
   imports: [
     RecordPermissionsModule,
     FieldMetadataModule,
+    FilesFieldModule,
     FrontComponentModule,
     ObjectMetadataModule,
     SearchFieldMetadataModule,
     LogicFunctionModule,
     LogicFunctionLayerModule,
-    SkillModule,
     CommandMenuItemModule,
     MetadataTranslationModule,
     NavigationMenuItemModule,
     SettingsMenuItemModule,
     TimelineActivityTypeModule,
-    AiAgentModule,
-    AiAgentRunsModule,
-    AiChatModule,
-    AiGenerateTextModule,
-    AiWorkspaceStatsModule,
     ApplicationConnectionsModule,
     ApplicationJobModule,
     ApplicationKeyValueModule,
@@ -73,7 +62,6 @@ import { WorkspaceMetadataVersionModule } from 'src/engine/metadata-modules/work
     RouteTriggerModule,
     ServerRouteTriggerModule,
     WebhookModule,
-    McpServerModule,
     ConnectedAccountMetadataModule,
     MessageChannelMetadataModule,
     CalendarChannelMetadataModule,
@@ -89,6 +77,6 @@ import { WorkspaceMetadataVersionModule } from 'src/engine/metadata-modules/work
       useClass: PermissionsGraphqlApiExceptionFilter,
     },
   ],
-  exports: [AiAgentModule, ViewModule],
+  exports: [ViewModule],
 })
 export class MetadataEngineModule {}

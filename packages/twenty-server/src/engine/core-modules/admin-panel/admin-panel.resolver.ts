@@ -3,7 +3,6 @@ import { Args, Int, Mutation, Query } from '@nestjs/graphql';
 import { InjectRepository } from '@nestjs/typeorm';
 
 import GraphQLJSON from 'graphql-type-json';
-import { AI_MODEL_TIERS } from 'twenty-shared/ai';
 import { isDefined } from 'twenty-shared/utils';
 import { type Repository } from 'typeorm';
 
@@ -15,10 +14,8 @@ import { UpgradeStatusService } from 'src/engine/core-modules/upgrade/services/u
 import { AdminResolver } from 'src/engine/api/graphql/graphql-config/decorators/admin-resolver.decorator';
 import { AdminPanelHealthService } from 'src/engine/core-modules/admin-panel/admin-panel-health.service';
 import { AdminPanelQueueService } from 'src/engine/core-modules/admin-panel/admin-panel-queue.service';
-import { AdminChatThreadMessagesDTO } from 'src/engine/core-modules/admin-panel/dtos/admin-chat-thread-messages.dto';
 import { AdminPanelRecentUserDTO } from 'src/engine/core-modules/admin-panel/dtos/admin-panel-recent-user.dto';
 import { AdminPanelTopWorkspaceDTO } from 'src/engine/core-modules/admin-panel/dtos/admin-panel-top-workspace.dto';
-import { AdminWorkspaceChatThreadDTO } from 'src/engine/core-modules/admin-panel/dtos/admin-workspace-chat-thread.dto';
 import { ConfigVariableDTO } from 'src/engine/core-modules/admin-panel/dtos/config-variable.dto';
 import { ConfigVariablesDTO } from 'src/engine/core-modules/admin-panel/dtos/config-variables.dto';
 import { DeleteJobsResponseDTO } from 'src/engine/core-modules/admin-panel/dtos/delete-jobs-response.dto';
@@ -39,7 +36,6 @@ import { HealthIndicatorId } from 'src/engine/core-modules/admin-panel/enums/hea
 import { JobStateEnum } from 'src/engine/core-modules/message-queue/enums/job-state.enum';
 import { QueueMetricsTimeRange } from 'src/engine/core-modules/admin-panel/enums/queue-metrics-time-range.enum';
 import { MaintenanceModeService } from 'src/engine/core-modules/admin-panel/maintenance-mode.service';
-import { AdminPanelChatService } from 'src/engine/core-modules/admin-panel/services/admin-panel-chat.service';
 import { AdminPanelConfigService } from 'src/engine/core-modules/admin-panel/services/admin-panel-config.service';
 import { AdminPanelSigningKeyService } from 'src/engine/core-modules/admin-panel/services/admin-panel-signing-key.service';
 import { AdminPanelServerAdminService } from 'src/engine/core-modules/admin-panel/services/admin-panel-server-admin.service';
@@ -62,7 +58,6 @@ import { FindApplicationRegistrationInstalledWorkspacesInput } from 'src/engine/
 import { PaginatedApplicationRegistrationsDTO } from 'src/engine/core-modules/application/application-registration/dtos/paginated-application-registrations.dto';
 import { AuthGraphqlApiExceptionFilter } from 'src/engine/core-modules/auth/filters/auth-graphql-api-exception.filter';
 import { type AuthContextUser } from 'src/engine/core-modules/auth/types/auth-context.type';
-import { AdminAiModelsDTO } from 'src/engine/core-modules/client-config/client-config.entity';
 import { FeatureFlagException } from 'src/engine/core-modules/feature-flag/feature-flag.exception';
 import { FeatureFlagService } from 'src/engine/core-modules/feature-flag/services/feature-flag.service';
 import { PreventNestToAutoLogGraphqlErrorsFilter } from 'src/engine/core-modules/graphql/filters/prevent-nest-to-auto-log-graphql-errors.filter';
@@ -87,15 +82,11 @@ import { AdminPanelOrImpersonateGuard } from 'src/engine/guards/admin-panel-or-i
 import { AuthPrincipalGuard } from 'src/engine/guards/auth-principal.guard';
 import { NoPermissionGuard } from 'src/engine/guards/no-permission.guard';
 import { ServerLevelImpersonateGuard } from 'src/engine/guards/server-level-impersonate.guard';
-import { MODEL_FAMILY_LABELS } from 'src/engine/metadata-modules/ai/ai-models/constants/model-family-labels.const';
-import { AiModelRegistryService } from 'src/engine/metadata-modules/ai/ai-models/services/ai-model-registry.service';
-import { AiModelTier } from 'src/engine/metadata-modules/ai/ai-models/types/ai-model-tier.enum';
 
 import { AdminPanelHealthServiceDataDTO } from './dtos/admin-panel-health-service-data.dto';
 import { MaintenanceModeDTO } from './dtos/maintenance-mode.dto';
 import { QueueMetricsDataDTO } from './dtos/queue-metrics-data.dto';
 import { SetMaintenanceModeInput } from './dtos/set-maintenance-mode.input';
-import { getAvailableEfforts } from 'src/engine/metadata-modules/ai/ai-models/utils/get-available-efforts.util';
 
 @UsePipes(ResolverValidationPipe)
 @AdminResolver()
@@ -126,7 +117,6 @@ export class AdminPanelResolver {
     private readonly adminServerAdminService: AdminPanelServerAdminService,
     private readonly twoFactorAuthenticationRecoveryService: TwoFactorAuthenticationRecoveryService,
     private readonly adminStatisticsService: AdminPanelStatisticsService,
-    private readonly adminChatService: AdminPanelChatService,
     private readonly adminConfigService: AdminPanelConfigService,
     private readonly adminVersionService: AdminPanelVersionService,
     private readonly adminPanelHealthService: AdminPanelHealthService,
@@ -137,7 +127,6 @@ export class AdminPanelResolver {
     private adminPanelQueueService: AdminPanelQueueService,
     private featureFlagService: FeatureFlagService,
     private readonly twentyConfigService: TwentyConfigService,
-    private readonly aiModelRegistryService: AiModelRegistryService,
     private readonly maintenanceModeService: MaintenanceModeService,
     private readonly upgradeStatusService: UpgradeStatusService,
     @InjectRepository(WorkspaceEntity)
@@ -328,108 +317,6 @@ export class AdminPanelResolver {
   @Query(() => VersionInfoDTO)
   async versionInfo(): Promise<VersionInfoDTO> {
     return this.adminVersionService.getVersionInfo();
-  }
-
-  @UseGuards(AdminPanelGuard)
-  @Query(() => AdminAiModelsDTO)
-  async getAdminAiModels(): Promise<AdminAiModelsDTO> {
-    const resolvedProviders =
-      this.aiModelRegistryService.getResolvedProvidersForAdmin();
-
-    const providerLabelOf = (providerName: string | undefined) =>
-      isDefined(providerName)
-        ? (resolvedProviders[providerName]?.label ?? providerName)
-        : undefined;
-
-    const languageModels = this.aiModelRegistryService
-      .getAllModelsWithStatus()
-      .map(
-        ({ modelConfig, isAvailable, isAdminEnabled, providerName, name }) => ({
-          modelId: modelConfig.modelId,
-          label: modelConfig.label,
-          kind: 'language' as const,
-          modelFamily: modelConfig.modelFamily,
-          modelFamilyLabel: modelConfig.modelFamily
-            ? MODEL_FAMILY_LABELS[modelConfig.modelFamily]
-            : undefined,
-          sdkPackage: modelConfig.sdkPackage,
-          isAvailable,
-          isAdminEnabled,
-          isDeprecated: modelConfig.isDeprecated ?? false,
-          contextWindowTokens: modelConfig.contextWindowTokens,
-          maxOutputTokens: modelConfig.maxOutputTokens,
-          inputCostPerMillionTokens: modelConfig.inputCostPerMillionTokens,
-          outputCostPerMillionTokens: modelConfig.outputCostPerMillionTokens,
-          providerName,
-          providerLabel: providerLabelOf(providerName),
-          name,
-          dataResidency: modelConfig.dataResidency,
-          efforts: isDefined(modelConfig.effort)
-            ? undefined
-            : getAvailableEfforts(modelConfig),
-        }),
-      );
-
-    const evaluationModels = this.aiModelRegistryService
-      .getAllEvaluationModelsWithStatus()
-      .map(({ modelConfig, isAvailable, isAdminEnabled }) => ({
-        modelId: modelConfig.modelId,
-        label: modelConfig.label,
-        kind: 'evaluation' as const,
-        sdkPackage: modelConfig.sdkPackage,
-        isAvailable,
-        isAdminEnabled,
-        isDeprecated: modelConfig.isDeprecated ?? false,
-        inputCostPerMillionTokens: modelConfig.inputCostPerMillionTokens,
-        outputCostPerMillionTokens: modelConfig.outputCostPerMillionTokens,
-        providerName: modelConfig.providerName,
-        providerLabel: providerLabelOf(modelConfig.providerName),
-        name: modelConfig.name,
-        dataResidency: modelConfig.dataResidency,
-      }));
-
-    return {
-      models: [...languageModels, ...evaluationModels],
-      // Not the chain head: it can start with a provider this instance holds no key for
-      defaultModelByTier: AI_MODEL_TIERS.map((tier) => ({
-        tier,
-        modelId:
-          this.aiModelRegistryService.findDefaultModelForTier(tier)?.modelId,
-      })),
-    };
-  }
-
-  @UseGuards(AdminPanelGuard)
-  @Mutation(() => Boolean)
-  async setAdminAiModelEnabled(
-    @Args('modelId', { type: () => String }) modelId: string,
-    @Args('enabled', { type: () => Boolean }) enabled: boolean,
-  ): Promise<boolean> {
-    await this.aiModelRegistryService.setModelAdminEnabled(modelId, enabled);
-
-    return true;
-  }
-
-  @UseGuards(AdminPanelGuard)
-  @Mutation(() => Boolean)
-  async setAdminAiModelsEnabled(
-    @Args('modelIds', { type: () => [String] }) modelIds: string[],
-    @Args('enabled', { type: () => Boolean }) enabled: boolean,
-  ): Promise<boolean> {
-    await this.aiModelRegistryService.setModelsAdminEnabled(modelIds, enabled);
-
-    return true;
-  }
-
-  @UseGuards(AdminPanelGuard)
-  @Mutation(() => Boolean)
-  async setAdminDefaultAiModel(
-    @Args('tier', { type: () => AiModelTier }) tier: AiModelTier,
-    @Args('modelId', { type: () => String }) modelId: string,
-  ): Promise<boolean> {
-    await this.aiModelRegistryService.setDefaultModel(tier, modelId);
-
-    return true;
   }
 
   @UseGuards(AdminPanelGuard)
@@ -630,26 +517,6 @@ export class AdminPanelResolver {
     @Args('workspaceId', { type: () => UUIDScalarType }) workspaceId: string,
   ): Promise<UserLookup> {
     return this.adminUserLookupService.workspaceLookup(workspaceId);
-  }
-
-  @UseGuards(ServerLevelImpersonateGuard)
-  @Query(() => [AdminWorkspaceChatThreadDTO])
-  async getAdminWorkspaceChatThreads(
-    @Args('workspaceId', { type: () => UUIDScalarType }) workspaceId: string,
-  ): Promise<AdminWorkspaceChatThreadDTO[]> {
-    return this.adminChatService.getWorkspaceChatThreads(workspaceId);
-  }
-
-  @UseGuards(ServerLevelImpersonateGuard)
-  @Query(() => AdminChatThreadMessagesDTO)
-  async getAdminChatThreadMessages(
-    @Args('workspaceId', { type: () => UUIDScalarType }) workspaceId: string,
-    @Args('threadId', { type: () => UUIDScalarType }) threadId: string,
-  ): Promise<AdminChatThreadMessagesDTO> {
-    return this.adminChatService.getChatThreadMessages({
-      workspaceId,
-      threadId,
-    });
   }
 
   @UseGuards(AdminPanelGuard)

@@ -19,7 +19,7 @@ describe('Role update should succeed', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });
@@ -145,7 +145,6 @@ describe('Role update should succeed', () => {
       input: {
         idToUpdate: testRoleId,
         updatePayload: {
-          canBeAssignedToAgents: true,
           canBeAssignedToApiKeys: true,
         },
       },
@@ -156,7 +155,7 @@ describe('Role update should succeed', () => {
     expect(data.updateOneRole).toMatchObject({
       id: testRoleId,
       canBeAssignedToUsers: true,
-      canBeAssignedToAgents: true,
+
       canBeAssignedToApiKeys: true,
     });
   });
@@ -173,7 +172,6 @@ describe('Role update should succeed', () => {
           canUpdateAllSettings: true,
           canAccessAllTools: true,
           canUpdateAllObjectRecords: true,
-          canBeAssignedToAgents: true,
         },
       },
     });
@@ -190,7 +188,6 @@ describe('Role update should succeed', () => {
       canReadAllObjectRecords: true,
       canUpdateAllObjectRecords: true,
       canBeAssignedToUsers: true,
-      canBeAssignedToAgents: true,
     });
   });
 

@@ -1,8 +1,6 @@
 import { type PageLayoutWidget } from '@/page-layout/types/PageLayoutWidget';
 import { CalendarWidget } from '@/page-layout/widgets/calendar/components/CalendarWidget';
 import { CallRecordingWidget } from '@/page-layout/widgets/call-recording/components/CallRecordingWidget';
-import { ChatWidget } from '@/page-layout/widgets/chat/components/ChatWidget';
-import { ChatThreadsWidget } from '@/page-layout/widgets/chat-threads/components/ChatThreadsWidget';
 import { EmailThreadWidget } from '@/page-layout/widgets/email-thread/components/EmailThreadWidget';
 import { EmailWidget } from '@/page-layout/widgets/emails/components/EmailWidget';
 import { FieldRichTextWidgetRenderer } from '@/page-layout/widgets/field-rich-text/components/FieldRichTextWidgetRenderer';
@@ -17,10 +15,7 @@ import { NoteWidget } from '@/page-layout/widgets/notes/components/NoteWidget';
 import { StandaloneRichTextWidgetRenderer } from '@/page-layout/widgets/standalone-rich-text/components/StandaloneRichTextWidgetRenderer';
 import { TaskWidget } from '@/page-layout/widgets/tasks/components/TaskWidget';
 import { TimelineWidget } from '@/page-layout/widgets/timeline/components/TimelineWidget';
-import { WorkflowRunWidget } from '@/page-layout/widgets/workflow/components/WorkflowRunWidget';
-import { WorkflowVersionWidget } from '@/page-layout/widgets/workflow/components/WorkflowVersionWidget';
 import { RecordTableWidgetRenderer } from '@/page-layout/widgets/record-table/components/RecordTableWidgetRenderer';
-import { WorkflowWidget } from '@/page-layout/widgets/workflow/components/WorkflowWidget';
 import { WidgetType } from '~/generated-metadata/graphql';
 
 type WidgetContentRendererProps = {
@@ -52,12 +47,6 @@ export const WidgetContentRenderer = ({
     case WidgetType.NOTES:
       return <NoteWidget widget={widget} />;
 
-    case WidgetType.CHAT_THREADS:
-      return <ChatThreadsWidget />;
-
-    case WidgetType.CHAT:
-      return <ChatWidget />;
-
     case WidgetType.FIELD_RICH_TEXT:
       return <FieldRichTextWidgetRenderer widget={widget} />;
 
@@ -69,15 +58,6 @@ export const WidgetContentRenderer = ({
 
     case WidgetType.CALENDAR:
       return <CalendarWidget widget={widget} />;
-
-    case WidgetType.WORKFLOW:
-      return <WorkflowWidget />;
-
-    case WidgetType.WORKFLOW_VERSION:
-      return <WorkflowVersionWidget />;
-
-    case WidgetType.WORKFLOW_RUN:
-      return <WorkflowRunWidget />;
 
     case WidgetType.STANDALONE_RICH_TEXT:
       return <StandaloneRichTextWidgetRenderer widget={widget} />;

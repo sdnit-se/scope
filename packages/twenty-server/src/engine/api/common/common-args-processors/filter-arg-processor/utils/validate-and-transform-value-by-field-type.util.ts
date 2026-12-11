@@ -1,5 +1,4 @@
 import { FieldMetadataType } from 'twenty-shared/types';
-import { parseBooleanFromStringValue } from 'twenty-shared/workflow';
 
 import { validateBooleanFieldOrThrow } from 'src/engine/api/common/common-args-processors/filter-arg-processor/validator-utils/validate-boolean-field-or-throw.util';
 import { validateDateFieldOrThrow } from 'src/engine/api/common/common-args-processors/filter-arg-processor/validator-utils/validate-date-field-or-throw.util';
@@ -30,9 +29,7 @@ export const validateAndTransformValueByFieldType = (
 
     case FieldMetadataType.BOOLEAN: {
       const coercedBoolean =
-        typeof value === 'string'
-          ? parseBooleanFromStringValue(value.toString())
-          : value;
+        value === 'true' ? true : value === 'false' ? false : value;
 
       validateBooleanFieldOrThrow(coercedBoolean, fieldName);
 

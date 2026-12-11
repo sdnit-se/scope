@@ -52,7 +52,6 @@ export const SettingsRoleDraftSyncEffect = ({
         : {
             ...currentDraftRole,
             workspaceMembers: settingsPersistedRole.workspaceMembers,
-            agents: settingsPersistedRole.agents,
             apiKeys: settingsPersistedRole.apiKeys,
           };
 

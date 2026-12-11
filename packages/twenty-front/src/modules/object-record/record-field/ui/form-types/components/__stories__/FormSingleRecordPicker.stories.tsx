@@ -5,7 +5,6 @@ import { isDefined } from 'twenty-shared/utils';
 import { ComponentDecorator } from 'twenty-ui/testing';
 import { ObjectMetadataItemsDecorator } from '~/testing/decorators/ObjectMetadataItemsDecorator';
 import { ToastDecorator } from '~/testing/decorators/ToastDecorator';
-import { WorkflowStepDecorator } from '~/testing/decorators/WorkflowStepDecorator';
 import { WorkspaceDecorator } from '~/testing/decorators/WorkspaceDecorator';
 import { graphqlMocks } from '~/testing/graphqlMocks';
 import { MOCKED_STEP_ID } from '~/testing/mock-data/workflow';
@@ -60,7 +59,6 @@ export const WithVariables: Story = {
     VariablePicker: () => <div>VariablePicker</div>,
   },
   decorators: [
-    WorkflowStepDecorator,
     ComponentDecorator,
     ObjectMetadataItemsDecorator,
     ToastDecorator,

@@ -15,10 +15,7 @@ export type ApplicationWithResources = {
   universalIdentifier: string;
   applicationRegistrationId: string;
   logicFunctionId: string;
-  workflowActionLogicFunctionId: string;
   frontComponentId: string;
-  agentId: string;
-  skillId: string;
   connectionProviderName: string;
 };
 
@@ -35,15 +32,13 @@ const SHARED_DEPENDENCIES_BUILT_PATH =
 export const DEFAULT_PERMISSION_FLAG_UNIVERSAL_IDENTIFIERS = [
   SystemPermissionFlag.APPLICATIONS,
   SystemPermissionFlag.API_KEYS_AND_WEBHOOKS,
-  SystemPermissionFlag.WORKFLOWS,
-  SystemPermissionFlag.AI,
 ];
 
 const findIdByUniversalIdentifier = async ({
   table,
   universalIdentifier,
 }: {
-  table: 'logicFunction' | 'frontComponent' | 'agent' | 'skill';
+  table: 'logicFunction' | 'frontComponent';
   universalIdentifier: string;
 }): Promise<string> => {
   const [row] = await globalThis.testDataSource.query(
@@ -73,10 +68,7 @@ export const setupApplicationWithResources = async ({
   const applicationUniversalIdentifier = uuidv4();
   const roleUniversalIdentifier = uuidv4();
   const logicFunctionUniversalIdentifier = uuidv4();
-  const workflowActionLogicFunctionUniversalIdentifier = uuidv4();
   const frontComponentUniversalIdentifier = uuidv4();
-  const agentUniversalIdentifier = uuidv4();
-  const skillUniversalIdentifier = uuidv4();
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const connectionProviderName = `${slug}-provider`;
 
@@ -140,17 +132,6 @@ export const setupApplicationWithResources = async ({
               httpMethod: HTTPMethod.POST,
               isAuthRequired: true,
             },
-            toolTriggerSettings: {},
-          },
-          {
-            universalIdentifier: workflowActionLogicFunctionUniversalIdentifier,
-            name: `${slug}-workflow-action`,
-            description: 'Runs as a workflow step',
-            handlerName: 'handler',
-            sourceHandlerPath: 'src/workflow-action.ts',
-            builtHandlerPath: 'dist/workflow-action.mjs',
-            builtHandlerChecksum: 'workflow-action-checksum',
-            workflowActionTriggerSettings: { label: `${name} action` },
           },
         ],
         frontComponents: [
@@ -163,26 +144,6 @@ export const setupApplicationWithResources = async ({
             builtComponentChecksum: 'component-checksum',
             componentName: 'Component',
             isHeadless: false,
-          },
-        ],
-        agents: [
-          {
-            universalIdentifier: agentUniversalIdentifier,
-            name: `${slug}-agent`,
-            label: `${name} agent`,
-            description: 'An agent owned by the application',
-            icon: 'IconRobot',
-            prompt: `You are the ${name} agent.`,
-          },
-        ],
-        skills: [
-          {
-            universalIdentifier: skillUniversalIdentifier,
-            name: `${slug}-skill`,
-            label: `${name} skill`,
-            description: 'A skill owned by the application',
-            icon: 'IconSparkles',
-            content: `# ${name} skill`,
           },
         ],
         connectionProviders: [
@@ -225,32 +186,14 @@ export const setupApplicationWithResources = async ({
     [SHARED_DEPENDENCIES_BUILT_PATH, 'a'.repeat(64), application.id],
   );
 
-  const [
-    logicFunctionId,
-    workflowActionLogicFunctionId,
-    frontComponentId,
-    agentId,
-    skillId,
-  ] = await Promise.all([
+  const [logicFunctionId, frontComponentId] = await Promise.all([
     findIdByUniversalIdentifier({
       table: 'logicFunction',
       universalIdentifier: logicFunctionUniversalIdentifier,
     }),
     findIdByUniversalIdentifier({
-      table: 'logicFunction',
-      universalIdentifier: workflowActionLogicFunctionUniversalIdentifier,
-    }),
-    findIdByUniversalIdentifier({
       table: 'frontComponent',
       universalIdentifier: frontComponentUniversalIdentifier,
-    }),
-    findIdByUniversalIdentifier({
-      table: 'agent',
-      universalIdentifier: agentUniversalIdentifier,
-    }),
-    findIdByUniversalIdentifier({
-      table: 'skill',
-      universalIdentifier: skillUniversalIdentifier,
     }),
   ]);
 
@@ -259,10 +202,7 @@ export const setupApplicationWithResources = async ({
     universalIdentifier: applicationUniversalIdentifier,
     applicationRegistrationId: application.applicationRegistrationId,
     logicFunctionId,
-    workflowActionLogicFunctionId,
     frontComponentId,
-    agentId,
-    skillId,
     connectionProviderName,
   };
 };

@@ -26,12 +26,10 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 import { useAtomFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilySelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { stringifyRelativeDateFilter } from '@/views/view-filter-value/utils/stringifyRelativeDateFilter';
-import { WORKFLOW_TIMEZONE } from '@/workflow/constants/WorkflowTimeZone';
 import { isObject, isString } from '@sniptt/guards';
 import { useContext } from 'react';
 import { CoreObjectNameSingular, FieldMetadataType } from 'twenty-shared/types';
 import { isDefined, type RelativeDateFilter } from 'twenty-shared/utils';
-import { parseBooleanFromStringValue } from 'twenty-shared/workflow';
 import { type JsonValue } from 'type-fest';
 
 export const AdvancedFilterSidePanelValueFormInput = ({
@@ -39,12 +37,9 @@ export const AdvancedFilterSidePanelValueFormInput = ({
 }: {
   recordFilterId: string;
 }) => {
-  const {
-    readonly,
-    VariablePicker,
-    objectMetadataItem,
-    isWorkflowFindRecords,
-  } = useContext(AdvancedFilterContext);
+  const { readonly, VariablePicker, objectMetadataItem } = useContext(
+    AdvancedFilterContext,
+  );
 
   const currentRecordFilters = useAtomComponentStateValue(
     currentRecordFiltersComponentState,
@@ -191,10 +186,12 @@ export const AdvancedFilterSidePanelValueFormInput = ({
   }
 
   if (recordFilter.type === FieldMetadataType.BOOLEAN) {
-    const parsedValue = parseBooleanFromStringValue(recordFilter.value) as
-      | boolean
-      | undefined
-      | string;
+    const parsedValue =
+      recordFilter.value === 'true'
+        ? true
+        : recordFilter.value === 'false'
+          ? false
+          : recordFilter.value;
 
     return (
       <FormBooleanFieldInput
@@ -236,9 +233,6 @@ export const AdvancedFilterSidePanelValueFormInput = ({
     );
   }
 
-  const shouldUseUTCTimeZone = isWorkflowFindRecords === true;
-  const timeZone = shouldUseUTCTimeZone ? WORKFLOW_TIMEZONE : undefined;
-
   return (
     <FormFieldInput
       field={field}
@@ -246,7 +240,6 @@ export const AdvancedFilterSidePanelValueFormInput = ({
       onChange={handleChange}
       readonly={readonly}
       VariablePicker={VariablePicker}
-      timeZone={timeZone}
     />
   );
 };

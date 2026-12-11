@@ -51,8 +51,6 @@ export const buildUniversalFlatLogicFunctionToCreate = (
     databaseEventTriggerSettings: input.databaseEventTriggerSettings ?? null,
     httpRouteTriggerSettings: input.httpRouteTriggerSettings ?? null,
     serverRouteTriggerSettings: input.serverRouteTriggerSettings ?? null,
-    toolTriggerSettings: input.toolTriggerSettings ?? null,
-    workflowActionTriggerSettings: input.workflowActionTriggerSettings ?? null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,

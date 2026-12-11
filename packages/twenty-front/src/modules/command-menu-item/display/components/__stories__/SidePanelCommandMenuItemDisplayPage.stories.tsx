@@ -61,12 +61,10 @@ const createCommandMenuItem = (
   __typename: 'CommandMenuItem',
   universalIdentifier: null,
   applicationId: null,
-  coreWorkflowVersionId: null,
   conditionalPinnedExpression: null,
   navigationTargetObjectMetadataId: null,
   pageLayoutId: null,
   isActive: true,
-  workflowVersionId: null,
   frontComponentId: null,
   frontComponent: null,
   engineComponentKey: EngineComponentKey.GO_TO_PEOPLE,
@@ -221,10 +219,6 @@ const createDecorator = ({
     jotaiStore.set(
       isNavigationDrawerExpandedState.atom,
       isNavigationDrawerExpanded,
-    );
-    jotaiStore.set(
-      navigationDrawerActiveTabState.atom,
-      NAVIGATION_DRAWER_TABS.AI_CHAT_HISTORY,
     );
     jotaiStore.set(
       commandMenuPinnedInlineLayoutFamilyState.atomFamily('page-header'),
@@ -390,24 +384,6 @@ export const SearchWithoutMatchingItemsAndWithFallback: Story = {
     await waitFor(() => {
       expect(canvas.queryByText('No results found')).not.toBeInTheDocument();
     });
-  },
-};
-
-export const SearchWithoutMatchingItemsOffersAskAi: Story = {
-  decorators: [
-    createDecorator({
-      commandMenuItems: [...PINNED_ITEMS, OTHER_ITEM, FALLBACK_ITEM],
-      sidePanelSearch: 'mike',
-      pinnedItemsContainerWidth: 1000,
-      permissionFlags: [PermissionFlagType.AI],
-    }),
-  ],
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    expect(await canvas.findByText('Use ‘mike’ with...')).toBeVisible();
-    expect(canvas.getByText('Search records')).toBeVisible();
-    expect(canvas.getByText('Ask AI')).toBeVisible();
   },
 };
 

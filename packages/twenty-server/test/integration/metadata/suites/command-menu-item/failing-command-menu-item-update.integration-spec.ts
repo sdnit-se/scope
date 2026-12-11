@@ -30,8 +30,7 @@ describe('CommandMenuItem update should fail', () => {
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId: faker.string.uuid(),
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Test Command Menu Item To Update',
         icon: 'IconOriginal',
         isPinned: false,
@@ -94,16 +93,6 @@ describe('CommandMenuItem update should fail', () => {
           input: () => ({
             id: faker.string.uuid(),
             label: 'Updated Label',
-          }),
-        },
-      },
-      {
-        title:
-          'when changing engineComponentKey to a standard key on an item with workflowVersionId',
-        context: {
-          input: (testSetup) => ({
-            id: testSetup.testCommandMenuItemId,
-            engineComponentKey: EngineComponentKey.GO_TO_PEOPLE,
           }),
         },
       },

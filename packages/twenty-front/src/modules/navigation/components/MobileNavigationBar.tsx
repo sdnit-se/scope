@@ -7,10 +7,8 @@ import { RootStackingContextZIndices } from '@/ui/layout/constants/RootStackingC
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { css } from '@linaria/core';
 import { styled } from '@linaria/react';
-import { useLocation } from 'react-router-dom';
 import { IconButton } from 'twenty-ui/components/input';
 import { themeCssVariables } from 'twenty-ui/theme';
-import { isAiChatPath } from '~/utils/isAiChatPath';
 
 // Lets taps reach the page scrolling underneath; flex-start follows the writing direction.
 const StyledFloatingContainer = styled.div`
@@ -80,18 +78,13 @@ const navigationIconClassName = css`
 `;
 
 export const MobileNavigationBar = () => {
-  const { pathname } = useLocation();
   const isSidePanelOpened = useAtomStateValue(isSidePanelOpenedState);
   const isMobileNavigationBarVisible = useAtomStateValue(
     isMobileNavigationBarVisibleState,
   );
   const { items, activeItemName } = useMobileNavigationBarItems();
 
-  // The chat page keeps the keyboard up and carries its own close button.
-  const isHidden =
-    isSidePanelOpened ||
-    !isMobileNavigationBarVisible ||
-    isAiChatPath(pathname);
+  const isHidden = isSidePanelOpened || !isMobileNavigationBarVisible;
 
   return (
     <>

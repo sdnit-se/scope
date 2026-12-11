@@ -1,6 +1,4 @@
 import { NavigationButton } from '@/ui/input/components/NavigationButton';
-import { getCoreAgentBreadcrumbLinks } from '@/object-core/agents/utils/getCoreAgentBreadcrumbLinks';
-import { getCoreAgentLink } from '@/object-core/agents/utils/getCoreAgentLink';
 import { useObjectMetadataItemById } from '@/object-metadata/hooks/useObjectMetadataItemById';
 import { SettingsPageContainer } from '@/settings/components/SettingsPageContainer';
 import { SettingsRolePermissionsObjectLevelObjectFieldPermissionTable } from '@/settings/roles/role-permissions/object-level-permissions/field-permissions/components/SettingsRolePermissionsObjectLevelObjectFieldPermissionTable';
@@ -10,12 +8,10 @@ import { SettingsPageLayout } from '@/settings/components/layout/SettingsPageLay
 import { SettingsWizardStepBar } from '@/settings/components/layout/SettingsWizardStepBar';
 import { useAtomFamilyStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilyStateValue';
 import { t } from '@lingui/core/macro';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { SettingsPath } from 'twenty-shared/types';
-import { getSettingsPath, isDefined } from 'twenty-shared/utils';
+import { getSettingsPath } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
-import { useQuery } from '@apollo/client/react';
-import { FindOneAgentDocument } from '~/generated-metadata/graphql';
 
 type SettingsRolePermissionsObjectLevelObjectFormProps = {
   roleId: string;
@@ -26,19 +22,12 @@ export const SettingsRolePermissionsObjectLevelObjectForm = ({
   roleId,
   objectMetadataId,
 }: SettingsRolePermissionsObjectLevelObjectFormProps) => {
-  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const fromAgentId = searchParams.get('fromAgent');
 
   const settingsDraftRole = useAtomFamilyStateValue(
     settingsDraftRoleFamilyState,
     roleId,
   );
-
-  const { data: agentData } = useQuery(FindOneAgentDocument, {
-    variables: { id: fromAgentId || '' },
-    skip: !fromAgentId,
-  });
 
   const objectMetadata = useObjectMetadataItemById({
     objectId: objectMetadataId,
@@ -49,53 +38,41 @@ export const SettingsRolePermissionsObjectLevelObjectForm = ({
   const objectLabelSingular = objectMetadataItem.labelSingular;
   const objectLabelPlural = objectMetadataItem.labelPlural;
 
-  const agent = agentData?.findOneAgent;
+  const breadcrumbLinks = [
+    {
+      children: t`Workspace`,
+      href: getSettingsPath(SettingsPath.General),
+    },
+    {
+      children: t`Members`,
+      href: getSettingsPath(SettingsPath.WorkspaceMembersPage),
+    },
+    {
+      children: t`Roles`,
+      href: getSettingsPath(SettingsPath.Roles),
+    },
+    {
+      children: settingsDraftRole.label,
+      href: getSettingsPath(SettingsPath.RoleDetail, {
+        roleId,
+      }),
+    },
+    {
+      children: t`Permissions · ${objectLabelSingular}`,
+    },
+  ];
 
-  const breadcrumbLinks =
-    fromAgentId && isDefined(agent)
-      ? getCoreAgentBreadcrumbLinks([
-          { children: agent.label, href: getCoreAgentLink(agent.id) },
-          { children: t`Permissions · ${objectLabelSingular}` },
-        ])
-      : [
-          {
-            children: t`Workspace`,
-            href: getSettingsPath(SettingsPath.General),
-          },
-          {
-            children: t`Members`,
-            href: getSettingsPath(SettingsPath.WorkspaceMembersPage),
-          },
-          {
-            children: t`Roles`,
-            href: getSettingsPath(SettingsPath.Roles),
-          },
-          {
-            children: settingsDraftRole.label,
-            href: getSettingsPath(SettingsPath.RoleDetail, {
-              roleId,
-            }),
-          },
-          {
-            children: t`Permissions · ${objectLabelSingular}`,
-          },
-        ];
-
-  const finishButtonPath =
-    fromAgentId && isDefined(agent)
-      ? getCoreAgentLink(agent.id)
-      : getSettingsPath(SettingsPath.RoleDetail, { roleId });
-
-  const previousStepPath = `${getSettingsPath(SettingsPath.RoleAddObjectLevel, {
+  const finishButtonPath = getSettingsPath(SettingsPath.RoleDetail, {
     roleId,
-  })}${fromAgentId ? `?fromAgent=${fromAgentId}` : ''}`;
+  });
 
-  const headerTitle =
-    fromAgentId && isDefined(agent) ? agent.label : settingsDraftRole.label;
+  const previousStepPath = getSettingsPath(SettingsPath.RoleAddObjectLevel, {
+    roleId,
+  });
 
   return (
     <SettingsPageLayout
-      title={headerTitle}
+      title={settingsDraftRole.label}
       titleColor={themeCssVariables.font.color.tertiary}
       links={breadcrumbLinks}
       secondaryBar={

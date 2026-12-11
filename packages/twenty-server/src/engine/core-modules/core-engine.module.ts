@@ -23,7 +23,6 @@ import { PermissionsGraphqlApiExceptionFilter } from 'src/engine/metadata-module
 import { CacheStorageModule } from 'src/engine/core-modules/cache-storage/cache-storage.module';
 import { TimelineCalendarEventModule } from 'src/engine/core-modules/calendar/timeline-calendar-event.module';
 import { CaptchaModule } from 'src/engine/core-modules/captcha/captcha.module';
-import { CodeInterpreterModule } from 'src/engine/core-modules/code-interpreter/code-interpreter.module';
 import { DpaModule } from 'src/engine/core-modules/dpa/dpa.module';
 import { EmailModule } from 'src/engine/core-modules/email/email.module';
 import { EnvironmentModule } from 'src/engine/core-modules/environment/environment.module';
@@ -54,17 +53,13 @@ import { TelemetryModule } from 'src/engine/core-modules/telemetry/telemetry.mod
 import { TwentyConfigModule } from 'src/engine/core-modules/twenty-config/twenty-config.module';
 import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twenty-config.service';
 import { UserModule } from 'src/engine/core-modules/user/user.module';
-import { WorkflowApiModule } from 'src/engine/core-modules/workflow/workflow-api.module';
 import { WorkspaceInvitationModule } from 'src/engine/core-modules/workspace-invitation/workspace-invitation.module';
 import { WorkspaceModule } from 'src/engine/core-modules/workspace/workspace.module';
-import { AiModelsModule } from 'src/engine/metadata-modules/ai/ai-models/ai-models.module';
 import { PageLayoutModule } from 'src/engine/metadata-modules/page-layout/page-layout.module';
 import { RoleModule } from 'src/engine/metadata-modules/role/role.module';
 import { SubscriptionsModule } from 'src/engine/subscriptions/subscriptions.module';
-import { CodeInterpreterSessionCleanupModule } from 'src/engine/core-modules/code-interpreter/crons/code-interpreter-session-cleanup.module';
 import { TrashCleanupModule } from 'src/engine/trash-cleanup/trash-cleanup.module';
 import { WorkspaceEventEmitterModule } from 'src/engine/workspace-event-emitter/workspace-event-emitter.module';
-import { AiToolCallAnswerModule } from 'src/engine/metadata-modules/ai/ai-tool-call-answer/ai-tool-call-answer.module';
 import { ClientConfigModule } from './client-config/client-config.module';
 import { FileApiModule } from './file/file-api.module';
 
@@ -94,8 +89,6 @@ import { FileApiModule } from './file/file-api.module';
     WorkspaceModule,
     WorkspaceInvitationModule,
     ApprovedAccessDomainModule,
-    WorkflowApiModule,
-    AiToolCallAnswerModule,
     WorkspaceEventEmitterModule,
     ActorModule,
     TelemetryModule,
@@ -134,16 +127,13 @@ import { FileApiModule } from './file/file-api.module';
     }),
     CacheStorageModule,
     I18nModule,
-    AiModelsModule,
     LogicFunctionModule.forRoot(),
-    CodeInterpreterModule.forRoot(),
     SearchModule,
     ApiKeyModule,
     DpaModule,
     PageLayoutModule,
     ImpersonationModule,
     TrashCleanupModule,
-    CodeInterpreterSessionCleanupModule,
     PreInstalledAppsModule,
   ],
   providers: [

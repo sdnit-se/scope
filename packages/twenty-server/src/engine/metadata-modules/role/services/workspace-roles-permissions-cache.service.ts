@@ -22,11 +22,6 @@ import { WorkspaceCache } from 'src/engine/workspace-cache/decorators/workspace-
 import { type WorkspaceCacheProviderContext } from 'src/engine/workspace-cache/types/workspace-cache-provider-context.type';
 import { type WorkspaceCacheRowsRequirement } from 'src/engine/workspace-cache/types/workspace-cache-rows-requirement.type';
 
-const WORKFLOW_STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS = [
-  STANDARD_OBJECTS.workflow.universalIdentifier,
-  STANDARD_OBJECTS.workflowRun.universalIdentifier,
-  STANDARD_OBJECTS.workflowVersion.universalIdentifier,
-] as const;
 const WORKSPACE_MEMBER_OBJECT_UNIVERSAL_IDENTIFIER =
   STANDARD_OBJECTS.workspaceMember.universalIdentifier;
 
@@ -116,104 +111,76 @@ export class WorkspaceRolesPermissionsCacheService extends WorkspaceCacheProvide
 
         const isWorkspaceMemberObject =
           universalIdentifier === WORKSPACE_MEMBER_OBJECT_UNIVERSAL_IDENTIFIER;
-        const isWorkflowRelatedObject =
-          WORKFLOW_STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS.includes(
-            universalIdentifier as (typeof WORKFLOW_STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS)[number],
+
+        if (isWorkspaceMemberObject) {
+          const hasWorkspaceMembersPermissions = isRolePermissionFlagGranted(
+            PermissionFlagType.WORKSPACE_MEMBERS,
           );
 
-        if (isWorkflowRelatedObject) {
-          const hasWorkflowsPermissions = isRolePermissionFlagGranted(
-            PermissionFlagType.WORKFLOWS,
-          );
-
-          canRead = hasWorkflowsPermissions;
-          canUpdate = hasWorkflowsPermissions;
-          canSoftDelete = hasWorkflowsPermissions;
-          canDestroy = hasWorkflowsPermissions;
+          canRead = true;
+          canUpdate = hasWorkspaceMembersPermissions;
+          canSoftDelete = hasWorkspaceMembersPermissions;
+          canDestroy = hasWorkspaceMembersPermissions;
         } else {
-          if (isWorkspaceMemberObject) {
-            const hasWorkspaceMembersPermissions = isRolePermissionFlagGranted(
-              PermissionFlagType.WORKSPACE_MEMBERS,
-            );
-
-            canRead = true;
-            canUpdate = hasWorkspaceMembersPermissions;
-            canSoftDelete = hasWorkspaceMembersPermissions;
-            canDestroy = hasWorkspaceMembersPermissions;
-          } else {
-            const objectRecordPermissionsOverride = roleObjectPermissions.find(
-              (objectPermission) =>
-                objectPermission.objectMetadataId === objectMetadataId,
-            );
-
-            const getPermissionValue = (
-              overrideValue: boolean | null | undefined,
-              defaultValue: boolean,
-            ) => overrideValue ?? (isSystem ? true : defaultValue);
-
-            canRead = getPermissionValue(
-              objectRecordPermissionsOverride?.canReadObjectRecords,
-              canRead,
-            );
-            canUpdate = getPermissionValue(
-              objectRecordPermissionsOverride?.canUpdateObjectRecords,
-              canUpdate,
-            );
-            canSoftDelete = getPermissionValue(
-              objectRecordPermissionsOverride?.canSoftDeleteObjectRecords,
-              canSoftDelete,
-            );
-            canDestroy = getPermissionValue(
-              objectRecordPermissionsOverride?.canDestroyObjectRecords,
-              canDestroy,
-            );
-          }
-
-          const fieldPermissionsForObject = roleFieldPermissions.filter(
-            (fieldPermission) =>
-              fieldPermission.objectMetadataId === objectMetadataId,
+          const objectRecordPermissionsOverride = roleObjectPermissions.find(
+            (objectPermission) =>
+              objectPermission.objectMetadataId === objectMetadataId,
           );
 
-          for (const fieldPermission of fieldPermissionsForObject) {
-            const isFieldLabelIdentifier =
-              fieldPermission.fieldMetadataId ===
-              objectMetadata.labelIdentifierFieldMetadataId;
+          const getPermissionValue = (
+            overrideValue: boolean | null | undefined,
+            defaultValue: boolean,
+          ) => overrideValue ?? (isSystem ? true : defaultValue);
 
-            if (
-              isDefined(fieldPermission.canReadFieldValue) ||
-              isDefined(fieldPermission.canUpdateFieldValue)
-            ) {
-              const fieldRestriction = {
-                canRead: isFieldLabelIdentifier
-                  ? true
-                  : fieldPermission.canReadFieldValue,
-                canUpdate: fieldPermission.canUpdateFieldValue,
-              };
-
-              for (const restrictedFieldId of resolveMorphRelationPermissionFieldIds(
-                fieldPermission.fieldMetadataId,
-              )) {
-                restrictedFields[restrictedFieldId] =
-                  mergeRestrictedFieldPermissions({
-                    existing: restrictedFields[restrictedFieldId],
-                    incoming: fieldRestriction,
-                  });
-              }
-            }
-          }
+          canRead = getPermissionValue(
+            objectRecordPermissionsOverride?.canReadObjectRecords,
+            canRead,
+          );
+          canUpdate = getPermissionValue(
+            objectRecordPermissionsOverride?.canUpdateObjectRecords,
+            canUpdate,
+          );
+          canSoftDelete = getPermissionValue(
+            objectRecordPermissionsOverride?.canSoftDeleteObjectRecords,
+            canSoftDelete,
+          );
+          canDestroy = getPermissionValue(
+            objectRecordPermissionsOverride?.canDestroyObjectRecords,
+            canDestroy,
+          );
         }
 
-        if (
-          universalIdentifier ===
-          STANDARD_OBJECTS.agentChatThread.universalIdentifier
-        ) {
-          const hasAiPermission = isRolePermissionFlagGranted(
-            PermissionFlagType.AI,
-          );
-          canRead = canRead && hasAiPermission;
-          canUpdate = canUpdate && hasAiPermission;
-          canSoftDelete = canSoftDelete && hasAiPermission;
-          canDestroy = canDestroy && hasAiPermission;
+        const fieldPermissionsForObject = roleFieldPermissions.filter(
+          (fieldPermission) =>
+            fieldPermission.objectMetadataId === objectMetadataId,
+        );
+
+        for (const fieldPermission of fieldPermissionsForObject) {
+          const isFieldLabelIdentifier =
+            fieldPermission.fieldMetadataId ===
+            objectMetadata.labelIdentifierFieldMetadataId;
+
+          if (
+            isDefined(fieldPermission.canReadFieldValue) ||
+            isDefined(fieldPermission.canUpdateFieldValue)
+          ) {
+            const fieldRestriction = {
+              canRead: isFieldLabelIdentifier
+                ? true
+                : fieldPermission.canReadFieldValue,
+              canUpdate: fieldPermission.canUpdateFieldValue,
+            };
+
+            for (const restrictedFieldId of resolveMorphRelationPermissionFieldIds(
+              fieldPermission.fieldMetadataId,
+            )) {
+              restrictedFields[restrictedFieldId] =
+                mergeRestrictedFieldPermissions({
+                  existing: restrictedFields[restrictedFieldId],
+                  incoming: fieldRestriction,
+                });
+            }
+          }
         }
 
         objectRecordsPermissions[objectMetadataId] = {

@@ -14,8 +14,6 @@ const METADATA_NAME_TO_ENTITY_KEY: Record<string, MetadataEntityKey> = {
   logicFunction: 'logicFunctions',
   role: 'roles',
   roleTarget: 'roleTargets',
-  agent: 'agents',
-  skill: 'skills',
   pageLayout: 'pageLayouts',
   pageLayoutWidget: 'pageLayoutWidgets',
   pageLayoutTab: 'pageLayoutTabs',

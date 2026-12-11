@@ -36,8 +36,6 @@ export const fromCommandMenuItemManifestToUniversalFlatCommandMenuItem = ({
     engineComponentKey: EngineComponentKey.FRONT_COMPONENT_RENDERER,
     payload: null,
     hotKeys: null,
-    workflowVersionId: null,
-    coreWorkflowVersionId: null,
     pageLayoutUniversalIdentifier: null,
     isActive: true,
     isSystemSideEffect: false,

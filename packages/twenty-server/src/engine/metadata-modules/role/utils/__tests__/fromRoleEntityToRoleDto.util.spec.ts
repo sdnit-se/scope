@@ -19,7 +19,7 @@ const buildRoleEntity = (overrides: Partial<RoleEntity> = {}): RoleEntity =>
     canSoftDeleteAllObjectRecords: false,
     canDestroyAllObjectRecords: false,
     canBeAssignedToUsers: true,
-    canBeAssignedToAgents: true,
+
     canBeAssignedToApiKeys: true,
     roleTargets: [],
     objectPermissions: [],

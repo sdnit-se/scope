@@ -26,14 +26,6 @@ const FLAT_NAVIGATION_MENU_ITEM_NAMES = [
 
 const FOLDERS = [
   {
-    folderName: 'workflowsFolder',
-    itemNames: [
-      'workflowsFolderAllWorkflows',
-      'workflowsFolderAllWorkflowRuns',
-      'workflowsFolderAllWorkflowVersions',
-    ],
-  },
-  {
     folderName: 'campaignsFolder',
     itemNames: ['allMessageCampaigns', 'allMessageLists'],
   },

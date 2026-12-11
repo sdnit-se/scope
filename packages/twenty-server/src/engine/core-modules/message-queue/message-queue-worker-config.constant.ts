@@ -12,8 +12,6 @@ import { MessageQueue } from 'src/engine/core-modules/message-queue/message-queu
 // rateLimit: optional, max jobs started per durationMs across all workers
 // lockDuration: ms a job may run before BullMQ considers it stalled
 // maxStalledCount: times a stalled job is re-queued before failing permanently
-// boundedShutdownDrain: on shutdown, abort still-active jobs after
-//   AI_STREAM_SHUTDOWN_DRAIN_MS instead of waiting for them to finish
 
 export type MessageQueueWorkerConfig = {
   workerOptions: Required<
@@ -32,7 +30,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       globalConcurrency: 2,
       lockDuration: 60_000,
       maxStalledCount: 0,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.workspaceDataExportQueue]: {
@@ -41,7 +38,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       globalConcurrency: 1,
       lockDuration: 60_000,
       maxStalledCount: 2,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.taskAssignedQueue]: {
@@ -49,7 +45,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.messagingQueue]: {
@@ -57,7 +52,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.webhookQueue]: {
@@ -65,7 +59,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.cronQueue]: {
@@ -73,7 +66,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.emailQueue]: {
@@ -81,7 +73,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.campaignQueue]: {
@@ -89,7 +80,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 10,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.campaignSendQueue]: {
@@ -97,7 +87,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 10,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.campaignEngagementQueue]: {
@@ -105,7 +94,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 50,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.calendarQueue]: {
@@ -113,7 +101,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.connectedAccountSyncWebhookQueue]: {
@@ -121,7 +108,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 5,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.contactCreationQueue]: {
@@ -129,7 +115,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.billingQueue]: {
@@ -137,7 +122,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.workspaceQueue]: {
@@ -145,7 +129,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.workspaceDestroyQueue]: {
@@ -154,7 +137,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       globalConcurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.entityEventsToDbQueue]: {
@@ -162,7 +144,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.eventLogQueue]: {
@@ -170,15 +151,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 3,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
-    },
-  },
-  [MessageQueue.workflowQueue]: {
-    workerOptions: {
-      concurrency: 1,
-      lockDuration: 30_000,
-      maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.delayedJobsQueue]: {
@@ -186,7 +158,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.deleteCascadeQueue]: {
@@ -194,7 +165,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.logicFunctionQueue]: {
@@ -202,7 +172,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 20,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.lambdaManagementQueue]: {
@@ -211,7 +180,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       rateLimit: { max: 2, durationMs: 1_000 },
       lockDuration: 60_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.applicationLifecycleHookQueue]: {
@@ -219,7 +187,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.applicationUpgradeQueue]: {
@@ -227,7 +194,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 2,
       lockDuration: 60_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
     },
   },
   [MessageQueue.triggerQueue]: {
@@ -235,26 +201,6 @@ export const MESSAGE_QUEUE_WORKER_CONFIG: Record<
       concurrency: 1,
       lockDuration: 30_000,
       maxStalledCount: 1,
-      boundedShutdownDrain: false,
-    },
-  },
-  [MessageQueue.aiQueue]: {
-    workerOptions: {
-      // agent runs wait on the model and their tools most of the time, so several share a worker
-      concurrency: 10,
-      lockDuration: 30_000,
-      maxStalledCount: 1,
-      boundedShutdownDrain: false,
-    },
-  },
-  [MessageQueue.aiStreamQueue]: {
-    workerOptions: {
-      concurrency: 20,
-      // 10 minutes: a stream job holds its lock for the whole stream duration
-      lockDuration: 600_000,
-      // A stalled stream cannot be resumed client-side, never re-queue it
-      maxStalledCount: 0,
-      boundedShutdownDrain: true,
     },
   },
 };

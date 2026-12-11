@@ -1,7 +1,6 @@
 import { StrictMode } from 'react';
 import { Outlet } from 'react-router-dom';
 
-import { AgentChatProvider } from '@/ai/components/AgentChatProvider';
 import { TrackPageViewEffect } from '@/analytics/components/TrackPageViewEffect';
 import { SharedAppProviders } from '@/app/components/SharedAppProviders';
 import { WorkspaceAppPageTitle } from '@/app/components/WorkspaceAppPageTitle';
@@ -23,9 +22,7 @@ import { PromiseRejectionEffect } from '@/error-handler/components/PromiseReject
 import { IsMinimalMetadataReadyEffect } from '@/metadata-store/effect-components/IsMinimalMetadataReadyEffect';
 import { MinimalMetadataLoadEffect } from '@/metadata-store/effect-components/MinimalMetadataLoadEffect';
 import { UserMetadataProviderInitialEffect } from '@/metadata-store/effect-components/UserMetadataProviderInitialEffect';
-import { WORKFLOW_RUN_CORE_RECORD_REFERENCE_FIELDS } from '@/object-core/workflows/constants/WorkflowRunCoreRecordReferenceFields';
 import { ApolloCoreProvider } from '@/object-metadata/components/ApolloCoreProvider';
-import { CoreRecordReferenceFieldsContext } from '@/object-record/record-field/ui/contexts/CoreRecordReferenceFieldsContext';
 import { RecordCreationFormProvider } from '@/object-record/record-form/components/RecordCreationFormProvider';
 import { WelcomeOverlay } from '@/onboarding/components/WelcomeOverlay/WelcomeOverlay';
 import { CompanyEnrichmentOnboardingEffect } from '@/onboarding/effect-components/CompanyEnrichmentOnboardingEffect';
@@ -64,30 +61,24 @@ export const WorkspaceAppProviders = () => {
                   >
                     <AppToaster />
                     <ErrorMessageEffect />
-                    <AgentChatProvider>
-                      <DialogComponentInstanceContext.Provider
-                        value={{ instanceId: 'dialog-manager' }}
-                      >
-                        <DialogManager>
-                          <StrictMode>
-                            <PromiseRejectionEffect />
-                            <GotoHotkeysEffectsProvider />
-                            <WorkspaceAppPageTitle />
-                            <PageFavicon />
-                            <CoreRecordReferenceFieldsContext.Provider
-                              value={WORKFLOW_RUN_CORE_RECORD_REFERENCE_FIELDS}
-                            >
-                              <RecordCreationFormProvider>
-                                <Outlet />
-                                <GlobalFilePreviewModal />
-                                <CommandMenuConfirmationModalManager />
-                                <CommandRunner />
-                              </RecordCreationFormProvider>
-                            </CoreRecordReferenceFieldsContext.Provider>
-                          </StrictMode>
-                        </DialogManager>
-                      </DialogComponentInstanceContext.Provider>
-                    </AgentChatProvider>
+                    <DialogComponentInstanceContext.Provider
+                      value={{ instanceId: 'dialog-manager' }}
+                    >
+                      <DialogManager>
+                        <StrictMode>
+                          <PromiseRejectionEffect />
+                          <GotoHotkeysEffectsProvider />
+                          <WorkspaceAppPageTitle />
+                          <PageFavicon />
+                          <RecordCreationFormProvider>
+                            <Outlet />
+                            <GlobalFilePreviewModal />
+                            <CommandMenuConfirmationModalManager />
+                            <CommandRunner />
+                          </RecordCreationFormProvider>
+                        </StrictMode>
+                      </DialogManager>
+                    </DialogComponentInstanceContext.Provider>
                   </ContextStoreComponentInstanceContext.Provider>
                   <SupportChatEffect />
                   <InitializeQueryParamStateEffect />

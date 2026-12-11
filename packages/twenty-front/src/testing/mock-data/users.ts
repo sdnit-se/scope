@@ -2,7 +2,6 @@ import { type CurrentUserWorkspace } from '@/auth/states/currentUserWorkspaceSta
 import { CUSTOM_WORKSPACE_APPLICATION_MOCK } from '@/object-metadata/hooks/__tests__/constants/CustomWorkspaceApplicationMock.test.constant';
 import { type WorkspaceMember } from '@/workspace-member/types/WorkspaceMember';
 import {
-  AiModelTier,
   OnboardingStatus,
   PermissionFlagType,
   type User,
@@ -71,10 +70,6 @@ export const mockCurrentWorkspace = {
   updatedAt: '2023-04-26T10:23:42.33625+00:00',
   metadataVersion: 1,
   trashRetentionDays: 14,
-  aiChatModelTier: AiModelTier.fast,
-  aiAgentModelTier: AiModelTier.fast,
-  isAutoModelSelectionEnabled: true,
-  aiModelIdByTier: {},
   isInternalMessagesImportEnabled: false,
   workspaceMembersCount: 1,
   databaseSchema: null,

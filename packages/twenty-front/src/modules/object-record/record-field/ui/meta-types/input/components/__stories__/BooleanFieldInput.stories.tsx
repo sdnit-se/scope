@@ -87,7 +87,6 @@ const BooleanFieldInputWithContext = ({
 const meta: Meta = {
   title: 'UI/Data/Field/Input/BooleanFieldInput',
   component: BooleanFieldInputWithContext,
-  decorators: [],
   args: {
     value: true,
     recordId: 'id-1',

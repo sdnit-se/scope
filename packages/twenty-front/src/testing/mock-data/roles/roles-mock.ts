@@ -55,20 +55,17 @@ export const BASE_FIELD_PERMISSION_OBJECT_METADATA_3: Omit<
 
 export const BASE_ROLE_MOCK_GRANTS_ALL: Role = {
   canAccessAllTools: false,
-  canAccessAllAgentChatChannels: false,
   canReadAllObjectRecords: true,
   canUpdateAllObjectRecords: true,
   canSoftDeleteAllObjectRecords: true,
   canDestroyAllObjectRecords: true,
   canUpdateAllSettings: true,
   canBeAssignedToUsers: true,
-  canBeAssignedToAgents: true,
   canBeAssignedToApiKeys: true,
   applicationId: 'application-id',
   id: MOCK_ROLE_ID_GRANTS_ALL,
   isEditable: true,
   label: 'Role grants all',
-  agents: [],
   apiKeys: [],
   workspaceMembers: [],
   fieldPermissions: [
@@ -87,20 +84,17 @@ export const BASE_ROLE_MOCK_GRANTS_ALL: Role = {
 
 export const BASE_ROLE_MOCK_REVOKES_ALL: Role = {
   canAccessAllTools: false,
-  canAccessAllAgentChatChannels: false,
   canReadAllObjectRecords: false,
   canUpdateAllObjectRecords: false,
   canSoftDeleteAllObjectRecords: false,
   canDestroyAllObjectRecords: false,
   canUpdateAllSettings: true,
   canBeAssignedToUsers: true,
-  canBeAssignedToAgents: true,
   canBeAssignedToApiKeys: true,
   applicationId: 'application-id',
   id: MOCK_ROLE_ID_REVOKES_ALL,
   isEditable: true,
   label: 'Role revokes all',
-  agents: [],
   apiKeys: [],
   workspaceMembers: [],
   fieldPermissions: [

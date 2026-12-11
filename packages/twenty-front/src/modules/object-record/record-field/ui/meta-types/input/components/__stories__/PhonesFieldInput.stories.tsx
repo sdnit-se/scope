@@ -97,7 +97,6 @@ const PhoneInputWithContext = ({
 const meta: Meta<typeof PhoneInputWithContext> = {
   title: 'UI/Input/PhonesFieldInput',
   component: PhoneInputWithContext,
-  decorators: [],
 };
 
 export default meta;

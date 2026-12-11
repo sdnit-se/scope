@@ -32,7 +32,6 @@ export type AdvancedFilterSidePanelContainerProps = {
   onUpdate?: () => void;
   objectMetadataItem: EnrichedObjectMetadataItem;
   VariablePicker?: VariablePickerComponent;
-  isWorkflowFindRecords?: boolean;
 };
 
 export const AdvancedFilterSidePanelContainer = ({
@@ -40,7 +39,6 @@ export const AdvancedFilterSidePanelContainer = ({
   onUpdate,
   objectMetadataItem,
   VariablePicker,
-  isWorkflowFindRecords,
 }: AdvancedFilterSidePanelContainerProps) => {
   const rootRecordFilterGroup = useAtomComponentSelectorValue(
     rootLevelRecordFilterGroupComponentSelector,
@@ -55,7 +53,6 @@ export const AdvancedFilterSidePanelContainer = ({
     <AdvancedFilterContext.Provider
       value={{
         onUpdate: readonly ? undefined : onUpdate,
-        isWorkflowFindRecords,
         readonly,
         VariablePicker,
         objectMetadataItem,

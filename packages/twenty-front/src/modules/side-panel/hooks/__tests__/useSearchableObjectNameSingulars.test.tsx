@@ -33,17 +33,6 @@ describe('useSearchableObjectNameSingulars', () => {
     jotaiStore.set(sidePanelShowHiddenObjectsState.atom, false);
   });
 
-  it('excludes workflows', () => {
-    expect(renderSearchableObjectNameSingulars()).toEqual([
-      'company',
-      'person',
-    ]);
-  });
-
-  it('searches nothing when workflows are explicitly selected', () => {
-    expect(renderSearchableObjectNameSingulars('workflow')).toEqual([]);
-  });
-
   it('keeps an explicitly selected object that is not a workflow', () => {
     expect(renderSearchableObjectNameSingulars('company')).toEqual(['company']);
   });
