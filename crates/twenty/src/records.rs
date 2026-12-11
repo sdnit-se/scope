@@ -105,6 +105,8 @@ pub struct FindRecords {
     #[schemars(range(min = 1, max = 2000))]
     pub limit: Option<usize>,
     pub filters: Option<Vec<Filter>>,
+    #[serde(rename = "deletedSince")]
+    pub deleted_since: Option<String>,
 }
 
 fn rows(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -118,6 +120,8 @@ pub struct FoundRecords {
     pub rows: Box<RawValue>,
     pub next: Option<Cursor>,
     pub withheld: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Vec<Uuid>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -464,5 +468,22 @@ pub async fn find(
     let next = page.id.filter(|_| page.found > page.shown).map(|id| Cursor { key: page.key, id });
     let rows = RawValue::from_string(page.rows)
         .map_err(|error| failed(sqlx::Error::Decode(Box::new(error))))?;
-    Ok(FoundRecords { rows, next, withheld })
+    let deleted = match input.deleted_since {
+        None => None,
+        Some(since) => Some(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                r#"SELECT id FROM {table} WHERE "deletedAt" >= $1::timestamptz ORDER BY "deletedAt", id LIMIT {MOST}"#
+            )))
+            .bind(since)
+            .fetch_all(&store.pool)
+            .await
+            .map_err(|error| match &error {
+                sqlx::Error::Database(database) if database.code().is_some_and(|code| code.starts_with("22")) => {
+                    Refusal::on("deletedSince", "input.invalid", "deletedSince must be a timestamp.")
+                }
+                _ => failed(error),
+            })?,
+        ),
+    };
+    Ok(FoundRecords { rows, next, withheld, deleted })
 }

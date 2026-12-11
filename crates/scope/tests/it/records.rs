@@ -313,3 +313,29 @@ async fn each_view_filter_keeps_the_rows_twentys_own_api_kept() {
     let long = scope.find("admin", filter("jobTitle", "CONTAINS", &"x".repeat(4001))).await;
     assert_eq!(long, Err("input.invalid"), "a value of 4001 characters");
 }
+
+#[tokio::test]
+async fn a_list_that_polls_sees_what_changed_and_what_was_deleted_since() {
+    let scope = scope().await;
+    let since: String = sqlx::query_scalar(
+        r#"SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#,
+    )
+    .fetch_one(&scope.admin)
+    .await
+    .unwrap();
+    let changes = r#"UPDATE workspace_snapshot.person SET "jobTitle" = 'Ny', "updatedAt" = clock_timestamp() WHERE "nameFirstName" = 'Anna';
+        UPDATE workspace_snapshot.person SET "deletedAt" = clock_timestamp() WHERE "nameFirstName" = 'Zara'"#;
+    sqlx::raw_sql(changes).execute(&scope.admin).await.unwrap();
+    let changed = json!({ "field": "updatedAt", "operand": "IS_AFTER", "value": since });
+    let poll = json!({ "fields": ["name"], "filters": [changed], "deletedSince": since });
+    let found = scope.find("admin", poll).await.unwrap();
+    assert_eq!(names(&found), ["Berg"], "only Anna changed");
+    assert_eq!(
+        found["deleted"],
+        json!(["10000000-0000-4000-8000-000000000003"]),
+        "Zara, not Bo, who was deleted before"
+    );
+    assert!(scope.find("admin", json!({})).await.unwrap().get("deleted").is_none());
+    let wrong = scope.find("admin", json!({ "deletedSince": "not a time" })).await;
+    assert_eq!(wrong, Err("input.invalid"));
+}
