@@ -1416,7 +1416,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
 
     let setColumns: Record<string, unknown> | undefined;
 
-    if (kind === 'update' && isDefined(dataToWrite)) {
+    if (kind !== 'delete' && isDefined(dataToWrite)) {
       const { id: _id, ...columns } = this.formatWriteData(dataToWrite);
 
       setColumns = columns;
@@ -1483,9 +1483,7 @@ export class WorkspaceRepository<TEntity extends ObjectLiteral = ObjectRecord> {
         kind,
       );
 
-    if (kind === 'update') {
-      mutationQueryBuilder.set(setColumns ?? {});
-    }
+    mutationQueryBuilder.set(setColumns ?? {});
 
     return mutationQueryBuilder.returning(columnsToReturn).execute();
   }
