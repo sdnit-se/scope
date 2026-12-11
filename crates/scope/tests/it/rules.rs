@@ -6,7 +6,7 @@ use serde_json::Value;
 const LAYERS: [(&str, &[&str]); 7] = [
     ("model", &["schemars", "serde", "uuid"]),
     ("ops", &["model", "schemars", "serde", "serde_json", "tracing"]),
-    ("store", &["model", "sqlx", "tracing"]),
+    ("store", &["model", "serde_json", "sqlx", "tracing"]),
     (
         "twenty",
         &["base64", "model", "p256", "schemars", "serde", "serde_json", "sqlx", "store", "uuid"],

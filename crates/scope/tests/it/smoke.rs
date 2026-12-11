@@ -74,7 +74,7 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
     assert_eq!(tool["name"], "people.find");
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     let output = tool["outputSchema"].to_string();
-    assert!(output.contains("firstName") && !output.contains("$ref"), "{output}");
+    assert!(output.contains("updatedAt") && !output.contains("$ref"), "{output}");
     let arguments = json!({ "limit": 200 });
     let call = json!({ "name": "people.find", "arguments": arguments });
     let called = mcp(&base, &member, "tools/call", call).await;

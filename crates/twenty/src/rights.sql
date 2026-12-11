@@ -1,5 +1,5 @@
 WITH role AS (
-  SELECT r.id, r."canReadAllObjectRecords" FROM core."roleTarget" t JOIN core.role r ON r.id = t."roleId"
+  SELECT r.id, r."canReadAllObjectRecords", r."canUpdateAllObjectRecords" FROM core."roleTarget" t JOIN core.role r ON r.id = t."roleId"
   WHERE t."workspaceId" = $1 AND (t."userWorkspaceId" = $2 OR t."apiKeyId" = $3)
 ), unreadable AS (
   SELECT f."objectMetadataId", f.id, f.name FROM core."fieldMetadata" f
@@ -15,6 +15,15 @@ WITH role AS (
         AND "disabledFieldPermissionActions" ? 'canReadFieldValue'
     )
   )
+), unwritable AS (
+  SELECT f."objectMetadataId", f.name FROM core."fieldMetadata" f
+  WHERE f."workspaceId" = $1 AND (
+    f."disabledFieldPermissionActions" ? 'canUpdateFieldValue'
+    OR f.id IN (
+      SELECT "fieldMetadataId" FROM core."fieldPermission"
+      WHERE "roleId" IN (SELECT id FROM role) AND "canUpdateFieldValue" = false
+    )
+  )
 )
 SELECT o."nameSingular"::text AS object,
   coalesce(p."canReadObjectRecords", o."isSystem" OR role."canReadAllObjectRecords")
@@ -22,7 +31,10 @@ SELECT o."nameSingular"::text AS object,
   array(
     SELECT u.name::text FROM unreadable u
     WHERE u."objectMetadataId" = o.id AND u.id IS DISTINCT FROM o."labelIdentifierFieldMetadataId"
-  ) AS unreadable
+  ) AS unreadable,
+  coalesce(p."canUpdateObjectRecords", o."isSystem" OR role."canUpdateAllObjectRecords")
+    AND NOT coalesce(o."disabledObjectPermissionActions" ? 'canUpdateObjectRecords', false) AS updates,
+  array(SELECT u.name::text FROM unwritable u WHERE u."objectMetadataId" = o.id) AS unwritable
 FROM role
 JOIN core."objectMetadata" o ON o."workspaceId" = $1 AND o."nameSingular" = ANY ($4)
 LEFT JOIN core."objectPermission" p ON p."roleId" = role.id AND p."objectMetadataId" = o.id

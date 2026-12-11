@@ -55,6 +55,8 @@ pub enum Need {
 pub struct Rights {
     pub reads: Vec<String>,
     pub unreadable: Vec<(String, String)>,
+    pub updates: Vec<String>,
+    pub unwritable: Vec<(String, String)>,
 }
 
 impl Rights {
@@ -71,23 +73,41 @@ impl Rights {
                 .iter()
                 .any(|(hidden, name)| hidden == object.name() && name == field)
     }
+
+    pub fn writes_field(&self, object: Object, field: &str) -> bool {
+        self.updates.iter().any(|name| name == object.name())
+            && !self
+                .unwritable
+                .iter()
+                .any(|(locked, name)| locked == object.name() && name == field)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actor {
     pub caller: Caller,
+    pub name: String,
     pub rights: Rights,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Refusal {
     pub code: &'static str,
     pub sentence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
 }
 
 impl Refusal {
     pub fn new(code: &'static str, sentence: impl Into<String>) -> Self {
-        Self { code, sentence: sentence.into() }
+        Self { code, sentence: sentence.into(), field: None, updated_at: None }
+    }
+
+    pub fn on(field: &'static str, code: &'static str, sentence: impl Into<String>) -> Self {
+        Self { field: Some(field), ..Self::new(code, sentence) }
     }
 
     pub fn internal() -> Self {

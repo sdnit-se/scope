@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 
-const { computePackageJsonChecksum } = createRequire(
-  `${process.cwd()}/package.json`,
-)('twenty-shared/application');
+const local = createRequire(`${process.cwd()}/package.json`);
+const { computePackageJsonChecksum } = local('twenty-shared/application');
 
 const server = process.env.SERVER_URL;
 const origin = server;
@@ -152,6 +152,47 @@ const untitledRole = await role(
 const companylessRole = await role(
   'Scope test: no companies',
   unreadableObject(company),
+);
+const frozenRole = await role('Scope test: may not update people', (roleId) =>
+  metadata(
+    `mutation ($input: UpsertObjectPermissionsInput!) {
+      upsertObjectPermissions(upsertObjectPermissionsInput: $input) { objectMetadataId }
+    }`,
+    {
+      input: {
+        roleId,
+        objectPermissions: [
+          {
+            objectMetadataId: person.id,
+            canReadObjectRecords: true,
+            canUpdateObjectRecords: false,
+            canSoftDeleteObjectRecords: false,
+            canDestroyObjectRecords: false,
+          },
+        ],
+      },
+    },
+  ),
+);
+const titleLockedRole = await role('Scope test: may not update job titles', (roleId) =>
+  metadata(
+    `mutation ($input: UpsertFieldPermissionsInput!) {
+      upsertFieldPermissions(upsertFieldPermissionsInput: $input) { fieldMetadataId }
+    }`,
+    {
+      input: {
+        roleId,
+        fieldPermissions: [
+          {
+            objectMetadataId: person.id,
+            fieldMetadataId: field(person, 'jobTitle'),
+            canReadFieldValue: null,
+            canUpdateFieldValue: false,
+          },
+        ],
+      },
+    },
+  ),
 );
 
 const probe = {
@@ -336,6 +377,8 @@ const blind = await member('jony.ive@apple.dev', blindRole);
 const masked = await member('phil.schiler@apple.dev', maskedRole);
 const untitled = await member('aaron.munoz185@apple.dev', untitledRole);
 const companyless = await member('aaron.ortiz245@apple.dev', companylessRole);
+const frozen = await member('aaron.perry417@apple.dev', frozenRole);
+const titleLocked = await member('aaron.silva834@apple.dev', titleLockedRole);
 const live = await key('Scope test');
 const revoked = await key('Scope test, revoked');
 await metadata(
@@ -385,7 +428,119 @@ const writes = {
   ],
 };
 
+const { Client } = local('pg');
+const database = new Client({ connectionString: process.env.PG_DATABASE_URL });
+await database.connect();
+const workspace = JSON.parse(Buffer.from(admin.token.split('.')[1], 'base64url')).workspaceId;
+const { rows: [{ databaseSchema }] } = await database.query(
+  'SELECT "databaseSchema" FROM core.workspace WHERE id = $1',
+  [workspace],
+);
+const stored = async (id, columns) =>
+  (
+    await database.query(
+      `SELECT ${columns} AS row FROM ${database.escapeIdentifier(databaseSchema)}.person p WHERE id = $1`,
+      [id],
+    )
+  ).rows[0].row;
+const twentyData = (set) => ({
+  ...(set.name && { name: { firstName: set.name.first, lastName: set.name.last } }),
+  ...('jobTitle' in set && { jobTitle: set.jobTitle }),
+  ...(set.emails && {
+    emails: { primaryEmail: set.emails.primary, additionalEmails: set.emails.additional },
+  }),
+});
+const attempt = async (query, variables) => {
+  const response = await fetch(`${server}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${admin.token}` },
+    body: JSON.stringify({ query, variables }),
+  });
+  return response.json();
+};
+const create = async (set) => {
+  const { data, errors } = await attempt(
+    'mutation ($data: PersonCreateInput!) { createPerson(data: $data) { id } }',
+    { data: twentyData(set) },
+  );
+  if (errors) throw new Error(JSON.stringify(errors));
+  return data.createPerson.id;
+};
+const whole = 'to_jsonb(p) - \'searchVector\'';
+const written = `jsonb_build_object('name', jsonb_build_object('first', p."nameFirstName", 'last', p."nameLastName"),
+  'jobTitle', p."jobTitle", 'emails', jsonb_build_object('primary', p."emailsPrimaryEmail", 'additional', p."emailsAdditionalEmails"))`;
+const taken = await create({
+  name: { first: 'Taken', last: 'Person' },
+  emails: { primary: 'taken@other.example', additional: ['also@other.example'] },
+});
+const gone = await create({
+  name: { first: 'Gone', last: 'Person' },
+  emails: { primary: 'gone@other.example', additional: [] },
+});
+await graphql(admin.token, 'mutation ($id: UUID!) { deletePerson(id: $id) { id } }', { id: gone });
+const emails = (primary, additional) => ({ emails: { primary, additional } });
+const cases = [
+  ['only the name keeps the e-mails', () => ({ name: { first: 'Annie', last: 'Berg' } })],
+  ['e-mails replace every address', () => emails('new@nordkraft.example', ['x@nordkraft.example', 'y@nordkraft.example'])],
+  ['letter case and spaces', () => emails('  Anna.Case@Nordkraft.EXAMPLE ', [' X.Case@Nordkraft.example'])],
+  ['no primary but additionals', () => emails(null, ['solo@nordkraft.example'])],
+  ['an empty primary but additionals', () => emails('', ['solo.empty@nordkraft.example'])],
+  ['duplicates inside one person', () => emails('dup@x.example', ['dup@x.example', 'other@x.example', 'other@x.example'])],
+  ['duplicates in another letter case', () => emails('case@x.example', ['CASE@x.example'])],
+  ['a primary another person has', () => emails('taken@other.example', [])],
+  ['a primary another person has, in capitals', () => emails('TAKEN@other.example', [])],
+  ['a primary a deleted person has', () => emails('gone@other.example', [])],
+  ['a primary another person has as additional', () => emails('also@other.example', [])],
+  ['an additional another person has as primary', () => emails('mine@x.example', ['taken@other.example'])],
+  ['not an address', () => emails('not-an-email', [])],
+  ['an empty additional', () => emails('z@x.example', ['', 'z2@x.example'])],
+  ['no addresses', () => emails(null, [])],
+  ['the same addresses again', (i) => emails(`anna.${i}@nordkraft.example`, [`anna.b.${i}@nordkraft.example`])],
+  ['an upper-case primary and additional', () => emails('Anna.Upper@Nordkraft.EXAMPLE', ['B.Upper@Nordkraft.EXAMPLE'])],
+  ['an additional with a space', () => emails('ok.space@x.example', ['bad one@x.example'])],
+  ['an additional that is not an address', () => emails('ok.nope@x.example', ['nope'])],
+  ['a quoted local part', () => emails('"q"@x.example', [])],
+  ['two at signs', () => emails('a@b@x.example', [])],
+  ['a local part of 65 characters', () => emails(`${'a'.repeat(65)}@x.example`, [])],
+  ['a local part of 64 characters', () => emails(`${'b'.repeat(64)}@x.example`, [])],
+  ['an address of 256 characters', () => emails(`c@${'d'.repeat(254)}`, [])],
+  ['letters outside ASCII', () => emails('Åsa.Öberg@Exempel.SE', ['ÄNGEL@Exempel.SE'])],
+  ['a primary of only spaces', () => emails('   ', [])],
+  ['a name of only spaces', () => ({ name: { first: '   ', last: ' ' } })],
+  ['a job title of only spaces', () => ({ jobTitle: '   ' })],
+  ['a name with one part', () => ({ name: { first: 'Cher', last: '' } })],
+  ['a name with spaces', () => ({ name: { first: '  Anna ', last: ' Berg  ' } })],
+  ['an empty name', () => ({ name: { first: '', last: '' } })],
+  ['no job title', () => ({ jobTitle: null })],
+  ['a job title with spaces', () => ({ jobTitle: '  Säljare  ' })],
+  ['an empty job title', () => ({ jobTitle: '' })],
+];
+const inputs = { others: [await stored(taken, whole), await stored(gone, whole)], cases: [] };
+for (const [index, [name, make]] of cases.entries()) {
+  const id = await create({
+    name: { first: 'Anna', last: 'Berg' },
+    jobTitle: 'VD',
+    emails: { primary: `anna.${index}@nordkraft.example`, additional: [`anna.b.${index}@nordkraft.example`] },
+  });
+  const before = await stored(id, whole);
+  const set = make(index);
+  const { errors } = await attempt(
+    'mutation ($id: UUID!, $data: PersonUpdateInput!) { updatePerson(id: $id, data: $data) { id } }',
+    { id, data: twentyData(set) },
+  );
+  inputs.cases.push({
+    name,
+    before,
+    set,
+    twenty: errors
+      ? { refused: errors[0].extensions?.code ?? null, message: errors[0].message }
+      : { stored: await stored(id, written) },
+  });
+}
+await database.end();
+writeFileSync(join(dirname(process.argv[2]), 'inputs.json'), `${JSON.stringify(inputs, null, 2)}\n`);
+
 writeFileSync(
   process.argv[2],
-  `${JSON.stringify({ admin, blind, masked, untitled, companyless, key: live, revoked, writes }, null, 2)}\n`,
+  `${JSON.stringify({ admin, blind, masked, untitled, companyless, frozen, titleLocked, key: live, revoked, writes }, null, 2)}\n`,
 );

@@ -27,7 +27,7 @@ impl Scope {
 
 fn names(found: &Value) -> Vec<&str> {
     let people = found["people"].as_array().unwrap();
-    people.iter().map(|person| person["lastName"].as_str().unwrap()).collect()
+    people.iter().map(|person| person["name"]["last"].as_str().unwrap()).collect()
 }
 
 #[tokio::test]
@@ -39,8 +39,12 @@ async fn an_agent_pages_through_people_in_swedish_name_order_without_the_deleted
     assert_eq!(first["people"][0]["id"], ANNA);
     assert_eq!(first["people"][0]["company"]["name"], "Nordkraft AB");
     assert_eq!(first["people"][0]["jobTitle"], "VD");
-    assert_eq!(first["people"][1]["firstName"], "Cecilia");
-    assert_eq!(first["people"][2]["email"], Value::Null);
+    assert_eq!(
+        first["people"][0]["emails"],
+        json!({ "primary": "anna.berg@nordkraft.se", "additional": [] })
+    );
+    assert_eq!(first["people"][1]["name"]["first"], "Cecilia");
+    assert_eq!(first["people"][2]["emails"]["primary"], Value::Null);
     assert_eq!(first["withheld"], json!([]));
     let second = scope.find("admin", json!({ "limit": 3, "after": first["next"] })).await.unwrap();
     assert_eq!(names(&second), ["Lind", "Ågren", "Holm"]);
@@ -65,7 +69,7 @@ async fn a_member_whose_role_may_not_read_people_is_refused() {
 #[tokio::test]
 async fn a_field_the_role_may_not_read_comes_back_null_and_named_as_withheld() {
     let scope = scope().await;
-    for (who, field) in [("masked", "email"), ("untitled", "jobTitle"), ("companyless", "company")]
+    for (who, field) in [("masked", "emails"), ("untitled", "jobTitle"), ("companyless", "company")]
     {
         let found = scope.find(who, json!({ "limit": 200 })).await.unwrap();
         assert_eq!(found["withheld"], json!([field]), "{who}");

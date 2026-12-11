@@ -45,7 +45,7 @@ async fn api() -> Result<(), String> {
     let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
     let registry = Registry {
         name: "scope",
-        instructions: "Scope is Shebang's CRM. Find people with people.find.",
+        instructions: "Scope is Shebang's CRM. Find people with people.find and change one with people.update.",
         operations,
     };
     let address = variable("SCOPE_LISTEN").unwrap_or_else(|| "127.0.0.1:8791".to_owned());
