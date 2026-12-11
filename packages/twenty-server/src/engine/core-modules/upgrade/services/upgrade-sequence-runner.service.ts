@@ -258,22 +258,21 @@ export class UpgradeSequenceRunnerService {
     sequence: UpgradeStep[];
     allProvisionedWorkspaceIds: string[];
   }): Promise<number> {
+    const pastStep = await this.findStepPastSequence({
+      sequence,
+      allProvisionedWorkspaceIds,
+    });
+
+    if (isDefined(pastStep)) {
+      this.logger.log(`Database past this build (${pastStep})`);
+
+      return sequence.length;
+    }
+
     const lastAttempted =
       await this.upgradeMigrationService.getLastAttemptedCommandNameOrThrow(
         allProvisionedWorkspaceIds,
       );
-
-    if (
-      await this.isDatabasePastSequence({
-        sequence,
-        allProvisionedWorkspaceIds,
-        lastAttemptedName: lastAttempted.name,
-      })
-    ) {
-      this.logger.log(`Database past this build (${lastAttempted.name})`);
-
-      return sequence.length;
-    }
 
     const lastAttemptedCursor =
       this.upgradeSequenceReaderService.locateStepInSequenceOrThrow({
@@ -310,26 +309,16 @@ export class UpgradeSequenceRunnerService {
     }
   }
 
-  // Running on a database past this build is safe only because an upgrade step ships
-  // alone (CI's upgrade-step-alone): this build's code is the code newer steps expect.
-  private async isDatabasePastSequence({
+  // Safe only for the build just before the newer step, which shipped alone (CI's upgrade-step-alone).
+  private async findStepPastSequence({
     sequence,
     allProvisionedWorkspaceIds,
-    lastAttemptedName,
   }: {
     sequence: UpgradeStep[];
     allProvisionedWorkspaceIds: string[];
-    lastAttemptedName: string;
-  }): Promise<boolean> {
+  }): Promise<string | undefined> {
     const isPast = (stepName: string, scope: UpgradeScope) =>
       isUpgradeStepPastSequence({ sequence, stepName, scope });
-
-    if (
-      !isPast(lastAttemptedName, 'instance') &&
-      !isPast(lastAttemptedName, 'workspace')
-    ) {
-      return false;
-    }
 
     const instance =
       await this.upgradeMigrationService.getLastAttemptedInstanceCommand();
@@ -345,6 +334,13 @@ export class UpgradeSequenceRunnerService {
         cursor: workspaces.get(workspaceId),
       })),
     ];
+    const pastStep = cursors.find(
+      ({ scope, cursor }) => isDefined(cursor) && isPast(cursor.name, scope),
+    )?.cursor?.name;
+
+    if (!isDefined(pastStep)) {
+      return undefined;
+    }
 
     for (const { scope, workspaceId, cursor } of cursors) {
       const name = getLastUpgradeStepName(sequence, scope);
@@ -360,12 +356,12 @@ export class UpgradeSequenceRunnerService {
 
       if (!isClean) {
         throw new Error(
-          `The database holds "${lastAttemptedName}", newer than this build, but its ${scope} cursor "${cursor?.name}" (${cursor?.status}) is not cleanly past this build's "${name}".`,
+          `The database holds "${pastStep}", newer than this build, but its ${scope} cursor "${cursor?.name}" (${cursor?.status}) is not cleanly past this build's "${name}".`,
         );
       }
     }
 
-    return true;
+    return pastStep;
   }
 
   private async validateWorkspaceCursorsAreInWorkspaceSegment({
