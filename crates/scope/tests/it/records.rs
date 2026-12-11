@@ -392,3 +392,64 @@ async fn a_one_to_many_relation_shows_five_names_and_a_count() {
         "a role that may not read people"
     );
 }
+
+#[tokio::test]
+async fn a_related_record_comes_with_its_image_as_its_own_column_would() {
+    let scope = scope().await;
+    let setup = format!(
+        r#"SET search_path = workspace_snapshot;
+        UPDATE company SET "domainNamePrimaryLinkUrl" = 'https://nordkraft.se' WHERE name = 'Nordkraft AB';
+        INSERT INTO company (id, name) VALUES ('20000000-0000-4000-8000-000000000003', 'Utan AB');
+        UPDATE person SET "companyId" = '20000000-0000-4000-8000-000000000003' WHERE "nameFirstName" = 'Östen';
+        UPDATE person SET "avatarFile" = '[{{"fileId": "50000000-0000-4000-8000-000000000001", "label": "anna.png", "extension": "png"}}]' WHERE id = '{ANNA}';
+        INSERT INTO _gadget (name, "holderId", "createdByName", "updatedByName") VALUES ('Annas', '{ANNA}', 'Test', 'Test');"#
+    );
+    sqlx::raw_sql(AssertSqlSafe(setup)).execute(&scope.admin).await.unwrap();
+    let scope = &scope;
+    let row = |who: &'static str,
+               object: &'static str,
+               field: &'static str,
+               search: &'static str| async move {
+        let input = json!({ "object": object, "fields": [field], "search": search });
+        let found = scope.call(who, "records.find", input).await.unwrap();
+        found["rows"][0][field].clone()
+    };
+    let domain = row("admin", "company", "domainName", "Nordkraft").await;
+    let company = row("admin", "person", "company", "Anna Berg").await;
+    assert_eq!(company["image"], domain, "the image is the target's own column");
+    assert_eq!(domain, json!({ "primaryLinkUrl": "https://nordkraft.se" }));
+    let without = row("admin", "person", "company", "Östen").await;
+    assert_eq!(
+        without,
+        json!({ "id": "20000000-0000-4000-8000-000000000003", "name": "Utan AB" }),
+        "no image, no key"
+    );
+    assert!(
+        row("admin", "person", "company", "Zara").await.is_null(),
+        "a deleted company shows neither name nor image"
+    );
+    let held = row("admin", "person", "heldgadgets", "Anna Berg").await;
+    assert_eq!(
+        held["first"][0].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["id", "name"],
+        "gadgets have no image field"
+    );
+    let avatar = row("admin", "person", "avatarFile", "Anna Berg").await;
+    let people = row("admin", "company", "people", "Nordkraft").await;
+    assert_eq!(
+        people["first"][0]["image"], avatar,
+        "one-to-many: the person's file field, unsigned, as its column"
+    );
+    let hidden = r#"INSERT INTO core."fieldPermission" ("roleId", "objectMetadataId", "fieldMetadataId", "canReadFieldValue", "canUpdateFieldValue", "workspaceId", "universalIdentifier", "applicationId")
+        SELECT p."roleId", f."objectMetadataId", f.id, false, false, p."workspaceId", gen_random_uuid(), p."applicationId"
+        FROM core."fieldPermission" p JOIN core."fieldMetadata" e ON e.id = p."fieldMetadataId" AND e.name = 'emails',
+          core."fieldMetadata" f JOIN core."objectMetadata" o ON o.id = f."objectMetadataId"
+        WHERE p."canReadFieldValue" = false AND o."nameSingular" = 'company' AND f.name = 'domainName'"#;
+    sqlx::raw_sql(hidden).execute(&scope.admin).await.unwrap();
+    let masked = row("masked", "person", "company", "Anna Berg").await;
+    assert_eq!(
+        masked,
+        json!({ "id": "20000000-0000-4000-8000-000000000001", "name": "Nordkraft AB" }),
+        "a role that may not read the domain sees the name only"
+    );
+}
