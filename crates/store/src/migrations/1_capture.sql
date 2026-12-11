@@ -84,10 +84,7 @@ ALTER FUNCTION scope.capture() OWNER TO scope_owner;
 
 CREATE OR REPLACE TRIGGER scope_capture AFTER INSERT OR UPDATE OR DELETE ON person FOR EACH ROW EXECUTE FUNCTION scope.capture();
 
-DO $$ BEGIN
-  EXECUTE format('GRANT USAGE ON SCHEMA scope TO %s', (SELECT relowner::regrole FROM pg_class WHERE oid = 'person'::regclass));
-  EXECUTE format('GRANT USAGE ON SCHEMA %I TO scope_server', current_schema());
-END $$;
+DO $$ BEGIN EXECUTE format('GRANT USAGE ON SCHEMA %I TO scope_server', current_schema()); END $$;
 GRANT USAGE ON SCHEMA core, scope TO scope_server;
 GRANT SELECT ON scope.history, scope.event TO scope_server;
 GRANT SELECT (id, "nameFirstName", "nameLastName", "emailsPrimaryEmail", "jobTitle", "companyId", "deletedAt") ON person TO scope_server;
