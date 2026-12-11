@@ -184,7 +184,9 @@ impl ServerHandler for Mcp {
             None => Err(Refusal::new("auth.refused", "Send a Twenty session token or API key.")),
         };
         Ok(match answer {
-            Ok(answer) => CallToolResult::structured(answer),
+            Ok(answer) => {
+                CallToolResult::structured(serde_json::from_str(answer.get()).unwrap_or_default())
+            }
             Err(refusal) => CallToolResult::structured_error(json!(refusal)),
         }
         .into())

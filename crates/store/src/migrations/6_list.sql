@@ -4,5 +4,5 @@ DO $$ BEGIN
     (SELECT relowner::regrole FROM pg_class WHERE oid = 'person'::regclass), current_schema());
 END $$;
 GRANT SELECT (id, "universalIdentifier") ON core.application TO scope_server;
-GRANT SELECT ("labelSingular", "applicationId", "isActive") ON core."objectMetadata" TO scope_server;
-GRANT SELECT (label, type, options, settings, "isActive", "relationTargetObjectMetadataId", "createdAt") ON core."fieldMetadata" TO scope_server;
+GRANT SELECT ("labelSingular", "applicationId", "isActive", overrides) ON core."objectMetadata" TO scope_server;
+GRANT SELECT (label, type, options, settings, "isActive", "relationTargetObjectMetadataId", "createdAt", overrides) ON core."fieldMetadata" TO scope_server;

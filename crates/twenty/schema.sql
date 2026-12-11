@@ -2819,7 +2819,8 @@ CREATE TABLE workspace_snapshot._gadget (
     "hotlineAdditionalPhones" jsonb,
     papers jsonb,
     "makerId" uuid,
-    "holderId" uuid
+    "holderId" uuid,
+    "choreId" uuid
 );
 
 CREATE TABLE workspace_snapshot."_scopeProbe" (
@@ -5353,6 +5354,9 @@ ALTER TABLE ONLY workspace_snapshot."calendarEventParticipant"
 
 ALTER TABLE ONLY workspace_snapshot."messageParticipant"
     ADD CONSTRAINT "FK_097516fa4a6f3b2d206e6574fa6" FOREIGN KEY ("messageCampaignId") REFERENCES workspace_snapshot."messageCampaign"(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY workspace_snapshot._gadget
+    ADD CONSTRAINT "FK_0fcc528f693b8ab50279697ea6a" FOREIGN KEY ("choreId") REFERENCES workspace_snapshot.task(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot."messageListMember"
     ADD CONSTRAINT "FK_11ef3dc93face56b812aece0637" FOREIGN KEY ("personId") REFERENCES workspace_snapshot.person(id) ON DELETE CASCADE;

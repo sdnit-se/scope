@@ -121,12 +121,21 @@ for (const [name, type, extra] of [
 ]) {
   await created({ objectMetadataId: gadget.id, name, label: name, type, ...extra });
 }
-for (const [name, target, back] of [['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets']]) {
+const task = object('task');
+for (const [name, target, back] of [['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets'], ['chore', task, 'gadgets']]) {
   await created({
     objectMetadataId: gadget.id, name, label: name, type: 'RELATION',
     relationCreationPayload: { type: 'MANY_TO_ONE', targetObjectMetadataId: target.id, targetFieldLabel: back, targetFieldIcon: 'IconBox' },
   });
 }
+await settled(() =>
+  metadata('mutation ($id: UUID!) { updateOneField(input: { id: $id, update: { isActive: false } }) { id } }', {
+    id: field(person, 'linkedinLink'),
+  }),
+);
+await settled(() =>
+  metadata('mutation ($id: UUID!) { updateOneObject(input: { id: $id, update: { isActive: false } }) { id } }', { id: task.id }),
+);
 
 const role = async (label, permissions) => {
   const { createOneRole } = await metadata(

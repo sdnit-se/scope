@@ -1,7 +1,7 @@
 use model::{Refusal, Rights};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 use sqlx::{AssertSqlSafe, FromRow};
 use store::{Store, failed, timestamp};
 use uuid::Uuid;
@@ -11,19 +11,29 @@ const MOST: usize = 2000;
 const FIELDS: &str = r#"SELECT f.name, f.label, f.type AS kind, f.options::text AS options,
   f.settings ->> 'joinColumnName' AS join_column, t."nameSingular" AS target,
   CASE WHEN ta."universalIdentifier" = $3 THEN '' ELSE '_' END || t."nameSingular" AS target_table,
-  tl.name AS target_label, tl.type AS target_label_kind, t."isSystem" AS target_system, o."labelSingular" AS object_label,
+  tl.name AS target_label, tl.type AS target_label_kind, o."labelSingular" AS object_label,
   CASE WHEN a."universalIdentifier" = $3 THEN '' ELSE '_' END || o."nameSingular" AS object_table,
   f.id = o."labelIdentifierFieldMetadataId" AS is_label
 FROM core."objectMetadata" o
 JOIN core.application a ON a.id = o."applicationId"
-JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND f."isActive"
+JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND {f}
 LEFT JOIN core."objectMetadata" t ON t.id = f."relationTargetObjectMetadataId"
 LEFT JOIN core.application ta ON ta.id = t."applicationId"
 LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
-WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND o."isActive" AND NOT o."isSystem"
+WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND {o} AND NOT o."isSystem" AND (t.id IS NULL OR {t})
   AND f.type NOT IN ('TS_VECTOR', 'POSITION', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
   AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE')
 ORDER BY f."createdAt", f.name"#;
+
+const BUDGET: i64 = 2_000_000;
+
+fn active(alias: &str) -> String {
+    format!(
+        r#"coalesce(CASE WHEN jsonb_typeof({alias}.overrides -> 'isActive') = 'boolean' THEN ({alias}.overrides ->> 'isActive')::boolean END,
+  (SELECT (e.value ->> 'isActive')::boolean FROM jsonb_each(CASE WHEN jsonb_typeof({alias}.overrides) = 'object' THEN {alias}.overrides END) e
+    WHERE jsonb_typeof(e.value -> 'isActive') = 'boolean' LIMIT 1), {alias}."isActive")"#
+    )
+}
 
 const STANDARD: &str = "20202020-64aa-4b6f-b003-9c74b97cee20";
 
@@ -102,7 +112,7 @@ fn rows(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 #[derive(Serialize, JsonSchema)]
 pub struct FoundRecords {
     #[schemars(schema_with = "rows")]
-    pub rows: Vec<Value>,
+    pub rows: Box<RawValue>,
     pub next: Option<Cursor>,
     pub withheld: Vec<String>,
 }
@@ -150,7 +160,6 @@ struct Meta {
     target_table: Option<String>,
     target_label: Option<String>,
     target_label_kind: Option<String>,
-    target_system: Option<bool>,
     object_label: String,
     object_table: String,
     is_label: bool,
@@ -165,9 +174,11 @@ struct Column {
 
 #[derive(FromRow)]
 struct Found {
-    row: String,
+    rows: String,
+    shown: i64,
+    found: i64,
     key: Option<String>,
-    id: Uuid,
+    id: Option<Uuid>,
 }
 
 fn quoted(name: &str) -> Option<String> {
@@ -237,13 +248,8 @@ impl Meta {
                     "CASE WHEN {alias}.id IS NOT NULL THEN jsonb_build_object('id', {alias}.id, 'name', coalesce(btrim({name}), '')) END"
                 );
                 column.sort = Some((ordered(&name), "text"));
-                let live = if self.target_system == Some(false) {
-                    format!(r#" AND {alias}."deletedAt" IS NULL"#)
-                } else {
-                    String::new()
-                };
                 column.join = Some(format!(
-                    "LEFT JOIN {} {alias} ON {alias}.id = t.{}{live}",
+                    r#"LEFT JOIN {} {alias} ON {alias}.id = t.{} AND {alias}."deletedAt" IS NULL"#,
                     quoted(self.target_table.as_deref()?)?,
                     quoted(self.join_column.as_deref()?)?
                 ));
@@ -279,7 +285,11 @@ impl Meta {
 }
 
 async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta>, Refusal> {
-    let fields: Vec<Meta> = sqlx::query_as(FIELDS)
+    let sql = FIELDS
+        .replace("{o}", &active("o"))
+        .replace("{f}", &active("f"))
+        .replace("{t}", &active("t"));
+    let fields: Vec<Meta> = sqlx::query_as(AssertSqlSafe(sql))
         .bind(store.workspace)
         .bind(object)
         .bind(Uuid::parse_str(STANDARD).map_err(|_| Refusal::internal())?)
@@ -389,32 +399,32 @@ pub async fn find(
         .and_then(|field| quoted(&field.object_table))
         .ok_or_else(Refusal::internal)?;
     let sql = format!(
-        r#"SELECT jsonb_strip_nulls(jsonb_build_object('id', t.id{values}))::text AS row, ({key})::text AS key, t.id
-FROM {table} t {joins}
-WHERE t."deletedAt" IS NULL AND strpos(lower(concat_ws(' ', {texts})), lower($1)) > 0
-  AND ($2::uuid IS NULL OR ($3::text IS NULL AND ({key}) IS NULL AND t.id {beyond} $2)
-    OR ($3::text IS NOT NULL AND (({key}) {beyond} $3::{cast} OR (({key}) = $3::{cast} AND t.id {beyond} $2) OR ({key}) IS NULL)))
-ORDER BY ({key}) {order} NULLS LAST, t.id {order}
-LIMIT $4"#,
+        r#"SELECT coalesce('[' || string_agg(row, ',' ORDER BY n) FILTER (WHERE n < $4) || ']', '[]') AS rows,
+  count(*) FILTER (WHERE n < $4) AS shown, coalesce(max(found), 0) AS found,
+  (array_agg(key ORDER BY n DESC) FILTER (WHERE n < $4))[1] AS key, (array_agg(id ORDER BY n DESC) FILTER (WHERE n < $4))[1] AS id FROM (
+  SELECT page.*, count(*) OVER () AS found, sum(octet_length(row)) OVER (ORDER BY n) - octet_length(row) AS before FROM (
+    SELECT jsonb_strip_nulls(jsonb_build_object('id', t.id{values}))::text AS row, ({key})::text AS key, t.id,
+      row_number() OVER (ORDER BY ({key}) {order} NULLS LAST, t.id {order}) AS n
+    FROM {table} t {joins}
+    WHERE t."deletedAt" IS NULL AND strpos(lower(concat_ws(' ', {texts})), lower($1)) > 0
+      AND ($2::uuid IS NULL OR ($3::text IS NULL AND ({key}) IS NULL AND t.id {beyond} $2)
+        OR ($3::text IS NOT NULL AND (({key}) {beyond} $3::{cast} OR (({key}) = $3::{cast} AND t.id {beyond} $2) OR ({key}) IS NULL)))
+    ORDER BY n LIMIT $4) page
+) budgeted WHERE before < $5"#,
         texts = if texts.is_empty() { "''".to_owned() } else { texts.join(", ") },
     );
     let after = input.after.as_ref();
-    let mut found: Vec<Found> = sqlx::query_as(AssertSqlSafe(sql))
+    let page: Found = sqlx::query_as(AssertSqlSafe(sql))
         .bind(input.search.as_deref().unwrap_or_default().trim())
         .bind(after.map(|cursor| cursor.id))
         .bind(after.and_then(|cursor| cursor.key.as_deref()))
         .bind(limit as i64 + 1)
-        .fetch_all(&store.pool)
+        .bind(BUDGET)
+        .fetch_one(&store.pool)
         .await
         .map_err(failed)?;
-    let next = (found.len() > limit).then(|| {
-        found.truncate(limit);
-        found.last().map(|last| Cursor { key: last.key.clone(), id: last.id })
-    });
-    let rows = found
-        .iter()
-        .map(|found| serde_json::from_str(&found.row))
-        .collect::<Result<_, _>>()
+    let next = page.id.filter(|_| page.found > page.shown).map(|id| Cursor { key: page.key, id });
+    let rows = RawValue::from_string(page.rows)
         .map_err(|error| failed(sqlx::Error::Decode(Box::new(error))))?;
-    Ok(FoundRecords { rows, next: next.flatten(), withheld })
+    Ok(FoundRecords { rows, next, withheld })
 }

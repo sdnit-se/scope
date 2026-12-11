@@ -44,7 +44,8 @@ impl Scope {
         let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &Object::NAMES)
             .await
             .unwrap();
-        self.registry.call(actor, name, input).await.map_err(|refusal| json!(refusal))
+        let answer = self.registry.call(actor, name, input).await;
+        answer.map(|raw| serde_json::from_str(raw.get()).unwrap()).map_err(|refusal| json!(refusal))
     }
 
     async fn update(

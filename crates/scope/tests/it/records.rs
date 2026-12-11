@@ -23,7 +23,8 @@ async fn scope() -> Scope {
 impl Scope {
     async fn call(&self, who: &str, name: &str, input: Value) -> Result<Value, &'static str> {
         let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &[]).await.unwrap();
-        self.registry.call(actor, name, input).await.map_err(|refusal| refusal.code)
+        let answer = self.registry.call(actor, name, input).await;
+        answer.map(|raw| serde_json::from_str(raw.get()).unwrap()).map_err(|refusal| refusal.code)
     }
 
     async fn find(&self, who: &str, mut input: Value) -> Result<Value, &'static str> {
@@ -189,4 +190,51 @@ async fn system_objects_are_refused_but_a_relation_to_one_shows_its_name() {
     let found = scope.call("admin", "records.find", input).await.unwrap();
     assert_eq!(found["rows"][0]["accountOwner"]["id"], owner.as_str());
     assert_eq!(found["rows"][0]["accountOwner"]["name"], "Tim Apple");
+    let gone = captured("frozen", "member");
+    sqlx::query(owned).bind(&gone).execute(&scope.admin).await.unwrap();
+    let removed = r#"UPDATE workspace_snapshot."workspaceMember" SET "deletedAt" = now() WHERE id = $1::uuid"#;
+    sqlx::query(removed).bind(&gone).execute(&scope.admin).await.unwrap();
+    let input = json!({ "object": "company", "fields": ["accountOwner"], "search": "Nordkraft" });
+    let found = scope.call("admin", "records.find", input).await.unwrap();
+    assert!(found["rows"][0].get("accountOwner").is_none(), "a removed member is not shown");
+}
+
+#[tokio::test]
+async fn what_twenty_switched_off_is_not_offered_or_served() {
+    let scope = scope().await;
+    for name in ["records.find", "records.describe"] {
+        let answer = scope.call("admin", name, json!({ "object": "task" })).await;
+        assert_eq!(answer, Err("input.invalid"), "{name} of a deactivated object");
+    }
+    let person =
+        scope.call("admin", "records.describe", json!({ "object": "person" })).await.unwrap();
+    assert!(
+        !person["fields"].to_string().contains(r#""name":"linkedinLink""#),
+        "a deactivated field"
+    );
+    assert_eq!(
+        scope.find("admin", json!({ "fields": ["linkedinLink"] })).await,
+        Err("input.invalid")
+    );
+    let gadget =
+        scope.call("admin", "records.describe", json!({ "object": "gadget" })).await.unwrap();
+    assert!(
+        !gadget["fields"].to_string().contains(r#""name":"chore""#),
+        "a relation to a deactivated object"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_stops_at_its_byte_budget_and_the_rest_follows_on_the_next_page() {
+    let scope = scope().await;
+    let big = r#"INSERT INTO workspace_snapshot._gadget (name, "manualMarkdown", "createdByName", "updatedByName")
+        SELECT 'Stor ' || g, repeat('x', 300000), 'Test', 'Test' FROM generate_series(1, 10) g"#;
+    sqlx::raw_sql(big).execute(&scope.admin).await.unwrap();
+    let page = |after: Value| json!({ "object": "gadget", "fields": ["name", "manual"], "limit": 2000, "after": after });
+    let first = scope.call("admin", "records.find", page(Value::Null)).await.unwrap();
+    let shown = first["rows"].as_array().unwrap().len();
+    assert!((1..10).contains(&shown) && first["next"].is_object(), "{shown} rows of 300 kB");
+    let rest = scope.call("admin", "records.find", page(first["next"].clone())).await.unwrap();
+    assert_eq!(shown + rest["rows"].as_array().unwrap().len(), 10);
+    assert_eq!(rest["next"], Value::Null);
 }

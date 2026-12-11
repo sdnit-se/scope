@@ -25,7 +25,7 @@ WITH signed_in AS (
     WHERE id IN (SELECT "fieldMetadataId" FROM core."fieldPermission" WHERE "roleId" IN (SELECT "roleId" FROM target))
       OR "disabledFieldPermissionActions" ?| ARRAY['canReadFieldValue', 'canUpdateFieldValue']
       OR "objectMetadataId" IN (SELECT id FROM core."objectMetadata"
-        WHERE "nameSingular" IN ('person', 'company', 'opportunity', 'workspaceMember', 'gadget'))
+        WHERE "nameSingular" IN ('person', 'company', 'opportunity', 'workspaceMember', 'gadget', 'task'))
       OR id IN (SELECT "relationTargetFieldMetadataId" FROM core."fieldMetadata" WHERE "disabledFieldPermissionActions" ? 'canReadFieldValue')
 )
 SELECT format('INSERT INTO %1$s (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, %3$L);', tab, columns, data)
