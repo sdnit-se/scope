@@ -4,9 +4,12 @@ import { themeCssVariables } from 'twenty-ui/theme';
 
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
+import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
 import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
 
 const StyledHeader = styled.div`
+  align-items: flex-start;
+  background: ${themeCssVariables.background.primary};
   display: flex;
   height: ${SCOPE_LIST_ROW_HEIGHT}px;
   position: sticky;
@@ -26,11 +29,21 @@ const StyledHeaderCell = styled.div`
   flex-shrink: 0;
   font-weight: ${themeCssVariables.font.weight.medium};
   gap: ${themeCssVariables.spacing[1]};
+  height: ${SCOPE_LIST_ROW_HEIGHT - 1}px;
   padding: 0 ${themeCssVariables.spacing[2]};
 
   &:hover {
     background: ${themeCssVariables.background.transparent.light};
   }
+`;
+
+const StyledTrailingHeaderCell = styled.div`
+  background: ${themeCssVariables.background.primary};
+  border-bottom: 1px solid ${themeCssVariables.border.color.light};
+  box-sizing: border-box;
+  flex-shrink: 0;
+  height: ${SCOPE_LIST_ROW_HEIGHT - 1}px;
+  width: ${SCOPE_LIST_TRAILING_CELL_WIDTH}px;
 `;
 
 const StyledFirstHeaderCell = styled(StyledHeaderCell)`
@@ -81,6 +94,7 @@ export const ScopeListHeader = ({
           </Cell>
         );
       })}
+      <StyledTrailingHeaderCell />
     </StyledHeader>
   );
 };

@@ -4,7 +4,7 @@ import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
 const row = (name: string | null): ScopeListRow => ({
   id: name ?? 'empty',
   cellByFieldName: {
-    name: { kind: 'text', text: name ?? '', sortKey: name },
+    name: { value: name, text: name ?? '', sortKey: name },
   },
   searchText: (name ?? '').toLocaleLowerCase(),
 });

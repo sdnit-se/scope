@@ -1,89 +1,320 @@
-import { styled } from '@linaria/react';
-import { Tag } from 'twenty-ui/primitives/data-display';
-import { themeCssVariables } from 'twenty-ui/theme';
+import { css } from '@linaria/core';
+import { isObject } from '@sniptt/guards';
+import { CoreObjectNameSingular, FieldMetadataType } from 'twenty-shared/types';
+import { isDefined } from 'twenty-shared/utils';
+import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
 
+import { useNumberFormat } from '@/localization/hooks/useNumberFormat';
+import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
+import { formatFieldMetadataItemAsFieldDefinition } from '@/object-metadata/utils/formatFieldMetadataItemAsFieldDefinition';
+import { getLabelIdentifierFieldMetadataItem } from '@/object-metadata/utils/getLabelIdentifierFieldMetadataItem';
+import {
+  type FieldActorValue,
+  type FieldCurrencyMetadata,
+  type FieldCurrencyValue,
+} from '@/object-record/record-field/ui/types/FieldMetadata';
+import { type FieldDefinition } from '@/object-record/record-field/ui/types/FieldDefinition';
+import { formatAddressDisplay } from '@/object-record/record-field/ui/utils/formatAddressDisplay';
+import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { type ScopeListCell } from '@/scope-list/types/ScopeListCell';
+import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
+import { ScopeListAvatar } from '@/scope-list/components/ScopeListAvatar';
+import { ScopeListChip } from '@/scope-list/components/ScopeListChip';
+import { ScopeListLinks } from '@/scope-list/components/ScopeListLinks';
+import { ScopeListTag } from '@/scope-list/components/ScopeListTag';
+import { ActorDisplay } from '@/ui/field/display/components/ActorDisplay';
+import { AvatarOrIcon } from '@/ui/field/display/components/internal/AvatarOrIcon/AvatarOrIcon';
+import { getActorSourceIcon } from '@/ui/field/display/utils/getActorSourceIcon';
+import { TimeZoneAbbreviation } from '@/ui/input/components/internal/date/components/TimeZoneAbbreviation';
+import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
+import { BooleanDisplay } from '@/ui/field/display/components/BooleanDisplay';
+import { CurrencyDisplay } from '@/ui/field/display/components/CurrencyDisplay';
+import { SelectDisplay } from '@/ui/field/display/components/SelectDisplay/SelectDisplay';
 
-const StyledText = styled.span`
+// The table's multi-select at rest: every tag at its own width, clipped by the cell
+// twenty-ui Text's truncation, and EllipsisDisplay's 20 px line on top of it, as plain spans
+const truncateClassName = css`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 `;
 
-const StyledChip = styled.span`
-  align-items: center;
-  border-radius: ${themeCssVariables.border.radius.sm};
-  display: inline-flex;
-  gap: ${themeCssVariables.spacing[1]};
+const ellipsisClassName = `${truncateClassName} ${css`
+  display: block;
+  height: ${themeCssVariables.spacing[5]};
+  line-height: ${themeCssVariables.spacing[5]};
   max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-`;
+  width: 100%;
+`}`;
 
-const StyledInitial = styled.span`
-  background: ${themeCssVariables.background.tertiary};
-  border-radius: 2px;
-  color: ${themeCssVariables.font.color.secondary};
-  flex-shrink: 0;
-  font-size: ${themeCssVariables.font.size.xs};
-  height: 14px;
-  line-height: 14px;
-  text-align: center;
-  width: 14px;
-`;
-
-const StyledLink = styled.a`
-  background: ${themeCssVariables.background.transparent.light};
-  border: 1px solid ${themeCssVariables.border.color.medium};
-  border-radius: 50px;
-  color: ${themeCssVariables.font.color.secondary};
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0 ${themeCssVariables.spacing[2]};
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-`;
-
-const StyledTags = styled.span`
+const tagsClassName = css`
   display: flex;
   gap: ${themeCssVariables.spacing[1]};
   overflow: hidden;
+
+  > * {
+    flex: 0 0 auto;
+  }
 `;
 
-const stopRowClick = (event: React.MouseEvent) => event.stopPropagation();
+const NumberCellContent = ({
+  value,
+  fieldMetadataItem,
+}: {
+  value: unknown;
+  fieldMetadataItem: FieldMetadataItem;
+}) => {
+  const { formatNumber } = useNumberFormat();
+  const settings = fieldMetadataItem.settings;
 
-export const ScopeListCellContent = ({ cell }: { cell: ScopeListCell }) => {
-  switch (cell.kind) {
-    case 'chip':
+  return (
+    <span className={truncateClassName}>
+      {settings?.type === 'percentage'
+        ? `${formatNumber(Number(value) * 100, { decimals: settings?.decimals })}%`
+        : formatNumber(Number(value), { decimals: settings?.decimals })}
+    </span>
+  );
+};
+
+const RecordAvatarChip = ({
+  objectNameSingular,
+  record,
+  variant,
+  isClickable,
+  onClick,
+  context,
+}: {
+  objectNameSingular: string;
+  record: ObjectRecord;
+  variant: 'soft' | 'plain';
+  isClickable?: boolean;
+  onClick?: () => void;
+  context: ScopeListCellContext;
+}) => {
+  const chipData =
+    context.identifierChipGeneratorPerObject[objectNameSingular]?.(record);
+
+  return (
+    <ScopeListChip
+      name={chipData?.name ?? ''}
+      variant={variant}
+      isClickable={isClickable}
+      onClick={onClick}
+      avatar={
+        <ScopeListAvatar
+          name={chipData?.name}
+          colorSeed={record.id}
+          shape={chipData?.avatarShape}
+          src={getAbsoluteImageUrl(chipData?.avatarUrl ?? '')}
+          theme={context.theme}
+        />
+      }
+    />
+  );
+};
+
+// A relation is served as { id, name }; the chip's record is rebuilt from it, and a member from the front end's list
+const relationRecord = (
+  value: { id: string; name: string },
+  targetNameSingular: string,
+  context: ScopeListCellContext,
+): ObjectRecord => {
+  const member = context.workspaceMemberById.get(value.id);
+
+  if (isDefined(member)) {
+    return member;
+  }
+
+  const target = context.objectMetadataItems.find(
+    (objectMetadataItem) =>
+      objectMetadataItem.nameSingular === targetNameSingular,
+  );
+  const labelField = isDefined(target)
+    ? getLabelIdentifierFieldMetadataItem(target)
+    : undefined;
+
+  return {
+    id: value.id,
+    [labelField?.name ?? 'name']:
+      labelField?.type === FieldMetadataType.FULL_NAME
+        ? { firstName: value.name, lastName: '' }
+        : value.name,
+  } as ObjectRecord;
+};
+
+type ScopeListCellContentProps = {
+  record: ObjectRecord;
+  cell: ScopeListCell;
+  fieldMetadataItem: FieldMetadataItem;
+  isLabelIdentifier: boolean;
+  context: ScopeListCellContext;
+};
+
+export const ScopeListCellContent = ({
+  record,
+  cell,
+  fieldMetadataItem,
+  isLabelIdentifier,
+  context,
+}: ScopeListCellContentProps) => {
+  const { value } = cell;
+
+  if (isLabelIdentifier) {
+    return (
+      <RecordAvatarChip
+        objectNameSingular={context.objectMetadataItem.nameSingular}
+        record={record}
+        variant="soft"
+        isClickable
+        context={context}
+      />
+    );
+  }
+
+  if (!isDefined(value)) {
+    return null;
+  }
+
+  switch (fieldMetadataItem.type) {
+    case FieldMetadataType.RELATION: {
+      const targetNameSingular =
+        fieldMetadataItem.relation?.targetObjectMetadata.nameSingular;
+
+      if (!isObject(value) || !isDefined(targetNameSingular)) {
+        return null;
+      }
+
+      const target = value as { id: string; name: string };
+      const isMember =
+        targetNameSingular === CoreObjectNameSingular.WorkspaceMember;
+
       return (
-        <StyledChip>
-          <StyledInitial>{cell.text[0]?.toLocaleUpperCase()}</StyledInitial>
-          <StyledText>{cell.text}</StyledText>
-        </StyledChip>
+        <RecordAvatarChip
+          objectNameSingular={targetNameSingular}
+          record={relationRecord(target, targetNameSingular, context)}
+          variant={isMember ? 'plain' : 'soft'}
+          onClick={
+            isMember
+              ? undefined
+              : () => context.openRelatedRecord(targetNameSingular, target.id)
+          }
+          context={context}
+        />
       );
-    case 'link':
-      return (
-        <StyledLink
-          href={cell.href}
-          target="_blank"
-          rel="noreferrer"
-          onClick={stopRowClick}
-        >
-          {cell.text}
-        </StyledLink>
+    }
+    case FieldMetadataType.ACTOR: {
+      const actor = value as FieldActorValue;
+      const member = isDefined(actor.workspaceMemberId)
+        ? context.workspaceMemberById.get(actor.workspaceMemberId)
+        : undefined;
+
+      const sourceIcon = getActorSourceIcon(actor);
+      const name = isDefined(member)
+        ? `${member.name.firstName} ${member.name.lastName}`
+        : actor.name;
+
+      return actor.source === 'APPLICATION' ? (
+        <ActorDisplay
+          source={actor.source}
+          workspaceMemberId={actor.workspaceMemberId}
+          context={actor.context}
+          name={name}
+          avatarUrl={member?.avatarUrl}
+        />
+      ) : (
+        <ScopeListChip
+          name={name}
+          variant="plain"
+          avatar={
+            isDefined(sourceIcon) ? (
+              <AvatarOrIcon name={name} Icon={sourceIcon} />
+            ) : (
+              <ScopeListAvatar
+                name={name}
+                colorSeed={actor.workspaceMemberId ?? name}
+                shape={isDefined(actor.workspaceMemberId) ? 'circle' : 'square'}
+                src={getAbsoluteImageUrl(member?.avatarUrl ?? undefined)}
+                theme={context.theme}
+              />
+            )
+          }
+        />
       );
-    case 'tags':
-      return (
-        <StyledTags>
-          {cell.tags?.map((tag) => (
-            <Tag key={tag.label} color={tag.color}>
-              {tag.label}
-            </Tag>
+    }
+    case FieldMetadataType.SELECT:
+    case FieldMetadataType.MULTI_SELECT: {
+      const values = Array.isArray(value) ? value : [value];
+      const options = (fieldMetadataItem.options ?? []).filter((option) =>
+        values.includes(option.value),
+      );
+
+      return fieldMetadataItem.type === FieldMetadataType.SELECT ? (
+        isDefined(options[0]) && (
+          <SelectDisplay
+            color={options[0].color as ThemeColor}
+            label={options[0].label}
+          />
+        )
+      ) : (
+        <div className={tagsClassName}>
+          {options.map((option) => (
+            <ScopeListTag
+              key={option.value}
+              color={option.color as ThemeColor}
+              label={option.label}
+            />
           ))}
-        </StyledTags>
+        </div>
+      );
+    }
+    case FieldMetadataType.LINKS:
+    case FieldMetadataType.EMAILS:
+    case FieldMetadataType.PHONES:
+      return <ScopeListLinks type={fieldMetadataItem.type} value={value} />;
+    case FieldMetadataType.CURRENCY:
+      return (
+        <CurrencyDisplay
+          currencyValue={value as FieldCurrencyValue}
+          fieldDefinition={
+            formatFieldMetadataItemAsFieldDefinition({
+              field: fieldMetadataItem,
+              objectMetadataItem: context.objectMetadataItem,
+            }) as FieldDefinition<FieldCurrencyMetadata>
+          }
+        />
+      );
+    case FieldMetadataType.ADDRESS:
+      return (
+        <span className={ellipsisClassName}>
+          {formatAddressDisplay(
+            value as Parameters<typeof formatAddressDisplay>[0],
+            fieldMetadataItem.settings?.subFields,
+          )}
+        </span>
+      );
+    case FieldMetadataType.DATE:
+    case FieldMetadataType.DATE_TIME:
+      // The text is Twenty's own date format, built once per row; the time zone shows only when it differs
+      return (
+        <span className={ellipsisClassName}>
+          {cell.text}
+          {context.isTimeZoneShown &&
+            fieldMetadataItem.type === FieldMetadataType.DATE_TIME && (
+              <TimeZoneAbbreviation instant={value as string} />
+            )}
+        </span>
+      );
+    case FieldMetadataType.BOOLEAN:
+      return <BooleanDisplay value={value as boolean} />;
+    case FieldMetadataType.NUMBER:
+    case FieldMetadataType.NUMERIC:
+      return (
+        <NumberCellContent
+          value={value}
+          fieldMetadataItem={fieldMetadataItem}
+        />
       );
     default:
-      return <StyledText>{cell.text}</StyledText>;
+      return <span className={ellipsisClassName}>{cell.text}</span>;
   }
 };

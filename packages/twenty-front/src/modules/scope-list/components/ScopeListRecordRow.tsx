@@ -1,26 +1,32 @@
-import { styled } from '@linaria/react';
-import { memo } from 'react';
+import { css } from '@linaria/core';
+import { memo, useMemo } from 'react';
 import { isDefined } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
+import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { ScopeListCellContent } from '@/scope-list/components/ScopeListCellContent';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
+import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
+import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
 import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 
-const StyledRow = styled.div`
+// Plain elements with class names: a row mounts during a fling, so every wrapper component counts
+const rowClassName = css`
+  contain: strict;
   cursor: pointer;
   display: flex;
   height: ${SCOPE_LIST_ROW_HEIGHT}px;
   left: 0;
   position: absolute;
 
-  &:hover > div {
+  &:hover > * {
     background: ${themeCssVariables.background.transparent.lighter};
   }
 `;
 
-const StyledCell = styled.div`
+// The record table's cell box and its 8 px inset, in one element
+const cellClassName = css`
   align-items: center;
   background: ${themeCssVariables.background.primary};
   border-bottom: 1px solid ${themeCssVariables.border.color.light};
@@ -29,43 +35,87 @@ const StyledCell = styled.div`
   color: ${themeCssVariables.font.color.primary};
   display: flex;
   flex-shrink: 0;
+  height: ${SCOPE_LIST_ROW_HEIGHT}px;
   overflow: hidden;
-  padding: 0 ${themeCssVariables.spacing[2]};
+  padding-left: ${themeCssVariables.spacing[2]};
+  white-space: nowrap;
 `;
 
-const StyledFirstCell = styled(StyledCell)`
+const firstCellClassName = `${cellClassName} ${css`
   left: 0;
   position: sticky;
   z-index: 1;
-`;
+`}`;
+
+const trailingCellClassName = `${cellClassName} ${css`
+  border-right: none;
+  padding-left: 0;
+  width: ${SCOPE_LIST_TRAILING_CELL_WIDTH}px;
+`}`;
 
 type ScopeListRecordRowProps = {
   row: ScopeListRow;
   columns: ScopeListColumn[];
   top: number;
+  context: ScopeListCellContext;
   onOpen: (recordId: string) => void;
 };
 
 export const ScopeListRecordRow = memo(
-  ({ row, columns, top, onOpen }: ScopeListRecordRowProps) => (
-    <StyledRow
-      style={{ top }}
-      onClick={() => onOpen(row.id)}
-      data-scope-list-row
-    >
-      {columns.map((column, index) => {
-        const Cell = index === 0 ? StyledFirstCell : StyledCell;
-        const cell = row.cellByFieldName[column.fieldMetadataItem.name];
+  ({ row, columns, top, context, onOpen }: ScopeListRecordRowProps) => {
+    const record = useMemo(
+      () =>
+        ({
+          id: row.id,
+          ...Object.fromEntries(
+            Object.entries(row.cellByFieldName).map(([fieldName, cell]) => [
+              fieldName,
+              cell?.value,
+            ]),
+          ),
+        }) as ObjectRecord,
+      [row],
+    );
 
-        return (
-          <Cell
-            key={column.fieldMetadataItem.id}
-            style={{ width: column.width }}
-          >
-            {isDefined(cell) && <ScopeListCellContent cell={cell} />}
-          </Cell>
-        );
-      })}
-    </StyledRow>
-  ),
+    return (
+      <div
+        className={rowClassName}
+        style={{
+          top,
+          width: columns.reduce(
+            (width, column) => width + column.width,
+            SCOPE_LIST_TRAILING_CELL_WIDTH,
+          ),
+        }}
+        onClick={() => onOpen(row.id)}
+        data-scope-list-row
+      >
+        {columns.map((column, index) => {
+          const cell = row.cellByFieldName[column.fieldMetadataItem.name];
+
+          return (
+            <div
+              key={column.fieldMetadataItem.id}
+              className={index === 0 ? firstCellClassName : cellClassName}
+              style={{ width: column.width }}
+            >
+              {isDefined(cell) && (
+                <ScopeListCellContent
+                  record={record}
+                  cell={cell}
+                  fieldMetadataItem={column.fieldMetadataItem}
+                  isLabelIdentifier={
+                    column.fieldMetadataItem.id ===
+                    context.objectMetadataItem.labelIdentifierFieldMetadataId
+                  }
+                  context={context}
+                />
+              )}
+            </div>
+          );
+        })}
+        <div className={trailingCellClassName} />
+      </div>
+    );
+  },
 );
