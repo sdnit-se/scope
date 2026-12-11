@@ -122,23 +122,33 @@ description = "Rewrite the front end's Scope types from the Rust server's operat
 run = "cargo run -q --locked -p scope -- schema | node packages/twenty-front/scripts/scope-types.mjs > packages/twenty-front/src/generated/scope.ts"
 
 [tasks."twenty:snapshot"]
-description = "Rewrite crates/twenty/schema.sql, rows.sql and tokens.json from a real Twenty at this commit; needs an empty Postgres 16 at PG_DATABASE_URL, a Redis at REDIS_URL, a built twenty-server, port 3091 free, and pg_dump and psql 16 (or PG_DUMP and PSQL)"
+description = "Rewrite crates/twenty/schema.sql, rows.sql, tokens.json and writes.json from a real Twenty at this commit; needs an empty Postgres 16 database owned by a role that is not superuser at PG_DATABASE_URL, a superuser on the same database at SCOPE_ADMIN_DATABASE_URL, a Redis at REDIS_URL, a built twenty-server, port 3091 free, and pg_dump and psql 16 (or PG_DUMP and PSQL)"
 dir = "packages/twenty-server"
-env = { NODE_ENV = "development", APP_SECRET = "twenty-snapshot", IS_BILLING_ENABLED = "false", NODE_PORT = "3091", SERVER_URL = "http://localhost:3091", ACCESS_TOKEN_EXPIRES_IN = "100y" }
+env = { NODE_ENV = "development", APP_SECRET = "twenty-snapshot", IS_BILLING_ENABLED = "false", NODE_PORT = "3091", SERVER_URL = "http://localhost:3091", ACCESS_TOKEN_EXPIRES_IN = "100y", LOGIC_FUNCTION_TYPE = "LOCAL" }
 run = [
+  "test \"$(${PSQL:-psql} -X -At -d \"$PG_DATABASE_URL\" -c 'SELECT rolsuper FROM pg_roles WHERE rolname = current_user')\" = f || (echo 'PG_DATABASE_URL must not be a superuser, so the snapshot proves Twenty can write past the trigger' && false)",
   "node dist/database/scripts/setup-db.js",
   "node dist/command/command.js run-instance-commands --include-slow",
   "node dist/command/command.js cache:flush",
   "node dist/command/command.js workspace:seed:dev --light",
+  "cargo run -q --locked -p scope -- migrate",
+  "${PSQL:-psql} -X -q -v ON_ERROR_STOP=1 -d \"$SCOPE_ADMIN_DATABASE_URL\" < ../../crates/twenty/record.sql",
   '''
-  node dist/main.js > /dev/null 2>&1 &
-  trap "kill $!" EXIT
-  for _ in $(seq 90); do curl -sf -o /dev/null "$SERVER_URL/healthz" && break; sleep 2; done
+  up() { node dist/main.js > /dev/null 2>&1 & server=$!; for _ in $(seq 90); do curl -sf -o /dev/null "$SERVER_URL/healthz" && return; sleep 2; done; false; }
+  node dist/queue-worker/queue-worker.js > /dev/null 2>&1 & worker=$!
+  trap 'kill $server $worker' EXIT
+  up
   node ../../crates/twenty/capture.mjs ../../crates/twenty/tokens.json
+  node dist/command/command.js upgrade > /dev/null
+  kill $server && wait $server || true
+  up
+  node ../../crates/twenty/capture.mjs ../../crates/twenty/tokens.json restarted
+  person=$(node -p "require('../../crates/twenty/tokens.json').writes.person")
+  ${PSQL:-psql} -X -q -At -v ON_ERROR_STOP=1 -v person="$person" -d "$SCOPE_ADMIN_DATABASE_URL" < ../../crates/twenty/writes.sql > ../../crates/twenty/writes.json
   ''',
   '''
   ${PG_DUMP:-pg_dump} --schema-only --no-owner --no-privileges --no-comments -n 'workspace_*' -n public -n core -e '*' -d "$PG_DATABASE_URL" \
-    | grep -v -e '^\\' -e '^--' -e '^CREATE SCHEMA public;$' | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' | cat -s > ../../crates/twenty/schema.sql
+    | grep -v -e '^\\' -e '^--' -e '^CREATE SCHEMA public;$' -e 'EXECUTE FUNCTION scope\.' | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' | cat -s > ../../crates/twenty/schema.sql
   members=$(node -p "Object.values(require('../../crates/twenty/tokens.json')).map((one) => one.member).filter(Boolean).join()")
   ${PSQL:-psql} -X -q -At -v ON_ERROR_STOP=1 -v members="$members" -d "$PG_DATABASE_URL" < ../../crates/twenty/capture.sql \
     | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' > ../../crates/twenty/rows.sql

@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const { computePackageJsonChecksum } = createRequire(
@@ -49,6 +49,20 @@ const signIn = async (email) => {
   );
   return { token, member: currentUser.workspaceMember.id };
 };
+
+if (process.argv[3] === 'restarted') {
+  const captured = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  const { person, authors } = captured.writes;
+  for (const write of [
+    'mutation ($id: UUID!) { updatePerson(id: $id, data: { captureNote: "Captured: after a restart" }) { id } }',
+    'mutation ($id: UUID!) { destroyPerson(id: $id) { id } }',
+  ]) {
+    await call('graphql', captured.admin.token, write, { id: person });
+  }
+  authors.push(authors[0], null);
+  writeFileSync(process.argv[2], `${JSON.stringify(captured, null, 2)}\n`);
+  process.exit(0);
+}
 
 const admin = await signIn('tim@apple.dev');
 const metadata = (query, variables) =>
@@ -147,6 +161,7 @@ const probe = {
   relation: '5c09e7a1-0000-4000-8000-000000000004',
   inverse: '5c09e7a1-0000-4000-8000-000000000005',
   name: '5c09e7a1-0000-4000-8000-000000000006',
+  function: '5c09e7a1-0000-4000-8000-000000000007',
 };
 await metadata(
   `mutation ($input: CreateApplicationRegistrationInput!) {
@@ -160,26 +175,45 @@ await metadata(
   }`,
   { id: probe.application },
 );
+const upload = async (folder, path, text) => {
+  const form = new FormData();
+  form.append(
+    'operations',
+    JSON.stringify({
+      query: `mutation ($file: Upload!, $id: String!) {
+        uploadApplicationFile(file: $file, applicationUniversalIdentifier: $id,
+          fileFolder: ${folder}, filePath: "${path}") { id }
+      }`,
+      variables: { file: null, id: probe.application },
+    }),
+  );
+  form.append('map', JSON.stringify({ 0: ['variables.file'] }));
+  form.append('0', new Blob([text]), path);
+  const uploaded = await fetch(`${server}/metadata`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${admin.token}`, 'apollo-require-preflight': 'true' },
+    body: form,
+  }).then((response) => response.json());
+  if (uploaded.errors) throw new Error(JSON.stringify(uploaded.errors));
+};
 const packageJson = JSON.stringify({ name: 'scope-probe', version: '1.0.0' });
-const upload = new FormData();
-upload.append(
-  'operations',
-  JSON.stringify({
-    query: `mutation ($file: Upload!, $id: String!) {
-      uploadApplicationFile(file: $file, applicationUniversalIdentifier: $id,
-        fileFolder: Dependencies, filePath: "package.json") { id }
-    }`,
-    variables: { file: null, id: probe.application },
-  }),
+await upload('Dependencies', 'package.json', packageJson);
+await upload(
+  'BuiltLogicFunction',
+  'author.mjs',
+  `export async function handler(event) {
+    const title = event?.properties?.diff?.jobTitle?.after;
+    if (typeof title !== 'string' || !title.endsWith(', please')) return;
+    await fetch(process.env.TWENTY_API_URL + '/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.TWENTY_APP_APPLICATION_ACCESS_TOKEN },
+      body: JSON.stringify({
+        query: 'mutation ($id: UUID!, $title: String) { updatePerson(id: $id, data: { jobTitle: $title }) { id } }',
+        variables: { id: event.recordId, title: title.slice(0, -', please'.length) },
+      }),
+    });
+  }`,
 );
-upload.append('map', JSON.stringify({ 0: ['variables.file'] }));
-upload.append('0', new Blob([packageJson], { type: 'application/json' }), 'package.json');
-const uploaded = await fetch(`${server}/metadata`, {
-  method: 'POST',
-  headers: { authorization: `Bearer ${admin.token}`, 'apollo-require-preflight': 'true' },
-  body: upload,
-}).then((response) => response.json());
-if (uploaded.errors) throw new Error(JSON.stringify(uploaded.errors));
 await metadata(
   'mutation ($manifest: JSON!) { syncApplication(manifest: $manifest) { actions } }',
   {
@@ -193,7 +227,14 @@ await metadata(
         packageJsonChecksum: computePackageJsonChecksum(packageJson),
         yarnLockChecksum: null,
       },
-      roles: [{ universalIdentifier: probe.role, label: 'Scope probe' }],
+      roles: [
+        {
+          universalIdentifier: probe.role,
+          label: 'Scope probe',
+          canReadAllObjectRecords: true,
+          canUpdateAllObjectRecords: true,
+        },
+      ],
       objects: [
         {
           universalIdentifier: probe.object,
@@ -238,7 +279,18 @@ await metadata(
       permissionFlags: [],
       skills: [],
       agents: [],
-      logicFunctions: [],
+      logicFunctions: [
+        {
+          universalIdentifier: probe.function,
+          name: 'scope-probe-author',
+          timeoutSeconds: 30,
+          sourceHandlerPath: 'src/author.ts',
+          builtHandlerPath: 'author.mjs',
+          builtHandlerChecksum: 'author',
+          handlerName: 'handler',
+          databaseEventTriggerSettings: { eventName: 'person.updated' },
+        },
+      ],
       frontComponents: [],
       publicAssets: [],
       views: [],
@@ -291,7 +343,49 @@ await metadata(
   { id: revoked.key },
 );
 
+const graphql = (token, query, variables) => call('graphql', token, query, variables);
+const { people } = await graphql(admin.token, '{ people(first: 1) { edges { node { id } } } }');
+const subject = people.edges[0].node.id;
+const title = (token, jobTitle) =>
+  graphql(
+    token,
+    'mutation ($id: UUID!, $title: String) { updatePerson(id: $id, data: { jobTitle: $title }) { id } }',
+    { id: subject, title: jobTitle },
+  );
+await title(admin.token, 'Captured: a member');
+await title(live.token, 'Captured: an API key');
+await title(admin.token, 'Captured: an application, please');
+const titled = async () =>
+  (await graphql(admin.token, `{ person(filter: { id: { eq: "${subject}" } }) { jobTitle } }`))
+    .person.jobTitle;
+for (let tries = 0; (await titled()) !== 'Captured: an application'; tries++) {
+  if (tries === 60) throw new Error('The probe function did not write the person');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+await metadata(
+  'mutation ($input: CreateOneFieldMetadataInput!) { createOneField(input: $input) { id } }',
+  { input: { field: { objectMetadataId: person.id, type: 'TEXT', name: 'captureNote', label: 'Capture note' } } },
+);
+const { currentUser } = await metadata(
+  '{ currentUser { workspaceMember { name { firstName lastName } } } }',
+);
+const { firstName, lastName } = currentUser.workspaceMember.name;
+const { findManyApplications } = await metadata('{ findManyApplications { id universalIdentifier } }');
+const application = findManyApplications.find(
+  (one) => one.universalIdentifier === probe.application,
+).id;
+const tim = { source: 'MANUAL', member: admin.member, name: `${firstName} ${lastName}`, context: {} };
+const writes = {
+  person: subject,
+  authors: [
+    tim,
+    { source: 'API', member: null, name: 'Scope test', context: {} },
+    tim,
+    { source: 'APPLICATION', member: null, name: 'Scope probe', context: { applicationId: application } },
+  ],
+};
+
 writeFileSync(
   process.argv[2],
-  `${JSON.stringify({ admin, blind, masked, untitled, companyless, key: live, revoked }, null, 2)}\n`,
+  `${JSON.stringify({ admin, blind, masked, untitled, companyless, key: live, revoked, writes }, null, 2)}\n`,
 );
