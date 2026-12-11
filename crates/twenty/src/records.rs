@@ -15,16 +15,19 @@ const FIELDS: &str = r#"SELECT f.name, f.label, f.type AS kind, f.options::text 
   CASE WHEN ta."universalIdentifier" = $3 THEN '' ELSE '_' END || t."nameSingular" AS target_table,
   tl.name AS target_label, tl.type AS target_label_kind, o."labelSingular" AS object_label,
   CASE WHEN a."universalIdentifier" = $3 THEN '' ELSE '_' END || o."nameSingular" AS object_table,
-  f.id = o."labelIdentifierFieldMetadataId" AS is_label
+  f.id = o."labelIdentifierFieldMetadataId" AS is_label, f.settings ->> 'relationType' AS relation,
+  bf.name AS back, bf.settings ->> 'joinColumnName' AS back_column
 FROM core."objectMetadata" o
 JOIN core.application a ON a.id = o."applicationId"
 JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND {f}
 LEFT JOIN core."objectMetadata" t ON t.id = f."relationTargetObjectMetadataId"
 LEFT JOIN core.application ta ON ta.id = t."applicationId"
 LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
+LEFT JOIN core."fieldMetadata" bf ON bf.id = f."relationTargetFieldMetadataId"
 WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND {o} AND NOT o."isSystem" AND (t.id IS NULL OR {t})
   AND f.type NOT IN ('TS_VECTOR', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
-  AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE')
+  AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE'
+    OR f.settings ->> 'relationType' = 'ONE_TO_MANY' AND NOT t."isSystem" AND {bf})
 ORDER BY f."createdAt", f.name"#;
 
 const BUDGET: i64 = 2_000_000;
@@ -147,6 +150,8 @@ pub struct FieldInfo {
     pub options: Option<Vec<Choice>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relation: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -170,6 +175,9 @@ struct Meta {
     object_label: String,
     object_table: String,
     is_label: bool,
+    relation: Option<String>,
+    back: Option<String>,
+    back_column: Option<String>,
 }
 
 struct Column {
@@ -237,6 +245,24 @@ impl Meta {
             return Some(column);
         }
         match self.kind.as_str() {
+            "RELATION" if self.relation.as_deref() == Some("ONE_TO_MANY") => {
+                let label = self.target_label.as_deref()?;
+                let name = if self.target_label_kind.as_deref() == Some("FULL_NAME") {
+                    let part = |suffix| quoted(&format!("{label}{suffix}"));
+                    format!("concat_ws(' ', r.{}, r.{})", part("FirstName")?, part("LastName")?)
+                } else {
+                    format!("r.{}::text", quoted(label)?)
+                };
+                column.value = format!(
+                    r#"(SELECT CASE WHEN count(*) > 0 THEN jsonb_build_object('count', count(*), 'first',
+  jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) ORDER BY x.n) FILTER (WHERE x.n <= 5)) END
+  FROM (SELECT r.id, coalesce(btrim({name}), '') AS name, row_number() OVER (ORDER BY {} NULLS LAST, r.id) AS n
+    FROM {} r WHERE r.{} = t.id AND r."deletedAt" IS NULL) x)"#,
+                    ordered(&name),
+                    quoted(self.target_table.as_deref()?)?,
+                    quoted(self.back_column.as_deref()?)?
+                );
+            }
             "RELATION" => {
                 let alias = format!("r{index}");
                 let label = quoted(self.target_label.as_deref()?)?;
@@ -288,12 +314,19 @@ impl Meta {
 
     fn readable(&self, rights: &Rights, object: &str) -> bool {
         rights.reads_named(object, Some(&self.name))
-            && self.target.as_deref().is_none_or(|target| rights.reads_named(target, None))
+            && self.target.as_deref().is_none_or(|target| {
+                rights.reads_named(target, self.back.as_deref().filter(|_| self.many()))
+            })
+    }
+
+    fn many(&self) -> bool {
+        self.relation.as_deref() == Some("ONE_TO_MANY")
     }
 }
 
 async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta>, Refusal> {
     let sql = FIELDS
+        .replace("{bf}", &active("bf"))
         .replace("{o}", &active("o"))
         .replace("{f}", &active("f"))
         .replace("{t}", &active("t"));
@@ -337,6 +370,7 @@ pub async fn describe(
             label: field.label,
             kind: field.kind,
             target: field.target,
+            relation: field.relation,
         })
         .collect();
     Ok(Description { label, fields })
@@ -423,9 +457,13 @@ pub async fn find(
             ));
         }
         let meta = &fields[index];
-        if let Some(condition) =
-            filter::condition(&meta.kind, &meta.name, filter, member, &mut binds)?
-        {
+        if let Some(condition) = filter::condition(
+            if meta.many() { "ONE_TO_MANY" } else { &meta.kind },
+            &meta.name,
+            filter,
+            member,
+            &mut binds,
+        )? {
             filtered.push_str(&format!(" AND {condition}"));
         }
     }
