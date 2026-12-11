@@ -9,6 +9,7 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { UpgradeMigrationService } from 'src/engine/core-modules/upgrade/services/upgrade-migration.service';
 import { UpgradeSequenceReaderService } from 'src/engine/core-modules/upgrade/services/upgrade-sequence-reader.service';
+import { isUpgradeStepPastSequence } from 'src/engine/core-modules/upgrade/utils/is-upgrade-step-past-sequence.util';
 import {
   resolveEntityShapeAtUpgradeCursor,
   type ResolvedEntityShapeAtUpgradeCursor,
@@ -93,7 +94,13 @@ export class UpgradeAwareEntityMetadataAdapter implements OnModuleInit {
       const index = this.stepNameToIndex.get(lastAttempted.name);
 
       if (!isDefined(index)) {
-        nextCursor = 0;
+        nextCursor = isUpgradeStepPastSequence({
+          sequence: this.upgradeSequenceReaderService.getUpgradeSequence(),
+          stepName: lastAttempted.name,
+          scope: 'instance',
+        })
+          ? this.stepNameToIndex.size
+          : 0;
       } else {
         nextCursor = lastAttempted.status === 'completed' ? index + 1 : index;
       }

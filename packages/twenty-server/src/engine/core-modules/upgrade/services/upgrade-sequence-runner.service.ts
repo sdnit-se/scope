@@ -19,6 +19,11 @@ import {
 } from 'src/engine/core-modules/upgrade/services/upgrade-sequence-reader.service';
 import { WorkspaceCommandRunnerService } from 'src/engine/core-modules/upgrade/services/workspace-command-runner.service';
 import { formatUpgradeLog } from 'src/engine/core-modules/upgrade/utils/format-upgrade-log.util';
+import {
+  getLastUpgradeStepName,
+  isUpgradeStepPastSequence,
+  type UpgradeScope,
+} from 'src/engine/core-modules/upgrade/utils/is-upgrade-step-past-sequence.util';
 import { isUpgradeWorkspaceCursorValidForSegment } from 'src/engine/core-modules/upgrade/utils/is-upgrade-workspace-cursor-valid-for-segment.util';
 import { UpgradeAwareEntityMetadataAdapter } from 'src/engine/twenty-orm/upgrade-aware/upgrade-aware-entity-metadata.adapter';
 import { WorkspaceVersionService } from 'src/engine/workspace-manager/workspace-version/services/workspace-version.service';
@@ -253,6 +258,17 @@ export class UpgradeSequenceRunnerService {
     sequence: UpgradeStep[];
     allProvisionedWorkspaceIds: string[];
   }): Promise<number> {
+    const pastStep = await this.findStepPastSequence({
+      sequence,
+      allProvisionedWorkspaceIds,
+    });
+
+    if (isDefined(pastStep)) {
+      this.logger.log(`Database past this build (${pastStep})`);
+
+      return sequence.length;
+    }
+
     const lastAttempted =
       await this.upgradeMigrationService.getLastAttemptedCommandNameOrThrow(
         allProvisionedWorkspaceIds,
@@ -291,6 +307,61 @@ export class UpgradeSequenceRunnerService {
       default:
         assertUnreachable(lastAttemptedStep);
     }
+  }
+
+  // Safe only for the build just before the newer step, which shipped alone (CI's upgrade-step-alone).
+  private async findStepPastSequence({
+    sequence,
+    allProvisionedWorkspaceIds,
+  }: {
+    sequence: UpgradeStep[];
+    allProvisionedWorkspaceIds: string[];
+  }): Promise<string | undefined> {
+    const isPast = (stepName: string, scope: UpgradeScope) =>
+      isUpgradeStepPastSequence({ sequence, stepName, scope });
+
+    const instance =
+      await this.upgradeMigrationService.getLastAttemptedInstanceCommand();
+    const workspaces =
+      await this.upgradeMigrationService.getWorkspaceLastAttemptedCommandName(
+        allProvisionedWorkspaceIds,
+      );
+    const cursors = [
+      { scope: 'instance' as const, workspaceId: null, cursor: instance },
+      ...allProvisionedWorkspaceIds.map((workspaceId) => ({
+        scope: 'workspace' as const,
+        workspaceId,
+        cursor: workspaces.get(workspaceId),
+      })),
+    ];
+    const pastStep = cursors.find(
+      ({ scope, cursor }) => isDefined(cursor) && isPast(cursor.name, scope),
+    )?.cursor?.name;
+
+    if (!isDefined(pastStep)) {
+      return undefined;
+    }
+
+    for (const { scope, workspaceId, cursor } of cursors) {
+      const name = getLastUpgradeStepName(sequence, scope);
+      const isClean =
+        cursor?.status === 'completed' &&
+        (cursor.name === name ||
+          (isPast(cursor.name, scope) &&
+            ((cursor as { isInitial?: boolean }).isInitial === true ||
+              (await this.upgradeMigrationService.isLastAttemptCompleted({
+                name,
+                workspaceId,
+              })))));
+
+      if (!isClean) {
+        throw new Error(
+          `The database holds "${pastStep}", newer than this build, but its ${scope} cursor "${cursor?.name}" (${cursor?.status}) is not cleanly past this build's "${name}".`,
+        );
+      }
+    }
+
+    return pastStep;
   }
 
   private async validateWorkspaceCursorsAreInWorkspaceSegment({
