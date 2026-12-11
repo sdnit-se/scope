@@ -1,5 +1,6 @@
 import { RECORD_TABLE_ROW_HEIGHT } from '@/object-record/record-table/constants/RecordTableRowHeight';
 import { getRowIndexAtViewportMiddle } from '@/object-record/record-table/virtualization/utils/getRowIndexAtViewportMiddle';
+import { TABLE_VIRTUALIZATION_MAX_NUMBER_OF_ROWS_LOADED_AT_ONCE } from '@/object-record/record-table/virtualization/constants/TableVirtualizationMaxNumberOfRowsLoadedAtOnce';
 import { TABLE_VIRTUALIZATION_NUMBER_OF_OVERSCAN_PAGES } from '@/object-record/record-table/virtualization/constants/TableVirtualizationNumberOfOverscanPages';
 import { TABLE_VIRTUALIZATION_NUMBER_OF_RECORDS_PER_PAGE } from '@/object-record/record-table/virtualization/constants/TableVirtualizationNumberOfRecordsPerPage';
 
@@ -29,15 +30,22 @@ export const getVirtualizationOverscanWindow = ({
     totalNumberOfRows / TABLE_VIRTUALIZATION_NUMBER_OF_RECORDS_PER_PAGE,
   );
 
-  const overscanPageAtTop = Math.max(
-    0,
-    pageForRowIndex - TABLE_VIRTUALIZATION_NUMBER_OF_OVERSCAN_PAGES,
-  );
+  const isWholeListInWindow =
+    totalNumberOfRows <= TABLE_VIRTUALIZATION_MAX_NUMBER_OF_ROWS_LOADED_AT_ONCE;
 
-  const overscanPageAtBottom = Math.min(
-    maxPage,
-    pageForRowIndex + TABLE_VIRTUALIZATION_NUMBER_OF_OVERSCAN_PAGES,
-  );
+  const overscanPageAtTop = isWholeListInWindow
+    ? 0
+    : Math.max(
+        0,
+        pageForRowIndex - TABLE_VIRTUALIZATION_NUMBER_OF_OVERSCAN_PAGES,
+      );
+
+  const overscanPageAtBottom = isWholeListInWindow
+    ? maxPage
+    : Math.min(
+        maxPage,
+        pageForRowIndex + TABLE_VIRTUALIZATION_NUMBER_OF_OVERSCAN_PAGES,
+      );
 
   const firstRowIndexInOverscanWindow =
     overscanPageAtTop * TABLE_VIRTUALIZATION_NUMBER_OF_RECORDS_PER_PAGE;
