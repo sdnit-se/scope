@@ -1,12 +1,12 @@
 pub mod person;
+pub mod records;
 pub mod sign_in;
 mod token;
 
-use model::{CompanyId, Object, PersonId, Refusal, Rights};
+use model::{CompanyId, Object, PersonId, Rights};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::FromRow;
-use store::{Store, failed};
 use uuid::Uuid;
 
 #[derive(Serialize, JsonSchema)]
@@ -59,13 +59,6 @@ impl PersonField {
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Cursor {
-    pub name: String,
-    pub id: PersonId,
-}
-
 #[derive(FromRow)]
 struct Row {
     id: Uuid,
@@ -76,8 +69,6 @@ struct Row {
     job_title: Option<String>,
     company: Option<Uuid>,
     company_name: String,
-    #[sqlx(default)]
-    sort_name: String,
     #[sqlx(default)]
     updated_at: String,
 }
@@ -105,39 +96,4 @@ fn person(row: Row, withheld: &[PersonField], updated_at: Option<String>) -> Per
             .map(|id| Company { id: CompanyId(id), name: row.company_name }),
         updated_at: updated_at.unwrap_or(row.updated_at),
     }
-}
-
-pub struct Page {
-    pub people: Vec<Person>,
-    pub next: Option<Cursor>,
-    pub withheld: Vec<PersonField>,
-}
-
-pub async fn people(
-    store: &Store,
-    rights: &Rights,
-    search: &str,
-    after: Option<&Cursor>,
-    limit: usize,
-) -> Result<Page, Refusal> {
-    let withheld = withheld(rights);
-    let shown = |field| !withheld.contains(&field);
-    let mut rows: Vec<Row> = sqlx::query_as(include_str!("people.sql"))
-        .bind(search)
-        .bind(after.map(|cursor| cursor.id.0))
-        .bind(after.map(|cursor| cursor.name.as_str()))
-        .bind(limit as i64 + 1)
-        .bind(shown(PersonField::Emails))
-        .bind(shown(PersonField::Company))
-        .fetch_all(&store.pool)
-        .await
-        .map_err(failed)?;
-    let next = if rows.len() > limit {
-        rows.truncate(limit);
-        rows.last().map(|row| Cursor { name: row.sort_name.clone(), id: PersonId(row.id) })
-    } else {
-        None
-    };
-    let people = rows.into_iter().map(|row| person(row, &withheld, None)).collect();
-    Ok(Page { people, next, withheld })
 }

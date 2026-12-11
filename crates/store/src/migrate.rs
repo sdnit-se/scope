@@ -2,12 +2,13 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use crate::{options, workspace};
 
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("migrations/1_capture.sql"),
     include_str!("migrations/2_bridge.sql"),
     include_str!("migrations/3_write.sql"),
     include_str!("migrations/4_connect.sql"),
     include_str!("migrations/5_session.sql"),
+    include_str!("migrations/6_list.sql"),
 ];
 
 const PASSWORD: &str = "DO $$ BEGIN

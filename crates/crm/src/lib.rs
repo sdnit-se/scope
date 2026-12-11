@@ -4,36 +4,23 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use store::Store;
 use twenty::person::{PersonChanges, Settable};
-use twenty::{Cursor, Person, PersonField};
+use twenty::records::{self, DescribeObject, Description, FindRecords, FoundRecords};
+use twenty::{Person, PersonField};
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FindPeople {
-    pub search: Option<String>,
-    pub after: Option<Cursor>,
-    #[schemars(range(min = 1, max = 200))]
-    pub limit: Option<usize>,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct FoundPeople {
-    pub people: Vec<Person>,
-    pub next: Option<Cursor>,
-    pub withheld: Vec<PersonField>,
-}
-
-pub async fn find_people(
+pub async fn describe_records(
     store: Store,
     actor: Actor,
-    input: FindPeople,
-) -> Result<FoundPeople, Refusal> {
-    let limit = input.limit.unwrap_or(50);
-    if !(1..=200).contains(&limit) {
-        return Err(Refusal::new("input.invalid", "limit must be 1 to 200."));
-    }
-    let search = input.search.as_deref().unwrap_or_default().trim();
-    let page = twenty::people(&store, &actor.rights, search, input.after.as_ref(), limit).await?;
-    Ok(FoundPeople { people: page.people, next: page.next, withheld: page.withheld })
+    input: DescribeObject,
+) -> Result<Description, Refusal> {
+    records::describe(&store, &actor.rights, input).await
+}
+
+pub async fn find_records(
+    store: Store,
+    actor: Actor,
+    input: FindRecords,
+) -> Result<FoundRecords, Refusal> {
+    records::find(&store, &actor.rights, input).await
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -77,11 +64,18 @@ pub async fn update_person(
 pub fn operations() -> Vec<Operation<Store>> {
     vec![
         operation(
-            "people.find",
-            "People in the CRM, sorted by name the Swedish way, 50 to a page unless `limit` says otherwise. `search` keeps people whose name or e-mail contains it, ignoring case. Pass `next` back as `after` for the following page; `next` is null on the last page. Deleted people are left out. A field your role in Twenty may not read is null on every person and named in `withheld`, and a search does not look inside it.",
+            "records.describe",
+            "The fields of one object in the CRM, such as person, company or opportunity, that your role in Twenty may read: name, label, type, whether rows can be sorted by it, a select's options with label and colour, and a relation's target object. A list builds its columns from this.",
             Effect::Read,
-            Need::Read(Object::Person),
-            find_people,
+            Need::SignedIn,
+            describe_records,
+        ),
+        operation(
+            "records.find",
+            "Records of one object in the CRM, 50 to a page unless `limit` says otherwise (at most 2000, enough for a whole list). `object` and `fields` are the names records.describe gives; all readable fields when `fields` is left out. Each row has `id` and the fields asked for, shaped by type: composites as objects of their parts, a relation as { id, name }; an empty field is left out. `sort` orders by one field, empty values last; by default by the object's name the Swedish way. `search` keeps records whose name or e-mail contains it, ignoring case. Pass `next` back as `after` for the following page; `next` is null on the last page. Deleted records are left out. A field your role in Twenty may not read is left out of every row and named in `withheld`; a search does not look inside it, and sorting by it is refused.",
+            Effect::Read,
+            Need::SignedIn,
+            find_records,
         ),
         operation(
             "people.update",

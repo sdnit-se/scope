@@ -49,6 +49,7 @@ impl Object {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
     Read(Object),
+    SignedIn,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -62,16 +63,20 @@ pub struct Rights {
 impl Rights {
     pub fn allows(&self, need: Need) -> bool {
         match need {
-            Need::Read(object) => self.reads.iter().any(|name| name == object.name()),
+            Need::Read(object) => self.reads_named(object.name(), None),
+            Need::SignedIn => true,
         }
     }
 
     pub fn reads_field(&self, object: Object, field: &str) -> bool {
-        self.allows(Need::Read(object))
-            && !self
-                .unreadable
-                .iter()
-                .any(|(hidden, name)| hidden == object.name() && name == field)
+        self.reads_named(object.name(), Some(field))
+    }
+
+    pub fn reads_named(&self, object: &str, field: Option<&str>) -> bool {
+        self.reads.iter().any(|name| name == object)
+            && field.is_none_or(|field| {
+                !self.unreadable.iter().any(|(hidden, name)| hidden == object && name == field)
+            })
     }
 
     pub fn writes_field(&self, object: Object, field: &str) -> bool {

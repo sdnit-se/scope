@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -18,7 +19,7 @@ pub enum Effect {
 }
 
 pub type Schema = Arc<Map<String, Value>>;
-pub type Answer = Pin<Box<dyn Future<Output = Result<Value, Refusal>> + Send>>;
+pub type Answer = Pin<Box<dyn Future<Output = Result<Box<RawValue>, Refusal>> + Send>>;
 type Run<C> = Box<dyn Fn(&C, Actor, Value) -> Answer + Send + Sync>;
 
 pub struct Operation<C = ()> {
@@ -76,7 +77,7 @@ where
             Ok(input) => {
                 let answer = run(context.clone(), actor, input);
                 Box::pin(async move {
-                    serde_json::to_value(answer.await?).map_err(|_| Refusal::internal())
+                    serde_json::value::to_raw_value(&answer.await?).map_err(|_| Refusal::internal())
                 })
             }
         }),
@@ -124,7 +125,12 @@ pub struct Registry {
 }
 
 impl Registry {
-    pub async fn call(&self, actor: Actor, name: &str, input: Value) -> Result<Value, Refusal> {
+    pub async fn call(
+        &self,
+        actor: Actor,
+        name: &str,
+        input: Value,
+    ) -> Result<Box<RawValue>, Refusal> {
         let started = Instant::now();
         let caller = actor.caller;
         let answer = match self.operations.iter().find(|operation| operation.name == name) {

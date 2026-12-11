@@ -13,6 +13,7 @@ const object = (schema) => {
     ([key, value]) =>
       `  ${key}${required.has(key) ? '' : '?'}: ${type(value)};`,
   );
+  if (schema.additionalProperties === true) fields.push('  [field: string]: unknown;');
 
   return `{\n${fields.join('\n')}\n}`;
 };

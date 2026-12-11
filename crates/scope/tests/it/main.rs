@@ -2,7 +2,7 @@
 
 mod capture;
 mod db;
-mod people;
+mod records;
 mod rules;
 mod sign_in;
 mod smoke;

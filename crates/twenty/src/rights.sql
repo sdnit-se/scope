@@ -36,5 +36,5 @@ SELECT o."nameSingular"::text AS object,
     AND NOT coalesce(o."disabledObjectPermissionActions" ? 'canUpdateObjectRecords', false) AS updates,
   array(SELECT u.name::text FROM unwritable u WHERE u."objectMetadataId" = o.id) AS unwritable
 FROM role
-JOIN core."objectMetadata" o ON o."workspaceId" = $1 AND o."nameSingular" = ANY ($4)
+JOIN core."objectMetadata" o ON o."workspaceId" = $1 AND (cardinality($4::text[]) = 0 OR o."nameSingular" = ANY ($4))
 LEFT JOIN core."objectPermission" p ON p."roleId" = role.id AND p."objectMetadataId" = o.id

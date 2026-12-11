@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::http::StatusCode;
 use axum::routing::get;
 
-use model::Object;
 use ops::{Registry, schema_document};
 use serve::{Admit, Gate, router, version};
 use store::Store;
@@ -51,15 +50,13 @@ async fn api() -> Result<(), String> {
         variable("SESSION_IDLE_TIMEOUT").unwrap_or_else(|| "30d".to_owned()).into();
     let admit: Admit = Arc::new(move |token| {
         let (store, idle) = (signing_in.clone(), idle.clone());
-        Box::pin(async move {
-            twenty::sign_in::actor(&store, &token, now(), &idle, &Object::NAMES).await
-        })
+        Box::pin(async move { twenty::sign_in::actor(&store, &token, now(), &idle, &[]).await })
     });
     let origin = variable("SCOPE_ORIGIN").map(|origin| origin.trim_end_matches('/').to_owned());
     let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
     let registry = Registry {
         name: "scope",
-        instructions: "Scope is Shebang's CRM. Find people with people.find and change one with people.update.",
+        instructions: "Scope is Shebang's CRM. records.describe lists an object's fields; records.find reads its records. Change a person with people.update.",
         operations,
     };
     let health = store.clone();

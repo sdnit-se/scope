@@ -1,0 +1,240 @@
+use ops::Registry;
+use serde_json::{Value, json};
+use sqlx::{AssertSqlSafe, PgPool};
+use store::Store;
+use twenty::sign_in::actor;
+
+use crate::db::{ANNA, captured, database, now};
+
+struct Scope {
+    store: Store,
+    registry: Registry,
+    admin: PgPool,
+}
+
+async fn scope() -> Scope {
+    let database = database().await;
+    let store = Store::connect(&database.server, None).await.unwrap();
+    let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
+    let admin = PgPool::connect(&database.admin).await.unwrap();
+    Scope { store, registry: Registry { name: "scope", instructions: "", operations }, admin }
+}
+
+impl Scope {
+    async fn call(&self, who: &str, name: &str, input: Value) -> Result<Value, &'static str> {
+        let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &[]).await.unwrap();
+        let answer = self.registry.call(actor, name, input).await;
+        answer.map(|raw| serde_json::from_str(raw.get()).unwrap()).map_err(|refusal| refusal.code)
+    }
+
+    async fn find(&self, who: &str, mut input: Value) -> Result<Value, &'static str> {
+        input["object"] = json!("person");
+        self.call(who, "records.find", input).await
+    }
+}
+
+fn names(found: &Value) -> Vec<&str> {
+    let rows = found["rows"].as_array().unwrap();
+    rows.iter().map(|row| row["name"]["lastName"].as_str().unwrap_or_default()).collect()
+}
+
+#[tokio::test]
+async fn an_agent_pages_through_people_in_swedish_name_order_without_the_deleted_ones() {
+    let scope = scope().await;
+    let fields = json!(["name", "emails", "jobTitle", "company"]);
+    let first = scope.find("admin", json!({ "fields": fields, "limit": 3 })).await.unwrap();
+    assert_eq!(names(&first), ["Berg", "", "Lund"]);
+    assert_eq!(first["rows"][0]["id"], ANNA);
+    assert_eq!(first["rows"][0]["company"]["name"], "Nordkraft AB");
+    assert_eq!(first["rows"][0]["jobTitle"], "VD");
+    assert_eq!(first["rows"][0]["emails"]["primaryEmail"], "anna.berg@nordkraft.se");
+    assert_eq!(first["rows"][1]["name"]["firstName"], "  Cecilia ");
+    assert!(first["rows"][2]["emails"]["primaryEmail"].is_null());
+    assert_eq!(first["withheld"], json!([]));
+    let input = json!({ "fields": fields, "limit": 3, "after": first["next"] });
+    let second = scope.find("admin", input).await.unwrap();
+    assert_eq!(names(&second), ["Lind", "Ågren", "Holm"]);
+    assert!(second["rows"][0]["company"].is_null());
+    let input = json!({ "fields": fields, "limit": 3, "after": second["next"] });
+    let last = scope.find("admin", input).await.unwrap();
+    assert_eq!(names(&last), ["Öberg"]);
+    assert_eq!(last["next"], Value::Null);
+
+    let found = scope.find("admin", json!({ "search": " NORDKRAFT " })).await.unwrap();
+    assert_eq!(names(&found), ["Berg"]);
+    for input in [
+        json!({ "limit": 0 }),
+        json!({ "limit": 2001 }),
+        json!({ "serach": "Berg" }),
+        json!({ "fields": ["shoeSize"] }),
+        json!({ "sort": { "field": "phones" } }),
+    ] {
+        assert_eq!(scope.find("admin", input.clone()).await, Err("input.invalid"), "{input}");
+    }
+    let unknown = json!({ "object": "spaceship" });
+    assert_eq!(scope.call("admin", "records.find", unknown).await, Err("input.invalid"));
+}
+
+#[tokio::test]
+async fn a_role_that_may_not_read_an_object_or_a_field_gets_neither() {
+    let scope = scope().await;
+    assert_eq!(scope.find("blind", json!({})).await, Err("forbidden"));
+    for (who, field) in [("masked", "emails"), ("untitled", "jobTitle"), ("companyless", "company")]
+    {
+        let found = scope.find(who, json!({ "limit": 200 })).await.unwrap();
+        assert_eq!(found["withheld"], json!([field]), "{who}");
+        let rows = found["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 7, "{who}");
+        assert!(rows.iter().all(|row| row.get(field).is_none()), "{who} sees {field}");
+        let described = scope.call(who, "records.describe", json!({ "object": "person" })).await;
+        let described = described.unwrap()["fields"].to_string();
+        assert!(!described.contains(&format!(r#""name":"{field}""#)), "{who} is told of {field}");
+    }
+    let searched = scope.find("masked", json!({ "search": "anna.berg@" })).await.unwrap();
+    assert_eq!(names(&searched), Vec::<&str>::new());
+    let sorted = scope.find("masked", json!({ "sort": { "field": "emails" } })).await;
+    assert_eq!(sorted, Err("forbidden"));
+}
+
+#[tokio::test]
+async fn a_list_asks_for_its_columns_sorts_by_one_and_pages_into_the_whole_list() {
+    let scope = scope().await;
+    let input = json!({ "fields": ["name", "company"], "sort": { "field": "company", "direction": "desc" }, "limit": 2000 });
+    let rows = scope.find("admin", input).await.unwrap()["rows"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(rows[0]["company"]["name"], "Nordkraft AB");
+    assert!(rows[0].get("jobTitle").is_none());
+    assert!(rows[6].get("company").is_none(), "people without a company come last");
+    let ids = |found: Value| {
+        found["rows"].as_array().unwrap().iter().map(|row| row["id"].clone()).collect::<Vec<_>>()
+    };
+    let by_created = |limit: usize, after: &Value| json!({ "fields": [], "sort": { "field": "createdAt", "direction": "desc" }, "limit": limit, "after": after });
+    let first = scope.find("admin", by_created(3, &Value::Null)).await.unwrap();
+    let rest = scope.find("admin", by_created(2000, &first["next"])).await.unwrap();
+    let whole = ids(scope.find("admin", by_created(2000, &Value::Null)).await.unwrap());
+    assert_eq!([ids(first), ids(rest)].concat(), whole, "pages join into the whole list");
+}
+
+#[tokio::test]
+async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
+    let scope = scope().await;
+    let insert = format!(
+        r#"INSERT INTO workspace_snapshot._gadget (id, name, remark, serial, size, fits, "priceAmountMicros", "priceCurrencyCode",
+          active, weight, "madeOn", "checkedAt", "sitePrimaryLinkUrl", "manualMarkdown", "depotAddressCity", tags,
+          "contactEmailsPrimaryEmail", "keeperFirstName", "keeperLastName", "hotlinePrimaryPhoneNumber", "makerId", "holderId",
+          "createdByName", "updatedByName")
+        VALUES ('30000000-0000-4000-8000-000000000001', 'Spak', 'Ny', '40000000-0000-4000-8000-000000000001', 'SMALL', '{{SMALL,LARGE}}',
+          1500000, 'SEK', true, 2.5, '2026-12-01', '2026-12-11 10:00:00+00', 'https://spak.example', '# Manual', 'Malmö', '{{blå,röd}}',
+          'spak@example.se', 'Kim', 'Ek', '701234567', '20000000-0000-4000-8000-000000000001', '{ANNA}', 'Test', 'Test')"#
+    );
+    sqlx::raw_sql(AssertSqlSafe(insert)).execute(&scope.admin).await.unwrap();
+    let found = scope.call("admin", "records.find", json!({ "object": "gadget" })).await.unwrap();
+    let row = &found["rows"][0];
+    let expected = json!({
+        "id": "30000000-0000-4000-8000-000000000001", "name": "Spak", "remark": "Ny",
+        "serial": "40000000-0000-4000-8000-000000000001", "size": "SMALL", "fits": ["SMALL", "LARGE"],
+        "price": { "amountMicros": 1500000, "currencyCode": "SEK" }, "active": true, "weight": 2.5,
+        "madeOn": "2026-12-01", "checkedAt": "2026-12-11T10:00:00.000000Z", "site": { "primaryLinkUrl": "https://spak.example" },
+        "manual": { "markdown": "# Manual" }, "depot": { "addressCity": "Malmö" }, "tags": ["blå", "röd"],
+        "contactEmails": { "primaryEmail": "spak@example.se" }, "keeper": { "firstName": "Kim", "lastName": "Ek" },
+        "hotline": { "primaryPhoneNumber": "701234567" },
+        "maker": { "id": "20000000-0000-4000-8000-000000000001", "name": "Nordkraft AB" },
+        "holder": { "id": ANNA, "name": "Anna Berg" },
+    });
+    for (field, value) in expected.as_object().unwrap() {
+        assert_eq!(&row[field], value, "{field}");
+    }
+    let described =
+        scope.call("admin", "records.describe", json!({ "object": "gadget" })).await.unwrap();
+    let field = |name: &str| {
+        described["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(described["label"], "Gadget");
+    assert_eq!(
+        field("size")["options"][1],
+        json!({ "value": "LARGE", "label": "Large", "color": "red" })
+    );
+    assert_eq!(
+        (field("maker")["target"].clone(), field("holder")["type"].clone()),
+        (json!("company"), json!("RELATION"))
+    );
+    assert_eq!(
+        (field("price")["sortable"].clone(), field("tags")["sortable"].clone()),
+        (json!(true), json!(false))
+    );
+    let sorted = json!({ "object": "gadget", "sort": { "field": "holder" }, "fields": ["holder"] });
+    assert_eq!(
+        scope.call("admin", "records.find", sorted).await.unwrap()["rows"][0]["holder"]["name"],
+        "Anna Berg"
+    );
+}
+
+#[tokio::test]
+async fn system_objects_are_refused_but_a_relation_to_one_shows_its_name() {
+    let scope = scope().await;
+    for name in ["records.find", "records.describe"] {
+        let answer = scope.call("admin", name, json!({ "object": "workspaceMember" })).await;
+        assert_eq!(answer, Err("input.invalid"), "{name}");
+    }
+    let owner = captured("admin", "member");
+    let owned = r#"UPDATE workspace_snapshot.company SET "accountOwnerId" = $1::uuid"#;
+    sqlx::query(owned).bind(&owner).execute(&scope.admin).await.unwrap();
+    let input =
+        json!({ "object": "company", "fields": ["name", "accountOwner"], "search": "Nordkraft" });
+    let found = scope.call("admin", "records.find", input).await.unwrap();
+    assert_eq!(found["rows"][0]["accountOwner"]["id"], owner.as_str());
+    assert_eq!(found["rows"][0]["accountOwner"]["name"], "Tim Apple");
+    let gone = captured("frozen", "member");
+    sqlx::query(owned).bind(&gone).execute(&scope.admin).await.unwrap();
+    let removed = r#"UPDATE workspace_snapshot."workspaceMember" SET "deletedAt" = now() WHERE id = $1::uuid"#;
+    sqlx::query(removed).bind(&gone).execute(&scope.admin).await.unwrap();
+    let input = json!({ "object": "company", "fields": ["accountOwner"], "search": "Nordkraft" });
+    let found = scope.call("admin", "records.find", input).await.unwrap();
+    assert!(found["rows"][0].get("accountOwner").is_none(), "a removed member is not shown");
+}
+
+#[tokio::test]
+async fn what_twenty_switched_off_is_not_offered_or_served() {
+    let scope = scope().await;
+    for name in ["records.find", "records.describe"] {
+        let answer = scope.call("admin", name, json!({ "object": "task" })).await;
+        assert_eq!(answer, Err("input.invalid"), "{name} of a deactivated object");
+    }
+    let person =
+        scope.call("admin", "records.describe", json!({ "object": "person" })).await.unwrap();
+    assert!(
+        !person["fields"].to_string().contains(r#""name":"linkedinLink""#),
+        "a deactivated field"
+    );
+    assert_eq!(
+        scope.find("admin", json!({ "fields": ["linkedinLink"] })).await,
+        Err("input.invalid")
+    );
+    let gadget =
+        scope.call("admin", "records.describe", json!({ "object": "gadget" })).await.unwrap();
+    assert!(
+        !gadget["fields"].to_string().contains(r#""name":"chore""#),
+        "a relation to a deactivated object"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_stops_at_its_byte_budget_and_the_rest_follows_on_the_next_page() {
+    let scope = scope().await;
+    let big = r#"INSERT INTO workspace_snapshot._gadget (name, "manualMarkdown", "createdByName", "updatedByName")
+        SELECT 'Stor ' || g, repeat('x', 300000), 'Test', 'Test' FROM generate_series(1, 10) g"#;
+    sqlx::raw_sql(big).execute(&scope.admin).await.unwrap();
+    let page = |after: Value| json!({ "object": "gadget", "fields": ["name", "manual"], "limit": 2000, "after": after });
+    let first = scope.call("admin", "records.find", page(Value::Null)).await.unwrap();
+    let shown = first["rows"].as_array().unwrap().len();
+    assert!((1..10).contains(&shown) && first["next"].is_object(), "{shown} rows of 300 kB");
+    let rest = scope.call("admin", "records.find", page(first["next"].clone())).await.unwrap();
+    assert_eq!(shown + rest["rows"].as_array().unwrap().len(), 10);
+    assert_eq!(rest["next"], Value::Null);
+}

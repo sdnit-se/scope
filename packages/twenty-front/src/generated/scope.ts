@@ -5,15 +5,81 @@ export type Refusal = {
   updatedAt?: string | null;
 };
 
-export type Cursor = {
+export type DescribeObject = {
+  object: string;
+};
+
+export type FieldInfo = {
   name: string;
+  label: string;
+  type: string;
+  sortable: boolean;
+  options?: Choice[] | null;
+  target?: string | null;
+};
+
+export type Choice = {
+  value: string;
+  label: string;
+  color: string | null;
+};
+
+export type Description = {
+  label: string;
+  fields: FieldInfo[];
+};
+
+export type Sort = {
+  field: string;
+  direction?: Direction;
+};
+
+export type Direction = "asc" | "desc";
+
+export type Cursor = {
+  key?: string | null;
   id: string;
 };
 
-export type FindPeople = {
+export type FindRecords = {
+  object: string;
+  fields?: string[] | null;
+  sort?: Sort | null;
   search?: string | null;
   after?: Cursor | null;
   limit?: number | null;
+};
+
+export type FoundRecords = {
+  rows: {
+  id: string;
+  [field: string]: unknown;
+}[];
+  next: Cursor | null;
+  withheld: string[];
+};
+
+export type PersonChanges = {
+  name?: SetName | null;
+  jobTitle?: string | null;
+  emails?: SetEmails | null;
+};
+
+export type SetName = {
+  first: string;
+  last: string;
+};
+
+export type SetEmails = {
+  primary?: string | null;
+  additional: string[];
+};
+
+export type UpdatePerson = {
+  id: string;
+  ifUpdatedAt: string;
+  set: PersonChanges;
+  dryRun?: boolean;
 };
 
 export type Person = {
@@ -40,38 +106,9 @@ export type Company = {
   name: string;
 };
 
-export type PersonField = "emails" | "jobTitle" | "company";
-
-export type FoundPeople = {
-  people: Person[];
-  next: Cursor | null;
-  withheld: PersonField[];
-};
-
-export type PersonChanges = {
-  name?: SetName | null;
-  jobTitle?: string | null;
-  emails?: SetEmails | null;
-};
-
-export type SetName = {
-  first: string;
-  last: string;
-};
-
-export type SetEmails = {
-  primary?: string | null;
-  additional: string[];
-};
-
-export type UpdatePerson = {
-  id: string;
-  ifUpdatedAt: string;
-  set: PersonChanges;
-  dryRun?: boolean;
-};
-
 export type Settable = "name" | "jobTitle" | "emails";
+
+export type PersonField = "emails" | "jobTitle" | "company";
 
 export type UpdatedPerson = {
   person: Person;
@@ -80,6 +117,7 @@ export type UpdatedPerson = {
 };
 
 export type ScopeOperations = {
-  'people.find': { input: FindPeople; output: FoundPeople };
+  'records.describe': { input: DescribeObject; output: Description };
+  'records.find': { input: FindRecords; output: FoundRecords };
   'people.update': { input: UpdatePerson; output: UpdatedPerson };
 };

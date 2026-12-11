@@ -44,7 +44,8 @@ impl Scope {
         let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &Object::NAMES)
             .await
             .unwrap();
-        self.registry.call(actor, name, input).await.map_err(|refusal| json!(refusal))
+        let answer = self.registry.call(actor, name, input).await;
+        answer.map(|raw| serde_json::from_str(raw.get()).unwrap()).map_err(|refusal| json!(refusal))
     }
 
     async fn update(
@@ -59,9 +60,11 @@ impl Scope {
     }
 
     async fn anna(&self) -> Value {
-        let found =
-            self.call("admin", "people.find", json!({ "search": "Anna Berg" })).await.unwrap();
-        found["people"][0].clone()
+        let found = self
+            .call("admin", "records.find", json!({ "object": "person", "search": "Anna Berg" }))
+            .await
+            .unwrap();
+        found["rows"][0].clone()
     }
 
     async fn stored(&self, id: &str) -> Value {
