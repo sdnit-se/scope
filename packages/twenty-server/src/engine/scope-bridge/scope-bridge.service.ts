@@ -65,7 +65,10 @@ export class ScopeBridgeService
   ) {}
 
   async onApplicationBootstrap() {
-    if (!isDefined(this.httpAdapterHost.httpAdapter)) {
+    if (
+      !isDefined(this.httpAdapterHost.httpAdapter) ||
+      isDefined(this.client)
+    ) {
       return;
     }
 
