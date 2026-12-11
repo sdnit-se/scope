@@ -5,7 +5,10 @@ import { type ScopeBridgeService } from 'src/engine/scope-bridge/scope-bridge.se
 import { type WorkspaceEventEmitter } from 'src/engine/workspace-event-emitter/workspace-event-emitter';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
 
-const MIGRATIONS = join(__dirname, '../../../../../../../crates/store/src/migrations');
+const MIGRATIONS = join(
+  __dirname,
+  '../../../../../../../crates/store/src/migrations',
+);
 
 type Container = {
   container: {
@@ -16,7 +19,6 @@ type Container = {
   };
 };
 
-// The server runs in jest's global setup, whose classes are not this file's, so providers are found by name
 const provider = <TProvider>(name: string): TProvider => {
   for (const module of (global.app as unknown as Container).container
     .getModules()
