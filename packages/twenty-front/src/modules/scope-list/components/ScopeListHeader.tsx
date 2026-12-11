@@ -1,0 +1,86 @@
+import { styled } from '@linaria/react';
+import { IconArrowDown, IconArrowUp, useIcons } from 'twenty-ui/icon';
+import { themeCssVariables } from 'twenty-ui/theme';
+
+import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
+import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
+import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
+
+const StyledHeader = styled.div`
+  display: flex;
+  height: ${SCOPE_LIST_ROW_HEIGHT}px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+`;
+
+const StyledHeaderCell = styled.div`
+  align-items: center;
+  background: ${themeCssVariables.background.primary};
+  border-bottom: 1px solid ${themeCssVariables.border.color.light};
+  border-right: 1px solid ${themeCssVariables.border.color.light};
+  box-sizing: border-box;
+  color: ${themeCssVariables.font.color.tertiary};
+  cursor: pointer;
+  display: flex;
+  flex-shrink: 0;
+  font-weight: ${themeCssVariables.font.weight.medium};
+  gap: ${themeCssVariables.spacing[1]};
+  padding: 0 ${themeCssVariables.spacing[2]};
+
+  &:hover {
+    background: ${themeCssVariables.background.transparent.light};
+  }
+`;
+
+const StyledFirstHeaderCell = styled(StyledHeaderCell)`
+  left: 0;
+  position: sticky;
+  z-index: 1;
+`;
+
+const StyledLabel = styled.span`
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`;
+
+type ScopeListHeaderProps = {
+  columns: ScopeListColumn[];
+  sortedFieldName: string | undefined;
+  isDescending: boolean;
+  onSort: (fieldMetadataItem: FieldMetadataItem) => void;
+};
+
+export const ScopeListHeader = ({
+  columns,
+  sortedFieldName,
+  isDescending,
+  onSort,
+}: ScopeListHeaderProps) => {
+  const { getIcon } = useIcons();
+
+  return (
+    <StyledHeader>
+      {columns.map(({ fieldMetadataItem, width }, index) => {
+        const Cell = index === 0 ? StyledFirstHeaderCell : StyledHeaderCell;
+        const FieldIcon = getIcon(fieldMetadataItem.icon);
+        const SortIcon = isDescending ? IconArrowDown : IconArrowUp;
+
+        return (
+          <Cell
+            key={fieldMetadataItem.id}
+            style={{ width }}
+            onClick={() => onSort(fieldMetadataItem)}
+          >
+            <FieldIcon size={16} />
+            <StyledLabel>{fieldMetadataItem.label}</StyledLabel>
+            {fieldMetadataItem.name === sortedFieldName && (
+              <SortIcon size={14} />
+            )}
+          </Cell>
+        );
+      })}
+    </StyledHeader>
+  );
+};
