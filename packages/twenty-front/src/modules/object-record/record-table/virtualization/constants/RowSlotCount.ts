@@ -1,1 +1,1 @@
-export const ROW_SLOT_COUNT = 240;
+export const ROW_SLOT_COUNT = 70;

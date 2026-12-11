@@ -12,7 +12,7 @@ describe('getRowSlotWindow', () => {
         viewportHeight: VIEWPORT_HEIGHT,
         totalNumberOfRows: 1000,
       }),
-    ).toEqual({ firstRowIndex: 0, lastRowIndex: 239 });
+    ).toEqual({ firstRowIndex: 0, lastRowIndex: 69 });
   });
 
   it('centers the window on the middle of the viewport', () => {
@@ -22,7 +22,7 @@ describe('getRowSlotWindow', () => {
         viewportHeight: VIEWPORT_HEIGHT,
         totalNumberOfRows: 1000,
       }),
-    ).toEqual({ firstRowIndex: 390, lastRowIndex: 629 });
+    ).toEqual({ firstRowIndex: 475, lastRowIndex: 544 });
   });
 
   it('ends at the last row when scrolled to the bottom', () => {
@@ -32,7 +32,7 @@ describe('getRowSlotWindow', () => {
         viewportHeight: VIEWPORT_HEIGHT,
         totalNumberOfRows: 1000,
       }),
-    ).toEqual({ firstRowIndex: 760, lastRowIndex: 999 });
+    ).toEqual({ firstRowIndex: 930, lastRowIndex: 999 });
   });
 
   it('covers every row when there are fewer rows than slots', () => {
