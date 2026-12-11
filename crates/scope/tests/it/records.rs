@@ -42,7 +42,11 @@ fn names(found: &Value) -> Vec<&str> {
 async fn an_agent_pages_through_people_in_swedish_name_order_without_the_deleted_ones() {
     let scope = scope().await;
     let fields = json!(["name", "emails", "jobTitle", "company"]);
-    let first = scope.find("admin", json!({ "fields": fields, "limit": 3 })).await.unwrap();
+    let by_name = json!({ "field": "name" });
+    let first = scope
+        .find("admin", json!({ "fields": fields, "sort": by_name, "limit": 3 }))
+        .await
+        .unwrap();
     assert_eq!(names(&first), ["Berg", "", "Lund"]);
     assert_eq!(first["rows"][0]["id"], ANNA);
     assert_eq!(first["rows"][0]["company"]["name"], "Nordkraft AB");
@@ -51,11 +55,11 @@ async fn an_agent_pages_through_people_in_swedish_name_order_without_the_deleted
     assert_eq!(first["rows"][1]["name"]["firstName"], "  Cecilia ");
     assert!(first["rows"][2]["emails"]["primaryEmail"].is_null());
     assert_eq!(first["withheld"], json!([]));
-    let input = json!({ "fields": fields, "limit": 3, "after": first["next"] });
+    let input = json!({ "fields": fields, "sort": by_name, "limit": 3, "after": first["next"] });
     let second = scope.find("admin", input).await.unwrap();
     assert_eq!(names(&second), ["Lind", "Ågren", "Holm"]);
     assert!(second["rows"][0]["company"].is_null());
-    let input = json!({ "fields": fields, "limit": 3, "after": second["next"] });
+    let input = json!({ "fields": fields, "sort": by_name, "limit": 3, "after": second["next"] });
     let last = scope.find("admin", input).await.unwrap();
     assert_eq!(names(&last), ["Öberg"]);
     assert_eq!(last["next"], Value::Null);
@@ -237,4 +241,24 @@ async fn an_answer_stops_at_its_byte_budget_and_the_rest_follows_on_the_next_pag
     let rest = scope.call("admin", "records.find", page(first["next"].clone())).await.unwrap();
     assert_eq!(shown + rest["rows"].as_array().unwrap().len(), 10);
     assert_eq!(rest["next"], Value::Null);
+}
+
+#[tokio::test]
+async fn by_default_rows_come_in_twentys_manual_order() {
+    let scope = scope().await;
+    let placed = r#"UPDATE workspace_snapshot.person SET position = CASE "nameLastName"
+        WHEN 'Öberg' THEN 1 WHEN 'Berg' THEN 2 WHEN 'Lund' THEN 3 ELSE 9 END"#;
+    sqlx::raw_sql(placed).execute(&scope.admin).await.unwrap();
+    let found = scope.find("admin", json!({ "fields": ["name"], "limit": 2000 })).await.unwrap();
+    let order = names(&found);
+    assert_eq!(order[..3], ["Öberg", "Berg", "Lund"], "{order:?}");
+    let first = scope.find("admin", json!({ "fields": ["name"], "limit": 5 })).await.unwrap();
+    let rest =
+        scope.find("admin", json!({ "fields": ["name"], "after": first["next"] })).await.unwrap();
+    assert_eq!([names(&first), names(&rest)].concat(), order, "pages join under the manual order");
+    let described =
+        scope.call("admin", "records.describe", json!({ "object": "person" })).await.unwrap();
+    let position =
+        described["fields"].as_array().unwrap().iter().find(|field| field["name"] == "position");
+    assert_eq!(position.unwrap()["sortable"], true);
 }
