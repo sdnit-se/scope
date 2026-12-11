@@ -70,9 +70,13 @@ async fn main() -> ExitCode {
     tracing_subscriber::registry().with(fmt::layer().json().with_filter(ours)).init();
     let answer = match std::env::args().nth(1).as_deref() {
         Some("api") => api().await,
+        Some("migrate") => match required("SCOPE_ADMIN_DATABASE_URL") {
+            Ok(url) => store::migrate(&url).await,
+            Err(reason) => Err(reason),
+        },
         Some("schema") => writeln!(std::io::stdout(), "{:#}", schema_document(&crm::operations()))
             .map_err(|error| error.to_string()),
-        _ => Err("usage: scope api | scope schema".to_owned()),
+        _ => Err("usage: scope api | scope migrate | scope schema".to_owned()),
     };
     match answer {
         Ok(()) => ExitCode::SUCCESS,
