@@ -56,6 +56,7 @@ export type FindRecords = {
   after?: Cursor | null;
   limit?: number | null;
   filters?: Filter[] | null;
+  deletedSince?: string | null;
 };
 
 export type FoundRecords = {
@@ -65,6 +66,7 @@ export type FoundRecords = {
 }[];
   next: Cursor | null;
   withheld: string[];
+  deleted?: string[] | null;
 };
 
 export type PersonChanges = {
