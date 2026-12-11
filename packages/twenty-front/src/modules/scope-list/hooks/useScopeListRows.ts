@@ -1,6 +1,6 @@
 import { isString } from '@sniptt/guards';
 import { useContext, useEffect, useState } from 'react';
-import { FieldMetadataType, RelationType } from 'twenty-shared/types';
+import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 
 import { OBJECT_RECORD_OPERATION_BROWSER_EVENT_NAME } from '@/browser-event/constants/ObjectRecordOperationBrowserEventName';
@@ -25,9 +25,7 @@ const POLL_OVERLAP_IN_MS = 10_000;
 const ROWS_PER_POLL = 2000;
 
 const isServedByScope = (fieldMetadataItem: FieldMetadataItem) =>
-  fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION &&
-  (fieldMetadataItem.type !== FieldMetadataType.RELATION ||
-    fieldMetadataItem.relation?.type === RelationType.MANY_TO_ONE);
+  fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION;
 
 export type ScopeListRowsState =
   | { status: 'loading' }

@@ -1,6 +1,10 @@
 import { css } from '@linaria/core';
 import { isObject } from '@sniptt/guards';
-import { CoreObjectNameSingular, FieldMetadataType } from 'twenty-shared/types';
+import {
+  CoreObjectNameSingular,
+  FieldMetadataType,
+  RelationType,
+} from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
 
@@ -114,10 +118,12 @@ const RecordAvatarChip = ({
   );
 };
 
+type RelatedRecord = { id: string; name: string; image?: unknown };
+
 // A relation is served as { id, name, image? }, image in the target's image field's own form; the chip's record
 // is rebuilt from it, and a member from the front end's list
 const relationRecord = (
-  value: { id: string; name: string; image?: unknown },
+  value: RelatedRecord,
   targetNameSingular: string,
   context: ScopeListCellContext,
 ): ObjectRecord => {
@@ -192,12 +198,12 @@ export const ScopeListCellContent = ({
         return null;
       }
 
-      const target = value as { id: string; name: string; image?: unknown };
       const isMember =
         targetNameSingular === CoreObjectNameSingular.WorkspaceMember;
 
-      return (
+      const toChip = (target: RelatedRecord) => (
         <RecordAvatarChip
+          key={target.id}
           objectNameSingular={targetNameSingular}
           record={relationRecord(target, targetNameSingular, context)}
           variant={isMember ? 'plain' : 'soft'}
@@ -208,6 +214,15 @@ export const ScopeListCellContent = ({
           }
           context={context}
         />
+      );
+
+      // A one-to-many relation's first five, each at its own width and clipped by the cell, as the table draws them
+      return fieldMetadataItem.relation?.type === RelationType.ONE_TO_MANY ? (
+        <div className={tagsClassName}>
+          {((value as { first?: RelatedRecord[] }).first ?? []).map(toChip)}
+        </div>
+      ) : (
+        toChip(value as RelatedRecord)
       );
     }
     case FieldMetadataType.ACTOR: {
