@@ -1,6 +1,7 @@
 use model::{CompanyId, PersonId, Refusal};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
 use store::{Store, failed};
 use uuid::Uuid;
 
@@ -28,7 +29,17 @@ pub struct Cursor {
     pub id: PersonId,
 }
 
-type Row = (Uuid, String, String, Option<String>, Option<String>, Option<Uuid>, String, String);
+#[derive(FromRow)]
+struct Row {
+    id: Uuid,
+    first_name: String,
+    last_name: String,
+    email: Option<String>,
+    job_title: Option<String>,
+    company: Option<Uuid>,
+    company_name: String,
+    sort_name: String,
+}
 
 pub async fn people(
     store: &Store,
@@ -46,19 +57,19 @@ pub async fn people(
         .map_err(failed)?;
     let next = if rows.len() > limit {
         rows.truncate(limit);
-        rows.last().map(|row| Cursor { name: row.7.clone(), id: PersonId(row.0) })
+        rows.last().map(|row| Cursor { name: row.sort_name.clone(), id: PersonId(row.id) })
     } else {
         None
     };
     let people = rows
         .into_iter()
-        .map(|(id, first_name, last_name, email, job_title, company, company_name, _)| Person {
-            id: PersonId(id),
-            first_name,
-            last_name,
-            email,
-            job_title,
-            company: company.map(|id| Company { id: CompanyId(id), name: company_name }),
+        .map(|row| Person {
+            id: PersonId(row.id),
+            first_name: row.first_name,
+            last_name: row.last_name,
+            email: row.email,
+            job_title: row.job_title,
+            company: row.company.map(|id| Company { id: CompanyId(id), name: row.company_name }),
         })
         .collect();
     Ok((people, next))

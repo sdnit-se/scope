@@ -25,9 +25,14 @@ pub struct Operation<C = ()> {
     pub name: &'static str,
     pub description: &'static str,
     pub effect: Effect,
-    pub input: Schema,
-    pub output: Schema,
+    pub input: Shape,
+    pub output: Shape,
     run: Run<C>,
+}
+
+pub struct Shape {
+    pub named: Schema,
+    pub inlined: Schema,
 }
 
 fn schema<T: JsonSchema>(settings: SchemaSettings) -> Schema {
@@ -35,6 +40,11 @@ fn schema<T: JsonSchema>(settings: SchemaSettings) -> Schema {
         Value::Object(object) => Arc::new(object),
         _ => Arc::default(),
     }
+}
+
+fn shape<T: JsonSchema>(settings: SchemaSettings) -> Shape {
+    let inlined = settings.clone().with(|settings| settings.inline_subschemas = true);
+    Shape { named: schema::<T>(settings), inlined: schema::<T>(inlined) }
 }
 
 pub fn operation<C, I, O, F, Fut>(
@@ -54,8 +64,8 @@ where
         name,
         description,
         effect,
-        input: schema::<I>(SchemaSettings::draft2020_12()),
-        output: schema::<O>(SchemaSettings::draft2020_12().for_serialize()),
+        input: shape::<I>(SchemaSettings::draft2020_12()),
+        output: shape::<O>(SchemaSettings::draft2020_12().for_serialize()),
         run: Box::new(move |context, actor, input| match serde_json::from_value(input) {
             Err(error) => {
                 Box::pin(async move { Err(Refusal::new("input.invalid", error.to_string())) })
@@ -92,8 +102,8 @@ pub fn schema_document<C>(operations: &[Operation<C>]) -> Value {
                 "name": operation.name,
                 "description": operation.description,
                 "effect": operation.effect,
-                "input": *operation.input,
-                "output": *operation.output,
+                "input": *operation.input.named,
+                "output": *operation.output.named,
             })
         })
         .collect();

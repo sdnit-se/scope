@@ -10,11 +10,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use model::{Actor, Refusal};
-use ops::{Effect, Registry, Schema};
+use ops::{Effect, Registry};
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, JsonObject,
-    ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
-    Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -83,29 +83,6 @@ async fn over_http(
 #[derive(Clone)]
 struct Mcp(Arc<Registry>);
 
-fn inlined(value: &Value, defs: &Value) -> Value {
-    match value {
-        Value::Object(object) => match object.get("$ref").and_then(Value::as_str) {
-            Some(reference) => inlined(&defs[reference.trim_start_matches("#/$defs/")], defs),
-            None => object
-                .iter()
-                .filter(|(key, _)| *key != "$defs")
-                .map(|(key, value)| (key.clone(), inlined(value, defs)))
-                .collect(),
-        },
-        Value::Array(items) => items.iter().map(|item| inlined(item, defs)).collect(),
-        _ => value.clone(),
-    }
-}
-
-fn flat(schema: &Schema) -> Arc<JsonObject> {
-    let defs = schema.get("$defs").cloned().unwrap_or_default();
-    match inlined(&Value::Object((**schema).clone()), &defs) {
-        Value::Object(object) => Arc::new(object),
-        _ => Arc::default(),
-    }
-}
-
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -128,8 +105,8 @@ impl ServerHandler for Mcp {
             .iter()
             .map(|operation| {
                 let read = operation.effect == Effect::Read;
-                Tool::new(operation.name, operation.description, flat(&operation.input))
-                    .with_raw_output_schema(flat(&operation.output))
+                Tool::new(operation.name, operation.description, operation.input.inlined.clone())
+                    .with_raw_output_schema(operation.output.inlined.clone())
                     .with_annotations(
                         ToolAnnotations::new()
                             .read_only(read)

@@ -1,6 +1,7 @@
-SELECT p.id, coalesce(btrim(p."nameFirstName"), ''), coalesce(btrim(p."nameLastName"), ''),
-  nullif(btrim(p."emailsPrimaryEmail"), ''), nullif(btrim(p."jobTitle"), ''),
-  c.id, coalesce(btrim(c.name), ''), k.name::text
+SELECT p.id, coalesce(btrim(p."nameFirstName"), '') AS first_name,
+  coalesce(btrim(p."nameLastName"), '') AS last_name, nullif(btrim(p."emailsPrimaryEmail"), '') AS email,
+  nullif(btrim(p."jobTitle"), '') AS job_title, c.id AS company, coalesce(btrim(c.name), '') AS company_name,
+  k.name::text AS sort_name
 FROM person p
 LEFT JOIN company c ON c.id = p."companyId" AND c."deletedAt" IS NULL
 CROSS JOIN LATERAL (

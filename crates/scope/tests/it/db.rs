@@ -33,8 +33,7 @@ pub async fn twenty() -> String {
     url.set_path(&name);
     let database = PgPool::connect(url.as_str()).await.unwrap();
     let setup = format!(
-        "DROP SCHEMA public CASCADE;
-        {}
+        "{}
         SET search_path = workspace_snapshot, public;
         {PEOPLE}
         GRANT USAGE ON SCHEMA workspace_snapshot TO scope_reader;
