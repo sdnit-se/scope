@@ -164,7 +164,7 @@ where
     } else {
         transaction.rollback().await.map_err(failed)?;
     }
-    tracing::info!(request, object, record = %change.id, ?changed, dry_run = change.dry_run, "written");
+    tracing::info!(target: "store", request, object, record = %change.id, ?changed, dry_run = change.dry_run, "written");
     Ok(Written { row, changed, updated_at })
 }
 
