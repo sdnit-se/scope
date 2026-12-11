@@ -9,7 +9,7 @@ use axum::routing::get;
 
 use model::Object;
 use ops::{Registry, schema_document};
-use serve::{Admit, router, version};
+use serve::{Admit, Gate, router, version};
 use store::Store;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
@@ -47,10 +47,15 @@ async fn api() -> Result<(), String> {
     let password = secret("SCOPE_DATABASE_PASSWORD_FILE")?;
     let store = Store::connect(&required("SCOPE_DATABASE_URL")?, password.as_deref()).await?;
     let signing_in = store.clone();
+    let idle: Arc<str> =
+        variable("SESSION_IDLE_TIMEOUT").unwrap_or_else(|| "30d".to_owned()).into();
     let admit: Admit = Arc::new(move |token| {
-        let store = signing_in.clone();
-        Box::pin(async move { twenty::sign_in::actor(&store, &token, now(), &Object::NAMES).await })
+        let (store, idle) = (signing_in.clone(), idle.clone());
+        Box::pin(async move {
+            twenty::sign_in::actor(&store, &token, now(), &idle, &Object::NAMES).await
+        })
     });
+    let origin = variable("SCOPE_ORIGIN").map(|origin| origin.trim_end_matches('/').to_owned());
     let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
     let registry = Registry {
         name: "scope",
@@ -72,7 +77,7 @@ async fn api() -> Result<(), String> {
         .await
         .map_err(|error| format!("SCOPE_LISTEN {address} cannot be bound: {error}"))?;
     tracing::info!(address, "listening");
-    let app = router(registry, admit)
+    let app = router(registry, Gate { admit, origin })
         .route("/healthz", healthz)
         .route("/version", version(variable("SCOPE_REVISION")));
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;

@@ -41,8 +41,9 @@ async fn scope() -> Scope {
 
 impl Scope {
     async fn call(&self, who: &str, name: &str, input: Value) -> Result<Value, Value> {
-        let actor =
-            actor(&self.store, &captured(who, "token"), now(), &Object::NAMES).await.unwrap();
+        let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &Object::NAMES)
+            .await
+            .unwrap();
         self.registry.call(actor, name, input).await.map_err(|refusal| json!(refusal))
     }
 
