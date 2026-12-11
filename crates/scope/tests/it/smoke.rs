@@ -8,6 +8,8 @@ use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::db::{ANNA, captured, database};
 
+const REVISION: &str = "8e45ca25267baae4517d000dcb8d20208abf667a";
+
 struct Running {
     child: Child,
     base: String,
@@ -35,6 +37,7 @@ async fn serve(url: &str, password: Option<&PathBuf>) -> Running {
         .arg("api")
         .env("SCOPE_DATABASE_URL", url)
         .env("SCOPE_LISTEN", address.to_string())
+        .env("SCOPE_REVISION", REVISION)
         .stdout(std::fs::File::create(&log).unwrap());
     if let Some(password) = password {
         command.env("SCOPE_DATABASE_PASSWORD_FILE", password);
@@ -161,6 +164,8 @@ async fn health_answers_without_sign_in_and_follows_whether_the_database_can_be_
     let database = database().await;
     let server = serve(&database.server, None).await;
     health(&server, 200).await;
+    let version = reqwest::get(format!("{}/version", server.base)).await.unwrap();
+    assert_eq!(version.json::<Value>().await.unwrap(), json!({ "revision": REVISION }));
     let name = Url::parse(&database.admin).unwrap().path().trim_start_matches('/').to_owned();
     let maintenance = std::env::var("SCOPE_TEST_DATABASE_URL").unwrap();
     let maintenance = PgPool::connect(&maintenance).await.unwrap();
