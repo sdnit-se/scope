@@ -19,6 +19,7 @@ const rowClassName = css`
   height: ${SCOPE_LIST_ROW_HEIGHT}px;
   left: 0;
   position: absolute;
+  width: 100%;
 
   &:hover > * {
     background: ${themeCssVariables.background.transparent.lighter};
@@ -47,8 +48,10 @@ const firstCellClassName = `${cellClassName} ${css`
   z-index: 1;
 `}`;
 
+// Grows to the scroller's edge when the columns end before it, as the table's last empty column does
 const trailingCellClassName = `${cellClassName} ${css`
   border-right: none;
+  flex-grow: 1;
   padding-left: 0;
   width: ${SCOPE_LIST_TRAILING_CELL_WIDTH}px;
 `}`;
@@ -80,13 +83,7 @@ export const ScopeListRecordRow = memo(
     return (
       <div
         className={rowClassName}
-        style={{
-          top,
-          width: columns.reduce(
-            (width, column) => width + column.width,
-            SCOPE_LIST_TRAILING_CELL_WIDTH,
-          ),
-        }}
+        style={{ top }}
         onClick={() => onOpen(row.id)}
         data-scope-list-row
       >
