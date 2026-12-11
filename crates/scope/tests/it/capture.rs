@@ -133,18 +133,49 @@ async fn as_server(
     transaction.commit().await.map_err(|error| error.to_string())
 }
 
+fn stamp(author: &Value) -> String {
+    format!(
+        r#""updatedAt" = now(), "updatedBySource" = '{}', "updatedByWorkspaceMemberId" = '{}', "updatedByName" = '{}'"#,
+        author["source"].as_str().unwrap(),
+        author["member"].as_str().unwrap(),
+        author["name"].as_str().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn twenty_may_claim_and_clear_a_scope_write_to_hand_itself_the_event() {
+    let (writes, authors, person) = captured();
+    let database = database().await;
+    seeded(&database, &writes[0].0).await;
+    let set = format!(r#""jobTitle" = 'Bridged', {}"#, stamp(&authors[0]));
+    as_server(&database, person, "SET LOCAL scope.actor = 'member'", &set).await.unwrap();
+    let twenty = PgPool::connect(&database.twenty).await.unwrap();
+    let mut claim = twenty.begin().await.unwrap();
+    let (event, member): (i64, Option<Uuid>) = sqlx::query_as(
+        "SELECT e.id, h.actor_member FROM scope.event e JOIN scope.history h ON h.id = e.history_id
+        WHERE e.new_row IS NOT NULL ORDER BY e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED",
+    )
+    .fetch_one(&mut *claim)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE scope.event SET old_row = NULL, new_row = NULL, bridged_at = now() WHERE id = $1",
+    )
+    .bind(event)
+    .execute(&mut *claim)
+    .await
+    .unwrap();
+    claim.commit().await.unwrap();
+    assert_eq!(member, authors[0]["member"].as_str().map(|member| member.parse().unwrap()));
+}
+
 #[tokio::test]
 async fn the_scope_server_may_write_a_person_only_as_a_named_actor_who_stamps_it() {
     let (writes, authors, person) = captured();
     let database = database().await;
     let (admin, _) = seeded(&database, &writes[0].0).await;
     let tim = &authors[0];
-    let stamp = format!(
-        r#""updatedAt" = now(), "updatedBySource" = '{}', "updatedByWorkspaceMemberId" = '{}', "updatedByName" = '{}'"#,
-        tim["source"].as_str().unwrap(),
-        tim["member"].as_str().unwrap(),
-        tim["name"].as_str().unwrap(),
-    );
+    let stamp = stamp(tim);
     let unnamed = format!(r#""jobTitle" = 'Unnamed', {stamp}"#);
     let unnamed = as_server(&database, person, "SELECT 1", &unnamed).await;
     assert!(unnamed.is_err_and(|error| error.contains("names no actor")));
