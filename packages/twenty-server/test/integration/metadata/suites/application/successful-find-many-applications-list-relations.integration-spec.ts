@@ -54,7 +54,6 @@ describe('findManyApplications with list relations should succeed', () => {
     const { data, errors } = await findManyApplications({
       gqlFields: `
         id
-        agents { id }
         frontComponents { id }
         commandMenuItems { id }
         settingsMenuItems { id }
@@ -76,7 +75,6 @@ describe('findManyApplications with list relations should succeed', () => {
     for (const otherApplication of otherApplications) {
       expect(otherApplication).toEqual({
         id: otherApplication.id,
-        agents: [],
         frontComponents: [],
         commandMenuItems: [],
         settingsMenuItems: [],

@@ -15,7 +15,6 @@ export type ApplicationWithResources = {
   universalIdentifier: string;
   applicationRegistrationId: string;
   logicFunctionId: string;
-  workflowActionLogicFunctionId: string;
   frontComponentId: string;
   connectionProviderName: string;
 };
@@ -69,7 +68,6 @@ export const setupApplicationWithResources = async ({
   const applicationUniversalIdentifier = uuidv4();
   const roleUniversalIdentifier = uuidv4();
   const logicFunctionUniversalIdentifier = uuidv4();
-  const workflowActionLogicFunctionUniversalIdentifier = uuidv4();
   const frontComponentUniversalIdentifier = uuidv4();
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const connectionProviderName = `${slug}-provider`;
@@ -135,15 +133,6 @@ export const setupApplicationWithResources = async ({
               isAuthRequired: true,
             },
           },
-          {
-            universalIdentifier: workflowActionLogicFunctionUniversalIdentifier,
-            name: `${slug}-workflow-action`,
-            description: 'Runs as a workflow step',
-            handlerName: 'handler',
-            sourceHandlerPath: 'src/workflow-action.ts',
-            builtHandlerPath: 'dist/workflow-action.mjs',
-            builtHandlerChecksum: 'workflow-action-checksum',
-          },
         ],
         frontComponents: [
           {
@@ -197,15 +186,11 @@ export const setupApplicationWithResources = async ({
     [SHARED_DEPENDENCIES_BUILT_PATH, 'a'.repeat(64), application.id],
   );
 
-  const [logicFunctionId, workflowActionLogicFunctionId, frontComponentId] =
+  const [logicFunctionId, frontComponentId] =
     await Promise.all([
       findIdByUniversalIdentifier({
         table: 'logicFunction',
         universalIdentifier: logicFunctionUniversalIdentifier,
-      }),
-      findIdByUniversalIdentifier({
-        table: 'logicFunction',
-        universalIdentifier: workflowActionLogicFunctionUniversalIdentifier,
       }),
       findIdByUniversalIdentifier({
         table: 'frontComponent',
@@ -218,7 +203,6 @@ export const setupApplicationWithResources = async ({
     universalIdentifier: applicationUniversalIdentifier,
     applicationRegistrationId: application.applicationRegistrationId,
     logicFunctionId,
-    workflowActionLogicFunctionId,
     frontComponentId,
     connectionProviderName,
   };

@@ -276,9 +276,6 @@ describe('roles permissions', () => {
                 workspaceMembers {
                   id
                 }
-                agents {
-                  id
-                }
                 apiKeys {
                   id
                 }
@@ -298,7 +295,6 @@ describe('roles permissions', () => {
         const roles: {
           id: string;
           workspaceMembers: { id: string }[];
-          agents: { id: string }[];
           apiKeys: { id: string }[];
         }[] = resp.body.data.getRoles;
 
@@ -308,7 +304,6 @@ describe('roles permissions', () => {
         expect(relationsRole).toMatchObject({
           id: relationsRoleId,
           workspaceMembers: [],
-          agents: [],
           apiKeys: [{ id: relationsApiKeyId }],
         });
 

@@ -146,7 +146,7 @@ describe('On-demand logic function execution from a session', () => {
       });
     });
 
-    it('should refuse to run a function that is not a workflow action', async () => {
+    it('should refuse to run a function of the installed application', async () => {
       const { errors } = await executeLogicFunction({
         input: { id: installedApplication.logicFunctionId, payload: {} },
         expectToFail: true,
@@ -159,27 +159,6 @@ describe('On-demand logic function execution from a session', () => {
       ).toBe(false);
     });
 
-    it('should run a function exposed as a workflow action', async () => {
-      const { data } = await executeLogicFunction({
-        input: {
-          id: installedApplication.workflowActionLogicFunctionId,
-          payload: {},
-        },
-        expectToFail: false,
-      });
-
-      expect(data.executeOneLogicFunction.data).toEqual({ ran: true });
-      expect(executeSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          logicFunctionId: installedApplication.workflowActionLogicFunctionId,
-        }),
-      );
-      expect(
-        await findCanRunOnDemand(
-          installedApplication.workflowActionLogicFunctionId,
-        ),
-      ).toBe(true);
-    });
 
     it('should refuse to read the function source from the custom application folder', async () => {
       const { errors } = await getLogicFunctionSourceCode({

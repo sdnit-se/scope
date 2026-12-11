@@ -360,22 +360,6 @@ export const ADMINISTRATION_OPERATION_QUERY_FACTORIES = {
       },
     },
   }),
-  assignRoleToAgent: () => ({
-    query: gql`
-      mutation AssignRoleToAgent($agentId: UUID!, $roleId: UUID!) {
-        assignRoleToAgent(agentId: $agentId, roleId: $roleId)
-      }
-    `,
-    variables: { agentId: PLACEHOLDER_ID, roleId: PLACEHOLDER_ID },
-  }),
-  removeRoleFromAgent: () => ({
-    query: gql`
-      mutation RemoveRoleFromAgent($agentId: UUID!) {
-        removeRoleFromAgent(agentId: $agentId)
-      }
-    `,
-    variables: { agentId: PLACEHOLDER_ID },
-  }),
   updateWorkspace: () => ({
     query: gql`
       mutation UpdateWorkspace($data: UpdateWorkspaceInput!) {

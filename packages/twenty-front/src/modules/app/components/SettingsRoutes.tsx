@@ -1,3 +1,4 @@
+import { SETTINGS_DEVELOPERS_TABS } from '@/settings/developers/constants/SettingsDevelopersTabs';
 import { lazy, Suspense } from 'react';
 import {
   createRoutesFromElements,
@@ -905,6 +906,16 @@ const createSettingsRouteElements = ({
         />
       ))}
       <Route path={SettingsPath.Developers} element={<SettingsDevelopers />} />
+      {/* The MCP setup used to live on the AI settings page, which old links still name */}
+      <Route
+        path="ai"
+        element={
+          <Navigate
+            to={`${getSettingsPath(SettingsPath.Developers)}#${SETTINGS_DEVELOPERS_TABS.TABS_IDS.MCP}`}
+            replace
+          />
+        }
+      />
       <Route
         path={SettingsPath.ApplicationRegistrationDetail}
         element={<SettingsApplicationRegistrationDetails />}

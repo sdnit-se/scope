@@ -46,8 +46,6 @@ const buildManifestWithCrossEntityIdentifierConflict = (
         ],
       },
     ],
-    skills: [],
-    agents: [],
     objects: [],
     fields: [],
     logicFunctions: [],

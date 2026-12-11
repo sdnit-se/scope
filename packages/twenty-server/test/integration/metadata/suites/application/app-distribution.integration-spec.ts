@@ -22,7 +22,6 @@ const createValidManifest = (universalIdentifier: string) =>
       yarnLockChecksum: null,
     },
     roles: [],
-    skills: [],
     objects: [],
     fields: [],
     logicFunctions: [],

@@ -31,7 +31,6 @@ const ROLE_STATE_GQL_FIELDS = `
   canBeAssignedToUsers
   canBeAssignedToApiKeys
   workspaceMembers { id }
-  agents { id }
   apiKeys { id }
   permissionFlags { flag }
   objectPermissions { objectMetadataId }

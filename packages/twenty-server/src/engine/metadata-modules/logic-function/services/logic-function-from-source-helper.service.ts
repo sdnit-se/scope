@@ -122,7 +122,7 @@ export class LogicFunctionFromSourceHelperService {
 
     if (!isRunnableOnDemand) {
       throw new LogicFunctionException(
-        'Only logic functions written in this workspace or exposed as workflow actions can be run on demand',
+        'Only logic functions written in this workspace can be run on demand',
         LogicFunctionExceptionCode.LOGIC_FUNCTION_FORBIDDEN,
       );
     }

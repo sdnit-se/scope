@@ -533,11 +533,10 @@ describe('Application token access to another application should fail', () => {
         },
       );
 
-      it('should refuse to run a workflow action of another application', async () => {
+      it('should refuse to run a function of another application', async () => {
         const { errors } = await executeLogicFunction({
           input: {
-            id: globalTestContext.otherApplication
-              .workflowActionLogicFunctionId,
+            id: globalTestContext.otherApplication.logicFunctionId,
             payload: {},
           },
           token: tokenContext.token(globalTestContext),
