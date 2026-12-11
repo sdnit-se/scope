@@ -63,6 +63,11 @@ RUN npx nx run twenty-server:lingui:extract && \
 
 RUN npx nx run twenty-server:build
 
+# The upgrade cursors this build ends on, for deployments that serve only a schema at them
+RUN cd /app/packages/twenty-server && node -e "require('fs').writeFileSync('dist/upgrade-target.json', \
+      JSON.stringify(require('./dist/engine/core-modules/upgrade/utils/compute-upgrade-target.util').computeUpgradeTarget()) + '\\n')" \
+ && grep -qE '^\{"instance":"[0-9.]+_[A-Za-z0-9]+_[0-9]+","workspace":"[0-9.]+_[A-Za-z0-9]+_[0-9]+"\}$' dist/upgrade-target.json
+
 # Clean server build output (type declarations and compiled tests are not needed at runtime;
 # source maps are kept because twenty-infra extracts them from the image for Sentry uploads)
 RUN find /app/packages/twenty-server/dist -name '*.d.ts' -delete \
