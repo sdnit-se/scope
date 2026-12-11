@@ -41,6 +41,7 @@ const StyledTrailingHeaderCell = styled.div`
   background: ${themeCssVariables.background.primary};
   border-bottom: 1px solid ${themeCssVariables.border.color.light};
   box-sizing: border-box;
+  flex-grow: 1;
   flex-shrink: 0;
   height: ${SCOPE_LIST_ROW_HEIGHT - 1}px;
   width: ${SCOPE_LIST_TRAILING_CELL_WIDTH}px;

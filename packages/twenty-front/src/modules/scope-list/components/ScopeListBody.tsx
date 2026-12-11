@@ -3,6 +3,7 @@ import { type ReactNode, type UIEvent, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
+import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
 import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
@@ -12,8 +13,10 @@ import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 // Rows drawn beyond each edge of the viewport, so a fast scroll never shows an empty row
 const OVERSCAN_ROWS = 10;
 
+// Left empty where the table has its selection gutter, so nothing moves when switching between them
 const StyledScrollContainer = styled.div`
   height: 100%;
+  margin-left: ${SCOPE_LIST_GUTTER_WIDTH}px;
   overflow: auto;
 `;
 

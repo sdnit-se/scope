@@ -7,6 +7,7 @@ import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
 import { useNumberFormat } from '@/localization/hooks/useNumberFormat';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { formatFieldMetadataItemAsFieldDefinition } from '@/object-metadata/utils/formatFieldMetadataItemAsFieldDefinition';
+import { getImageIdentifierFieldMetadataItem } from '@/object-metadata/utils/getImageIdentifierFieldMetadataItem';
 import { getLabelIdentifierFieldMetadataItem } from '@/object-metadata/utils/getLabelIdentifierFieldMetadataItem';
 import {
   type FieldActorValue,
@@ -113,9 +114,10 @@ const RecordAvatarChip = ({
   );
 };
 
-// A relation is served as { id, name }; the chip's record is rebuilt from it, and a member from the front end's list
+// A relation is served as { id, name, image? }, image in the target's image field's own form; the chip's record
+// is rebuilt from it, and a member from the front end's list
 const relationRecord = (
-  value: { id: string; name: string },
+  value: { id: string; name: string; image?: unknown },
   targetNameSingular: string,
   context: ScopeListCellContext,
 ): ObjectRecord => {
@@ -132,6 +134,9 @@ const relationRecord = (
   const labelField = isDefined(target)
     ? getLabelIdentifierFieldMetadataItem(target)
     : undefined;
+  const imageField = isDefined(target)
+    ? getImageIdentifierFieldMetadataItem(target)
+    : undefined;
 
   return {
     id: value.id,
@@ -139,6 +144,9 @@ const relationRecord = (
       labelField?.type === FieldMetadataType.FULL_NAME
         ? { firstName: value.name, lastName: '' }
         : value.name,
+    ...(isDefined(imageField) && isDefined(value.image)
+      ? { [imageField.name]: value.image }
+      : {}),
   } as ObjectRecord;
 };
 
@@ -184,7 +192,7 @@ export const ScopeListCellContent = ({
         return null;
       }
 
-      const target = value as { id: string; name: string };
+      const target = value as { id: string; name: string; image?: unknown };
       const isMember =
         targetNameSingular === CoreObjectNameSingular.WorkspaceMember;
 
