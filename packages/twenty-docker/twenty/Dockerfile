@@ -205,7 +205,7 @@ ENV SCOPE_REVISION=$SCOPE_REVISION
 
 USER 1000
 
-CMD ["node", "dist/main"]
+CMD ["node", "dist/main", "--upgrade"]
 ENTRYPOINT ["/app/entrypoint.sh"]
 
 
