@@ -94,9 +94,6 @@ export const useScopeListRows = ({
                 buildScopeListCell({
                   value: record[fieldMetadataItem.name],
                   fieldMetadataItem,
-                  isLabelIdentifier:
-                    fieldMetadataItem.id ===
-                    objectMetadataItem.labelIdentifierFieldMetadataId,
                   formatDate,
                 }),
               ] as const,

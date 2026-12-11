@@ -19,15 +19,18 @@ const build = (value: unknown, fieldMetadataItem: FieldMetadataItem) =>
   buildScopeListCell({
     value,
     fieldMetadataItem,
-    isLabelIdentifier: false,
     formatDate: (isoDate) => `formatted ${isoDate}`,
   });
 
 describe('buildScopeListCell', () => {
-  it('shows a relation and a full name by name, sorted by that name', () => {
-    expect(
-      build({ id: 'id', name: 'Ada' }, field(FieldMetadataType.RELATION)),
-    ).toEqual({ kind: 'chip', text: 'Ada', sortKey: 'Ada' });
+  it('keeps the value to draw, and searches a relation and a full name by name', () => {
+    const owner = { id: 'id', name: 'Ada' };
+
+    expect(build(owner, field(FieldMetadataType.RELATION))).toEqual({
+      value: owner,
+      text: 'Ada',
+      sortKey: 'Ada',
+    });
     expect(
       build(
         { firstName: 'Ada', lastName: 'Lovelace' },
@@ -36,7 +39,7 @@ describe('buildScopeListCell', () => {
     ).toBe('Ada Lovelace');
   });
 
-  it('shows a select as a tag in its colour, sorted by the option order', () => {
+  it('sorts a select by the option order and searches it by label', () => {
     const select = field(FieldMetadataType.SELECT, {
       options: [
         { id: '1', value: 'LEAD', label: 'Lead', color: 'blue', position: 0 },
@@ -44,23 +47,16 @@ describe('buildScopeListCell', () => {
       ],
     });
 
-    expect(build('WON', select)).toEqual({
-      kind: 'tags',
-      text: 'Won',
-      sortKey: 1,
-      tags: [{ label: 'Won', color: 'green' }],
-    });
+    expect(build('WON', select)).toMatchObject({ text: 'Won', sortKey: 1 });
   });
 
-  it('links a domain without a scheme and shows it without one', () => {
+  it('searches a domain without its scheme', () => {
     expect(
-      build({ primaryLinkUrl: 'example.se' }, field(FieldMetadataType.LINKS)),
-    ).toEqual({
-      kind: 'link',
-      text: 'example.se',
-      sortKey: 'example.se',
-      href: 'https://example.se',
-    });
+      build(
+        { primaryLinkUrl: 'https://example.se' },
+        field(FieldMetadataType.LINKS),
+      ).text,
+    ).toBe('example.se');
   });
 
   it('sorts money and dates by value, not by their text', () => {
@@ -72,22 +68,10 @@ describe('buildScopeListCell', () => {
     ).toBe(1500);
     expect(
       build('2026-12-11T10:00:00Z', field(FieldMetadataType.DATE_TIME)),
-    ).toEqual({
-      kind: 'text',
+    ).toMatchObject({
       text: 'formatted 2026-12-11T10:00:00Z',
       sortKey: Date.parse('2026-12-11T10:00:00Z'),
     });
-  });
-
-  it('shows money with the decimals its field is set to', () => {
-    const fullWithCents = field(FieldMetadataType.CURRENCY, {
-      settings: { format: 'full', decimals: 2 },
-    });
-
-    expect(
-      build({ amountMicros: 1_500_000, currencyCode: 'USD' }, fullWithCents)
-        .text,
-    ).toMatch(/1[.,]50/);
   });
 
   it('leaves an empty value empty, so it sorts last', () => {

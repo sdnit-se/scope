@@ -2,14 +2,11 @@ import { t } from '@lingui/core/macro';
 import { isNonEmptyString, isNumber, isObject, isString } from '@sniptt/guards';
 import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
-import { type ThemeColor } from 'twenty-ui/theme';
 
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { type ScopeListCell } from '@/scope-list/types/ScopeListCell';
 
 type CompositeValue = Record<string, unknown>;
-
-const EMPTY_CELL: ScopeListCell = { kind: 'text', text: '', sortKey: null };
 
 const part = (value: CompositeValue, name: string) =>
   isString(value[name]) ? value[name] : '';
@@ -17,126 +14,64 @@ const part = (value: CompositeValue, name: string) =>
 const joined = (texts: string[], separator = ' ') =>
   texts.filter(isNonEmptyString).join(separator);
 
-const textCell = (
-  text: string,
-  sortKey: string | number | null = text,
-): ScopeListCell =>
-  text === '' ? EMPTY_CELL : { kind: 'text', text, sortKey };
-
-const chipCell = (text: string): ScopeListCell =>
-  text === '' ? EMPTY_CELL : { kind: 'chip', text, sortKey: text };
-
-const linkCell = (text: string, href: string): ScopeListCell =>
-  text === '' ? EMPTY_CELL : { kind: 'link', text, sortKey: text, href };
-
-const tagsCell = (
-  values: unknown[],
+// The text a cell is searched by and its sort key; the cell itself is drawn from the value
+const describe = (
+  value: unknown,
   fieldMetadataItem: FieldMetadataItem,
-): ScopeListCell => {
-  const options = (fieldMetadataItem.options ?? []).filter((option) =>
-    values.includes(option.value),
-  );
-
-  if (options.length === 0) {
-    return EMPTY_CELL;
-  }
-
-  return {
-    kind: 'tags',
-    text: options.map((option) => option.label).join(', '),
-    sortKey: options[0].position,
-    tags: options.map((option) => ({
-      label: option.label,
-      color: option.color as ThemeColor,
-    })),
-  };
-};
-
-// The server sends each composite with the part names of Twenty's API (see records.find)
-export const buildScopeListCell = ({
-  value,
-  fieldMetadataItem,
-  isLabelIdentifier,
-  formatDate,
-}: {
-  value: unknown;
-  fieldMetadataItem: FieldMetadataItem;
-  isLabelIdentifier: boolean;
-  formatDate: (isoDate: string, fieldMetadataItem: FieldMetadataItem) => string;
-}): ScopeListCell => {
-  if (!isDefined(value)) {
-    return EMPTY_CELL;
-  }
-
+  formatDate: (isoDate: string, fieldMetadataItem: FieldMetadataItem) => string,
+): { text: string; sortKey?: string | number } => {
   const composite: CompositeValue = isObject(value)
     ? (value as CompositeValue)
     : {};
 
   switch (fieldMetadataItem.type) {
     case FieldMetadataType.FULL_NAME:
-      return chipCell(
-        joined([part(composite, 'firstName'), part(composite, 'lastName')]),
-      );
+      return {
+        text: joined([
+          part(composite, 'firstName'),
+          part(composite, 'lastName'),
+        ]),
+      };
     case FieldMetadataType.RELATION:
     case FieldMetadataType.ACTOR:
-      return chipCell(part(composite, 'name'));
+      return { text: part(composite, 'name') };
     case FieldMetadataType.SELECT:
-      return tagsCell([value], fieldMetadataItem);
-    case FieldMetadataType.MULTI_SELECT:
-      return tagsCell(Array.isArray(value) ? value : [], fieldMetadataItem);
-    case FieldMetadataType.LINKS: {
-      const url = part(composite, 'primaryLinkUrl');
-      const label = part(composite, 'primaryLinkLabel');
-
-      return linkCell(
-        label || url.replace(/^https?:\/\//, ''),
-        /^https?:\/\//.test(url) ? url : `https://${url}`,
+    case FieldMetadataType.MULTI_SELECT: {
+      const values = Array.isArray(value) ? value : [value];
+      const options = (fieldMetadataItem.options ?? []).filter((option) =>
+        values.includes(option.value),
       );
-    }
-    case FieldMetadataType.EMAILS: {
-      const email = part(composite, 'primaryEmail');
 
-      return linkCell(email, `mailto:${email}`);
+      return {
+        text: options.map((option) => option.label).join(', '),
+        sortKey: options[0]?.position,
+      };
     }
-    case FieldMetadataType.PHONES: {
-      const phone = joined([
-        part(composite, 'primaryPhoneCallingCode'),
-        part(composite, 'primaryPhoneNumber'),
-      ]);
-
-      return linkCell(phone, `tel:${phone.replace(/\s/g, '')}`);
-    }
+    case FieldMetadataType.LINKS:
+      return {
+        text:
+          part(composite, 'primaryLinkLabel') ||
+          part(composite, 'primaryLinkUrl').replace(/^https?:\/\//, ''),
+      };
+    case FieldMetadataType.EMAILS:
+      return { text: part(composite, 'primaryEmail') };
+    case FieldMetadataType.PHONES:
+      return {
+        text: joined([
+          part(composite, 'primaryPhoneCallingCode'),
+          part(composite, 'primaryPhoneNumber'),
+        ]),
+      };
     case FieldMetadataType.CURRENCY: {
-      const amountMicros = Number(composite.amountMicros);
-      const currencyCode = part(composite, 'currencyCode');
+      const amount = Number(composite.amountMicros) / 1_000_000;
 
-      if (!Number.isFinite(amountMicros) || composite.amountMicros === null) {
-        return EMPTY_CELL;
-      }
-
-      const amount = amountMicros / 1_000_000;
-      const decimals = fieldMetadataItem.settings?.decimals ?? 0;
-
-      // As Twenty's currency display: short unless the field is set to full, then with its decimals
-      return textCell(
-        amount.toLocaleString(undefined, {
-          ...(isNonEmptyString(currencyCode) && {
-            style: 'currency',
-            currency: currencyCode,
-          }),
-          ...(fieldMetadataItem.settings?.format === 'full'
-            ? {
-                minimumFractionDigits: decimals,
-                maximumFractionDigits: decimals,
-              }
-            : { notation: 'compact', maximumFractionDigits: 1 }),
-        }),
-        amount,
-      );
+      return isDefined(composite.amountMicros) && Number.isFinite(amount)
+        ? { text: String(amount), sortKey: amount }
+        : { text: '' };
     }
     case FieldMetadataType.ADDRESS:
-      return textCell(
-        joined(
+      return {
+        text: joined(
           [
             part(composite, 'addressStreet1'),
             part(composite, 'addressStreet2'),
@@ -145,33 +80,45 @@ export const buildScopeListCell = ({
           ],
           ', ',
         ),
-      );
+      };
     case FieldMetadataType.DATE:
     case FieldMetadataType.DATE_TIME:
       return isString(value)
-        ? textCell(formatDate(value, fieldMetadataItem), Date.parse(value))
-        : EMPTY_CELL;
+        ? {
+            text: formatDate(value, fieldMetadataItem),
+            sortKey: Date.parse(value),
+          }
+        : { text: '' };
     case FieldMetadataType.BOOLEAN:
-      return textCell(value === true ? t`True` : t`False`);
+      return { text: value === true ? t`True` : t`False` };
     case FieldMetadataType.NUMBER:
     case FieldMetadataType.NUMERIC:
       return isNumber(value) || isString(value)
-        ? textCell(Number(value).toLocaleString(), Number(value))
-        : EMPTY_CELL;
-    case FieldMetadataType.RATING:
-      return isString(value)
-        ? textCell('★'.repeat(Number(value.replace('RATING_', ''))))
-        : EMPTY_CELL;
+        ? { text: String(value), sortKey: Number(value) }
+        : { text: '' };
     case FieldMetadataType.ARRAY:
-      return textCell(
-        Array.isArray(value) ? joined(value.filter(isString), ', ') : '',
-      );
-    case FieldMetadataType.RICH_TEXT:
-      return textCell(part(composite, 'markdown').split('\n')[0] ?? '');
-    default: {
-      const text = isString(value) || isNumber(value) ? String(value) : '';
-
-      return isLabelIdentifier ? chipCell(text) : textCell(text);
-    }
+      return {
+        text: Array.isArray(value) ? joined(value.filter(isString), ', ') : '',
+      };
+    default:
+      return { text: isString(value) || isNumber(value) ? String(value) : '' };
   }
+};
+
+export const buildScopeListCell = ({
+  value,
+  fieldMetadataItem,
+  formatDate,
+}: {
+  value: unknown;
+  fieldMetadataItem: FieldMetadataItem;
+  formatDate: (isoDate: string, fieldMetadataItem: FieldMetadataItem) => string;
+}): ScopeListCell => {
+  if (!isDefined(value)) {
+    return { value, text: '', sortKey: null };
+  }
+
+  const { text, sortKey } = describe(value, fieldMetadataItem, formatDate);
+
+  return { value, text, sortKey: text === '' ? null : (sortKey ?? text) };
 };
