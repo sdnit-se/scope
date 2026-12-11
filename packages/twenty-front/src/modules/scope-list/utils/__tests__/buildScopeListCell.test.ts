@@ -79,6 +79,17 @@ describe('buildScopeListCell', () => {
     });
   });
 
+  it('shows money with the decimals its field is set to', () => {
+    const fullWithCents = field(FieldMetadataType.CURRENCY, {
+      settings: { format: 'full', decimals: 2 },
+    });
+
+    expect(
+      build({ amountMicros: 1_500_000, currencyCode: 'USD' }, fullWithCents)
+        .text,
+    ).toMatch(/1[.,]50/);
+  });
+
   it('leaves an empty value empty, so it sorts last', () => {
     expect(build(undefined, field(FieldMetadataType.TEXT)).sortKey).toBeNull();
     expect(

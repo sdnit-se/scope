@@ -69,11 +69,18 @@ export const ScopeList = () => {
     [visibleRecordFields, objectMetadataItem.fields],
   );
 
-  const rowsState = useScopeListRows({ objectMetadataItem, columns });
-
   const sortedField = objectMetadataItem.fields.find(
     (field) => field.id === currentRecordSorts[0]?.fieldMetadataId,
   );
+
+  // Rows are sorted here, so a sort on a hidden column still needs its values
+  const rowsState = useScopeListRows({
+    objectMetadataItem,
+    fieldMetadataItems: [
+      ...columns.map((column) => column.fieldMetadataItem),
+      ...(isDefined(sortedField) ? [sortedField] : []),
+    ],
+  });
   const isDescending =
     currentRecordSorts[0]?.direction === ViewSortDirection.DESC;
 

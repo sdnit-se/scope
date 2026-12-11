@@ -1,12 +1,12 @@
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { FieldMetadataType, RelationType } from 'twenty-shared/types';
 
+import { useListenToObjectRecordOperationBrowserEvent } from '@/browser-event/hooks/useListenToObjectRecordOperationBrowserEvent';
 import { dateLocaleState } from '@/localization/states/dateLocaleState';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { formatDateString } from '@/object-record/record-field/ui/utils/formatDateString';
 import { formatDateTimeString } from '@/object-record/record-field/ui/utils/formatDateTimeString';
-import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { buildScopeListCell } from '@/scope-list/utils/buildScopeListCell';
 import { findAllScopeRecords } from '@/scope-list/utils/findAllScopeRecords';
@@ -25,20 +25,29 @@ export type ScopeListRowsState =
 
 export const useScopeListRows = ({
   objectMetadataItem,
-  columns,
+  fieldMetadataItems,
 }: {
   objectMetadataItem: EnrichedObjectMetadataItem;
-  columns: ScopeListColumn[];
+  fieldMetadataItems: FieldMetadataItem[];
 }): ScopeListRowsState => {
   const { dateFormat, timeFormat, timeZone } = useContext(UserContext);
   const { localeCatalog } = useAtomStateValue(dateLocaleState);
   const [state, setState] = useState<ScopeListRowsState>({
     status: 'loading',
   });
+  const [numberOfReloads, setNumberOfReloads] = useState(0);
+
+  // An edit made in the side panel is read back; edits by other people are not
+  useListenToObjectRecordOperationBrowserEvent({
+    objectMetadataItemId: objectMetadataItem.id,
+    onObjectRecordOperationBrowserEvent: useCallback(
+      () => setNumberOfReloads((count) => count + 1),
+      [],
+    ),
+  });
 
   // Keyed by name, so resizing or reordering a column does not reload the list
-  const servedFieldNames = columns
-    .map((column) => column.fieldMetadataItem)
+  const servedFieldNames = fieldMetadataItems
     .filter(isServedByScope)
     .map((field) => field.name)
     .join(',');
@@ -68,8 +77,6 @@ export const useScopeListRows = ({
         localeCatalog,
       });
     };
-
-    setState({ status: 'loading' });
 
     findAllScopeRecords(
       {
@@ -116,6 +123,7 @@ export const useScopeListRows = ({
   }, [
     objectMetadataItem,
     servedFieldNames,
+    numberOfReloads,
     dateFormat,
     timeFormat,
     timeZone,

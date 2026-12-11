@@ -115,15 +115,22 @@ export const buildScopeListCell = ({
       }
 
       const amount = amountMicros / 1_000_000;
+      const decimals = fieldMetadataItem.settings?.decimals ?? 0;
 
+      // As Twenty's currency display: short unless the field is set to full, then with its decimals
       return textCell(
-        isNonEmptyString(currencyCode)
-          ? amount.toLocaleString(undefined, {
-              style: 'currency',
-              currency: currencyCode,
-              maximumFractionDigits: 0,
-            })
-          : amount.toLocaleString(),
+        amount.toLocaleString(undefined, {
+          ...(isNonEmptyString(currencyCode) && {
+            style: 'currency',
+            currency: currencyCode,
+          }),
+          ...(fieldMetadataItem.settings?.format === 'full'
+            ? {
+                minimumFractionDigits: decimals,
+                maximumFractionDigits: decimals,
+              }
+            : { notation: 'compact', maximumFractionDigits: 1 }),
+        }),
         amount,
       );
     }
