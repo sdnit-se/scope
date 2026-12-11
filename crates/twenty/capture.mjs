@@ -88,6 +88,46 @@ const field = (owner, name) =>
 const person = object('person');
 const company = object('company');
 
+const settled = async (change) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await change();
+    } catch (error) {
+      if (attempt > 120 || !String(error).includes('DEFERRED_WORKSPACE_MIGRATION_ACTIONS_IN_PROGRESS')) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+};
+const created = (input) =>
+  settled(() =>
+    metadata('mutation ($input: CreateOneFieldMetadataInput!) { createOneField(input: $input) { id } }', {
+      input: { field: { isLabelSyncedWithName: false, ...input } },
+    }),
+  );
+const { createOneObject: gadget } = await metadata(
+  'mutation ($input: CreateOneObjectInput!) { createOneObject(input: $input) { id } }',
+  { input: { object: { nameSingular: 'gadget', namePlural: 'gadgets', labelSingular: 'Gadget', labelPlural: 'Gadgets', isLabelSyncedWithName: false } } },
+);
+const sizes = [
+  { label: 'Small', value: 'SMALL', color: 'green', position: 0 },
+  { label: 'Large', value: 'LARGE', color: 'red', position: 1 },
+];
+for (const [name, type, extra] of [
+  ['remark', 'TEXT'], ['serial', 'UUID'], ['size', 'SELECT', { options: sizes }],
+  ['fits', 'MULTI_SELECT', { options: sizes }], ['price', 'CURRENCY'], ['active', 'BOOLEAN'],
+  ['weight', 'NUMBER'], ['madeOn', 'DATE'], ['checkedAt', 'DATE_TIME'], ['site', 'LINKS'],
+  ['manual', 'RICH_TEXT'], ['depot', 'ADDRESS'], ['tags', 'ARRAY'], ['contactEmails', 'EMAILS'],
+  ['keeper', 'FULL_NAME'], ['hotline', 'PHONES'], ['papers', 'FILES', { settings: { maxNumberOfValues: 10 } }],
+]) {
+  await created({ objectMetadataId: gadget.id, name, label: name, type, ...extra });
+}
+for (const [name, target, back] of [['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets']]) {
+  await created({
+    objectMetadataId: gadget.id, name, label: name, type: 'RELATION',
+    relationCreationPayload: { type: 'MANY_TO_ONE', targetObjectMetadataId: target.id, targetFieldLabel: back, targetFieldIcon: 'IconBox' },
+  });
+}
+
 const role = async (label, permissions) => {
   const { createOneRole } = await metadata(
     `mutation ($input: CreateRoleInput!) { createOneRole(createRoleInput: $input) { id } }`,

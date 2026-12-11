@@ -447,6 +447,42 @@ CREATE TYPE core.workspace_discoverability_enum AS ENUM (
     'HIDDEN'
 );
 
+CREATE TYPE workspace_snapshot."_gadget_createdBySource_enum" AS ENUM (
+    'EMAIL',
+    'CALENDAR',
+    'WORKFLOW',
+    'AGENT',
+    'API',
+    'IMPORT',
+    'MANUAL',
+    'SYSTEM',
+    'WEBHOOK',
+    'APPLICATION'
+);
+
+CREATE TYPE workspace_snapshot._gadget_fits_enum AS ENUM (
+    'SMALL',
+    'LARGE'
+);
+
+CREATE TYPE workspace_snapshot._gadget_size_enum AS ENUM (
+    'SMALL',
+    'LARGE'
+);
+
+CREATE TYPE workspace_snapshot."_gadget_updatedBySource_enum" AS ENUM (
+    'EMAIL',
+    'CALENDAR',
+    'WORKFLOW',
+    'AGENT',
+    'API',
+    'IMPORT',
+    'MANUAL',
+    'SYSTEM',
+    'WEBHOOK',
+    'APPLICATION'
+);
+
 CREATE TYPE workspace_snapshot."_scopeProbe_createdBySource_enum" AS ENUM (
     'EMAIL',
     'CALENDAR',
@@ -2732,6 +2768,60 @@ CREATE TABLE core."workspaceSSOIdentityProvider" (
     fingerprint character varying
 );
 
+CREATE TABLE workspace_snapshot._gadget (
+    name text,
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+    "createdBySource" workspace_snapshot."_gadget_createdBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."_gadget_createdBySource_enum" NOT NULL,
+    "createdByWorkspaceMemberId" uuid,
+    "createdByName" text NOT NULL,
+    "createdByContext" jsonb,
+    "deletedAt" timestamp with time zone,
+    "position" double precision DEFAULT '0'::double precision NOT NULL,
+    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
+    "updatedBySource" workspace_snapshot."_gadget_updatedBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."_gadget_updatedBySource_enum" NOT NULL,
+    "updatedByWorkspaceMemberId" uuid,
+    "updatedByName" text NOT NULL,
+    "updatedByContext" jsonb,
+    "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE(public.unaccent_immutable(name), ''::text))) STORED,
+    remark text,
+    serial uuid,
+    size workspace_snapshot._gadget_size_enum,
+    fits workspace_snapshot._gadget_fits_enum[],
+    "priceAmountMicros" numeric,
+    "priceCurrencyCode" text,
+    active boolean,
+    weight double precision,
+    "madeOn" date,
+    "checkedAt" timestamp with time zone,
+    "sitePrimaryLinkLabel" text,
+    "sitePrimaryLinkUrl" text,
+    "siteSecondaryLinks" jsonb,
+    "manualBlocknote" text,
+    "manualMarkdown" text,
+    "manualTiptap" text,
+    "depotAddressStreet1" text,
+    "depotAddressStreet2" text,
+    "depotAddressCity" text,
+    "depotAddressPostcode" text,
+    "depotAddressState" text,
+    "depotAddressCountry" text,
+    "depotAddressLat" numeric,
+    "depotAddressLng" numeric,
+    tags text[],
+    "contactEmailsPrimaryEmail" text,
+    "contactEmailsAdditionalEmails" jsonb,
+    "keeperFirstName" text,
+    "keeperLastName" text,
+    "hotlinePrimaryPhoneNumber" text,
+    "hotlinePrimaryPhoneCountryCode" text,
+    "hotlinePrimaryPhoneCallingCode" text,
+    "hotlineAdditionalPhones" jsonb,
+    papers jsonb,
+    "makerId" uuid,
+    "holderId" uuid
+);
+
 CREATE TABLE workspace_snapshot."_scopeProbe" (
     name text,
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
@@ -2776,6 +2866,7 @@ CREATE TABLE workspace_snapshot.attachment (
     "targetCompanyId" uuid,
     "targetOpportunityId" uuid,
     "targetDashboardId" uuid,
+    "targetGadgetId" uuid,
     "targetScopeProbeId" uuid
 );
 
@@ -3264,6 +3355,7 @@ CREATE TABLE workspace_snapshot."noteTarget" (
     "noteId" uuid,
     "targetPersonId" uuid,
     "targetOpportunityId" uuid,
+    "targetGadgetId" uuid,
     "targetScopeProbeId" uuid
 );
 
@@ -3412,6 +3504,7 @@ CREATE TABLE workspace_snapshot."taskTarget" (
     "targetOpportunityId" uuid,
     "targetPersonId" uuid,
     "taskId" uuid,
+    "targetGadgetId" uuid,
     "targetScopeProbeId" uuid
 );
 
@@ -3446,6 +3539,7 @@ CREATE TABLE workspace_snapshot."timelineActivity" (
     "targetPersonId" uuid,
     "targetTaskId" uuid,
     "workspaceMemberId" uuid,
+    "targetGadgetId" uuid,
     "targetScopeProbeId" uuid
 );
 
@@ -3833,6 +3927,9 @@ ALTER TABLE ONLY core."usageLimit"
 
 ALTER TABLE ONLY core.workspace
     ADD CONSTRAINT "UQ_cba6255a24deb1fff07dd7351b8" UNIQUE (subdomain);
+
+ALTER TABLE ONLY workspace_snapshot._gadget
+    ADD CONSTRAINT _gadget_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY workspace_snapshot."_scopeProbe"
     ADD CONSTRAINT "_scopeProbe_pkey" PRIMARY KEY (id);
@@ -4413,8 +4510,6 @@ CREATE INDEX "IDX_40d619d1dff8a2fd54a8db17d87" ON workspace_snapshot."messageLis
 
 CREATE INDEX "IDX_419778384cd97935db3e246f589" ON workspace_snapshot."taskTarget" USING btree ("targetCompanyId");
 
-CREATE INDEX "IDX_42bed2be4b0c079e5dc21709e88" ON workspace_snapshot.attachment USING btree ("targetScopeProbeId");
-
 CREATE INDEX "IDX_436a8c97506b504cd12f8058d68" ON workspace_snapshot."calendarEvent" USING btree ("iCalUid");
 
 CREATE INDEX "IDX_47a5ea9e149973d6ef980bdc4f1" ON workspace_snapshot."messageParticipant" USING btree ("personId");
@@ -4431,7 +4526,11 @@ CREATE INDEX "IDX_5519b21a3b491ab8b1ce594b119" ON workspace_snapshot."recordShar
 
 CREATE INDEX "IDX_56d88cda062c63919db0ee7709d" ON workspace_snapshot."messageCampaign" USING btree ("listId");
 
+CREATE INDEX "IDX_5a706086100d01c7ab6b3249f73" ON workspace_snapshot."taskTarget" USING btree ("targetGadgetId");
+
 CREATE INDEX "IDX_5d002cd3b5be1cb05c0b7b28582" ON workspace_snapshot.message USING btree ("messageThreadId");
+
+CREATE INDEX "IDX_5d93b85099c013dc9db3d5edfff" ON workspace_snapshot."timelineActivity" USING btree ("targetGadgetId");
 
 CREATE INDEX "IDX_6096ed9e3b57556811612066e60" ON workspace_snapshot."messageThreadTarget" USING btree ("messageThreadId");
 
@@ -4448,6 +4547,8 @@ CREATE INDEX "IDX_733381453fca683f36c05af5478" ON workspace_snapshot."calendarCh
 CREATE INDEX "IDX_746238bc7fc291401a93df1e144" ON workspace_snapshot."callRecording" USING btree ("calendarEventId");
 
 CREATE INDEX "IDX_74ad70941560ba6b2a179ad460c" ON workspace_snapshot."taskTarget" USING btree ("taskId");
+
+CREATE INDEX "IDX_782a11dda95e2820aedf43cc483" ON workspace_snapshot._gadget USING gin ("searchVector");
 
 CREATE INDEX "IDX_7a56509bca48a709378017a9135" ON workspace_snapshot."messageParticipant" USING btree ("workspaceMemberId");
 
@@ -4521,6 +4622,8 @@ CREATE INDEX "IDX_a1e176335c31525bf3cc12f0e00" ON workspace_snapshot."noteTarget
 
 CREATE INDEX "IDX_a3f7167eaf23ae0a9c14eef58c2" ON workspace_snapshot."_scopeProbe" USING gin ("searchVector");
 
+CREATE INDEX "IDX_a4f4ddc9861b8663b1b33f2f915" ON workspace_snapshot.attachment USING btree ("targetGadgetId");
+
 CREATE INDEX "IDX_ae09ff97967369e0644bacc0fce" ON workspace_snapshot.person USING btree ("companyId");
 
 CREATE INDEX "IDX_ae112c10e060420923011767b14" ON workspace_snapshot.opportunity USING btree (stage);
@@ -4529,11 +4632,7 @@ CREATE INDEX "IDX_aed8933218379206df7a39000ee" ON workspace_snapshot."campaignDe
 
 CREATE INDEX "IDX_b5b4da613fc4d734f65fb1deb6b" ON workspace_snapshot.task USING btree ("assigneeId");
 
-CREATE INDEX "IDX_ba7d7cefd3a1ea74ab762b9f4bf" ON workspace_snapshot."taskTarget" USING btree ("targetScopeProbeId");
-
 CREATE INDEX "IDX_ba8418718688702d3113fde2fe1" ON workspace_snapshot."calendarEventParticipant" USING btree ("personId");
-
-CREATE INDEX "IDX_baf10afa67979b7914999769b14" ON workspace_snapshot."timelineActivity" USING btree ("targetScopeProbeId");
 
 CREATE INDEX "IDX_bbd7aec1976fc684a0a5e4816c9" ON workspace_snapshot.person USING gin ("searchVector");
 
@@ -4551,6 +4650,8 @@ CREATE INDEX "IDX_db5edd55019fc47dc95b5da52e6" ON workspace_snapshot."campaignDe
 
 CREATE INDEX "IDX_dc68847d0ff0b17baef8fb632c2" ON workspace_snapshot."timelineActivity" USING btree ("workspaceMemberId");
 
+CREATE INDEX "IDX_e0a4459302c6f898aa9a1bba117" ON workspace_snapshot."noteTarget" USING btree ("targetGadgetId");
+
 CREATE INDEX "IDX_e0b9688852672194885987500d0" ON workspace_snapshot."calendarEventTarget" USING btree ("calendarEventId");
 
 CREATE INDEX "IDX_e47451872f70c8f187a6b460ac7" ON workspace_snapshot."workspaceMember" USING gin ("searchVector");
@@ -4558,8 +4659,6 @@ CREATE INDEX "IDX_e47451872f70c8f187a6b460ac7" ON workspace_snapshot."workspaceM
 CREATE INDEX "IDX_e49dd7da4ed5c919babcd31c93b" ON workspace_snapshot."timelineActivity" USING btree ("targetPersonId");
 
 CREATE INDEX "IDX_e91757c0ebb42004bef8307b426" ON workspace_snapshot."messageCampaign" USING gin ("searchVector");
-
-CREATE INDEX "IDX_e9281be0d7069727ef8dfa6d720" ON workspace_snapshot."noteTarget" USING btree ("targetScopeProbeId");
 
 CREATE INDEX "IDX_eb0e80b3ed3d516f60454561450" ON workspace_snapshot."campaignDelivery" USING btree ("claimExpiresAt");
 
@@ -5234,6 +5333,12 @@ ALTER TABLE ONLY core.file
 ALTER TABLE ONLY core."viewSort"
     ADD CONSTRAINT "FK_ff8cbebe1704954120df82bf393" FOREIGN KEY ("applicationId") REFERENCES core.application(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY workspace_snapshot._gadget
+    ADD CONSTRAINT "FK_00b1e61a02beb236b939c8e4abd" FOREIGN KEY ("makerId") REFERENCES workspace_snapshot.company(id) ON DELETE SET NULL NOT VALID;
+
+ALTER TABLE ONLY workspace_snapshot."timelineActivity"
+    ADD CONSTRAINT "FK_01683643a646c8d2fe286279d97" FOREIGN KEY ("targetGadgetId") REFERENCES workspace_snapshot._gadget(id) ON DELETE SET NULL;
+
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_0482ca18fc5e49456ce97cf61aa" FOREIGN KEY ("targetOpportunityId") REFERENCES workspace_snapshot.opportunity(id) ON DELETE SET NULL;
 
@@ -5257,6 +5362,9 @@ ALTER TABLE ONLY workspace_snapshot."calendarEventTarget"
 
 ALTER TABLE ONLY workspace_snapshot."calendarChannelEventAssociation"
     ADD CONSTRAINT "FK_1fc99b189521f153bf3bbac7324" FOREIGN KEY ("calendarEventId") REFERENCES workspace_snapshot."calendarEvent"(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY workspace_snapshot."taskTarget"
+    ADD CONSTRAINT "FK_373388b2edd8a06ff4ec1bae178" FOREIGN KEY ("targetGadgetId") REFERENCES workspace_snapshot._gadget(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_393340ea834ab8660b51d482f29" FOREIGN KEY ("targetDashboardId") REFERENCES workspace_snapshot.dashboard(id) ON DELETE SET NULL;
@@ -5294,6 +5402,9 @@ ALTER TABLE ONLY workspace_snapshot."messageListMember"
 ALTER TABLE ONLY workspace_snapshot."noteTarget"
     ADD CONSTRAINT "FK_659eca453a19006d9f12e76e646" FOREIGN KEY ("targetOpportunityId") REFERENCES workspace_snapshot.opportunity(id) ON DELETE CASCADE;
 
+ALTER TABLE ONLY workspace_snapshot._gadget
+    ADD CONSTRAINT "FK_669eb516c197ab9995f2c485c21" FOREIGN KEY ("holderId") REFERENCES workspace_snapshot.person(id) ON DELETE SET NULL NOT VALID;
+
 ALTER TABLE ONLY workspace_snapshot."messageParticipant"
     ADD CONSTRAINT "FK_670c8b151ad702613fce89b3662" FOREIGN KEY ("messageId") REFERENCES workspace_snapshot.message(id) ON DELETE CASCADE;
 
@@ -5301,7 +5412,7 @@ ALTER TABLE ONLY workspace_snapshot.opportunity
     ADD CONSTRAINT "FK_67371a1e3fd5bac524f7e914bad" FOREIGN KEY ("ownerId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot.attachment
-    ADD CONSTRAINT "FK_6f13a3fd8c2126ae9a00681d399" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
+    ADD CONSTRAINT "FK_6f13a3fd8c2126ae9a00681d399" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot.task
     ADD CONSTRAINT "FK_7384988f7eeb777e44802a0baca" FOREIGN KEY ("assigneeId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
@@ -5349,7 +5460,7 @@ ALTER TABLE ONLY workspace_snapshot.company
     ADD CONSTRAINT "FK_abe91dff1e48d77edca339f387c" FOREIGN KEY ("accountOwnerId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot."_scopeProbe"
-    ADD CONSTRAINT "FK_ad2e2e9e085cf21e641b6122ca6" FOREIGN KEY ("personId") REFERENCES workspace_snapshot.person(id) ON DELETE SET NULL;
+    ADD CONSTRAINT "FK_ad2e2e9e085cf21e641b6122ca6" FOREIGN KEY ("personId") REFERENCES workspace_snapshot.person(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot."noteTarget"
     ADD CONSTRAINT "FK_b10df13291b5386b984298bdf20" FOREIGN KEY ("targetCompanyId") REFERENCES workspace_snapshot.company(id) ON DELETE CASCADE;
@@ -5382,10 +5493,10 @@ ALTER TABLE ONLY workspace_snapshot.opportunity
     ADD CONSTRAINT "FK_ce5aa294b17fe23a0b19267f1e1" FOREIGN KEY ("pointOfContactId") REFERENCES workspace_snapshot.person(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot."taskTarget"
-    ADD CONSTRAINT "FK_d1f243fc8cf5bc3440bbb63e380" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
+    ADD CONSTRAINT "FK_d1f243fc8cf5bc3440bbb63e380" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot."noteTarget"
-    ADD CONSTRAINT "FK_d2486f545532ea3dbb4e4fc9a07" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
+    ADD CONSTRAINT "FK_d2486f545532ea3dbb4e4fc9a07" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot."messageThreadTarget"
     ADD CONSTRAINT "FK_e3164a618efda5efba17de09ad8" FOREIGN KEY ("messageThreadId") REFERENCES workspace_snapshot."messageThread"(id) ON DELETE CASCADE;
@@ -5397,7 +5508,7 @@ ALTER TABLE ONLY workspace_snapshot.attachment
     ADD CONSTRAINT "FK_e7ae79d27ad97d13b4b7638928c" FOREIGN KEY ("targetTaskId") REFERENCES workspace_snapshot.task(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
-    ADD CONSTRAINT "FK_ec4196d873fe33cd9e5bb49c8f6" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
+    ADD CONSTRAINT "FK_ec4196d873fe33cd9e5bb49c8f6" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL NOT VALID;
 
 ALTER TABLE ONLY workspace_snapshot."messageChannelMessageAssociation"
     ADD CONSTRAINT "FK_ed17eebc0ece37ca05951cefb30" FOREIGN KEY ("messageThreadId") REFERENCES workspace_snapshot."messageThread"(id) ON DELETE CASCADE;
@@ -5405,11 +5516,17 @@ ALTER TABLE ONLY workspace_snapshot."messageChannelMessageAssociation"
 ALTER TABLE ONLY workspace_snapshot.person
     ADD CONSTRAINT "FK_ee066ddacfce46c9a7cb90edd1a" FOREIGN KEY ("companyId") REFERENCES workspace_snapshot.company(id) ON DELETE SET NULL;
 
+ALTER TABLE ONLY workspace_snapshot."noteTarget"
+    ADD CONSTRAINT "FK_f25e6f482f93c2ff1ab53b4b9ac" FOREIGN KEY ("targetGadgetId") REFERENCES workspace_snapshot._gadget(id) ON DELETE SET NULL;
+
 ALTER TABLE ONLY workspace_snapshot."calendarEventTarget"
     ADD CONSTRAINT "FK_f40e8a55ddff2b80d781cbd9bbb" FOREIGN KEY ("calendarEventId") REFERENCES workspace_snapshot."calendarEvent"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot.attachment
     ADD CONSTRAINT "FK_f46951be10839ac85e570507b35" FOREIGN KEY ("targetOpportunityId") REFERENCES workspace_snapshot.opportunity(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY workspace_snapshot.attachment
+    ADD CONSTRAINT "FK_fe6f279f3fc5acf1ad199f287dd" FOREIGN KEY ("targetGadgetId") REFERENCES workspace_snapshot._gadget(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot.attachment
     ADD CONSTRAINT "FK_fff5fb78a7df5db6586ac686c47" FOREIGN KEY ("targetDashboardId") REFERENCES workspace_snapshot.dashboard(id) ON DELETE CASCADE;

@@ -5,10 +5,32 @@ export type Refusal = {
   updatedAt?: string | null;
 };
 
-export type PersonField = "name" | "emails" | "phone" | "jobTitle" | "linkedin" | "company" | "createdAt";
+export type DescribeObject = {
+  object: string;
+};
 
-export type SortPeople = {
-  field: PersonField;
+export type FieldInfo = {
+  name: string;
+  label: string;
+  type: string;
+  sortable: boolean;
+  options?: Choice[] | null;
+  target?: string | null;
+};
+
+export type Choice = {
+  value: string;
+  label: string;
+  color: string | null;
+};
+
+export type Description = {
+  label: string;
+  fields: FieldInfo[];
+};
+
+export type Sort = {
+  field: string;
   direction?: Direction;
 };
 
@@ -19,45 +41,22 @@ export type Cursor = {
   id: string;
 };
 
-export type FindPeople = {
-  fields?: PersonField[] | null;
-  sort?: SortPeople | null;
+export type FindRecords = {
+  object: string;
+  fields?: string[] | null;
+  sort?: Sort | null;
   search?: string | null;
   after?: Cursor | null;
   limit?: number | null;
 };
 
-export type PersonRow = {
+export type FoundRecords = {
+  rows: {
   id: string;
-  updatedAt: string;
-  name?: Name | null;
-  emails?: Emails | null;
-  phone?: string | null;
-  jobTitle?: string | null;
-  linkedin?: string | null;
-  company?: Company | null;
-  createdAt?: string | null;
-};
-
-export type Name = {
-  first: string;
-  last: string;
-};
-
-export type Emails = {
-  primary: string | null;
-  additional: string[];
-};
-
-export type Company = {
-  id: string;
-  name: string;
-};
-
-export type FoundPeople = {
-  rows: PersonRow[];
+  [field: string]: unknown;
+}[];
   next: Cursor | null;
-  withheld: PersonField[];
+  withheld: string[];
 };
 
 export type PersonChanges = {
@@ -92,7 +91,24 @@ export type Person = {
   updatedAt: string;
 };
 
+export type Name = {
+  first: string;
+  last: string;
+};
+
+export type Emails = {
+  primary: string | null;
+  additional: string[];
+};
+
+export type Company = {
+  id: string;
+  name: string;
+};
+
 export type Settable = "name" | "jobTitle" | "emails";
+
+export type PersonField = "emails" | "jobTitle" | "company";
 
 export type UpdatedPerson = {
   person: Person;
@@ -101,6 +117,7 @@ export type UpdatedPerson = {
 };
 
 export type ScopeOperations = {
-  'people.find': { input: FindPeople; output: FoundPeople };
+  'records.describe': { input: DescribeObject; output: Description };
+  'records.find': { input: FindRecords; output: FoundRecords };
   'people.update': { input: UpdatePerson; output: UpdatedPerson };
 };

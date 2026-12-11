@@ -1,22 +1,21 @@
-pub mod list;
 pub mod person;
+pub mod records;
 pub mod sign_in;
 mod token;
 
-use list::{Column, Table};
 use model::{CompanyId, Object, PersonId, Rights};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, JsonSchema)]
 pub struct Emails {
     pub primary: Option<String>,
     pub additional: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, JsonSchema)]
 pub struct Name {
     pub first: String,
     pub last: String,
@@ -33,81 +32,32 @@ pub struct Person {
     pub updated_at: String,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, JsonSchema)]
 pub struct Company {
     pub id: CompanyId,
     pub name: String,
 }
 
-list!(PersonField, PersonRow, PersonId, SortPeople, FindPeople, FoundPeople, {
-    Name name "name": Name,
-    Emails emails "emails": Emails,
-    Phone phone "phone": String,
-    JobTitle job_title "jobTitle": String,
-    Linkedin linkedin "linkedin": String,
-    Company company "company": Company,
-    CreatedAt created_at "createdAt": String,
-});
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PersonField {
+    Emails,
+    JobTitle,
+    Company,
+}
 
-pub const PEOPLE: Table = Table {
-    from: r#"person t LEFT JOIN company c ON c.id = t."companyId" AND c."deletedAt" IS NULL"#,
-    columns: &[
-        Column {
-            name: "name",
-            value: r#"jsonb_build_object('first', coalesce(btrim(t."nameFirstName"), ''), 'last', coalesce(btrim(t."nameLastName"), ''))"#,
-            text: Some(r#"concat_ws(' ', t."nameFirstName", t."nameLastName")"#),
-            sort: Some((
-                r#"btrim(concat_ws(' ', btrim(t."nameFirstName"), btrim(t."nameLastName"))) COLLATE "sv-x-icu""#,
-                "text",
-            )),
-            needs: &[],
-        },
-        Column {
-            name: "emails",
-            value: r#"jsonb_build_object('primary', nullif(btrim(t."emailsPrimaryEmail"), ''), 'additional',
-  CASE WHEN jsonb_typeof(t."emailsAdditionalEmails") = 'array' THEN t."emailsAdditionalEmails" ELSE '[]' END)"#,
-            text: Some(r#"t."emailsPrimaryEmail""#),
-            sort: Some((r#"nullif(lower(btrim(t."emailsPrimaryEmail")), '')"#, "text")),
-            needs: &[(Object::Person, "emails")],
-        },
-        Column {
-            name: "phone",
-            value: r#"to_jsonb(CASE WHEN nullif(btrim(t."phonesPrimaryPhoneNumber"), '') IS NOT NULL
-  THEN concat_ws(' ', nullif(btrim(t."phonesPrimaryPhoneCallingCode"), ''), btrim(t."phonesPrimaryPhoneNumber")) END)"#,
-            text: None,
-            sort: None,
-            needs: &[(Object::Person, "phones")],
-        },
-        Column {
-            name: "jobTitle",
-            value: r#"to_jsonb(nullif(btrim(t."jobTitle"), ''))"#,
-            text: None,
-            sort: Some((r#"nullif(btrim(t."jobTitle"), '') COLLATE "sv-x-icu""#, "text")),
-            needs: &[(Object::Person, "jobTitle")],
-        },
-        Column {
-            name: "linkedin",
-            value: r#"to_jsonb(nullif(btrim(t."linkedinLinkPrimaryLinkUrl"), ''))"#,
-            text: None,
-            sort: None,
-            needs: &[(Object::Person, "linkedinLink")],
-        },
-        Column {
-            name: "company",
-            value: r#"CASE WHEN c.id IS NOT NULL THEN jsonb_build_object('id', c.id, 'name', coalesce(btrim(c.name), '')) END"#,
-            text: None,
-            sort: Some((r#"nullif(btrim(c.name), '') COLLATE "sv-x-icu""#, "text")),
-            needs: &[(Object::Person, "company"), (Object::Company, "name")],
-        },
-        Column {
-            name: "createdAt",
-            value: r#"to_jsonb(to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))"#,
-            text: None,
-            sort: Some((r#"t."createdAt""#, "timestamptz")),
-            needs: &[(Object::Person, "createdAt")],
-        },
-    ],
-};
+impl PersonField {
+    const ALL: [PersonField; 3] =
+        [PersonField::Emails, PersonField::JobTitle, PersonField::Company];
+
+    fn needs(self) -> &'static [(Object, &'static str)] {
+        match self {
+            PersonField::Emails => &[(Object::Person, "emails")],
+            PersonField::JobTitle => &[(Object::Person, "jobTitle")],
+            PersonField::Company => &[(Object::Person, "company"), (Object::Company, "name")],
+        }
+    }
+}
 
 #[derive(FromRow)]
 struct Row {
@@ -124,7 +74,12 @@ struct Row {
 }
 
 fn withheld(rights: &Rights) -> Vec<PersonField> {
-    PEOPLE.withheld(rights)
+    PersonField::ALL
+        .into_iter()
+        .filter(|field| {
+            !field.needs().iter().all(|(object, name)| rights.reads_field(*object, name))
+        })
+        .collect()
 }
 
 fn person(row: Row, withheld: &[PersonField], updated_at: Option<String>) -> Person {

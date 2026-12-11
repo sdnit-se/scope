@@ -1,0 +1,414 @@
+use model::{Refusal, Rights};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{AssertSqlSafe, FromRow};
+use store::{Store, failed, timestamp};
+use uuid::Uuid;
+
+const MOST: usize = 2000;
+
+const FIELDS: &str = r#"SELECT f.name, f.label, f.type AS kind, f.options::text AS options,
+  f.settings ->> 'joinColumnName' AS join_column, t."nameSingular" AS target,
+  CASE WHEN ta."universalIdentifier" = $3 THEN '' ELSE '_' END || t."nameSingular" AS target_table,
+  tl.name AS target_label, tl.type AS target_label_kind, o."labelSingular" AS object_label,
+  CASE WHEN a."universalIdentifier" = $3 THEN '' ELSE '_' END || o."nameSingular" AS object_table,
+  f.id = o."labelIdentifierFieldMetadataId" AS is_label
+FROM core."objectMetadata" o
+JOIN core.application a ON a.id = o."applicationId"
+JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND f."isActive"
+LEFT JOIN core."objectMetadata" t ON t.id = f."relationTargetObjectMetadataId"
+LEFT JOIN core.application ta ON ta.id = t."applicationId"
+LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
+WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND o."isActive"
+  AND f.type NOT IN ('TS_VECTOR', 'POSITION', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
+  AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE')
+ORDER BY f."createdAt", f.name"#;
+
+const STANDARD: &str = "20202020-64aa-4b6f-b003-9c74b97cee20";
+
+const PARTS: [(&str, &[&str]); 8] = [
+    ("FULL_NAME", &["firstName", "lastName"]),
+    ("EMAILS", &["primaryEmail", "additionalEmails"]),
+    (
+        "PHONES",
+        &[
+            "primaryPhoneNumber",
+            "primaryPhoneCountryCode",
+            "primaryPhoneCallingCode",
+            "additionalPhones",
+        ],
+    ),
+    ("LINKS", &["primaryLinkLabel", "primaryLinkUrl", "secondaryLinks"]),
+    ("CURRENCY", &["amountMicros", "currencyCode"]),
+    (
+        "ADDRESS",
+        &[
+            "addressStreet1",
+            "addressStreet2",
+            "addressCity",
+            "addressPostcode",
+            "addressState",
+            "addressCountry",
+            "addressLat",
+            "addressLng",
+        ],
+    ),
+    ("ACTOR", &["source", "workspaceMemberId", "name", "context"]),
+    ("RICH_TEXT", &["blocknote", "markdown", "tiptap"]),
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Direction {
+    #[default]
+    Asc,
+    Desc,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub id: Uuid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sort {
+    pub field: String,
+    #[serde(default)]
+    pub direction: Direction,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindRecords {
+    pub object: String,
+    pub fields: Option<Vec<String>>,
+    pub sort: Option<Sort>,
+    pub search: Option<String>,
+    pub after: Option<Cursor>,
+    #[schemars(range(min = 1, max = 2000))]
+    pub limit: Option<usize>,
+}
+
+fn rows(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "type": "array", "items": { "type": "object", "required": ["id"],
+        "properties": { "id": { "type": "string" } }, "additionalProperties": true } })
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct FoundRecords {
+    #[schemars(schema_with = "rows")]
+    pub rows: Vec<Value>,
+    pub next: Option<Cursor>,
+    pub withheld: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DescribeObject {
+    pub object: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Description {
+    pub label: String,
+    pub fields: Vec<FieldInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct FieldInfo {
+    pub name: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub sortable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<Choice>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+    pub color: Option<String>,
+}
+
+#[derive(FromRow)]
+struct Meta {
+    name: String,
+    label: String,
+    kind: String,
+    options: Option<String>,
+    join_column: Option<String>,
+    target: Option<String>,
+    target_table: Option<String>,
+    target_label: Option<String>,
+    target_label_kind: Option<String>,
+    object_label: String,
+    object_table: String,
+    is_label: bool,
+}
+
+struct Column {
+    value: String,
+    sort: Option<(String, &'static str)>,
+    text: Option<String>,
+    join: Option<String>,
+}
+
+#[derive(FromRow)]
+struct Found {
+    row: String,
+    key: Option<String>,
+    id: Uuid,
+}
+
+fn quoted(name: &str) -> Option<String> {
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    plain.then(|| format!("\"{name}\""))
+}
+
+fn ordered(expression: &str) -> String {
+    format!(r#"nullif(btrim({expression}), '') COLLATE "sv-x-icu""#)
+}
+
+impl Meta {
+    fn column(&self, index: usize) -> Option<Column> {
+        let own = format!("t.{}", quoted(&self.name)?);
+        let at = |part: &str| {
+            let (first, rest) = part.split_at(1);
+            quoted(&format!("{}{}{rest}", self.name, first.to_uppercase()))
+                .map(|c| format!("t.{c}"))
+        };
+        let full_name =
+            || Some(format!("concat_ws(' ', {}, {})", at("firstName")?, at("lastName")?));
+        let mut column =
+            Column { value: format!("to_jsonb({own})"), sort: None, text: None, join: None };
+        if let Some((_, parts)) = PARTS.iter().find(|(kind, _)| *kind == self.kind) {
+            let pairs: Option<Vec<String>> = parts
+                .iter()
+                .map(|part| Some(format!("'{part}', nullif(to_jsonb({}), '\"\"')", at(part)?)))
+                .collect();
+            column.value = format!(
+                "nullif(jsonb_strip_nulls(jsonb_build_object({})), '{{}}')",
+                pairs?.join(", ")
+            );
+            column.sort = match self.kind.as_str() {
+                "FULL_NAME" => Some((ordered(&full_name()?), "text")),
+                "EMAILS" => {
+                    Some((format!("nullif(lower(btrim({})), '')", at("primaryEmail")?), "text"))
+                }
+                "LINKS" => Some((ordered(&at("primaryLinkUrl")?), "text")),
+                "CURRENCY" => Some((at("amountMicros")?, "numeric")),
+                "ADDRESS" => Some((ordered(&at("addressCity")?), "text")),
+                "ACTOR" => Some((ordered(&at("name")?), "text")),
+                _ => None,
+            };
+            column.text = match self.kind.as_str() {
+                "FULL_NAME" if self.is_label => full_name(),
+                "EMAILS" => at("primaryEmail"),
+                _ => None,
+            };
+            return Some(column);
+        }
+        match self.kind.as_str() {
+            "RELATION" => {
+                let alias = format!("r{index}");
+                let label = quoted(self.target_label.as_deref()?)?;
+                let name = if self.target_label_kind.as_deref() == Some("FULL_NAME") {
+                    let part =
+                        |suffix| quoted(&format!("{}{suffix}", self.target_label.as_deref()?));
+                    format!(
+                        "concat_ws(' ', {alias}.{}, {alias}.{})",
+                        part("FirstName")?,
+                        part("LastName")?
+                    )
+                } else {
+                    format!("{alias}.{label}::text")
+                };
+                column.value = format!(
+                    "CASE WHEN {alias}.id IS NOT NULL THEN jsonb_build_object('id', {alias}.id, 'name', coalesce(btrim({name}), '')) END"
+                );
+                column.sort = Some((ordered(&name), "text"));
+                column.join = Some(format!(
+                    r#"LEFT JOIN {} {alias} ON {alias}.id = t.{} AND {alias}."deletedAt" IS NULL"#,
+                    quoted(self.target_table.as_deref()?)?,
+                    quoted(self.join_column.as_deref()?)?
+                ));
+            }
+            "TEXT" => {
+                column.value = format!("to_jsonb(nullif({own}, ''))");
+                column.sort = Some((ordered(&own), "text"));
+                column.text = self.is_label.then(|| own.clone());
+            }
+            "SELECT" | "RATING" => column.sort = Some((format!("{own}::text"), "text")),
+            kind => {
+                let cast = match kind {
+                    "UUID" => "uuid",
+                    "NUMBER" | "NUMERIC" => "numeric",
+                    "BOOLEAN" => "boolean",
+                    "DATE_TIME" => {
+                        column.value = format!("to_jsonb({})", timestamp(&own));
+                        "timestamptz"
+                    }
+                    "DATE" => "date",
+                    _ => return Some(column),
+                };
+                column.sort = Some((own, cast));
+            }
+        }
+        Some(column)
+    }
+
+    fn readable(&self, rights: &Rights, object: &str) -> bool {
+        rights.reads_named(object, Some(&self.name))
+            && self.target.as_deref().is_none_or(|target| rights.reads_named(target, None))
+    }
+}
+
+async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta>, Refusal> {
+    let fields: Vec<Meta> = sqlx::query_as(FIELDS)
+        .bind(store.workspace)
+        .bind(object)
+        .bind(Uuid::parse_str(STANDARD).map_err(|_| Refusal::internal())?)
+        .fetch_all(&store.pool)
+        .await
+        .map_err(failed)?;
+    match fields.first() {
+        None => Err(Refusal::on(
+            "object",
+            "input.invalid",
+            format!("The workspace has no object {object}."),
+        )),
+        Some(_) if !rights.reads_named(object, None) => {
+            Err(Refusal::new("forbidden", format!("Your role in Twenty may not read {object}.")))
+        }
+        Some(_) => Ok(fields.into_iter().filter(|field| field.column(0).is_some()).collect()),
+    }
+}
+
+pub async fn describe(
+    store: &Store,
+    rights: &Rights,
+    input: DescribeObject,
+) -> Result<Description, Refusal> {
+    let fields = fields(store, rights, &input.object).await?;
+    let label = fields.first().map(|field| field.object_label.clone()).unwrap_or_default();
+    let fields = fields
+        .into_iter()
+        .filter(|field| field.readable(rights, &input.object))
+        .map(|field| FieldInfo {
+            sortable: field.column(0).is_some_and(|column| column.sort.is_some()),
+            options: field
+                .options
+                .as_deref()
+                .and_then(|options| serde_json::from_str(options).ok()),
+            name: field.name,
+            label: field.label,
+            kind: field.kind,
+            target: field.target,
+        })
+        .collect();
+    Ok(Description { label, fields })
+}
+
+pub async fn find(
+    store: &Store,
+    rights: &Rights,
+    input: FindRecords,
+) -> Result<FoundRecords, Refusal> {
+    let limit = input.limit.unwrap_or(50);
+    if !(1..=MOST).contains(&limit) {
+        return Err(Refusal::new("input.invalid", format!("limit must be 1 to {MOST}.")));
+    }
+    let object = input.object.as_str();
+    let fields = fields(store, rights, object).await?;
+    let named = |name: &str| {
+        fields.iter().position(|field| field.name == name).ok_or_else(|| {
+            Refusal::on("fields", "input.invalid", format!("{object} has no field {name}."))
+        })
+    };
+    let wanted = match &input.fields {
+        Some(names) => names.iter().map(|name| named(name)).collect::<Result<Vec<_>, _>>()?,
+        None => (0..fields.len()).collect(),
+    };
+    let readable = |index: &usize| fields[*index].readable(rights, object);
+    let withheld = wanted
+        .iter()
+        .filter(|index| !readable(index))
+        .map(|index| fields[*index].name.clone())
+        .collect();
+    let by = match &input.sort {
+        Some(sort) => named(&sort.field)?,
+        None => fields.iter().position(|field| field.is_label).unwrap_or_default(),
+    };
+    if !readable(&by) {
+        return Err(Refusal::on(
+            "sort",
+            "forbidden",
+            "Your role in Twenty may not read that field.",
+        ));
+    }
+    let column = |index: usize| fields[index].column(index).ok_or_else(Refusal::internal);
+    let sorted = column(by)?;
+    let (key, cast) = sorted.sort.clone().ok_or_else(|| {
+        Refusal::on("sort", "input.invalid", "Rows cannot be sorted by that field.")
+    })?;
+    let (mut values, mut joins) = (String::new(), sorted.join.clone().unwrap_or_default());
+    for index in wanted.iter().copied().filter(|index| readable(index)) {
+        let shown = column(index)?;
+        values.push_str(&format!(", '{}', {}", fields[index].name, shown.value));
+        if let Some(join) = shown.join.filter(|join| !joins.contains(join.as_str())) {
+            joins.push_str(&format!("\n{join}"));
+        }
+    }
+    let texts: Vec<String> = (0..fields.len())
+        .filter(|index| readable(index))
+        .filter_map(|index| column(index).ok()?.text)
+        .collect();
+    let (order, beyond) =
+        if input.sort.as_ref().is_some_and(|sort| sort.direction == Direction::Desc) {
+            ("DESC", "<")
+        } else {
+            ("ASC", ">")
+        };
+    let table = fields
+        .first()
+        .and_then(|field| quoted(&field.object_table))
+        .ok_or_else(Refusal::internal)?;
+    let sql = format!(
+        r#"SELECT jsonb_strip_nulls(jsonb_build_object('id', t.id{values}))::text AS row, ({key})::text AS key, t.id
+FROM {table} t {joins}
+WHERE t."deletedAt" IS NULL AND strpos(lower(concat_ws(' ', {texts})), lower($1)) > 0
+  AND ($2::uuid IS NULL OR ($3::text IS NULL AND ({key}) IS NULL AND t.id {beyond} $2)
+    OR ($3::text IS NOT NULL AND (({key}) {beyond} $3::{cast} OR (({key}) = $3::{cast} AND t.id {beyond} $2) OR ({key}) IS NULL)))
+ORDER BY ({key}) {order} NULLS LAST, t.id {order}
+LIMIT $4"#,
+        texts = if texts.is_empty() { "''".to_owned() } else { texts.join(", ") },
+    );
+    let after = input.after.as_ref();
+    let mut found: Vec<Found> = sqlx::query_as(AssertSqlSafe(sql))
+        .bind(input.search.as_deref().unwrap_or_default().trim())
+        .bind(after.map(|cursor| cursor.id))
+        .bind(after.and_then(|cursor| cursor.key.as_deref()))
+        .bind(limit as i64 + 1)
+        .fetch_all(&store.pool)
+        .await
+        .map_err(failed)?;
+    let next = (found.len() > limit).then(|| {
+        found.truncate(limit);
+        found.last().map(|last| Cursor { key: last.key.clone(), id: last.id })
+    });
+    let rows = found
+        .iter()
+        .map(|found| serde_json::from_str(&found.row))
+        .collect::<Result<_, _>>()
+        .map_err(|error| failed(sqlx::Error::Decode(Box::new(error))))?;
+    Ok(FoundRecords { rows, next: next.flatten(), withheld })
+}

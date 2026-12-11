@@ -59,8 +59,10 @@ impl Scope {
     }
 
     async fn anna(&self) -> Value {
-        let found =
-            self.call("admin", "people.find", json!({ "search": "Anna Berg" })).await.unwrap();
+        let found = self
+            .call("admin", "records.find", json!({ "object": "person", "search": "Anna Berg" }))
+            .await
+            .unwrap();
         found["rows"][0].clone()
     }
 

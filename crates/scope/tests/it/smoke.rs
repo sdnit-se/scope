@@ -111,16 +111,16 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
     let discovered = mcp(base, &member, "server/discover", json!({})).await;
     assert_eq!(discovered["supportedVersions"], json!(["2026-07-28"]));
     let listed = mcp(base, &member, "tools/list", json!({})).await;
-    let tool = &listed["tools"][0];
-    assert_eq!(tool["name"], "people.find");
+    let tools = listed["tools"].as_array().unwrap();
+    let tool = tools.iter().find(|tool| tool["name"] == "records.find").unwrap();
     assert_eq!(tool["annotations"]["readOnlyHint"], true);
     let output = tool["outputSchema"].to_string();
-    assert!(output.contains("updatedAt") && !output.contains("$ref"), "{output}");
-    let arguments = json!({ "limit": 200 });
-    let call = json!({ "name": "people.find", "arguments": arguments });
+    assert!(output.contains("withheld") && !output.contains("$ref"), "{output}");
+    let arguments = json!({ "object": "person", "limit": 200 });
+    let call = json!({ "name": "records.find", "arguments": arguments });
     let called = mcp(base, &member, "tools/call", call).await;
     let key = captured("key", "token");
-    let (status, over_http) = http(base, &key, "people.find", arguments.clone()).await;
+    let (status, over_http) = http(base, &key, "records.find", arguments.clone()).await;
     assert_eq!(status, 200);
     assert_eq!(called["structuredContent"], over_http);
     assert_eq!(over_http["rows"].as_array().unwrap().len(), 7);
@@ -129,7 +129,7 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
         (captured("revoked", "token"), 401, "auth.refused"),
         (captured("blind", "token"), 403, "forbidden"),
     ] {
-        let (answered, refusal) = http(base, &token, "people.find", arguments.clone()).await;
+        let (answered, refusal) = http(base, &token, "records.find", arguments.clone()).await;
         assert_eq!((answered, refusal["code"].as_str()), (status, Some(code)));
     }
     let anna = over_http["rows"].as_array().unwrap().iter().find(|one| one["id"] == ANNA);
@@ -189,7 +189,8 @@ async fn a_request_in_flight_when_the_server_is_told_to_stop_gets_its_answer() {
     let database = database().await;
     let mut server = serve(&database.server, None).await;
     let key = captured("key", "token");
-    let (_, found) = http(&server.base, &key, "people.find", json!({ "limit": 200 })).await;
+    let (_, found) =
+        http(&server.base, &key, "records.find", json!({ "object": "person", "limit": 200 })).await;
     let anna = found["rows"].as_array().unwrap().iter().find(|one| one["id"] == ANNA).unwrap();
     let input =
         json!({ "id": ANNA, "ifUpdatedAt": anna["updatedAt"], "set": { "jobTitle": "Kvar" } });
@@ -218,9 +219,9 @@ async fn the_browser_signs_in_with_twentys_session_cookie_but_only_from_scopes_o
     let session = captured("admin", "session");
     let post = |origin: Option<&str>, cookie: String| {
         let mut request = reqwest::Client::new()
-            .post(format!("{}/api/people.find", server.base))
+            .post(format!("{}/api/records.find", server.base))
             .header("cookie", cookie.clone())
-            .json(&json!({ "limit": 1 }));
+            .json(&json!({ "object": "person", "limit": 1 }));
         if let Some(origin) = origin {
             request = request.header("origin", origin);
         }
