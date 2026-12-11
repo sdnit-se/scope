@@ -80,6 +80,7 @@ export const RecordTableVirtualizedInitialDataLoadEffect = () => {
         setLastContextStoreVirtualizedViewId(currentView?.id ?? null);
         setLastRecordTableQueryIdentifier(queryIdentifier);
         setLastContextStoreVirtualizedVisibleRecordFields(visibleRecordFields);
+        setIsInitializedOnMount(true);
 
         await triggerInitialRecordTableDataLoad();
       } else if (

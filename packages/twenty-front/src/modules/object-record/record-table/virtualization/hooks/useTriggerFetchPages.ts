@@ -11,7 +11,6 @@ import { useRecordTableContextOrThrow } from '@/object-record/record-table/conte
 import { TABLE_VIRTUALIZATION_NUMBER_OF_RECORDS_PER_PAGE } from '@/object-record/record-table/virtualization/constants/TableVirtualizationNumberOfRecordsPerPage';
 import { useLoadRecordsAtRowIndexes } from '@/object-record/record-table/virtualization/hooks/useLoadRecordsAtRowIndexes';
 import { lastScrollPositionComponentState } from '@/object-record/record-table/virtualization/states/lastScrollPositionComponentState';
-import { lowDetailsActivatedComponentState } from '@/object-record/record-table/virtualization/states/lowDetailsActivatedComponentState';
 import { numberOfPendingPageFetchesComponentState } from '@/object-record/record-table/virtualization/states/numberOfPendingPageFetchesComponentState';
 import { totalNumberOfRowsComponentState } from '@/object-record/record-table/virtualization/states/totalNumberOfRowsComponentState';
 import { getPagesWithUnloadedRows } from '@/object-record/record-table/virtualization/utils/getPagesWithUnloadedRows';
@@ -19,10 +18,11 @@ import { getVirtualizationOverscanWindow } from '@/object-record/record-table/vi
 import { useScrollWrapperHTMLElement } from '@/ui/utilities/scroll/hooks/useScrollWrapperHTMLElement';
 import { useAtomComponentFamilyStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilyStateCallbackState';
 import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
+import { scheduleIdleCallback } from '~/utils/scheduleIdleCallback';
 
-const TIME_BETWEEN_UI_BATCH_UPDATE = 25;
-const PAGING_FOR_UI_UPDATE = 10;
 const TIME_BETWEEN_TWO_REQUESTS = 25;
+const RECORDS_PER_REQUEST = 50;
+const MAXIMUM_WAIT_FOR_IDLE_IN_MS = 500;
 
 export const useTriggerFetchPages = () => {
   const { objectNameSingular } = useRecordTableContextOrThrow();
@@ -44,10 +44,6 @@ export const useTriggerFetchPages = () => {
     lastScrollPositionComponentState,
   );
 
-  const lowDetailsActivatedCallbackState = useAtomComponentStateCallbackState(
-    lowDetailsActivatedComponentState,
-  );
-
   const numberOfPendingPageFetchesCallbackState =
     useAtomComponentStateCallbackState(
       numberOfPendingPageFetchesComponentState,
@@ -62,10 +58,6 @@ export const useTriggerFetchPages = () => {
     async ({
       shouldRefetchLoadedPages = false,
     }: { shouldRefetchLoadedPages?: boolean } = {}) => {
-      if (store.get(lowDetailsActivatedCallbackState)) {
-        return;
-      }
-
       const totalNumberOfRows = store.get(totalNumberOfRowsCallbackState) ?? 0;
 
       const { overscanPageAtBottom, overscanPageAtTop } =
@@ -108,36 +100,53 @@ export const useTriggerFetchPages = () => {
       store.set(numberOfPendingPageFetchesCallbackState, (count) => count + 1);
 
       try {
-        const { records } = await findManyRecordsLazyWithOffset(
-          numberOfRecordsToFetch,
-          startingRowIndexToFetch,
+        // Small requests applied when idle keep each task short, so the page stays responsive while a long list arrives
+        const chunkStartingRowIndexes = getContiguousIncrementalValues(
+          Math.ceil(numberOfRecordsToFetch / RECORDS_PER_REQUEST),
+        ).map((chunk) => startingRowIndexToFetch + chunk * RECORDS_PER_REQUEST);
+
+        let previousChunkApplied = Promise.resolve();
+
+        await Promise.all(
+          chunkStartingRowIndexes.map(async (chunkStartingRowIndex) => {
+            const { records } = await findManyRecordsLazyWithOffset(
+              Math.min(
+                RECORDS_PER_REQUEST,
+                startingRowIndexToFetch +
+                  numberOfRecordsToFetch -
+                  chunkStartingRowIndex,
+              ),
+              chunkStartingRowIndex,
+            );
+
+            if (!isDefined(records)) {
+              return;
+            }
+
+            // Chained, so two responses never land in the same idle period
+            const chunkApplied = previousChunkApplied
+              .then(
+                () =>
+                  new Promise<void>((resolve) =>
+                    scheduleIdleCallback(resolve, {
+                      timeout: MAXIMUM_WAIT_FOR_IDLE_IN_MS,
+                    }),
+                  ),
+              )
+              .then(() => {
+                upsertRecordsInStore({ partialRecords: records });
+
+                loadRecordsAtRowIndexes({
+                  records,
+                  startingRowIndex: chunkStartingRowIndex,
+                });
+              });
+
+            previousChunkApplied = chunkApplied;
+
+            await chunkApplied;
+          }),
         );
-
-        if (!isDefined(records)) {
-          return;
-        }
-
-        for (
-          let sliceStart = 0;
-          sliceStart < records.length;
-          sliceStart += PAGING_FOR_UI_UPDATE
-        ) {
-          await new Promise<void>((resolve) =>
-            setTimeout(resolve, TIME_BETWEEN_UI_BATCH_UPDATE),
-          );
-
-          const recordsSlice = records.slice(
-            sliceStart,
-            sliceStart + PAGING_FOR_UI_UPDATE,
-          );
-
-          upsertRecordsInStore({ partialRecords: recordsSlice });
-
-          loadRecordsAtRowIndexes({
-            records: recordsSlice,
-            startingRowIndex: startingRowIndexToFetch + sliceStart,
-          });
-        }
       } finally {
         store.set(
           numberOfPendingPageFetchesCallbackState,
@@ -149,7 +158,6 @@ export const useTriggerFetchPages = () => {
       findManyRecordsLazyWithOffset,
       lastScrollPositionCallbackState,
       loadRecordsAtRowIndexes,
-      lowDetailsActivatedCallbackState,
       numberOfPendingPageFetchesCallbackState,
       recordIdsByGroupCallbackState,
       getScrollWrapperElement,

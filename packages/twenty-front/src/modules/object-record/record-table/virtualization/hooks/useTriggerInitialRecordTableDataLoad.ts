@@ -21,6 +21,7 @@ import { useLoadRecordsAtRowIndexes } from '@/object-record/record-table/virtual
 import { useReapplyRowSelection } from '@/object-record/record-table/virtualization/hooks/useReapplyRowSelection';
 import { useAllocateRowSlots } from '@/object-record/record-table/virtualization/hooks/useAllocateRowSlots';
 
+import { useTriggerFetchPages } from '@/object-record/record-table/virtualization/hooks/useTriggerFetchPages';
 import { useResetTableFocuses } from '@/object-record/record-table/virtualization/hooks/useResetTableFocuses';
 import { isInitializingVirtualTableDataLoadingComponentState } from '@/object-record/record-table/virtualization/states/isInitializingVirtualTableDataLoadingComponentState';
 import { lastScrollPositionComponentState } from '@/object-record/record-table/virtualization/states/lastScrollPositionComponentState';
@@ -88,6 +89,8 @@ export const useTriggerInitialRecordTableDataLoad = () => {
   const { loadRecordsAtRowIndexes } = useLoadRecordsAtRowIndexes();
 
   const { reapplyRowSelection } = useReapplyRowSelection();
+
+  const { triggerFetchPagesWithoutDebounce } = useTriggerFetchPages();
 
   const totalNumberOfRowsCallbackState = useAtomComponentStateCallbackState(
     totalNumberOfRowsComponentState,
@@ -186,6 +189,8 @@ export const useTriggerInitialRecordTableDataLoad = () => {
         store.set(isInitializingVirtualTableDataLoadingCallbackState, false);
         store.set(isRecordTableInitialLoading, false);
       }
+
+      await triggerFetchPagesWithoutDebounce();
     },
     [
       isInitializingVirtualTableDataLoadingCallbackState,
@@ -207,6 +212,7 @@ export const useTriggerInitialRecordTableDataLoad = () => {
       reapplyRowSelection,
       recordTableId,
       recordLimit,
+      triggerFetchPagesWithoutDebounce,
     ],
   );
 
