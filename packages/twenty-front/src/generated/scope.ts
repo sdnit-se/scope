@@ -5,24 +5,38 @@ export type Refusal = {
   updatedAt?: string | null;
 };
 
+export type PersonField = "name" | "emails" | "phone" | "jobTitle" | "linkedin" | "company" | "createdAt";
+
+export type SortPeople = {
+  field: PersonField;
+  direction?: Direction;
+};
+
+export type Direction = "asc" | "desc";
+
 export type Cursor = {
-  name: string;
+  key?: string | null;
   id: string;
 };
 
 export type FindPeople = {
+  fields?: PersonField[] | null;
+  sort?: SortPeople | null;
   search?: string | null;
   after?: Cursor | null;
   limit?: number | null;
 };
 
-export type Person = {
+export type PersonRow = {
   id: string;
-  name: Name;
-  emails: Emails | null;
-  jobTitle: string | null;
-  company: Company | null;
   updatedAt: string;
+  name?: Name | null;
+  emails?: Emails | null;
+  phone?: string | null;
+  jobTitle?: string | null;
+  linkedin?: string | null;
+  company?: Company | null;
+  createdAt?: string | null;
 };
 
 export type Name = {
@@ -40,10 +54,8 @@ export type Company = {
   name: string;
 };
 
-export type PersonField = "emails" | "jobTitle" | "company";
-
 export type FoundPeople = {
-  people: Person[];
+  rows: PersonRow[];
   next: Cursor | null;
   withheld: PersonField[];
 };
@@ -69,6 +81,15 @@ export type UpdatePerson = {
   ifUpdatedAt: string;
   set: PersonChanges;
   dryRun?: boolean;
+};
+
+export type Person = {
+  id: string;
+  name: Name;
+  emails: Emails | null;
+  jobTitle: string | null;
+  company: Company | null;
+  updatedAt: string;
 };
 
 export type Settable = "name" | "jobTitle" | "emails";

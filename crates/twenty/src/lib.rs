@@ -1,21 +1,22 @@
+pub mod list;
 pub mod person;
 pub mod sign_in;
 mod token;
 
-use model::{CompanyId, Object, PersonId, Refusal, Rights};
+use list::{Column, Table};
+use model::{CompanyId, Object, PersonId, Rights};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
-use store::{Store, failed};
 use uuid::Uuid;
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Emails {
     pub primary: Option<String>,
     pub additional: Vec<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Name {
     pub first: String,
     pub last: String,
@@ -32,39 +33,81 @@ pub struct Person {
     pub updated_at: String,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct Company {
     pub id: CompanyId,
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub enum PersonField {
-    Emails,
-    JobTitle,
-    Company,
-}
+list!(PersonField, PersonRow, PersonId, SortPeople, FindPeople, FoundPeople, {
+    Name name "name": Name,
+    Emails emails "emails": Emails,
+    Phone phone "phone": String,
+    JobTitle job_title "jobTitle": String,
+    Linkedin linkedin "linkedin": String,
+    Company company "company": Company,
+    CreatedAt created_at "createdAt": String,
+});
 
-impl PersonField {
-    const ALL: [PersonField; 3] =
-        [PersonField::Emails, PersonField::JobTitle, PersonField::Company];
-
-    fn needs(self) -> &'static [(Object, &'static str)] {
-        match self {
-            PersonField::Emails => &[(Object::Person, "emails")],
-            PersonField::JobTitle => &[(Object::Person, "jobTitle")],
-            PersonField::Company => &[(Object::Person, "company"), (Object::Company, "name")],
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Cursor {
-    pub name: String,
-    pub id: PersonId,
-}
+pub const PEOPLE: Table = Table {
+    from: r#"person t LEFT JOIN company c ON c.id = t."companyId" AND c."deletedAt" IS NULL"#,
+    columns: &[
+        Column {
+            name: "name",
+            value: r#"jsonb_build_object('first', coalesce(btrim(t."nameFirstName"), ''), 'last', coalesce(btrim(t."nameLastName"), ''))"#,
+            text: Some(r#"concat_ws(' ', t."nameFirstName", t."nameLastName")"#),
+            sort: Some((
+                r#"btrim(concat_ws(' ', btrim(t."nameFirstName"), btrim(t."nameLastName"))) COLLATE "sv-x-icu""#,
+                "text",
+            )),
+            needs: &[],
+        },
+        Column {
+            name: "emails",
+            value: r#"jsonb_build_object('primary', nullif(btrim(t."emailsPrimaryEmail"), ''), 'additional',
+  CASE WHEN jsonb_typeof(t."emailsAdditionalEmails") = 'array' THEN t."emailsAdditionalEmails" ELSE '[]' END)"#,
+            text: Some(r#"t."emailsPrimaryEmail""#),
+            sort: Some((r#"nullif(lower(btrim(t."emailsPrimaryEmail")), '')"#, "text")),
+            needs: &[(Object::Person, "emails")],
+        },
+        Column {
+            name: "phone",
+            value: r#"to_jsonb(CASE WHEN nullif(btrim(t."phonesPrimaryPhoneNumber"), '') IS NOT NULL
+  THEN concat_ws(' ', nullif(btrim(t."phonesPrimaryPhoneCallingCode"), ''), btrim(t."phonesPrimaryPhoneNumber")) END)"#,
+            text: None,
+            sort: None,
+            needs: &[(Object::Person, "phones")],
+        },
+        Column {
+            name: "jobTitle",
+            value: r#"to_jsonb(nullif(btrim(t."jobTitle"), ''))"#,
+            text: None,
+            sort: Some((r#"nullif(btrim(t."jobTitle"), '') COLLATE "sv-x-icu""#, "text")),
+            needs: &[(Object::Person, "jobTitle")],
+        },
+        Column {
+            name: "linkedin",
+            value: r#"to_jsonb(nullif(btrim(t."linkedinLinkPrimaryLinkUrl"), ''))"#,
+            text: None,
+            sort: None,
+            needs: &[(Object::Person, "linkedinLink")],
+        },
+        Column {
+            name: "company",
+            value: r#"CASE WHEN c.id IS NOT NULL THEN jsonb_build_object('id', c.id, 'name', coalesce(btrim(c.name), '')) END"#,
+            text: None,
+            sort: Some((r#"nullif(btrim(c.name), '') COLLATE "sv-x-icu""#, "text")),
+            needs: &[(Object::Person, "company"), (Object::Company, "name")],
+        },
+        Column {
+            name: "createdAt",
+            value: r#"to_jsonb(to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))"#,
+            text: None,
+            sort: Some((r#"t."createdAt""#, "timestamptz")),
+            needs: &[(Object::Person, "createdAt")],
+        },
+    ],
+};
 
 #[derive(FromRow)]
 struct Row {
@@ -77,18 +120,11 @@ struct Row {
     company: Option<Uuid>,
     company_name: String,
     #[sqlx(default)]
-    sort_name: String,
-    #[sqlx(default)]
     updated_at: String,
 }
 
 fn withheld(rights: &Rights) -> Vec<PersonField> {
-    PersonField::ALL
-        .into_iter()
-        .filter(|field| {
-            !field.needs().iter().all(|(object, name)| rights.reads_field(*object, name))
-        })
-        .collect()
+    PEOPLE.withheld(rights)
 }
 
 fn person(row: Row, withheld: &[PersonField], updated_at: Option<String>) -> Person {
@@ -105,39 +141,4 @@ fn person(row: Row, withheld: &[PersonField], updated_at: Option<String>) -> Per
             .map(|id| Company { id: CompanyId(id), name: row.company_name }),
         updated_at: updated_at.unwrap_or(row.updated_at),
     }
-}
-
-pub struct Page {
-    pub people: Vec<Person>,
-    pub next: Option<Cursor>,
-    pub withheld: Vec<PersonField>,
-}
-
-pub async fn people(
-    store: &Store,
-    rights: &Rights,
-    search: &str,
-    after: Option<&Cursor>,
-    limit: usize,
-) -> Result<Page, Refusal> {
-    let withheld = withheld(rights);
-    let shown = |field| !withheld.contains(&field);
-    let mut rows: Vec<Row> = sqlx::query_as(include_str!("people.sql"))
-        .bind(search)
-        .bind(after.map(|cursor| cursor.id.0))
-        .bind(after.map(|cursor| cursor.name.as_str()))
-        .bind(limit as i64 + 1)
-        .bind(shown(PersonField::Emails))
-        .bind(shown(PersonField::Company))
-        .fetch_all(&store.pool)
-        .await
-        .map_err(failed)?;
-    let next = if rows.len() > limit {
-        rows.truncate(limit);
-        rows.last().map(|row| Cursor { name: row.sort_name.clone(), id: PersonId(row.id) })
-    } else {
-        None
-    };
-    let people = rows.into_iter().map(|row| person(row, &withheld, None)).collect();
-    Ok(Page { people, next, withheld })
 }

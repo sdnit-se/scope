@@ -61,7 +61,7 @@ impl Scope {
     async fn anna(&self) -> Value {
         let found =
             self.call("admin", "people.find", json!({ "search": "Anna Berg" })).await.unwrap();
-        found["people"][0].clone()
+        found["rows"][0].clone()
     }
 
     async fn stored(&self, id: &str) -> Value {

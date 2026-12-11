@@ -123,7 +123,7 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
     let (status, over_http) = http(base, &key, "people.find", arguments.clone()).await;
     assert_eq!(status, 200);
     assert_eq!(called["structuredContent"], over_http);
-    assert_eq!(over_http["people"].as_array().unwrap().len(), 7);
+    assert_eq!(over_http["rows"].as_array().unwrap().len(), 7);
     for (token, status, code) in [
         ("not-a-token".to_owned(), 401, "auth.refused"),
         (captured("revoked", "token"), 401, "auth.refused"),
@@ -132,7 +132,7 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
         let (answered, refusal) = http(base, &token, "people.find", arguments.clone()).await;
         assert_eq!((answered, refusal["code"].as_str()), (status, Some(code)));
     }
-    let anna = over_http["people"].as_array().unwrap().iter().find(|one| one["id"] == ANNA);
+    let anna = over_http["rows"].as_array().unwrap().iter().find(|one| one["id"] == ANNA);
     let input = json!({ "id": ANNA, "ifUpdatedAt": anna.unwrap()["updatedAt"], "set": { "jobTitle": "Loggad" } });
     assert_eq!(http(base, &key, "people.update", input).await.0, 200);
     let log = std::fs::read_to_string(&server.log).unwrap();
@@ -190,7 +190,7 @@ async fn a_request_in_flight_when_the_server_is_told_to_stop_gets_its_answer() {
     let mut server = serve(&database.server, None).await;
     let key = captured("key", "token");
     let (_, found) = http(&server.base, &key, "people.find", json!({ "limit": 200 })).await;
-    let anna = found["people"].as_array().unwrap().iter().find(|one| one["id"] == ANNA).unwrap();
+    let anna = found["rows"].as_array().unwrap().iter().find(|one| one["id"] == ANNA).unwrap();
     let input =
         json!({ "id": ANNA, "ifUpdatedAt": anna["updatedAt"], "set": { "jobTitle": "Kvar" } });
     let admin = PgPool::connect(&database.admin).await.unwrap();
