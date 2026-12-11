@@ -122,7 +122,10 @@ for (const [name, type, extra] of [
   await created({ objectMetadataId: gadget.id, name, label: name, type, ...extra });
 }
 const task = object('task');
-for (const [name, target, back] of [['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets'], ['chore', task, 'gadgets']]) {
+const workspaceMember = object('workspaceMember');
+for (const [name, target, back] of [
+  ['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets'], ['chore', task, 'gadgets'], ['steward', workspaceMember, 'stewardedGadgets'],
+]) {
   await created({
     objectMetadataId: gadget.id, name, label: name, type: 'RELATION',
     relationCreationPayload: { type: 'MANY_TO_ONE', targetObjectMetadataId: target.id, targetFieldLabel: back, targetFieldIcon: 'IconBox' },
@@ -595,6 +598,65 @@ for (const [index, [name, make]] of cases.entries()) {
 }
 await database.end();
 writeFileSync(join(dirname(process.argv[2]), 'inputs.json'), `${JSON.stringify(inputs, null, 2)}\n`);
+
+// Invented gadgets, one Twenty view per filter case, and the ids Twenty's own API returns for each view.
+const { turnRecordFilterIntoRecordGqlOperationFilter, convertViewFilterValueToString } = local('twenty-shared/utils');
+const madeBy = async (token, data) => (await call('graphql', token, 'mutation ($data: [GadgetCreateInput!]!) { createGadgets(data: $data) { id } }', { data })).createGadgets;
+const mailbox = (primaryEmail, additionalEmails) => ({ primaryEmail, additionalEmails });
+await madeBy(admin.token, [
+  { name: 'Alfa', size: 'SMALL', fits: ['SMALL'], active: true, weight: 1, checkedAt: '2001-01-01T00:00:00.000Z', remark: 'Blå låda',
+    contactEmails: mailbox('alfa@exempel.se', ['Extra@Exempel.se']), stewardId: admin.member },
+  { name: 'Beta', size: 'LARGE', fits: ['SMALL', 'LARGE'], active: false, weight: 5, checkedAt: '2201-01-01T00:00:00.000Z', remark: '' },
+  { name: 'Gamma', fits: [], active: true, weight: 10, contactEmails: mailbox('', []), stewardId: blind.member },
+]);
+await madeBy(live.token, [
+  { name: 'Delta', size: 'SMALL', checkedAt: '2050-06-01T00:00:00.000Z', remark: 'Röd', contactEmails: mailbox('', ['delta@exempel.se']) },
+  { name: 'Epsilon', size: 'LARGE', fits: ['LARGE'], weight: 4.5, checkedAt: '2050-05-31T23:59:59.000Z', stewardId: admin.member },
+]);
+const me = { isCurrentWorkspaceMemberSelected: true, selectedRecordIds: [] };
+const filterCases = [
+  ['select is', 'size', 'IS', '["SMALL"]'], ['select is or empty', 'size', 'IS', '["LARGE",""]'],
+  ['relation is me', 'steward', 'IS', JSON.stringify(me)], ['relation is empty', 'steward', 'IS_EMPTY', ''],
+  ['multi-select contains', 'fits', 'CONTAINS', '["LARGE"]'], ['select is not', 'size', 'IS_NOT', '["LARGE"]'],
+  ['date in past', 'checkedAt', 'IS_IN_PAST', ''], ['text not empty', 'remark', 'IS_NOT_EMPTY', ''],
+  ['number at least', 'weight', 'GREATER_THAN_OR_EQUAL', '4.5'], ['date empty', 'checkedAt', 'IS_EMPTY', ''],
+  ['boolean is', 'active', 'IS', 'true'], ['multi-select does not contain', 'fits', 'DOES_NOT_CONTAIN', '["SMALL"]'],
+  ['e-mails contain', 'contactEmails', 'CONTAINS', 'Exempel'], ['actor source is', 'createdBy', 'IS', '["API"]', 'source'],
+  ['actor is me', 'createdBy', 'IS', JSON.stringify(me), 'workspaceMemberId'], ['select empty', 'size', 'IS_EMPTY', ''],
+  ['date not empty', 'checkedAt', 'IS_NOT_EMPTY', ''], ['date after', 'checkedAt', 'IS_AFTER', '2050-06-01T00:00:00.000Z'],
+  ['e-mails not empty', 'contactEmails', 'IS_NOT_EMPTY', ''], ['text contains', 'remark', 'CONTAINS', 'RÖD'],
+  ['multi-select not empty', 'fits', 'IS_NOT_EMPTY', ''], ['an empty value is dropped', 'size', 'IS', '[]'],
+  ['multi-select contains the empty option', 'fits', 'CONTAINS', '[""]'],
+];
+const { objects: gadgetObjects } = await metadata(
+  `{ objects(paging: { first: 200 }) { edges { node { id nameSingular fields(paging: { first: 200 }) { edges { node { id name type label } } } } } } }`,
+);
+const gadgetObject = gadgetObjects.edges.find((edge) => edge.node.nameSingular === 'gadget').node;
+const fieldById = new Map(gadgetObject.fields.edges.map((edge) => [edge.node.id, edge.node]));
+const filters = [];
+for (const [name, fieldName, operand, value, subFieldName] of filterCases) {
+  const { createView: view } = await settled(() => metadata('mutation ($input: CreateViewInput!) { createView(input: $input) { id } }', {
+    input: { name: `Filter: ${name}`, objectMetadataId: gadgetObject.id, type: 'TABLE', icon: 'IconFilter' },
+  }));
+  const fieldMetadataId = gadgetObject.fields.edges.find((edge) => edge.node.name === fieldName).node.id;
+  await settled(() => metadata('mutation ($input: CreateViewFilterInput!) { createViewFilter(input: $input) { id } }', {
+    input: { viewId: view.id, fieldMetadataId, operand, value, ...(subFieldName ? { subFieldName } : {}) },
+  }));
+  const { getViews } = await metadata('query ($id: String) { getViews(objectMetadataId: $id) { id viewFilters { fieldMetadataId operand value subFieldName } } }', { id: gadgetObject.id });
+  const [stored] = getViews.find((one) => one.id === view.id).viewFilters;
+  const filter = turnRecordFilterIntoRecordGqlOperationFilter({
+    recordFilter: { ...stored, value: convertViewFilterValueToString(stored.value) },
+    fieldMetadataItemById: fieldById,
+    filterValueDependencies: { currentWorkspaceMemberId: admin.member, timeZone: 'UTC' },
+  });
+  const { gadgets } = await call('graphql', admin.token, 'query ($filter: GadgetFilterInput) { gadgets(filter: $filter, first: 200) { edges { node { id } } } }', { filter: filter ?? {} });
+  filters.push({
+    name,
+    filter: { field: fieldName, operand: stored.operand, value: stored.value, ...(stored.subFieldName ? { subFieldName: stored.subFieldName } : {}) },
+    ids: gadgets.edges.map((edge) => edge.node.id).sort(),
+  });
+}
+writeFileSync(join(dirname(process.argv[2]), 'filters.json'), `${JSON.stringify(filters, null, 2)}\n`);
 
 writeFileSync(
   process.argv[2],

@@ -20,6 +20,7 @@ WITH signed_in AS (
   UNION ALL SELECT 'core."objectPermission"', to_jsonb(t) FROM core."objectPermission" t WHERE "roleId" IN (SELECT "roleId" FROM target)
   UNION ALL SELECT 'core."fieldPermission"', to_jsonb(t) FROM core."fieldPermission" t WHERE "roleId" IN (SELECT "roleId" FROM target)
   UNION ALL SELECT 'core.application', to_jsonb(t) FROM core.application t
+  UNION ALL SELECT '_gadget', to_jsonb(t) FROM _gadget t
   UNION ALL SELECT 'core."objectMetadata"', to_jsonb(t) FROM core."objectMetadata" t
   UNION ALL SELECT 'core."fieldMetadata"', to_jsonb(t) FROM core."fieldMetadata" t
     WHERE id IN (SELECT "fieldMetadataId" FROM core."fieldPermission" WHERE "roleId" IN (SELECT "roleId" FROM target))

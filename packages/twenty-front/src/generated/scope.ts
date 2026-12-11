@@ -41,6 +41,13 @@ export type Cursor = {
   id: string;
 };
 
+export type Filter = {
+  field: string;
+  operand: string;
+  value?: string;
+  subFieldName?: string | null;
+};
+
 export type FindRecords = {
   object: string;
   fields?: string[] | null;
@@ -48,6 +55,7 @@ export type FindRecords = {
   search?: string | null;
   after?: Cursor | null;
   limit?: number | null;
+  filters?: Filter[] | null;
 };
 
 export type FoundRecords = {

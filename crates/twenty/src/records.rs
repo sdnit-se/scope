@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use sqlx::{AssertSqlSafe, FromRow};
 use store::{Store, failed, timestamp};
+
+use crate::filter::{self, Bind, Binds, Filter};
 use uuid::Uuid;
 
 const MOST: usize = 2000;
@@ -102,6 +104,7 @@ pub struct FindRecords {
     pub after: Option<Cursor>,
     #[schemars(range(min = 1, max = 2000))]
     pub limit: Option<usize>,
+    pub filters: Option<Vec<Filter>>,
 }
 
 fn rows(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -338,6 +341,7 @@ pub async fn describe(
 pub async fn find(
     store: &Store,
     rights: &Rights,
+    member: Option<Uuid>,
     input: FindRecords,
 ) -> Result<FoundRecords, Refusal> {
     let limit = input.limit.unwrap_or(50);
@@ -399,6 +403,28 @@ pub async fn find(
         } else {
             ("ASC", ">")
         };
+    if input.filters.as_ref().is_some_and(|filters| filters.len() > filter::MOST) {
+        let sentence = format!("A request may carry at most {} filters.", filter::MOST);
+        return Err(Refusal::on("filters", "input.invalid", sentence));
+    }
+    let mut binds = Binds { first: 5, values: Vec::new() };
+    let mut filtered = String::new();
+    for filter in input.filters.iter().flatten() {
+        let index = named(&filter.field)?;
+        if !readable(&index) {
+            return Err(Refusal::on(
+                "filters",
+                "forbidden",
+                "Your role in Twenty may not read that field.",
+            ));
+        }
+        let meta = &fields[index];
+        if let Some(condition) =
+            filter::condition(&meta.kind, &meta.name, filter, member, &mut binds)?
+        {
+            filtered.push_str(&format!(" AND {condition}"));
+        }
+    }
     let table = fields
         .first()
         .and_then(|field| quoted(&field.object_table))
@@ -411,7 +437,7 @@ pub async fn find(
     SELECT jsonb_strip_nulls(jsonb_build_object('id', t.id{values}))::text AS row, ({key})::text AS key, t.id,
       row_number() OVER (ORDER BY ({key}) {order} NULLS LAST, t.id {order}) AS n
     FROM {table} t {joins}
-    WHERE t."deletedAt" IS NULL AND strpos(lower(concat_ws(' ', {texts})), lower($1)) > 0
+    WHERE t."deletedAt" IS NULL AND strpos(lower(concat_ws(' ', {texts})), lower($1)) > 0{filtered}
       AND ($2::uuid IS NULL OR ($3::text IS NULL AND ({key}) IS NULL AND t.id {beyond} $2)
         OR ($3::text IS NOT NULL AND (({key}) {beyond} $3::{cast} OR (({key}) = $3::{cast} AND t.id {beyond} $2) OR ({key}) IS NULL)))
     ORDER BY n LIMIT $4) page
@@ -419,15 +445,22 @@ pub async fn find(
         texts = if texts.is_empty() { "''".to_owned() } else { texts.join(", ") },
     );
     let after = input.after.as_ref();
-    let page: Found = sqlx::query_as(AssertSqlSafe(sql))
+    let mut query = sqlx::query_as::<_, Found>(AssertSqlSafe(sql))
         .bind(input.search.as_deref().unwrap_or_default().trim())
         .bind(after.map(|cursor| cursor.id))
         .bind(after.and_then(|cursor| cursor.key.as_deref()))
         .bind(limit as i64 + 1)
-        .bind(BUDGET)
-        .fetch_one(&store.pool)
-        .await
-        .map_err(failed)?;
+        .bind(BUDGET);
+    for value in binds.values {
+        query = match value {
+            Bind::Text(text) => query.bind(text),
+            Bind::Texts(texts) => query.bind(texts),
+            Bind::Ids(ids) => query.bind(ids),
+            Bind::Number(number) => query.bind(number),
+            Bind::Flag(flag) => query.bind(flag),
+        };
+    }
+    let page = query.fetch_one(&store.pool).await.map_err(failed)?;
     let next = page.id.filter(|_| page.found > page.shown).map(|id| Cursor { key: page.key, id });
     let rows = RawValue::from_string(page.rows)
         .map_err(|error| failed(sqlx::Error::Decode(Box::new(error))))?;
