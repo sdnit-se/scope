@@ -12,6 +12,7 @@ import { buildScopeListCell } from '@/scope-list/utils/buildScopeListCell';
 import { findAllScopeRecords } from '@/scope-list/utils/findAllScopeRecords';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { UserContext } from '@/users/contexts/UserContext';
+import { type Filter } from '~/generated/scope';
 
 const isServedByScope = (fieldMetadataItem: FieldMetadataItem) =>
   fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION &&
@@ -26,9 +27,11 @@ export type ScopeListRowsState =
 export const useScopeListRows = ({
   objectMetadataItem,
   fieldMetadataItems,
+  filters,
 }: {
   objectMetadataItem: EnrichedObjectMetadataItem;
   fieldMetadataItems: FieldMetadataItem[];
+  filters: Filter[];
 }): ScopeListRowsState => {
   const { dateFormat, timeFormat, timeZone } = useContext(UserContext);
   const { localeCatalog } = useAtomStateValue(dateLocaleState);
@@ -82,6 +85,7 @@ export const useScopeListRows = ({
       {
         object: objectMetadataItem.nameSingular,
         fields: servedFields.map((field) => field.name),
+        filters,
       },
       controller.signal,
     )
@@ -120,6 +124,7 @@ export const useScopeListRows = ({
   }, [
     objectMetadataItem,
     servedFieldNames,
+    filters,
     numberOfReloads,
     dateFormat,
     timeFormat,

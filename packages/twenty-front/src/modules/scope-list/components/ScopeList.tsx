@@ -20,6 +20,7 @@ import { currentRecordSortsComponentState } from '@/object-record/record-sort/st
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
 import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
+import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
 import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
@@ -28,6 +29,9 @@ import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSide
 import { useUserTimezone } from '@/ui/input/components/internal/date/hooks/useUserTimezone';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { type Filter } from '~/generated/scope';
+
+const NO_FILTERS: Filter[] = [];
 
 const StyledMessage = styled.div`
   color: ${themeCssVariables.font.color.tertiary};
@@ -76,10 +80,12 @@ export const ScopeList = () => {
   );
 
   const imageField = getImageIdentifierFieldMetadataItem(objectMetadataItem);
+  const scopeListFilters = useScopeListFilters();
 
   // Rows are sorted here, so a sort on a hidden column still needs its values; the image field draws the logo
   const rowsState = useScopeListRows({
     objectMetadataItem,
+    filters: scopeListFilters ?? NO_FILTERS,
     fieldMetadataItems: [
       ...columns.map((column) => column.fieldMetadataItem),
       ...(isDefined(sortedField) ? [sortedField] : []),
