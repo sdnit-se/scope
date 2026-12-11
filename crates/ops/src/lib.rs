@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use model::{Actor, Refusal};
+use model::{Actor, Need, Refusal};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Serialize;
@@ -25,6 +25,7 @@ pub struct Operation<C = ()> {
     pub name: &'static str,
     pub description: &'static str,
     pub effect: Effect,
+    pub need: Need,
     pub input: Shape,
     pub output: Shape,
     run: Run<C>,
@@ -51,6 +52,7 @@ pub fn operation<C, I, O, F, Fut>(
     name: &'static str,
     description: &'static str,
     effect: Effect,
+    need: Need,
     run: F,
 ) -> Operation<C>
 where
@@ -64,6 +66,7 @@ where
         name,
         description,
         effect,
+        need,
         input: shape::<I>(SchemaSettings::draft2020_12()),
         output: shape::<O>(SchemaSettings::draft2020_12().for_serialize()),
         run: Box::new(move |context, actor, input| match serde_json::from_value(input) {
@@ -87,6 +90,7 @@ impl<C: Send + Sync + 'static> Operation<C> {
             name: self.name,
             description: self.description,
             effect: self.effect,
+            need: self.need,
             input: self.input,
             output: self.output,
             run: Box::new(move |_, actor, input| run(&context, actor, input)),
@@ -122,15 +126,20 @@ pub struct Registry {
 impl Registry {
     pub async fn call(&self, actor: Actor, name: &str, input: Value) -> Result<Value, Refusal> {
         let started = Instant::now();
+        let caller = actor.caller;
         let answer = match self.operations.iter().find(|operation| operation.name == name) {
-            Some(operation) => (operation.run)(&(), actor, input).await,
             None => {
                 Err(Refusal::new("operation.unknown", format!("There is no operation {name}.")))
             }
+            Some(operation) if !actor.rights.allows(operation.need) => Err(Refusal::new(
+                "forbidden",
+                format!("Your role in Twenty does not allow {name}."),
+            )),
+            Some(operation) => (operation.run)(&(), actor, input).await,
         };
         let outcome = answer.as_ref().map_or_else(|refusal| refusal.code, |_| "ok");
         let ms = started.elapsed().as_millis() as u64;
-        tracing::info!(operation = name, actor = %actor.member.0, outcome, ms);
+        tracing::info!(operation = name, actor = %caller, outcome, ms);
         answer
     }
 }

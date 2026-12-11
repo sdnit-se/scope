@@ -1,4 +1,5 @@
 use reqwest::Url;
+use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgPool};
 
 pub const ANNA: &str = "10000000-0000-4000-8000-000000000001";
@@ -35,13 +36,24 @@ pub async fn twenty() -> String {
     let setup = format!(
         "{}
         SET search_path = workspace_snapshot, public;
+        {}
         {PEOPLE}
-        GRANT USAGE ON SCHEMA workspace_snapshot TO scope_reader;
-        GRANT SELECT ON person, company TO scope_reader;",
-        include_str!("../../../twenty/schema.sql")
+        {}",
+        include_str!("../../../twenty/schema.sql"),
+        include_str!("../../../twenty/rows.sql"),
+        include_str!("../../../twenty/reader.sql"),
     );
     sqlx::raw_sql(AssertSqlSafe(setup)).execute(&database).await.unwrap();
     url.set_username("scope_reader").unwrap();
     url.set_password(Some("scope-reader")).unwrap();
     url.to_string()
+}
+
+pub fn captured(name: &str, id: &str) -> String {
+    let tokens: Value = serde_json::from_str(include_str!("../../../twenty/tokens.json")).unwrap();
+    tokens[name][id].as_str().unwrap().to_owned()
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }

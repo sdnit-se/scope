@@ -28,9 +28,12 @@ export type Company = {
   name: string;
 };
 
+export type PersonField = "email" | "jobTitle" | "company";
+
 export type FoundPeople = {
   people: Person[];
   next: Cursor | null;
+  withheld: PersonField[];
 };
 
 export type ScopeOperations = {

@@ -1,9 +1,10 @@
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use model::{Actor, MemberId};
 use ops::{Registry, schema_document};
-use serve::{Key, router};
+use serve::{Admit, router};
 use store::Store;
 use tracing::Level;
 use tracing_subscriber::filter::filter_fn;
@@ -25,17 +26,21 @@ fn file(name: &str) -> Result<String, String> {
     Some(text.trim().to_owned()).filter(|text| !text.is_empty()).ok_or(format!("{name} is empty"))
 }
 
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(u64::MAX, |since| since.as_secs())
+}
+
 async fn api() -> Result<(), String> {
-    let member = required("SCOPE_AGENT_MEMBER")?
-        .parse()
-        .map_err(|_| "SCOPE_AGENT_MEMBER must be a workspace member id".to_owned())?;
-    let key =
-        Key { secret: file("SCOPE_AGENT_KEY_FILE")?, actor: Actor { member: MemberId(member) } };
     let password = match variable("SCOPE_DATABASE_PASSWORD_FILE") {
         Some(_) => Some(file("SCOPE_DATABASE_PASSWORD_FILE")?),
         None => None,
     };
     let store = Store::connect(&required("SCOPE_DATABASE_URL")?, password.as_deref()).await?;
+    let signing_in = store.clone();
+    let admit: Admit = Arc::new(move |token| {
+        let store = signing_in.clone();
+        Box::pin(async move { twenty::sign_in::actor(&store, &token, now()).await })
+    });
     let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
     let registry = Registry {
         name: "scope",
@@ -47,7 +52,7 @@ async fn api() -> Result<(), String> {
         .await
         .map_err(|error| format!("SCOPE_LISTEN {address} cannot be bound: {error}"))?;
     tracing::info!(address, "listening");
-    axum::serve(listener, router(registry, key))
+    axum::serve(listener, router(registry, admit))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

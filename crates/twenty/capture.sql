@@ -22,4 +22,8 @@ WITH signed_in AS (
   UNION ALL SELECT 'core."fieldMetadata"', to_jsonb(t) FROM core."fieldMetadata" t
     WHERE id IN (SELECT "fieldMetadataId" FROM core."fieldPermission" WHERE "roleId" IN (SELECT "roleId" FROM target))
 )
-SELECT format('INSERT INTO %s SELECT * FROM jsonb_populate_record(NULL::%1$s, %L);', tab, data) FROM rows;
+SELECT format('INSERT INTO %1$s (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, %3$L);', tab, columns, data)
+FROM rows, LATERAL (
+  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) AS columns FROM pg_attribute
+  WHERE attrelid = tab::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''
+) c;

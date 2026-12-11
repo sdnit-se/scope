@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
@@ -22,38 +24,39 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, ServerHandler};
 use serde_json::{Value, json};
 
-pub struct Key {
-    pub secret: String,
-    pub actor: Actor,
-}
+pub type Admit = Arc<
+    dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Actor, Refusal>> + Send>> + Send + Sync,
+>;
 
 fn refused(refusal: Refusal) -> Response {
     let status = match refusal.code.split('.').next() {
         Some("input") => StatusCode::BAD_REQUEST,
         Some("auth") => StatusCode::UNAUTHORIZED,
+        Some("forbidden") => StatusCode::FORBIDDEN,
         Some("operation") => StatusCode::NOT_FOUND,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(refusal)).into_response()
 }
 
-fn same(presented: &[u8], secret: &[u8]) -> bool {
-    presented.len() == secret.len()
-        && presented.iter().zip(secret).fold(0, |differs, (a, b)| differs | (a ^ b)) == 0
-}
-
-async fn admit(State(key): State<Arc<Key>>, mut request: Request, next: Next) -> Response {
+async fn admit(State(admit): State<Admit>, mut request: Request, next: Next) -> Response {
     let presented = request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok());
-    match presented.and_then(|value| value.strip_prefix("Bearer ")) {
-        Some(secret) if same(secret.as_bytes(), key.secret.as_bytes()) => {
-            request.extensions_mut().insert(key.actor);
+    let Some(token) = presented.and_then(|value| value.strip_prefix("Bearer ")) else {
+        return refused(Refusal::new(
+            "auth.refused",
+            "Send a Twenty session token or API key as a bearer token.",
+        ));
+    };
+    match admit(token.to_owned()).await {
+        Ok(actor) => {
+            request.extensions_mut().insert(actor);
             next.run(request).await
         }
-        _ => refused(Refusal::new("auth.refused", "Send the agent key as a bearer token.")),
+        Err(refusal) => refused(refusal),
     }
 }
 
-pub fn router(registry: Registry, key: Key) -> Router {
+pub fn router(registry: Registry, admit_with: Admit) -> Router {
     let registry = Arc::new(registry);
     let mcp = Mcp(registry.clone());
     let service = StreamableHttpService::new(
@@ -65,7 +68,7 @@ pub fn router(registry: Registry, key: Key) -> Router {
         .route("/api/{name}", post(over_http))
         .with_state(registry)
         .route_service("/mcp", service)
-        .layer(from_fn_with_state(Arc::new(key), admit))
+        .layer(from_fn_with_state(admit_with, admit))
 }
 
 async fn over_http(
@@ -124,11 +127,12 @@ impl ServerHandler for Mcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let actor = context.extensions.get::<Parts>().and_then(|parts| parts.extensions.get());
+        let parts = context.extensions.get::<Parts>();
+        let actor = parts.and_then(|parts| parts.extensions.get::<Actor>());
         let input = Value::Object(request.arguments.unwrap_or_default());
         let answer = match actor {
-            Some(actor) => self.0.call(*actor, &request.name, input).await,
-            None => Err(Refusal::new("auth.refused", "Send the agent key as a bearer token.")),
+            Some(actor) => self.0.call(actor.clone(), &request.name, input).await,
+            None => Err(Refusal::new("auth.refused", "Send a Twenty session token or API key.")),
         };
         Ok(match answer {
             Ok(answer) => CallToolResult::structured(answer),

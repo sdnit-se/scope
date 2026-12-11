@@ -1,0 +1,14 @@
+GRANT USAGE ON SCHEMA core, workspace_snapshot TO scope_reader;
+GRANT SELECT ON person, company TO scope_reader;
+GRANT SELECT (id, "userId", "deletedAt") ON "workspaceMember" TO scope_reader;
+GRANT SELECT (id, "databaseSchema") ON core.workspace TO scope_reader;
+GRANT SELECT (id, "publicKey", "revokedAt") ON core."signingKey" TO scope_reader;
+GRANT SELECT (id, "workspaceId", "expiresAt", "revokedAt") ON core."apiKey" TO scope_reader;
+GRANT SELECT (id, "deletedAt") ON core."user" TO scope_reader;
+GRANT SELECT (id, "userId", "workspaceId", "deletedAt") ON core."userWorkspace" TO scope_reader;
+GRANT SELECT ("workspaceId", "roleId", "userWorkspaceId", "apiKeyId") ON core."roleTarget" TO scope_reader;
+GRANT SELECT (id, "canReadAllObjectRecords") ON core.role TO scope_reader;
+GRANT SELECT ("roleId", "objectMetadataId", "canReadObjectRecords") ON core."objectPermission" TO scope_reader;
+GRANT SELECT ("roleId", "objectMetadataId", "fieldMetadataId", "canReadFieldValue") ON core."fieldPermission" TO scope_reader;
+GRANT SELECT (id, "workspaceId", "nameSingular", "isSystem", "labelIdentifierFieldMetadataId") ON core."objectMetadata" TO scope_reader;
+GRANT SELECT (id, name) ON core."fieldMetadata" TO scope_reader;

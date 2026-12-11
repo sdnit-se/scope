@@ -3,4 +3,5 @@
 mod db;
 mod people;
 mod rules;
+mod sign_in;
 mod smoke;
