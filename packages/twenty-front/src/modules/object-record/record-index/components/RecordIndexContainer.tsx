@@ -12,6 +12,8 @@ import { RecordIndexEmptyStateNotShared } from '@/object-record/record-index/com
 import { RecordIndexFiltersToContextStoreEffect } from '@/object-record/record-index/components/RecordIndexFiltersToContextStoreEffect';
 import { useHasCurrentViewNonReadableFields } from '@/object-record/record-index/hooks/useHasCurrentViewNonReadableFields';
 import { RecordList } from '@/object-record/record-list/components/RecordList';
+import { ScopeList } from '@/scope-list/components/ScopeList';
+import { useIsScopeListShown } from '@/scope-list/hooks/useIsScopeListShown';
 import { ViewType } from '@/views/types/ViewType';
 import { themeCssVariables } from 'twenty-ui/theme';
 
@@ -38,6 +40,8 @@ export const RecordIndexContainer = () => {
   const { recordIndexId, objectMetadataItem, objectNameSingular } =
     useRecordIndexContextOrThrow();
 
+  const isScopeListShown = useIsScopeListShown();
+
   const { hasCurrentViewNonReadableFields, nonReadableViewFieldInfo } =
     useHasCurrentViewNonReadableFields(objectMetadataItem);
 
@@ -50,9 +54,12 @@ export const RecordIndexContainer = () => {
       ) : (
         <>
           <RecordIndexFiltersToContextStoreEffect />
-          {recordIndexViewType === ViewType.TABLE && (
-            <RecordIndexTableContainer recordTableId={recordIndexId} />
-          )}
+          {recordIndexViewType === ViewType.TABLE &&
+            (isScopeListShown ? (
+              <ScopeList />
+            ) : (
+              <RecordIndexTableContainer recordTableId={recordIndexId} />
+            ))}
           {recordIndexViewType === ViewType.KANBAN && (
             <StyledContainerWithPadding>
               <RecordBoardContainer
