@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { FieldMetadataType, RelationType } from 'twenty-shared/types';
+import { FieldMetadataType } from 'twenty-shared/types';
 
 import { useListenToObjectRecordOperationBrowserEvent } from '@/browser-event/hooks/useListenToObjectRecordOperationBrowserEvent';
 import { dateLocaleState } from '@/localization/states/dateLocaleState';
@@ -15,9 +15,7 @@ import { UserContext } from '@/users/contexts/UserContext';
 import { type Filter } from '~/generated/scope';
 
 const isServedByScope = (fieldMetadataItem: FieldMetadataItem) =>
-  fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION &&
-  (fieldMetadataItem.type !== FieldMetadataType.RELATION ||
-    fieldMetadataItem.relation?.type === RelationType.MANY_TO_ONE);
+  fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION;
 
 export type ScopeListRowsState =
   | { status: 'loading' }

@@ -33,6 +33,17 @@ const describe = (
         ]),
       };
     case FieldMetadataType.RELATION:
+      // A one-to-many relation is served as { count, first: [{ id, name, image? }] }
+      return Array.isArray(composite.first)
+        ? {
+            text: joined(
+              composite.first.map((related: CompositeValue) =>
+                part(related, 'name'),
+              ),
+              ', ',
+            ),
+          }
+        : { text: part(composite, 'name') };
     case FieldMetadataType.ACTOR:
       return { text: part(composite, 'name') };
     case FieldMetadataType.SELECT:
