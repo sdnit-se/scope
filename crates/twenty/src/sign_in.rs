@@ -14,6 +14,10 @@ JOIN core."user" u ON u.id = w."userId" AND u."deletedAt" IS NULL
 JOIN "workspaceMember" m ON m."userId" = w."userId" AND m."deletedAt" IS NULL
 WHERE w.id = $1 AND w."userId" = $2 AND w."workspaceId" = $3 AND w."deletedAt" IS NULL"#;
 
+const SESSION: &str = r#"SELECT "userId", "userWorkspaceId", "workspaceId" FROM core."userSession"
+WHERE "tokenHash" = encode(sha256(convert_to($1, 'UTF8')), 'hex') AND "revokedAt" IS NULL AND NOT "isImpersonating"
+  AND "expiresAt" > to_timestamp($2) AND "lastActiveAt" + $3::interval > to_timestamp($2)"#;
+
 const API_KEY: &str = r#"SELECT "revokedAt" IS NOT NULL, extract(epoch FROM "expiresAt")::bigint, name
 FROM core."apiKey" WHERE id = $1 AND "workspaceId" = $2"#;
 
@@ -26,18 +30,38 @@ struct Grant {
     unwritable: Vec<String>,
 }
 
-pub async fn actor(
-    store: &Store,
-    token: &str,
-    now: u64,
-    objects: &[&str],
-) -> Result<Actor, Refusal> {
+async fn presented(store: &Store, token: &str, now: u64, idle: &str) -> Result<Presented, Refusal> {
+    if token.starts_with("sess_") {
+        let session: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(SESSION)
+            .bind(token)
+            .bind(now as f64)
+            .bind(idle)
+            .fetch_optional(&store.pool)
+            .await
+            .map_err(failed)?;
+        return match session {
+            Some((user, Some(user_workspace), Some(workspace))) => {
+                Ok(Presented::Session { user, user_workspace, workspace })
+            }
+            _ => Err(refused("The session has ended. Sign in to Twenty again.")),
+        };
+    }
     let kid = key_id(token)?;
     let key: Option<String> =
         sqlx::query_scalar(KEY).bind(kid).fetch_optional(&store.pool).await.map_err(failed)?;
     let key =
         key.ok_or_else(|| refused("The token was signed with a key Twenty no longer holds."))?;
-    let (caller, name, user_workspace, api_key) = match verify(token, &key, now)? {
+    verify(token, &key, now)
+}
+
+pub async fn actor(
+    store: &Store,
+    token: &str,
+    now: u64,
+    idle: &str,
+    objects: &[&str],
+) -> Result<Actor, Refusal> {
+    let (caller, name, user_workspace, api_key) = match presented(store, token, now, idle).await? {
         Presented::Session { workspace, .. } | Presented::ApiKey { workspace, .. }
             if workspace != store.workspace =>
         {

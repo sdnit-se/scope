@@ -19,8 +19,9 @@ async fn scope() -> Scope {
 
 impl Scope {
     async fn find(&self, who: &str, input: Value) -> Result<Value, &'static str> {
-        let actor =
-            actor(&self.store, &captured(who, "token"), now(), &Object::NAMES).await.unwrap();
+        let actor = actor(&self.store, &captured(who, "token"), now(), "30d", &Object::NAMES)
+            .await
+            .unwrap();
         self.registry.call(actor, "people.find", input).await.map_err(|refusal| refusal.code)
     }
 }

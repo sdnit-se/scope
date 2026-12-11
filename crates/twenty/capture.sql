@@ -13,6 +13,7 @@ WITH signed_in AS (
   UNION ALL SELECT 'core."apiKey"', to_jsonb(t) FROM core."apiKey" t
   UNION ALL SELECT 'core."user"', to_jsonb(t) FROM core."user" t WHERE id IN (SELECT "userId" FROM signed_in)
   UNION ALL SELECT 'core."userWorkspace"', to_jsonb(t) FROM core."userWorkspace" t WHERE id IN (SELECT id FROM signed_in)
+  UNION ALL SELECT 'core."userSession"', to_jsonb(t) FROM core."userSession" t WHERE "userWorkspaceId" IN (SELECT id FROM signed_in)
   UNION ALL SELECT '"workspaceMember"', to_jsonb(t) FROM "workspaceMember" t WHERE "userId" IN (SELECT "userId" FROM signed_in)
   UNION ALL SELECT 'core."roleTarget"', to_jsonb(t) FROM target t
   UNION ALL SELECT 'core.role', to_jsonb(t) FROM core.role t WHERE id IN (SELECT "roleId" FROM target)

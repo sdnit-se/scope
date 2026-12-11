@@ -31,23 +31,30 @@ const signIn = async (email) => {
     }`,
     { email, origin },
   );
-  const { getAuthTokensFromLoginToken: auth } = await call(
-    'metadata',
-    null,
-    `mutation ($token: String!, $origin: String!) {
-      getAuthTokensFromLoginToken(loginToken: $token, origin: $origin) {
-        tokens { accessOrWorkspaceAgnosticToken { token } }
-      }
-    }`,
-    { token: login.loginToken.token, origin },
-  );
+  const exchanged = await fetch(`${server}/metadata`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin, 'x-twenty-session-cookie': '1' },
+    body: JSON.stringify({
+      query: `mutation ($token: String!, $origin: String!) {
+        getAuthTokensFromLoginToken(loginToken: $token, origin: $origin) {
+          tokens { accessOrWorkspaceAgnosticToken { token } }
+        }
+      }`,
+      variables: { token: login.loginToken.token, origin },
+    }),
+  });
+  const session = exchanged.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0].split('='))
+    .find(([name]) => name.endsWith('twenty-session'))[1];
+  const auth = (await exchanged.json()).data.getAuthTokensFromLoginToken;
   const token = auth.tokens.accessOrWorkspaceAgnosticToken.token;
   const { currentUser } = await call(
     'metadata',
     token,
     '{ currentUser { workspaceMember { id } } }',
   );
-  return { token, member: currentUser.workspaceMember.id };
+  return { token, session, member: currentUser.workspaceMember.id };
 };
 
 if (process.argv[3] === 'restarted') {

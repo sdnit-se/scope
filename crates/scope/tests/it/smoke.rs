@@ -10,6 +10,8 @@ use crate::db::{ANNA, captured, database};
 
 const REVISION: &str = "8e45ca25267baae4517d000dcb8d20208abf667a";
 
+const ORIGIN: &str = "http://crm.scope.test";
+
 struct Running {
     child: Child,
     base: String,
@@ -38,6 +40,8 @@ async fn serve(url: &str, password: Option<&PathBuf>) -> Running {
         .env("SCOPE_DATABASE_URL", url)
         .env("SCOPE_LISTEN", address.to_string())
         .env("SCOPE_REVISION", REVISION)
+        .env("SCOPE_ORIGIN", ORIGIN)
+        .env("SESSION_IDLE_TIMEOUT", "100y")
         .stdout(std::fs::File::create(&log).unwrap());
     if let Some(password) = password {
         command.env("SCOPE_DATABASE_PASSWORD_FILE", password);
@@ -206,4 +210,41 @@ async fn a_request_in_flight_when_the_server_is_told_to_stop_gets_its_answer() {
     lock.rollback().await.unwrap();
     assert_eq!(update.await.unwrap().0, 200);
     assert!(server.child.wait().unwrap().success());
+}
+
+#[tokio::test]
+async fn the_browser_signs_in_with_twentys_session_cookie_but_only_from_scopes_own_origin() {
+    let server = serve(&database().await.server, None).await;
+    let session = captured("admin", "session");
+    let post = |origin: Option<&str>, cookie: String| {
+        let mut request = reqwest::Client::new()
+            .post(format!("{}/api/people.find", server.base))
+            .header("cookie", cookie)
+            .json(&json!({ "limit": 1 }));
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        async move { request.send().await.unwrap().status().as_u16() }
+    };
+    let rows = [
+        ("from Scope's own page", Some(ORIGIN), format!("twenty-session={session}"), 200),
+        (
+            "under Twenty's secure name",
+            Some(ORIGIN),
+            format!("__Host-twenty-session={session}"),
+            200,
+        ),
+        ("from another site", Some("https://evil.test"), format!("twenty-session={session}"), 403),
+        (
+            "from a sibling subdomain",
+            Some("http://other.scope.test"),
+            format!("twenty-session={session}"),
+            403,
+        ),
+        ("with no origin at all", None, format!("twenty-session={session}"), 403),
+        ("without the cookie", Some(ORIGIN), "theme=dark".to_owned(), 401),
+    ];
+    for (case, origin, cookie, expected) in rows {
+        assert_eq!(post(origin, cookie).await, expected, "{case}");
+    }
 }

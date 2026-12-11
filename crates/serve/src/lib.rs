@@ -4,8 +4,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, COOKIE, ORIGIN};
 use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -40,15 +41,50 @@ fn refused(refusal: Refusal) -> Response {
     (status, Json(refusal)).into_response()
 }
 
-async fn admit(State(admit): State<Admit>, mut request: Request, next: Next) -> Response {
-    let presented = request.headers().get(AUTHORIZATION).and_then(|value| value.to_str().ok());
-    let Some(token) = presented.and_then(|value| value.strip_prefix("Bearer ")) else {
-        return refused(Refusal::new(
-            "auth.refused",
-            "Send a Twenty session token or API key as a bearer token.",
-        ));
+#[derive(Clone)]
+pub struct Gate {
+    pub admit: Admit,
+    pub origin: Option<String>,
+}
+
+fn session_cookie<'a>(headers: &'a HeaderMap, origin: &str) -> Option<&'a str> {
+    let plain = origin.starts_with("http:");
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(name, value)| {
+            (*name == "__Host-twenty-session" || plain && *name == "twenty-session")
+                && value.starts_with("sess_")
+        })
+        .map(|(_, value)| value)
+}
+
+async fn admit(State(gate): State<Gate>, mut request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let bearer = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let cookie = gate.origin.as_deref().and_then(|origin| {
+        let sent = headers.get(ORIGIN).and_then(|value| value.to_str().ok());
+        session_cookie(headers, origin).map(|token| (token, sent == Some(origin)))
+    });
+    let token = match (bearer.and_then(|value| value.strip_prefix("Bearer ")), cookie) {
+        (Some(token), _) | (None, Some((token, true))) => token.to_owned(),
+        (None, Some((_, false))) => {
+            return refused(Refusal::new(
+                "forbidden",
+                "Twenty's session cookie is accepted only from Scope's own origin.",
+            ));
+        }
+        (None, None) => {
+            return refused(Refusal::new(
+                "auth.refused",
+                "Send a Twenty session token or API key as a bearer token.",
+            ));
+        }
     };
-    match admit(token.to_owned()).await {
+    match (gate.admit)(token).await {
         Ok(actor) => {
             request.extensions_mut().insert(actor);
             next.run(request).await
@@ -57,7 +93,7 @@ async fn admit(State(admit): State<Admit>, mut request: Request, next: Next) -> 
     }
 }
 
-pub fn router(registry: Registry, admit_with: Admit) -> Router {
+pub fn router(registry: Registry, gate: Gate) -> Router {
     let registry = Arc::new(registry);
     let mcp = Mcp(registry.clone());
     let service = StreamableHttpService::new(
@@ -69,7 +105,7 @@ pub fn router(registry: Registry, admit_with: Admit) -> Router {
         .route("/api/{name}", post(over_http))
         .with_state(registry)
         .route_service("/mcp", service)
-        .layer(from_fn_with_state(admit_with, admit))
+        .layer(from_fn_with_state(gate, admit))
 }
 
 pub fn version(revision: Option<String>) -> MethodRouter {
