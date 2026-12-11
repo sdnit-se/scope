@@ -20,8 +20,6 @@ import { PermissionsException } from 'src/engine/metadata-modules/permissions/pe
 import { permissionGraphqlApiExceptionHandler } from 'src/engine/metadata-modules/permissions/utils/permission-graphql-api-exception-handler.util';
 import { TwentyOrmException } from 'src/engine/twenty-orm/exceptions/twenty-orm.exception';
 import { twentyOrmGraphqlApiExceptionHandler } from 'src/engine/twenty-orm/utils/twenty-orm-graphql-api-exception-handler.util';
-import { WorkflowQueryValidationException } from 'src/modules/workflow/common/exceptions/workflow-query-validation.exception';
-import { workflowQueryValidationGraphqlApiExceptionHandler } from 'src/modules/workflow/common/utils/workflow-query-validation-graphql-api-exception-handler.util';
 
 export interface QueryFailedErrorWithCode extends QueryFailedError {
   code: string;
@@ -51,8 +49,6 @@ export const workspaceQueryRunnerGraphqlApiExceptionHandler = (
       return throttlerToGraphqlApiExceptionHandler(error);
     case error instanceof GraphqlDirectExecutionException:
       return graphqlDirectExecutionToGraphqlApiExceptionHandler(error);
-    case error instanceof WorkflowQueryValidationException:
-      return workflowQueryValidationGraphqlApiExceptionHandler(error);
     default:
       throw error;
   }

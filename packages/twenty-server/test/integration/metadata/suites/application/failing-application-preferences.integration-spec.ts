@@ -96,7 +96,7 @@ describe('My application preferences should fail', () => {
           canSoftDeleteAllObjectRecords: false,
           canDestroyAllObjectRecords: false,
           canBeAssignedToUsers: true,
-          canBeAssignedToAgents: false,
+
           canBeAssignedToApiKeys: false,
         },
       });

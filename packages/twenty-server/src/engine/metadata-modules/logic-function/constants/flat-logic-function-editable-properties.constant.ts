@@ -11,7 +11,5 @@ export const FLAT_LOGIC_FUNCTION_EDITABLE_PROPERTIES = [
   'databaseEventTriggerSettings',
   'httpRouteTriggerSettings',
   'serverRouteTriggerSettings',
-  'toolTriggerSettings',
-  'workflowActionTriggerSettings',
   'isBuildUpToDate',
 ] as const satisfies MetadataEntityPropertyName<'logicFunction'>[];

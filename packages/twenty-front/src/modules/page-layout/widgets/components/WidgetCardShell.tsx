@@ -71,10 +71,8 @@ export const WidgetCardShell = ({
     widget.type === WidgetType.IFRAME &&
     !isViewportFillingWidget(widget);
   const contentPadding = getWidgetCardContentPadding({
-    isEditable,
     pageLayoutType: currentPageLayout.type,
     presentation,
-    variant,
     widgetType: widget.type,
   });
 

@@ -6,7 +6,6 @@ import { useColumnDefinitionsFromObjectMetadata } from '@/object-metadata/hooks/
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { jotaiStore } from '@/ui/utilities/state/jotai/jotaiStore';
 import {
-  AiModelTier,
   WorkspaceActivationStatus,
   WorkspaceDiscoverability,
 } from '~/generated-metadata/graphql';
@@ -48,10 +47,6 @@ describe('useColumnDefinitionsFromObjectMetadata', () => {
       },
       isTwoFactorAuthenticationEnforced: false,
       trashRetentionDays: 14,
-      aiChatModelTier: AiModelTier.fast,
-      aiAgentModelTier: AiModelTier.fast,
-      isAutoModelSelectionEnabled: true,
-      aiModelIdByTier: {},
       isInternalMessagesImportEnabled: false,
     });
 

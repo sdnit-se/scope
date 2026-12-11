@@ -1,28 +1,27 @@
 import { getInputSchemaFromSourceCode } from '@/logic-function/get-input-schema-from-source-code';
-import { DEFAULT_TOOL_INPUT_SCHEMA } from '@/logic-function/constants/DefaultToolInputSchema';
 
 describe('getInputSchemaFromSourceCode', () => {
   it('should return empty input if not parameter', async () => {
     const fileContent = 'function testFunction() { return }';
     const result = await getInputSchemaFromSourceCode(fileContent);
-    expect(result).toEqual(DEFAULT_TOOL_INPUT_SCHEMA);
+    expect(result).toEqual({ type: 'object', properties: {} });
   });
   it('should return first input if multiple parameters', async () => {
     const fileContent =
       'function testFunction(params1: {}, params2: {}) { return }';
     const result = await getInputSchemaFromSourceCode(fileContent);
-    expect(result).toEqual(DEFAULT_TOOL_INPUT_SCHEMA);
+    expect(result).toEqual({ type: 'object', properties: {} });
   });
   it('should return empty input if wrong parameter', async () => {
     const fileContent = 'function testFunction(params: string) { return }';
     const result = await getInputSchemaFromSourceCode(fileContent);
-    expect(result).toEqual(DEFAULT_TOOL_INPUT_SCHEMA);
+    expect(result).toEqual({ type: 'object', properties: {} });
   });
   it('should fall back to empty when the params type cannot be inferred', async () => {
     const fileContent =
       'function testFunction(params: ImportedAlias) { return }';
     const result = await getInputSchemaFromSourceCode(fileContent);
-    expect(result).toEqual(DEFAULT_TOOL_INPUT_SCHEMA);
+    expect(result).toEqual({ type: 'object', properties: {} });
   });
   it('should infer record schemas from TwentyRecord markers', async () => {
     const fileContent = `

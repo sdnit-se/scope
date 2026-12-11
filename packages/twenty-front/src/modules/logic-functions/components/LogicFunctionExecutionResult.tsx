@@ -1,9 +1,9 @@
+import { type LogicFunctionTestData } from '@/logic-functions/states/logicFunctionTestDataFamilyState';
 import { t } from '@lingui/core/macro';
 import {
   type ExecutionStatus,
-  WorkflowStepExecutionResult,
-} from '@/workflow/components/WorkflowStepExecutionResult';
-import { type LogicFunctionTestData } from '@/workflow/workflow-steps/workflow-actions/code-action/states/logicFunctionTestDataFamilyState';
+  LogicFunctionExecutionResultPanel,
+} from '@/logic-functions/components/LogicFunctionExecutionResultPanel';
 import { LogicFunctionExecutionStatus } from '~/generated-metadata/graphql';
 
 export const LogicFunctionExecutionResult = ({
@@ -36,7 +36,7 @@ export const LogicFunctionExecutionResult = ({
   };
 
   return (
-    <WorkflowStepExecutionResult
+    <LogicFunctionExecutionResultPanel
       result={result}
       language={logicFunctionTestData.language}
       height={150}

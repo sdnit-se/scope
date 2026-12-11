@@ -182,7 +182,7 @@ describe('Field permission upsert should fail', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });

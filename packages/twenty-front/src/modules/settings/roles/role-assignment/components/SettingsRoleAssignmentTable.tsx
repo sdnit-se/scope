@@ -14,7 +14,6 @@ import { useMemo, useState } from 'react';
 
 import { Section } from 'twenty-ui/components/layout';
 import { IconSearch } from 'twenty-ui/icon';
-import { type FlatAgent } from '@/metadata-store/types/FlatAgent';
 import { type ApiKeyForRole } from '~/generated-metadata/graphql';
 import { type PartialWorkspaceMember } from '@/settings/roles/types/RoleWithPartialMembers';
 import { themeCssVariables } from 'twenty-ui/theme';
@@ -40,7 +39,7 @@ const StyledSearchInputContainer = styled.div`
   }
 `;
 
-type RoleTargetType = 'member' | 'agent' | 'apiKey';
+type RoleTargetType = 'member' | 'apiKey';
 
 type SettingsRoleAssignmentTableProps<T extends RoleTargetType> = {
   roleTargetType: T;
@@ -68,12 +67,6 @@ export const SettingsRoleAssignmentTable = <T extends RoleTargetType>({
       emptyStateText: t`No members assigned`,
       roleTargets: settingsDraftRole.workspaceMembers,
     },
-    agent: {
-      columns: [t`Name`, t`Description`],
-      displayName: t`Agents`,
-      emptyStateText: t`No agents assigned`,
-      roleTargets: settingsDraftRole.agents,
-    },
     apiKey: {
       columns: [t`Name`, t`Expires`],
       displayName: t`API keys`,
@@ -90,7 +83,7 @@ export const SettingsRoleAssignmentTable = <T extends RoleTargetType>({
     if (!searchFilter) return roleTargets;
 
     const getSearchableFields = (
-      roleTarget: PartialWorkspaceMember | FlatAgent | ApiKeyForRole,
+      roleTarget: PartialWorkspaceMember | ApiKeyForRole,
     ): string[] => {
       switch (roleTargetType) {
         case 'member': {
@@ -99,14 +92,6 @@ export const SettingsRoleAssignmentTable = <T extends RoleTargetType>({
             normalizeSearchText(member.name.firstName),
             normalizeSearchText(member.name.lastName),
             normalizeSearchText(member.userEmail),
-          ];
-        }
-        case 'agent': {
-          const agent = roleTarget as FlatAgent;
-          return [
-            normalizeSearchText(agent.name),
-            normalizeSearchText(agent.label),
-            normalizeSearchText(agent.description),
           ];
         }
         case 'apiKey': {
@@ -124,7 +109,7 @@ export const SettingsRoleAssignmentTable = <T extends RoleTargetType>({
   }, [roleTargets, searchFilter, roleTargetType]);
 
   const createRoleTarget = (
-    roleTarget: PartialWorkspaceMember | FlatAgent | ApiKeyForRole,
+    roleTarget: PartialWorkspaceMember | ApiKeyForRole,
   ): RoleTarget => {
     switch (roleTargetType) {
       case 'member':
@@ -132,8 +117,6 @@ export const SettingsRoleAssignmentTable = <T extends RoleTargetType>({
           type: roleTargetType,
           data: roleTarget as PartialWorkspaceMember,
         };
-      case 'agent':
-        return { type: roleTargetType, data: roleTarget as FlatAgent };
       case 'apiKey':
         return { type: roleTargetType, data: roleTarget as ApiKeyForRole };
     }

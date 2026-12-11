@@ -170,7 +170,7 @@ export class LogicFunctionResolver {
   }
 
   @Query(() => graphqlTypeJson)
-  @UseGuards(SettingsPermissionGuard(PermissionFlagType.WORKFLOWS))
+  @UseGuards(SettingsPermissionGuard(PermissionFlagType.APPLICATIONS))
   async getAvailablePackages(
     @Args('input') { id }: LogicFunctionIdInput,
     @AuthWorkspace() { id: workspaceId }: WorkspaceEntity,
@@ -221,7 +221,7 @@ export class LogicFunctionResolver {
       oauthClient: true,
       application: false,
     }),
-    SettingsPermissionGuard(PermissionFlagType.WORKFLOWS),
+    SettingsPermissionGuard(PermissionFlagType.APPLICATIONS),
   )
   async deleteOneLogicFunction(
     @Args('input') { id }: LogicFunctionIdInput,
@@ -254,7 +254,7 @@ export class LogicFunctionResolver {
       oauthClient: true,
       application: false,
     }),
-    SettingsPermissionGuard(PermissionFlagType.WORKFLOWS),
+    SettingsPermissionGuard(PermissionFlagType.APPLICATIONS),
   )
   async createOneLogicFunction(
     @Args('input') input: CreateLogicFunctionFromSourceInput,
@@ -272,7 +272,7 @@ export class LogicFunctionResolver {
 
   @Mutation(() => LogicFunctionExecutionResultDTO)
   @UseGuards(
-    SettingsPermissionGuard(PermissionFlagType.WORKFLOWS),
+    SettingsPermissionGuard(PermissionFlagType.APPLICATIONS),
     ApplicationTargetGuard,
   )
   async executeOneLogicFunction(
@@ -302,7 +302,7 @@ export class LogicFunctionResolver {
 
   @Query(() => String, { nullable: true })
   @UseGuards(
-    SettingsPermissionGuard(PermissionFlagType.WORKFLOWS),
+    SettingsPermissionGuard(PermissionFlagType.APPLICATIONS),
     ApplicationTargetGuard,
   )
   async getLogicFunctionSourceCode(
@@ -327,7 +327,7 @@ export class LogicFunctionResolver {
 
   @Mutation(() => Boolean)
   @UseGuards(
-    SettingsPermissionGuard(PermissionFlagType.WORKFLOWS),
+    SettingsPermissionGuard(PermissionFlagType.APPLICATIONS),
     ApplicationTargetGuard,
   )
   async updateOneLogicFunction(
@@ -386,7 +386,7 @@ export class LogicFunctionResolver {
       );
     },
   })
-  @UseGuards(SettingsPermissionGuard(PermissionFlagType.WORKFLOWS))
+  @UseGuards(SettingsPermissionGuard(PermissionFlagType.APPLICATIONS))
   async logicFunctionLogs(
     @Args('input') _: LogicFunctionLogsInput,
     @AuthWorkspace() workspace: WorkspaceEntity,

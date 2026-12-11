@@ -722,30 +722,6 @@ describe('useFrontComponentExecutionContext', () => {
 
       expect(mockNavigateSidePanel).not.toHaveBeenCalled();
     });
-
-    it('maps legacy Copilot calls to AskAI', async () => {
-      const { result } = renderUseFrontComponentExecutionContext({
-        frontComponentId: FRONT_COMPONENT_ID,
-      });
-
-      await act(async () => {
-        await result.current.frontComponentHostCommunicationApi.openSidePanelPage(
-          {
-            page: SidePanelPages.Copilot,
-            pageTitle: 'Legacy AI',
-            pageIcon: 'IconSparkles',
-            shouldResetSearchState: true,
-          } as never,
-        );
-      });
-
-      expect(mockNavigateSidePanel).toHaveBeenCalledWith({
-        page: SidePanelPages.AskAI,
-        pageTitle: 'Legacy AI',
-        pageIcon: 'icon-IconSparkles',
-      });
-      expect(mockSetSidePanelSearch).toHaveBeenCalledWith('');
-    });
   });
 
   describe('openSidePanelPage with a record context', () => {

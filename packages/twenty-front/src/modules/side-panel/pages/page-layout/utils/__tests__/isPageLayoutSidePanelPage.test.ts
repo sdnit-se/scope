@@ -23,7 +23,6 @@ describe('isPageLayoutSidePanelPage', () => {
 
   const nonPageLayoutPages: SidePanelPages[] = [
     SidePanelPages.RoutedPage,
-    SidePanelPages.AskAI,
     SidePanelPages.ComposeCalendarEvent,
     SidePanelPages.ComposeEmail,
     SidePanelPages.SearchRecords,

@@ -6,10 +6,10 @@ describe('getRoleIdsFromRolePermissionConfig', () => {
       getRoleIdsFromRolePermissionConfig({
         intersectionOf: {
           userWorkspaceRoleId: 'member-role-id',
-          agentRoleId: 'agent-role-id',
+          applicationRoleId: 'application-role-id',
         },
       }),
-    ).toEqual(['agent-role-id', 'member-role-id']);
+    ).toEqual(['member-role-id', 'application-role-id']);
   });
 
   it('returns no role ids for a config that denies', () => {
@@ -17,7 +17,7 @@ describe('getRoleIdsFromRolePermissionConfig', () => {
       getRoleIdsFromRolePermissionConfig({
         intersectionOf: {
           userWorkspaceRoleId: 'member-role-id',
-          agentRoleId: null,
+          applicationRoleId: null,
         },
       }),
     ).toEqual([]);

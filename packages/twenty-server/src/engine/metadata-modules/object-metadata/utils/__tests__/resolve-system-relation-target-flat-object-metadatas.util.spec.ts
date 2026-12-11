@@ -32,26 +32,6 @@ describe('resolveSystemRelationTargetFlatObjectMetadatas', () => {
     });
 
     expect(Object.keys(standardTargetFlatObjectMetadataByNameSingular)).toEqual(
-      [
-        'timelineActivity',
-        'attachment',
-        'noteTarget',
-        'taskTarget',
-        'agentChatThreadTarget',
-      ],
-    );
-    expect(missingDefaultRelationObjectNameSingulars).toEqual([]);
-  });
-
-  it('leaves out the chat target without reporting it while it is not provisioned', () => {
-    const {
-      standardTargetFlatObjectMetadataByNameSingular,
-      missingDefaultRelationObjectNameSingulars,
-    } = resolveSystemRelationTargetFlatObjectMetadatas({
-      flatObjectMetadataMaps: withoutObject('agentChatThreadTarget'),
-    });
-
-    expect(Object.keys(standardTargetFlatObjectMetadataByNameSingular)).toEqual(
       ['timelineActivity', 'attachment', 'noteTarget', 'taskTarget'],
     );
     expect(missingDefaultRelationObjectNameSingulars).toEqual([]);

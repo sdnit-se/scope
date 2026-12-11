@@ -8,10 +8,9 @@ import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
 import { useContext } from 'react';
 import { OverflowingTextWithTooltip } from 'twenty-ui/primitives/typography';
-import { IconKey, useIcons } from 'twenty-ui/icon';
+import { IconKey } from 'twenty-ui/icon';
 import { Avatar } from 'twenty-ui/primitives/data-display';
 import { useTheme, themeCssVariables } from 'twenty-ui/theme';
-import { type FlatAgent } from '@/metadata-store/types/FlatAgent';
 import { type ApiKeyForRole } from '~/generated-metadata/graphql';
 import { dateLocaleState } from '@/localization/states/dateLocaleState';
 import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
@@ -39,7 +38,6 @@ const StyledNameContainer = styled.div`
 
 export type RoleTarget =
   | { type: 'member'; data: PartialWorkspaceMember }
-  | { type: 'agent'; data: FlatAgent }
   | { type: 'apiKey'; data: ApiKeyForRole };
 
 type SettingsRoleAssignmentTableRowProps = {
@@ -53,7 +51,6 @@ export const SettingsRoleAssignmentTableRow = ({
     currentWorkspaceMembersState,
   );
   const theme = useTheme();
-  const { getIcon } = useIcons();
   const { dateFormat, timeZone } = useContext(UserContext);
   const dateLocale = useAtomStateValue(dateLocaleState);
 
@@ -73,10 +70,6 @@ export const SettingsRoleAssignmentTableRow = ({
           />
         );
       }
-      case 'agent': {
-        const Icon = getIcon(roleTarget.data.icon || 'IconLego');
-        return <Icon size={theme.icon.size.md} stroke={theme.icon.stroke.sm} />;
-      }
       case 'apiKey': {
         return (
           <IconKey size={theme.icon.size.md} stroke={theme.icon.stroke.sm} />
@@ -89,8 +82,6 @@ export const SettingsRoleAssignmentTableRow = ({
     switch (roleTarget.type) {
       case 'member':
         return `${roleTarget.data.name.firstName} ${roleTarget.data.name.lastName}`;
-      case 'agent':
-        return roleTarget.data.label;
       case 'apiKey':
         return roleTarget.data.name;
     }
@@ -100,8 +91,6 @@ export const SettingsRoleAssignmentTableRow = ({
     switch (roleTarget.type) {
       case 'member':
         return roleTarget.data.userEmail;
-      case 'agent':
-        return roleTarget.data.description;
       case 'apiKey':
         return roleTarget.data.expiresAt
           ? formatDateString({

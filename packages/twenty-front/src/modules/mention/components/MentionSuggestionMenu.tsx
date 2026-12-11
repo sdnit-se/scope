@@ -5,7 +5,7 @@ import { SuggestionListItem } from '@/ui/suggestion/components/SuggestionListIte
 import type { MentionSearchResult } from '@/mention/types/MentionSearchResult';
 import type { MentionSuggestionMenuProps } from '@/mention/types/MentionSuggestionMenuProps';
 import { groupMentionSearchResultsBySection } from '@/mention/utils/groupMentionSearchResultsBySection';
-import { isTeammateMentionSearchResult } from '@/mention/utils/isTeammateMentionSearchResult';
+import { isWorkspaceMemberMentionSearchResult } from '@/mention/utils/isWorkspaceMemberMentionSearchResult';
 import { AvatarOrIcon } from '@/ui/field/display/components/internal/AvatarOrIcon/AvatarOrIcon';
 import { SuggestionMenu } from '@/ui/suggestion/components/SuggestionMenu';
 import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
@@ -14,7 +14,7 @@ const getItemKey = (item: MentionSearchResult) =>
   `${item.objectNameSingular}-${item.recordId}`;
 
 const getItemSection = (item: MentionSearchResult) => ({
-  key: isTeammateMentionSearchResult(item)
+  key: isWorkspaceMemberMentionSearchResult(item)
     ? CoreObjectNameSingular.WorkspaceMember
     : item.objectNameSingular,
   label: item.objectLabelPlural,

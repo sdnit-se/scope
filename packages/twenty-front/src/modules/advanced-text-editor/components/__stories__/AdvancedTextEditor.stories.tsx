@@ -9,7 +9,6 @@ import { ComponentDecorator } from 'twenty-ui/testing';
 import { ObjectMetadataItemsDecorator } from '~/testing/decorators/ObjectMetadataItemsDecorator';
 import { ToastDecorator } from '~/testing/decorators/ToastDecorator';
 import { WorkflowStepActionDrawerDecorator } from '~/testing/decorators/WorkflowStepActionDrawerDecorator';
-import { WorkflowStepDecorator } from '~/testing/decorators/WorkflowStepDecorator';
 import { WorkspaceDecorator } from '~/testing/decorators/WorkspaceDecorator';
 import { graphqlMocks } from '~/testing/graphqlMocks';
 import { IMAGE_URL_MOCK } from '~/testing/mock-data/image-url';
@@ -84,7 +83,6 @@ const meta: Meta<typeof EditorWrapper> = {
   },
   decorators: [
     WorkflowStepActionDrawerDecorator,
-    WorkflowStepDecorator,
     ComponentDecorator,
     ObjectMetadataItemsDecorator,
     ToastDecorator,

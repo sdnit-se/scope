@@ -5,8 +5,6 @@ import {
   type CalendarConfiguration,
   type CallRecordingSummaryConfiguration,
   type CallRecordingTranscriptConfiguration,
-  type ChatConfiguration,
-  type ChatThreadsConfiguration,
   type EmailThreadConfiguration,
   type EmailsConfiguration,
   type FieldRichTextConfiguration,
@@ -27,9 +25,6 @@ import {
   type ViewConfiguration,
   type WidgetConfiguration,
   type WidgetConfigurationType,
-  type WorkflowConfiguration,
-  type WorkflowRunConfiguration,
-  type WorkflowVersionConfiguration,
 } from '~/generated-metadata/graphql';
 
 type WidgetConfigurationTypenameMap = {
@@ -68,15 +63,6 @@ type WidgetConfigurationTypenameMap = {
     'configurationType'
   > & {
     configurationType: WidgetConfigurationType.CALL_RECORDING_TRANSCRIPT;
-  };
-  ChatThreadsConfiguration: Omit<
-    ChatThreadsConfiguration,
-    'configurationType'
-  > & {
-    configurationType: WidgetConfigurationType.CHAT_THREADS;
-  };
-  ChatConfiguration: Omit<ChatConfiguration, 'configurationType'> & {
-    configurationType: WidgetConfigurationType.CHAT;
   };
   MessageCampaignBodyConfiguration: Omit<
     MessageCampaignBodyConfiguration,
@@ -143,21 +129,6 @@ type WidgetConfigurationTypenameMap = {
   };
   ViewConfiguration: Omit<ViewConfiguration, 'configurationType'> & {
     configurationType: WidgetConfigurationType.VIEW;
-  };
-  WorkflowConfiguration: Omit<WorkflowConfiguration, 'configurationType'> & {
-    configurationType: WidgetConfigurationType.WORKFLOW;
-  };
-  WorkflowRunConfiguration: Omit<
-    WorkflowRunConfiguration,
-    'configurationType'
-  > & {
-    configurationType: WidgetConfigurationType.WORKFLOW_RUN;
-  };
-  WorkflowVersionConfiguration: Omit<
-    WorkflowVersionConfiguration,
-    'configurationType'
-  > & {
-    configurationType: WidgetConfigurationType.WORKFLOW_VERSION;
   };
 };
 

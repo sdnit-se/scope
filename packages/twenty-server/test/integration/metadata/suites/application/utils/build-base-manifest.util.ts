@@ -27,8 +27,6 @@ export const buildBaseManifest = ({
     },
   ],
   permissionFlags: [],
-  skills: [],
-  agents: [],
   objects: [],
   fields: [],
   logicFunctions: [],

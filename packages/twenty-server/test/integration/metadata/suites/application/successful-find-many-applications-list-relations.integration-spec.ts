@@ -45,33 +45,6 @@ describe('findManyApplications with list relations should succeed', () => {
     ]);
   });
 
-  it('should return every list relation of each application', async () => {
-    const { data, errors } = await findManyApplications({
-      gqlFields: `
-        id
-        agents { id }
-        frontComponents { id }
-        commandMenuItems { id }
-        settingsMenuItems { id }
-        logicFunctions { id }
-        objects { id }
-        applicationVariables { key }
-      `,
-      expectToFail: false,
-    });
-
-    expect(errors).toBeUndefined();
-
-    for (const listedApplication of data.findManyApplications) {
-      expect(listedApplication.agents).toEqual(expect.any(Array));
-      expect(listedApplication.frontComponents).toEqual(expect.any(Array));
-      expect(listedApplication.commandMenuItems).toEqual(expect.any(Array));
-      expect(listedApplication.settingsMenuItems).toEqual(expect.any(Array));
-      expect(listedApplication.logicFunctions).toEqual(expect.any(Array));
-      expect(listedApplication.objects).toEqual(expect.any(Array));
-      expect(listedApplication.applicationVariables).toEqual(expect.any(Array));
-    }
-  });
   it("should not show other applications' lists to an application token", async () => {
     const { applicationAccessToken } = await generateApplicationTokenPair({
       workspaceId: SEED_APPLE_WORKSPACE_ID,

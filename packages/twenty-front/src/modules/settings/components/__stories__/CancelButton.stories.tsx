@@ -5,7 +5,6 @@ import { CancelButton } from '@/settings/components/SaveAndCancelButtons/CancelB
 const meta: Meta<typeof CancelButton> = {
   title: 'Modules/Settings/CancelButton',
   component: CancelButton,
-  decorators: [],
 };
 
 export default meta;

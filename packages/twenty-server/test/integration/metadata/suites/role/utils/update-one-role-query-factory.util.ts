@@ -21,7 +21,6 @@ const DEFAULT_ROLE_GQL_FIELDS = `
   canSoftDeleteAllObjectRecords
   canDestroyAllObjectRecords
   canBeAssignedToUsers
-  canBeAssignedToAgents
   canBeAssignedToApiKeys
 `;
 

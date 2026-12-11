@@ -237,11 +237,6 @@ export type {
   CallRecordingSummaryConfiguration,
   CallRecordingTranscriptConfiguration,
   CalendarConfiguration,
-  WorkflowConfiguration,
-  WorkflowVersionConfiguration,
-  WorkflowRunConfiguration,
-  ChatThreadsConfiguration,
-  ChatConfiguration,
   PageLayoutWidgetConfiguration,
 } from './page-layout/PageLayoutWidgetConfiguration';
 export type {
@@ -339,4 +334,3 @@ export { ViewType } from './ViewType';
 export { ViewVisibility } from './ViewVisibility';
 export { WebhookSubscriptionChannelType } from './WebhookSubscriptionChannelType';
 export { WebhookSubscriptionStatus } from './WebhookSubscriptionStatus';
-export { WorkflowVisibility } from './WorkflowVisibility';

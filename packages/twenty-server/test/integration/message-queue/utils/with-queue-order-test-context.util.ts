@@ -19,7 +19,7 @@ export const withQueueOrderTestContext = async (
     { maxRetriesPerRequest: null },
   );
   const options = { connection, prefix: `queue-order-${generateUuid()}` };
-  const queues = [MessageQueue.workflowQueue, MessageQueue.delayedJobsQueue];
+  const queues = [MessageQueue.webhookQueue, MessageQueue.delayedJobsQueue];
   const inspectionQueues = queues.map((name) => new Queue(name, options));
   const module = await Test.createTestingModule({
     providers: [

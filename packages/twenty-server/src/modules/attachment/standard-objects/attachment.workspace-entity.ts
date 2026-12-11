@@ -1,7 +1,6 @@
 import { type ActorMetadata } from 'twenty-shared/types';
 
 import { type FileOutput } from 'src/engine/api/common/common-args-processors/data-arg-processor/types/file-item.type';
-import { type AgentChatThreadWorkspaceEntity } from 'src/engine/metadata-modules/ai/ai-history/standard-objects/agent-chat-thread.workspace-entity';
 import { BaseWorkspaceEntity } from 'src/engine/twenty-orm/base.workspace-entity';
 import { type CustomWorkspaceEntity } from 'src/engine/twenty-orm/custom.workspace-entity';
 import { type EntityRelation } from 'src/engine/workspace-manager/workspace-migration/types/entity-relation.interface';
@@ -11,7 +10,6 @@ import { type NoteWorkspaceEntity } from 'src/modules/note/standard-objects/note
 import { type OpportunityWorkspaceEntity } from 'src/modules/opportunity/standard-objects/opportunity.workspace-entity';
 import { type PersonWorkspaceEntity } from 'src/modules/person/standard-objects/person.workspace-entity';
 import { type TaskWorkspaceEntity } from 'src/modules/task/standard-objects/task.workspace-entity';
-import { type WorkflowWorkspaceEntity } from 'src/modules/workflow/common/standard-objects/workflow.workspace-entity';
 import { type WorkspaceMemberWorkspaceEntity } from 'src/modules/workspace-member/standard-objects/workspace-member.workspace-entity';
 
 export class AttachmentWorkspaceEntity extends BaseWorkspaceEntity {
@@ -41,9 +39,5 @@ export class AttachmentWorkspaceEntity extends BaseWorkspaceEntity {
   targetOpportunityId: string | null;
   targetDashboard: EntityRelation<DashboardWorkspaceEntity> | null;
   targetDashboardId: string | null;
-  targetWorkflow: EntityRelation<WorkflowWorkspaceEntity> | null;
-  targetWorkflowId: string | null;
-  targetAgentChatThread: EntityRelation<AgentChatThreadWorkspaceEntity> | null;
-  targetAgentChatThreadId: string | null;
   custom: EntityRelation<CustomWorkspaceEntity>;
 }

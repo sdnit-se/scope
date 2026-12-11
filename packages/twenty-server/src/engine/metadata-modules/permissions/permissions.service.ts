@@ -28,7 +28,6 @@ import {
   type RoleIdsBySource,
   type RolePermissionConfig,
 } from 'src/engine/twenty-orm/types/role-permission-config.type';
-import { buildAgentRoleIdsBySource } from 'src/engine/twenty-orm/utils/build-agent-role-ids-by-source.util';
 import { buildUserRoleIdsBySource } from 'src/engine/twenty-orm/utils/build-user-role-ids-by-source.util';
 import { getRoleIdsToIntersect } from 'src/engine/twenty-orm/utils/get-role-ids-to-intersect.util';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
@@ -110,27 +109,23 @@ export class PermissionsService {
     setting,
     apiKeyId,
     applicationId,
-    agentId,
   }: {
     userWorkspaceId: string | undefined;
     workspaceId: string;
     setting: PermissionFlagType;
     apiKeyId?: string;
     applicationId: string | undefined;
-    agentId: string | undefined;
   }): Promise<boolean> {
     const {
       userWorkspaceRoleMap,
       flatApplicationMaps,
       flatRoleMaps,
       flatRolePermissionFlagMaps,
-      flatRoleTargetByAgentIdMaps,
     } = await this.workspaceCacheService.getOrRecompute(workspaceId, [
       'userWorkspaceRoleMap',
       'flatApplicationMaps',
       'flatRoleMaps',
       'flatRolePermissionFlagMaps',
-      'flatRoleTargetByAgentIdMaps',
     ]);
 
     const callerRoleIdsBySource =
@@ -145,13 +140,7 @@ export class PermissionsService {
       });
 
     return this.isPermissionFlagGrantedToRoles({
-      roleIdsBySource: {
-        ...callerRoleIdsBySource,
-        ...buildAgentRoleIdsBySource({
-          agentId,
-          flatRoleTargetByAgentIdMaps,
-        }),
-      },
+      roleIdsBySource: callerRoleIdsBySource,
       setting,
       flatRoleMaps,
       flatRolePermissionFlagMaps,

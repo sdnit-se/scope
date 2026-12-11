@@ -12,13 +12,11 @@ const APPLICATION_DEFAULT_ROLE_GQL_FIELDS = `
   isEditable
   canUpdateAllSettings
   canAccessAllTools
-  canAccessAllAgentChatChannels
   canReadAllObjectRecords
   canUpdateAllObjectRecords
   canSoftDeleteAllObjectRecords
   canDestroyAllObjectRecords
   canBeAssignedToUsers
-  canBeAssignedToAgents
   canBeAssignedToApiKeys
 `;
 

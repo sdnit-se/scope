@@ -117,7 +117,6 @@ export const ChartFiltersSettings = ({
             <AdvancedFilterSidePanelContainer
               onUpdate={handleFiltersUpdate}
               objectMetadataItem={objectMetadataItem}
-              isWorkflowFindRecords={false}
             />
             <ChartFiltersSettingsInitializeStateEffect
               initialChartFilters={chartWidgetConfiguration.filter}

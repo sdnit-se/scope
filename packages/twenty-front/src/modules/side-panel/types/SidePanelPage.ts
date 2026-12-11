@@ -3,8 +3,7 @@ import { type SidePanelPages } from 'twenty-shared/types';
 
 type LegacySidePanelPage =
   | SidePanelPages.ViewRecord
-  | SidePanelPages.ViewRecords
-  | SidePanelPages.Copilot;
+  | SidePanelPages.ViewRecords;
 
 export type PurposeBuiltSidePanelPage = Exclude<
   SidePanelPages,

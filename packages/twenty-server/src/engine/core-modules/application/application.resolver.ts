@@ -23,7 +23,6 @@ import { getInstalledSdkMetadataModule } from 'src/engine/core-modules/sdk-clien
 import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twenty-config.service';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { type IDataloaders } from 'src/engine/dataloaders/dataloader.interface';
-import { AgentDTO } from 'src/engine/metadata-modules/ai/ai-agent/dtos/agent.dto';
 import { CommandMenuItemDTO } from 'src/engine/metadata-modules/command-menu-item/dtos/command-menu-item.dto';
 import { FrontComponentDTO } from 'src/engine/metadata-modules/front-component/dtos/front-component.dto';
 import { LogicFunctionDTO } from 'src/engine/metadata-modules/logic-function/dtos/logic-function.dto';
@@ -134,29 +133,6 @@ export class ApplicationResolver {
         workspaceId: workspace.id,
       },
     );
-  }
-
-  @ResolveField(() => [AgentDTO])
-  agents(
-    @Parent() application: Pick<ApplicationDTO, 'id'>,
-    @AuthWorkspace() workspace: WorkspaceEntity,
-    @Context() context: { loaders: IDataloaders },
-    @AuthApplication({ allowUndefined: true })
-    callingApplication: FlatApplication | undefined,
-  ) {
-    if (
-      !canCallerReachApplication({
-        callingApplication,
-        applicationId: application.id,
-      })
-    ) {
-      return [];
-    }
-
-    return context.loaders.agentsByApplicationIdLoader.load({
-      workspaceId: workspace.id,
-      applicationId: application.id,
-    });
   }
 
   @ResolveField(() => [FrontComponentDTO])

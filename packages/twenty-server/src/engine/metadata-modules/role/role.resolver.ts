@@ -29,8 +29,6 @@ import { AuthUserWorkspaceId } from 'src/engine/decorators/auth/auth-user-worksp
 import { AuthWorkspace } from 'src/engine/decorators/auth/auth-workspace.decorator';
 import { SettingsPermissionGuard } from 'src/engine/guards/settings-permission.guard';
 import { AuthPrincipalGuard } from 'src/engine/guards/auth-principal.guard';
-import { AiAgentRoleService } from 'src/engine/metadata-modules/ai/ai-agent-role/ai-agent-role.service';
-import { AgentDTO } from 'src/engine/metadata-modules/ai/ai-agent/dtos/agent.dto';
 import { FieldPermissionDTO } from 'src/engine/metadata-modules/object-permission/dtos/field-permission.dto';
 import { ObjectPermissionDTO } from 'src/engine/metadata-modules/object-permission/dtos/object-permission.dto';
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
@@ -90,7 +88,6 @@ export class RoleResolver {
     private readonly roleService: RoleService,
     private readonly objectPermissionService: ObjectPermissionService,
     private readonly rolePermissionFlagService: RolePermissionFlagService,
-    private readonly agentRoleService: AiAgentRoleService,
     private readonly fieldPermissionService: FieldPermissionService,
     private readonly applicationService: ApplicationService,
     private readonly workspaceManyOrAllFlatEntityMapsCacheService: WorkspaceManyOrAllFlatEntityMapsCacheService,
@@ -383,60 +380,6 @@ export class RoleResolver {
     );
   }
 
-  @Mutation(() => Boolean)
-  @UseGuards(
-    AuthPrincipalGuard({
-      userSession: {
-        standard: true,
-        impersonated: true,
-        playground: true,
-        workspaceAgnostic: false,
-      },
-      apiKey: true,
-      oauthClient: true,
-      application: false,
-    }),
-  )
-  async assignRoleToAgent(
-    @Args('agentId', { type: () => UUIDScalarType }) agentId: string,
-    @Args('roleId', { type: () => UUIDScalarType }) roleId: string,
-    @AuthWorkspace() { id: workspaceId }: WorkspaceEntity,
-  ) {
-    await this.agentRoleService.assignRoleToAgent({
-      agentId,
-      roleId,
-      workspaceId,
-    });
-
-    return true;
-  }
-
-  @Mutation(() => Boolean)
-  @UseGuards(
-    AuthPrincipalGuard({
-      userSession: {
-        standard: true,
-        impersonated: true,
-        playground: true,
-        workspaceAgnostic: false,
-      },
-      apiKey: true,
-      oauthClient: true,
-      application: false,
-    }),
-  )
-  async removeRoleFromAgent(
-    @Args('agentId', { type: () => UUIDScalarType }) agentId: string,
-    @AuthWorkspace() { id: workspaceId }: WorkspaceEntity,
-  ) {
-    await this.agentRoleService.removeRoleFromAgent({
-      agentId,
-      workspaceId,
-    });
-
-    return true;
-  }
-
   @ResolveField('workspaceMembers', () => [WorkspaceMemberDTO])
   async getWorkspaceMembersAssignedToRole(
     @Parent() role: RoleDTO,
@@ -444,18 +387,6 @@ export class RoleResolver {
     @Context() context: { loaders: IDataloaders },
   ): Promise<FlatWorkspaceMember[]> {
     return context.loaders.workspaceMembersByRoleIdLoader.load({
-      workspaceId: workspace.id,
-      roleId: role.id,
-    });
-  }
-
-  @ResolveField('agents', () => [AgentDTO])
-  async getAgentsAssignedToRole(
-    @Parent() role: RoleDTO,
-    @AuthWorkspace() workspace: WorkspaceEntity,
-    @Context() context: { loaders: IDataloaders },
-  ): Promise<AgentDTO[]> {
-    return context.loaders.agentsByRoleIdLoader.load({
       workspaceId: workspace.id,
       roleId: role.id,
     });

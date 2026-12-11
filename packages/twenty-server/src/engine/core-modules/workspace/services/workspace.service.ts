@@ -4,19 +4,15 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 
 import assert from 'assert';
 
-import { isNonEmptyString } from '@sniptt/guards';
-
 import { msg } from '@lingui/core/macro';
 import chunk from 'lodash.chunk';
 import { setTimeout } from 'node:timers/promises';
-import { isAiModelTier, type AiModelTier } from 'twenty-shared/ai';
 import {
   MAX_ALLOWED_IFRAME_ORIGINS,
   PermissionFlagType,
 } from 'twenty-shared/constants';
 import {
   assertIsDefinedOrThrow,
-  isAutoSelectModelId,
   isDefined,
   normalizeAllowedIframeOrigin,
 } from 'twenty-shared/utils';
@@ -82,7 +78,6 @@ import {
   WorkspaceExceptionCode,
   WorkspaceNotFoundDefaultError,
 } from 'src/engine/core-modules/workspace/workspace.exception';
-import { AiModelRegistryService } from 'src/engine/metadata-modules/ai/ai-models/services/ai-model-registry.service';
 import { FieldMetadataEntity } from 'src/engine/metadata-modules/field-metadata/field-metadata.entity';
 import { ALL_METADATA_ENTITY_BY_METADATA_NAME } from 'src/engine/metadata-modules/flat-entity/constant/all-metadata-entity-by-metadata-name.constant';
 import { ALL_METADATA_NAMES_SORTED_ATOMICALLY } from 'src/engine/metadata-modules/flat-entity/constant/all-metadata-names-sorted-atomically.constant';
@@ -97,14 +92,10 @@ import { RoleAssignmentValidationService } from 'src/engine/metadata-modules/rol
 import { WorkspaceCacheStorageService } from 'src/engine/workspace-cache-storage/workspace-cache-storage.service';
 import { getWorkspaceSchemaName } from 'src/engine/workspace-datasource/utils/get-workspace-schema-name.util';
 import { WorkspaceSchemaService } from 'src/engine/workspace-datasource/workspace-schema.service';
-import { PrefillLogicFunctionService } from 'src/engine/workspace-manager/standard-objects-prefill-data/services/prefill-logic-function.service';
 import { prefillCompanies } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-companies.util';
 import { prefillDashboards } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-dashboards.util';
 import { prefillOpportunities } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-opportunities.util';
 import { prefillPeople } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-people.util';
-import { getCreateCompanyWhenAddingNewPersonCodeStepLogicFunctionDefinitions } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflow-code-step-logic-functions.util';
-import { prefillWorkflowCommandMenuItems } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflow-command-menu-items.util';
-import { prefillWorkflows } from 'src/engine/workspace-manager/standard-objects-prefill-data/utils/prefill-workflows.util';
 import { WorkspaceManagerService } from 'src/engine/workspace-manager/workspace-manager.service';
 import { DEFAULT_FEATURE_FLAGS } from 'src/engine/workspace-manager/workspace-migration/constant/default-feature-flags';
 import { WorkspaceMigrationValidateBuildAndRunService } from 'src/engine/workspace-manager/workspace-migration/services/workspace-migration-validate-build-and-run-service';
@@ -136,12 +127,6 @@ export class WorkspaceService {
     editableProfileFields: PermissionFlagType.SECURITY,
     isTwoFactorAuthenticationEnforced: PermissionFlagType.SECURITY,
     defaultRoleId: PermissionFlagType.ROLES,
-    aiChatModelTier: PermissionFlagType.AI_SETTINGS,
-    aiAgentModelTier: PermissionFlagType.AI_SETTINGS,
-    isAutoModelSelectionEnabled: PermissionFlagType.AI_SETTINGS,
-    aiModelIdByTier: PermissionFlagType.AI_SETTINGS,
-    aiEvaluationModelId: PermissionFlagType.AI_SETTINGS,
-    aiAdditionalInstructions: PermissionFlagType.WORKSPACE,
     isInternalMessagesImportEnabled: PermissionFlagType.WORKSPACE,
   };
 
@@ -160,7 +145,6 @@ export class WorkspaceService {
     private readonly exceptionHandlerService: ExceptionHandlerService,
     private readonly permissionsService: PermissionsService,
     private readonly flatEntityMapsCacheService: WorkspaceManyOrAllFlatEntityMapsCacheService,
-    private readonly prefillLogicFunctionService: PrefillLogicFunctionService,
     private readonly applicationService: ApplicationService,
     private readonly preInstalledAppsService: PreInstalledAppsService,
     private readonly workspaceMigrationValidateBuildAndRunService: WorkspaceMigrationValidateBuildAndRunService,
@@ -168,7 +152,6 @@ export class WorkspaceService {
     private readonly subdomainManagerService: SubdomainManagerService,
     private readonly workspaceSchemaService: WorkspaceSchemaService,
     private readonly fileCorePictureService: FileCorePictureService,
-    private readonly aiModelRegistryService: AiModelRegistryService,
     @InjectMessageQueue(MessageQueue.deleteCascadeQueue)
     private readonly deleteCascadeMessageQueueService: MessageQueueService,
     @InjectMessageQueue(MessageQueue.applicationLifecycleHookQueue)
@@ -185,93 +168,6 @@ export class WorkspaceService {
     private readonly logicFunctionDriverFactory: LogicFunctionDriverFactory,
     private readonly roleAssignmentValidationService: RoleAssignmentValidationService,
   ) {}
-
-  // reject unknown new pins now rather than silently falling back at run time; stored pins stay so the form remains editable
-  private validateAiModelIdByTier({
-    aiModelIdByTier,
-    storedAiModelIdByTier,
-  }: {
-    aiModelIdByTier: Partial<Record<AiModelTier, string>>;
-    storedAiModelIdByTier: Partial<Record<AiModelTier, string>>;
-  }): void {
-    for (const [tier, modelId] of Object.entries(aiModelIdByTier)) {
-      if (!isAiModelTier(tier)) {
-        throw new WorkspaceException(
-          `Unknown AI model tier "${tier}"`,
-          WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-        );
-      }
-
-      if (!isNonEmptyString(modelId)) {
-        throw new WorkspaceException(
-          `Missing model id for tier "${tier}"`,
-          WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-        );
-      }
-
-      if (isAutoSelectModelId(modelId)) {
-        throw new WorkspaceException(
-          `Tier "${tier}" must be pinned to a concrete model`,
-          WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-        );
-      }
-
-      if (modelId === storedAiModelIdByTier?.[tier]) {
-        continue;
-      }
-
-      if (!this.aiModelRegistryService.isModelAdminAllowed(modelId)) {
-        throw new WorkspaceException(
-          'Selected model has been disabled by the administrator',
-          WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-        );
-      }
-
-      if (!isDefined(this.aiModelRegistryService.getModelConfig(modelId))) {
-        throw new WorkspaceException(
-          `Model "${modelId}" is not in this instance's catalog`,
-          WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-        );
-      }
-    }
-  }
-
-  // same contract as validateAiModelIdByTier
-  private validateAiEvaluationModelId({
-    aiEvaluationModelId,
-    storedAiEvaluationModelId,
-  }: {
-    aiEvaluationModelId: string | null;
-    storedAiEvaluationModelId: string | null;
-  }): void {
-    if (!isNonEmptyString(aiEvaluationModelId)) {
-      return;
-    }
-
-    if (aiEvaluationModelId === storedAiEvaluationModelId) {
-      return;
-    }
-
-    if (
-      !isDefined(
-        this.aiModelRegistryService.getEvaluationModelConfig(
-          aiEvaluationModelId,
-        ),
-      )
-    ) {
-      throw new WorkspaceException(
-        `Model "${aiEvaluationModelId}" is not an evaluation model in this instance's catalog`,
-        WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-      );
-    }
-
-    if (!this.aiModelRegistryService.isModelAdminAllowed(aiEvaluationModelId)) {
-      throw new WorkspaceException(
-        'Selected model has been disabled by the administrator',
-        WorkspaceExceptionCode.AI_MODEL_PIN_NOT_VALID,
-      );
-    }
-  }
 
   async updateWorkspaceAllowedIframeOrigins(
     workspaceId: string,
@@ -406,20 +302,6 @@ export class WorkspaceService {
         'Password auth is not enabled in the system.',
         WorkspaceExceptionCode.ENVIRONMENT_VAR_NOT_ENABLED,
       );
-    }
-
-    if (isDefined(payload.aiModelIdByTier)) {
-      this.validateAiModelIdByTier({
-        aiModelIdByTier: payload.aiModelIdByTier,
-        storedAiModelIdByTier: workspace.aiModelIdByTier,
-      });
-    }
-
-    if (isDefined(payload.aiEvaluationModelId)) {
-      this.validateAiEvaluationModelId({
-        aiEvaluationModelId: payload.aiEvaluationModelId,
-        storedAiEvaluationModelId: workspace.aiEvaluationModelId,
-      });
     }
 
     await this.workspaceRepository.update(workspace.id, {
@@ -1131,7 +1013,6 @@ export class WorkspaceService {
           setting: permission,
           apiKeyId: apiKey?.id,
           applicationId: application?.id,
-          agentId,
         });
 
       if (!hasPermission) {
@@ -1155,29 +1036,10 @@ export class WorkspaceService {
     workspaceId: string;
     schemaName: string;
   }): Promise<void> {
-    const {
-      flatObjectMetadataMaps,
-      flatFieldMetadataMaps,
-      flatPageLayoutMaps,
-    } =
+    const { flatPageLayoutMaps } =
       await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
-        {
-          workspaceId,
-          flatMapsKeys: [
-            'flatObjectMetadataMaps',
-            'flatFieldMetadataMaps',
-            'flatPageLayoutMaps',
-          ],
-        },
+        { workspaceId, flatMapsKeys: ['flatPageLayoutMaps'] },
       );
-
-    await this.prefillLogicFunctionService.ensureSeeded({
-      workspaceId,
-      definitions:
-        getCreateCompanyWhenAddingNewPersonCodeStepLogicFunctionDefinitions(
-          workspaceId,
-        ),
-    });
 
     const queryRunner = this.coreDataSource.createQueryRunner();
 
@@ -1189,13 +1051,6 @@ export class WorkspaceService {
       await prefillCompanies(queryRunner.manager, schemaName);
 
       await prefillPeople(queryRunner.manager, schemaName);
-
-      await prefillWorkflows(
-        queryRunner.manager,
-        workspaceId,
-        flatObjectMetadataMaps,
-        flatFieldMetadataMaps,
-      );
 
       await prefillOpportunities(queryRunner.manager, schemaName);
 
@@ -1214,22 +1069,6 @@ export class WorkspaceService {
       throw error;
     } finally {
       await queryRunner.release();
-    }
-
-    try {
-      await prefillWorkflowCommandMenuItems({
-        workspaceId,
-        applicationService: this.applicationService,
-        flatEntityMapsCacheService: this.flatEntityMapsCacheService,
-        workspaceMigrationValidateBuildAndRunService:
-          this.workspaceMigrationValidateBuildAndRunService,
-      });
-    } catch (error) {
-      this.logger.error(
-        `Non-critical: failed to prefill workflow command menu items for workspace ${workspaceId}`,
-        error,
-      );
-      this.exceptionHandlerService.captureExceptions([error as Error]);
     }
   }
 

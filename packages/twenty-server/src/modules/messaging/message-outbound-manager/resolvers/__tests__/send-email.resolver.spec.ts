@@ -5,7 +5,7 @@ import { type I18nContext } from 'src/engine/core-modules/i18n/types/i18n-contex
 import {
   EmailToolException,
   EmailToolExceptionCode,
-} from 'src/engine/core-modules/tool/tools/email-tool/exceptions/email-tool.exception';
+} from 'src/modules/messaging/message-outbound-manager/email-composer/exceptions/email-tool.exception';
 import { type WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { type SendEmailInput } from 'src/modules/messaging/message-outbound-manager/dtos/send-email.input';
 import { SendEmailResolver } from 'src/modules/messaging/message-outbound-manager/resolvers/send-email.resolver';

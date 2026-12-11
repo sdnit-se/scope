@@ -2,9 +2,6 @@ import { type ClientConfig } from '@/client-config/types/ClientConfig';
 import { CaptchaDriverType, SupportDriver } from '~/generated-metadata/graphql';
 
 export const mockedClientConfig: ClientConfig = {
-  aiModels: [],
-  aiEvaluationModels: [],
-  aiModelTiers: [],
   signInPrefilled: true,
   isMultiWorkspaceEnabled: false,
   isEmailVerificationRequired: false,
@@ -51,7 +48,6 @@ export const mockedClientConfig: ClientConfig = {
   allowRequestsToTwentyIcons: true,
   isClickHouseConfigured: false,
   isWorkspaceSchemaDDLLocked: false,
-  isOnboardingAiChatEnabled: false,
   isBookCallOnboardingStepEnabled: false,
   isCompanyEnrichmentEnabled: false,
 };

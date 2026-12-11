@@ -1,9 +1,6 @@
 export enum CoreObjectNameSingular {
   Activity = 'activity',
   ActivityTarget = 'activityTarget',
-  AgentChatThread = 'agentChatThread',
-  AgentChatThreadParticipant = 'agentChatThreadParticipant',
-  AgentChatThreadTarget = 'agentChatThreadTarget',
   ApiKey = 'apiKey',
   Attachment = 'attachment',
   Blocklist = 'blocklist',
@@ -33,8 +30,5 @@ export enum CoreObjectNameSingular {
   Webhook = 'webhook',
   WorkspaceMember = 'workspaceMember',
   MessageThreadSubscriber = 'messageThreadSubscriber',
-  Workflow = 'workflow',
   MessageChannelMessageAssociation = 'messageChannelMessageAssociation',
-  WorkflowVersion = 'workflowVersion',
-  WorkflowRun = 'workflowRun',
 }

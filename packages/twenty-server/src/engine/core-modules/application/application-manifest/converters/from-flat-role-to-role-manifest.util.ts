@@ -37,13 +37,12 @@ export const fromFlatRoleToRoleManifest = ({
   ...(isDefined(flatRole.icon) ? { icon: flatRole.icon } : {}),
   canUpdateAllSettings: flatRole.canUpdateAllSettings,
   canAccessAllTools: flatRole.canAccessAllTools,
-  canAccessAllAgentChatChannels: flatRole.canAccessAllAgentChatChannels,
   canReadAllObjectRecords: flatRole.canReadAllObjectRecords,
   canUpdateAllObjectRecords: flatRole.canUpdateAllObjectRecords,
   canSoftDeleteAllObjectRecords: flatRole.canSoftDeleteAllObjectRecords,
   canDestroyAllObjectRecords: flatRole.canDestroyAllObjectRecords,
   canBeAssignedToUsers: flatRole.canBeAssignedToUsers,
-  canBeAssignedToAgents: flatRole.canBeAssignedToAgents,
+
   canBeAssignedToApiKeys: flatRole.canBeAssignedToApiKeys,
   ...withoutEmptyCollections(children),
 });

@@ -208,7 +208,6 @@ describe('SettingsPermissionGuard', () => {
           'flatApplicationMaps',
           'flatRoleMaps',
           'flatRolePermissionFlagMaps',
-          'flatRoleTargetByAgentIdMaps',
         ],
       );
     });
@@ -232,36 +231,6 @@ describe('SettingsPermissionGuard', () => {
         code: PermissionsExceptionCode.PERMISSION_DENIED,
       });
     });
-
-    const canActivateForAgent = (agentId: string) => {
-      mockGqlContext.req.agentId = agentId;
-
-      return guard.canActivate(mockExecutionContext);
-    };
-
-    it('should allow when both the application and the agent roles grant the setting', async () => {
-      mockCache({
-        defaultRoleId: 'role-id',
-        canUpdateAllSettings: true,
-        canAgentRoleUpdateAllSettings: true,
-      });
-
-      await expect(canActivateForAgent('agent-id')).resolves.toBe(true);
-    });
-
-    it.each([
-      { title: 'the agent role lacks it', agentId: 'agent-id' },
-      { title: 'the agent has no role', agentId: 'agent-without-role' },
-    ])(
-      'should deny with PERMISSION_DENIED a setting the application grants when $title',
-      async ({ agentId }) => {
-        mockCache({ defaultRoleId: 'role-id', canUpdateAllSettings: true });
-
-        await expect(canActivateForAgent(agentId)).rejects.toMatchObject({
-          code: PermissionsExceptionCode.PERMISSION_DENIED,
-        });
-      },
-    );
 
     it('should reject with NO_AUTHENTICATION_CONTEXT when the application does not exist', async () => {
       mockCache({ defaultRoleId: 'role-id', canUpdateAllSettings: true });

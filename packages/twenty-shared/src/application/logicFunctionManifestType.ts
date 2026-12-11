@@ -1,7 +1,5 @@
 import { type ServerRouteTriggerSettings } from '@/application/serverRouteTriggerSettingsType';
 import { type SyncableEntityOptions } from '@/application/syncableEntityOptionsType';
-import { type ToolTriggerSettings } from '@/application/toolTriggerSettingsType';
-import { type WorkflowActionTriggerSettings } from '@/application/workflowActionTriggerSettingsType';
 import { type HTTPMethod } from '@/types';
 
 export type LogicFunctionManifest = SyncableEntityOptions & {
@@ -12,8 +10,6 @@ export type LogicFunctionManifest = SyncableEntityOptions & {
   databaseEventTriggerSettings?: DatabaseEventTriggerSettings;
   httpRouteTriggerSettings?: HttpRouteTriggerSettings;
   serverRouteTriggerSettings?: ServerRouteTriggerSettings;
-  toolTriggerSettings?: ToolTriggerSettings;
-  workflowActionTriggerSettings?: WorkflowActionTriggerSettings;
   sourceHandlerPath: string;
   builtHandlerPath: string;
   builtHandlerChecksum: string;

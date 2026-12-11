@@ -25,13 +25,6 @@ import {
   type LogicFunctionTranspileParams,
   type LogicFunctionTranspileResult,
 } from 'src/engine/core-modules/logic-function/logic-function-drivers/interfaces/logic-function-driver.interface';
-import {
-  type BrowserTranspileParams,
-  type BrowserTranspileResult,
-  type BrowserDependenciesBuildParams,
-  type TranspileParams,
-  type TranspileResult,
-} from 'src/engine/core-modules/logic-function/logic-function-drivers/types/transpile.type';
 import { type LogicFunctionResourceService } from 'src/engine/core-modules/logic-function/logic-function-resource/logic-function-resource.service';
 import { HANDLER_NAME_REGEX } from 'src/engine/metadata-modules/logic-function/constants/handler.contant';
 import { LogicFunctionExecutionStatus } from 'src/engine/metadata-modules/logic-function/dtos/logic-function-execution-result.dto';
@@ -90,23 +83,8 @@ export class LambdaDriver implements LogicFunctionDriver {
 
   async transpile(
     params: LogicFunctionTranspileParams,
-  ): Promise<LogicFunctionTranspileResult>;
-  async transpile(
-    params: BrowserTranspileParams,
-  ): Promise<BrowserTranspileResult>;
-  async transpile(params: TranspileParams): Promise<TranspileResult>;
-  async transpile(params: TranspileParams): Promise<TranspileResult> {
+  ): Promise<LogicFunctionTranspileResult> {
     return this.toolFunctions.transpile(params);
-  }
-
-  async buildDependencies(params: BrowserDependenciesBuildParams) {
-    return this.toolFunctions.buildDependencies(params);
-  }
-
-  async getDependenciesBuildCacheKey(
-    params: Pick<BrowserDependenciesBuildParams, 'workspaceId'>,
-  ) {
-    return this.toolFunctions.getDependenciesBuildCacheKey(params);
   }
 
   async delete(flatLogicFunction: FlatLogicFunction): Promise<void> {

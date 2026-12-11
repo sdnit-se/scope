@@ -21,7 +21,6 @@ export enum MessageQueue {
   workspaceDestroyQueue = 'workspace-destroy-queue',
   entityEventsToDbQueue = 'entity-events-to-db-queue',
   eventLogQueue = 'event-log-queue',
-  workflowQueue = 'workflow-queue',
   delayedJobsQueue = 'delayed-jobs-queue',
   deleteCascadeQueue = 'delete-cascade-queue',
   logicFunctionQueue = 'logic-function-queue',
@@ -29,6 +28,4 @@ export enum MessageQueue {
   applicationLifecycleHookQueue = 'application-lifecycle-hook-queue',
   applicationUpgradeQueue = 'application-upgrade-queue',
   triggerQueue = 'trigger-queue',
-  aiQueue = 'ai-queue',
-  aiStreamQueue = 'ai-stream-queue',
 }

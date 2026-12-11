@@ -2,8 +2,8 @@
 export type Scalars = {
     String: string,
     Boolean: boolean,
-    Float: number,
     Int: number,
+    Float: number,
     ID: string,
     ConnectionCursor: any,
     DateTime: string,
@@ -12,206 +12,6 @@ export type Scalars = {
     UUID: string,
     Upload: File,
 }
-
-export interface Agent {
-    applicationId?: Scalars['UUID']
-    createdAt: Scalars['DateTime']
-    description?: Scalars['String']
-    icon?: Scalars['String']
-    id: Scalars['UUID']
-    isActive: Scalars['Boolean']
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom: Scalars['Boolean']
-    isSystem: Scalars['Boolean']
-    label: Scalars['String']
-    modelConfiguration?: Scalars['JSON']
-    modelId: Scalars['String']
-    name: Scalars['String']
-    prompt: Scalars['String']
-    responseFormat?: Scalars['JSON']
-    roleId?: Scalars['UUID']
-    triggers: Scalars['JSON'][]
-    updatedAt: Scalars['DateTime']
-    __typename: 'Agent'
-}
-
-export interface AgentChatChannel {
-    applicationId: Scalars['UUID']
-    color?: Scalars['String']
-    icon?: Scalars['String']
-    id: Scalars['UUID']
-    isAccessible?: Scalars['Boolean']
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom: Scalars['Boolean']
-    name: Scalars['String']
-    position: Scalars['Float']
-    roleIds: Scalars['UUID'][]
-    __typename: 'AgentChatChannel'
-}
-
-export type AgentChatChannelAssignmentFilter = 'ANY' | 'ASSIGNED' | 'ASSIGNED_TO_ME' | 'UNASSIGNED'
-
-export interface AgentChatChannelRole {
-    canAccessAllAgentChatChannels: Scalars['Boolean']
-    icon?: Scalars['String']
-    id: Scalars['UUID']
-    label: Scalars['String']
-    __typename: 'AgentChatChannelRole'
-}
-
-export interface AgentChatChannelSummary {
-    assignedCount: Scalars['Int']
-    assignedToMeCount: Scalars['Int']
-    channelId: Scalars['UUID']
-    doneCount: Scalars['Int']
-    hasUnreadAssignedToMe: Scalars['Boolean']
-    hasUnreadOpen: Scalars['Boolean']
-    mentionedCount: Scalars['Int']
-    needsInputCount: Scalars['Int']
-    openCount: Scalars['Int']
-    snoozedCount: Scalars['Int']
-    unassignedCount: Scalars['Int']
-    __typename: 'AgentChatChannelSummary'
-}
-
-export type AgentChatChannelThreadFilter = 'ANY' | 'MENTIONED' | 'NEEDS_INPUT'
-
-export interface AgentChatChannelThreadIds {
-    endCursor?: Scalars['String']
-    hasNextPage: Scalars['Boolean']
-    threadIds: Scalars['UUID'][]
-    __typename: 'AgentChatChannelThreadIds'
-}
-
-export type AgentChatChannelThreadStatus = 'DONE' | 'OPEN' | 'SNOOZED'
-
-export interface AgentChatEvent {
-    event: Scalars['JSON']
-    threadId: Scalars['String']
-    __typename: 'AgentChatEvent'
-}
-
-export type AgentChatInboxAction = 'ARCHIVE' | 'MOVE_TO_INBOX' | 'READ' | 'SNOOZE' | 'SUBSCRIBE' | 'UNREAD' | 'UNSUBSCRIBE'
-
-export interface AgentChatOpenThreadsSummary {
-    assignedThreadCount: Scalars['Int']
-    assignedToMeThreadCount: Scalars['Int']
-    hasUnreadAssignedThread: Scalars['Boolean']
-    hasUnreadMentionThread: Scalars['Boolean']
-    hasUnreadOpenThread: Scalars['Boolean']
-    mentionThreadCount: Scalars['Int']
-    needsInputThreadCount: Scalars['Int']
-    openThreadCount: Scalars['Int']
-    unassignedThreadCount: Scalars['Int']
-    unreadOpenThreadCount: Scalars['Int']
-    __typename: 'AgentChatOpenThreadsSummary'
-}
-
-export interface AgentChatThread {
-    contextWindowTokens?: Scalars['Int']
-    conversationSize: Scalars['Int']
-    createdAt: Scalars['DateTime']
-    deletedAt?: Scalars['DateTime']
-    id: Scalars['ID']
-    title?: Scalars['String']
-    totalCacheReadTokens: Scalars['Int']
-    totalInputCredits: Scalars['Float']
-    totalInputTokens: Scalars['Int']
-    totalOutputCredits: Scalars['Float']
-    totalOutputTokens: Scalars['Int']
-    updatedAt: Scalars['DateTime']
-    __typename: 'AgentChatThread'
-}
-
-export interface AgentChatThreadParticipant {
-    archivedAt?: Scalars['DateTime']
-    id: Scalars['UUID']
-    isSubscribed: Scalars['Boolean']
-    lastMentionedAt?: Scalars['DateTime']
-    lastReadAt?: Scalars['DateTime']
-    mentionsResolvedAt?: Scalars['DateTime']
-    snoozedUntil?: Scalars['DateTime']
-    threadId: Scalars['UUID']
-    updatedAt: Scalars['DateTime']
-    __typename: 'AgentChatThreadParticipant'
-}
-
-export interface AgentMessage {
-    agentId?: Scalars['UUID']
-    createdAt: Scalars['DateTime']
-    id: Scalars['UUID']
-    parts: AgentMessagePart[]
-    processedAt?: Scalars['DateTime']
-    reactions: AgentMessageReactionSummary[]
-    role: Scalars['String']
-    senderUserWorkspaceId?: Scalars['UUID']
-    senderWorkspaceMemberId?: Scalars['UUID']
-    status: Scalars['String']
-    threadId: Scalars['UUID']
-    turnId?: Scalars['UUID']
-    __typename: 'AgentMessage'
-}
-
-export interface AgentMessagePart {
-    createdAt: Scalars['DateTime']
-    errorMessage?: Scalars['String']
-    fileFilename?: Scalars['String']
-    fileId?: Scalars['UUID']
-    fileMediaType?: Scalars['String']
-    fileUrl?: Scalars['String']
-    id: Scalars['UUID']
-    messageId: Scalars['UUID']
-    orderIndex: Scalars['Int']
-    providerExecuted?: Scalars['Boolean']
-    providerMetadata?: Scalars['JSON']
-    reasoningContent?: Scalars['String']
-    sourceDocumentFilename?: Scalars['String']
-    sourceDocumentMediaType?: Scalars['String']
-    sourceDocumentSourceId?: Scalars['String']
-    sourceDocumentTitle?: Scalars['String']
-    sourceUrlSourceId?: Scalars['String']
-    sourceUrlTitle?: Scalars['String']
-    sourceUrlUrl?: Scalars['String']
-    state?: Scalars['String']
-    textContent?: Scalars['String']
-    toolCallId?: Scalars['String']
-    toolInput?: Scalars['JSON']
-    toolName?: Scalars['String']
-    toolOutput?: Scalars['JSON']
-    type: Scalars['String']
-    __typename: 'AgentMessagePart'
-}
-
-export interface AgentMessageReactionSummary {
-    agentIds: Scalars['UUID'][]
-    emoji: Scalars['String']
-    hasAssistantReacted: Scalars['Boolean']
-    workspaceMemberIds: Scalars['UUID'][]
-    __typename: 'AgentMessageReactionSummary'
-}
-
-export interface AgentRun {
-    createdAt: Scalars['DateTime']
-    creatorName: Scalars['String']
-    creatorSource: Scalars['String']
-    credits?: Scalars['Float']
-    endedAt?: Scalars['DateTime']
-    errorMessage?: Scalars['String']
-    id: Scalars['UUID']
-    input?: Scalars['String']
-    inputTokens?: Scalars['Int']
-    modelId?: Scalars['String']
-    outputTokens?: Scalars['Int']
-    reply?: Scalars['String']
-    startedAt?: Scalars['DateTime']
-    status: AgentTurnStatus
-    threadId: Scalars['UUID']
-    threadTitle?: Scalars['String']
-    toolNames: Scalars['String'][]
-    __typename: 'AgentRun'
-}
-
-export type AgentTurnStatus = 'CANCELLED' | 'COMPLETED' | 'FAILED' | 'RUNNING' | 'WAITING_FOR_INPUT'
 
 export interface AggregateChartConfiguration {
     aggregateFieldMetadataId: Scalars['UUID']
@@ -232,22 +32,7 @@ export interface AggregateChartConfiguration {
 
 export type AggregateOperations = 'AVG' | 'COUNT' | 'COUNT_EMPTY' | 'COUNT_FALSE' | 'COUNT_NOT_EMPTY' | 'COUNT_TRUE' | 'COUNT_UNIQUE_VALUES' | 'MAX' | 'MIN' | 'PERCENTAGE_EMPTY' | 'PERCENTAGE_NOT_EMPTY' | 'SUM'
 
-export type AiModelTier = 'balanced' | 'extraFast' | 'extraSmart' | 'fast' | 'smart'
-
-export interface AiSystemPromptPreview {
-    estimatedTokenCount: Scalars['Int']
-    sections: AiSystemPromptSection[]
-    __typename: 'AiSystemPromptPreview'
-}
-
-export interface AiSystemPromptSection {
-    content: Scalars['String']
-    estimatedTokenCount: Scalars['Int']
-    title: Scalars['String']
-    __typename: 'AiSystemPromptSection'
-}
-
-export type AllMetadataName = 'agent' | 'agentChatChannel' | 'agentChatChannelRole' | 'applicationVariable' | 'commandMenuItem' | 'connectionProvider' | 'fieldMetadata' | 'fieldPermission' | 'frontComponent' | 'index' | 'logicFunction' | 'mcpServer' | 'messagingProvider' | 'navigationMenuItem' | 'objectMetadata' | 'objectPermission' | 'pageLayout' | 'pageLayoutTab' | 'pageLayoutWidget' | 'permissionFlag' | 'role' | 'rolePermissionFlag' | 'roleTarget' | 'searchFieldMetadata' | 'settingsMenuItem' | 'skill' | 'timelineActivityType' | 'view' | 'viewField' | 'viewFieldGroup' | 'viewFilter' | 'viewFilterGroup' | 'viewGroup' | 'viewSort' | 'webhook' | 'workflow' | 'workflowVersion'
+export type AllMetadataName = 'applicationVariable' | 'commandMenuItem' | 'connectionProvider' | 'fieldMetadata' | 'fieldPermission' | 'frontComponent' | 'index' | 'logicFunction' | 'messagingProvider' | 'navigationMenuItem' | 'objectMetadata' | 'objectPermission' | 'pageLayout' | 'pageLayoutTab' | 'pageLayoutWidget' | 'permissionFlag' | 'role' | 'rolePermissionFlag' | 'roleTarget' | 'searchFieldMetadata' | 'settingsMenuItem' | 'timelineActivityType' | 'view' | 'viewField' | 'viewFieldGroup' | 'viewFilter' | 'viewFilterGroup' | 'viewGroup' | 'viewSort' | 'webhook'
 
 export interface Analytics {
     /** Boolean that confirms query was dispatched */
@@ -317,7 +102,6 @@ export interface AppKeyValue {
 export type AppKeyValueScope = 'SERVER' | 'WORKSPACE'
 
 export interface Application {
-    agents: Agent[]
     applicationRegistration?: ApplicationRegistrationSummary
     applicationRegistrationId?: Scalars['UUID']
     applicationVariables: ApplicationVariable[]
@@ -770,29 +554,6 @@ export interface ChannelSyncSuccess {
 /** Format used to display the chart value */
 export type ChartNumberFormat = 'FULL' | 'SHORT'
 
-export interface ChatConfiguration {
-    configurationType: WidgetConfigurationType
-    __typename: 'ChatConfiguration'
-}
-
-export interface ChatStreamCatchupChunks {
-    chunks: Scalars['JSON'][]
-    error?: ChatStreamError
-    maxSeq: Scalars['Int']
-    __typename: 'ChatStreamCatchupChunks'
-}
-
-export interface ChatStreamError {
-    code: Scalars['String']
-    message: Scalars['String']
-    __typename: 'ChatStreamError'
-}
-
-export interface ChatThreadsConfiguration {
-    configurationType: WidgetConfigurationType
-    __typename: 'ChatThreadsConfiguration'
-}
-
 export interface CheckUserExist {
     availableWorkspacesCount: Scalars['Float']
     exists: Scalars['Boolean']
@@ -812,56 +573,7 @@ export interface ClaimableApplicationRegistration {
     __typename: 'ClaimableApplicationRegistration'
 }
 
-export interface ClientAiEvaluationModelConfig {
-    description?: Scalars['String']
-    inputCostPerMillionTokens?: Scalars['Float']
-    isAvailable: Scalars['Boolean']
-    isDeprecated?: Scalars['Boolean']
-    label: Scalars['String']
-    maxCriteriaPerQuestion?: Scalars['Float']
-    maxScoreLevels?: Scalars['Float']
-    medianLatencyMs?: Scalars['Float']
-    modelId: Scalars['String']
-    outputCostPerMillionTokens?: Scalars['Float']
-    providerLabel?: Scalars['String']
-    supportedQuestionTypes: Scalars['String'][]
-    __typename: 'ClientAiEvaluationModelConfig'
-}
-
-export interface ClientAiModelConfig {
-    contextWindowTokens?: Scalars['Float']
-    costPerTask?: Scalars['Float']
-    dataResidency?: Scalars['String']
-    effort?: Scalars['String']
-    efforts?: Scalars['String'][]
-    inputCostPerMillionTokens?: Scalars['Float']
-    intelligenceIndex?: Scalars['Float']
-    isBenchmarkInherited?: Scalars['Boolean']
-    isDeprecated?: Scalars['Boolean']
-    label: Scalars['String']
-    maxOutputTokens?: Scalars['Float']
-    modelFamily?: ModelFamily
-    modelFamilyLabel?: Scalars['String']
-    modelId: Scalars['String']
-    nativeCapabilities?: NativeModelCapabilities
-    outputCostPerMillionTokens?: Scalars['Float']
-    outputTokensPerSecond?: Scalars['Float']
-    providerLabel?: Scalars['String']
-    providerName?: Scalars['String']
-    sdkPackage?: Scalars['String']
-    __typename: 'ClientAiModelConfig'
-}
-
-export interface ClientAiModelTierConfig {
-    modelId: Scalars['String']
-    tier: AiModelTier
-    __typename: 'ClientAiModelTierConfig'
-}
-
 export interface ClientConfig {
-    aiEvaluationModels: ClientAiEvaluationModelConfig[]
-    aiModelTiers: ClientAiModelTierConfig[]
-    aiModels: ClientAiModelConfig[]
     allowRequestsToTwentyIcons: Scalars['Boolean']
     analyticsEnabled: Scalars['Boolean']
     api: ApiConfig
@@ -885,7 +597,6 @@ export interface ClientConfig {
     isMicrosoftCalendarEnabled: Scalars['Boolean']
     isMicrosoftMessagingEnabled: Scalars['Boolean']
     isMultiWorkspaceEnabled: Scalars['Boolean']
-    isOnboardingAiChatEnabled: Scalars['Boolean']
     isWorkspaceSchemaDDLLocked: Scalars['Boolean']
     maintenance?: ClientConfigMaintenanceMode
     publicFeatureFlags: PublicFeatureFlag[]
@@ -916,7 +627,6 @@ export interface CommandMenuItem {
     availabilityType: CommandMenuItemAvailabilityType
     conditionalAvailabilityExpression?: Scalars['String']
     conditionalPinnedExpression?: Scalars['String']
-    coreWorkflowVersionId?: Scalars['UUID']
     createdAt: Scalars['DateTime']
     engineComponentKey: EngineComponentKey
     frontComponent?: FrontComponent
@@ -934,7 +644,6 @@ export interface CommandMenuItem {
     shortLabel?: Scalars['String']
     universalIdentifier?: Scalars['UUID']
     updatedAt: Scalars['DateTime']
-    workflowVersionId?: Scalars['UUID']
     __typename: 'CommandMenuItem'
 }
 
@@ -1076,7 +785,7 @@ export interface EmailsConfiguration {
     __typename: 'EmailsConfiguration'
 }
 
-export type EngineComponentKey = 'ACTIVATE_WORKFLOW' | 'ADD_NODE_WORKFLOW' | 'ADD_TO_FAVORITES' | 'ADD_TO_MESSAGE_LIST' | 'ADD_VIEW_TO_MESSAGE_LIST' | 'ASK_AI' | 'ASSIGN_AI_CHAT' | 'CANCEL_DASHBOARD_LAYOUT' | 'CANCEL_MESSAGE_CAMPAIGN' | 'COMPOSE_CAMPAIGN' | 'COMPOSE_EMAIL' | 'CREATE_NEW_RECORD' | 'CREATE_NEW_VIEW' | 'DEACTIVATE_WORKFLOW' | 'DELETE_MULTIPLE_RECORDS' | 'DELETE_RECORDS' | 'DELETE_SINGLE_RECORD' | 'DESTROY_MULTIPLE_RECORDS' | 'DESTROY_RECORDS' | 'DESTROY_SINGLE_RECORD' | 'DISCARD_DRAFT_WORKFLOW' | 'DUPLICATE_DASHBOARD' | 'DUPLICATE_MESSAGE_CAMPAIGN' | 'DUPLICATE_MESSAGE_LIST' | 'DUPLICATE_WORKFLOW' | 'EDIT_DASHBOARD_LAYOUT' | 'EDIT_RECORD_PAGE_LAYOUT' | 'EMAIL_BLOCK_SETTINGS' | 'EMAIL_PAGE_STYLE' | 'EXPORT_FROM_RECORD_INDEX' | 'EXPORT_FROM_RECORD_SHOW' | 'EXPORT_MULTIPLE_RECORDS' | 'EXPORT_RECORDS' | 'EXPORT_VIEW' | 'FRONT_COMPONENT_RENDERER' | 'GO_TO_COMPANIES' | 'GO_TO_DASHBOARDS' | 'GO_TO_NOTES' | 'GO_TO_OPPORTUNITIES' | 'GO_TO_PEOPLE' | 'GO_TO_RUNS' | 'GO_TO_SETTINGS' | 'GO_TO_TASKS' | 'GO_TO_WORKFLOWS' | 'HIDE_DELETED_RECORDS' | 'IMPORT_RECORDS' | 'MARK_AI_CHAT_AS_DONE' | 'MARK_AI_CHAT_AS_READ' | 'MARK_AI_CHAT_AS_UNREAD' | 'MERGE_MULTIPLE_RECORDS' | 'MERGE_WITH_RECORD' | 'NAVIGATE_TO_NEXT_RECORD' | 'NAVIGATE_TO_PREVIOUS_RECORD' | 'NAVIGATION' | 'NEW_AI_CHAT' | 'REMOVE_FROM_FAVORITES' | 'REOPEN_AI_CHAT' | 'REPLY_TO_EMAIL_THREAD' | 'RESTORE_MULTIPLE_RECORDS' | 'RESTORE_RECORDS' | 'RESTORE_SINGLE_RECORD' | 'RETRY_WORKFLOW_RUN' | 'SAVE_DASHBOARD_LAYOUT' | 'SEARCH_RECORDS' | 'SEARCH_RECORDS_FALLBACK' | 'SEE_ACTIVE_VERSION_WORKFLOW' | 'SEE_DELETED_RECORDS' | 'SEE_RUNS_WORKFLOW' | 'SEE_RUNS_WORKFLOW_VERSION' | 'SEE_VERSIONS_WORKFLOW' | 'SEE_VERSIONS_WORKFLOW_VERSION' | 'SEE_VERSION_WORKFLOW_RUN' | 'SEE_WORKFLOW_WORKFLOW_RUN' | 'SEE_WORKFLOW_WORKFLOW_VERSION' | 'SEND_MESSAGE_CAMPAIGN' | 'SEND_MESSAGE_CAMPAIGN_TEST' | 'SHARE_RECORD' | 'SNOOZE_AI_CHAT' | 'STOP_WORKFLOW_RUN' | 'SUBSCRIBE_TO_AI_CHAT' | 'TEST_WORKFLOW' | 'TIDY_UP_WORKFLOW' | 'TOGGLE_WORKFLOW_VISIBILITY' | 'TRIGGER_WORKFLOW_VERSION' | 'UNSUBSCRIBE_FROM_AI_CHAT' | 'UPDATE_MULTIPLE_RECORDS' | 'USE_AS_DRAFT_WORKFLOW_VERSION' | 'VIEW_PREVIOUS_AI_CHATS'
+export type EngineComponentKey = 'ADD_TO_FAVORITES' | 'ADD_TO_MESSAGE_LIST' | 'ADD_VIEW_TO_MESSAGE_LIST' | 'CANCEL_DASHBOARD_LAYOUT' | 'CANCEL_MESSAGE_CAMPAIGN' | 'COMPOSE_CAMPAIGN' | 'COMPOSE_EMAIL' | 'CREATE_NEW_RECORD' | 'CREATE_NEW_VIEW' | 'DELETE_MULTIPLE_RECORDS' | 'DELETE_RECORDS' | 'DELETE_SINGLE_RECORD' | 'DESTROY_MULTIPLE_RECORDS' | 'DESTROY_RECORDS' | 'DESTROY_SINGLE_RECORD' | 'DUPLICATE_DASHBOARD' | 'DUPLICATE_MESSAGE_CAMPAIGN' | 'DUPLICATE_MESSAGE_LIST' | 'EDIT_DASHBOARD_LAYOUT' | 'EDIT_RECORD_PAGE_LAYOUT' | 'EMAIL_BLOCK_SETTINGS' | 'EMAIL_PAGE_STYLE' | 'EXPORT_FROM_RECORD_INDEX' | 'EXPORT_FROM_RECORD_SHOW' | 'EXPORT_MULTIPLE_RECORDS' | 'EXPORT_RECORDS' | 'EXPORT_VIEW' | 'FRONT_COMPONENT_RENDERER' | 'GO_TO_COMPANIES' | 'GO_TO_DASHBOARDS' | 'GO_TO_NOTES' | 'GO_TO_OPPORTUNITIES' | 'GO_TO_PEOPLE' | 'GO_TO_SETTINGS' | 'GO_TO_TASKS' | 'HIDE_DELETED_RECORDS' | 'IMPORT_RECORDS' | 'MERGE_MULTIPLE_RECORDS' | 'MERGE_WITH_RECORD' | 'NAVIGATE_TO_NEXT_RECORD' | 'NAVIGATE_TO_PREVIOUS_RECORD' | 'NAVIGATION' | 'REMOVE_FROM_FAVORITES' | 'REPLY_TO_EMAIL_THREAD' | 'RESTORE_MULTIPLE_RECORDS' | 'RESTORE_RECORDS' | 'RESTORE_SINGLE_RECORD' | 'SAVE_DASHBOARD_LAYOUT' | 'SEARCH_RECORDS' | 'SEARCH_RECORDS_FALLBACK' | 'SEE_DELETED_RECORDS' | 'SEND_MESSAGE_CAMPAIGN' | 'SEND_MESSAGE_CAMPAIGN_TEST' | 'SHARE_RECORD' | 'UPDATE_MULTIPLE_RECORDS'
 
 export interface EnqueueJobResult {
     enqueued: Scalars['Boolean']
@@ -1487,10 +1196,8 @@ export interface LogicFunction {
     runtime: Scalars['String']
     sourceHandlerPath: Scalars['String']
     timeoutSeconds: Scalars['Float']
-    toolTriggerSettings?: Scalars['JSON']
     universalIdentifier?: Scalars['UUID']
     updatedAt: Scalars['DateTime']
-    workflowActionTriggerSettings?: Scalars['JSON']
     __typename: 'LogicFunction'
 }
 
@@ -1612,19 +1319,6 @@ export interface MarketplaceAppRoleObjectPermission {
     objectUniversalIdentifier: Scalars['String']
     universalIdentifier: Scalars['String']
     __typename: 'MarketplaceAppRoleObjectPermission'
-}
-
-export interface McpServer {
-    applicationId: Scalars['UUID']
-    connectionProviderId?: Scalars['UUID']
-    createdAt: Scalars['DateTime']
-    id: Scalars['UUID']
-    isActive: Scalars['Boolean']
-    label: Scalars['String']
-    name: Scalars['String']
-    updatedAt: Scalars['DateTime']
-    url: Scalars['String']
-    __typename: 'McpServer'
 }
 
 export interface MessageCampaignBodyConfiguration {
@@ -1761,17 +1455,10 @@ export interface MinimalView {
     __typename: 'MinimalView'
 }
 
-export type ModelFamily = 'CLAUDE' | 'GEMINI' | 'GPT' | 'GROK' | 'MISTRAL'
-
 export interface Mutation {
-    activateSkill: Skill
     activateWorkspace: Workspace
-    addAgentChatMessageReaction: AgentMessageReactionSummary[]
     addQueryToEventStream: Scalars['Boolean']
-    assignAgentChatThread: Scalars['Boolean']
-    assignRoleToAgent: Scalars['Boolean']
     assignRoleToApiKey: Scalars['Boolean']
-    attachRecordToInboxThread: Scalars['Boolean']
     authorizeApp: AuthorizeApp
     claimApplicationRegistrationOwnership: ApplicationRegistration
     completeAppTarballUpload: ApplicationRegistration
@@ -1781,14 +1468,12 @@ export interface Mutation {
     completeNewWorkspaceLogoUpload: FileWithSignedUrl
     completeWorkspaceLogoUpload: FileWithSignedUrl
     completeWorkspaceMemberProfilePictureUpload: FileWithSignedUrl
-    createAgentChatChannel: AgentChatChannel
     createApiKey: ApiKey
     createAppMessageChannel: MessageChannel
     createApplicationFileUploads: CreateApplicationFileUploadsResult
     createApplicationRegistration: CreateApplicationRegistration
     createApprovedAccessDomain: ApprovedAccessDomain
     createCalendarEvent: CreateCalendarEventOutput
-    createChatThread: AgentChatThread
     createCommandMenuItem: CommandMenuItem
     createDevelopmentApplication: DevelopmentApplication
     createEmailGroupChannel: CreateEmailGroupChannelOutput
@@ -1798,11 +1483,9 @@ export interface Mutation {
     createManyViewFieldGroups: ViewFieldGroup[]
     createManyViewFields: ViewField[]
     createManyViewGroups: ViewGroup[]
-    createMcpServer: McpServer
     createNavigationMenuItem: NavigationMenuItem
     createNewWorkspaceLogoUpload: FileUploadTarget
     createObjectEvent: Analytics
-    createOneAgent: Agent
     createOneField: Field
     createOneIndex: Index
     createOneLogicFunction: LogicFunction
@@ -1811,7 +1494,6 @@ export interface Mutation {
     createPageLayout: PageLayout
     createPageLayoutTab: PageLayoutTab
     createPageLayoutWidget: PageLayoutWidget
-    createSkill: Skill
     createView: View
     createViewField: ViewField
     createViewFieldGroup: ViewFieldGroup
@@ -1820,8 +1502,6 @@ export interface Mutation {
     createViewGroup: ViewGroup
     createViewSort: ViewSort
     createWebhook: Webhook
-    deactivateSkill: Skill
-    deleteAgentChatChannel: Scalars['Boolean']
     deleteAppKeyValue: Scalars['Boolean']
     deleteAppMessageChannel: MessageChannel
     deleteApplicationRegistration: Scalars['Boolean']
@@ -1832,16 +1512,12 @@ export interface Mutation {
     deleteEmailGroupChannel: MessageChannel
     deleteFrontComponent: FrontComponent
     deleteManyNavigationMenuItems: NavigationMenuItem[]
-    deleteMcpServer: McpServer
     deleteNavigationMenuItem: NavigationMenuItem
-    deleteOneAgent: Agent
     deleteOneField: Field
     deleteOneIndex: Index
     deleteOneLogicFunction: LogicFunction
     deleteOneObject: Object
     deleteOneRole: Scalars['String']
-    deleteQueuedChatMessage: Scalars['Boolean']
-    deleteSkill: Skill
     deleteTwoFactorAuthenticationMethod: DeleteTwoFactorAuthenticationMethod
     deleteUser: User
     deleteUserFromWorkspace: UserWorkspace
@@ -1864,7 +1540,6 @@ export interface Mutation {
     destroyViewFilterGroup: Scalars['Boolean']
     destroyViewGroup: ViewGroup
     destroyViewSort: Scalars['Boolean']
-    detachRecordFromInboxThread: Scalars['Boolean']
     disconnectConnectedAccount: ConnectedAccountPublicDTO
     duplicateDashboard: DuplicatedDashboard
     duplicateMessageList: DuplicatedMessageList
@@ -1893,14 +1568,9 @@ export interface Mutation {
     installApplication: Application
     /** @deprecated Use installApplication instead */
     installMarketplaceApp: Scalars['Boolean']
-    markAgentChatThreadAsDoneInChannel: Scalars['Boolean']
-    moveAgentChatThreadToChannel: Scalars['Boolean']
-    removeAgentChatMessageReaction: AgentMessageReactionSummary[]
     removeQueryFromEventStream: Scalars['Boolean']
-    removeRoleFromAgent: Scalars['Boolean']
     renewApplicationToken: ApplicationTokenPair
     renewToken: AuthTokens
-    reopenAgentChatThreadInChannel: Scalars['Boolean']
     reportAppConnectionAuthFailure: Scalars['Boolean']
     resendEmailVerificationToken: ResendEmailVerificationToken
     resendWorkspaceInvitation: SendInvitations
@@ -1909,20 +1579,16 @@ export interface Mutation {
     resetPageLayoutToDefault: PageLayout
     resetPageLayoutWidgetToDefault: PageLayoutWidget
     resetTimelineActivityType: TimelineActivityType
-    retryChatMessage: SendChatMessageResult
     revokeAllOtherUserSessions: Scalars['Int']
     revokeApiKey?: ApiKey
     revokeApplicationAuthorization: Scalars['Boolean']
     revokeTwoFactorAuthenticationRecoveryCode: Scalars['Boolean']
     revokeUserSession: Scalars['Boolean']
     rotateApplicationRegistrationClientSecret: RotateClientSecret
-    runAgent: RunAgentResult
     runApplicationHealthCheck?: ApplicationHealthCheckResult
     saveImapSmtpCaldavAccount: ImapSmtpCaldavConnectionSuccess
     sendAppChannelMessage: SendAppChannelMessageOutput
-    sendChatMessage: SendChatMessageResult
     sendEmail: SendEmailOutput
-    sendInboxMessage: SendInboxMessageResult
     sendInvitations: SendInvitations
     setAppKeyValue: AppKeyValue
     signIn: AvailableWorkspacesAndAccessTokens
@@ -1931,10 +1597,7 @@ export interface Mutation {
     signUpInNewWorkspace: SignUp
     signUpInWorkspace: SignUp
     skipSyncEmailOnboardingStep: OnboardingStepSuccess
-    snoozeAgentChatThreadInChannel: Scalars['Boolean']
     startChannelSync: ChannelSyncSuccess
-    startWorkspaceSetupChat: StartWorkspaceSetupChatResult
-    stopAgentChatStream: Scalars['Boolean']
     stopImpersonation: StopImpersonation
     syncAppMessageFolders: MessageFolder[]
     syncApplication: WorkspaceMigration
@@ -1950,8 +1613,6 @@ export interface Mutation {
     triggerUninstallApplicationJob: TriggerUninstallApplicationJobResult
     triggerUpgradeApplication: TriggerUpgradeApplicationResult
     uninstallApplication: Scalars['Boolean']
-    updateAgentChatChannel: AgentChatChannel
-    updateAgentChatThreadInboxState: AgentChatThreadParticipant[]
     updateApiKey?: ApiKey
     updateAppMessageChannel: MessageChannel
     updateApplication: Application
@@ -1965,13 +1626,11 @@ export interface Mutation {
     updateManyNavigationMenuItems: NavigationMenuItem[]
     updateManyObjects: Object[]
     updateManyViewGroups: ViewGroup[]
-    updateMcpServer: McpServer
     updateMessageChannel: MessageChannel
     updateMessageFolder: MessageFolder
     updateMessageFolders: MessageFolder[]
     updateMyUserApplicationVariable: Scalars['Boolean']
     updateNavigationMenuItem: NavigationMenuItem
-    updateOneAgent: Agent
     updateOneApplicationVariable: Scalars['Boolean']
     updateOneField: Field
     updateOneLogicFunction: Scalars['Boolean']
@@ -1982,7 +1641,6 @@ export interface Mutation {
     updatePageLayoutWidget: PageLayoutWidget
     updatePageLayoutWithTabsAndWidgets: PageLayout
     updatePasswordViaResetToken: InvalidatePassword
-    updateSkill: Skill
     updateTimelineActivityType: TimelineActivityType
     updateUserEmail: Scalars['Boolean']
     updateView: View
@@ -2022,14 +1680,7 @@ export interface Mutation {
     __typename: 'Mutation'
 }
 
-export interface NativeModelCapabilities {
-    twitterSearch?: Scalars['Boolean']
-    webSearch?: Scalars['Boolean']
-    __typename: 'NativeModelCapabilities'
-}
-
 export interface NavigationMenuItem {
-    agentChatChannelId?: Scalars['UUID']
     applicationId?: Scalars['UUID']
     color?: Scalars['String']
     createdAt: Scalars['DateTime']
@@ -2050,7 +1701,7 @@ export interface NavigationMenuItem {
     __typename: 'NavigationMenuItem'
 }
 
-export type NavigationMenuItemType = 'AGENT_CHAT_CHANNEL' | 'FOLDER' | 'LINK' | 'OBJECT' | 'PAGE_LAYOUT' | 'RECORD' | 'VIEW'
+export type NavigationMenuItemType = 'FOLDER' | 'LINK' | 'OBJECT' | 'PAGE_LAYOUT' | 'RECORD' | 'VIEW'
 
 export interface NotesConfiguration {
     configurationType: WidgetConfigurationType
@@ -2325,7 +1976,7 @@ export interface PermissionFlag {
     __typename: 'PermissionFlag'
 }
 
-export type PermissionFlagType = 'AI' | 'AI_SETTINGS' | 'API_KEYS_AND_WEBHOOKS' | 'APPLICATIONS' | 'BILLING' | 'CODE_INTERPRETER_TOOL' | 'CONNECTED_ACCOUNTS' | 'CREATE_CALENDAR_EVENT_TOOL' | 'DATA_MODEL' | 'DOWNLOAD_FILE' | 'EXPORT_CSV' | 'HTTP_REQUEST_TOOL' | 'IMPERSONATE' | 'IMPORT_CSV' | 'LAYOUTS' | 'MARKETPLACE_APPS' | 'PROFILE_INFORMATION' | 'ROLES' | 'SECURITY' | 'SEND_EMAIL_TOOL' | 'SSO_BYPASS' | 'UPLOAD_FILE' | 'VIEWS' | 'WORKFLOWS' | 'WORKSPACE' | 'WORKSPACE_MEMBERS'
+export type PermissionFlagType = 'API_KEYS_AND_WEBHOOKS' | 'APPLICATIONS' | 'BILLING' | 'CONNECTED_ACCOUNTS' | 'CREATE_CALENDAR_EVENT_TOOL' | 'DATA_MODEL' | 'DOWNLOAD_FILE' | 'EXPORT_CSV' | 'IMPERSONATE' | 'IMPORT_CSV' | 'LAYOUTS' | 'MARKETPLACE_APPS' | 'PROFILE_INFORMATION' | 'ROLES' | 'SECURITY' | 'SEND_EMAIL_TOOL' | 'SSO_BYPASS' | 'UPLOAD_FILE' | 'VIEWS' | 'WORKSPACE' | 'WORKSPACE_MEMBERS'
 
 export interface PieChartConfiguration {
     aggregateFieldMetadataId: Scalars['UUID']
@@ -2432,12 +2083,6 @@ export interface PublicWorkspaceDataSummary {
 }
 
 export interface Query {
-    agentChatChannelRoles: AgentChatChannelRole[]
-    agentChatChannelSummaries: AgentChatChannelSummary[]
-    agentChatChannelThreadIds: AgentChatChannelThreadIds
-    agentChatChannels: AgentChatChannel[]
-    agentChatOpenThreadsSummary: AgentChatOpenThreadsSummary
-    agentRuns: AgentRun[]
     apiKey?: ApiKey
     apiKeys: ApiKey[]
     appConnection: AppConnection
@@ -2452,9 +2097,6 @@ export interface Query {
     applicationSdkClientChecksums?: SdkClientChecksums
     barChartData: BarChartData
     callRecordingIdForCalendarEvent?: Scalars['UUID']
-    chatMessages: AgentMessage[]
-    chatStreamCatchupChunks: ChatStreamCatchupChunks
-    chatThread: AgentChatThread
     checkUserExists: CheckUserExist
     checkWorkspaceInviteHashIsValid: WorkspaceInviteHashValid
     checkWorkspaceSubdomainAvailability: SubdomainAvailabilityDTO
@@ -2473,25 +2115,21 @@ export interface Query {
     findApplicationRegistrationVariables: ApplicationRegistrationVariable[]
     findClaimableApplicationRegistration?: ClaimableApplicationRegistration
     findInstallApplicationJobStatus?: JobStatus
-    findManyAgents: Agent[]
     findManyApplicationRegistrations: ApplicationRegistration[]
     findManyApplications: Application[]
     findManyLogicFunctions: LogicFunction[]
     findManyMarketplaceApps: MarketplaceApp[]
     findMarketplaceAppDetail: MarketplaceAppDetail
-    findOneAgent: Agent
     findOneApplication: Application
     findOneApplicationRegistration: ApplicationRegistration
     findOneLogicFunction: LogicFunction
     findUninstallApplicationJobStatus?: JobStatus
     findUpgradeApplicationJobStatus?: JobStatus
-    findWorkspaceAiStats: WorkspaceAiStats
     findWorkspaceFromInviteHash: Workspace
     findWorkspaceInvitations: WorkspaceInvitation[]
     frontComponent?: FrontComponent
     frontComponents: FrontComponent[]
     getAddressDetails: PlaceDetailsResult
-    getAiSystemPromptPreview: AiSystemPromptPreview
     getApiKeyRoles: Role[]
     getApprovedAccessDomains: ApprovedAccessDomain[]
     getAutoCompleteAddress: AutocompleteResult[]
@@ -2511,8 +2149,6 @@ export interface Query {
     getPublicWorkspaceDataById: PublicWorkspaceDataSummary
     getRole: Role
     getRoles: Role[]
-    getToolIndex: ToolIndexEntry[]
-    getToolInputSchema?: Scalars['JSON']
     getView?: View
     getViewField?: ViewField
     getViewFieldGroup?: ViewFieldGroup
@@ -2531,8 +2167,6 @@ export interface Query {
     githubClaimAuthorizationUrl: Scalars['String']
     isApplicationStopped: Scalars['Boolean']
     lineChartData: LineChartData
-    mcpServer?: McpServer
-    mcpServers: McpServer[]
     metadataTranslations: MetadataTranslation[]
     minimalMetadata: MinimalMetadata
     mostlyEmptyFieldMetadataIds: Scalars['UUID'][]
@@ -2551,8 +2185,6 @@ export interface Query {
     publicMarketplaceAppDetail: MarketplaceAppDetail
     publicMarketplaceApps: MarketplaceApp[]
     recordPermissions: RecordPermissionsResult[]
-    skill?: Skill
-    skills: Skill[]
     timelineActivityTypes: TimelineActivityType[]
     twoFactorAuthenticationRecoveryStatus: TwoFactorAuthenticationRecoveryStatus
     validatePasswordResetToken: ValidatePasswordResetToken
@@ -2633,12 +2265,9 @@ export interface RichTextBody {
 }
 
 export interface Role {
-    agents: Agent[]
     apiKeys: ApiKeyForRole[]
     applicationId: Scalars['UUID']
-    canAccessAllAgentChatChannels: Scalars['Boolean']
     canAccessAllTools: Scalars['Boolean']
-    canBeAssignedToAgents: Scalars['Boolean']
     canBeAssignedToApiKeys: Scalars['Boolean']
     canBeAssignedToUsers: Scalars['Boolean']
     canDestroyAllObjectRecords: Scalars['Boolean']
@@ -2671,17 +2300,6 @@ export interface RotateClientSecret {
     __typename: 'RotateClientSecret'
 }
 
-export type RunAgentMessageRole = 'assistant' | 'user'
-
-export interface RunAgentResult {
-    error?: Scalars['String']
-    result?: Scalars['JSON']
-    status: Scalars['String']
-    success: Scalars['Boolean']
-    threadId: Scalars['UUID']
-    __typename: 'RunAgentResult'
-}
-
 export interface SdkClientChecksums {
     core?: Scalars['String']
     metadata: Scalars['String']
@@ -2704,24 +2322,11 @@ export interface SendAppChannelMessageOutput {
     __typename: 'SendAppChannelMessageOutput'
 }
 
-export interface SendChatMessageResult {
-    mentionedParticipantWorkspaceMemberIds?: Scalars['UUID'][]
-    messageId?: Scalars['String']
-    queued: Scalars['Boolean']
-    streamId?: Scalars['String']
-    __typename: 'SendChatMessageResult'
-}
-
 export interface SendEmailOutput {
     error?: Scalars['String']
     messageThreadId?: Scalars['String']
     success: Scalars['Boolean']
     __typename: 'SendEmailOutput'
-}
-
-export interface SendInboxMessageResult {
-    threadId: Scalars['UUID']
-    __typename: 'SendInboxMessageResult'
 }
 
 export interface SendInvitations {
@@ -2762,33 +2367,10 @@ export interface SignUp {
     __typename: 'SignUp'
 }
 
-export interface Skill {
-    applicationId?: Scalars['UUID']
-    content: Scalars['String']
-    createdAt: Scalars['DateTime']
-    description?: Scalars['String']
-    icon?: Scalars['String']
-    id: Scalars['UUID']
-    isActive: Scalars['Boolean']
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom: Scalars['Boolean']
-    isSystem: Scalars['Boolean']
-    label: Scalars['String']
-    name: Scalars['String']
-    updatedAt: Scalars['DateTime']
-    __typename: 'Skill'
-}
-
 export interface StandaloneRichTextConfiguration {
     body: RichTextBody
     configurationType: WidgetConfigurationType
     __typename: 'StandaloneRichTextConfiguration'
-}
-
-export interface StartWorkspaceSetupChatResult {
-    outcome: WorkspaceSetupChatOutcome
-    thread?: AgentChatThread
-    __typename: 'StartWorkspaceSetupChatResult'
 }
 
 export interface StopImpersonation {
@@ -2807,7 +2389,6 @@ export interface SubdomainAvailabilityDTO {
 export interface Subscription {
     exportRecords: RecordExport
     logicFunctionLogs: LogicFunctionLogs
-    onAgentChatEvent: AgentChatEvent
     onEventSubscription?: EventSubscription
     __typename: 'Subscription'
 }
@@ -2862,19 +2443,6 @@ export interface TimelineActivityTypeEmitThrough {
 export interface TimelineConfiguration {
     configurationType: WidgetConfigurationType
     __typename: 'TimelineConfiguration'
-}
-
-export interface ToolIndexEntry {
-    category: Scalars['String']
-    description: Scalars['String']
-    frontComponentId?: Scalars['String']
-    icon?: Scalars['String']
-    inputSchema?: Scalars['JSON']
-    label: Scalars['String']
-    name: Scalars['String']
-    objectName?: Scalars['String']
-    widgetName?: Scalars['String']
-    __typename: 'ToolIndexEntry'
 }
 
 export interface TransientToken {
@@ -3209,34 +2777,14 @@ export interface Webhook {
     __typename: 'Webhook'
 }
 
-export type WidgetConfiguration = (AggregateChartConfiguration | BarChartConfiguration | CalendarConfiguration | CallRecordingSummaryConfiguration | CallRecordingTranscriptConfiguration | ChatConfiguration | ChatThreadsConfiguration | EmailThreadConfiguration | EmailsConfiguration | FieldConfiguration | FieldRichTextConfiguration | FieldsConfiguration | FilesConfiguration | FormFieldConfiguration | FrontComponentConfiguration | IframeConfiguration | LineChartConfiguration | MessageCampaignBodyConfiguration | MessageCampaignDetailsConfiguration | NotesConfiguration | PieChartConfiguration | RecordTableConfiguration | StandaloneRichTextConfiguration | TasksConfiguration | TimelineConfiguration | ViewConfiguration | WorkflowConfiguration | WorkflowRunConfiguration | WorkflowVersionConfiguration) & { __isUnion?: true }
+export type WidgetConfiguration = (AggregateChartConfiguration | BarChartConfiguration | CalendarConfiguration | CallRecordingSummaryConfiguration | CallRecordingTranscriptConfiguration | EmailThreadConfiguration | EmailsConfiguration | FieldConfiguration | FieldRichTextConfiguration | FieldsConfiguration | FilesConfiguration | FormFieldConfiguration | FrontComponentConfiguration | IframeConfiguration | LineChartConfiguration | MessageCampaignBodyConfiguration | MessageCampaignDetailsConfiguration | NotesConfiguration | PieChartConfiguration | RecordTableConfiguration | StandaloneRichTextConfiguration | TasksConfiguration | TimelineConfiguration | ViewConfiguration) & { __isUnion?: true }
 
-export type WidgetConfigurationType = 'AGGREGATE_CHART' | 'BAR_CHART' | 'CALENDAR' | 'CALL_RECORDING_SUMMARY' | 'CALL_RECORDING_TRANSCRIPT' | 'CHAT' | 'CHAT_THREADS' | 'EMAILS' | 'EMAIL_THREAD' | 'FIELD' | 'FIELDS' | 'FIELD_RICH_TEXT' | 'FILES' | 'FORM_FIELD' | 'FRONT_COMPONENT' | 'IFRAME' | 'LINE_CHART' | 'MESSAGE_CAMPAIGN_BODY' | 'MESSAGE_CAMPAIGN_DETAILS' | 'NOTES' | 'PIE_CHART' | 'RECORD_TABLE' | 'STANDALONE_RICH_TEXT' | 'TASKS' | 'TIMELINE' | 'VIEW' | 'WORKFLOW' | 'WORKFLOW_RUN' | 'WORKFLOW_VERSION'
+export type WidgetConfigurationType = 'AGGREGATE_CHART' | 'BAR_CHART' | 'CALENDAR' | 'CALL_RECORDING_SUMMARY' | 'CALL_RECORDING_TRANSCRIPT' | 'EMAILS' | 'EMAIL_THREAD' | 'FIELD' | 'FIELDS' | 'FIELD_RICH_TEXT' | 'FILES' | 'FORM_FIELD' | 'FRONT_COMPONENT' | 'IFRAME' | 'LINE_CHART' | 'MESSAGE_CAMPAIGN_BODY' | 'MESSAGE_CAMPAIGN_DETAILS' | 'NOTES' | 'PIE_CHART' | 'RECORD_TABLE' | 'STANDALONE_RICH_TEXT' | 'TASKS' | 'TIMELINE' | 'VIEW'
 
-export type WidgetType = 'CALENDAR' | 'CALL_RECORDING_SUMMARY' | 'CALL_RECORDING_TRANSCRIPT' | 'CHAT' | 'CHAT_THREADS' | 'EMAILS' | 'EMAIL_THREAD' | 'FIELD' | 'FIELDS' | 'FIELD_RICH_TEXT' | 'FILES' | 'FORM_FIELD' | 'FRONT_COMPONENT' | 'GRAPH' | 'IFRAME' | 'MESSAGE_CAMPAIGN_BODY' | 'MESSAGE_CAMPAIGN_DETAILS' | 'NOTES' | 'RECORD_TABLE' | 'STANDALONE_RICH_TEXT' | 'TASKS' | 'TIMELINE' | 'VIEW' | 'WORKFLOW' | 'WORKFLOW_RUN' | 'WORKFLOW_VERSION'
-
-export interface WorkflowConfiguration {
-    configurationType: WidgetConfigurationType
-    __typename: 'WorkflowConfiguration'
-}
-
-export interface WorkflowRunConfiguration {
-    configurationType: WidgetConfigurationType
-    __typename: 'WorkflowRunConfiguration'
-}
-
-export interface WorkflowVersionConfiguration {
-    configurationType: WidgetConfigurationType
-    __typename: 'WorkflowVersionConfiguration'
-}
+export type WidgetType = 'CALENDAR' | 'CALL_RECORDING_SUMMARY' | 'CALL_RECORDING_TRANSCRIPT' | 'EMAILS' | 'EMAIL_THREAD' | 'FIELD' | 'FIELDS' | 'FIELD_RICH_TEXT' | 'FILES' | 'FORM_FIELD' | 'FRONT_COMPONENT' | 'GRAPH' | 'IFRAME' | 'MESSAGE_CAMPAIGN_BODY' | 'MESSAGE_CAMPAIGN_DETAILS' | 'NOTES' | 'RECORD_TABLE' | 'STANDALONE_RICH_TEXT' | 'TASKS' | 'TIMELINE' | 'VIEW'
 
 export interface Workspace {
     activationStatus: WorkspaceActivationStatus
-    aiAdditionalInstructions?: Scalars['String']
-    aiAgentModelTier: AiModelTier
-    aiChatModelTier: AiModelTier
-    aiEvaluationModelId?: Scalars['String']
-    aiModelIdByTier: Scalars['JSON']
     allowImpersonation: Scalars['Boolean']
     allowedIframeOrigins?: Scalars['String'][]
     createdAt: Scalars['DateTime']
@@ -3250,7 +2798,6 @@ export interface Workspace {
     id: Scalars['UUID']
     installedApplications: Application[]
     inviteHash?: Scalars['String']
-    isAutoModelSelectionEnabled: Scalars['Boolean']
     isCustomDomainEnabled: Scalars['Boolean']
     isGoogleAuthBypassEnabled: Scalars['Boolean']
     isGoogleAuthEnabled: Scalars['Boolean']
@@ -3284,21 +2831,12 @@ export interface Workspace {
 
 export type WorkspaceActivationStatus = 'ACTIVE' | 'CREATED' | 'INACTIVE' | 'ONGOING_CREATION' | 'PENDING_CREATION' | 'SUSPENDED'
 
-export interface WorkspaceAiStats {
-    conversationsCount: Scalars['Int']
-    skillsCount: Scalars['Int']
-    toolsCount: Scalars['Int']
-    __typename: 'WorkspaceAiStats'
-}
-
 export type WorkspaceCompanyEnrichmentOutcome = 'matched' | 'transientError' | 'unavailable'
 
 export interface WorkspaceCompanyEnrichmentResult {
     enrichment?: Scalars['JSON']
     isBookCallOnboardingStepPending: Scalars['Boolean']
     outcome: WorkspaceCompanyEnrichmentOutcome
-    personEnrichment?: Scalars['JSON']
-    personOutcome: WorkspacePersonEnrichmentOutcome
     __typename: 'WorkspaceCompanyEnrichmentResult'
 }
 
@@ -3368,10 +2906,6 @@ export interface WorkspaceMigration {
     __typename: 'WorkspaceMigration'
 }
 
-export type WorkspacePersonEnrichmentOutcome = 'matched' | 'transientError' | 'unavailable'
-
-export type WorkspaceSetupChatOutcome = 'ALREADY_STARTED' | 'STARTED' | 'UNAVAILABLE'
-
 export interface WorkspaceUrls {
     customUrl?: Scalars['String']
     subdomainUrl: Scalars['String']
@@ -3390,213 +2924,6 @@ displayName?: (Scalars['String'] | null)}
 
 export interface AddQuerySubscriptionInput {eventStreamId: Scalars['String'],operationSignature: Scalars['JSON'],queryId: Scalars['String']}
 
-export interface AgentGenqlSelection{
-    applicationId?: boolean | number
-    createdAt?: boolean | number
-    description?: boolean | number
-    icon?: boolean | number
-    id?: boolean | number
-    isActive?: boolean | number
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom?: boolean | number
-    isSystem?: boolean | number
-    label?: boolean | number
-    modelConfiguration?: boolean | number
-    modelId?: boolean | number
-    name?: boolean | number
-    prompt?: boolean | number
-    responseFormat?: boolean | number
-    roleId?: boolean | number
-    triggers?: boolean | number
-    updatedAt?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatChannelGenqlSelection{
-    applicationId?: boolean | number
-    color?: boolean | number
-    icon?: boolean | number
-    id?: boolean | number
-    isAccessible?: boolean | number
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom?: boolean | number
-    name?: boolean | number
-    position?: boolean | number
-    roleIds?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatChannelRoleGenqlSelection{
-    canAccessAllAgentChatChannels?: boolean | number
-    icon?: boolean | number
-    id?: boolean | number
-    label?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatChannelSummaryGenqlSelection{
-    assignedCount?: boolean | number
-    assignedToMeCount?: boolean | number
-    channelId?: boolean | number
-    doneCount?: boolean | number
-    hasUnreadAssignedToMe?: boolean | number
-    hasUnreadOpen?: boolean | number
-    mentionedCount?: boolean | number
-    needsInputCount?: boolean | number
-    openCount?: boolean | number
-    snoozedCount?: boolean | number
-    unassignedCount?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatChannelThreadIdsGenqlSelection{
-    endCursor?: boolean | number
-    hasNextPage?: boolean | number
-    threadIds?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatEventGenqlSelection{
-    event?: boolean | number
-    threadId?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatOpenThreadsSummaryGenqlSelection{
-    assignedThreadCount?: boolean | number
-    assignedToMeThreadCount?: boolean | number
-    hasUnreadAssignedThread?: boolean | number
-    hasUnreadMentionThread?: boolean | number
-    hasUnreadOpenThread?: boolean | number
-    mentionThreadCount?: boolean | number
-    needsInputThreadCount?: boolean | number
-    openThreadCount?: boolean | number
-    unassignedThreadCount?: boolean | number
-    unreadOpenThreadCount?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatThreadGenqlSelection{
-    contextWindowTokens?: boolean | number
-    conversationSize?: boolean | number
-    createdAt?: boolean | number
-    deletedAt?: boolean | number
-    id?: boolean | number
-    title?: boolean | number
-    totalCacheReadTokens?: boolean | number
-    totalInputCredits?: boolean | number
-    totalInputTokens?: boolean | number
-    totalOutputCredits?: boolean | number
-    totalOutputTokens?: boolean | number
-    updatedAt?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentChatThreadParticipantGenqlSelection{
-    archivedAt?: boolean | number
-    id?: boolean | number
-    isSubscribed?: boolean | number
-    lastMentionedAt?: boolean | number
-    lastReadAt?: boolean | number
-    mentionsResolvedAt?: boolean | number
-    snoozedUntil?: boolean | number
-    threadId?: boolean | number
-    updatedAt?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentIdInput {
-/** The id of the agent. */
-id: Scalars['UUID']}
-
-export interface AgentMessageGenqlSelection{
-    agentId?: boolean | number
-    createdAt?: boolean | number
-    id?: boolean | number
-    parts?: AgentMessagePartGenqlSelection
-    processedAt?: boolean | number
-    reactions?: AgentMessageReactionSummaryGenqlSelection
-    role?: boolean | number
-    senderUserWorkspaceId?: boolean | number
-    senderWorkspaceMemberId?: boolean | number
-    status?: boolean | number
-    threadId?: boolean | number
-    turnId?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentMessagePartGenqlSelection{
-    createdAt?: boolean | number
-    errorMessage?: boolean | number
-    fileFilename?: boolean | number
-    fileId?: boolean | number
-    fileMediaType?: boolean | number
-    fileUrl?: boolean | number
-    id?: boolean | number
-    messageId?: boolean | number
-    orderIndex?: boolean | number
-    providerExecuted?: boolean | number
-    providerMetadata?: boolean | number
-    reasoningContent?: boolean | number
-    sourceDocumentFilename?: boolean | number
-    sourceDocumentMediaType?: boolean | number
-    sourceDocumentSourceId?: boolean | number
-    sourceDocumentTitle?: boolean | number
-    sourceUrlSourceId?: boolean | number
-    sourceUrlTitle?: boolean | number
-    sourceUrlUrl?: boolean | number
-    state?: boolean | number
-    textContent?: boolean | number
-    toolCallId?: boolean | number
-    toolInput?: boolean | number
-    toolName?: boolean | number
-    toolOutput?: boolean | number
-    type?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentMessageReactionSummaryGenqlSelection{
-    agentIds?: boolean | number
-    emoji?: boolean | number
-    hasAssistantReacted?: boolean | number
-    workspaceMemberIds?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AgentRunGenqlSelection{
-    createdAt?: boolean | number
-    creatorName?: boolean | number
-    creatorSource?: boolean | number
-    credits?: boolean | number
-    endedAt?: boolean | number
-    errorMessage?: boolean | number
-    id?: boolean | number
-    input?: boolean | number
-    inputTokens?: boolean | number
-    modelId?: boolean | number
-    outputTokens?: boolean | number
-    reply?: boolean | number
-    startedAt?: boolean | number
-    status?: boolean | number
-    threadId?: boolean | number
-    threadTitle?: boolean | number
-    toolNames?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface AggregateChartConfigurationGenqlSelection{
     aggregateFieldMetadataId?: boolean | number
     aggregateOperation?: boolean | number
@@ -3611,21 +2938,6 @@ export interface AggregateChartConfigurationGenqlSelection{
     ratioAggregateConfig?: RatioAggregateConfigGenqlSelection
     suffix?: boolean | number
     timezone?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AiSystemPromptPreviewGenqlSelection{
-    estimatedTokenCount?: boolean | number
-    sections?: AiSystemPromptSectionGenqlSelection
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface AiSystemPromptSectionGenqlSelection{
-    content?: boolean | number
-    estimatedTokenCount?: boolean | number
-    title?: boolean | number
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -3705,7 +3017,6 @@ export interface AppMessageInput {externalId: Scalars['String'],folderExternalId
 export interface AppMessageParticipantInput {displayName?: (Scalars['String'] | null),handle: Scalars['String'],personId?: (Scalars['UUID'] | null),role: MessageParticipantRole,workspaceMemberId?: (Scalars['UUID'] | null)}
 
 export interface ApplicationGenqlSelection{
-    agents?: AgentGenqlSelection
     applicationRegistration?: ApplicationRegistrationSummaryGenqlSelection
     applicationRegistrationId?: boolean | number
     applicationVariables?: ApplicationVariableGenqlSelection
@@ -4172,33 +3483,6 @@ export interface ChannelSyncSuccessGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface ChatConfigurationGenqlSelection{
-    configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ChatStreamCatchupChunksGenqlSelection{
-    chunks?: boolean | number
-    error?: ChatStreamErrorGenqlSelection
-    maxSeq?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ChatStreamErrorGenqlSelection{
-    code?: boolean | number
-    message?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ChatThreadsConfigurationGenqlSelection{
-    configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface CheckUserExistGenqlSelection{
     availableWorkspacesCount?: boolean | number
     exists?: boolean | number
@@ -4220,59 +3504,7 @@ export interface ClaimableApplicationRegistrationGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface ClientAiEvaluationModelConfigGenqlSelection{
-    description?: boolean | number
-    inputCostPerMillionTokens?: boolean | number
-    isAvailable?: boolean | number
-    isDeprecated?: boolean | number
-    label?: boolean | number
-    maxCriteriaPerQuestion?: boolean | number
-    maxScoreLevels?: boolean | number
-    medianLatencyMs?: boolean | number
-    modelId?: boolean | number
-    outputCostPerMillionTokens?: boolean | number
-    providerLabel?: boolean | number
-    supportedQuestionTypes?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ClientAiModelConfigGenqlSelection{
-    contextWindowTokens?: boolean | number
-    costPerTask?: boolean | number
-    dataResidency?: boolean | number
-    effort?: boolean | number
-    efforts?: boolean | number
-    inputCostPerMillionTokens?: boolean | number
-    intelligenceIndex?: boolean | number
-    isBenchmarkInherited?: boolean | number
-    isDeprecated?: boolean | number
-    label?: boolean | number
-    maxOutputTokens?: boolean | number
-    modelFamily?: boolean | number
-    modelFamilyLabel?: boolean | number
-    modelId?: boolean | number
-    nativeCapabilities?: NativeModelCapabilitiesGenqlSelection
-    outputCostPerMillionTokens?: boolean | number
-    outputTokensPerSecond?: boolean | number
-    providerLabel?: boolean | number
-    providerName?: boolean | number
-    sdkPackage?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ClientAiModelTierConfigGenqlSelection{
-    modelId?: boolean | number
-    tier?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface ClientConfigGenqlSelection{
-    aiEvaluationModels?: ClientAiEvaluationModelConfigGenqlSelection
-    aiModelTiers?: ClientAiModelTierConfigGenqlSelection
-    aiModels?: ClientAiModelConfigGenqlSelection
     allowRequestsToTwentyIcons?: boolean | number
     analyticsEnabled?: boolean | number
     api?: ApiConfigGenqlSelection
@@ -4296,7 +3528,6 @@ export interface ClientConfigGenqlSelection{
     isMicrosoftCalendarEnabled?: boolean | number
     isMicrosoftMessagingEnabled?: boolean | number
     isMultiWorkspaceEnabled?: boolean | number
-    isOnboardingAiChatEnabled?: boolean | number
     isWorkspaceSchemaDDLLocked?: boolean | number
     maintenance?: ClientConfigMaintenanceModeGenqlSelection
     publicFeatureFlags?: PublicFeatureFlagGenqlSelection
@@ -4330,7 +3561,6 @@ export interface CommandMenuItemGenqlSelection{
     availabilityType?: boolean | number
     conditionalAvailabilityExpression?: boolean | number
     conditionalPinnedExpression?: boolean | number
-    coreWorkflowVersionId?: boolean | number
     createdAt?: boolean | number
     engineComponentKey?: boolean | number
     frontComponent?: FrontComponentGenqlSelection
@@ -4348,7 +3578,6 @@ export interface CommandMenuItemGenqlSelection{
     shortLabel?: boolean | number
     universalIdentifier?: boolean | number
     updatedAt?: boolean | number
-    workflowVersionId?: boolean | number
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -4403,10 +3632,6 @@ export interface ConnectedImapSmtpCaldavAccountGenqlSelection{
 
 export interface ConnectionParametersInput {connectionSecurity?: (EmailConnectionSecurity | null),host: Scalars['String'],password?: (Scalars['String'] | null),port: Scalars['Float'],username?: (Scalars['String'] | null)}
 
-export interface CreateAgentChatChannelInput {color?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),name: Scalars['String'],roleIds: Scalars['UUID'][]}
-
-export interface CreateAgentInput {description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),label: Scalars['String'],modelConfiguration?: (Scalars['JSON'] | null),modelId: Scalars['String'],name?: (Scalars['String'] | null),prompt: Scalars['String'],responseFormat?: (Scalars['JSON'] | null),roleId?: (Scalars['UUID'] | null),triggers?: (Scalars['JSON'][] | null)}
-
 export interface CreateApiKeyInput {expiresAt: Scalars['String'],name: Scalars['String'],revokedAt?: (Scalars['String'] | null),roleId: Scalars['UUID']}
 
 export interface CreateAppMessageChannelInput {connectedAccountId: Scalars['UUID'],displayName?: (Scalars['String'] | null),handle: Scalars['String'],messagingProviderUniversalIdentifier?: (Scalars['UUID'] | null),participantHandleFieldUniversalIdentifier?: (Scalars['UUID'] | null),visibility: MessageChannelVisibility}
@@ -4441,7 +3666,7 @@ export interface CreateCalendarEventOutputGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface CreateCommandMenuItemInput {availabilityObjectMetadataId?: (Scalars['UUID'] | null),availabilityType?: (CommandMenuItemAvailabilityType | null),conditionalAvailabilityExpression?: (Scalars['String'] | null),conditionalPinnedExpression?: (Scalars['String'] | null),coreWorkflowVersionId?: (Scalars['UUID'] | null),engineComponentKey: EngineComponentKey,frontComponentId?: (Scalars['UUID'] | null),hotKeys?: (Scalars['String'][] | null),icon?: (Scalars['String'] | null),isPinned?: (Scalars['Boolean'] | null),label: Scalars['String'],navigationTargetObjectMetadataId?: (Scalars['UUID'] | null),pageLayoutId?: (Scalars['UUID'] | null),payload?: (Scalars['JSON'] | null),position?: (Scalars['Float'] | null),shortLabel?: (Scalars['String'] | null),workflowVersionId?: (Scalars['UUID'] | null)}
+export interface CreateCommandMenuItemInput {availabilityObjectMetadataId?: (Scalars['UUID'] | null),availabilityType?: (CommandMenuItemAvailabilityType | null),conditionalAvailabilityExpression?: (Scalars['String'] | null),conditionalPinnedExpression?: (Scalars['String'] | null),engineComponentKey: EngineComponentKey,frontComponentId?: (Scalars['UUID'] | null),hotKeys?: (Scalars['String'][] | null),icon?: (Scalars['String'] | null),isPinned?: (Scalars['Boolean'] | null),label: Scalars['String'],navigationTargetObjectMetadataId?: (Scalars['UUID'] | null),pageLayoutId?: (Scalars['UUID'] | null),payload?: (Scalars['JSON'] | null),position?: (Scalars['Float'] | null),shortLabel?: (Scalars['String'] | null)}
 
 export interface CreateEmailGroupChannelInput {displayName?: (Scalars['String'] | null),handle: Scalars['String']}
 
@@ -4460,11 +3685,9 @@ export interface CreateIndexFieldInput {fieldMetadataId: Scalars['UUID'],subFiel
 
 export interface CreateIndexInput {fields: CreateIndexFieldInput[],indexType: IndexType,objectMetadataId: Scalars['UUID']}
 
-export interface CreateLogicFunctionFromSourceInput {cronTriggerSettings?: (Scalars['JSON'] | null),databaseEventTriggerSettings?: (Scalars['JSON'] | null),description?: (Scalars['String'] | null),httpRouteTriggerSettings?: (Scalars['JSON'] | null),id?: (Scalars['UUID'] | null),name: Scalars['String'],serverRouteTriggerSettings?: (Scalars['JSON'] | null),source?: (Scalars['JSON'] | null),timeoutSeconds?: (Scalars['Float'] | null),toolTriggerSettings?: (Scalars['JSON'] | null),universalIdentifier?: (Scalars['UUID'] | null),workflowActionTriggerSettings?: (Scalars['JSON'] | null)}
+export interface CreateLogicFunctionFromSourceInput {cronTriggerSettings?: (Scalars['JSON'] | null),databaseEventTriggerSettings?: (Scalars['JSON'] | null),description?: (Scalars['String'] | null),httpRouteTriggerSettings?: (Scalars['JSON'] | null),id?: (Scalars['UUID'] | null),name: Scalars['String'],serverRouteTriggerSettings?: (Scalars['JSON'] | null),source?: (Scalars['JSON'] | null),timeoutSeconds?: (Scalars['Float'] | null),universalIdentifier?: (Scalars['UUID'] | null)}
 
-export interface CreateMcpServerInput {connectionProviderId?: (Scalars['UUID'] | null),id?: (Scalars['UUID'] | null),isActive?: (Scalars['Boolean'] | null),label: Scalars['String'],name: Scalars['String'],url: Scalars['String']}
-
-export interface CreateNavigationMenuItemInput {agentChatChannelId?: (Scalars['UUID'] | null),color?: (Scalars['String'] | null),folderId?: (Scalars['UUID'] | null),icon?: (Scalars['String'] | null),id?: (Scalars['UUID'] | null),link?: (Scalars['String'] | null),name?: (Scalars['String'] | null),pageLayoutId?: (Scalars['UUID'] | null),position?: (Scalars['Float'] | null),targetObjectMetadataId?: (Scalars['UUID'] | null),targetRecordId?: (Scalars['UUID'] | null),type: NavigationMenuItemType,userWorkspaceId?: (Scalars['UUID'] | null),viewId?: (Scalars['UUID'] | null)}
+export interface CreateNavigationMenuItemInput {color?: (Scalars['String'] | null),folderId?: (Scalars['UUID'] | null),icon?: (Scalars['String'] | null),id?: (Scalars['UUID'] | null),link?: (Scalars['String'] | null),name?: (Scalars['String'] | null),pageLayoutId?: (Scalars['UUID'] | null),position?: (Scalars['Float'] | null),targetObjectMetadataId?: (Scalars['UUID'] | null),targetRecordId?: (Scalars['UUID'] | null),type: NavigationMenuItemType,userWorkspaceId?: (Scalars['UUID'] | null),viewId?: (Scalars['UUID'] | null)}
 
 export interface CreateObjectInput {color?: (Scalars['String'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),isLabelSyncedWithName?: (Scalars['Boolean'] | null),isRemote?: (Scalars['Boolean'] | null),labelPlural: Scalars['String'],labelSingular: Scalars['String'],namePlural: Scalars['String'],nameSingular: Scalars['String'],primaryKeyColumnType?: (Scalars['String'] | null),primaryKeyFieldMetadataSettings?: (Scalars['JSON'] | null),shortcut?: (Scalars['String'] | null),skipNameField?: (Scalars['Boolean'] | null)}
 
@@ -4488,9 +3711,7 @@ export interface CreatePageLayoutWidgetInput {configuration: Scalars['JSON'],obj
 
 export interface CreateRecordExportInput {fieldMetadataIds: Scalars['UUID'][],filter?: (Scalars['JSON'] | null),objectMetadataId: Scalars['UUID'],orderBy?: (Scalars['JSON'] | null)}
 
-export interface CreateRoleInput {canAccessAllAgentChatChannels?: (Scalars['Boolean'] | null),canAccessAllTools?: (Scalars['Boolean'] | null),canBeAssignedToAgents?: (Scalars['Boolean'] | null),canBeAssignedToApiKeys?: (Scalars['Boolean'] | null),canBeAssignedToUsers?: (Scalars['Boolean'] | null),canDestroyAllObjectRecords?: (Scalars['Boolean'] | null),canReadAllObjectRecords?: (Scalars['Boolean'] | null),canSoftDeleteAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllSettings?: (Scalars['Boolean'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),id?: (Scalars['String'] | null),label: Scalars['String']}
-
-export interface CreateSkillInput {content: Scalars['String'],description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),id?: (Scalars['UUID'] | null),label: Scalars['String'],name: Scalars['String']}
+export interface CreateRoleInput {canAccessAllTools?: (Scalars['Boolean'] | null),canBeAssignedToApiKeys?: (Scalars['Boolean'] | null),canBeAssignedToUsers?: (Scalars['Boolean'] | null),canDestroyAllObjectRecords?: (Scalars['Boolean'] | null),canReadAllObjectRecords?: (Scalars['Boolean'] | null),canSoftDeleteAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllSettings?: (Scalars['Boolean'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),id?: (Scalars['String'] | null),label: Scalars['String']}
 
 export interface CreateViewFieldGroupInput {id?: (Scalars['UUID'] | null),isVisible?: (Scalars['Boolean'] | null),name: Scalars['String'],position?: (Scalars['Float'] | null),viewId: Scalars['UUID']}
 
@@ -4790,8 +4011,6 @@ export interface FileGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface FileAttachmentInput {filename: Scalars['String'],id: Scalars['UUID']}
-
 export interface FileUploadTargetGenqlSelection{
     contentType?: boolean | number
     expiresAt?: boolean | number
@@ -4922,8 +4141,6 @@ export interface ImpersonateGenqlSelection{
     __typename?: boolean | number
     __scalar?: boolean | number
 }
-
-export interface InboxThreadRecordInput {objectNameSingular: Scalars['String'],recordId: Scalars['UUID'],threadId: Scalars['UUID']}
 
 export interface IndexGenqlSelection{
     applicationId?: boolean | number
@@ -5103,10 +4320,8 @@ export interface LogicFunctionGenqlSelection{
     runtime?: boolean | number
     sourceHandlerPath?: boolean | number
     timeoutSeconds?: boolean | number
-    toolTriggerSettings?: boolean | number
     universalIdentifier?: boolean | number
     updatedAt?: boolean | number
-    workflowActionTriggerSettings?: boolean | number
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -5240,20 +4455,6 @@ export interface MarketplaceAppRoleObjectPermissionGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface McpServerGenqlSelection{
-    applicationId?: boolean | number
-    connectionProviderId?: boolean | number
-    createdAt?: boolean | number
-    id?: boolean | number
-    isActive?: boolean | number
-    label?: boolean | number
-    name?: boolean | number
-    updatedAt?: boolean | number
-    url?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface MessageCampaignBodyConfigurationGenqlSelection{
     configurationType?: boolean | number
     __typename?: boolean | number
@@ -5372,14 +4573,9 @@ export interface MinimalViewGenqlSelection{
 }
 
 export interface MutationGenqlSelection{
-    activateSkill?: (SkillGenqlSelection & { __args: {id: Scalars['UUID']} })
     activateWorkspace?: (WorkspaceGenqlSelection & { __args: {data: ActivateWorkspaceInput} })
-    addAgentChatMessageReaction?: (AgentMessageReactionSummaryGenqlSelection & { __args: {emoji: Scalars['String'], messageId: Scalars['UUID']} })
     addQueryToEventStream?: { __args: {input: AddQuerySubscriptionInput} }
-    assignAgentChatThread?: { __args: {assigneeWorkspaceMemberId?: (Scalars['UUID'] | null), threadId: Scalars['UUID']} }
-    assignRoleToAgent?: { __args: {agentId: Scalars['UUID'], roleId: Scalars['UUID']} }
     assignRoleToApiKey?: { __args: {apiKeyId: Scalars['UUID'], roleId: Scalars['UUID']} }
-    attachRecordToInboxThread?: { __args: {input: InboxThreadRecordInput} }
     authorizeApp?: (AuthorizeAppGenqlSelection & { __args: {clientId: Scalars['String'], codeChallenge?: (Scalars['String'] | null), issuer?: (Scalars['String'] | null), redirectUrl: Scalars['String'], scope?: (Scalars['String'] | null), state?: (Scalars['String'] | null)} })
     claimApplicationRegistrationOwnership?: (ApplicationRegistrationGenqlSelection & { __args: {applicationRegistrationId: Scalars['String']} })
     completeAppTarballUpload?: (ApplicationRegistrationGenqlSelection & { __args: {fileId: Scalars['UUID']} })
@@ -5389,14 +4585,12 @@ export interface MutationGenqlSelection{
     completeNewWorkspaceLogoUpload?: (FileWithSignedUrlGenqlSelection & { __args: {fileId: Scalars['String'], workspaceId: Scalars['String']} })
     completeWorkspaceLogoUpload?: (FileWithSignedUrlGenqlSelection & { __args: {fileId: Scalars['String']} })
     completeWorkspaceMemberProfilePictureUpload?: (FileWithSignedUrlGenqlSelection & { __args: {fileId: Scalars['String']} })
-    createAgentChatChannel?: (AgentChatChannelGenqlSelection & { __args: {input: CreateAgentChatChannelInput} })
     createApiKey?: (ApiKeyGenqlSelection & { __args: {input: CreateApiKeyInput} })
     createAppMessageChannel?: (MessageChannelGenqlSelection & { __args: {input: CreateAppMessageChannelInput} })
     createApplicationFileUploads?: (CreateApplicationFileUploadsResultGenqlSelection & { __args: {applicationUniversalIdentifier: Scalars['String'], files: ApplicationFileUploadRequestInput[]} })
     createApplicationRegistration?: (CreateApplicationRegistrationGenqlSelection & { __args: {input: CreateApplicationRegistrationInput} })
     createApprovedAccessDomain?: (ApprovedAccessDomainGenqlSelection & { __args: {input: CreateApprovedAccessDomainInput} })
     createCalendarEvent?: (CreateCalendarEventOutputGenqlSelection & { __args: {input: CreateCalendarEventInput} })
-    createChatThread?: (AgentChatThreadGenqlSelection & { __args?: {channelId?: (Scalars['UUID'] | null)} })
     createCommandMenuItem?: (CommandMenuItemGenqlSelection & { __args: {input: CreateCommandMenuItemInput} })
     createDevelopmentApplication?: (DevelopmentApplicationGenqlSelection & { __args: {name: Scalars['String'], universalIdentifier: Scalars['String']} })
     createEmailGroupChannel?: (CreateEmailGroupChannelOutputGenqlSelection & { __args: {input: CreateEmailGroupChannelInput} })
@@ -5406,11 +4600,9 @@ export interface MutationGenqlSelection{
     createManyViewFieldGroups?: (ViewFieldGroupGenqlSelection & { __args: {inputs: CreateViewFieldGroupInput[]} })
     createManyViewFields?: (ViewFieldGenqlSelection & { __args: {inputs: CreateViewFieldInput[]} })
     createManyViewGroups?: (ViewGroupGenqlSelection & { __args: {inputs: CreateViewGroupInput[]} })
-    createMcpServer?: (McpServerGenqlSelection & { __args: {input: CreateMcpServerInput} })
     createNavigationMenuItem?: (NavigationMenuItemGenqlSelection & { __args: {input: CreateNavigationMenuItemInput} })
     createNewWorkspaceLogoUpload?: (FileUploadTargetGenqlSelection & { __args: {filename: Scalars['String'], size: Scalars['Float'], workspaceId: Scalars['String']} })
     createObjectEvent?: (AnalyticsGenqlSelection & { __args: {event: Scalars['String'], objectMetadataId: Scalars['UUID'], properties?: (Scalars['JSON'] | null), recordId: Scalars['UUID']} })
-    createOneAgent?: (AgentGenqlSelection & { __args: {input: CreateAgentInput} })
     createOneField?: (FieldGenqlSelection & { __args: {input: CreateOneFieldMetadataInput} })
     createOneIndex?: (IndexGenqlSelection & { __args: {input: CreateOneIndexInput} })
     createOneLogicFunction?: (LogicFunctionGenqlSelection & { __args: {input: CreateLogicFunctionFromSourceInput} })
@@ -5419,7 +4611,6 @@ export interface MutationGenqlSelection{
     createPageLayout?: (PageLayoutGenqlSelection & { __args: {input: CreatePageLayoutInput} })
     createPageLayoutTab?: (PageLayoutTabGenqlSelection & { __args: {input: CreatePageLayoutTabInput} })
     createPageLayoutWidget?: (PageLayoutWidgetGenqlSelection & { __args: {input: CreatePageLayoutWidgetInput} })
-    createSkill?: (SkillGenqlSelection & { __args: {input: CreateSkillInput} })
     createView?: (ViewGenqlSelection & { __args: {input: CreateViewInput} })
     createViewField?: (ViewFieldGenqlSelection & { __args: {input: CreateViewFieldInput} })
     createViewFieldGroup?: (ViewFieldGroupGenqlSelection & { __args: {input: CreateViewFieldGroupInput} })
@@ -5428,8 +4619,6 @@ export interface MutationGenqlSelection{
     createViewGroup?: (ViewGroupGenqlSelection & { __args: {input: CreateViewGroupInput} })
     createViewSort?: (ViewSortGenqlSelection & { __args: {input: CreateViewSortInput} })
     createWebhook?: (WebhookGenqlSelection & { __args: {input: CreateWebhookInput} })
-    deactivateSkill?: (SkillGenqlSelection & { __args: {id: Scalars['UUID']} })
-    deleteAgentChatChannel?: { __args: {channelId: Scalars['UUID'], destinationChannelId?: (Scalars['UUID'] | null)} }
     deleteAppKeyValue?: { __args: {key: Scalars['String'], scope?: (AppKeyValueScope | null)} }
     deleteAppMessageChannel?: (MessageChannelGenqlSelection & { __args: {id: Scalars['UUID']} })
     deleteApplicationRegistration?: { __args: {id: Scalars['String']} }
@@ -5440,16 +4629,12 @@ export interface MutationGenqlSelection{
     deleteEmailGroupChannel?: (MessageChannelGenqlSelection & { __args: {id: Scalars['UUID']} })
     deleteFrontComponent?: (FrontComponentGenqlSelection & { __args: {id: Scalars['UUID']} })
     deleteManyNavigationMenuItems?: (NavigationMenuItemGenqlSelection & { __args: {ids: Scalars['UUID'][]} })
-    deleteMcpServer?: (McpServerGenqlSelection & { __args: {id: Scalars['UUID']} })
     deleteNavigationMenuItem?: (NavigationMenuItemGenqlSelection & { __args: {id: Scalars['UUID']} })
-    deleteOneAgent?: (AgentGenqlSelection & { __args: {input: AgentIdInput} })
     deleteOneField?: (FieldGenqlSelection & { __args: {input: DeleteOneFieldInput} })
     deleteOneIndex?: (IndexGenqlSelection & { __args: {input: DeleteOneIndexInput} })
     deleteOneLogicFunction?: (LogicFunctionGenqlSelection & { __args: {input: LogicFunctionIdInput} })
     deleteOneObject?: (ObjectGenqlSelection & { __args: {input: DeleteOneObjectInput} })
     deleteOneRole?: { __args: {roleId: Scalars['UUID']} }
-    deleteQueuedChatMessage?: { __args: {messageId: Scalars['UUID']} }
-    deleteSkill?: (SkillGenqlSelection & { __args: {id: Scalars['UUID']} })
     deleteTwoFactorAuthenticationMethod?: (DeleteTwoFactorAuthenticationMethodGenqlSelection & { __args: {twoFactorAuthenticationMethodId: Scalars['UUID']} })
     deleteUser?: UserGenqlSelection
     deleteUserFromWorkspace?: (UserWorkspaceGenqlSelection & { __args: {workspaceMemberIdToDelete: Scalars['String']} })
@@ -5472,7 +4657,6 @@ export interface MutationGenqlSelection{
     destroyViewFilterGroup?: { __args: {id: Scalars['String']} }
     destroyViewGroup?: (ViewGroupGenqlSelection & { __args: {input: DestroyViewGroupInput} })
     destroyViewSort?: { __args: {input: DestroyViewSortInput} }
-    detachRecordFromInboxThread?: { __args: {input: InboxThreadRecordInput} }
     disconnectConnectedAccount?: (ConnectedAccountPublicDTOGenqlSelection & { __args: {id: Scalars['UUID']} })
     duplicateDashboard?: (DuplicatedDashboardGenqlSelection & { __args: {id: Scalars['UUID']} })
     duplicateMessageList?: (DuplicatedMessageListGenqlSelection & { __args: {id: Scalars['UUID']} })
@@ -5501,14 +4685,9 @@ export interface MutationGenqlSelection{
     installApplication?: (ApplicationGenqlSelection & { __args: {universalIdentifier: Scalars['String'], version?: (Scalars['String'] | null)} })
     /** @deprecated Use installApplication instead */
     installMarketplaceApp?: { __args: {universalIdentifier: Scalars['String'], version?: (Scalars['String'] | null)} }
-    markAgentChatThreadAsDoneInChannel?: { __args: {threadId: Scalars['UUID']} }
-    moveAgentChatThreadToChannel?: { __args: {channelId?: (Scalars['UUID'] | null), threadId: Scalars['UUID']} }
-    removeAgentChatMessageReaction?: (AgentMessageReactionSummaryGenqlSelection & { __args: {emoji: Scalars['String'], messageId: Scalars['UUID']} })
     removeQueryFromEventStream?: { __args: {input: RemoveQueryFromEventStreamInput} }
-    removeRoleFromAgent?: { __args: {agentId: Scalars['UUID']} }
     renewApplicationToken?: (ApplicationTokenPairGenqlSelection & { __args: {applicationRefreshToken: Scalars['String']} })
     renewToken?: (AuthTokensGenqlSelection & { __args: {appToken: Scalars['String']} })
-    reopenAgentChatThreadInChannel?: { __args: {threadId: Scalars['UUID']} }
     reportAppConnectionAuthFailure?: { __args: {input: ReportAppConnectionAuthFailureInput} }
     resendEmailVerificationToken?: (ResendEmailVerificationTokenGenqlSelection & { __args: {email: Scalars['String'], origin: Scalars['String']} })
     resendWorkspaceInvitation?: (SendInvitationsGenqlSelection & { __args: {appTokenId: Scalars['String']} })
@@ -5517,20 +4696,16 @@ export interface MutationGenqlSelection{
     resetPageLayoutToDefault?: (PageLayoutGenqlSelection & { __args: {id: Scalars['String']} })
     resetPageLayoutWidgetToDefault?: (PageLayoutWidgetGenqlSelection & { __args: {id: Scalars['String']} })
     resetTimelineActivityType?: (TimelineActivityTypeGenqlSelection & { __args: {id: Scalars['UUID']} })
-    retryChatMessage?: (SendChatMessageResultGenqlSelection & { __args: {modelId?: (Scalars['String'] | null), threadId: Scalars['UUID']} })
     revokeAllOtherUserSessions?: boolean | number
     revokeApiKey?: (ApiKeyGenqlSelection & { __args: {input: RevokeApiKeyInput} })
     revokeApplicationAuthorization?: { __args: {applicationAuthorizationId: Scalars['UUID']} }
     revokeTwoFactorAuthenticationRecoveryCode?: { __args: {userId: Scalars['UUID']} }
     revokeUserSession?: { __args: {userSessionId: Scalars['UUID']} }
     rotateApplicationRegistrationClientSecret?: (RotateClientSecretGenqlSelection & { __args: {id: Scalars['String']} })
-    runAgent?: (RunAgentResultGenqlSelection & { __args: {input: RunAgentInput} })
     runApplicationHealthCheck?: (ApplicationHealthCheckResultGenqlSelection & { __args: {applicationId: Scalars['UUID']} })
     saveImapSmtpCaldavAccount?: (ImapSmtpCaldavConnectionSuccessGenqlSelection & { __args: {connectionParameters: EmailAccountConnectionParameters, handle: Scalars['String'], id?: (Scalars['UUID'] | null)} })
     sendAppChannelMessage?: (SendAppChannelMessageOutputGenqlSelection & { __args: {input: SendAppChannelMessageInput} })
-    sendChatMessage?: (SendChatMessageResultGenqlSelection & { __args: {browsingContext?: (Scalars['JSON'] | null), channelId?: (Scalars['UUID'] | null), fileAttachments?: (FileAttachmentInput[] | null), mentionedWorkspaceMemberIds?: (Scalars['UUID'][] | null), messageId: Scalars['UUID'], modelId?: (Scalars['String'] | null), shouldAssistantReply?: (Scalars['Boolean'] | null), text: Scalars['String'], threadId: Scalars['UUID']} })
     sendEmail?: (SendEmailOutputGenqlSelection & { __args: {input: SendEmailInput} })
-    sendInboxMessage?: (SendInboxMessageResultGenqlSelection & { __args: {input: SendInboxMessageInput} })
     sendInvitations?: (SendInvitationsGenqlSelection & { __args: {emails: Scalars['String'][], roleId?: (Scalars['UUID'] | null)} })
     setAppKeyValue?: (AppKeyValueGenqlSelection & { __args: {input: SetAppKeyValueInput} })
     signIn?: (AvailableWorkspacesAndAccessTokensGenqlSelection & { __args: {captchaToken?: (Scalars['String'] | null), email: Scalars['String'], locale?: (Scalars['String'] | null), password: Scalars['String'], verifyEmailRedirectPath?: (Scalars['String'] | null)} })
@@ -5539,10 +4714,7 @@ export interface MutationGenqlSelection{
     signUpInNewWorkspace?: (SignUpGenqlSelection & { __args?: {input?: (SignUpInNewWorkspaceInput | null)} })
     signUpInWorkspace?: (SignUpGenqlSelection & { __args: {captchaToken?: (Scalars['String'] | null), email: Scalars['String'], locale?: (Scalars['String'] | null), password: Scalars['String'], verifyEmailRedirectPath?: (Scalars['String'] | null), workspaceId?: (Scalars['UUID'] | null), workspaceInviteHash?: (Scalars['String'] | null), workspacePersonalInviteToken?: (Scalars['String'] | null)} })
     skipSyncEmailOnboardingStep?: (OnboardingStepSuccessGenqlSelection & { __args: {isAutoSkipped: Scalars['Boolean']} })
-    snoozeAgentChatThreadInChannel?: { __args: {snoozedUntil: Scalars['DateTime'], threadId: Scalars['UUID']} }
     startChannelSync?: (ChannelSyncSuccessGenqlSelection & { __args: {connectedAccountId: Scalars['UUID']} })
-    startWorkspaceSetupChat?: (StartWorkspaceSetupChatResultGenqlSelection & { __args?: {companyContext?: (Scalars['JSON'] | null), personContext?: (Scalars['JSON'] | null)} })
-    stopAgentChatStream?: { __args: {threadId: Scalars['UUID']} }
     stopImpersonation?: StopImpersonationGenqlSelection
     syncAppMessageFolders?: (MessageFolderGenqlSelection & { __args: {input: SyncAppMessageFoldersInput} })
     syncApplication?: (WorkspaceMigrationGenqlSelection & { __args: {dryRun?: (Scalars['Boolean'] | null), inferDeletionFromMissingEntities?: (Scalars['Boolean'] | null), manifest: Scalars['JSON']} })
@@ -5558,8 +4730,6 @@ export interface MutationGenqlSelection{
     triggerUninstallApplicationJob?: (TriggerUninstallApplicationJobResultGenqlSelection & { __args: {input: TriggerUninstallApplicationJobInput} })
     triggerUpgradeApplication?: (TriggerUpgradeApplicationResultGenqlSelection & { __args: {input: TriggerUpgradeApplicationInput} })
     uninstallApplication?: { __args: {universalIdentifier: Scalars['String']} }
-    updateAgentChatChannel?: (AgentChatChannelGenqlSelection & { __args: {channelId: Scalars['UUID'], input: UpdateAgentChatChannelInput} })
-    updateAgentChatThreadInboxState?: (AgentChatThreadParticipantGenqlSelection & { __args: {action: AgentChatInboxAction, snoozedUntil?: (Scalars['DateTime'] | null), threadIds: Scalars['UUID'][]} })
     updateApiKey?: (ApiKeyGenqlSelection & { __args: {input: UpdateApiKeyInput} })
     updateAppMessageChannel?: (MessageChannelGenqlSelection & { __args: {input: UpdateAppMessageChannelInput} })
     updateApplication?: (ApplicationGenqlSelection & { __args: {id: Scalars['UUID'], input: UpdateApplicationInput} })
@@ -5573,13 +4743,11 @@ export interface MutationGenqlSelection{
     updateManyNavigationMenuItems?: (NavigationMenuItemGenqlSelection & { __args: {inputs: UpdateOneNavigationMenuItemInput[]} })
     updateManyObjects?: (ObjectGenqlSelection & { __args: {inputs: UpdateOneObjectInput[]} })
     updateManyViewGroups?: (ViewGroupGenqlSelection & { __args: {inputs: UpdateViewGroupInput[]} })
-    updateMcpServer?: (McpServerGenqlSelection & { __args: {input: UpdateMcpServerInput} })
     updateMessageChannel?: (MessageChannelGenqlSelection & { __args: {input: UpdateMessageChannelInput} })
     updateMessageFolder?: (MessageFolderGenqlSelection & { __args: {input: UpdateMessageFolderInput} })
     updateMessageFolders?: (MessageFolderGenqlSelection & { __args: {input: UpdateMessageFoldersInput} })
     updateMyUserApplicationVariable?: { __args: {applicationUniversalIdentifier: Scalars['String'], key: Scalars['String'], value: Scalars['String']} }
     updateNavigationMenuItem?: (NavigationMenuItemGenqlSelection & { __args: {input: UpdateOneNavigationMenuItemInput} })
-    updateOneAgent?: (AgentGenqlSelection & { __args: {input: UpdateAgentInput} })
     updateOneApplicationVariable?: { __args: {applicationId?: (Scalars['UUID'] | null), key: Scalars['String'], value: Scalars['String']} }
     updateOneField?: (FieldGenqlSelection & { __args: {input: UpdateOneFieldMetadataInput} })
     updateOneLogicFunction?: { __args: {input: UpdateLogicFunctionFromSourceInput} }
@@ -5590,7 +4758,6 @@ export interface MutationGenqlSelection{
     updatePageLayoutWidget?: (PageLayoutWidgetGenqlSelection & { __args: {id: Scalars['String'], input: UpdatePageLayoutWidgetInput} })
     updatePageLayoutWithTabsAndWidgets?: (PageLayoutGenqlSelection & { __args: {id: Scalars['String'], input: UpdatePageLayoutWithTabsInput} })
     updatePasswordViaResetToken?: (InvalidatePasswordGenqlSelection & { __args: {newPassword: Scalars['String'], passwordResetToken: Scalars['String']} })
-    updateSkill?: (SkillGenqlSelection & { __args: {input: UpdateSkillInput} })
     updateTimelineActivityType?: (TimelineActivityTypeGenqlSelection & { __args: {input: UpdateTimelineActivityTypeInput} })
     updateUserEmail?: { __args: {newEmail: Scalars['String'], verifyEmailRedirectPath?: (Scalars['String'] | null)} }
     updateView?: (ViewGenqlSelection & { __args: {id: Scalars['String'], input: UpdateViewInput} })
@@ -5631,15 +4798,7 @@ export interface MutationGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface NativeModelCapabilitiesGenqlSelection{
-    twitterSearch?: boolean | number
-    webSearch?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface NavigationMenuItemGenqlSelection{
-    agentChatChannelId?: boolean | number
     applicationId?: boolean | number
     color?: boolean | number
     createdAt?: boolean | number
@@ -6072,12 +5231,6 @@ export interface PublicWorkspaceDataSummaryGenqlSelection{
 }
 
 export interface QueryGenqlSelection{
-    agentChatChannelRoles?: AgentChatChannelRoleGenqlSelection
-    agentChatChannelSummaries?: AgentChatChannelSummaryGenqlSelection
-    agentChatChannelThreadIds?: (AgentChatChannelThreadIdsGenqlSelection & { __args: {after?: (Scalars['String'] | null), assignment?: (AgentChatChannelAssignmentFilter | null), channelId: Scalars['UUID'], filter?: (AgentChatChannelThreadFilter | null), first?: (Scalars['Int'] | null), status?: (AgentChatChannelThreadStatus | null)} })
-    agentChatChannels?: AgentChatChannelGenqlSelection
-    agentChatOpenThreadsSummary?: AgentChatOpenThreadsSummaryGenqlSelection
-    agentRuns?: (AgentRunGenqlSelection & { __args: {agentId: Scalars['UUID'], limit: Scalars['Int']} })
     apiKey?: (ApiKeyGenqlSelection & { __args: {input: GetApiKeyInput} })
     apiKeys?: ApiKeyGenqlSelection
     appConnection?: (AppConnectionGenqlSelection & { __args: {id: Scalars['ID']} })
@@ -6092,9 +5245,6 @@ export interface QueryGenqlSelection{
     applicationSdkClientChecksums?: (SdkClientChecksumsGenqlSelection & { __args: {applicationId: Scalars['UUID']} })
     barChartData?: (BarChartDataGenqlSelection & { __args: {input: BarChartDataInput} })
     callRecordingIdForCalendarEvent?: { __args: {calendarEventId: Scalars['UUID']} }
-    chatMessages?: (AgentMessageGenqlSelection & { __args: {threadId: Scalars['UUID']} })
-    chatStreamCatchupChunks?: (ChatStreamCatchupChunksGenqlSelection & { __args: {threadId: Scalars['UUID']} })
-    chatThread?: (AgentChatThreadGenqlSelection & { __args: {id: Scalars['UUID']} })
     checkUserExists?: (CheckUserExistGenqlSelection & { __args: {captchaToken?: (Scalars['String'] | null), email: Scalars['String']} })
     checkWorkspaceInviteHashIsValid?: (WorkspaceInviteHashValidGenqlSelection & { __args: {inviteHash: Scalars['String']} })
     checkWorkspaceSubdomainAvailability?: (SubdomainAvailabilityDTOGenqlSelection & { __args: {subdomain: Scalars['String']} })
@@ -6119,25 +5269,21 @@ export interface QueryGenqlSelection{
     findApplicationRegistrationVariables?: (ApplicationRegistrationVariableGenqlSelection & { __args: {applicationRegistrationId: Scalars['String']} })
     findClaimableApplicationRegistration?: (ClaimableApplicationRegistrationGenqlSelection & { __args?: {sourcePackage?: (Scalars['String'] | null), universalIdentifier?: (Scalars['String'] | null)} })
     findInstallApplicationJobStatus?: (JobStatusGenqlSelection & { __args: {jobId?: (Scalars['String'] | null), universalIdentifier: Scalars['String']} })
-    findManyAgents?: AgentGenqlSelection
     findManyApplicationRegistrations?: ApplicationRegistrationGenqlSelection
     findManyApplications?: ApplicationGenqlSelection
     findManyLogicFunctions?: LogicFunctionGenqlSelection
     findManyMarketplaceApps?: (MarketplaceAppGenqlSelection & { __args?: {universalIdentifiers?: (Scalars['String'][] | null)} })
     findMarketplaceAppDetail?: (MarketplaceAppDetailGenqlSelection & { __args: {universalIdentifier: Scalars['String']} })
-    findOneAgent?: (AgentGenqlSelection & { __args: {input: AgentIdInput} })
     findOneApplication?: (ApplicationGenqlSelection & { __args?: {id?: (Scalars['UUID'] | null), universalIdentifier?: (Scalars['UUID'] | null)} })
     findOneApplicationRegistration?: (ApplicationRegistrationGenqlSelection & { __args: {id: Scalars['String']} })
     findOneLogicFunction?: (LogicFunctionGenqlSelection & { __args: {input: LogicFunctionIdInput} })
     findUninstallApplicationJobStatus?: (JobStatusGenqlSelection & { __args: {jobId?: (Scalars['String'] | null), universalIdentifier: Scalars['String']} })
     findUpgradeApplicationJobStatus?: (JobStatusGenqlSelection & { __args: {jobId?: (Scalars['String'] | null), universalIdentifier: Scalars['String']} })
-    findWorkspaceAiStats?: WorkspaceAiStatsGenqlSelection
     findWorkspaceFromInviteHash?: (WorkspaceGenqlSelection & { __args: {inviteHash: Scalars['String']} })
     findWorkspaceInvitations?: WorkspaceInvitationGenqlSelection
     frontComponent?: (FrontComponentGenqlSelection & { __args: {id: Scalars['UUID']} })
     frontComponents?: FrontComponentGenqlSelection
     getAddressDetails?: (PlaceDetailsResultGenqlSelection & { __args: {placeId: Scalars['String'], token: Scalars['String']} })
-    getAiSystemPromptPreview?: AiSystemPromptPreviewGenqlSelection
     getApiKeyRoles?: RoleGenqlSelection
     getApprovedAccessDomains?: ApprovedAccessDomainGenqlSelection
     getAutoCompleteAddress?: (AutocompleteResultGenqlSelection & { __args: {address: Scalars['String'], country?: (Scalars['String'] | null), isFieldCity?: (Scalars['Boolean'] | null), token: Scalars['String']} })
@@ -6157,8 +5303,6 @@ export interface QueryGenqlSelection{
     getPublicWorkspaceDataById?: (PublicWorkspaceDataSummaryGenqlSelection & { __args: {id: Scalars['UUID']} })
     getRole?: (RoleGenqlSelection & { __args: {id: Scalars['UUID']} })
     getRoles?: RoleGenqlSelection
-    getToolIndex?: ToolIndexEntryGenqlSelection
-    getToolInputSchema?: { __args: {toolName: Scalars['String']} }
     getView?: (ViewGenqlSelection & { __args: {id: Scalars['String']} })
     getViewField?: (ViewFieldGenqlSelection & { __args: {id: Scalars['String']} })
     getViewFieldGroup?: (ViewFieldGroupGenqlSelection & { __args: {id: Scalars['String']} })
@@ -6177,8 +5321,6 @@ export interface QueryGenqlSelection{
     githubClaimAuthorizationUrl?: { __args: {applicationRegistrationId: Scalars['String']} }
     isApplicationStopped?: { __args: {applicationUniversalIdentifier: Scalars['String']} }
     lineChartData?: (LineChartDataGenqlSelection & { __args: {input: LineChartDataInput} })
-    mcpServer?: (McpServerGenqlSelection & { __args: {id: Scalars['UUID']} })
-    mcpServers?: McpServerGenqlSelection
     metadataTranslations?: (MetadataTranslationGenqlSelection & { __args: {input: MetadataTranslationsInput} })
     minimalMetadata?: MinimalMetadataGenqlSelection
     mostlyEmptyFieldMetadataIds?: { __args: {objectMetadataId: Scalars['UUID']} }
@@ -6203,8 +5345,6 @@ export interface QueryGenqlSelection{
     publicMarketplaceAppDetail?: (MarketplaceAppDetailGenqlSelection & { __args: {universalIdentifier: Scalars['String']} })
     publicMarketplaceApps?: MarketplaceAppGenqlSelection
     recordPermissions?: (RecordPermissionsResultGenqlSelection & { __args: {targets: RecordTargetInput[]} })
-    skill?: (SkillGenqlSelection & { __args: {id: Scalars['UUID']} })
-    skills?: SkillGenqlSelection
     timelineActivityTypes?: TimelineActivityTypeGenqlSelection
     twoFactorAuthenticationRecoveryStatus?: (TwoFactorAuthenticationRecoveryStatusGenqlSelection & { __args: {userId: Scalars['UUID']} })
     validatePasswordResetToken?: (ValidatePasswordResetTokenGenqlSelection & { __args: {passwordResetToken: Scalars['String']} })
@@ -6299,12 +5439,9 @@ export interface RichTextBodyGenqlSelection{
 }
 
 export interface RoleGenqlSelection{
-    agents?: AgentGenqlSelection
     apiKeys?: ApiKeyForRoleGenqlSelection
     applicationId?: boolean | number
-    canAccessAllAgentChatChannels?: boolean | number
     canAccessAllTools?: boolean | number
-    canBeAssignedToAgents?: boolean | number
     canBeAssignedToApiKeys?: boolean | number
     canBeAssignedToUsers?: boolean | number
     canDestroyAllObjectRecords?: boolean | number
@@ -6340,24 +5477,6 @@ export interface RotateClientSecretGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface RunAgentInput {additionalInstructions?: (Scalars['String'] | null),agentUniversalIdentifier: Scalars['String'],input?: (RunAgentMessageInput[] | null),messages?: (RunAgentMessageInput[] | null),prompt?: (Scalars['String'] | null),responseFormat?: (Scalars['JSON'] | null),runAsWorkspaceMemberId?: (Scalars['UUID'] | null),thread?: (RunAgentThreadInput | null),waitForCompletion?: (Scalars['Boolean'] | null)}
-
-export interface RunAgentMessageAttachmentInput {fileId: Scalars['UUID'],filename?: (Scalars['String'] | null)}
-
-export interface RunAgentMessageInput {attachments?: (RunAgentMessageAttachmentInput[] | null),content: Scalars['String'],role: RunAgentMessageRole}
-
-export interface RunAgentResultGenqlSelection{
-    error?: boolean | number
-    result?: boolean | number
-    status?: boolean | number
-    success?: boolean | number
-    threadId?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface RunAgentThreadInput {key: Scalars['String'],title?: (Scalars['String'] | null)}
-
 export interface SdkClientChecksumsGenqlSelection{
     core?: boolean | number
     metadata?: boolean | number
@@ -6385,15 +5504,6 @@ export interface SendAppChannelMessageOutputGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface SendChatMessageResultGenqlSelection{
-    mentionedParticipantWorkspaceMemberIds?: boolean | number
-    messageId?: boolean | number
-    queued?: boolean | number
-    streamId?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface SendEmailAttachmentInput {id: Scalars['String'],name: Scalars['String']}
 
 export interface SendEmailInput {bcc?: (Scalars['String'] | null),body: Scalars['String'],cc?: (Scalars['String'] | null),connectedAccountId: Scalars['String'],draftMessageId?: (Scalars['String'] | null),files?: (SendEmailAttachmentInput[] | null),fromHandle?: (Scalars['String'] | null),inReplyTo?: (Scalars['String'] | null),subject: Scalars['String'],targetRecord?: (SendEmailTargetRecordInput | null),to: Scalars['String']}
@@ -6407,14 +5517,6 @@ export interface SendEmailOutputGenqlSelection{
 }
 
 export interface SendEmailTargetRecordInput {objectNameSingular: Scalars['String'],recordId: Scalars['UUID']}
-
-export interface SendInboxMessageInput {idempotencyKey: Scalars['String'],text: Scalars['String'],threadKey: Scalars['String'],title: Scalars['String'],toolCall?: (Scalars['JSON'] | null),workspaceMemberIds: Scalars['UUID'][]}
-
-export interface SendInboxMessageResultGenqlSelection{
-    threadId?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
 
 export interface SendInvitationsGenqlSelection{
     errors?: boolean | number
@@ -6460,34 +5562,9 @@ export interface SignUpGenqlSelection{
 
 export interface SignUpInNewWorkspaceInput {captchaToken?: (Scalars['String'] | null),displayName?: (Scalars['String'] | null),partner?: (Scalars['String'] | null),subdomain?: (Scalars['String'] | null)}
 
-export interface SkillGenqlSelection{
-    applicationId?: boolean | number
-    content?: boolean | number
-    createdAt?: boolean | number
-    description?: boolean | number
-    icon?: boolean | number
-    id?: boolean | number
-    isActive?: boolean | number
-    /** @deprecated Derived from applicationId and removed in 2.54: compare applicationId with the workspace custom application instead. */
-    isCustom?: boolean | number
-    isSystem?: boolean | number
-    label?: boolean | number
-    name?: boolean | number
-    updatedAt?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface StandaloneRichTextConfigurationGenqlSelection{
     body?: RichTextBodyGenqlSelection
     configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface StartWorkspaceSetupChatResultGenqlSelection{
-    outcome?: boolean | number
-    thread?: AgentChatThreadGenqlSelection
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -6510,7 +5587,6 @@ export interface SubdomainAvailabilityDTOGenqlSelection{
 export interface SubscriptionGenqlSelection{
     exportRecords?: (RecordExportGenqlSelection & { __args: {input: CreateRecordExportInput} })
     logicFunctionLogs?: (LogicFunctionLogsGenqlSelection & { __args: {input: LogicFunctionLogsInput} })
-    onAgentChatEvent?: (AgentChatEventGenqlSelection & { __args: {threadId: Scalars['UUID']} })
     onEventSubscription?: (EventSubscriptionGenqlSelection & { __args: {eventStreamId: Scalars['String']} })
     __typename?: boolean | number
     __scalar?: boolean | number
@@ -6570,20 +5646,6 @@ export interface TimelineActivityTypeEmitThroughGenqlSelection{
 
 export interface TimelineConfigurationGenqlSelection{
     configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface ToolIndexEntryGenqlSelection{
-    category?: boolean | number
-    description?: boolean | number
-    frontComponentId?: boolean | number
-    icon?: boolean | number
-    inputSchema?: boolean | number
-    label?: boolean | number
-    name?: boolean | number
-    objectName?: boolean | number
-    widgetName?: boolean | number
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -6674,10 +5736,6 @@ export interface TwoFactorAuthenticationRecoveryStatusGenqlSelection{
 
 export interface UUIDFilterComparison {eq?: (Scalars['UUID'] | null),gt?: (Scalars['UUID'] | null),gte?: (Scalars['UUID'] | null),iLike?: (Scalars['UUID'] | null),in?: (Scalars['UUID'][] | null),is?: (Scalars['Boolean'] | null),isNot?: (Scalars['Boolean'] | null),like?: (Scalars['UUID'] | null),lt?: (Scalars['UUID'] | null),lte?: (Scalars['UUID'] | null),neq?: (Scalars['UUID'] | null),notILike?: (Scalars['UUID'] | null),notIn?: (Scalars['UUID'][] | null),notLike?: (Scalars['UUID'] | null)}
 
-export interface UpdateAgentChatChannelInput {color?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),name?: (Scalars['String'] | null),position?: (Scalars['Float'] | null),roleIds?: (Scalars['UUID'][] | null)}
-
-export interface UpdateAgentInput {description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),id: Scalars['UUID'],isActive?: (Scalars['Boolean'] | null),label?: (Scalars['String'] | null),modelConfiguration?: (Scalars['JSON'] | null),modelId?: (Scalars['String'] | null),name?: (Scalars['String'] | null),prompt?: (Scalars['String'] | null),responseFormat?: (Scalars['JSON'] | null),roleId?: (Scalars['UUID'] | null),triggers?: (Scalars['JSON'][] | null)}
-
 export interface UpdateApiKeyInput {expiresAt?: (Scalars['String'] | null),id: Scalars['UUID'],name?: (Scalars['String'] | null),revokedAt?: (Scalars['String'] | null)}
 
 export interface UpdateAppMessageChannelInput {displayName?: (Scalars['String'] | null),id: Scalars['UUID'],isSyncEnabled?: (Scalars['Boolean'] | null),messagingProviderUniversalIdentifier?: (Scalars['UUID'] | null),visibility?: (MessageChannelVisibility | null)}
@@ -6718,11 +5776,7 @@ id: Scalars['UUID'],
 /** The logic function updates */
 update: UpdateLogicFunctionFromSourceInputUpdates}
 
-export interface UpdateLogicFunctionFromSourceInputUpdates {cronTriggerSettings?: (Scalars['JSON'] | null),databaseEventTriggerSettings?: (Scalars['JSON'] | null),description?: (Scalars['String'] | null),handlerName?: (Scalars['String'] | null),httpRouteTriggerSettings?: (Scalars['JSON'] | null),name?: (Scalars['String'] | null),sourceHandlerCode?: (Scalars['String'] | null),sourceHandlerPath?: (Scalars['String'] | null),timeoutSeconds?: (Scalars['Float'] | null),toolTriggerSettings?: (Scalars['JSON'] | null),workflowActionTriggerSettings?: (Scalars['JSON'] | null)}
-
-export interface UpdateMcpServerInput {id: Scalars['UUID'],update: UpdateMcpServerInputUpdates}
-
-export interface UpdateMcpServerInputUpdates {connectionProviderId?: (Scalars['UUID'] | null),isActive?: (Scalars['Boolean'] | null),label?: (Scalars['String'] | null),name?: (Scalars['String'] | null),url?: (Scalars['String'] | null)}
+export interface UpdateLogicFunctionFromSourceInputUpdates {cronTriggerSettings?: (Scalars['JSON'] | null),databaseEventTriggerSettings?: (Scalars['JSON'] | null),description?: (Scalars['String'] | null),handlerName?: (Scalars['String'] | null),httpRouteTriggerSettings?: (Scalars['JSON'] | null),name?: (Scalars['String'] | null),sourceHandlerCode?: (Scalars['String'] | null),sourceHandlerPath?: (Scalars['String'] | null),timeoutSeconds?: (Scalars['Float'] | null)}
 
 export interface UpdateMessageChannelInput {id: Scalars['UUID'],update: UpdateMessageChannelInputUpdates}
 
@@ -6770,9 +5824,7 @@ export interface UpdateRoleInput {
 /** The id of the role to update */
 id: Scalars['UUID'],update: UpdateRolePayload}
 
-export interface UpdateRolePayload {canAccessAllAgentChatChannels?: (Scalars['Boolean'] | null),canAccessAllTools?: (Scalars['Boolean'] | null),canBeAssignedToAgents?: (Scalars['Boolean'] | null),canBeAssignedToApiKeys?: (Scalars['Boolean'] | null),canBeAssignedToUsers?: (Scalars['Boolean'] | null),canDestroyAllObjectRecords?: (Scalars['Boolean'] | null),canReadAllObjectRecords?: (Scalars['Boolean'] | null),canSoftDeleteAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllSettings?: (Scalars['Boolean'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),label?: (Scalars['String'] | null)}
-
-export interface UpdateSkillInput {content?: (Scalars['String'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),id: Scalars['UUID'],isActive?: (Scalars['Boolean'] | null),label?: (Scalars['String'] | null),name?: (Scalars['String'] | null)}
+export interface UpdateRolePayload {canAccessAllTools?: (Scalars['Boolean'] | null),canBeAssignedToApiKeys?: (Scalars['Boolean'] | null),canBeAssignedToUsers?: (Scalars['Boolean'] | null),canDestroyAllObjectRecords?: (Scalars['Boolean'] | null),canReadAllObjectRecords?: (Scalars['Boolean'] | null),canSoftDeleteAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllObjectRecords?: (Scalars['Boolean'] | null),canUpdateAllSettings?: (Scalars['Boolean'] | null),description?: (Scalars['String'] | null),icon?: (Scalars['String'] | null),label?: (Scalars['String'] | null)}
 
 export interface UpdateTimelineActivityTypeInput {icon?: (Scalars['String'] | null),id: Scalars['UUID'],isActive?: (Scalars['Boolean'] | null),label?: (Scalars['String'] | null),translations?: (MetadataTranslationOverrideInput[] | null)}
 
@@ -6832,7 +5884,7 @@ export interface UpdateWebhookInputUpdates {description?: (Scalars['String'] | n
 
 export interface UpdateWorkspaceAllowedIframeOriginsInput {operation: Scalars['String'],origin: Scalars['String']}
 
-export interface UpdateWorkspaceInput {aiAdditionalInstructions?: (Scalars['String'] | null),aiAgentModelTier?: (AiModelTier | null),aiChatModelTier?: (AiModelTier | null),aiEvaluationModelId?: (Scalars['String'] | null),aiModelIdByTier?: (Scalars['JSON'] | null),allowImpersonation?: (Scalars['Boolean'] | null),defaultRoleId?: (Scalars['UUID'] | null),displayName?: (Scalars['String'] | null),editableProfileFields?: (Scalars['String'][] | null),inviteHash?: (Scalars['String'] | null),isAutoModelSelectionEnabled?: (Scalars['Boolean'] | null),isGoogleAuthBypassEnabled?: (Scalars['Boolean'] | null),isGoogleAuthEnabled?: (Scalars['Boolean'] | null),isInternalMessagesImportEnabled?: (Scalars['Boolean'] | null),isMicrosoftAuthBypassEnabled?: (Scalars['Boolean'] | null),isMicrosoftAuthEnabled?: (Scalars['Boolean'] | null),isPasswordAuthBypassEnabled?: (Scalars['Boolean'] | null),isPasswordAuthEnabled?: (Scalars['Boolean'] | null),isPublicInviteLinkEnabled?: (Scalars['Boolean'] | null),isTwoFactorAuthenticationEnforced?: (Scalars['Boolean'] | null),logo?: (Scalars['String'] | null),subdomain?: (Scalars['String'] | null),trashRetentionDays?: (Scalars['Float'] | null),workspaceDiscoverability?: (WorkspaceDiscoverability | null)}
+export interface UpdateWorkspaceInput {allowImpersonation?: (Scalars['Boolean'] | null),defaultRoleId?: (Scalars['UUID'] | null),displayName?: (Scalars['String'] | null),editableProfileFields?: (Scalars['String'][] | null),inviteHash?: (Scalars['String'] | null),isGoogleAuthBypassEnabled?: (Scalars['Boolean'] | null),isGoogleAuthEnabled?: (Scalars['Boolean'] | null),isInternalMessagesImportEnabled?: (Scalars['Boolean'] | null),isMicrosoftAuthBypassEnabled?: (Scalars['Boolean'] | null),isMicrosoftAuthEnabled?: (Scalars['Boolean'] | null),isPasswordAuthBypassEnabled?: (Scalars['Boolean'] | null),isPasswordAuthEnabled?: (Scalars['Boolean'] | null),isPublicInviteLinkEnabled?: (Scalars['Boolean'] | null),isTwoFactorAuthenticationEnforced?: (Scalars['Boolean'] | null),logo?: (Scalars['String'] | null),subdomain?: (Scalars['String'] | null),trashRetentionDays?: (Scalars['Float'] | null),workspaceDiscoverability?: (WorkspaceDiscoverability | null)}
 
 export interface UpdateWorkspaceMemberSettingsInput {update: Scalars['JSON'],workspaceMemberId: Scalars['UUID']}
 
@@ -7170,8 +6222,6 @@ export interface WidgetConfigurationGenqlSelection{
     on_CalendarConfiguration?:CalendarConfigurationGenqlSelection,
     on_CallRecordingSummaryConfiguration?:CallRecordingSummaryConfigurationGenqlSelection,
     on_CallRecordingTranscriptConfiguration?:CallRecordingTranscriptConfigurationGenqlSelection,
-    on_ChatConfiguration?:ChatConfigurationGenqlSelection,
-    on_ChatThreadsConfiguration?:ChatThreadsConfigurationGenqlSelection,
     on_EmailThreadConfiguration?:EmailThreadConfigurationGenqlSelection,
     on_EmailsConfiguration?:EmailsConfigurationGenqlSelection,
     on_FieldConfiguration?:FieldConfigurationGenqlSelection,
@@ -7191,37 +6241,11 @@ export interface WidgetConfigurationGenqlSelection{
     on_TasksConfiguration?:TasksConfigurationGenqlSelection,
     on_TimelineConfiguration?:TimelineConfigurationGenqlSelection,
     on_ViewConfiguration?:ViewConfigurationGenqlSelection,
-    on_WorkflowConfiguration?:WorkflowConfigurationGenqlSelection,
-    on_WorkflowRunConfiguration?:WorkflowRunConfigurationGenqlSelection,
-    on_WorkflowVersionConfiguration?:WorkflowVersionConfigurationGenqlSelection,
     __typename?: boolean | number
-}
-
-export interface WorkflowConfigurationGenqlSelection{
-    configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface WorkflowRunConfigurationGenqlSelection{
-    configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
-export interface WorkflowVersionConfigurationGenqlSelection{
-    configurationType?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
 }
 
 export interface WorkspaceGenqlSelection{
     activationStatus?: boolean | number
-    aiAdditionalInstructions?: boolean | number
-    aiAgentModelTier?: boolean | number
-    aiChatModelTier?: boolean | number
-    aiEvaluationModelId?: boolean | number
-    aiModelIdByTier?: boolean | number
     allowImpersonation?: boolean | number
     allowedIframeOrigins?: boolean | number
     createdAt?: boolean | number
@@ -7235,7 +6259,6 @@ export interface WorkspaceGenqlSelection{
     id?: boolean | number
     installedApplications?: ApplicationGenqlSelection
     inviteHash?: boolean | number
-    isAutoModelSelectionEnabled?: boolean | number
     isCustomDomainEnabled?: boolean | number
     isGoogleAuthBypassEnabled?: boolean | number
     isGoogleAuthEnabled?: boolean | number
@@ -7268,20 +6291,10 @@ export interface WorkspaceGenqlSelection{
     __scalar?: boolean | number
 }
 
-export interface WorkspaceAiStatsGenqlSelection{
-    conversationsCount?: boolean | number
-    skillsCount?: boolean | number
-    toolsCount?: boolean | number
-    __typename?: boolean | number
-    __scalar?: boolean | number
-}
-
 export interface WorkspaceCompanyEnrichmentResultGenqlSelection{
     enrichment?: boolean | number
     isBookCallOnboardingStepPending?: boolean | number
     outcome?: boolean | number
-    personEnrichment?: boolean | number
-    personOutcome?: boolean | number
     __typename?: boolean | number
     __scalar?: boolean | number
 }
@@ -7359,130 +6372,10 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
 }
 
 
-    const Agent_possibleTypes: string[] = ['Agent']
-    export const isAgent = (obj?: { __typename?: any } | null): obj is Agent => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgent"')
-      return Agent_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatChannel_possibleTypes: string[] = ['AgentChatChannel']
-    export const isAgentChatChannel = (obj?: { __typename?: any } | null): obj is AgentChatChannel => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatChannel"')
-      return AgentChatChannel_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatChannelRole_possibleTypes: string[] = ['AgentChatChannelRole']
-    export const isAgentChatChannelRole = (obj?: { __typename?: any } | null): obj is AgentChatChannelRole => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatChannelRole"')
-      return AgentChatChannelRole_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatChannelSummary_possibleTypes: string[] = ['AgentChatChannelSummary']
-    export const isAgentChatChannelSummary = (obj?: { __typename?: any } | null): obj is AgentChatChannelSummary => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatChannelSummary"')
-      return AgentChatChannelSummary_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatChannelThreadIds_possibleTypes: string[] = ['AgentChatChannelThreadIds']
-    export const isAgentChatChannelThreadIds = (obj?: { __typename?: any } | null): obj is AgentChatChannelThreadIds => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatChannelThreadIds"')
-      return AgentChatChannelThreadIds_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatEvent_possibleTypes: string[] = ['AgentChatEvent']
-    export const isAgentChatEvent = (obj?: { __typename?: any } | null): obj is AgentChatEvent => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatEvent"')
-      return AgentChatEvent_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatOpenThreadsSummary_possibleTypes: string[] = ['AgentChatOpenThreadsSummary']
-    export const isAgentChatOpenThreadsSummary = (obj?: { __typename?: any } | null): obj is AgentChatOpenThreadsSummary => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatOpenThreadsSummary"')
-      return AgentChatOpenThreadsSummary_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatThread_possibleTypes: string[] = ['AgentChatThread']
-    export const isAgentChatThread = (obj?: { __typename?: any } | null): obj is AgentChatThread => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatThread"')
-      return AgentChatThread_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentChatThreadParticipant_possibleTypes: string[] = ['AgentChatThreadParticipant']
-    export const isAgentChatThreadParticipant = (obj?: { __typename?: any } | null): obj is AgentChatThreadParticipant => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentChatThreadParticipant"')
-      return AgentChatThreadParticipant_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentMessage_possibleTypes: string[] = ['AgentMessage']
-    export const isAgentMessage = (obj?: { __typename?: any } | null): obj is AgentMessage => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentMessage"')
-      return AgentMessage_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentMessagePart_possibleTypes: string[] = ['AgentMessagePart']
-    export const isAgentMessagePart = (obj?: { __typename?: any } | null): obj is AgentMessagePart => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentMessagePart"')
-      return AgentMessagePart_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentMessageReactionSummary_possibleTypes: string[] = ['AgentMessageReactionSummary']
-    export const isAgentMessageReactionSummary = (obj?: { __typename?: any } | null): obj is AgentMessageReactionSummary => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentMessageReactionSummary"')
-      return AgentMessageReactionSummary_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AgentRun_possibleTypes: string[] = ['AgentRun']
-    export const isAgentRun = (obj?: { __typename?: any } | null): obj is AgentRun => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAgentRun"')
-      return AgentRun_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const AggregateChartConfiguration_possibleTypes: string[] = ['AggregateChartConfiguration']
     export const isAggregateChartConfiguration = (obj?: { __typename?: any } | null): obj is AggregateChartConfiguration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isAggregateChartConfiguration"')
       return AggregateChartConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AiSystemPromptPreview_possibleTypes: string[] = ['AiSystemPromptPreview']
-    export const isAiSystemPromptPreview = (obj?: { __typename?: any } | null): obj is AiSystemPromptPreview => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAiSystemPromptPreview"')
-      return AiSystemPromptPreview_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const AiSystemPromptSection_possibleTypes: string[] = ['AiSystemPromptSection']
-    export const isAiSystemPromptSection = (obj?: { __typename?: any } | null): obj is AiSystemPromptSection => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isAiSystemPromptSection"')
-      return AiSystemPromptSection_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -7879,38 +6772,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const ChatConfiguration_possibleTypes: string[] = ['ChatConfiguration']
-    export const isChatConfiguration = (obj?: { __typename?: any } | null): obj is ChatConfiguration => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isChatConfiguration"')
-      return ChatConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ChatStreamCatchupChunks_possibleTypes: string[] = ['ChatStreamCatchupChunks']
-    export const isChatStreamCatchupChunks = (obj?: { __typename?: any } | null): obj is ChatStreamCatchupChunks => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isChatStreamCatchupChunks"')
-      return ChatStreamCatchupChunks_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ChatStreamError_possibleTypes: string[] = ['ChatStreamError']
-    export const isChatStreamError = (obj?: { __typename?: any } | null): obj is ChatStreamError => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isChatStreamError"')
-      return ChatStreamError_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ChatThreadsConfiguration_possibleTypes: string[] = ['ChatThreadsConfiguration']
-    export const isChatThreadsConfiguration = (obj?: { __typename?: any } | null): obj is ChatThreadsConfiguration => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isChatThreadsConfiguration"')
-      return ChatThreadsConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const CheckUserExist_possibleTypes: string[] = ['CheckUserExist']
     export const isCheckUserExist = (obj?: { __typename?: any } | null): obj is CheckUserExist => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isCheckUserExist"')
@@ -7923,30 +6784,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     export const isClaimableApplicationRegistration = (obj?: { __typename?: any } | null): obj is ClaimableApplicationRegistration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isClaimableApplicationRegistration"')
       return ClaimableApplicationRegistration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ClientAiEvaluationModelConfig_possibleTypes: string[] = ['ClientAiEvaluationModelConfig']
-    export const isClientAiEvaluationModelConfig = (obj?: { __typename?: any } | null): obj is ClientAiEvaluationModelConfig => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isClientAiEvaluationModelConfig"')
-      return ClientAiEvaluationModelConfig_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ClientAiModelConfig_possibleTypes: string[] = ['ClientAiModelConfig']
-    export const isClientAiModelConfig = (obj?: { __typename?: any } | null): obj is ClientAiModelConfig => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isClientAiModelConfig"')
-      return ClientAiModelConfig_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ClientAiModelTierConfig_possibleTypes: string[] = ['ClientAiModelTierConfig']
-    export const isClientAiModelTierConfig = (obj?: { __typename?: any } | null): obj is ClientAiModelTierConfig => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isClientAiModelTierConfig"')
-      return ClientAiModelTierConfig_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -8511,14 +7348,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const McpServer_possibleTypes: string[] = ['McpServer']
-    export const isMcpServer = (obj?: { __typename?: any } | null): obj is McpServer => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isMcpServer"')
-      return McpServer_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const MessageCampaignBodyConfiguration_possibleTypes: string[] = ['MessageCampaignBodyConfiguration']
     export const isMessageCampaignBodyConfiguration = (obj?: { __typename?: any } | null): obj is MessageCampaignBodyConfiguration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isMessageCampaignBodyConfiguration"')
@@ -8595,14 +7424,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     export const isMutation = (obj?: { __typename?: any } | null): obj is Mutation => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isMutation"')
       return Mutation_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const NativeModelCapabilities_possibleTypes: string[] = ['NativeModelCapabilities']
-    export const isNativeModelCapabilities = (obj?: { __typename?: any } | null): obj is NativeModelCapabilities => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isNativeModelCapabilities"')
-      return NativeModelCapabilities_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -8999,14 +7820,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const RunAgentResult_possibleTypes: string[] = ['RunAgentResult']
-    export const isRunAgentResult = (obj?: { __typename?: any } | null): obj is RunAgentResult => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isRunAgentResult"')
-      return RunAgentResult_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const SdkClientChecksums_possibleTypes: string[] = ['SdkClientChecksums']
     export const isSdkClientChecksums = (obj?: { __typename?: any } | null): obj is SdkClientChecksums => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isSdkClientChecksums"')
@@ -9031,26 +7844,10 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const SendChatMessageResult_possibleTypes: string[] = ['SendChatMessageResult']
-    export const isSendChatMessageResult = (obj?: { __typename?: any } | null): obj is SendChatMessageResult => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isSendChatMessageResult"')
-      return SendChatMessageResult_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const SendEmailOutput_possibleTypes: string[] = ['SendEmailOutput']
     export const isSendEmailOutput = (obj?: { __typename?: any } | null): obj is SendEmailOutput => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isSendEmailOutput"')
       return SendEmailOutput_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const SendInboxMessageResult_possibleTypes: string[] = ['SendInboxMessageResult']
-    export const isSendInboxMessageResult = (obj?: { __typename?: any } | null): obj is SendInboxMessageResult => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isSendInboxMessageResult"')
-      return SendInboxMessageResult_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -9087,26 +7884,10 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const Skill_possibleTypes: string[] = ['Skill']
-    export const isSkill = (obj?: { __typename?: any } | null): obj is Skill => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isSkill"')
-      return Skill_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
     const StandaloneRichTextConfiguration_possibleTypes: string[] = ['StandaloneRichTextConfiguration']
     export const isStandaloneRichTextConfiguration = (obj?: { __typename?: any } | null): obj is StandaloneRichTextConfiguration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isStandaloneRichTextConfiguration"')
       return StandaloneRichTextConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const StartWorkspaceSetupChatResult_possibleTypes: string[] = ['StartWorkspaceSetupChatResult']
-    export const isStartWorkspaceSetupChatResult = (obj?: { __typename?: any } | null): obj is StartWorkspaceSetupChatResult => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isStartWorkspaceSetupChatResult"')
-      return StartWorkspaceSetupChatResult_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -9179,14 +7960,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     export const isTimelineConfiguration = (obj?: { __typename?: any } | null): obj is TimelineConfiguration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isTimelineConfiguration"')
       return TimelineConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const ToolIndexEntry_possibleTypes: string[] = ['ToolIndexEntry']
-    export const isToolIndexEntry = (obj?: { __typename?: any } | null): obj is ToolIndexEntry => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isToolIndexEntry"')
-      return ToolIndexEntry_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -9415,34 +8188,10 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     
 
 
-    const WidgetConfiguration_possibleTypes: string[] = ['AggregateChartConfiguration','BarChartConfiguration','CalendarConfiguration','CallRecordingSummaryConfiguration','CallRecordingTranscriptConfiguration','ChatConfiguration','ChatThreadsConfiguration','EmailThreadConfiguration','EmailsConfiguration','FieldConfiguration','FieldRichTextConfiguration','FieldsConfiguration','FilesConfiguration','FormFieldConfiguration','FrontComponentConfiguration','IframeConfiguration','LineChartConfiguration','MessageCampaignBodyConfiguration','MessageCampaignDetailsConfiguration','NotesConfiguration','PieChartConfiguration','RecordTableConfiguration','StandaloneRichTextConfiguration','TasksConfiguration','TimelineConfiguration','ViewConfiguration','WorkflowConfiguration','WorkflowRunConfiguration','WorkflowVersionConfiguration']
+    const WidgetConfiguration_possibleTypes: string[] = ['AggregateChartConfiguration','BarChartConfiguration','CalendarConfiguration','CallRecordingSummaryConfiguration','CallRecordingTranscriptConfiguration','EmailThreadConfiguration','EmailsConfiguration','FieldConfiguration','FieldRichTextConfiguration','FieldsConfiguration','FilesConfiguration','FormFieldConfiguration','FrontComponentConfiguration','IframeConfiguration','LineChartConfiguration','MessageCampaignBodyConfiguration','MessageCampaignDetailsConfiguration','NotesConfiguration','PieChartConfiguration','RecordTableConfiguration','StandaloneRichTextConfiguration','TasksConfiguration','TimelineConfiguration','ViewConfiguration']
     export const isWidgetConfiguration = (obj?: { __typename?: any } | null): obj is WidgetConfiguration => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isWidgetConfiguration"')
       return WidgetConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const WorkflowConfiguration_possibleTypes: string[] = ['WorkflowConfiguration']
-    export const isWorkflowConfiguration = (obj?: { __typename?: any } | null): obj is WorkflowConfiguration => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isWorkflowConfiguration"')
-      return WorkflowConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const WorkflowRunConfiguration_possibleTypes: string[] = ['WorkflowRunConfiguration']
-    export const isWorkflowRunConfiguration = (obj?: { __typename?: any } | null): obj is WorkflowRunConfiguration => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isWorkflowRunConfiguration"')
-      return WorkflowRunConfiguration_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const WorkflowVersionConfiguration_possibleTypes: string[] = ['WorkflowVersionConfiguration']
-    export const isWorkflowVersionConfiguration = (obj?: { __typename?: any } | null): obj is WorkflowVersionConfiguration => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isWorkflowVersionConfiguration"')
-      return WorkflowVersionConfiguration_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -9451,14 +8200,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     export const isWorkspace = (obj?: { __typename?: any } | null): obj is Workspace => {
       if (!obj?.__typename) throw new Error('__typename is missing in "isWorkspace"')
       return Workspace_possibleTypes.includes(obj.__typename)
-    }
-    
-
-
-    const WorkspaceAiStats_possibleTypes: string[] = ['WorkspaceAiStats']
-    export const isWorkspaceAiStats = (obj?: { __typename?: any } | null): obj is WorkspaceAiStats => {
-      if (!obj?.__typename) throw new Error('__typename is missing in "isWorkspaceAiStats"')
-      return WorkspaceAiStats_possibleTypes.includes(obj.__typename)
     }
     
 
@@ -9534,43 +8275,6 @@ export interface WorkspaceUrlsAndIdGenqlSelection{
     }
     
 
-export const enumAgentChatChannelAssignmentFilter = {
-   ANY: 'ANY' as const,
-   ASSIGNED: 'ASSIGNED' as const,
-   ASSIGNED_TO_ME: 'ASSIGNED_TO_ME' as const,
-   UNASSIGNED: 'UNASSIGNED' as const
-}
-
-export const enumAgentChatChannelThreadFilter = {
-   ANY: 'ANY' as const,
-   MENTIONED: 'MENTIONED' as const,
-   NEEDS_INPUT: 'NEEDS_INPUT' as const
-}
-
-export const enumAgentChatChannelThreadStatus = {
-   DONE: 'DONE' as const,
-   OPEN: 'OPEN' as const,
-   SNOOZED: 'SNOOZED' as const
-}
-
-export const enumAgentChatInboxAction = {
-   ARCHIVE: 'ARCHIVE' as const,
-   MOVE_TO_INBOX: 'MOVE_TO_INBOX' as const,
-   READ: 'READ' as const,
-   SNOOZE: 'SNOOZE' as const,
-   SUBSCRIBE: 'SUBSCRIBE' as const,
-   UNREAD: 'UNREAD' as const,
-   UNSUBSCRIBE: 'UNSUBSCRIBE' as const
-}
-
-export const enumAgentTurnStatus = {
-   CANCELLED: 'CANCELLED' as const,
-   COMPLETED: 'COMPLETED' as const,
-   FAILED: 'FAILED' as const,
-   RUNNING: 'RUNNING' as const,
-   WAITING_FOR_INPUT: 'WAITING_FOR_INPUT' as const
-}
-
 export const enumAggregateOperations = {
    AVG: 'AVG' as const,
    COUNT: 'COUNT' as const,
@@ -9586,18 +8290,7 @@ export const enumAggregateOperations = {
    SUM: 'SUM' as const
 }
 
-export const enumAiModelTier = {
-   balanced: 'balanced' as const,
-   extraFast: 'extraFast' as const,
-   extraSmart: 'extraSmart' as const,
-   fast: 'fast' as const,
-   smart: 'smart' as const
-}
-
 export const enumAllMetadataName = {
-   agent: 'agent' as const,
-   agentChatChannel: 'agentChatChannel' as const,
-   agentChatChannelRole: 'agentChatChannelRole' as const,
    applicationVariable: 'applicationVariable' as const,
    commandMenuItem: 'commandMenuItem' as const,
    connectionProvider: 'connectionProvider' as const,
@@ -9606,7 +8299,6 @@ export const enumAllMetadataName = {
    frontComponent: 'frontComponent' as const,
    index: 'index' as const,
    logicFunction: 'logicFunction' as const,
-   mcpServer: 'mcpServer' as const,
    messagingProvider: 'messagingProvider' as const,
    navigationMenuItem: 'navigationMenuItem' as const,
    objectMetadata: 'objectMetadata' as const,
@@ -9620,7 +8312,6 @@ export const enumAllMetadataName = {
    roleTarget: 'roleTarget' as const,
    searchFieldMetadata: 'searchFieldMetadata' as const,
    settingsMenuItem: 'settingsMenuItem' as const,
-   skill: 'skill' as const,
    timelineActivityType: 'timelineActivityType' as const,
    view: 'view' as const,
    viewField: 'viewField' as const,
@@ -9629,9 +8320,7 @@ export const enumAllMetadataName = {
    viewFilterGroup: 'viewFilterGroup' as const,
    viewGroup: 'viewGroup' as const,
    viewSort: 'viewSort' as const,
-   webhook: 'webhook' as const,
-   workflow: 'workflow' as const,
-   workflowVersion: 'workflowVersion' as const
+   webhook: 'webhook' as const
 }
 
 export const enumAnalyticsType = {
@@ -9765,31 +8454,24 @@ export const enumEmailConnectionSecurity = {
 }
 
 export const enumEngineComponentKey = {
-   ACTIVATE_WORKFLOW: 'ACTIVATE_WORKFLOW' as const,
-   ADD_NODE_WORKFLOW: 'ADD_NODE_WORKFLOW' as const,
    ADD_TO_FAVORITES: 'ADD_TO_FAVORITES' as const,
    ADD_TO_MESSAGE_LIST: 'ADD_TO_MESSAGE_LIST' as const,
    ADD_VIEW_TO_MESSAGE_LIST: 'ADD_VIEW_TO_MESSAGE_LIST' as const,
-   ASK_AI: 'ASK_AI' as const,
-   ASSIGN_AI_CHAT: 'ASSIGN_AI_CHAT' as const,
    CANCEL_DASHBOARD_LAYOUT: 'CANCEL_DASHBOARD_LAYOUT' as const,
    CANCEL_MESSAGE_CAMPAIGN: 'CANCEL_MESSAGE_CAMPAIGN' as const,
    COMPOSE_CAMPAIGN: 'COMPOSE_CAMPAIGN' as const,
    COMPOSE_EMAIL: 'COMPOSE_EMAIL' as const,
    CREATE_NEW_RECORD: 'CREATE_NEW_RECORD' as const,
    CREATE_NEW_VIEW: 'CREATE_NEW_VIEW' as const,
-   DEACTIVATE_WORKFLOW: 'DEACTIVATE_WORKFLOW' as const,
    DELETE_MULTIPLE_RECORDS: 'DELETE_MULTIPLE_RECORDS' as const,
    DELETE_RECORDS: 'DELETE_RECORDS' as const,
    DELETE_SINGLE_RECORD: 'DELETE_SINGLE_RECORD' as const,
    DESTROY_MULTIPLE_RECORDS: 'DESTROY_MULTIPLE_RECORDS' as const,
    DESTROY_RECORDS: 'DESTROY_RECORDS' as const,
    DESTROY_SINGLE_RECORD: 'DESTROY_SINGLE_RECORD' as const,
-   DISCARD_DRAFT_WORKFLOW: 'DISCARD_DRAFT_WORKFLOW' as const,
    DUPLICATE_DASHBOARD: 'DUPLICATE_DASHBOARD' as const,
    DUPLICATE_MESSAGE_CAMPAIGN: 'DUPLICATE_MESSAGE_CAMPAIGN' as const,
    DUPLICATE_MESSAGE_LIST: 'DUPLICATE_MESSAGE_LIST' as const,
-   DUPLICATE_WORKFLOW: 'DUPLICATE_WORKFLOW' as const,
    EDIT_DASHBOARD_LAYOUT: 'EDIT_DASHBOARD_LAYOUT' as const,
    EDIT_RECORD_PAGE_LAYOUT: 'EDIT_RECORD_PAGE_LAYOUT' as const,
    EMAIL_BLOCK_SETTINGS: 'EMAIL_BLOCK_SETTINGS' as const,
@@ -9805,54 +8487,28 @@ export const enumEngineComponentKey = {
    GO_TO_NOTES: 'GO_TO_NOTES' as const,
    GO_TO_OPPORTUNITIES: 'GO_TO_OPPORTUNITIES' as const,
    GO_TO_PEOPLE: 'GO_TO_PEOPLE' as const,
-   GO_TO_RUNS: 'GO_TO_RUNS' as const,
    GO_TO_SETTINGS: 'GO_TO_SETTINGS' as const,
    GO_TO_TASKS: 'GO_TO_TASKS' as const,
-   GO_TO_WORKFLOWS: 'GO_TO_WORKFLOWS' as const,
    HIDE_DELETED_RECORDS: 'HIDE_DELETED_RECORDS' as const,
    IMPORT_RECORDS: 'IMPORT_RECORDS' as const,
-   MARK_AI_CHAT_AS_DONE: 'MARK_AI_CHAT_AS_DONE' as const,
-   MARK_AI_CHAT_AS_READ: 'MARK_AI_CHAT_AS_READ' as const,
-   MARK_AI_CHAT_AS_UNREAD: 'MARK_AI_CHAT_AS_UNREAD' as const,
    MERGE_MULTIPLE_RECORDS: 'MERGE_MULTIPLE_RECORDS' as const,
    MERGE_WITH_RECORD: 'MERGE_WITH_RECORD' as const,
    NAVIGATE_TO_NEXT_RECORD: 'NAVIGATE_TO_NEXT_RECORD' as const,
    NAVIGATE_TO_PREVIOUS_RECORD: 'NAVIGATE_TO_PREVIOUS_RECORD' as const,
    NAVIGATION: 'NAVIGATION' as const,
-   NEW_AI_CHAT: 'NEW_AI_CHAT' as const,
    REMOVE_FROM_FAVORITES: 'REMOVE_FROM_FAVORITES' as const,
-   REOPEN_AI_CHAT: 'REOPEN_AI_CHAT' as const,
    REPLY_TO_EMAIL_THREAD: 'REPLY_TO_EMAIL_THREAD' as const,
    RESTORE_MULTIPLE_RECORDS: 'RESTORE_MULTIPLE_RECORDS' as const,
    RESTORE_RECORDS: 'RESTORE_RECORDS' as const,
    RESTORE_SINGLE_RECORD: 'RESTORE_SINGLE_RECORD' as const,
-   RETRY_WORKFLOW_RUN: 'RETRY_WORKFLOW_RUN' as const,
    SAVE_DASHBOARD_LAYOUT: 'SAVE_DASHBOARD_LAYOUT' as const,
    SEARCH_RECORDS: 'SEARCH_RECORDS' as const,
    SEARCH_RECORDS_FALLBACK: 'SEARCH_RECORDS_FALLBACK' as const,
-   SEE_ACTIVE_VERSION_WORKFLOW: 'SEE_ACTIVE_VERSION_WORKFLOW' as const,
    SEE_DELETED_RECORDS: 'SEE_DELETED_RECORDS' as const,
-   SEE_RUNS_WORKFLOW: 'SEE_RUNS_WORKFLOW' as const,
-   SEE_RUNS_WORKFLOW_VERSION: 'SEE_RUNS_WORKFLOW_VERSION' as const,
-   SEE_VERSIONS_WORKFLOW: 'SEE_VERSIONS_WORKFLOW' as const,
-   SEE_VERSIONS_WORKFLOW_VERSION: 'SEE_VERSIONS_WORKFLOW_VERSION' as const,
-   SEE_VERSION_WORKFLOW_RUN: 'SEE_VERSION_WORKFLOW_RUN' as const,
-   SEE_WORKFLOW_WORKFLOW_RUN: 'SEE_WORKFLOW_WORKFLOW_RUN' as const,
-   SEE_WORKFLOW_WORKFLOW_VERSION: 'SEE_WORKFLOW_WORKFLOW_VERSION' as const,
    SEND_MESSAGE_CAMPAIGN: 'SEND_MESSAGE_CAMPAIGN' as const,
    SEND_MESSAGE_CAMPAIGN_TEST: 'SEND_MESSAGE_CAMPAIGN_TEST' as const,
    SHARE_RECORD: 'SHARE_RECORD' as const,
-   SNOOZE_AI_CHAT: 'SNOOZE_AI_CHAT' as const,
-   STOP_WORKFLOW_RUN: 'STOP_WORKFLOW_RUN' as const,
-   SUBSCRIBE_TO_AI_CHAT: 'SUBSCRIBE_TO_AI_CHAT' as const,
-   TEST_WORKFLOW: 'TEST_WORKFLOW' as const,
-   TIDY_UP_WORKFLOW: 'TIDY_UP_WORKFLOW' as const,
-   TOGGLE_WORKFLOW_VISIBILITY: 'TOGGLE_WORKFLOW_VISIBILITY' as const,
-   TRIGGER_WORKFLOW_VERSION: 'TRIGGER_WORKFLOW_VERSION' as const,
-   UNSUBSCRIBE_FROM_AI_CHAT: 'UNSUBSCRIBE_FROM_AI_CHAT' as const,
-   UPDATE_MULTIPLE_RECORDS: 'UPDATE_MULTIPLE_RECORDS' as const,
-   USE_AS_DRAFT_WORKFLOW_VERSION: 'USE_AS_DRAFT_WORKFLOW_VERSION' as const,
-   VIEW_PREVIOUS_AI_CHATS: 'VIEW_PREVIOUS_AI_CHATS' as const
+   UPDATE_MULTIPLE_RECORDS: 'UPDATE_MULTIPLE_RECORDS' as const
 }
 
 export const enumFeatureFlagKey = {
@@ -10047,16 +8703,7 @@ export const enumMetadataWritability = {
    SYSTEM: 'SYSTEM' as const
 }
 
-export const enumModelFamily = {
-   CLAUDE: 'CLAUDE' as const,
-   GEMINI: 'GEMINI' as const,
-   GPT: 'GPT' as const,
-   GROK: 'GROK' as const,
-   MISTRAL: 'MISTRAL' as const
-}
-
 export const enumNavigationMenuItemType = {
-   AGENT_CHAT_CHANNEL: 'AGENT_CHAT_CHANNEL' as const,
    FOLDER: 'FOLDER' as const,
    LINK: 'LINK' as const,
    OBJECT: 'OBJECT' as const,
@@ -10122,18 +8769,14 @@ export const enumPageLayoutWidgetVerticalListHeightBehavior = {
 }
 
 export const enumPermissionFlagType = {
-   AI: 'AI' as const,
-   AI_SETTINGS: 'AI_SETTINGS' as const,
    API_KEYS_AND_WEBHOOKS: 'API_KEYS_AND_WEBHOOKS' as const,
    APPLICATIONS: 'APPLICATIONS' as const,
    BILLING: 'BILLING' as const,
-   CODE_INTERPRETER_TOOL: 'CODE_INTERPRETER_TOOL' as const,
    CONNECTED_ACCOUNTS: 'CONNECTED_ACCOUNTS' as const,
    CREATE_CALENDAR_EVENT_TOOL: 'CREATE_CALENDAR_EVENT_TOOL' as const,
    DATA_MODEL: 'DATA_MODEL' as const,
    DOWNLOAD_FILE: 'DOWNLOAD_FILE' as const,
    EXPORT_CSV: 'EXPORT_CSV' as const,
-   HTTP_REQUEST_TOOL: 'HTTP_REQUEST_TOOL' as const,
    IMPERSONATE: 'IMPERSONATE' as const,
    IMPORT_CSV: 'IMPORT_CSV' as const,
    LAYOUTS: 'LAYOUTS' as const,
@@ -10145,7 +8788,6 @@ export const enumPermissionFlagType = {
    SSO_BYPASS: 'SSO_BYPASS' as const,
    UPLOAD_FILE: 'UPLOAD_FILE' as const,
    VIEWS: 'VIEWS' as const,
-   WORKFLOWS: 'WORKFLOWS' as const,
    WORKSPACE: 'WORKSPACE' as const,
    WORKSPACE_MEMBERS: 'WORKSPACE_MEMBERS' as const
 }
@@ -10153,11 +8795,6 @@ export const enumPermissionFlagType = {
 export const enumRelationType = {
    MANY_TO_ONE: 'MANY_TO_ONE' as const,
    ONE_TO_MANY: 'ONE_TO_MANY' as const
-}
-
-export const enumRunAgentMessageRole = {
-   assistant: 'assistant' as const,
-   user: 'user' as const
 }
 
 export const enumSettingsMenuItemScope = {
@@ -10238,8 +8875,6 @@ export const enumWidgetConfigurationType = {
    CALENDAR: 'CALENDAR' as const,
    CALL_RECORDING_SUMMARY: 'CALL_RECORDING_SUMMARY' as const,
    CALL_RECORDING_TRANSCRIPT: 'CALL_RECORDING_TRANSCRIPT' as const,
-   CHAT: 'CHAT' as const,
-   CHAT_THREADS: 'CHAT_THREADS' as const,
    EMAILS: 'EMAILS' as const,
    EMAIL_THREAD: 'EMAIL_THREAD' as const,
    FIELD: 'FIELD' as const,
@@ -10258,18 +8893,13 @@ export const enumWidgetConfigurationType = {
    STANDALONE_RICH_TEXT: 'STANDALONE_RICH_TEXT' as const,
    TASKS: 'TASKS' as const,
    TIMELINE: 'TIMELINE' as const,
-   VIEW: 'VIEW' as const,
-   WORKFLOW: 'WORKFLOW' as const,
-   WORKFLOW_RUN: 'WORKFLOW_RUN' as const,
-   WORKFLOW_VERSION: 'WORKFLOW_VERSION' as const
+   VIEW: 'VIEW' as const
 }
 
 export const enumWidgetType = {
    CALENDAR: 'CALENDAR' as const,
    CALL_RECORDING_SUMMARY: 'CALL_RECORDING_SUMMARY' as const,
    CALL_RECORDING_TRANSCRIPT: 'CALL_RECORDING_TRANSCRIPT' as const,
-   CHAT: 'CHAT' as const,
-   CHAT_THREADS: 'CHAT_THREADS' as const,
    EMAILS: 'EMAILS' as const,
    EMAIL_THREAD: 'EMAIL_THREAD' as const,
    FIELD: 'FIELD' as const,
@@ -10287,10 +8917,7 @@ export const enumWidgetType = {
    STANDALONE_RICH_TEXT: 'STANDALONE_RICH_TEXT' as const,
    TASKS: 'TASKS' as const,
    TIMELINE: 'TIMELINE' as const,
-   VIEW: 'VIEW' as const,
-   WORKFLOW: 'WORKFLOW' as const,
-   WORKFLOW_RUN: 'WORKFLOW_RUN' as const,
-   WORKFLOW_VERSION: 'WORKFLOW_VERSION' as const
+   VIEW: 'VIEW' as const
 }
 
 export const enumWorkspaceActivationStatus = {
@@ -10333,16 +8960,4 @@ export const enumWorkspaceMemberTimeFormatEnum = {
    HOUR_12: 'HOUR_12' as const,
    HOUR_24: 'HOUR_24' as const,
    SYSTEM: 'SYSTEM' as const
-}
-
-export const enumWorkspacePersonEnrichmentOutcome = {
-   matched: 'matched' as const,
-   transientError: 'transientError' as const,
-   unavailable: 'unavailable' as const
-}
-
-export const enumWorkspaceSetupChatOutcome = {
-   ALREADY_STARTED: 'ALREADY_STARTED' as const,
-   STARTED: 'STARTED' as const,
-   UNAVAILABLE: 'UNAVAILABLE' as const
 }

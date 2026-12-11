@@ -178,9 +178,6 @@ export class LogicFunctionFromSourceService {
           existingLogicFunction.databaseEventTriggerSettings,
         httpRouteTriggerSettings:
           existingLogicFunction.httpRouteTriggerSettings,
-        toolTriggerSettings: existingLogicFunction.toolTriggerSettings,
-        workflowActionTriggerSettings:
-          existingLogicFunction.workflowActionTriggerSettings,
         applicationUniversalIdentifier:
           ownerFlatApplication.universalIdentifier,
       });

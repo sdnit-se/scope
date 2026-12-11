@@ -175,19 +175,6 @@ export const StandalonePageIframe: Story = {
   },
 };
 
-export const FlushWorkflow: Story = {
-  args: {
-    widgetType: WidgetType.WORKFLOW,
-  },
-  play: async ({ canvasElement }) => {
-    const content = getWidgetContent(canvasElement);
-
-    await waitFor(() =>
-      expect(getComputedStyle(content).paddingTop).toBe('0px'),
-    );
-  },
-};
-
 export const FlushTasks: Story = {
   args: {
     widgetType: WidgetType.TASKS,

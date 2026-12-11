@@ -2,16 +2,13 @@ import { currentUserState } from '@/auth/states/currentUserState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
 import { canManageFeatureFlagsState } from '@/client-config/states/canManageFeatureFlagsState';
 import { labPublicFeatureFlagsState } from '@/client-config/states/labPublicFeatureFlagsState';
-import { AI_ADMIN_PATH } from '@/settings/admin-panel/ai/constants/AiAdminPath';
 import { useApolloAdminClient } from '@/settings/admin-panel/apollo/hooks/useApolloAdminClient';
 import { SettingsAdminWorkspaceContent } from '@/settings/admin-panel/components/SettingsAdminWorkspaceContent';
 import { SETTINGS_ADMIN_FEATURE_FLAG_METADATA } from '@/settings/admin-panel/constants/SettingsAdminFeatureFlagMetadata';
-import { GET_ADMIN_WORKSPACE_CHAT_THREADS } from '@/settings/admin-panel/graphql/queries/getAdminWorkspaceChatThreads';
 import { WORKSPACE_LOOKUP_ADMIN_PANEL } from '@/settings/admin-panel/graphql/queries/workspaceLookupAdminPanel';
 import { useAdminUpdateFeatureFlag } from '@/settings/admin-panel/hooks/useAdminUpdateFeatureFlag';
 import { useHandleImpersonate } from '@/settings/admin-panel/hooks/useHandleImpersonate';
 import { SettingsPageContainer } from '@/settings/components/SettingsPageContainer';
-import { SettingsSectionSkeletonLoader } from '@/settings/components/SettingsSectionSkeletonLoader';
 import { SettingsSkeletonLoader } from '@/settings/components/SettingsSkeletonLoader';
 import {
   SettingsTableListSection,
@@ -43,21 +40,18 @@ import { Section } from 'twenty-ui/components/layout';
 import {
   IconEyeShare,
   IconFlag,
-  IconMessage,
   IconSettings2,
   IconUsers,
 } from 'twenty-ui/icon';
 import { Avatar, Status } from 'twenty-ui/primitives/data-display';
 import { Button, Switch } from 'twenty-ui/primitives/input';
 import { Tabs } from 'twenty-ui/primitives/navigation';
-import { Card } from 'twenty-ui/primitives/surfaces';
 import { OverflowingTextWithTooltip } from 'twenty-ui/primitives/typography';
 import { themeCssVariables } from 'twenty-ui/theme';
 import {
   GetUpgradeStatusDocument,
   UpdateWorkspaceFeatureFlagDocument,
   type FeatureFlagKey,
-  type GetAdminWorkspaceChatThreadsQuery,
   type WorkspaceLookupAdminPanelQuery,
 } from '~/generated-admin/graphql';
 import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
@@ -72,7 +66,6 @@ const WORKSPACE_DETAIL_TAB_IDS = {
   INFO: 'info',
   MEMBERS: 'members',
   FEATURE_FLAGS: 'feature-flags',
-  CHATS: 'chats',
 };
 
 export const SettingsAdminWorkspaceDetail = () => {
@@ -109,18 +102,6 @@ export const SettingsAdminWorkspaceDetail = () => {
 
   const effectiveTabId = activeTabId || WORKSPACE_DETAIL_TAB_IDS.INFO;
 
-  const { data: threadsData, loading: isLoadingThreads } =
-    useQuery<GetAdminWorkspaceChatThreadsQuery>(
-      GET_ADMIN_WORKSPACE_CHAT_THREADS,
-      {
-        client: apolloAdminClient,
-        variables: { workspaceId },
-        skip:
-          !workspaceId ||
-          !workspace?.allowImpersonation ||
-          effectiveTabId !== WORKSPACE_DETAIL_TAB_IDS.CHATS,
-      },
-    );
   const { data: workspaceUpgradeStatusData } = useQuery(
     GetUpgradeStatusDocument,
     {
@@ -130,8 +111,6 @@ export const SettingsAdminWorkspaceDetail = () => {
       fetchPolicy: 'network-only',
     },
   );
-
-  const threads = threadsData?.getAdminWorkspaceChatThreads ?? [];
 
   const handleFeatureFlagUpdate = async (
     featureFlag: FeatureFlagKey,
@@ -183,15 +162,6 @@ export const SettingsAdminWorkspaceDetail = () => {
             id: WORKSPACE_DETAIL_TAB_IDS.FEATURE_FLAGS,
             title: t`Feature Flags`,
             Icon: IconFlag,
-          },
-        ]
-      : []),
-    ...(workspace?.allowImpersonation
-      ? [
-          {
-            id: WORKSPACE_DETAIL_TAB_IDS.CHATS,
-            title: t`Chats`,
-            Icon: IconMessage,
           },
         ]
       : []),
@@ -301,10 +271,6 @@ export const SettingsAdminWorkspaceDetail = () => {
           {
             children: t`Other`,
             href: getSettingsPath(SettingsPath.AdminPanel),
-          },
-          {
-            children: t`Admin Panel - AI`,
-            href: AI_ADMIN_PATH,
           },
           {
             children: workspaceName,
@@ -426,60 +392,6 @@ export const SettingsAdminWorkspaceDetail = () => {
                   columns={featureFlagColumns}
                 />
               )}
-
-            {effectiveTabId === WORKSPACE_DETAIL_TAB_IDS.CHATS && (
-              <Section.Root>
-                <Section.Header
-                  title={t`Chat Sessions`}
-                  description={t`AI chat threads for this workspace`}
-                />
-                {isLoadingThreads ? (
-                  <SettingsSectionSkeletonLoader />
-                ) : threads.length === 0 ? (
-                  <Card.Root>
-                    <TableRow gridTemplateColumns="1fr">
-                      <TableCell
-                        color={themeCssVariables.font.color.tertiary}
-                        align="center"
-                      >
-                        {t`No chat threads found.`}
-                      </TableCell>
-                    </TableRow>
-                  </Card.Root>
-                ) : (
-                  <Table>
-                    <TableRow gridTemplateColumns="1fr 120px 120px">
-                      <TableHeader>{t`Title`}</TableHeader>
-                      <TableHeader align="right">{t`Messages`}</TableHeader>
-                      <TableHeader align="right">{t`Updated`}</TableHeader>
-                    </TableRow>
-                    {threads.map((thread) => (
-                      <TableRow
-                        key={thread.id}
-                        gridTemplateColumns="1fr 120px 120px"
-                        to={getSettingsPath(
-                          SettingsPath.AdminPanelWorkspaceChatThread,
-                          {
-                            workspaceId: workspaceId ?? '',
-                            threadId: thread.id,
-                          },
-                        )}
-                      >
-                        <TableCell color={themeCssVariables.font.color.primary}>
-                          {thread.title || t`Untitled`}
-                        </TableCell>
-                        <TableCell align="right">
-                          {thread.messageCount}
-                        </TableCell>
-                        <TableCell align="right">
-                          {new Date(thread.updatedAt).toLocaleDateString()}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </Table>
-                )}
-              </Section.Root>
-            )}
           </SettingsPageContainer>
         </Tabs.Panel>
       </SettingsPageLayout>

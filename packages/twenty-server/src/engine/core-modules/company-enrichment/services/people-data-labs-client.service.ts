@@ -6,11 +6,9 @@ import { isDefined, isPlainObject } from 'twenty-shared/utils';
 
 import { PEOPLE_DATA_LABS_BASE_URL } from 'src/engine/core-modules/company-enrichment/constants/people-data-labs-base-url.constant';
 import { PEOPLE_DATA_LABS_COMPANY_MIN_LIKELIHOOD } from 'src/engine/core-modules/company-enrichment/constants/people-data-labs-company-min-likelihood.constant';
-import { PEOPLE_DATA_LABS_PERSON_MIN_LIKELIHOOD } from 'src/engine/core-modules/company-enrichment/constants/people-data-labs-person-min-likelihood.constant';
 import { PEOPLE_DATA_LABS_REQUEST_TIMEOUT_MS } from 'src/engine/core-modules/company-enrichment/constants/people-data-labs-request-timeout-ms.constant';
 import { type PeopleDataLabsCompanyData } from 'src/engine/core-modules/company-enrichment/types/people-data-labs-company-data.type';
 import { type PeopleDataLabsEnrichResult } from 'src/engine/core-modules/company-enrichment/types/people-data-labs-enrich-result.type';
-import { type PeopleDataLabsPersonData } from 'src/engine/core-modules/company-enrichment/types/people-data-labs-person-data.type';
 import { isTransientPeopleDataLabsStatus } from 'src/engine/core-modules/company-enrichment/utils/is-transient-people-data-labs-status.util';
 import { parsePeopleDataLabsResponseItem } from 'src/engine/core-modules/company-enrichment/utils/parse-people-data-labs-response-item.util';
 import { SecureHttpClientService } from 'src/engine/core-modules/secure-http-client/secure-http-client.service';
@@ -45,19 +43,6 @@ export class PeopleDataLabsClientService {
         min_likelihood: PEOPLE_DATA_LABS_COMPANY_MIN_LIKELIHOOD,
       },
       requestedMinLikelihood: PEOPLE_DATA_LABS_COMPANY_MIN_LIKELIHOOD,
-    });
-  }
-
-  async enrichPersonByEmail(
-    email: string,
-  ): Promise<PeopleDataLabsEnrichResult<PeopleDataLabsPersonData>> {
-    return this.enrich({
-      path: '/person/enrich',
-      params: {
-        email,
-        min_likelihood: PEOPLE_DATA_LABS_PERSON_MIN_LIKELIHOOD,
-      },
-      requestedMinLikelihood: PEOPLE_DATA_LABS_PERSON_MIN_LIKELIHOOD,
     });
   }
 

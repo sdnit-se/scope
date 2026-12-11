@@ -4,5 +4,4 @@ export interface MessageQueueWorkerOptions {
   rateLimit?: { max: number; durationMs: number };
   lockDuration?: number;
   maxStalledCount?: number;
-  boundedShutdownDrain?: boolean;
 }

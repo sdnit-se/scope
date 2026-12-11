@@ -42,7 +42,6 @@ export class NavigationMenuItemAccessService {
           setting: PermissionFlagType.LAYOUTS,
           apiKeyId,
           applicationId,
-          agentId,
         });
 
       if (!hasPermission) {
@@ -91,7 +90,6 @@ export class NavigationMenuItemAccessService {
           setting: PermissionFlagType.LAYOUTS,
           apiKeyId,
           applicationId,
-          agentId,
         });
 
       if (!hasPermission) {
@@ -147,7 +145,6 @@ export class NavigationMenuItemAccessService {
           setting: PermissionFlagType.LAYOUTS,
           apiKeyId,
           applicationId,
-          agentId,
         });
 
       if (!hasPermission) {

@@ -2,10 +2,7 @@ import { findApplicationRegistrationVariables } from 'test/integration/metadata/
 import { findApplicationRegistrationByUniversalIdentifier } from 'test/integration/metadata/suites/application-registration/utils/find-application-registration-by-universal-identifier.util';
 import { findApplicationRegistrationStats } from 'test/integration/metadata/suites/application-registration/utils/find-application-registration-stats.util';
 import { findApplicationRegistrationTarballUrl } from 'test/integration/metadata/suites/application-registration/utils/find-application-registration-tarball-url.util';
-import { findManyApplicationRegistrations } from 'test/integration/metadata/suites/application-registration/utils/find-many-application-registrations.util';
 import { findOneApplicationRegistration } from 'test/integration/metadata/suites/application-registration/utils/find-one-application-registration.util';
-import { findAgents } from 'test/integration/metadata/suites/agent/utils/find-agents.util';
-import { findOneAgent } from 'test/integration/metadata/suites/agent/utils/find-one-agent.util';
 import { cleanupApplicationAndAppRegistration } from 'test/integration/metadata/suites/application/utils/cleanup-application-and-app-registration.util';
 import { exportApplication } from 'test/integration/metadata/suites/application/utils/export-application.util';
 import { runApplicationHealthCheck } from 'test/integration/metadata/suites/application/utils/run-application-health-check.util';
@@ -15,12 +12,7 @@ import {
 } from 'test/integration/metadata/suites/application/utils/setup-application-with-resources.util';
 import { findApplicationConnectedAccounts } from 'test/integration/metadata/suites/connected-account/utils/find-application-connected-accounts.util';
 import { findApplicationConnectionProviders } from 'test/integration/metadata/suites/connection-provider/utils/find-application-connection-providers.util';
-import { findFrontComponents } from 'test/integration/metadata/suites/front-component/utils/find-front-components.util';
-import { executeLogicFunction } from 'test/integration/metadata/suites/logic-function/utils/execute-logic-function.util';
-import { findManyLogicFunctions } from 'test/integration/metadata/suites/logic-function/utils/find-many-logic-functions.util';
 import { findOneLogicFunction } from 'test/integration/metadata/suites/logic-function/utils/find-one-logic-function.util';
-import { findSkill } from 'test/integration/metadata/suites/skill/utils/find-skill.util';
-import { findSkills } from 'test/integration/metadata/suites/skill/utils/find-skills.util';
 import { generateAppleAdminApplicationTokenPair } from 'test/integration/utils/generate-apple-admin-application-token-pair.util';
 import { generateApplicationTokenPair } from 'test/integration/utils/generate-application-token-pair.util';
 import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
@@ -200,21 +192,6 @@ const endpointTestCases: EachTestingContext<EndpointTestContext>[] = [
     },
   },
   {
-    title: 'executeOneLogicFunction',
-    context: {
-      requiresUser: true,
-      expectToReach: async ({ application, token }) => {
-        const { data } = await executeLogicFunction({
-          input: { id: application.workflowActionLogicFunctionId, payload: {} },
-          token,
-          expectToFail: false,
-        });
-
-        expect(data.executeOneLogicFunction.data).toEqual({ ran: true });
-      },
-    },
-  },
-  {
     title: 'runApplicationHealthCheck',
     context: {
       expectToReach: async ({ application, token }) => {
@@ -256,34 +233,6 @@ const endpointTestCases: EachTestingContext<EndpointTestContext>[] = [
         });
 
         expect(data.applicationConnectedAccounts).toEqual([]);
-      },
-    },
-  },
-  {
-    title: 'findOneAgent',
-    context: {
-      expectToReach: async ({ application, token }) => {
-        const { data } = await findOneAgent({
-          input: { id: application.agentId },
-          token,
-          expectToFail: false,
-        });
-
-        expect(data.findOneAgent.id).toBe(application.agentId);
-      },
-    },
-  },
-  {
-    title: 'skill',
-    context: {
-      expectToReach: async ({ application, token }) => {
-        const { data } = await findSkill({
-          input: { id: application.skillId },
-          token,
-          expectToFail: false,
-        });
-
-        expect(data.skill.id).toBe(application.skillId);
       },
     },
   },
@@ -366,51 +315,4 @@ describe('Application resource access should succeed', () => {
       });
     },
   );
-
-  it('should list every application items from an admin session', async () => {
-    const { application, otherApplication } = globalTestContext;
-    const applicationIds = [application.id, otherApplication.id];
-
-    const [
-      { data: registrationsData },
-      { data: logicFunctionsData },
-      { data: frontComponentsData },
-      { data: agentsData },
-      { data: skillsData },
-    ] = await Promise.all([
-      findManyApplicationRegistrations({ expectToFail: false }),
-      findManyLogicFunctions({ expectToFail: false }),
-      findFrontComponents({ expectToFail: false }),
-      findAgents({ input: undefined, expectToFail: false }),
-      findSkills({ input: undefined, expectToFail: false }),
-    ]);
-
-    expect(
-      registrationsData.findManyApplicationRegistrations.map(({ id }) => id),
-    ).toEqual(
-      expect.arrayContaining([
-        application.applicationRegistrationId,
-        otherApplication.applicationRegistrationId,
-      ]),
-    );
-    expect(
-      logicFunctionsData.findManyLogicFunctions.map(({ id }) => id),
-    ).toEqual(
-      expect.arrayContaining([
-        application.logicFunctionId,
-        otherApplication.logicFunctionId,
-      ]),
-    );
-    expect(
-      frontComponentsData.frontComponents.map(
-        ({ applicationId }) => applicationId,
-      ),
-    ).toEqual(expect.arrayContaining(applicationIds));
-    expect(
-      agentsData.findManyAgents.map(({ applicationId }) => applicationId),
-    ).toEqual(expect.arrayContaining(applicationIds));
-    expect(skillsData.skills.map(({ applicationId }) => applicationId)).toEqual(
-      expect.arrayContaining(applicationIds),
-    );
-  });
 });

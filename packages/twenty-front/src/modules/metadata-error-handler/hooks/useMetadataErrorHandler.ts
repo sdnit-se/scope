@@ -37,8 +37,6 @@ export const useMetadataErrorHandler = () => {
     fieldPermission: t`field permission`,
     role: t`role`,
     roleTarget: t`role target`,
-    agent: t`agent`,
-    skill: t`skill`,
     pageLayout: t`page layout`,
     pageLayoutTab: t`page layout tab`,
     pageLayoutWidget: t`page layout widget`,
@@ -47,7 +45,6 @@ export const useMetadataErrorHandler = () => {
     frontComponent: t`front component`,
     navigationMenuItem: t`navigation menu item`,
     webhook: t`webhook`,
-    mcpServer: t`MCP server`,
     viewSort: t`view sort`,
     applicationVariable: t`application variable`,
     connectionProvider: t`connection provider`,
@@ -55,10 +52,6 @@ export const useMetadataErrorHandler = () => {
     searchFieldMetadata: t`search field metadata`,
     timelineActivityType: t`timeline activity type`,
     settingsMenuItem: t`settings menu item`,
-    workflow: t`workflow`,
-    workflowVersion: t`workflow version`,
-    agentChatChannel: t`channel`,
-    agentChatChannelRole: t`channel role`,
   } as const satisfies Record<AllMetadataName, string>;
 
   const handleMetadataError = (

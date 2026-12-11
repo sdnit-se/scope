@@ -30,8 +30,6 @@ export const optimisticallyApplyDeleteActionOnAllFlatEntityMaps = ({
     case 'viewFilter':
     case 'role':
     case 'roleTarget':
-    case 'agent':
-    case 'skill':
     case 'pageLayout':
     case 'pageLayoutWidget':
     case 'pageLayoutTab':
@@ -43,15 +41,10 @@ export const optimisticallyApplyDeleteActionOnAllFlatEntityMaps = ({
     case 'objectPermission':
     case 'fieldPermission':
     case 'webhook':
-    case 'mcpServer':
     case 'applicationVariable':
-    case 'workflow':
-    case 'workflowVersion':
     case 'connectionProvider':
     case 'messagingProvider':
     case 'timelineActivityType':
-    case 'agentChatChannel':
-    case 'agentChatChannelRole':
     case 'settingsMenuItem':
     case 'searchFieldMetadata': {
       const flatEntityToDelete = findFlatEntityByIdInFlatEntityMapsOrThrow<

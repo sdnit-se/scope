@@ -142,7 +142,6 @@ export class WorkspaceOrmManager {
       roleIdsWithAllRecordsAccess,
       userWorkspaceRoleMap,
       apiKeyRoleMap,
-      flatRoleTargetByAgentIdMaps,
       flatApplicationMaps,
     } = await this.workspaceCacheService.getOrRecompute(workspaceId, [
       'flatObjectMetadataMaps',
@@ -153,7 +152,6 @@ export class WorkspaceOrmManager {
       'roleIdsWithAllRecordsAccess',
       'userWorkspaceRoleMap',
       'apiKeyRoleMap',
-      'flatRoleTargetByAgentIdMaps',
       'flatApplicationMaps',
     ]);
 
@@ -171,7 +169,6 @@ export class WorkspaceOrmManager {
       roleIdsWithAllRecordsAccess,
       userWorkspaceRoleMap,
       apiKeyRoleMap,
-      flatRoleTargetByAgentIdMaps,
       flatApplicationMaps,
     };
   }
@@ -205,7 +202,6 @@ export class WorkspaceOrmManager {
       roleIdsWithAllRecordsAccess: [],
       userWorkspaceRoleMap: {},
       apiKeyRoleMap: {},
-      flatRoleTargetByAgentIdMaps: {},
       flatApplicationMaps: { byId: {}, idByUniversalIdentifier: {} },
     };
   }

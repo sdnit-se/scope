@@ -1,6 +1,3 @@
-import { aiModelTiersState } from '@/client-config/states/aiModelTiersState';
-import { aiEvaluationModelsState } from '@/client-config/states/aiEvaluationModelsState';
-import { aiModelsState } from '@/client-config/states/aiModelsState';
 import { apiConfigState } from '@/client-config/states/apiConfigState';
 import { onboardingConfigState } from '@/client-config/states/onboardingConfigState';
 import { appVersionState } from '@/client-config/states/appVersionState';
@@ -24,7 +21,6 @@ import { maintenanceModeState } from '@/client-config/states/maintenanceModeStat
 import { isMicrosoftCalendarEnabledState } from '@/client-config/states/isMicrosoftCalendarEnabledState';
 import { isMicrosoftMessagingEnabledState } from '@/client-config/states/isMicrosoftMessagingEnabledState';
 import { isMultiWorkspaceEnabledState } from '@/client-config/states/isMultiWorkspaceEnabledState';
-import { isOnboardingAiChatEnabledState } from '@/client-config/states/isOnboardingAiChatEnabledState';
 import { labPublicFeatureFlagsState } from '@/client-config/states/labPublicFeatureFlagsState';
 import { sentryConfigState } from '@/client-config/states/sentryConfigState';
 import { supportChatState } from '@/client-config/states/supportChatState';
@@ -51,9 +47,6 @@ export const useClientConfig = (): UseClientConfigResult => {
   const setIsAnalyticsEnabled = useSetAtomState(isAnalyticsEnabledState);
   const setDomainConfiguration = useSetAtomState(domainConfigurationState);
   const setAuthProviders = useSetAtomState(authProvidersState);
-  const setAiModels = useSetAtomState(aiModelsState);
-  const setAiEvaluationModels = useSetAtomState(aiEvaluationModelsState);
-  const setAiModelTiers = useSetAtomState(aiModelTiersState);
 
   const setIsDeveloperDefaultSignInPrefilled = useSetAtomState(
     isDeveloperDefaultSignInPrefilledState,
@@ -129,10 +122,6 @@ export const useClientConfig = (): UseClientConfigResult => {
 
   const setIsDDLLocked = useSetAtomState(isDDLLockedState);
 
-  const setIsOnboardingAiChatEnabled = useSetAtomState(
-    isOnboardingAiChatEnabledState,
-  );
-
   const setMaintenanceMode = useSetAtomState(maintenanceModeState);
 
   const setAppVersion = useSetAtomState(appVersionState);
@@ -166,9 +155,6 @@ export const useClientConfig = (): UseClientConfigResult => {
           password: clientConfig.authProviders.password,
           magicLink: false,
         });
-        setAiModels(clientConfig.aiModels ?? []);
-        setAiEvaluationModels(clientConfig.aiEvaluationModels ?? []);
-        setAiModelTiers(clientConfig.aiModelTiers ?? []);
         setIsAnalyticsEnabled(clientConfig.analyticsEnabled);
         setIsDeveloperDefaultSignInPrefilled(clientConfig.signInPrefilled);
         setIsMultiWorkspaceEnabled(clientConfig.isMultiWorkspaceEnabled);
@@ -227,9 +213,6 @@ export const useClientConfig = (): UseClientConfigResult => {
           clientConfig?.isClickHouseConfigured ?? false,
         );
         setIsDDLLocked(clientConfig?.isWorkspaceSchemaDDLLocked ?? false);
-        setIsOnboardingAiChatEnabled(
-          clientConfig?.isOnboardingAiChatEnabled ?? false,
-        );
         setMaintenanceMode(clientConfig?.maintenance ?? null);
       } catch (err) {
         const error =
@@ -246,9 +229,6 @@ export const useClientConfig = (): UseClientConfigResult => {
       }
     },
     [
-      setAiModels,
-      setAiEvaluationModels,
-      setAiModelTiers,
       setApiConfig,
       setOnboardingConfig,
       setAppVersion,
@@ -271,7 +251,6 @@ export const useClientConfig = (): UseClientConfigResult => {
       setIsMultiWorkspaceEnabled,
       setIsClickHouseConfigured,
       setIsDDLLocked,
-      setIsOnboardingAiChatEnabled,
       setLabPublicFeatureFlags,
       setMaintenanceMode,
       setIsMicrosoftCalendarEnabled,

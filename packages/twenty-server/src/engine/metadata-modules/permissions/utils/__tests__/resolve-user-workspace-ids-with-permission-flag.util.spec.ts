@@ -9,7 +9,7 @@ import { type FlatRoleMaps } from 'src/engine/metadata-modules/flat-role/types/f
 import { resolveUserWorkspaceIdsWithPermissionFlag } from 'src/engine/metadata-modules/permissions/utils/resolve-user-workspace-ids-with-permission-flag.util';
 
 const buildInput = ({
-  permissionFlag = PermissionFlagType.WORKFLOWS,
+  permissionFlag = PermissionFlagType.ROLES,
   roles = [],
   roleTargets = [],
 }: {
@@ -100,22 +100,6 @@ describe('resolveUserWorkspaceIdsWithPermissionFlag', () => {
     ).toEqual([]);
   });
 
-  it('includes members of a role granted the flag', () => {
-    expect(
-      resolveUserWorkspaceIdsWithPermissionFlag(
-        buildInput({
-          roles: [
-            {
-              id: 'role-1',
-              grantedPermissionFlag: PermissionFlagType.WORKFLOWS,
-            },
-          ],
-          roleTargets: [{ roleId: 'role-1', userWorkspaceId: 'uw-1' }],
-        }),
-      ),
-    ).toEqual(['uw-1']);
-  });
-
   it('includes members of a role that can update all settings', () => {
     expect(
       resolveUserWorkspaceIdsWithPermissionFlag(
@@ -125,37 +109,6 @@ describe('resolveUserWorkspaceIdsWithPermissionFlag', () => {
         }),
       ),
     ).toEqual(['uw-admin']);
-  });
-
-  it('uses the tool base permission for a tool flag', () => {
-    const roles = [
-      { id: 'tool-role', canAccessAllTools: true },
-      { id: 'settings-role', canUpdateAllSettings: true },
-    ];
-    const roleTargets = [
-      { roleId: 'tool-role', userWorkspaceId: 'uw-tool' },
-      { roleId: 'settings-role', userWorkspaceId: 'uw-settings' },
-    ];
-
-    expect(
-      resolveUserWorkspaceIdsWithPermissionFlag(
-        buildInput({
-          permissionFlag: PermissionFlagType.VIEWS,
-          roles,
-          roleTargets,
-        }),
-      ),
-    ).toEqual(['uw-tool']);
-
-    expect(
-      resolveUserWorkspaceIdsWithPermissionFlag(
-        buildInput({
-          permissionFlag: PermissionFlagType.WORKFLOWS,
-          roles,
-          roleTargets,
-        }),
-      ),
-    ).toEqual(['uw-settings']);
   });
 
   it('ignores another flag and non-user targets, and deduplicates', () => {

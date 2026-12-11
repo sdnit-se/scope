@@ -38,7 +38,6 @@ export class AppConnectionAccessService {
           : PermissionFlagType.CONNECTED_ACCOUNTS,
         apiKeyId,
         applicationId,
-        agentId,
       });
 
     if (hasPermission) {

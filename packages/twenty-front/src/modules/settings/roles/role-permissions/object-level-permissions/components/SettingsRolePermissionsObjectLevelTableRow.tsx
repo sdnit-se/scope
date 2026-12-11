@@ -23,14 +23,12 @@ type SettingsRolePermissionsObjectLevelTableRowProps = {
   objectMetadataItem: EnrichedObjectMetadataItem;
   roleId: string;
   isEditable?: boolean;
-  fromAgentId?: string;
 };
 
 export const SettingsRolePermissionsObjectLevelTableRow = ({
   objectMetadataItem,
   roleId,
   isEditable = true,
-  fromAgentId,
 }: SettingsRolePermissionsObjectLevelTableRowProps) => {
   const theme = useTheme();
   const objectLabelPlural = objectMetadataItem.labelPlural;
@@ -39,13 +37,9 @@ export const SettingsRolePermissionsObjectLevelTableRow = ({
     objectMetadataId: objectMetadataItem.id,
   });
 
-  const navigationUrl = fromAgentId
-    ? `${navigationPath}?fromAgent=${fromAgentId}`
-    : navigationPath;
-
   return (
     <TableRow
-      to={isEditable ? navigationUrl : undefined}
+      to={isEditable ? navigationPath : undefined}
       gridAutoColumns={OBJECT_LEVEL_PERMISSION_TABLE_GRID_AUTO_COLUMNS}
     >
       <TableCell
@@ -88,7 +82,7 @@ export const SettingsRolePermissionsObjectLevelTableRow = ({
         <SettingsRolePermissionsObjectLevelTableRowOptionsDropdown
           roleId={roleId}
           objectMetadataId={objectMetadataItem.id}
-          objectPermissionDetailUrl={navigationUrl}
+          objectPermissionDetailUrl={navigationPath}
           isEditable={isEditable}
         />
       </TableCell>

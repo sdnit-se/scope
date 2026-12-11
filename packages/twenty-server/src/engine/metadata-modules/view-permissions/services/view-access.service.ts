@@ -109,7 +109,6 @@ export class ViewAccessService {
       userWorkspaceId,
       apiKeyId,
       applicationId,
-      agentId,
       setting: PermissionFlagType.VIEWS,
     });
   }

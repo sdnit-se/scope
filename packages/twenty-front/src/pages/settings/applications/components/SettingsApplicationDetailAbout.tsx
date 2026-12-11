@@ -1,4 +1,4 @@
-import { LazyMarkdownRenderer } from '@/ai/components/LazyMarkdownRenderer';
+import { LazyMarkdownRenderer } from '@/ui/display/markdown/components/LazyMarkdownRenderer';
 import {
   type DeveloperLinks,
   SettingsApplicationAboutSidebar,

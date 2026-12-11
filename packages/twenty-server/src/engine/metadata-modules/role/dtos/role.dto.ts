@@ -4,7 +4,6 @@ import { Relation } from 'typeorm';
 
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
 import { WorkspaceMemberDTO } from 'src/engine/core-modules/user/dtos/workspace-member.dto';
-import { AgentDTO } from 'src/engine/metadata-modules/ai/ai-agent/dtos/agent.dto';
 import { FieldPermissionDTO } from 'src/engine/metadata-modules/object-permission/dtos/field-permission.dto';
 import { ObjectPermissionDTO } from 'src/engine/metadata-modules/object-permission/dtos/object-permission.dto';
 import { RolePermissionFlagDTO } from 'src/engine/metadata-modules/role-permission-flag/dtos/role-permission-flag.dto';
@@ -52,9 +51,6 @@ export class RoleDTO {
   canBeAssignedToUsers: boolean;
 
   @Field({ nullable: false })
-  canBeAssignedToAgents: boolean;
-
-  @Field({ nullable: false })
   canBeAssignedToApiKeys: boolean;
 
   @HideField()
@@ -62,9 +58,6 @@ export class RoleDTO {
 
   @Field(() => [WorkspaceMemberDTO])
   workspaceMembers?: WorkspaceMemberDTO[];
-
-  @Field(() => [AgentDTO])
-  agents?: AgentDTO[];
 
   @Field(() => [ApiKeyForRoleDTO])
   apiKeys?: ApiKeyForRoleDTO[];
@@ -74,9 +67,6 @@ export class RoleDTO {
 
   @Field({ nullable: false })
   canAccessAllTools: boolean;
-
-  @Field({ nullable: false })
-  canAccessAllAgentChatChannels: boolean;
 
   @Field({ nullable: false })
   canReadAllObjectRecords: boolean;

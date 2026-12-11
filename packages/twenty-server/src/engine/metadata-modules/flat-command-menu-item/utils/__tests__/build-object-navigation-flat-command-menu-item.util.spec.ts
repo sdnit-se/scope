@@ -145,16 +145,6 @@ describe('buildObjectNavigationFlatCommandMenuItem', () => {
     expect(result.isPinned).toBe(false);
   });
 
-  it('should set null fields correctly', () => {
-    const result = buildObjectNavigationFlatCommandMenuItem(baseArgs);
-
-    expect(result.frontComponentId).toBeNull();
-    expect(result.frontComponentUniversalIdentifier).toBeNull();
-    expect(result.workflowVersionId).toBeNull();
-    expect(result.availabilityObjectMetadataId).toBeNull();
-    expect(result.availabilityObjectMetadataUniversalIdentifier).toBeNull();
-  });
-
   it('should set createdAt and updatedAt from the now parameter', () => {
     const result = buildObjectNavigationFlatCommandMenuItem(baseArgs);
 

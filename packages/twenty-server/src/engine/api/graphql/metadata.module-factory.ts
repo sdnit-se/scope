@@ -1,6 +1,5 @@
 import { type YogaDriverConfig } from '@graphql-yoga/nestjs';
 import * as Sentry from '@sentry/node';
-import GraphQLJSON from 'graphql-type-json';
 import { ApiPath } from 'twenty-shared/types';
 
 import { NodeEnvironment } from 'src/engine/core-modules/twenty-config/interfaces/node-environment.interface';
@@ -44,7 +43,6 @@ export const metadataModuleFactory = async (
     renderGraphiQL() {
       return renderApolloPlayground({ path: ApiPath.Metadata });
     },
-    resolvers: { JSON: GraphQLJSON },
     plugins: [
       ...(Sentry.isInitialized() ? [useSentryTracing()] : []),
       useGraphQLErrorHandlerHook({

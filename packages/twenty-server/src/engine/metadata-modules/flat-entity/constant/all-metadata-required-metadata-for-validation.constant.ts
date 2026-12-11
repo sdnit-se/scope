@@ -60,12 +60,7 @@ export const ALL_METADATA_REQUIRED_METADATA_FOR_VALIDATION = {
   role: {},
   roleTarget: {
     role: true,
-    agent: true,
   },
-  agent: {
-    role: true,
-  },
-  skill: {},
   commandMenuItem: {
     objectMetadata: true,
     frontComponent: true,
@@ -75,7 +70,6 @@ export const ALL_METADATA_REQUIRED_METADATA_FOR_VALIDATION = {
     objectMetadata: true,
     view: true,
     pageLayout: true,
-    agentChatChannel: true,
   },
   rolePermissionFlag: {
     permissionFlag: true,
@@ -111,9 +105,6 @@ export const ALL_METADATA_REQUIRED_METADATA_FOR_VALIDATION = {
     objectMetadata: true,
   },
   webhook: {},
-  mcpServer: {
-    connectionProvider: true,
-  },
   applicationVariable: {},
   connectionProvider: {},
   messagingProvider: {
@@ -131,12 +122,5 @@ export const ALL_METADATA_REQUIRED_METADATA_FOR_VALIDATION = {
   },
   settingsMenuItem: {
     frontComponent: true,
-  },
-  workflow: {},
-  workflowVersion: {},
-  agentChatChannel: {},
-  agentChatChannelRole: {
-    agentChatChannel: true,
-    role: true,
   },
 } as const satisfies MetadataRequiredForValidation;

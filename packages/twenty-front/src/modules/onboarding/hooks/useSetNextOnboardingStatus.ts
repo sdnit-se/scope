@@ -2,10 +2,8 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { currentUserState } from '@/auth/states/currentUserState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
-import { isOnboardingAiChatEnabledState } from '@/client-config/states/isOnboardingAiChatEnabledState';
 import { isWelcomeAnimationVisibleState } from '@/onboarding/states/isWelcomeAnimationVisibleState';
 import { onboardingNavigationDirectionState } from '@/onboarding/states/onboardingNavigationDirectionState';
-import { shouldOpenAiChatAfterOnboardingState } from '@/onboarding/states/shouldOpenAiChatAfterOnboardingState';
 import { getHasJustCompletedOnboarding } from '@/onboarding/utils/getHasJustCompletedOnboarding';
 import { getNextOnboardingStatus } from '@/onboarding/utils/getNextOnboardingStatus';
 import { getNextPreviousOnboardingStatus } from '@/onboarding/utils/getNextPreviousOnboardingStatus';
@@ -19,9 +17,6 @@ export const useSetNextOnboardingStatus = () => {
   const store = useStore();
   const currentUser = useAtomStateValue(currentUserState);
   const currentWorkspace = useAtomStateValue(currentWorkspaceState);
-  const isOnboardingAiChatEnabled = useAtomStateValue(
-    isOnboardingAiChatEnabledState,
-  );
 
   return useCallback(
     ({
@@ -57,12 +52,8 @@ export const useSetNextOnboardingStatus = () => {
         })
       ) {
         store.set(isWelcomeAnimationVisibleState.atom, true);
-        store.set(
-          shouldOpenAiChatAfterOnboardingState.atom,
-          isOnboardingAiChatEnabled && currentUser?.isWorkspaceCreator === true,
-        );
       }
     },
-    [currentUser, currentWorkspace, isOnboardingAiChatEnabled, store],
+    [currentUser, currentWorkspace, store],
   );
 };

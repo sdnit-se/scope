@@ -4,7 +4,7 @@ import { MessageQueue } from 'src/engine/core-modules/message-queue/message-queu
 import { createQueueOrderSignal } from 'test/integration/message-queue/utils/create-queue-order-signal.util';
 import { withQueueOrderTestContext } from 'test/integration/message-queue/utils/with-queue-order-test-context.util';
 
-const queue1 = MessageQueue.workflowQueue;
+const queue1 = MessageQueue.webhookQueue;
 const queue2 = MessageQueue.delayedJobsQueue;
 
 describe('BullMQDriver queue ordering (integration)', () => {

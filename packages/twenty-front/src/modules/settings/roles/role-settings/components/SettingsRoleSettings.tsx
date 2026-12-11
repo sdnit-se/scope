@@ -60,10 +60,8 @@ export const SettingsRoleSettings = ({
   const isDefaultRole = defaultRole?.id === roleId;
   const hasTargetsDefaultRoleCannotTake =
     isEditable &&
-    ((defaultRole?.canBeAssignedToApiKeys === false &&
-      settingsDraftRole.apiKeys.length > 0) ||
-      (defaultRole?.canBeAssignedToAgents === false &&
-        settingsDraftRole.agents.length > 0));
+    defaultRole?.canBeAssignedToApiKeys === false &&
+    settingsDraftRole.apiKeys.length > 0;
 
   const getDeleteRoleDescription = () => {
     if (isMemberRole) {
@@ -75,7 +73,7 @@ export const SettingsRoleSettings = ({
     }
 
     if (hasTargetsDefaultRoleCannotTake) {
-      return t`The default role cannot be assigned to this role's API keys or agents. Reassign them to another role first`;
+      return t`The default role cannot be assigned to this role's API keys. Reassign them to another role first`;
     }
 
     return t`Delete this role and assign a new role to its members`;
@@ -134,7 +132,6 @@ export const SettingsRoleSettings = ({
       <SettingsRoleApplicability
         values={{
           canBeAssignedToUsers: settingsDraftRole.canBeAssignedToUsers,
-          canBeAssignedToAgents: settingsDraftRole.canBeAssignedToAgents,
           canBeAssignedToApiKeys: settingsDraftRole.canBeAssignedToApiKeys,
         }}
         onApplicabilityChange={(key, value) => {

@@ -59,8 +59,6 @@ export type PageLayoutWidgetVerticalListPosition =
 export type PermissionFlagConfig = LooseEnumValues<StrictPermissionFlagConfig>;
 export type PermissionFlagManifest =
   LooseEnumValues<SharedApplication.PermissionFlagManifest>;
-export type SendInboxMessageInput =
-  LooseEnumValues<SharedApplication.SendInboxMessageInput>;
 export type SettingsFrontComponentConfig =
   LooseEnumValues<StrictSettingsFrontComponentConfig>;
 export type SettingsMenuItemConfig =
@@ -88,5 +86,3 @@ export type ViewGroupManifest =
   LooseEnumValues<SharedApplication.ViewGroupManifest>;
 export type ViewSortManifest =
   LooseEnumValues<SharedApplication.ViewSortManifest>;
-export type WorkflowManifest =
-  LooseEnumValues<SharedApplication.WorkflowManifest>;

@@ -19,8 +19,6 @@ export const getPageLayoutWidgetHeightBehavior = ({
     case WidgetType.CALENDAR:
     case WidgetType.CALL_RECORDING_SUMMARY:
     case WidgetType.CALL_RECORDING_TRANSCRIPT:
-    case WidgetType.CHAT:
-    case WidgetType.CHAT_THREADS:
     case WidgetType.EMAILS:
     case WidgetType.EMAIL_THREAD:
     case WidgetType.FILES:
@@ -28,9 +26,6 @@ export const getPageLayoutWidgetHeightBehavior = ({
     case WidgetType.NOTES:
     case WidgetType.TASKS:
     case WidgetType.TIMELINE:
-    case WidgetType.WORKFLOW:
-    case WidgetType.WORKFLOW_RUN:
-    case WidgetType.WORKFLOW_VERSION:
       return PageLayoutWidgetVerticalListHeightBehavior.TAB_VIEWPORT;
 
     case WidgetType.IFRAME:

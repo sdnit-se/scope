@@ -4,11 +4,6 @@ import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/Enriche
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { useFieldsWidgetFields } from '@/page-layout/widgets/fields/hooks/useFieldsWidgetFields';
 
-jest.mock(
-  '@/object-core/workflows/hooks/useHiddenWorkspaceWorkflowRunRelationFields',
-  () => ({ useHiddenWorkspaceWorkflowRunRelationFields: () => ['hidden'] }),
-);
-
 const field = (name: string) => ({ id: name, name }) as FieldMetadataItem;
 
 describe('useFieldsWidgetFields', () => {
@@ -23,6 +18,6 @@ describe('useFieldsWidgetFields', () => {
       useFieldsWidgetFields(objectMetadataItem),
     );
 
-    expect(result.current.map(({ name }) => name)).toEqual(['name']);
+    expect(result.current.map(({ name }) => name)).toEqual(['name', 'hidden']);
   });
 });

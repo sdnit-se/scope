@@ -25,12 +25,10 @@ const StyledTableRows = styled.div`
 type SettingsRolePermissionsObjectLevelSectionProps = {
   roleId: string;
   isEditable: boolean;
-  fromAgentId?: string;
 };
 
 export const SettingsRolePermissionsObjectLevelSection = ({
   roleId,
-  fromAgentId,
   isEditable,
 }: SettingsRolePermissionsObjectLevelSectionProps) => {
   const navigateSettings = useNavigateSettings();
@@ -58,11 +56,7 @@ export const SettingsRolePermissionsObjectLevelSection = ({
     objectMetadataItemsThatCanHavePermission.length;
 
   const handleAddRule = () => {
-    navigateSettings(
-      SettingsPath.RoleAddObjectLevel,
-      { roleId },
-      fromAgentId ? { fromAgent: fromAgentId } : undefined,
-    );
+    navigateSettings(SettingsPath.RoleAddObjectLevel, { roleId });
   };
 
   const hasObjectPermissions =
@@ -83,7 +77,6 @@ export const SettingsRolePermissionsObjectLevelSection = ({
                   key={objectMetadataItem.id}
                   objectMetadataItem={objectMetadataItem}
                   roleId={roleId}
-                  fromAgentId={fromAgentId}
                   isEditable={isEditable}
                 />
               ),

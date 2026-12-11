@@ -10,7 +10,6 @@ import { MemoryRouterDecorator } from '~/testing/decorators/MemoryRouterDecorato
 import { ObjectMetadataItemsDecorator } from '~/testing/decorators/ObjectMetadataItemsDecorator';
 import { ToastDecorator } from '~/testing/decorators/ToastDecorator';
 import { WorkspaceDecorator } from '~/testing/decorators/WorkspaceDecorator';
-import { WorkflowStepDecorator } from '~/testing/decorators/WorkflowStepDecorator';
 import { graphqlMocks } from '~/testing/graphqlMocks';
 import { MOCKED_STEP_ID } from '~/testing/mock-data/workflow';
 
@@ -92,7 +91,6 @@ export const SelectMeAndResetSearch: Story = {
 };
 
 export const Variable: Story = {
-  decorators: [WorkflowStepDecorator],
   args: { defaultValue: `{{${MOCKED_STEP_ID}.createdAt}}` },
   play: async ({ canvasElement }) => {
     expect(

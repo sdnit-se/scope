@@ -16,8 +16,4 @@ export default defineLogicFunction({
   description: 'Enrich post cards of a company',
   timeoutSeconds: 5,
   handler,
-  workflowActionTriggerSettings: {
-    label: 'Enrich Post Cards',
-    icon: 'IconMail',
-  },
 });

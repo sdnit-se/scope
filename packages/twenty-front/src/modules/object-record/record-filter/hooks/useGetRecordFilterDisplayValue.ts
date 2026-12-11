@@ -1,3 +1,11 @@
+import {
+  isStandaloneVariableString,
+  isDefined,
+  isEmptinessOperand,
+  isExpectedSubFieldName,
+  parseJson,
+  relativeDateFilterStringifiedSchema,
+} from 'twenty-shared/utils';
 import { isNonEmptyString } from '@sniptt/guards';
 import { Temporal } from 'temporal-polyfill';
 
@@ -15,16 +23,8 @@ import { isRecordFilterConsideredEmpty } from '@/object-record/record-filter/uti
 import { useUserTimezone } from '@/ui/input/components/internal/date/hooks/useUserTimezone';
 import { getTimezoneAbbreviationForZonedDateTime } from '@/ui/input/components/internal/date/utils/getTimeZoneAbbreviationForZonedDateTime';
 import { useCurrencies } from '@/ui/input/components/internal/hooks/useCurrencies';
-import { isStandaloneVariableString } from 'twenty-shared/workflow';
 
 import { FieldMetadataType, type Nullable } from 'twenty-shared/types';
-import {
-  isDefined,
-  isEmptinessOperand,
-  isExpectedSubFieldName,
-  parseJson,
-  relativeDateFilterStringifiedSchema,
-} from 'twenty-shared/utils';
 import { doNotTranslate } from 'twenty-shared/i18n';
 
 // TODO: finish the implementation of this hook to obtain filter display value and remove deprecated display value property

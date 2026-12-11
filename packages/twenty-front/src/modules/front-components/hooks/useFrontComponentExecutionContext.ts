@@ -27,8 +27,6 @@ import {
   type RecordGqlOperationFilter,
 } from 'twenty-shared/types';
 
-import { serializePlainTextAsAdvancedTextEditorDocument } from '@/advanced-text-editor/utils/serializePlainTextAsAdvancedTextEditorDocument';
-import { useOpenAskAiPageWithPreprompt } from '@/ai/hooks/useOpenAskAiPageWithPreprompt';
 import { currentUserState } from '@/auth/states/currentUserState';
 import { useCommandMenuConfirmationModal } from '@/command-menu-item/confirmation-modal/hooks/useCommandMenuConfirmationModal';
 import { useUnmountCommand } from '@/command-menu-item/engine-command/hooks/useUnmountEngineCommand';
@@ -77,11 +75,6 @@ type OpenSidePanelPageParams = Parameters<
   FrontComponentHostCommunicationApi['openSidePanelPage']
 >[0];
 
-type AskAiOpenSidePanelPageParams = Extract<
-  OpenSidePanelPageParams,
-  { page: SidePanelPages.AskAI }
->;
-
 // Runtime-only compatibility for front components built with older SDKs.
 type LegacyOpenSidePanelPageParams =
   | {
@@ -97,9 +90,6 @@ type LegacyOpenSidePanelPageParams =
       tab?: string;
       resetNavigationStack?: boolean;
     }
-  | (Omit<AskAiOpenSidePanelPageParams, 'page'> & {
-      page: SidePanelPages.Copilot;
-    })
   | {
       page: SidePanelPages.ViewRecords;
       pageTitle?: string;
@@ -154,7 +144,6 @@ export const useFrontComponentExecutionContext = ({
   const { requestApplicationAccessTokenRefresh } =
     useFrontComponentApplicationTokenPair();
   const { openConfirmationModal } = useCommandMenuConfirmationModal();
-  const { openAskAiPageWithPreprompt } = useOpenAskAiPageWithPreprompt();
   const { navigateSidePanel } = useNavigateSidePanel();
   const { openRecordInSidePanel: openRecordInSidePanelInternal } =
     useOpenRecordInSidePanel();
@@ -282,13 +271,6 @@ export const useFrontComponentExecutionContext = ({
         );
       }
 
-      if (params.page === SidePanelPages.Copilot) {
-        return openSidePanelPage({
-          ...params,
-          page: SidePanelPages.AskAI,
-        });
-      }
-
       if (params.page === SidePanelPages.ViewRecord) {
         const { recordId, objectNameSingular, tab, resetNavigationStack } =
           params;
@@ -378,26 +360,6 @@ export const useFrontComponentExecutionContext = ({
           resetNavigationStack: params.resetNavigationStack,
           recordContext,
         });
-
-        return;
-      }
-
-      if (
-        params.page === SidePanelPages.AskAI &&
-        isDefined(params.preprompt) &&
-        isNonEmptyString(params.preprompt.text)
-      ) {
-        openAskAiPageWithPreprompt({
-          serializedDocument: serializePlainTextAsAdvancedTextEditorDocument(
-            params.preprompt.text,
-          ),
-          mode: params.preprompt.mode,
-          model: params.preprompt.model,
-        });
-
-        if (params.shouldResetSearchState === true) {
-          setSidePanelSearch('');
-        }
 
         return;
       }

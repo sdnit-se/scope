@@ -73,40 +73,6 @@ export const STANDARD_NAVIGATION_MENU_ITEMS = {
     folderUniversalIdentifier: '20202020-b00c-4b0c-8b0c-c0aba11c000c',
     position: 1,
   },
-  workflowsFolder: {
-    universalIdentifier: '20202020-b007-4b07-8b07-c0aba11c0007',
-    type: NavigationMenuItemType.FOLDER,
-    name: i18nLabel(
-      msg({ message: `Workflows`, context: 'navigationMenuItem.name' }),
-    ),
-    icon: 'IconSettingsAutomation',
-    position: 6,
-  },
-  workflowsFolderAllWorkflows: {
-    universalIdentifier: '20202020-b008-4b08-8b08-c0aba11c0008',
-    type: NavigationMenuItemType.OBJECT,
-    viewUniversalIdentifier:
-      STANDARD_OBJECTS.workflow.views.allWorkflows.universalIdentifier,
-    folderUniversalIdentifier: '20202020-b007-4b07-8b07-c0aba11c0007',
-    position: 0,
-  },
-  workflowsFolderAllWorkflowRuns: {
-    universalIdentifier: '20202020-b009-4b09-8b09-c0aba11c0009',
-    type: NavigationMenuItemType.OBJECT,
-    viewUniversalIdentifier:
-      STANDARD_OBJECTS.workflowRun.views.allWorkflowRuns.universalIdentifier,
-    folderUniversalIdentifier: '20202020-b007-4b07-8b07-c0aba11c0007',
-    position: 1,
-  },
-  workflowsFolderAllWorkflowVersions: {
-    universalIdentifier: '20202020-b00a-4b0a-8b0a-c0aba11c000a',
-    type: NavigationMenuItemType.OBJECT,
-    viewUniversalIdentifier:
-      STANDARD_OBJECTS.workflowVersion.views.allWorkflowVersions
-        .universalIdentifier,
-    folderUniversalIdentifier: '20202020-b007-4b07-8b07-c0aba11c0007',
-    position: 2,
-  },
 } as const;
 
 export const STANDARD_NAVIGATION_MENU_ITEM_DEFAULT_COLORS: Partial<
@@ -117,12 +83,8 @@ export const STANDARD_NAVIGATION_MENU_ITEM_DEFAULT_COLORS: Partial<
   allTasks: 'turquoise',
   allNotes: 'turquoise',
   allOpportunities: 'red',
-  workflowsFolder: 'orange',
   campaignsFolder: 'purple',
   allMessageCampaigns: 'gray',
   allMessageLists: 'gray',
   allDashboards: 'gray',
-  workflowsFolderAllWorkflows: 'gray',
-  workflowsFolderAllWorkflowRuns: 'gray',
-  workflowsFolderAllWorkflowVersions: 'gray',
 };

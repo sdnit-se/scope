@@ -11,7 +11,6 @@ export const fromRoleEntityToRoleDto = (role: RoleEntity): RoleDTO => {
     applicationId: role.applicationId,
     canUpdateAllSettings: role.canUpdateAllSettings,
     canAccessAllTools: role.canAccessAllTools,
-    canAccessAllAgentChatChannels: role.canAccessAllAgentChatChannels,
     description: role.description ?? undefined,
     icon: role.icon ?? undefined,
     isEditable: role.isEditable,
@@ -20,7 +19,7 @@ export const fromRoleEntityToRoleDto = (role: RoleEntity): RoleDTO => {
     canSoftDeleteAllObjectRecords: role.canSoftDeleteAllObjectRecords,
     canDestroyAllObjectRecords: role.canDestroyAllObjectRecords,
     canBeAssignedToUsers: role.canBeAssignedToUsers,
-    canBeAssignedToAgents: role.canBeAssignedToAgents,
+
     canBeAssignedToApiKeys: role.canBeAssignedToApiKeys,
     roleTargets: role.roleTargets,
     permissionFlags: role.rolePermissionFlags?.map((rolePermissionFlag) => ({

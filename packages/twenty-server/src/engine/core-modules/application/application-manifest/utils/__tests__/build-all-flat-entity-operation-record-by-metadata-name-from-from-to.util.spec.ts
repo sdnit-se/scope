@@ -10,8 +10,6 @@ import { type FlatCommandMenuItem } from 'src/engine/metadata-modules/flat-comma
 import { createEmptyAllFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/constant/create-empty-all-flat-entity-maps.constant';
 import { type AllFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/types/all-flat-entity-maps.type';
 import { addFlatEntityToFlatEntityMapsOrThrow } from 'src/engine/metadata-modules/flat-entity/utils/add-flat-entity-to-flat-entity-maps-or-throw.util';
-import { type FlatAgent } from 'src/engine/metadata-modules/flat-agent/types/flat-agent.type';
-import { type FlatSkill } from 'src/engine/metadata-modules/flat-skill/types/flat-skill.type';
 import { type FlatNavigationMenuItem } from 'src/engine/metadata-modules/flat-navigation-menu-item/types/flat-navigation-menu-item.type';
 import { type FlatPageLayout } from 'src/engine/metadata-modules/flat-page-layout/types/flat-page-layout.type';
 import { type FlatRole } from 'src/engine/metadata-modules/flat-role/types/flat-role.type';
@@ -54,8 +52,6 @@ const ROLE_TARGET: FlatRoleTarget = {
   roleId: 'role-id',
   roleUniversalIdentifier: 'role-universal-identifier',
   userWorkspaceId: null,
-  agentId: null,
-  agentUniversalIdentifier: null,
   apiKeyId: null,
 };
 
@@ -74,8 +70,6 @@ const COMMAND_MENU_ITEM: FlatCommandMenuItem = {
   ...SYNCABLE,
   id: 'command-menu-item-id',
   universalIdentifier: 'command-menu-item-universal-identifier',
-  workflowVersionId: null,
-  coreWorkflowVersionId: null,
   frontComponentId: null,
   frontComponentUniversalIdentifier: null,
   engineComponentKey: EngineComponentKey.NAVIGATION,
@@ -120,66 +114,7 @@ const NAVIGATION_MENU_ITEM: FlatNavigationMenuItem = {
   folderUniversalIdentifier: null,
   pageLayoutId: null,
   pageLayoutUniversalIdentifier: null,
-  agentChatChannelId: null,
-  agentChatChannelUniversalIdentifier: null,
   position: 0,
-};
-
-const WORKSPACE_CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER =
-  'workspace-custom-application-universal-identifier';
-
-const AGENT: FlatAgent = {
-  ...SYNCABLE,
-  id: 'agent-id',
-  universalIdentifier: 'agent-universal-identifier',
-  name: 'researcher',
-  label: 'Researcher',
-  icon: null,
-  description: null,
-  prompt: 'Research the company',
-  modelId: 'auto',
-  responseFormat: { type: 'text' },
-  modelConfiguration: null,
-  triggers: [],
-  isSystem: true,
-  isActive: true,
-  overrides: null,
-  deletedAt: null,
-};
-
-const SKILL: FlatSkill = {
-  ...SYNCABLE,
-  id: 'skill-id',
-  universalIdentifier: 'skill-universal-identifier',
-  name: 'summarize',
-  label: 'Summarize',
-  icon: null,
-  description: null,
-  content: 'Summarize the record',
-  isSystem: false,
-  isActive: true,
-  overrides: null,
-};
-
-const buildAllFlatEntityMapsWithAgentAndSkill = ({
-  agent,
-  skill,
-}: {
-  agent: FlatAgent;
-  skill: FlatSkill;
-}) => {
-  const allFlatEntityMaps = createEmptyAllFlatEntityMaps();
-
-  allFlatEntityMaps.flatAgentMaps = addFlatEntityToFlatEntityMapsOrThrow({
-    flatEntity: agent,
-    flatEntityMaps: allFlatEntityMaps.flatAgentMaps,
-  });
-  allFlatEntityMaps.flatSkillMaps = addFlatEntityToFlatEntityMapsOrThrow({
-    flatEntity: skill,
-    flatEntityMaps: allFlatEntityMaps.flatSkillMaps,
-  });
-
-  return allFlatEntityMaps;
 };
 
 const BUILD_OPTIONS = {
@@ -288,16 +223,6 @@ describe('buildAllFlatEntityOperationRecordByMetadataNameFromFromTo', () => {
     expect(result.roleTarget?.flatEntityToDelete).toBeUndefined();
   });
 
-  it('still deletes a role assignment that is not bound to a member or an API key', () => {
-    const result = inferDeletionOf(
-      withRoleTarget({ ...ROLE_TARGET, agentId: 'an-agent-id' }),
-    );
-
-    expect(
-      result.roleTarget?.flatEntityToDelete?.[ROLE_TARGET.universalIdentifier],
-    ).toBeDefined();
-  });
-
   it('does not delete a non-editable role the manifest cannot express', () => {
     const result = inferDeletionOf(withRole({ ...ROLE, isEditable: false }));
 
@@ -316,31 +241,6 @@ describe('buildAllFlatEntityOperationRecordByMetadataNameFromFromTo', () => {
     const result = inferDeletionOf(withWebhook(WEBHOOK));
 
     expect(result.webhook?.flatEntityToDelete).toBeUndefined();
-  });
-
-  it('does not delete a workflow trigger command the manifest cannot express', () => {
-    const result = inferDeletionOf(
-      withCommandMenuItem({
-        ...COMMAND_MENU_ITEM,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
-        workflowVersionId: 'a-workflow-version-id',
-      }),
-    );
-
-    expect(result.commandMenuItem?.flatEntityToDelete).toBeUndefined();
-  });
-
-  it('does not delete a workflow trigger command that only carries its core pointer', () => {
-    const result = inferDeletionOf(
-      withCommandMenuItem({
-        ...COMMAND_MENU_ITEM,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
-        workflowVersionId: null,
-        coreWorkflowVersionId: 'a-core-workflow-version-id',
-      }),
-    );
-
-    expect(result.commandMenuItem?.flatEntityToDelete).toBeUndefined();
   });
 
   it('does not delete a command without the front component its manifest requires', () => {
@@ -448,67 +348,5 @@ describe('buildAllFlatEntityOperationRecordByMetadataNameFromFromTo', () => {
     expect(result.pageLayout?.flatEntityToCreate).toEqual({
       [PAGE_LAYOUT.universalIdentifier]: PAGE_LAYOUT,
     });
-  });
-
-  it('keeps workspace overrides and archives of agents and skills across a sync', () => {
-    const workspaceAgent: FlatAgent = {
-      ...AGENT,
-      overrides: {
-        [WORKSPACE_CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER]: {
-          prompt: 'Research the market',
-          isActive: false,
-        },
-      },
-    };
-    const workspaceSkill: FlatSkill = {
-      ...SKILL,
-      overrides: {
-        [WORKSPACE_CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER]: {
-          content: 'Summarize in one line',
-          isActive: false,
-        },
-      },
-    };
-
-    const result = buildAllFlatEntityOperationRecordByMetadataNameFromFromTo({
-      fromAllFlatEntityMaps: buildAllFlatEntityMapsWithAgentAndSkill({
-        agent: workspaceAgent,
-        skill: workspaceSkill,
-      }),
-      toAllUniversalFlatEntityMaps: buildAllFlatEntityMapsWithAgentAndSkill({
-        agent: { ...AGENT, label: 'Lead researcher' },
-        skill: { ...SKILL, label: 'Summarize record' },
-      }),
-      buildOptions: BUILD_OPTIONS,
-    });
-
-    expect(result.agent?.flatEntityToUpdate).toEqual({
-      [AGENT.universalIdentifier]: {
-        ...workspaceAgent,
-        label: 'Lead researcher',
-      },
-    });
-    expect(result.skill?.flatEntityToUpdate).toEqual({
-      [SKILL.universalIdentifier]: {
-        ...workspaceSkill,
-        label: 'Summarize record',
-      },
-    });
-  });
-
-  it('keeps a skill the workspace deactivated before overrides existed', () => {
-    const result = buildAllFlatEntityOperationRecordByMetadataNameFromFromTo({
-      fromAllFlatEntityMaps: buildAllFlatEntityMapsWithAgentAndSkill({
-        agent: AGENT,
-        skill: { ...SKILL, isActive: false },
-      }),
-      toAllUniversalFlatEntityMaps: buildAllFlatEntityMapsWithAgentAndSkill({
-        agent: AGENT,
-        skill: SKILL,
-      }),
-      buildOptions: BUILD_OPTIONS,
-    });
-
-    expect(result).toEqual({});
   });
 });

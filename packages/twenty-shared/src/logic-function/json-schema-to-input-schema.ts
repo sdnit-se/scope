@@ -2,7 +2,7 @@ import { type InputJsonSchema } from '@/logic-function/input-json-schema.type';
 import {
   type InputSchema,
   type InputSchemaProperty,
-} from '@/workflow/types/InputSchema';
+} from '@/logic-function/input-schema.type';
 import { isNonEmptyString } from '@sniptt/guards';
 
 const convertProperty = (jsonSchema: InputJsonSchema): InputSchemaProperty => {

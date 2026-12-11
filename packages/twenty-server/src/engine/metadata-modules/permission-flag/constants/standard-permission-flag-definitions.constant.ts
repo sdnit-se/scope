@@ -54,11 +54,6 @@ const STANDARD_PERMISSION_FLAG_METADATA: Record<
     description: 'Manage security policies',
     icon: 'IconKey',
   },
-  [PermissionFlagType.WORKFLOWS]: {
-    label: 'Workflows',
-    description: 'Manage workflows',
-    icon: 'IconSettingsAutomation',
-  },
   [PermissionFlagType.IMPERSONATE]: {
     label: 'Impersonate',
     description: 'Impersonate workspace users',
@@ -89,16 +84,6 @@ const STANDARD_PERMISSION_FLAG_METADATA: Record<
     description: 'Manage billing and subscriptions',
     icon: 'IconCreditCard',
   },
-  [PermissionFlagType.AI_SETTINGS]: {
-    label: 'AI',
-    description: 'Create and configure AI agents',
-    icon: 'IconSparkles',
-  },
-  [PermissionFlagType.AI]: {
-    label: 'Ask AI',
-    description: 'Chat with AI agents and use AI features',
-    icon: 'IconSparkles',
-  },
   [PermissionFlagType.VIEWS]: {
     label: 'Manage Views',
     description: 'Create, edit, and delete workspace views',
@@ -123,16 +108,6 @@ const STANDARD_PERMISSION_FLAG_METADATA: Record<
     label: 'Create Calendar Event',
     description: 'Create calendar events via connected accounts',
     icon: 'IconCalendarEvent',
-  },
-  [PermissionFlagType.HTTP_REQUEST_TOOL]: {
-    label: 'HTTP Request',
-    description: 'Make HTTP requests to external APIs',
-    icon: 'IconApi',
-  },
-  [PermissionFlagType.CODE_INTERPRETER_TOOL]: {
-    label: 'Code Interpreter',
-    description: 'Run code to analyze files and data',
-    icon: 'IconCode',
   },
   [PermissionFlagType.IMPORT_CSV]: {
     label: 'Import CSV',

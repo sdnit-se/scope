@@ -15,7 +15,6 @@ import { MessageListResolver } from 'src/modules/emailing/resolvers/message-list
 import { CampaignVariableService } from 'src/modules/emailing/services/campaign-variable.service';
 import { MessageCampaignDraftService } from 'src/modules/emailing/services/message-campaign-draft.service';
 import { MessageListDuplicationService } from 'src/modules/emailing/services/message-list-duplication.service';
-import { SaveCampaignTool } from 'src/modules/emailing/tools/save-campaign-tool';
 
 @Module({
   imports: [
@@ -32,12 +31,11 @@ import { SaveCampaignTool } from 'src/modules/emailing/tools/save-campaign-tool'
   providers: [
     CampaignVariableService,
     MessageCampaignDraftService,
-    SaveCampaignTool,
     MessageListDuplicationService,
     AddPeopleToMessageListService,
     AddPeopleToMessageListJobService,
     MessageListResolver,
   ],
-  exports: [AddPeopleToMessageListService, SaveCampaignTool],
+  exports: [AddPeopleToMessageListService],
 })
 export class EmailingModule {}

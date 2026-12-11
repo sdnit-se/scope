@@ -17,16 +17,6 @@ describe('isSchemaAffectingWorkspaceMigration', () => {
     },
   );
 
-  it('should return false for a migration leaving the workspace schema alone', () => {
-    expect(
-      isSchemaAffectingWorkspaceMigration([
-        buildAction('view'),
-        buildAction('viewField'),
-        buildAction('workflow'),
-      ]),
-    ).toBe(false);
-  });
-
   it('should return false for an empty migration', () => {
     expect(isSchemaAffectingWorkspaceMigration([])).toBe(false);
   });

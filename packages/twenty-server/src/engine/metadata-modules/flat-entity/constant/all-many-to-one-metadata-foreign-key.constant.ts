@@ -35,14 +35,6 @@ type ManyToOneMetadataRelationsProperties = {
 };
 
 export const ALL_MANY_TO_ONE_METADATA_FOREIGN_KEY = {
-  agent: {
-    workspace: null,
-    application: null,
-  },
-  skill: {
-    workspace: null,
-    application: null,
-  },
   commandMenuItem: {
     workspace: null,
     application: null,
@@ -74,9 +66,6 @@ export const ALL_MANY_TO_ONE_METADATA_FOREIGN_KEY = {
     },
     pageLayout: {
       foreignKey: 'pageLayoutId',
-    },
-    agentChatChannel: {
-      foreignKey: 'agentChatChannelId',
     },
   },
   fieldMetadata: {
@@ -178,9 +167,6 @@ export const ALL_MANY_TO_ONE_METADATA_FOREIGN_KEY = {
     role: {
       foreignKey: 'roleId',
     },
-    agent: {
-      foreignKey: 'agentId',
-    },
     apiKey: null,
     workspace: null,
     application: null,
@@ -267,13 +253,6 @@ export const ALL_MANY_TO_ONE_METADATA_FOREIGN_KEY = {
     workspace: null,
     application: null,
   },
-  mcpServer: {
-    workspace: null,
-    application: null,
-    connectionProvider: {
-      foreignKey: 'connectionProviderId',
-    },
-  },
   applicationVariable: {
     workspace: null,
     application: null,
@@ -318,29 +297,6 @@ export const ALL_MANY_TO_ONE_METADATA_FOREIGN_KEY = {
     },
     tsVectorFieldMetadata: {
       foreignKey: 'tsVectorFieldMetadataId',
-    },
-  },
-  workflow: {
-    workspace: null,
-    createdBy: null,
-    application: null,
-  },
-  workflowVersion: {
-    workspace: null,
-    application: null,
-  },
-  agentChatChannel: {
-    workspace: null,
-    application: null,
-  },
-  agentChatChannelRole: {
-    workspace: null,
-    application: null,
-    channel: {
-      foreignKey: 'channelId',
-    },
-    role: {
-      foreignKey: 'roleId',
     },
   },
 } as const satisfies ManyToOneMetadataRelationsProperties;

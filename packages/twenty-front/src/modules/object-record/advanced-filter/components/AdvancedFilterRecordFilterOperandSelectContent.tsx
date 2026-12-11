@@ -1,6 +1,5 @@
 import { DEFAULT_ADVANCED_FILTER_DROPDOWN_SIDE_OFFSET } from '@/object-record/advanced-filter/constants/DefaultAdvancedFilterDropdownSideOffset';
 import { useSetRecordFilterUsedInAdvancedFilterDropdownRow } from '@/object-record/advanced-filter/hooks/useSetRecordFilterUsedInAdvancedFilterDropdownRow';
-import { AdvancedFilterContext } from '@/object-record/advanced-filter/states/context/AdvancedFilterContext';
 import { useApplyObjectFilterDropdownOperand } from '@/object-record/object-filter-dropdown/hooks/useApplyObjectFilterDropdownOperand';
 
 import { getOperandLabel } from '@/object-record/object-filter-dropdown/utils/getOperandLabel';
@@ -13,9 +12,7 @@ import { Dropdown } from 'twenty-ui/components/navigation';
 import { DropdownRoot } from '@/ui/layout/dropdown/components/DropdownRoot';
 import { DropdownContent } from '@/ui/layout/dropdown/components/DropdownContent';
 import { t } from '@lingui/core/macro';
-import { useContext } from 'react';
 import { isDefined } from 'twenty-shared/utils';
-import { doNotTranslate } from 'twenty-shared/i18n';
 import { type ViewFilterOperand } from 'twenty-shared/types';
 
 type AdvancedFilterRecordFilterOperandSelectContentProps = {
@@ -30,8 +27,6 @@ export const AdvancedFilterRecordFilterOperandSelectContent = ({
   operandsForFilterType,
 }: AdvancedFilterRecordFilterOperandSelectContentProps) => {
   const dropdownId = `advanced-filter-view-filter-operand-${recordFilterId}`;
-
-  const { isWorkflowFindRecords } = useContext(AdvancedFilterContext);
 
   const { applyObjectFilterDropdownOperand } =
     useApplyObjectFilterDropdownOperand();
@@ -52,13 +47,9 @@ export const AdvancedFilterRecordFilterOperandSelectContent = ({
 
   const { isSystemTimezone } = useUserTimezone();
 
-  const timeZoneAbbreviation =
-    isWorkflowFindRecords === true
-      ? // Date and time syntax must stay stable across locales.
-        doNotTranslate('UTC')
-      : !isSystemTimezone
-        ? userTimeZoneAbbreviation
-        : null;
+  const timeZoneAbbreviation = !isSystemTimezone
+    ? userTimeZoneAbbreviation
+    : null;
 
   return (
     <DropdownRoot

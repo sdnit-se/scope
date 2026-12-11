@@ -8,14 +8,12 @@ export const ROLE_FRAGMENT = gql`
     icon
     canUpdateAllSettings
     canAccessAllTools
-    canAccessAllAgentChatChannels
     isEditable
     canReadAllObjectRecords
     canUpdateAllObjectRecords
     canSoftDeleteAllObjectRecords
     canDestroyAllObjectRecords
     canBeAssignedToUsers
-    canBeAssignedToAgents
     canBeAssignedToApiKeys
     applicationId
     universalIdentifier

@@ -13,10 +13,8 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
 import { type I18nContext } from 'src/engine/core-modules/i18n/types/i18n-context.type';
-import { CoreWorkflowAccessService } from 'src/engine/core-modules/workflow/services/core-workflow-access.service';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
 import { type IDataloaders } from 'src/engine/dataloaders/dataloader.interface';
-import { AuthUserWorkspaceId } from 'src/engine/decorators/auth/auth-user-workspace-id.decorator';
 import { AuthWorkspace } from 'src/engine/decorators/auth/auth-workspace.decorator';
 import { AllowSuspendedWorkspace } from 'src/engine/decorators/auth/allow-suspended-workspace.decorator';
 import { MetadataResolver } from 'src/engine/api/graphql/graphql-config/decorators/metadata-resolver.decorator';
@@ -56,7 +54,6 @@ export class CommandMenuItemResolver {
   constructor(
     private readonly commandMenuItemService: CommandMenuItemService,
     private readonly frontComponentService: FrontComponentService,
-    private readonly coreWorkflowAccessService: CoreWorkflowAccessService,
   ) {}
 
   @ResolveField(() => String)
@@ -128,42 +125,18 @@ export class CommandMenuItemResolver {
   @UseGuards(NoPermissionGuard)
   @AllowSuspendedWorkspace()
   async commandMenuItems(
-    @AuthUserWorkspaceId({ allowUndefined: true })
-    userWorkspaceId: string | undefined,
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<CommandMenuItemDTO[]> {
-    return await this.withoutInaccessibleWorkflowItems({
-      commandMenuItems: await this.commandMenuItemService.findAll(workspace.id),
-      workspaceId: workspace.id,
-      userWorkspaceId,
-    });
+    return await this.commandMenuItemService.findAll(workspace.id);
   }
 
   @Query(() => CommandMenuItemDTO, { nullable: true })
   @UseGuards(NoPermissionGuard)
   async commandMenuItem(
     @Args('id', { type: () => UUIDScalarType }) id: string,
-    @AuthUserWorkspaceId({ allowUndefined: true })
-    userWorkspaceId: string | undefined,
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<CommandMenuItemDTO | null> {
-    const commandMenuItem = await this.commandMenuItemService.findById(
-      id,
-      workspace.id,
-    );
-
-    if (!isDefined(commandMenuItem)) {
-      return null;
-    }
-
-    const [accessibleCommandMenuItem] =
-      await this.withoutInaccessibleWorkflowItems({
-        commandMenuItems: [commandMenuItem],
-        workspaceId: workspace.id,
-        userWorkspaceId,
-      });
-
-    return accessibleCommandMenuItem ?? null;
+    return await this.commandMenuItemService.findById(id, workspace.id);
   }
 
   @Mutation(() => CommandMenuItemDTO)
@@ -200,37 +173,5 @@ export class CommandMenuItemResolver {
     @AuthWorkspace() workspace: WorkspaceEntity,
   ): Promise<CommandMenuItemDTO> {
     return await this.commandMenuItemService.delete(id, workspace.id);
-  }
-
-  // manual trigger items are workspace-wide and would otherwise leak private workflow names
-  private async withoutInaccessibleWorkflowItems({
-    commandMenuItems,
-    workspaceId,
-    userWorkspaceId,
-  }: {
-    commandMenuItems: CommandMenuItemDTO[];
-    workspaceId: string;
-    userWorkspaceId: string | undefined;
-  }): Promise<CommandMenuItemDTO[]> {
-    const inaccessibleWorkflowVersionIds =
-      await this.coreWorkflowAccessService.findInaccessibleWorkflowVersionIds({
-        workspaceId,
-        userWorkspaceId,
-        coreWorkflowVersionIds: commandMenuItems
-          .map(({ coreWorkflowVersionId }) => coreWorkflowVersionId)
-          .filter(isDefined),
-        workspaceWorkflowVersionIds: commandMenuItems
-          .map(({ workflowVersionId }) => workflowVersionId)
-          .filter(isDefined),
-      });
-
-    return commandMenuItems.filter(
-      ({ coreWorkflowVersionId, workflowVersionId }) =>
-        ![coreWorkflowVersionId, workflowVersionId].some(
-          (workflowVersionIdToCheck) =>
-            isDefined(workflowVersionIdToCheck) &&
-            inaccessibleWorkflowVersionIds.has(workflowVersionIdToCheck),
-        ),
-    );
   }
 }

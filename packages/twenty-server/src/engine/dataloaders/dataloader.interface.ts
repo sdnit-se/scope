@@ -3,7 +3,6 @@ import type DataLoader from 'dataloader';
 import { type FieldMetadataConnectionLoaderPayload } from 'src/engine/dataloaders/factories/field-metadata-connection-loader.factory';
 import { type IndexMetadataConnectionLoaderPayload } from 'src/engine/dataloaders/factories/index-metadata-connection-loader.factory';
 import {
-  type AgentsByRoleIdLoaderPayload,
   type FlatEntitiesByApplicationIdLoaderPayload,
   type ApiKeysByRoleIdLoaderPayload,
   type ApplicationRegistrationConfigurationIssuesLoaderPayload,
@@ -33,7 +32,6 @@ import { type FlatApplicationVariable } from 'src/engine/metadata-modules/flat-a
 import { type FrontComponentDTO } from 'src/engine/metadata-modules/front-component/dtos/front-component.dto';
 import { type LogicFunctionDTO } from 'src/engine/metadata-modules/logic-function/dtos/logic-function.dto';
 import { type SettingsMenuItemDTO } from 'src/engine/metadata-modules/settings-menu-item/dtos/settings-menu-item.dto';
-import { type AgentDTO } from 'src/engine/metadata-modules/ai/ai-agent/dtos/agent.dto';
 import { type ApplicationAuthorIdentifiers } from 'src/engine/metadata-modules/application-translation-catalog/types/application-author-identifiers.type';
 import { type FieldMetadataDTO } from 'src/engine/metadata-modules/field-metadata/dtos/field-metadata.dto';
 import { type RelationDTO } from 'src/engine/metadata-modules/field-metadata/dtos/relation.dto';
@@ -128,11 +126,6 @@ export interface IDataloaders {
     ViewFilterGroupDTO[]
   >;
 
-  agentsByApplicationIdLoader: DataLoader<
-    FlatEntitiesByApplicationIdLoaderPayload,
-    AgentDTO[]
-  >;
-
   frontComponentsByApplicationIdLoader: DataLoader<
     FlatEntitiesByApplicationIdLoaderPayload,
     FrontComponentDTO[]
@@ -187,8 +180,6 @@ export interface IDataloaders {
     WorkspaceMembersByRoleIdLoaderPayload,
     FlatWorkspaceMember[]
   >;
-
-  agentsByRoleIdLoader: DataLoader<AgentsByRoleIdLoaderPayload, AgentDTO[]>;
 
   apiKeysByRoleIdLoader: DataLoader<
     ApiKeysByRoleIdLoaderPayload,

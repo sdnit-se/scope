@@ -51,7 +51,7 @@ describe('getObjectsPermissionsFromRolePermissionConfig', () => {
         flatFieldMetadataMaps: EMPTY_FLAT_FIELD_METADATA_MAPS,
         flatApplicationMaps: EMPTY_APPLICATION_DEFAULT_ROLE_MAPS,
         rolePermissionConfig: {
-          intersectionOf: { agentRoleId: 'agent-role-id' },
+          intersectionOf: { apiKeyRoleId: 'agent-role-id' },
         },
       }),
     ).toBe(agentRolePermissions);
@@ -83,7 +83,7 @@ describe('getObjectsPermissionsFromRolePermissionConfig', () => {
         flatApplicationMaps: EMPTY_APPLICATION_DEFAULT_ROLE_MAPS,
         rolePermissionConfig: {
           intersectionOf: {
-            agentRoleId: 'agent-role-id',
+            apiKeyRoleId: 'agent-role-id',
             userWorkspaceRoleId: 'default-role-id',
           },
         },
@@ -117,7 +117,7 @@ describe('getObjectsPermissionsFromRolePermissionConfig', () => {
         flatApplicationMaps: EMPTY_APPLICATION_DEFAULT_ROLE_MAPS,
         rolePermissionConfig: {
           intersectionOf: {
-            agentRoleId: 'agent-role-id',
+            apiKeyRoleId: 'agent-role-id',
             applicationRoleId: 'missing-role-id',
           },
         },
@@ -160,7 +160,7 @@ describe('getObjectsPermissionsFromRolePermissionConfig', () => {
         flatApplicationMaps: EMPTY_APPLICATION_DEFAULT_ROLE_MAPS,
         rolePermissionConfig: {
           intersectionOf: {
-            agentRoleId: null,
+            apiKeyRoleId: null,
             userWorkspaceRoleId: 'agent-role-id',
           },
         },

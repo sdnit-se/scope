@@ -18,15 +18,7 @@ export const validateFlatRoleTargetAssignationAvailability = ({
 
   const roleLabel = flatRole.label;
 
-  if (isDefined(flatRoleTarget.agentUniversalIdentifier)) {
-    if (!flatRole.canBeAssignedToAgents) {
-      errors.push({
-        code: RoleTargetExceptionCode.ROLE_CANNOT_BE_ASSIGNED_TO_ENTITY,
-        message: t`Role "${roleLabel}" cannot be assigned to agents`,
-        userFriendlyMessage: msg`Role "${roleLabel}" cannot be assigned to agents`,
-      });
-    }
-  } else if (isDefined(flatRoleTarget.userWorkspaceId)) {
+  if (isDefined(flatRoleTarget.userWorkspaceId)) {
     if (!flatRole.canBeAssignedToUsers) {
       errors.push({
         code: RoleTargetExceptionCode.ROLE_CANNOT_BE_ASSIGNED_TO_ENTITY,

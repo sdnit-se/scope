@@ -25,7 +25,6 @@ import { ApplicationState } from 'src/engine/core-modules/application/enums/appl
 import { FileEntity } from 'src/engine/core-modules/file/entities/file.entity';
 import { ApplicationVariableEntity } from 'src/engine/core-modules/application/application-variable/application-variable.entity';
 import { PublicDomainEntity } from 'src/engine/core-modules/public-domain/public-domain.entity';
-import { AgentEntity } from 'src/engine/metadata-modules/ai/ai-agent/entities/agent.entity';
 import { CommandMenuItemEntity } from 'src/engine/metadata-modules/command-menu-item/entities/command-menu-item.entity';
 import { SettingsMenuItemEntity } from 'src/engine/metadata-modules/settings-menu-item/entities/settings-menu-item.entity';
 import { FrontComponentEntity } from 'src/engine/metadata-modules/front-component/entities/front-component.entity';
@@ -181,11 +180,6 @@ export class ApplicationEntity extends WorkspaceRelatedEntity {
     },
   )
   publicDomains: Relation<PublicDomainEntity[]>;
-
-  @OneToMany(() => AgentEntity, (agent) => agent.application, {
-    onDelete: 'CASCADE',
-  })
-  agents: Relation<AgentEntity[]>;
 
   @OneToMany(
     () => LogicFunctionEntity,

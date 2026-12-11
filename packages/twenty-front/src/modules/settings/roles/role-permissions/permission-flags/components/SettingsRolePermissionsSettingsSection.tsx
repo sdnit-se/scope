@@ -48,7 +48,6 @@ export const SettingsRolePermissionsSettingsSection = ({
   const standardSettingsPermissionsConfig = useSettingsRolePermissionFlagConfig(
     {
       assignmentCapabilities: {
-        canBeAssignedToAgents: settingsDraftRole.canBeAssignedToAgents,
         canBeAssignedToUsers: settingsDraftRole.canBeAssignedToUsers,
         canBeAssignedToApiKeys: settingsDraftRole.canBeAssignedToApiKeys,
       },
@@ -60,37 +59,27 @@ export const SettingsRolePermissionsSettingsSection = ({
     standardPermissionsConfig: standardSettingsPermissionsConfig,
   });
 
-  const shouldShowAllAccessToggle =
-    !settingsDraftRole.canBeAssignedToAgents ||
-    settingsDraftRole.canBeAssignedToUsers;
-
   return (
     <Section.Root>
       <Section.Header title={t`Layout`} description={t`Layout permissions`} />
-      {shouldShowAllAccessToggle && (
-        <StyledCardContainer>
-          <Card.Root>
-            <SettingsOptionCardContentSwitch
-              Icon={IconSettings}
-              title={t`Layout All Access`}
-              description={t`Full access to layout permissions`}
-              checked={settingsDraftRole.canUpdateAllSettings}
-              disabled={!isEditable}
-              onChange={() => {
-                setSettingsDraftRole({
-                  ...settingsDraftRole,
-                  canUpdateAllSettings: !settingsDraftRole.canUpdateAllSettings,
-                });
-              }}
-            />
-          </Card.Root>
-        </StyledCardContainer>
-      )}
-      <Collapsible.Root
-        open={
-          !shouldShowAllAccessToggle || !settingsDraftRole.canUpdateAllSettings
-        }
-      >
+      <StyledCardContainer>
+        <Card.Root>
+          <SettingsOptionCardContentSwitch
+            Icon={IconSettings}
+            title={t`Layout All Access`}
+            description={t`Full access to layout permissions`}
+            checked={settingsDraftRole.canUpdateAllSettings}
+            disabled={!isEditable}
+            onChange={() => {
+              setSettingsDraftRole({
+                ...settingsDraftRole,
+                canUpdateAllSettings: !settingsDraftRole.canUpdateAllSettings,
+              });
+            }}
+          />
+        </Card.Root>
+      </StyledCardContainer>
+      <Collapsible.Root open={!settingsDraftRole.canUpdateAllSettings}>
         <Collapsible.Panel dimension="height" containAnimation={false}>
           <StyledTable>
             <SettingsRolePermissionsSettingsTableHeader

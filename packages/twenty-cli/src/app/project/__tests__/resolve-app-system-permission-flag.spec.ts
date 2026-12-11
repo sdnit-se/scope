@@ -47,7 +47,7 @@ const buildRoleFileContent = (appPath: string) =>
       permissionFlagUniversalIdentifiers: [
         SystemPermissionFlag.CONNECTED_ACCOUNTS,
         SystemPermissionFlag.APPLICATIONS,
-        SystemPermissionFlag.WORKFLOWS,
+        SystemPermissionFlag.VIEWS,
       ],
     },
     enumBindings: buildRoleEnumBindings(
@@ -71,7 +71,7 @@ describe('resolveAppSystemPermissionFlag', () => {
 
     expect(content).toContain('SystemPermissionFlag.USER_APPS');
     expect(content).toContain('SystemPermissionFlag.WORKSPACE_APPS');
-    expect(content).toContain('SystemPermissionFlag.WORKFLOWS');
+    expect(content).toContain('SystemPermissionFlag.VIEWS');
     expect(content).not.toContain('SystemPermissionFlag.CONNECTED_ACCOUNTS');
     expect(content).not.toContain('SystemPermissionFlag.APPLICATIONS');
   });
@@ -88,7 +88,7 @@ describe('resolveAppSystemPermissionFlag', () => {
 
     expect(content).toContain('SystemPermissionFlag.CONNECTED_ACCOUNTS');
     expect(content).toContain('SystemPermissionFlag.APPLICATIONS');
-    expect(content).toContain(`'${SystemPermissionFlag.WORKFLOWS}'`);
+    expect(content).toContain(`'${SystemPermissionFlag.VIEWS}'`);
   });
 
   it('writes every flag as its identifier when the app SDK does not export SystemPermissionFlag', async () => {

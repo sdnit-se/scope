@@ -142,7 +142,6 @@ export class CommonApiContextBuilderService {
       flatApplicationMaps,
       userWorkspaceRoleMap,
       apiKeyRoleMap,
-      flatRoleTargetByAgentIdMaps,
     } = await this.workspaceCacheService.getOrRecompute(
       authContext.workspace.id,
       [
@@ -152,7 +151,6 @@ export class CommonApiContextBuilderService {
         'flatApplicationMaps',
         'userWorkspaceRoleMap',
         'apiKeyRoleMap',
-        'flatRoleTargetByAgentIdMaps',
       ],
     );
 
@@ -162,7 +160,6 @@ export class CommonApiContextBuilderService {
         authContext,
         userWorkspaceRoleMap,
         apiKeyRoleMap,
-        flatRoleTargetByAgentIdMaps,
       });
 
     if (!isDefined(resolvedRolePermissionConfig)) {

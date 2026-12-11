@@ -18,8 +18,6 @@ import {
   CronTriggerSettings,
   DatabaseEventTriggerSettings,
   HttpRouteTriggerSettings,
-  ToolTriggerSettings,
-  WorkflowActionTriggerSettings,
 } from 'twenty-shared/application';
 
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
@@ -77,16 +75,6 @@ class UpdateLogicFunctionFromSourceInputUpdates {
   @Field(() => graphqlTypeJson, { nullable: true })
   @IsOptional()
   httpRouteTriggerSettings?: JsonbProperty<HttpRouteTriggerSettings>;
-
-  @IsObject()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  @IsOptional()
-  toolTriggerSettings?: JsonbProperty<ToolTriggerSettings>;
-
-  @IsObject()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  @IsOptional()
-  workflowActionTriggerSettings?: JsonbProperty<WorkflowActionTriggerSettings>;
 }
 
 @InputType()

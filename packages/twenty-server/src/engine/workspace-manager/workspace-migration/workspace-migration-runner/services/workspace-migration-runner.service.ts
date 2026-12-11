@@ -65,8 +65,6 @@ export class WorkspaceMigrationRunnerService {
     hasMorphRelationFieldChanged = false,
     hasRolesPermissionsChanged = getDerivedCacheTriggers(allFlatEntityMapsKeys)
       .hasRolesPermissionsChanged,
-    hasWorkflowVersionsChanged = getDerivedCacheTriggers(allFlatEntityMapsKeys)
-      .hasWorkflowVersionsChanged,
     hasApplicationVariablesChanged = getDerivedCacheTriggers(
       allFlatEntityMapsKeys,
     ).hasApplicationVariablesChanged,
@@ -76,7 +74,6 @@ export class WorkspaceMigrationRunnerService {
     hasSchemaMetadataChanged?: boolean;
     hasMorphRelationFieldChanged?: boolean;
     hasRolesPermissionsChanged?: boolean;
-    hasWorkflowVersionsChanged?: boolean;
     hasApplicationVariablesChanged?: boolean;
   }): Promise<void> {
     this.logger.perfTime(
@@ -89,9 +86,6 @@ export class WorkspaceMigrationRunnerService {
         ...withDerivedFieldMetadataMaps(allFlatEntityMapsKeys),
         ...(hasRolesPermissionsChanged || hasMorphRelationFieldChanged
           ? ['rolesPermissions' as const]
-          : []),
-        ...(hasWorkflowVersionsChanged
-          ? ['workflowAutomatedTriggerMaps' as const]
           : []),
         ...(hasApplicationVariablesChanged
           ? ['userApplicationVariableValueMaps' as const]
@@ -284,11 +278,8 @@ export class WorkspaceMigrationRunnerService {
     const flatEntityMapsKeysToInvalidate =
       getFlatEntityMapsKeysToInvalidateForWorkspaceMigration(actions);
 
-    const {
-      hasRolesPermissionsChanged,
-      hasWorkflowVersionsChanged,
-      hasApplicationVariablesChanged,
-    } = getDerivedCacheTriggers(allFlatEntityMapsKeys);
+    const { hasRolesPermissionsChanged, hasApplicationVariablesChanged } =
+      getDerivedCacheTriggers(allFlatEntityMapsKeys);
 
     const cachedAllFlatEntityMaps =
       await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps<
@@ -525,7 +516,6 @@ export class WorkspaceMigrationRunnerService {
           hasSchemaMetadataChanged,
           hasMorphRelationFieldChanged,
           hasRolesPermissionsChanged,
-          hasWorkflowVersionsChanged,
           hasApplicationVariablesChanged,
         });
       } catch (cacheError) {
@@ -559,7 +549,6 @@ export class WorkspaceMigrationRunnerService {
         hasSchemaMetadataChanged,
         hasMorphRelationFieldChanged,
         hasRolesPermissionsChanged,
-        hasWorkflowVersionsChanged,
         hasApplicationVariablesChanged,
       });
 

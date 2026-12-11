@@ -70,9 +70,6 @@ export const fromCreateCommandMenuItemInputToFlatCommandMenuItemToCreate = ({
   return {
     id,
     universalIdentifier: id,
-    workflowVersionId: createCommandMenuItemInput.workflowVersionId ?? null,
-    coreWorkflowVersionId:
-      createCommandMenuItemInput.coreWorkflowVersionId ?? null,
     frontComponentId: createCommandMenuItemInput.frontComponentId ?? null,
     frontComponentUniversalIdentifier,
     engineComponentKey: createCommandMenuItemInput.engineComponentKey,

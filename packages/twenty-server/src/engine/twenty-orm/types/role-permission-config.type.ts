@@ -3,7 +3,6 @@ export type RoleIdsBySource = {
   userWorkspaceRoleId?: string | null;
   apiKeyRoleId?: string | null;
   applicationRoleId?: string | null;
-  agentRoleId?: string | null;
 };
 
 export type RolePermissionConfig =

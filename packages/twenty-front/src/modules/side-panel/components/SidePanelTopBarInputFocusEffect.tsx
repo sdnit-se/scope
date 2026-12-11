@@ -15,8 +15,7 @@ export const SidePanelTopBarInputFocusEffect = ({
   useEffect(() => {
     if (
       sidePanelPage === SidePanelPages.CommandMenuDisplay ||
-      sidePanelPage === SidePanelPages.SearchRecords ||
-      sidePanelPage === SidePanelPages.SearchAiChats
+      sidePanelPage === SidePanelPages.SearchRecords
     ) {
       inputRef.current?.focus();
     }

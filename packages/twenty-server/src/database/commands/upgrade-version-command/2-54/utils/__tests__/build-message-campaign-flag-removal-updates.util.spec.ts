@@ -51,8 +51,6 @@ const buildCommandMenuItem = ({
   frontComponentUniversalIdentifier: null,
   pageLayoutId: null,
   pageLayoutUniversalIdentifier: null,
-  workflowVersionId: null,
-  coreWorkflowVersionId: null,
   hotKeys: null,
   payload: null,
   overrides: null,
@@ -181,7 +179,6 @@ describe('buildMessageCampaignFlagRemovalUpdates', () => {
           }),
           `${FLAG} and targetObjectReadPermissions.${nameSingular}`,
           buildNavigationConditionalAvailabilityExpression({
-            universalIdentifier: objectUniversalIdentifier,
             nameSingular,
           }),
         ],

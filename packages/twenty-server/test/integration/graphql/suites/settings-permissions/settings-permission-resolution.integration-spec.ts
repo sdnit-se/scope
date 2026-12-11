@@ -88,7 +88,7 @@ const createApiKeyRole = async ({
       canSoftDeleteAllObjectRecords: false,
       canDestroyAllObjectRecords: false,
       canBeAssignedToUsers: false,
-      canBeAssignedToAgents: false,
+
       canBeAssignedToApiKeys: true,
     },
   });
@@ -191,7 +191,7 @@ describe('Settings permission resolution', () => {
     });
     const deniedRoleId = await createApiKeyRole({
       label: 'Settings resolution denied API key role',
-      permissionFlagKeys: [PermissionFlagType.WORKFLOWS],
+      permissionFlagKeys: [PermissionFlagType.LAYOUTS],
     });
 
     createdRoleIds.push(grantedRoleId, deniedRoleId);

@@ -68,7 +68,6 @@ export const RecordTableSettingsFilters = ({
         >
           <AdvancedFilterSidePanelContainer
             objectMetadataItem={objectMetadataItem}
-            isWorkflowFindRecords={false}
             onUpdate={handleFilterUpdate}
           />
           <RecordTableSettingsFiltersInitializeStateEffect view={view} />

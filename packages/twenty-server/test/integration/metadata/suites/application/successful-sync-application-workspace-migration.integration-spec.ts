@@ -6,7 +6,6 @@ import { syncApplication } from 'test/integration/metadata/suites/application/ut
 import { findManyObjectMetadataWithIndexes } from 'test/integration/metadata/suites/object-metadata/utils/find-many-object-metadata-with-indexes.util';
 import { findManyObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/find-many-object-metadata.util';
 import { findRoles } from 'test/integration/metadata/suites/role/utils/find-roles.util';
-import { findSkills } from 'test/integration/metadata/suites/skill/utils/find-skills.util';
 import { extractRecordIdsAndDatesAsExpectAny } from 'test/utils/extract-record-ids-and-dates-as-expect-any';
 import {
   type FieldManifest,
@@ -23,7 +22,6 @@ import { v4 as uuidv4 } from 'uuid';
 const TEST_APP_ID = '0c17e907-f32a-4526-98e4-9addd4302b1a';
 const TEST_ROLE_ID = uuidv4();
 const TEST_FIELD_ID = uuidv4();
-const TEST_SKILL_ID = uuidv4();
 
 const TEST_OBJECT = buildDefaultObjectManifest({
   applicationUniversalIdentifier: TEST_APP_ID,
@@ -34,15 +32,6 @@ const TEST_OBJECT = buildDefaultObjectManifest({
   description: 'A support ticket',
   icon: 'IconTicket',
 });
-
-const TEST_SKILL = {
-  universalIdentifier: TEST_SKILL_ID,
-  name: 'test-skill',
-  label: 'Test Skill',
-  description: 'A skill for testing',
-  icon: 'IconBrain',
-  content: '# Test Skill\n\nThis is a test skill.',
-};
 
 const TEST_FIELD: FieldManifest = {
   universalIdentifier: TEST_FIELD_ID,
@@ -55,14 +44,13 @@ const TEST_FIELD: FieldManifest = {
 };
 
 const buildManifest = (
-  overrides?: Partial<Pick<Manifest, 'fields' | 'skills' | 'objects'>>,
+  overrides?: Partial<Pick<Manifest, 'fields' | 'objects'>>,
 ) =>
   buildBaseManifest({
     appId: TEST_APP_ID,
     roleId: TEST_ROLE_ID,
     overrides: {
       objects: [TEST_OBJECT],
-      skills: [TEST_SKILL],
       fields: [TEST_FIELD],
       ...overrides,
     },
@@ -148,29 +136,10 @@ describe('syncApplication', () => {
       (role) => role.universalIdentifier === TEST_ROLE_ID,
     );
 
-    const { data: skillsAfterSync } = await findSkills({
-      gqlFields: 'id name label description content icon',
-      expectToFail: false,
-      input: undefined,
-    });
-
-    const testSkill = skillsAfterSync.skills.find(
-      (skill) => skill.name === 'test-skill',
-    );
-
     expect(testRole).toBeDefined();
     expect(testRole).toMatchObject({
       label: 'Test Role',
       description: 'A test role',
-    });
-
-    expect(testSkill).toBeDefined();
-    expect(testSkill).toMatchObject({
-      name: 'test-skill',
-      label: 'Test Skill',
-      description: 'A skill for testing',
-      icon: 'IconBrain',
-      content: '# Test Skill\n\nThis is a test skill.',
     });
   }, 60000);
 
@@ -382,7 +351,6 @@ describe('syncApplication', () => {
     const companyFieldId = uuidv4();
 
     const manifest = buildManifest({
-      skills: [],
       objects: [],
       fields: [
         {

@@ -38,15 +38,10 @@ const RECORD_PAGE_LAYOUT_WIDGET_TYPES = [
   WidgetType.EMAILS,
   WidgetType.CALENDAR,
   WidgetType.FIELD_RICH_TEXT,
-  WidgetType.WORKFLOW,
-  WidgetType.WORKFLOW_VERSION,
-  WidgetType.WORKFLOW_RUN,
   WidgetType.CALL_RECORDING_SUMMARY,
   WidgetType.CALL_RECORDING_TRANSCRIPT,
   WidgetType.MESSAGE_CAMPAIGN_BODY,
   WidgetType.MESSAGE_CAMPAIGN_DETAILS,
-  WidgetType.CHAT_THREADS,
-  WidgetType.CHAT,
 ];
 
 const WIDGET_TYPE_TO_CONFIGURATION_TYPE: Partial<
@@ -63,9 +58,6 @@ const WIDGET_TYPE_TO_CONFIGURATION_TYPE: Partial<
   [WidgetType.EMAILS]: WidgetConfigurationType.EMAILS,
   [WidgetType.CALENDAR]: WidgetConfigurationType.CALENDAR,
   [WidgetType.FIELD_RICH_TEXT]: WidgetConfigurationType.FIELD_RICH_TEXT,
-  [WidgetType.WORKFLOW]: WidgetConfigurationType.WORKFLOW,
-  [WidgetType.WORKFLOW_VERSION]: WidgetConfigurationType.WORKFLOW_VERSION,
-  [WidgetType.WORKFLOW_RUN]: WidgetConfigurationType.WORKFLOW_RUN,
   [WidgetType.RECORD_TABLE]: WidgetConfigurationType.RECORD_TABLE,
   [WidgetType.EMAIL_THREAD]: WidgetConfigurationType.EMAIL_THREAD,
   [WidgetType.CALL_RECORDING_SUMMARY]:
@@ -76,8 +68,6 @@ const WIDGET_TYPE_TO_CONFIGURATION_TYPE: Partial<
     WidgetConfigurationType.MESSAGE_CAMPAIGN_BODY,
   [WidgetType.MESSAGE_CAMPAIGN_DETAILS]:
     WidgetConfigurationType.MESSAGE_CAMPAIGN_DETAILS,
-  [WidgetType.CHAT_THREADS]: WidgetConfigurationType.CHAT_THREADS,
-  [WidgetType.CHAT]: WidgetConfigurationType.CHAT,
 };
 
 const RECORD_PAGE_FIELDS_VIEW_NAME_BY_OBJECT: Partial<
@@ -102,9 +92,6 @@ const RECORD_PAGE_FIELDS_VIEW_NAME_BY_OBJECT: Partial<
   opportunity: 'opportunityRecordPageFields',
   person: 'personRecordPageFields',
   task: 'taskRecordPageFields',
-  workflowAutomatedTrigger: 'workflowAutomatedTriggerRecordPageFields',
-  workflowRun: 'workflowRunRecordPageFields',
-  workflowVersion: 'workflowVersionRecordPageFields',
   workspaceMember: 'workspaceMemberRecordPageFields',
 };
 

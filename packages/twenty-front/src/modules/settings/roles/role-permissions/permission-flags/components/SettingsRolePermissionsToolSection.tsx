@@ -48,7 +48,6 @@ export const SettingsRolePermissionsToolSection = ({
 
   const standardToolPermissionsConfig = useActionRolePermissionFlagConfig({
     assignmentCapabilities: {
-      canBeAssignedToAgents: settingsDraftRole.canBeAssignedToAgents,
       canBeAssignedToUsers: settingsDraftRole.canBeAssignedToUsers,
       canBeAssignedToApiKeys: settingsDraftRole.canBeAssignedToApiKeys,
     },
@@ -59,37 +58,27 @@ export const SettingsRolePermissionsToolSection = ({
     standardPermissionsConfig: standardToolPermissionsConfig,
   });
 
-  const shouldShowAllAccessToggle =
-    !settingsDraftRole.canBeAssignedToAgents ||
-    settingsDraftRole.canBeAssignedToUsers;
-
   return (
     <Section.Root>
       <Section.Header title={t`Logic`} description={t`Logic permissions`} />
-      {shouldShowAllAccessToggle && (
-        <StyledCardContainer>
-          <Card.Root>
-            <SettingsOptionCardContentSwitch
-              Icon={IconTool}
-              title={t`Logic All Access`}
-              description={t`Full access to logic permissions`}
-              checked={settingsDraftRole.canAccessAllTools}
-              disabled={!isEditable}
-              onChange={() => {
-                setSettingsDraftRole({
-                  ...settingsDraftRole,
-                  canAccessAllTools: !settingsDraftRole.canAccessAllTools,
-                });
-              }}
-            />
-          </Card.Root>
-        </StyledCardContainer>
-      )}
-      <Collapsible.Root
-        open={
-          !shouldShowAllAccessToggle || !settingsDraftRole.canAccessAllTools
-        }
-      >
+      <StyledCardContainer>
+        <Card.Root>
+          <SettingsOptionCardContentSwitch
+            Icon={IconTool}
+            title={t`Logic All Access`}
+            description={t`Full access to logic permissions`}
+            checked={settingsDraftRole.canAccessAllTools}
+            disabled={!isEditable}
+            onChange={() => {
+              setSettingsDraftRole({
+                ...settingsDraftRole,
+                canAccessAllTools: !settingsDraftRole.canAccessAllTools,
+              });
+            }}
+          />
+        </Card.Root>
+      </StyledCardContainer>
+      <Collapsible.Root open={!settingsDraftRole.canAccessAllTools}>
         <Collapsible.Panel dimension="height" containAnimation={false}>
           <StyledTable>
             <SettingsRolePermissionsSettingsTableHeader

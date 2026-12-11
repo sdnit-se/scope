@@ -163,7 +163,6 @@ const buildApplicationHandlers = ({
           healthCheckLogicFunctionId: null,
           availablePackages: {},
           applicationVariables: [USER_VARIABLE, buildWorkspaceVariable()],
-          agents: [],
           frontComponents: [],
           commandMenuItems: [],
           settingsMenuItems,

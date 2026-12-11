@@ -1,5 +1,4 @@
 import request from 'supertest';
-import { deleteCoreWorkflows } from 'test/integration/graphql/suites/workflow/utils/core-workflow.util';
 import { deleteOneRoleOperationFactory } from 'test/integration/graphql/utils/delete-one-role-operation-factory.util';
 import { createOneObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/create-one-object-metadata.util';
 import { deleteOneObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/delete-one-object-metadata.util';
@@ -58,7 +57,7 @@ describe('Granular settings permissions', () => {
         mutation UpsertPermissionFlags {
           upsertPermissionFlags(upsertPermissionFlagsInput: {
             roleId: "${customRoleId}"
-            permissionFlagKeys: ["${PermissionFlagType.DATA_MODEL}", "${PermissionFlagType.WORKSPACE}", "${PermissionFlagType.WORKFLOWS}"]
+            permissionFlagKeys: ["${PermissionFlagType.DATA_MODEL}", "${PermissionFlagType.WORKSPACE}", "${PermissionFlagType.LAYOUTS}"]
           }) {
             id
             flag
@@ -188,37 +187,6 @@ describe('Granular settings permissions', () => {
         .post('/metadata')
         .set('Authorization', `Bearer ${APPLE_JANE_ADMIN_ACCESS_TOKEN}`)
         .send(restoreWorkspaceQuery);
-    });
-  });
-
-  describe('Workflows Permissions', () => {
-    it('should allow access to workflows operations when user has WORKFLOWS setting permission', async () => {
-      const createWorkflowQuery = {
-        query: `
-          mutation CreateCoreWorkflow {
-            createCoreWorkflow(input: {
-              name: "Test Workflow"
-            }) {
-              id
-              name
-            }
-          }
-        `,
-      };
-
-      const response = await client
-        .post('/graphql')
-        .set('Authorization', `Bearer ${APPLE_JONY_MEMBER_ACCESS_TOKEN}`)
-        .send(createWorkflowQuery);
-
-      expect(response.status).toBe(200);
-      expect(response.body.errors).toBeUndefined();
-      expect(response.body.data.createCoreWorkflow).toBeDefined();
-      expect(response.body.data.createCoreWorkflow.name).toBe('Test Workflow');
-
-      await deleteCoreWorkflows({
-        coreWorkflowIds: [response.body.data.createCoreWorkflow.id],
-      });
     });
   });
 

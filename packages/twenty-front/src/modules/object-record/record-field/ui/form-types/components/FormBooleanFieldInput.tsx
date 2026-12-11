@@ -1,3 +1,4 @@
+import { isStandaloneVariableString, isDefined } from 'twenty-shared/utils';
 import { FormFieldInputContainer } from '@/ui/input/components/FormFieldInputContainer';
 import { FormFieldInputInnerContainer } from '@/object-record/record-field/ui/form-types/components/FormFieldInputInnerContainer';
 import { FormFieldInputRowContainer } from '@/object-record/record-field/ui/form-types/components/FormFieldInputRowContainer';
@@ -7,10 +8,8 @@ import { Field } from 'twenty-ui/primitives/input';
 import { Select } from '@/ui/input/components/Select';
 import { GenericDropdownContentWidth } from '@/ui/layout/dropdown/constants/GenericDropdownContentWidth';
 import { useRemoveFocusItemFromFocusStackById } from '@/ui/utilities/focus/hooks/useRemoveFocusItemFromFocusStackById';
-import { isStandaloneVariableString } from 'twenty-shared/workflow';
 import { useLingui } from '@lingui/react/macro';
 import { useId, useState } from 'react';
-import { isDefined } from 'twenty-shared/utils';
 import { IconCheck, IconCircleOff, IconX } from 'twenty-ui/icon';
 import { useTheme } from 'twenty-ui/theme';
 

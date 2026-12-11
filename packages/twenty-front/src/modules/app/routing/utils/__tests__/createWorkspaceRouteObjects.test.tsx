@@ -42,7 +42,6 @@ describe('workspace route objects', () => {
     );
 
     expect(panelRoutes.map(({ path }) => path)).toEqual([
-      AppPath.WorkflowCoreShowPage,
       AppPath.RecordIndexPage,
       AppPath.RecordShowPage,
       SETTINGS_ROOT_PATH,
@@ -163,14 +162,5 @@ describe('workspace route objects', () => {
         path,
       ),
     ).toBe(false);
-  });
-
-  it('allows the core workflow show page to expand', () => {
-    expect(
-      isWorkspaceLocationExpandableFromSidePanel(
-        createWorkspaceRouteObjects({}),
-        '/workflow/core-workflow-id',
-      ),
-    ).toBe(true);
   });
 });

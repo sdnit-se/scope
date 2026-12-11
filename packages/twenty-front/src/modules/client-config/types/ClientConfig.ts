@@ -2,9 +2,6 @@ import {
   type ApiConfig,
   type AuthProviders,
   type Captcha,
-  type ClientAiEvaluationModelConfig,
-  type ClientAiModelConfig,
-  type ClientAiModelTierConfig,
   type ClientConfigMaintenanceMode,
   type PublicFeatureFlag,
   type Sentry,
@@ -14,9 +11,6 @@ import { type OnboardingConfig } from '@/client-config/types/OnboardingConfig';
 
 export type ClientConfig = {
   appVersion?: string;
-  aiModels: Array<ClientAiModelConfig>;
-  aiEvaluationModels: Array<ClientAiEvaluationModelConfig>;
-  aiModelTiers: Array<ClientAiModelTierConfig>;
   analyticsEnabled: boolean;
   api: ApiConfig;
   authProviders: AuthProviders;
@@ -40,7 +34,6 @@ export type ClientConfig = {
   isImapSmtpCaldavEnabled: boolean;
   isClickHouseConfigured: boolean;
   isWorkspaceSchemaDDLLocked: boolean;
-  isOnboardingAiChatEnabled: boolean;
   onboarding: OnboardingConfig | null;
   publicFeatureFlags: Array<PublicFeatureFlag>;
   sentry: Sentry;

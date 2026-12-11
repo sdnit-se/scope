@@ -63,14 +63,6 @@ type ManyToOneMetadataRelationsProperties = {
 };
 
 export const ALL_MANY_TO_ONE_METADATA_RELATIONS = {
-  agent: {
-    workspace: null,
-    application: null,
-  },
-  skill: {
-    workspace: null,
-    application: null,
-  },
   commandMenuItem: {
     workspace: null,
     application: null,
@@ -134,13 +126,6 @@ export const ALL_MANY_TO_ONE_METADATA_RELATIONS = {
       inverseOneToManyProperty: 'navigationMenuItems',
       isNullable: true,
       universalForeignKey: 'pageLayoutUniversalIdentifier',
-    },
-    agentChatChannel: {
-      metadataName: 'agentChatChannel',
-      foreignKey: 'agentChatChannelId',
-      inverseOneToManyProperty: 'navigationMenuItems',
-      isNullable: true,
-      universalForeignKey: 'agentChatChannelUniversalIdentifier',
     },
   },
   fieldMetadata: {
@@ -319,13 +304,6 @@ export const ALL_MANY_TO_ONE_METADATA_RELATIONS = {
       isNullable: false,
       universalForeignKey: 'roleUniversalIdentifier',
     },
-    agent: {
-      metadataName: 'agent',
-      foreignKey: 'agentId',
-      inverseOneToManyProperty: null,
-      isNullable: true,
-      universalForeignKey: 'agentUniversalIdentifier',
-    },
     apiKey: null,
     workspace: null,
     application: null,
@@ -469,17 +447,6 @@ export const ALL_MANY_TO_ONE_METADATA_RELATIONS = {
     workspace: null,
     application: null,
   },
-  mcpServer: {
-    workspace: null,
-    application: null,
-    connectionProvider: {
-      metadataName: 'connectionProvider',
-      foreignKey: 'connectionProviderId',
-      inverseOneToManyProperty: null,
-      isNullable: true,
-      universalForeignKey: 'connectionProviderUniversalIdentifier',
-    },
-  },
   applicationVariable: {
     workspace: null,
     application: null,
@@ -548,37 +515,6 @@ export const ALL_MANY_TO_ONE_METADATA_RELATIONS = {
       inverseOneToManyProperty: null,
       isNullable: false,
       universalForeignKey: 'tsVectorFieldMetadataUniversalIdentifier',
-    },
-  },
-  workflow: {
-    workspace: null,
-    createdBy: null,
-    application: null,
-  },
-  workflowVersion: {
-    workspace: null,
-    application: null,
-  },
-  agentChatChannel: {
-    workspace: null,
-    application: null,
-  },
-  agentChatChannelRole: {
-    workspace: null,
-    application: null,
-    channel: {
-      metadataName: 'agentChatChannel',
-      foreignKey: 'channelId',
-      inverseOneToManyProperty: 'channelRoles',
-      isNullable: false,
-      universalForeignKey: 'channelUniversalIdentifier',
-    },
-    role: {
-      metadataName: 'role',
-      foreignKey: 'roleId',
-      inverseOneToManyProperty: 'agentChatChannelRoles',
-      isNullable: false,
-      universalForeignKey: 'roleUniversalIdentifier',
     },
   },
 } as const satisfies ManyToOneMetadataRelationsProperties;

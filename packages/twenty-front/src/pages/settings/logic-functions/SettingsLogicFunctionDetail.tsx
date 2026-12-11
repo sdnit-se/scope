@@ -133,8 +133,8 @@ export const SettingsLogicFunctionDetail = () => {
           href: getSettingsPath(SettingsPath.General),
         },
         {
-          children: t`AI`,
-          href: getSettingsPath(SettingsPath.AI),
+          children: t`Applications`,
+          href: getSettingsPath(SettingsPath.Applications),
         },
         { children: t`Logic functions` },
         { children: logicFunction?.name ?? '' },

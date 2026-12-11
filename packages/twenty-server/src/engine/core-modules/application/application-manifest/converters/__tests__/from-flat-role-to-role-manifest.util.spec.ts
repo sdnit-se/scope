@@ -22,13 +22,12 @@ const ROLE_MANIFEST: RoleManifest = {
   icon: 'IconHeadset',
   canUpdateAllSettings: false,
   canAccessAllTools: true,
-  canAccessAllAgentChatChannels: false,
   canReadAllObjectRecords: true,
   canUpdateAllObjectRecords: false,
   canSoftDeleteAllObjectRecords: false,
   canDestroyAllObjectRecords: false,
   canBeAssignedToUsers: true,
-  canBeAssignedToAgents: false,
+
   canBeAssignedToApiKeys: true,
 };
 
@@ -58,7 +57,7 @@ describe('fromFlatRoleToRoleManifest', () => {
       description: null,
       icon: null,
       canUpdateAllSettings: true,
-      canBeAssignedToAgents: true,
+
       canBeAssignedToApiKeys: false,
     };
 

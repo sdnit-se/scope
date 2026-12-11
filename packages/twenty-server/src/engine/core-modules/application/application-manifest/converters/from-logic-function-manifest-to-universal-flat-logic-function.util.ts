@@ -93,9 +93,6 @@ export const fromLogicFunctionManifestToUniversalFlatLogicFunction = ({
       logicFunctionManifest.httpRouteTriggerSettings ?? null,
     serverRouteTriggerSettings:
       logicFunctionManifest.serverRouteTriggerSettings ?? null,
-    toolTriggerSettings: logicFunctionManifest.toolTriggerSettings ?? null,
-    workflowActionTriggerSettings:
-      logicFunctionManifest.workflowActionTriggerSettings ?? null,
     isBuildUpToDate: true,
     executionMode: resolveExecutionMode({
       logicFunctionManifest,

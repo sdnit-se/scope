@@ -23,7 +23,7 @@ describe('shouldCreateWorkerForQueue', () => {
 
     expect(
       shouldCreateWorkerForQueue({
-        queueName: MessageQueue.workflowQueue,
+        queueName: MessageQueue.webhookQueue,
         enabledQueues: [MessageQueue.workspaceQueue],
         excludedQueues: [],
       }),
@@ -38,19 +38,6 @@ describe('shouldCreateWorkerForQueue', () => {
         excludedQueues: [MessageQueue.workspaceQueue],
       }),
     ).toBe(false);
-  });
-
-  it('should create a worker when the queue passes the allowlist and is not in the denylist', () => {
-    expect(
-      shouldCreateWorkerForQueue({
-        queueName: MessageQueue.workspaceQueue,
-        enabledQueues: [
-          MessageQueue.workspaceQueue,
-          MessageQueue.workflowQueue,
-        ],
-        excludedQueues: [MessageQueue.aiQueue],
-      }),
-    ).toBe(true);
   });
 
   it('should apply the excluded list after the enabled list', () => {

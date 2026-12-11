@@ -10,7 +10,6 @@ const meta: Meta<typeof SettingsRoleApplicability> = {
   args: {
     values: {
       canBeAssignedToUsers: false,
-      canBeAssignedToAgents: false,
       canBeAssignedToApiKeys: false,
     },
     isEditable: true,
@@ -30,22 +29,13 @@ export const Selection: Story = {
     });
     await userEvent.click(checkbox);
     await expect(args.onApplicabilityChange).toHaveBeenCalledTimes(1);
-    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(
-      'canBeAssignedToAgents',
-      true,
-    );
+    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(true);
     await userEvent.keyboard('[Space]');
     await expect(args.onApplicabilityChange).toHaveBeenCalledTimes(2);
-    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(
-      'canBeAssignedToAgents',
-      true,
-    );
+    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(true);
     await userEvent.click(canvas.getByText('Assignable to Agents'));
     await expect(args.onApplicabilityChange).toHaveBeenCalledTimes(3);
-    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(
-      'canBeAssignedToAgents',
-      true,
-    );
+    await expect(args.onApplicabilityChange).toHaveBeenLastCalledWith(true);
   },
 };
 

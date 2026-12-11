@@ -40,11 +40,6 @@ export class UpdateRolePayload {
   @IsBoolean()
   @IsOptional()
   @Field({ nullable: true })
-  canAccessAllAgentChatChannels?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  @Field({ nullable: true })
   canReadAllObjectRecords?: boolean;
 
   @IsBoolean()
@@ -66,11 +61,6 @@ export class UpdateRolePayload {
   @IsOptional()
   @Field({ nullable: true })
   canBeAssignedToUsers?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  @Field({ nullable: true })
-  canBeAssignedToAgents?: boolean;
 
   @IsBoolean()
   @IsOptional()

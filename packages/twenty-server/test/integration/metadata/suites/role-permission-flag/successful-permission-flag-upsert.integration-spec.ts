@@ -21,7 +21,7 @@ describe('Permission flag upsert should succeed', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });

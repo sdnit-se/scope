@@ -12,72 +12,10 @@ export type Scalars = {
   UUID: { input: string; output: string; }
 };
 
-export type AdminAiModelConfig = {
-  __typename?: 'AdminAiModelConfig';
-  contextWindowTokens?: Maybe<Scalars['Float']['output']>;
-  dataResidency?: Maybe<Scalars['String']['output']>;
-  efforts?: Maybe<Array<Scalars['String']['output']>>;
-  inputCostPerMillionTokens?: Maybe<Scalars['Float']['output']>;
-  isAdminEnabled: Scalars['Boolean']['output'];
-  isAvailable: Scalars['Boolean']['output'];
-  isDeprecated?: Maybe<Scalars['Boolean']['output']>;
-  kind: Scalars['String']['output'];
-  label: Scalars['String']['output'];
-  maxOutputTokens?: Maybe<Scalars['Float']['output']>;
-  modelFamily?: Maybe<ModelFamily>;
-  modelFamilyLabel?: Maybe<Scalars['String']['output']>;
-  modelId: Scalars['String']['output'];
-  name?: Maybe<Scalars['String']['output']>;
-  outputCostPerMillionTokens?: Maybe<Scalars['Float']['output']>;
-  providerLabel?: Maybe<Scalars['String']['output']>;
-  providerName?: Maybe<Scalars['String']['output']>;
-  sdkPackage?: Maybe<Scalars['String']['output']>;
-};
-
-export type AdminAiModelTierDefault = {
-  __typename?: 'AdminAiModelTierDefault';
-  modelId?: Maybe<Scalars['String']['output']>;
-  tier: AiModelTier;
-};
-
-export type AdminAiModels = {
-  __typename?: 'AdminAiModels';
-  defaultModelByTier: Array<AdminAiModelTierDefault>;
-  models: Array<AdminAiModelConfig>;
-};
-
 export type AdminApplicationRegistrationClaim = {
   __typename?: 'AdminApplicationRegistrationClaim';
   workspaceDisplayName?: Maybe<Scalars['String']['output']>;
   workspaceId: Scalars['String']['output'];
-};
-
-export type AdminChatMessage = {
-  __typename?: 'AdminChatMessage';
-  createdAt: Scalars['DateTime']['output'];
-  id: Scalars['UUID']['output'];
-  parts: Array<AdminChatMessagePart>;
-  role: AgentMessageRole;
-};
-
-export type AdminChatMessagePart = {
-  __typename?: 'AdminChatMessagePart';
-  errorMessage?: Maybe<Scalars['String']['output']>;
-  orderIndex: Scalars['Int']['output'];
-  reasoningContent?: Maybe<Scalars['String']['output']>;
-  state?: Maybe<Scalars['String']['output']>;
-  textContent?: Maybe<Scalars['String']['output']>;
-  toolCallId?: Maybe<Scalars['String']['output']>;
-  toolInput?: Maybe<Scalars['JSON']['output']>;
-  toolName?: Maybe<Scalars['String']['output']>;
-  toolOutput?: Maybe<Scalars['JSON']['output']>;
-  type: Scalars['String']['output'];
-};
-
-export type AdminChatThreadMessages = {
-  __typename?: 'AdminChatThreadMessages';
-  messages: Array<AdminChatMessage>;
-  thread: AdminWorkspaceChatThread;
 };
 
 export type AdminPanelHealthServiceData = {
@@ -138,33 +76,6 @@ export type AdminUpdateApplicationRegistrationPayload = {
   oAuthRedirectUris?: InputMaybe<Array<Scalars['String']['input']>>;
   oAuthScopes?: InputMaybe<Array<Scalars['String']['input']>>;
 };
-
-export type AdminWorkspaceChatThread = {
-  __typename?: 'AdminWorkspaceChatThread';
-  conversationSize: Scalars['Int']['output'];
-  createdAt: Scalars['DateTime']['output'];
-  id: Scalars['UUID']['output'];
-  messageCount: Scalars['Int']['output'];
-  title?: Maybe<Scalars['String']['output']>;
-  totalInputTokens: Scalars['Int']['output'];
-  totalOutputTokens: Scalars['Int']['output'];
-  updatedAt: Scalars['DateTime']['output'];
-};
-
-/** Role of a message in a chat thread */
-export enum AgentMessageRole {
-  ASSISTANT = 'ASSISTANT',
-  SYSTEM = 'SYSTEM',
-  USER = 'USER'
-}
-
-export enum AiModelTier {
-  balanced = 'balanced',
-  extraFast = 'extraFast',
-  extraSmart = 'extraSmart',
-  fast = 'fast',
-  smart = 'smart'
-}
 
 export type ApplicationRegistration = {
   __typename?: 'ApplicationRegistration';
@@ -274,10 +185,8 @@ export enum ConfigVariablesGroup {
   BILLING_CONFIG = 'BILLING_CONFIG',
   CAPTCHA_CONFIG = 'CAPTCHA_CONFIG',
   CLOUDFLARE_CONFIG = 'CLOUDFLARE_CONFIG',
-  CODE_INTERPRETER_CONFIG = 'CODE_INTERPRETER_CONFIG',
   EMAIL_SETTINGS = 'EMAIL_SETTINGS',
   GOOGLE_AUTH = 'GOOGLE_AUTH',
-  LLM = 'LLM',
   LOGGING = 'LOGGING',
   LOGIC_FUNCTION_CONFIG = 'LOGIC_FUNCTION_CONFIG',
   MICROSOFT_AUTH = 'MICROSOFT_AUTH',
@@ -395,14 +304,6 @@ export type MaintenanceMode = {
   startAt: Scalars['DateTime']['output'];
 };
 
-export enum ModelFamily {
-  CLAUDE = 'CLAUDE',
-  GEMINI = 'GEMINI',
-  GPT = 'GPT',
-  GROK = 'GROK',
-  MISTRAL = 'MISTRAL'
-}
-
 export type Mutation = {
   __typename?: 'Mutation';
   clearMaintenanceMode: Scalars['Boolean']['output'];
@@ -414,9 +315,6 @@ export type Mutation = {
   refreshUpgradeStatus: InstanceAndAllWorkspacesUpgradeStatus;
   retryJobs: RetryJobsResponse;
   revokeSigningKey: SigningKeyDto;
-  setAdminAiModelEnabled: Scalars['Boolean']['output'];
-  setAdminAiModelsEnabled: Scalars['Boolean']['output'];
-  setAdminDefaultAiModel: Scalars['Boolean']['output'];
   setMaintenanceMode: Scalars['Boolean']['output'];
   syncMarketplaceCatalog: Scalars['Boolean']['output'];
   updateAdminApplicationRegistration: ApplicationRegistration;
@@ -464,24 +362,6 @@ export type MutationRetryJobsArgs = {
 
 export type MutationRevokeSigningKeyArgs = {
   id: Scalars['UUID']['input'];
-};
-
-
-export type MutationSetAdminAiModelEnabledArgs = {
-  enabled: Scalars['Boolean']['input'];
-  modelId: Scalars['String']['input'];
-};
-
-
-export type MutationSetAdminAiModelsEnabledArgs = {
-  enabled: Scalars['Boolean']['input'];
-  modelIds: Array<Scalars['String']['input']>;
-};
-
-
-export type MutationSetAdminDefaultAiModelArgs = {
-  modelId: Scalars['String']['input'];
-  tier: AiModelTier;
 };
 
 
@@ -539,9 +419,6 @@ export type Query = {
   findAdminApplicationRegistrationVariables: Array<ApplicationRegistrationVariable>;
   findAllApplicationRegistrations: PaginatedApplicationRegistrations;
   findOneAdminApplicationRegistration: ApplicationRegistration;
-  getAdminAiModels: AdminAiModels;
-  getAdminChatThreadMessages: AdminChatThreadMessages;
-  getAdminWorkspaceChatThreads: Array<AdminWorkspaceChatThread>;
   getConfigVariablesGrouped: ConfigVariables;
   getDatabaseConfigVariable: ConfigVariable;
   getIndicatorHealthStatus: AdminPanelHealthServiceData;
@@ -603,17 +480,6 @@ export type QueryFindAllApplicationRegistrationsArgs = {
 
 export type QueryFindOneAdminApplicationRegistrationArgs = {
   id: Scalars['String']['input'];
-};
-
-
-export type QueryGetAdminChatThreadMessagesArgs = {
-  threadId: Scalars['UUID']['input'];
-  workspaceId: Scalars['UUID']['input'];
-};
-
-
-export type QueryGetAdminWorkspaceChatThreadsArgs = {
-  workspaceId: Scalars['UUID']['input'];
 };
 
 

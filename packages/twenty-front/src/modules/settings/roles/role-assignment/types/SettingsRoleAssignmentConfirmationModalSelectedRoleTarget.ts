@@ -4,5 +4,5 @@ export type SettingsRoleAssignmentConfirmationModalSelectedRoleTarget = {
   role?: { id: string; label: string };
   colorScheme?: string;
   userEmail?: string;
-  entityType: 'member' | 'agent' | 'apiKey';
+  entityType: 'member' | 'apiKey';
 };

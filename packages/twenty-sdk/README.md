@@ -35,7 +35,6 @@ Keep `twenty-sdk` installed in each app. The global `twenty` package owns scaffo
 
 - [CLI reference](https://docs.twenty.com/developers/extend/apps/operations/cli)
 - [Testing apps](https://docs.twenty.com/developers/extend/apps/operations/testing)
-- [Logic function inputs](./docs/logic-function-inputs.md)
 
 ## Contributing
 

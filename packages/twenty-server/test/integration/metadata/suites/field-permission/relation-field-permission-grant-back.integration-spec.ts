@@ -83,7 +83,7 @@ describe('Relation field permission grant-back', () => {
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
     });

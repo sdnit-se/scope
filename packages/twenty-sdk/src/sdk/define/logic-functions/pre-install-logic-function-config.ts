@@ -6,8 +6,6 @@ export type PreInstallLogicFunctionConfig = Omit<
   | 'cronTriggerSettings'
   | 'databaseEventTriggerSettings'
   | 'httpRouteTriggerSettings'
-  | 'toolTriggerSettings'
-  | 'workflowActionTriggerSettings'
   | 'handler'
 > & {
   handler: InstallHandler;

@@ -1,3 +1,5 @@
+import { isDefined, parseJson } from 'twenty-shared/utils';
+import { type JsonValue } from 'type-fest';
 import { useContext } from 'react';
 
 import { useRecordFieldInput } from '@/object-record/record-field/ui/hooks/useRecordFieldInput';
@@ -5,7 +7,6 @@ import { type FieldJsonValue } from '@/object-record/record-field/ui/types/Field
 import { recordStoreFamilySelector } from '@/object-record/record-store/states/selectors/recordStoreFamilySelector';
 import { FieldMetadataType } from '~/generated-metadata/graphql';
 
-import { usePrecomputedJsonDraftValue } from '@/object-record/record-field/ui/meta-types/hooks/usePrecomputedJsonDraftValue';
 import { recordFieldInputDraftValueComponentState } from '@/object-record/record-field/ui/states/recordFieldInputDraftValueComponentState';
 import { useAtomFamilySelectorState } from '@/ui/utilities/state/jotai/hooks/useAtomFamilySelectorState';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
@@ -35,9 +36,9 @@ export const useJsonField = () => {
     recordFieldInputDraftValueComponentState,
   );
 
-  const precomputedDraftValue = usePrecomputedJsonDraftValue({
-    draftValue: recordFieldInputDraftValue,
-  });
+  const precomputedDraftValue = isDefined(recordFieldInputDraftValue)
+    ? parseJson<JsonValue>(recordFieldInputDraftValue)
+    : null;
 
   return {
     draftValue: recordFieldInputDraftValue,

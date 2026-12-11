@@ -44,10 +44,6 @@ import {
   PermissionsExceptionMessage,
 } from 'src/engine/metadata-modules/permissions/permissions.exception';
 import { ConnectedAccountOwnershipTransferService } from 'src/engine/metadata-modules/connected-account/services/connected-account-ownership-transfer.service';
-import { detachAgentChatChannelThreadsFromWorkspaceMember } from 'src/engine/metadata-modules/ai/ai-chat/utils/detach-agent-chat-channel-threads-from-workspace-member.util';
-import { AgentChatThreadWorkspaceEntity } from 'src/engine/metadata-modules/ai/ai-history/standard-objects/agent-chat-thread.workspace-entity';
-import { AgentHistoryRepository } from 'src/engine/metadata-modules/ai/ai-history/repositories/agent-history-repository';
-import { InjectAgentHistoryRepository } from 'src/engine/metadata-modules/ai/ai-history/repositories/inject-agent-history-repository.decorator';
 import { UserRoleService } from 'src/engine/metadata-modules/user-role/user-role.service';
 import { WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager';
 import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
@@ -72,8 +68,6 @@ export class UserService {
     private readonly workspaceMemberTranspiler: WorkspaceMemberTranspiler,
     private readonly twentyConfigService: TwentyConfigService,
     private readonly workspaceCacheService: WorkspaceCacheService,
-    @InjectAgentHistoryRepository('agentChatThread')
-    private readonly agentChatThreadRepository: AgentHistoryRepository<AgentChatThreadWorkspaceEntity>,
   ) {}
 
   async refreshWorkspaceIfPendingOrOngoingCreation<
@@ -390,18 +384,6 @@ export class UserService {
       },
     );
 
-    const { flatFieldMetadataMaps } =
-      await this.workspaceCacheService.getOrRecompute(workspaceId, [
-        'flatFieldMetadataMaps',
-      ]);
-
-    await detachAgentChatChannelThreadsFromWorkspaceMember({
-      threadRepository: this.agentChatThreadRepository,
-      flatFieldMetadataMaps,
-      workspaceId,
-      workspaceMemberId: workspaceMember.id,
-    });
-
     await this.workspaceOrmManager.executeInWorkspaceContext(async () => {
       const workspaceMemberRepository =
         this.workspaceOrmManager.getRepository<WorkspaceMemberWorkspaceEntity>(
@@ -422,11 +404,6 @@ export class UserService {
     await this.workspaceCacheService.invalidateAndRecompute(workspaceId, [
       'flatWorkspaceMemberMaps',
     ]);
-
-    // After the membership is gone, so a failed removal keeps the history and threads created meanwhile are cleaned.
-    await this.agentChatThreadRepository.delete(workspaceId, {
-      workspaceMemberId: workspaceMember.id,
-    });
   }
 
   async hasUserAccessToWorkspaceOrThrow(userId: string, workspaceId: string) {

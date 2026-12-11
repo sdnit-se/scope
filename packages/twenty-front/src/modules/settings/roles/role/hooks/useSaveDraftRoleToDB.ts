@@ -1,5 +1,4 @@
 import { GET_ROLES } from '@/settings/roles/graphql/queries/getRolesQuery';
-import { useUpdateAgentRole } from '@/settings/roles/hooks/useUpdateAgentRole';
 import { useUpdateApiKeyRole } from '@/settings/roles/hooks/useUpdateApiKeyRole';
 import { useUpdateWorkspaceMemberRole } from '@/settings/roles/hooks/useUpdateWorkspaceMemberRole';
 import { useRemoveFieldPermissionInDraftRole } from '@/settings/roles/role-permissions/object-level-permissions/field-permissions/hooks/useRemoveFieldPermissionInDraftRole';
@@ -26,13 +25,11 @@ const ROLE_BASIC_KEYS: Array<keyof Role> = [
   'icon',
   'canUpdateAllSettings',
   'canAccessAllTools',
-  'canAccessAllAgentChatChannels',
   'canReadAllObjectRecords',
   'canUpdateAllObjectRecords',
   'canSoftDeleteAllObjectRecords',
   'canDestroyAllObjectRecords',
   'canBeAssignedToUsers',
-  'canBeAssignedToAgents',
   'canBeAssignedToApiKeys',
 ];
 
@@ -53,7 +50,6 @@ export const useSaveDraftRoleToDB = ({
   );
   const [upsertFieldPermissions] = useMutation(UpsertFieldPermissionsDocument);
   const { addWorkspaceMembersToRole } = useUpdateWorkspaceMemberRole(roleId);
-  const { addAgentsToRole } = useUpdateAgentRole(roleId);
   const { addApiKeysToRole } = useUpdateApiKeyRole(roleId);
 
   const settingsPersistedRole = useAtomFamilyStateValue(
@@ -133,8 +129,6 @@ export const useSaveDraftRoleToDB = ({
           icon: settingsDraftRole.icon,
           canUpdateAllSettings: settingsDraftRole.canUpdateAllSettings,
           canAccessAllTools: settingsDraftRole.canAccessAllTools,
-          canAccessAllAgentChatChannels:
-            settingsDraftRole.canAccessAllAgentChatChannels,
           canReadAllObjectRecords: settingsDraftRole.canReadAllObjectRecords,
           canUpdateAllObjectRecords:
             settingsDraftRole.canUpdateAllObjectRecords,
@@ -143,7 +137,6 @@ export const useSaveDraftRoleToDB = ({
           canDestroyAllObjectRecords:
             settingsDraftRole.canDestroyAllObjectRecords,
           canBeAssignedToUsers: settingsDraftRole.canBeAssignedToUsers,
-          canBeAssignedToAgents: settingsDraftRole.canBeAssignedToAgents,
           canBeAssignedToApiKeys: settingsDraftRole.canBeAssignedToApiKeys,
         } satisfies Partial<Role>,
       },
@@ -189,8 +182,6 @@ export const useSaveDraftRoleToDB = ({
               icon: settingsDraftRole.icon,
               canUpdateAllSettings: settingsDraftRole.canUpdateAllSettings,
               canAccessAllTools: settingsDraftRole.canAccessAllTools,
-              canAccessAllAgentChatChannels:
-                settingsDraftRole.canAccessAllAgentChatChannels,
               canReadAllObjectRecords:
                 settingsDraftRole.canReadAllObjectRecords,
               canUpdateAllObjectRecords:
@@ -200,7 +191,6 @@ export const useSaveDraftRoleToDB = ({
               canDestroyAllObjectRecords:
                 settingsDraftRole.canDestroyAllObjectRecords,
               canBeAssignedToUsers: settingsDraftRole.canBeAssignedToUsers,
-              canBeAssignedToAgents: settingsDraftRole.canBeAssignedToAgents,
               canBeAssignedToApiKeys: settingsDraftRole.canBeAssignedToApiKeys,
             },
           },
@@ -317,16 +307,6 @@ export const useSaveDraftRoleToDB = ({
         workspaceMemberIds: settingsDraftRole.workspaceMembers.map(
           (member) => member.id,
         ),
-      });
-    }
-
-    if (
-      isDefined(dirtyFields.agents) &&
-      settingsDraftRole.canBeAssignedToAgents
-    ) {
-      await addAgentsToRole({
-        roleId: targetRoleId,
-        agentIds: settingsDraftRole.agents.map((agent) => agent.id),
       });
     }
 

@@ -2,7 +2,7 @@ import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
 
 import { Section } from 'twenty-ui/components/layout';
-import { IconKey, IconLego, IconUsers } from 'twenty-ui/icon';
+import { IconKey, IconUsers } from 'twenty-ui/icon';
 import { Checkbox } from 'twenty-ui/primitives/input';
 import { useTheme, themeCssVariables } from 'twenty-ui/theme';
 
@@ -29,7 +29,6 @@ const StyledCheckboxLabel = styled.div`
 
 type SettingsRoleApplicabilityValues = {
   canBeAssignedToUsers: boolean;
-  canBeAssignedToAgents: boolean;
   canBeAssignedToApiKeys: boolean;
 };
 
@@ -54,11 +53,6 @@ export const SettingsRoleApplicability = ({
       key: 'canBeAssignedToUsers' as const,
       label: t`Assignable to Workspace Members`,
       Icon: IconUsers,
-    },
-    {
-      key: 'canBeAssignedToAgents' as const,
-      label: t`Assignable to Agents`,
-      Icon: IconLego,
     },
     {
       key: 'canBeAssignedToApiKeys' as const,

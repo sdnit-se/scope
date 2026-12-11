@@ -1,3 +1,6 @@
+import McpCoverDark from '@/settings/mcp/assets/mcp-cover-dark.png';
+import McpCoverLight from '@/settings/mcp/assets/mcp-cover-light.png';
+import { SettingsMcpSetup } from '@/settings/mcp/components/SettingsMcpSetup';
 import { NavigationButton } from '@/ui/input/components/NavigationButton';
 
 import { SettingsPageLayout } from '@/settings/components/layout/SettingsPageLayout';
@@ -20,6 +23,7 @@ import {
   IconApi,
   IconApps,
   IconPlus,
+  IconSparkles,
   IconSparkle2,
   IconTerminal2,
   IconWebhook,
@@ -85,6 +89,11 @@ export const SettingsDevelopers = () => {
       title: t`CLI`,
       Icon: IconTerminal2,
     },
+    {
+      id: SETTINGS_DEVELOPERS_TABS.TABS_IDS.MCP,
+      title: t`MCP`,
+      Icon: IconSparkles,
+    },
   ];
 
   const activeTab: TabKey =
@@ -95,6 +104,7 @@ export const SettingsDevelopers = () => {
 
   const isAppsTab = activeTab === SETTINGS_DEVELOPERS_TABS.TABS_IDS.APPS;
   const isCliTab = activeTab === SETTINGS_DEVELOPERS_TABS.TABS_IDS.CLI;
+  const isMcpTab = activeTab === SETTINGS_DEVELOPERS_TABS.TABS_IDS.MCP;
 
   return (
     <SettingsPageLayout
@@ -121,11 +131,23 @@ export const SettingsDevelopers = () => {
       <SettingsPageContainer>
         <Section.Root>
           <SettingsDiscoveryHeroCard
-            lightSrc={isAppsTab ? AppsCoverLight : PlaygroundCoverLight}
-            darkSrc={isAppsTab ? AppsCoverDark : PlaygroundCoverDark}
+            lightSrc={
+              isMcpTab
+                ? McpCoverLight
+                : isAppsTab
+                  ? AppsCoverLight
+                  : PlaygroundCoverLight
+            }
+            darkSrc={
+              isMcpTab
+                ? McpCoverDark
+                : isAppsTab
+                  ? AppsCoverDark
+                  : PlaygroundCoverDark
+            }
             instanceIdPrefix={SETTINGS_DEVELOPERS_HERO_INSTANCE_ID_PREFIX}
             tabs={
-              isAppsTab || isCliTab
+              isAppsTab || isCliTab || isMcpTab
                 ? []
                 : [
                     {
@@ -196,6 +218,8 @@ export const SettingsDevelopers = () => {
         {isAppsTab && <SettingsDevelopersAppsTab />}
 
         {isCliTab && <SettingsDevelopersCliTab />}
+
+        {isMcpTab && <SettingsMcpSetup />}
       </SettingsPageContainer>
     </SettingsPageLayout>
   );

@@ -364,11 +364,11 @@ export class RoleService {
     const resolvedOwnerFlatApplication =
       ownerFlatApplication ?? workspaceCustomFlatApplication;
 
-    const { flatRoleMaps, flatRoleTargetMaps, flatAgentMaps } =
+    const { flatRoleMaps, flatRoleTargetMaps } =
       await this.flatEntityMapsCacheService.getOrRecomputeManyOrAllFlatEntityMaps(
         {
           workspaceId,
-          flatMapsKeys: ['flatRoleMaps', 'flatRoleTargetMaps', 'flatAgentMaps'],
+          flatMapsKeys: ['flatRoleMaps', 'flatRoleTargetMaps'],
         },
       );
 
@@ -424,7 +424,6 @@ export class RoleService {
         workspaceCustomFlatApplication,
         flatRoleTargetMaps,
         flatRoleMaps,
-        flatAgentMaps,
       });
 
     const validateAndBuildResult =
@@ -476,13 +475,12 @@ export class RoleService {
         icon: 'IconUser',
         canUpdateAllSettings: false,
         canAccessAllTools: true,
-        canAccessAllAgentChatChannels: true,
         canReadAllObjectRecords: true,
         canUpdateAllObjectRecords: true,
         canSoftDeleteAllObjectRecords: true,
         canDestroyAllObjectRecords: true,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
       ownerFlatApplication,
@@ -582,13 +580,12 @@ export class RoleService {
         icon: 'IconUser',
         canUpdateAllSettings: false,
         canAccessAllTools: false,
-        canAccessAllAgentChatChannels: false,
         canReadAllObjectRecords: true,
         canUpdateAllObjectRecords: false,
         canSoftDeleteAllObjectRecords: false,
         canDestroyAllObjectRecords: false,
         canBeAssignedToUsers: true,
-        canBeAssignedToAgents: false,
+
         canBeAssignedToApiKeys: false,
       },
       workspaceId,
@@ -603,16 +600,12 @@ export class RoleService {
     workspaceCustomFlatApplication,
     flatRoleTargetMaps,
     flatRoleMaps,
-    flatAgentMaps,
   }: {
     roleIds: string[];
     defaultRoleId: string;
     workspaceId: string;
     workspaceCustomFlatApplication: FlatApplication;
-  } & Pick<
-    AllFlatEntityMaps,
-    'flatRoleTargetMaps' | 'flatRoleMaps' | 'flatAgentMaps'
-  >): Promise<{
+  } & Pick<AllFlatEntityMaps, 'flatRoleTargetMaps' | 'flatRoleMaps'>): Promise<{
     flatRoleTargetsToCreate: FlatRoleTarget[];
     flatRoleTargetsToDelete: FlatRoleTarget[];
   }> {
@@ -655,7 +648,6 @@ export class RoleService {
                 workspaceId,
                 flatRoleTargetMaps,
                 flatRoleMaps,
-                flatAgentMaps,
                 flatApplication: workspaceCustomFlatApplication,
               }).flatRoleTargetToCreate,
             ];

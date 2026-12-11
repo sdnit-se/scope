@@ -22,24 +22,6 @@ describe('buildRoleMaps', () => {
     });
   });
 
-  it('should build agent map from roles', () => {
-    const roles = [
-      {
-        id: 'role-1',
-        label: 'Admin',
-        workspaceMembers: [],
-        agents: [{ id: 'agent-1' }],
-      },
-    ] as any;
-
-    const result = buildRoleMaps(roles);
-
-    expect(result.agent.get('agent-1')).toEqual({
-      id: 'role-1',
-      label: 'Admin',
-    });
-  });
-
   it('should build apiKey map from roles', () => {
     const roles = [
       {
@@ -62,7 +44,6 @@ describe('buildRoleMaps', () => {
     const result = buildRoleMaps([]);
 
     expect(result.member.size).toBe(0);
-    expect(result.agent.size).toBe(0);
     expect(result.apiKey.size).toBe(0);
   });
 

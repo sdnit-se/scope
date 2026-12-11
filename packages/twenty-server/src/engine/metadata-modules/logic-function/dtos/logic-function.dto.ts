@@ -20,8 +20,6 @@ import {
   CronTriggerSettings,
   DatabaseEventTriggerSettings,
   HttpRouteTriggerSettings,
-  ToolTriggerSettings,
-  WorkflowActionTriggerSettings,
 } from 'twenty-shared/application';
 
 import { UUIDScalarType } from 'src/engine/api/graphql/workspace-schema-builder/graphql-types/scalars';
@@ -81,16 +79,6 @@ export class LogicFunctionDTO {
   @IsOptional()
   @Field(() => graphqlTypeJson, { nullable: true })
   httpRouteTriggerSettings?: HttpRouteTriggerSettings;
-
-  @IsObject()
-  @IsOptional()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  toolTriggerSettings?: ToolTriggerSettings;
-
-  @IsObject()
-  @IsOptional()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  workflowActionTriggerSettings?: WorkflowActionTriggerSettings;
 
   @IsUUID()
   @IsOptional()

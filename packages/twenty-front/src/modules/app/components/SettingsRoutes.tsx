@@ -14,7 +14,6 @@ import {
   type WorkspaceRouteHandle,
   type WorkspaceRouteObject,
 } from '@/app/routing/types/WorkspaceRouteObject';
-import { SETTINGS_AI_TABS } from '@/settings/ai/constants/SettingsAiTabs';
 import { SettingsLegacyAccountsRedirect } from '@/settings/app-preferences/components/SettingsLegacyAccountsRedirect';
 import { SettingsProtectedRouteWrapper } from '@/settings/components/SettingsProtectedRouteWrapper';
 import { SettingsSkeletonLoader } from '@/settings/components/SettingsSkeletonLoader';
@@ -88,15 +87,6 @@ const getLegacySettingsPathRedirectPathname = (
 function LegacySettingsPathRedirect({ to }: LegacySettingsPathRedirectProps) {
   const location = useLocation();
   const params = useParams();
-
-  if (to === SettingsPath.Developers && location.hash === '#mcp') {
-    return (
-      <Navigate
-        to={`${getSettingsPath(SettingsPath.AI)}${location.search}#${SETTINGS_AI_TABS.TABS_IDS.MCP}`}
-        replace
-      />
-    );
-  }
 
   const pathname = getLegacySettingsPathRedirectPathname(to, params);
 
@@ -243,18 +233,6 @@ const SettingsDevelopers = lazy(() =>
   })),
 );
 
-const SettingsAI = lazy(() =>
-  import('~/pages/settings/ai/SettingsAI').then((module) => ({
-    default: module.SettingsAI,
-  })),
-);
-
-const SettingsToolDetail = lazy(() =>
-  import('~/pages/settings/ai/SettingsToolDetail').then((module) => ({
-    default: module.SettingsToolDetail,
-  })),
-);
-
 const SettingsApplications = lazy(() =>
   import('~/pages/settings/applications/SettingsApplications').then(
     (module) => ({
@@ -345,18 +323,6 @@ const SettingsApplicationRegistrationDetails = lazy(() =>
       default: module.SettingsApplicationRegistrationDetails,
     }),
   ),
-);
-
-const SettingsSkillForm = lazy(() =>
-  import('~/pages/settings/ai/SettingsSkillForm').then((module) => ({
-    default: module.SettingsSkillForm,
-  })),
-);
-
-const SettingsAiPrompts = lazy(() =>
-  import('~/pages/settings/ai/SettingsAiPrompts').then((module) => ({
-    default: module.SettingsAiPrompts,
-  })),
 );
 
 const SettingsWorkspaceMembers = lazy(() =>
@@ -583,14 +549,6 @@ const SettingsAdminWorkspaceDetail = lazy(() =>
   ),
 );
 
-const SettingsAdminWorkspaceChatThread = lazy(() =>
-  import('~/pages/settings/admin-panel/SettingsAdminWorkspaceChatThread').then(
-    (module) => ({
-      default: module.SettingsAdminWorkspaceChatThread,
-    }),
-  ),
-);
-
 const SettingsCommunity = lazy(() =>
   import('~/pages/settings/community/SettingsCommunity').then((module) => ({
     default: module.SettingsCommunity,
@@ -791,24 +749,10 @@ const createSettingsRouteElements = ({
     <Route
       element={
         <SettingsProtectedRouteWrapper
-          settingsPermission={PermissionFlagType.AI_SETTINGS}
+          settingsPermission={PermissionFlagType.APPLICATIONS}
         />
       }
     >
-      <Route path={SettingsPath.AI} element={<SettingsAI />} />
-      <Route path={SettingsPath.AiPrompts} element={<SettingsAiPrompts />} />
-      <Route
-        path={SettingsPath.AiNewSkill}
-        element={<SettingsSkillForm mode="create" />}
-      />
-      <Route
-        path={SettingsPath.AiSkillDetail}
-        element={<SettingsSkillForm mode="edit" />}
-      />
-      <Route
-        path={SettingsPath.AiToolDetail}
-        element={<SettingsToolDetail />}
-      />
       <Route
         path={SettingsPath.LogicFunctionDetail}
         element={<SettingsLogicFunctionDetail />}
@@ -1105,10 +1049,6 @@ const createSettingsRouteElements = ({
         <Route
           path={SettingsPath.AdminPanelApplicationRegistrationDetail}
           element={<SettingsAdminApplicationRegistrationDetail />}
-        />
-        <Route
-          path={SettingsPath.AdminPanelWorkspaceChatThread}
-          element={<SettingsAdminWorkspaceChatThread />}
         />
       </>
     )}

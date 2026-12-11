@@ -1,4 +1,3 @@
-import { faker } from '@faker-js/faker';
 import { createCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/create-command-menu-item.util';
 import { deleteCommandMenuItem } from 'test/integration/metadata/suites/command-menu-item/utils/delete-command-menu-item.util';
 import { findManyObjectMetadata } from 'test/integration/metadata/suites/object-metadata/utils/find-many-object-metadata.util';
@@ -43,13 +42,10 @@ describe('CommandMenuItem update should succeed', () => {
   });
 
   beforeEach(async () => {
-    const workflowVersionId = faker.string.uuid();
-
     const { data } = await createCommandMenuItem({
       expectToFail: false,
       input: {
-        workflowVersionId,
-        engineComponentKey: EngineComponentKey.TRIGGER_WORKFLOW_VERSION,
+        engineComponentKey: EngineComponentKey.EXPORT_VIEW,
         label: 'Original Label',
         icon: 'IconOriginal',
         isPinned: false,

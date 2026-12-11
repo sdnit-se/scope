@@ -1,6 +1,5 @@
 import { currentWorkspaceMembersState } from '@/auth/states/currentWorkspaceMembersState';
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
-import { useUpdateAgentRole } from '@/settings/roles/hooks/useUpdateAgentRole';
 import { useUpdateApiKeyRole } from '@/settings/roles/hooks/useUpdateApiKeyRole';
 import { useUpdateWorkspaceMemberRole } from '@/settings/roles/hooks/useUpdateWorkspaceMemberRole';
 import { RoleAssignmentSection } from '@/settings/roles/role-assignment/components/RoleAssignmentSection';
@@ -17,10 +16,8 @@ import { useState } from 'react';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { SettingsPath } from 'twenty-shared/types';
 import { useQuery } from '@apollo/client/react';
-import { type FlatAgent } from '@/metadata-store/types/FlatAgent';
 import {
   type ApiKeyForRole,
-  FindManyAgentsDocument,
   GetApiKeysDocument,
 } from '~/generated-metadata/graphql';
 import { useNavigateSettings } from '~/hooks/useNavigateSettings';
@@ -50,13 +47,9 @@ export const SettingsRoleAssignment = ({
     updateWorkspaceMemberRoleDraftState,
   } = useUpdateWorkspaceMemberRole(roleId);
 
-  const { addAgentToRoleAndUpdateState, updateAgentRoleDraftState } =
-    useUpdateAgentRole(roleId);
-
   const { addApiKeyToRoleAndUpdateState, updateApiKeyRoleDraftState } =
     useUpdateApiKeyRole(roleId);
 
-  const { data: agentsData } = useQuery(FindManyAgentsDocument);
   const { data: apiKeysData } = useQuery(GetApiKeysDocument);
 
   const { openDialog, closeDialog } = useDialog();
@@ -106,11 +99,6 @@ export const SettingsRoleAssignment = ({
             workspaceMemberId: selectedRoleTarget.id,
           });
           break;
-        case 'agent':
-          await addAgentToRoleAndUpdateState({
-            agentId: selectedRoleTarget.id,
-          });
-          break;
         case 'apiKey':
           await addApiKeyToRoleAndUpdateState({
             apiKeyId: selectedRoleTarget.id,
@@ -136,20 +124,6 @@ export const SettingsRoleAssignment = ({
               userId: member.userId,
               avatarUrl: member.avatarUrl,
             },
-          });
-          break;
-        }
-        case 'agent': {
-          const agent = agentsData?.findManyAgents.find(
-            (agent) => agent.id === selectedRoleTarget.id,
-          );
-
-          if (!agent) {
-            throw new Error(doNotTranslate('Agent not found'));
-          }
-
-          updateAgentRoleDraftState({
-            agent,
           });
           break;
         }
@@ -180,7 +154,7 @@ export const SettingsRoleAssignment = ({
   };
 
   const handleSelectEntity = (
-    entity: PartialWorkspaceMember | FlatAgent | ApiKeyForRole,
+    entity: PartialWorkspaceMember | ApiKeyForRole,
     entityType: keyof typeof ROLE_TARGET_CONFIG,
   ) => {
     const config = ROLE_TARGET_CONFIG[entityType];
@@ -191,7 +165,7 @@ export const SettingsRoleAssignment = ({
       id: entity.id,
       name,
       role: existingRole,
-      entityType: entityType as 'member' | 'agent' | 'apiKey',
+      entityType: entityType as 'member' | 'apiKey',
     });
 
     openDialog(modalInstanceId);

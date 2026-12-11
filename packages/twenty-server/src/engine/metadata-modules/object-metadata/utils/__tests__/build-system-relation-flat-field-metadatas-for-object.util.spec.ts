@@ -1,5 +1,4 @@
 import { STANDARD_OBJECTS } from 'twenty-shared/metadata';
-import { FieldMetadataType, RelationType } from 'twenty-shared/types';
 
 import { buildSystemRelationFlatFieldMetadatasForObject } from 'src/engine/metadata-modules/object-metadata/utils/build-system-relation-flat-field-metadatas-for-object.util';
 import { computeTwentyStandardApplicationAllFlatEntityMaps } from 'src/engine/workspace-manager/twenty-standard-application/utils/twenty-standard-application-all-flat-entity-maps.constant';
@@ -63,70 +62,5 @@ describe('buildSystemRelationFlatFieldMetadatasForObject', () => {
       STANDARD_OBJECTS.noteTarget.universalIdentifier,
       STANDARD_OBJECTS.taskTarget.universalIdentifier,
     ]);
-  });
-
-  it('adds the chat pair when the chat target is passed', () => {
-    const bundles = buildSystemRelationFlatFieldMetadatasForObject({
-      sourceFlatObjectMetadata: petFlatObjectMetadata,
-      standardTargetFlatObjectMetadataByNameSingular: {
-        ...DEFAULT_TARGETS,
-        agentChatThreadTarget: findStandardObject('agentChatThreadTarget'),
-      },
-      applicationUniversalIdentifier: CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER,
-    });
-
-    expect(
-      bundles.map(
-        ({ reverseFlatFieldMetadata }) =>
-          reverseFlatFieldMetadata.objectMetadataUniversalIdentifier,
-      ),
-    ).toEqual([
-      STANDARD_OBJECTS.timelineActivity.universalIdentifier,
-      STANDARD_OBJECTS.attachment.universalIdentifier,
-      STANDARD_OBJECTS.noteTarget.universalIdentifier,
-      STANDARD_OBJECTS.taskTarget.universalIdentifier,
-      STANDARD_OBJECTS.agentChatThreadTarget.universalIdentifier,
-    ]);
-  });
-
-  it('mints the chat pair on the same morph as the standard legs', () => {
-    const bundles = buildSystemRelationFlatFieldMetadatasForObject({
-      sourceFlatObjectMetadata: petFlatObjectMetadata,
-      standardTargetFlatObjectMetadataByNameSingular: {
-        agentChatThreadTarget: findStandardObject('agentChatThreadTarget'),
-      },
-      applicationUniversalIdentifier: CUSTOM_APPLICATION_UNIVERSAL_IDENTIFIER,
-    });
-
-    expect(bundles).toHaveLength(1);
-
-    const [chatBundle] = bundles;
-
-    expect(chatBundle.forwardFlatFieldMetadata).toMatchObject({
-      name: 'agentChatThreadTargets',
-      type: FieldMetadataType.RELATION,
-      icon: 'IconMessage',
-      objectMetadataUniversalIdentifier:
-        petFlatObjectMetadata.universalIdentifier,
-      universalSettings: { relationType: RelationType.ONE_TO_MANY },
-    });
-    expect(chatBundle.reverseFlatFieldMetadata).toMatchObject({
-      name: 'targetPet',
-      type: FieldMetadataType.MORPH_RELATION,
-      icon: 'IconMessage',
-      morphId:
-        STANDARD_OBJECTS.agentChatThreadTarget.morphIds.targetMorphId.morphId,
-      objectMetadataUniversalIdentifier:
-        STANDARD_OBJECTS.agentChatThreadTarget.universalIdentifier,
-      relationTargetObjectMetadataUniversalIdentifier:
-        petFlatObjectMetadata.universalIdentifier,
-      universalSettings: {
-        relationType: RelationType.MANY_TO_ONE,
-        joinColumnName: 'targetPetId',
-      },
-    });
-    expect(chatBundle.flatIndexMetadata.objectMetadataUniversalIdentifier).toBe(
-      STANDARD_OBJECTS.agentChatThreadTarget.universalIdentifier,
-    );
   });
 });

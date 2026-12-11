@@ -7,17 +7,6 @@ const buildConfigService = (values: Record<string, unknown>) =>
   }) as TwentyConfigService;
 
 describe('readIsCompanyEnrichmentEnabled', () => {
-  it('should be enabled with the AI chat consumer and an api key', () => {
-    expect(
-      readIsCompanyEnrichmentEnabled(
-        buildConfigService({
-          IS_ONBOARDING_AI_CHAT_ENABLED: true,
-          PEOPLE_DATA_LABS_API_KEY: 'pdl-key',
-        }),
-      ),
-    ).toBe(true);
-  });
-
   it('should be enabled with the book-call consumer and an api key', () => {
     expect(
       readIsCompanyEnrichmentEnabled(

@@ -22,14 +22,14 @@ describe('getRoleManifestGrantsNotCoveredBy', () => {
           canUpdateObjectRecords: true,
         },
       ],
-      permissionFlagUniversalIdentifiers: [SystemPermissionFlag.AI],
+      permissionFlagUniversalIdentifiers: [SystemPermissionFlag.VIEWS],
     });
     const superset = buildRole({
       canReadAllObjectRecords: true,
       objectPermissions: [
         { objectUniversalIdentifier: PERSON, canUpdateObjectRecords: true },
       ],
-      permissionFlagUniversalIdentifiers: [SystemPermissionFlag.AI],
+      permissionFlagUniversalIdentifiers: [SystemPermissionFlag.VIEWS],
     });
 
     expect(
@@ -127,7 +127,7 @@ describe('getRoleManifestGrantsNotCoveredBy', () => {
   it('covers a tool flag through canAccessAllTools and a settings flag through canUpdateAllSettings', () => {
     const role = buildRole({
       permissionFlagUniversalIdentifiers: [
-        SystemPermissionFlag.AI,
+        SystemPermissionFlag.VIEWS,
         SystemPermissionFlag.DATA_MODEL,
         'custom-tool-flag',
       ],

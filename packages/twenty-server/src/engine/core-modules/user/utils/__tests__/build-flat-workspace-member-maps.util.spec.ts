@@ -34,11 +34,6 @@ const buildWorkspaceMember = ({
   blocklist: [],
   calendarEventParticipants: [],
   timelineActivities: [],
-  agentMessages: [],
-  agentChatThreads: [],
-  agentChatThreadParticipants: [],
-  agentMessageReactions: [],
-  assignedAgentChatThreads: [],
   ownedOpportunities: [],
 });
 

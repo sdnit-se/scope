@@ -1,7 +1,7 @@
+import { logicFunctionTestDataFamilyState } from '@/logic-functions/states/logicFunctionTestDataFamilyState';
 import { EXECUTE_ONE_LOGIC_FUNCTION } from '@/logic-functions/graphql/mutations/executeOneLogicFunction';
 import { useAtomFamilyStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilyStateValue';
 import { useSetAtomFamilyState } from '@/ui/utilities/state/jotai/hooks/useSetAtomFamilyState';
-import { logicFunctionTestDataFamilyState } from '@/workflow/workflow-steps/workflow-actions/code-action/states/logicFunctionTestDataFamilyState';
 import { useMutation } from '@apollo/client/react';
 import { useState } from 'react';
 import { isDefined } from 'twenty-shared/utils';

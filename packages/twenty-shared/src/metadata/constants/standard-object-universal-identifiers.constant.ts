@@ -1,12 +1,5 @@
 // Separate from STANDARD_OBJECTS because an object literal cannot reference its sibling keys.
 export const STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS = {
-  agentChatThread: 'fab0fff8-0c90-4116-9bb0-7dbc07392633',
-  agentChatThreadTarget: '9f2a5bf4-3a57-4e61-b561-eaf5a5b86973',
-  agentChatThreadParticipant: 'a043622a-48ef-426f-b55d-3fdcf4ae52f2',
-  agentTurn: '63697477-8606-415e-86cb-be078d7fcf7e',
-  agentMessage: '62d0354c-3b99-4769-b0f5-4e2651c2ca7d',
-  agentMessagePart: '214bacb0-df89-494e-be42-e5b11c99cff6',
-  agentMessageReaction: '7d34e524-cbaf-4a53-b021-eb0313397f22',
   campaignDelivery: '0c76066d-26f7-4f57-b0bd-0eb61465fb1a',
   messageSuppression: '41410724-723c-48ab-8312-9b85131b4d84',
   timelineActivity: '20202020-6736-4337-b5c4-8b39fae325a5',
@@ -25,10 +18,6 @@ export const STANDARD_OBJECT_UNIVERSAL_IDENTIFIERS = {
   opportunity: '20202020-9549-49dd-b2b2-883999db8938',
   note: '20202020-0b00-45cd-b6f6-6cd806fc6804',
   task: '20202020-1ba1-48ba-bc83-ef7e5990ed10',
-  workflow: '20202020-62be-406c-b9ca-8caa50d51392',
-  workflowAutomatedTrigger: '20202020-3319-4234-a34c-7f3b9d2e4d1f',
-  workflowVersion: '20202020-d65d-4ab9-9344-d77bfb376a3d',
-  workflowRun: '20202020-4e28-4e95-a9d7-6c00874f843c',
   workspaceMember: '20202020-3319-4234-a34c-82d5c0e881a6',
   dashboard: '20202020-3840-4b6d-9425-0c5188b05ca8',
   message: '20202020-3f6b-4425-80ab-e468899ab4b2',

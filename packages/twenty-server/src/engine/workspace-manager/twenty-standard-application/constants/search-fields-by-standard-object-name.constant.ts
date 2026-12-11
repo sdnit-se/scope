@@ -4,13 +4,6 @@ import { type AllStandardObjectFieldName } from 'src/engine/workspace-manager/tw
 import { type AllStandardObjectName } from 'src/engine/workspace-manager/twenty-standard-application/types/all-standard-object-name.type';
 
 export const SEARCH_FIELDS_BY_STANDARD_OBJECT_NAME = {
-  agentChatThread: [],
-  agentChatThreadTarget: [],
-  agentChatThreadParticipant: [],
-  agentTurn: [],
-  agentMessage: [],
-  agentMessagePart: [],
-  agentMessageReaction: [],
   attachment: [{ name: 'name', type: FieldMetadataType.TEXT }],
   blocklist: [{ name: 'handle', type: FieldMetadataType.TEXT }],
   calendarChannelEventAssociation: [
@@ -63,10 +56,6 @@ export const SEARCH_FIELDS_BY_STANDARD_OBJECT_NAME = {
   timelineActivity: [
     { name: 'linkedRecordCachedName', type: FieldMetadataType.TEXT },
   ],
-  workflow: [{ name: 'name', type: FieldMetadataType.TEXT }],
-  workflowAutomatedTrigger: [{ name: 'id', type: FieldMetadataType.UUID }],
-  workflowRun: [{ name: 'name', type: FieldMetadataType.TEXT }],
-  workflowVersion: [{ name: 'name', type: FieldMetadataType.TEXT }],
   workspaceMember: [
     { name: 'name', type: FieldMetadataType.FULL_NAME },
     { name: 'userEmail', type: FieldMetadataType.TEXT },

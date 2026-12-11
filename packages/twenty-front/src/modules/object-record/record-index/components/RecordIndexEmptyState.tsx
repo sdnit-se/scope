@@ -4,8 +4,6 @@ import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/Enriche
 import { useFindManyRecords } from '@/object-record/hooks/useFindManyRecords';
 import { hasAnySoftDeleteFilterOnViewComponentSelector } from '@/object-record/record-filter/states/hasAnySoftDeleteFilterOnView';
 import { RecordIndexEmptyStateDisplay } from '@/object-record/record-index/components/RecordIndexEmptyStateDisplay';
-import { getEmptyStateSubTitle } from '@/object-record/record-table/empty-state/utils/getEmptyStateSubTitle';
-import { getEmptyStateTitle } from '@/object-record/record-table/empty-state/utils/getEmptyStateTitle';
 import { useCreateNewIndexRecord } from '@/object-record/record-table/hooks/useCreateNewIndexRecord';
 import { canCreateRecordsForObjectMetadataItem } from '@/object-record/utils/canCreateRecordsForObjectMetadataItem';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
@@ -109,14 +107,8 @@ export const RecordIndexEmptyState = ({
     return (
       <RecordIndexEmptyStateDisplay
         animatedPlaceholderType="noRecord"
-        title={getEmptyStateTitle(
-          objectMetadataItem.nameSingular,
-          objectLabelSingular,
-        )}
-        subTitle={getEmptyStateSubTitle(
-          objectMetadataItem.nameSingular,
-          objectLabelSingular,
-        )}
+        title={t`Add your first ${objectLabelSingular}`}
+        subTitle={t`Use our API or add your first ${objectLabelSingular} manually`}
         ButtonIcon={IconPlus}
         buttonTitle={t`Add a ${objectLabelSingular}`}
         onButtonClick={handleAddRecordClick}

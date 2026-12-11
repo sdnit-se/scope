@@ -192,7 +192,7 @@ describe('roles permissions', () => {
             canSoftDeleteAllObjectRecords: false,
             canDestroyAllObjectRecords: false,
             canBeAssignedToUsers: true,
-            canBeAssignedToAgents: false,
+
             canBeAssignedToApiKeys: true,
           },
         });

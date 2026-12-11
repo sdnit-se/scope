@@ -356,13 +356,13 @@ describe('BullMQDriver queue wait metric', () => {
     {} as never,
   );
 
-  driver.register(MessageQueue.workflowQueue);
+  driver.register(MessageQueue.webhookQueue);
 
   const processJob = async (
     job: Pick<Job, 'opts' | 'timestamp' | 'attemptsStarted'>,
   ) => {
     jest.clearAllMocks();
-    driver.work(MessageQueue.workflowQueue, jest.fn());
+    driver.work(MessageQueue.webhookQueue, jest.fn());
 
     const processor = jest.mocked(Worker).mock.calls[0][1];
 
@@ -395,7 +395,7 @@ describe('BullMQDriver queue wait metric', () => {
       expect.objectContaining({
         key: MetricsKeys.JobLatencyMs,
         value: 2_000,
-        attributes: { queue: MessageQueue.workflowQueue, job_name: 'job' },
+        attributes: { queue: MessageQueue.webhookQueue, job_name: 'job' },
       }),
     );
   });
@@ -440,7 +440,7 @@ describe('BullMQDriver queue wait metric', () => {
       key: MetricsKeys.JobDurationMs,
       value: expect.any(Number),
       unit: 'ms',
-      attributes: { queue: MessageQueue.workflowQueue, job_name: 'job' },
+      attributes: { queue: MessageQueue.webhookQueue, job_name: 'job' },
       bucketBoundaries: JOB_LATENCY_MS_BUCKET_BOUNDARIES,
     });
     expect(durationCalls[0][0].value).toBeGreaterThanOrEqual(0);
@@ -456,7 +456,7 @@ describe('BullMQDriver queue job count gauges', () => {
     {} as never,
   );
 
-  driver.register(MessageQueue.workflowQueue);
+  driver.register(MessageQueue.webhookQueue);
 
   const collectGauge = async (metricName: string) => {
     const gauge = createMultiObservableGauge.mock.calls
@@ -482,7 +482,7 @@ describe('BullMQDriver queue job count gauges', () => {
     await expect(
       collectGauge('twenty_queue_jobs_waiting_total'),
     ).resolves.toEqual([
-      { value: 3, attributes: { queue: MessageQueue.workflowQueue } },
+      { value: 3, attributes: { queue: MessageQueue.webhookQueue } },
     ]);
 
     expect(mockGetJobCountByTypes).toHaveBeenCalledWith(
@@ -497,7 +497,7 @@ describe('BullMQDriver queue job count gauges', () => {
     await expect(
       collectGauge('twenty_queue_jobs_delayed_total'),
     ).resolves.toEqual([
-      { value: 7, attributes: { queue: MessageQueue.workflowQueue } },
+      { value: 7, attributes: { queue: MessageQueue.webhookQueue } },
     ]);
 
     expect(mockGetJobCountByTypes).toHaveBeenCalledWith('delayed');
@@ -784,9 +784,9 @@ describe('BullMQDriver fair dispatch', () => {
       {} as never,
     );
 
-    driver.register(MessageQueue.workflowQueue);
+    driver.register(MessageQueue.webhookQueue);
     jest.clearAllMocks();
-    driver.work(MessageQueue.workflowQueue, jest.fn());
+    driver.work(MessageQueue.webhookQueue, jest.fn());
 
     const processor = jest.mocked(Worker).mock.calls[0][1];
 
@@ -810,7 +810,7 @@ describe('BullMQDriver fair dispatch', () => {
     await processJob({ isFairnessEnabled: true });
 
     expect(mockRecordDispatch).toHaveBeenCalledWith({
-      queueName: MessageQueue.workflowQueue,
+      queueName: MessageQueue.webhookQueue,
       jobId: 'job-id',
     });
   });

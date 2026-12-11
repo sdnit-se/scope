@@ -12,7 +12,6 @@ import {
 } from 'typeorm';
 
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
-import { AgentChatChannelEntity } from 'src/engine/metadata-modules/agent-chat-channel/entities/agent-chat-channel.entity';
 import { ObjectMetadataEntity } from 'src/engine/metadata-modules/object-metadata/object-metadata.entity';
 import { PageLayoutEntity } from 'src/engine/metadata-modules/page-layout/entities/page-layout.entity';
 import { ViewEntity } from 'src/engine/metadata-modules/view/entities/view.entity';
@@ -45,10 +44,6 @@ import { SyncableEntity } from 'src/engine/workspace-manager/types/syncable-enti
 ])
 @Index('IDX_NAVIGATION_MENU_ITEM_PAGE_LAYOUT_ID_WORKSPACE_ID', [
   'pageLayoutId',
-  'workspaceId',
-])
-@Index('IDX_NAVIGATION_MENU_ITEM_AGENT_CHAT_CHANNEL_ID_WORKSPACE_ID', [
-  'agentChatChannelId',
   'workspaceId',
 ])
 @Check(
@@ -139,16 +134,6 @@ export class NavigationMenuItemEntity
 
   @Column({ nullable: true, type: 'uuid' })
   pageLayoutId: string | null;
-
-  @ManyToOne(() => AgentChatChannelEntity, {
-    onDelete: 'CASCADE',
-    nullable: true,
-  })
-  @JoinColumn({ name: 'agentChatChannelId' })
-  agentChatChannel: Relation<AgentChatChannelEntity> | null;
-
-  @Column({ nullable: true, type: 'uuid' })
-  agentChatChannelId: string | null;
 
   @Column({ nullable: false, type: 'double precision' })
   position: number;

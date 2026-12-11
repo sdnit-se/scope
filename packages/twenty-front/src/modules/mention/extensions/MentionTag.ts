@@ -1,7 +1,6 @@
 import { MentionChip } from '@/mention/components/MentionChip';
 import { Node } from '@tiptap/core';
 import { mergeAttributes, ReactNodeViewRenderer } from '@tiptap/react';
-import { formatRecordReference } from 'twenty-shared/ai';
 
 export const MentionTag = Node.create({
   name: 'mentionTag',
@@ -67,10 +66,6 @@ export const MentionTag = Node.create({
   renderText: ({ node }) => {
     const { objectNameSingular, recordId, label } = node.attrs;
 
-    return formatRecordReference({
-      objectNameSingular,
-      recordId,
-      displayName: label,
-    });
+    return `[[record:${objectNameSingular}:${recordId}:${label}]]`;
   },
 });

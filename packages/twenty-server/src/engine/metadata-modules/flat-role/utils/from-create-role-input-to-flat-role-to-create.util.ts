@@ -34,8 +34,6 @@ export const fromCreateRoleInputToFlatRoleToCreate = ({
     icon: icon ?? null,
     canUpdateAllSettings: createRoleInput.canUpdateAllSettings ?? false,
     canAccessAllTools: createRoleInput.canAccessAllTools ?? false,
-    canAccessAllAgentChatChannels:
-      createRoleInput.canAccessAllAgentChatChannels ?? false,
     canReadAllObjectRecords: createRoleInput.canReadAllObjectRecords ?? false,
     canUpdateAllObjectRecords:
       createRoleInput.canUpdateAllObjectRecords ?? false,
@@ -44,7 +42,7 @@ export const fromCreateRoleInputToFlatRoleToCreate = ({
     canDestroyAllObjectRecords:
       createRoleInput.canDestroyAllObjectRecords ?? false,
     canBeAssignedToUsers: createRoleInput.canBeAssignedToUsers ?? true,
-    canBeAssignedToAgents: createRoleInput.canBeAssignedToAgents ?? true,
+
     canBeAssignedToApiKeys: createRoleInput.canBeAssignedToApiKeys ?? true,
     isEditable: true,
     workspaceId,
@@ -61,7 +59,5 @@ export const fromCreateRoleInputToFlatRoleToCreate = ({
     rolePermissionFlagUniversalIdentifiers: [],
     fieldPermissionIds: [],
     fieldPermissionUniversalIdentifiers: [],
-    agentChatChannelRoleIds: [],
-    agentChatChannelRoleUniversalIdentifiers: [],
   };
 };

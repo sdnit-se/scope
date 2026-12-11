@@ -19,8 +19,6 @@ export const fromRoleManifestToUniversalFlatRole = ({
     icon: roleManifest.icon ?? null,
     canUpdateAllSettings: roleManifest.canUpdateAllSettings ?? false,
     canAccessAllTools: roleManifest.canAccessAllTools ?? false,
-    canAccessAllAgentChatChannels:
-      roleManifest.canAccessAllAgentChatChannels ?? false,
     canReadAllObjectRecords: roleManifest.canReadAllObjectRecords ?? false,
     canUpdateAllObjectRecords: roleManifest.canUpdateAllObjectRecords ?? false,
     canSoftDeleteAllObjectRecords:
@@ -29,13 +27,12 @@ export const fromRoleManifestToUniversalFlatRole = ({
       roleManifest.canDestroyAllObjectRecords ?? false,
     isEditable: true,
     canBeAssignedToUsers: roleManifest.canBeAssignedToUsers ?? true,
-    canBeAssignedToAgents: roleManifest.canBeAssignedToAgents ?? true,
+
     canBeAssignedToApiKeys: roleManifest.canBeAssignedToApiKeys ?? true,
     roleTargetUniversalIdentifiers: [],
     objectPermissionUniversalIdentifiers: [],
     fieldPermissionUniversalIdentifiers: [],
     rolePermissionFlagUniversalIdentifiers: [],
-    agentChatChannelRoleUniversalIdentifiers: [],
     createdAt: now,
     updatedAt: now,
   };

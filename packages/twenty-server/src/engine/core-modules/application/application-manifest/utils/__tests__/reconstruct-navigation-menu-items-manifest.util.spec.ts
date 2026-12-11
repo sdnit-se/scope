@@ -67,7 +67,6 @@ const buildFlatNavigationMenuItem = ({
   folderId: null,
   targetObjectMetadataId: null,
   pageLayoutId: null,
-  agentChatChannelId: null,
   ...flatNavigationMenuItemProperties,
 });
 

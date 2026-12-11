@@ -27,8 +27,6 @@ export const ALL_METADATA_ENTITY_KEYS = [
   'webhooks',
   'roles',
   'roleTargets',
-  'agents',
-  'skills',
   // TODO: clarify what is metadata (syncable entity?) vs core engine or broadcastable entity
   'applications',
 ] as const;

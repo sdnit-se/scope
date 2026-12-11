@@ -16,8 +16,6 @@ import {
   DatabaseEventTriggerSettings,
   HttpRouteTriggerSettings,
   ServerRouteTriggerSettings,
-  ToolTriggerSettings,
-  WorkflowActionTriggerSettings,
 } from 'twenty-shared/application';
 
 import type { JsonbProperty } from 'src/engine/workspace-manager/workspace-migration/universal-flat-entity/types/jsonb-property.type';
@@ -77,14 +75,4 @@ export class CreateLogicFunctionFromSourceInput {
   @Field(() => graphqlTypeJson, { nullable: true })
   @IsOptional()
   serverRouteTriggerSettings?: JsonbProperty<ServerRouteTriggerSettings>;
-
-  @IsObject()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  @IsOptional()
-  toolTriggerSettings?: JsonbProperty<ToolTriggerSettings>;
-
-  @IsObject()
-  @Field(() => graphqlTypeJson, { nullable: true })
-  @IsOptional()
-  workflowActionTriggerSettings?: JsonbProperty<WorkflowActionTriggerSettings>;
 }

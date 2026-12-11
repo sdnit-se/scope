@@ -84,24 +84,10 @@ export const CONFIG_VARIABLES_GROUP_METADATA: Record<
     isHiddenOnLoad: true,
     isHiddenInAdminPanel: true,
   },
-  [ConfigVariablesGroup.LLM]: {
-    position: 1400,
-    description:
-      'Configure the LLM provider and model to use for the app. We recommend editing these settings through the AI tab in the admin panel instead.',
-    isHiddenOnLoad: true,
-    isHiddenInAdminPanel: false,
-  },
   [ConfigVariablesGroup.LOGIC_FUNCTION_CONFIG]: {
     position: 1500,
     description:
-      'In our multi-tenant cloud app, we offload untrusted custom code from workflows to a function execution system (Lambda) for enhanced security and scalability. Self-hosters with a single tenant can typically ignore this configuration.',
-    isHiddenOnLoad: true,
-    isHiddenInAdminPanel: false,
-  },
-  [ConfigVariablesGroup.CODE_INTERPRETER_CONFIG]: {
-    position: 1550,
-    description:
-      'Configure the code interpreter for AI data analysis. Use LOCAL for development (unsafe) or E2B for sandboxed execution.',
+      'In our multi-tenant cloud app, we offload untrusted custom code to a function execution system (Lambda) for enhanced security and scalability. Self-hosters with a single tenant can typically ignore this configuration.',
     isHiddenOnLoad: true,
     isHiddenInAdminPanel: false,
   },

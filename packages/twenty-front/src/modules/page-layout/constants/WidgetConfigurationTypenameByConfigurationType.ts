@@ -11,8 +11,6 @@ export const WIDGET_CONFIGURATION_TYPENAME_BY_CONFIGURATION_TYPE = {
     'CallRecordingSummaryConfiguration',
   [WidgetConfigurationType.CALL_RECORDING_TRANSCRIPT]:
     'CallRecordingTranscriptConfiguration',
-  [WidgetConfigurationType.CHAT]: 'ChatConfiguration',
-  [WidgetConfigurationType.CHAT_THREADS]: 'ChatThreadsConfiguration',
   [WidgetConfigurationType.EMAILS]: 'EmailsConfiguration',
   [WidgetConfigurationType.EMAIL_THREAD]: 'EmailThreadConfiguration',
   [WidgetConfigurationType.FIELD]: 'FieldConfiguration',
@@ -35,9 +33,6 @@ export const WIDGET_CONFIGURATION_TYPENAME_BY_CONFIGURATION_TYPE = {
   [WidgetConfigurationType.TASKS]: 'TasksConfiguration',
   [WidgetConfigurationType.TIMELINE]: 'TimelineConfiguration',
   [WidgetConfigurationType.VIEW]: 'ViewConfiguration',
-  [WidgetConfigurationType.WORKFLOW]: 'WorkflowConfiguration',
-  [WidgetConfigurationType.WORKFLOW_RUN]: 'WorkflowRunConfiguration',
-  [WidgetConfigurationType.WORKFLOW_VERSION]: 'WorkflowVersionConfiguration',
 } as const satisfies Record<
   WidgetConfigurationType,
   NonNullable<WidgetConfiguration['__typename']>

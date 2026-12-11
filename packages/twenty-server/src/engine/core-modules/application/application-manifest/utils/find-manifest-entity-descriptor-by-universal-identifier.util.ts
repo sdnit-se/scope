@@ -1,7 +1,4 @@
-import {
-  getRoleTargetUniversalIdentifier,
-  type Manifest,
-} from 'twenty-shared/application';
+import { type Manifest } from 'twenty-shared/application';
 import { type AllMetadataName } from 'twenty-shared/metadata';
 import { isDefined } from 'twenty-shared/utils';
 
@@ -65,16 +62,6 @@ export const MANIFEST_ENTITY_REGISTRY: Record<
         manifest.permissionFlags,
         (permissionFlag) => permissionFlag.label,
       ),
-  },
-  skill: {
-    entityKind: 'skill',
-    getCandidates: (manifest) =>
-      toCandidates(manifest.skills, (skill) => skill.label),
-  },
-  agent: {
-    entityKind: 'agent',
-    getCandidates: (manifest) =>
-      toCandidates(manifest.agents, (agent) => agent.label),
   },
   connectionProvider: {
     entityKind: 'connection provider',
@@ -241,17 +228,7 @@ export const MANIFEST_ENTITY_REGISTRY: Record<
   },
   roleTarget: {
     entityKind: 'role target',
-    getCandidates: (manifest) =>
-      (manifest.agents ?? [])
-        .filter((agent) => isDefined(agent.roleUniversalIdentifier))
-        .map((agent) => ({
-          universalIdentifier: getRoleTargetUniversalIdentifier({
-            applicationUniversalIdentifier:
-              manifest.application.universalIdentifier,
-            agentUniversalIdentifier: agent.universalIdentifier,
-          }),
-          label: agent.label,
-        })),
+    getCandidates: () => NO_MANIFEST_CANDIDATES,
   },
   rolePermissionFlag: {
     entityKind: 'role permission flag',
@@ -261,33 +238,12 @@ export const MANIFEST_ENTITY_REGISTRY: Record<
     entityKind: 'webhook',
     getCandidates: () => NO_MANIFEST_CANDIDATES,
   },
-  mcpServer: {
-    entityKind: 'MCP server',
-    getCandidates: (manifest) =>
-      toCandidates(manifest.mcpServers, (mcpServer) => mcpServer.label),
-  },
   applicationVariable: {
     entityKind: 'application variable',
     getCandidates: () => NO_MANIFEST_CANDIDATES,
   },
   searchFieldMetadata: {
     entityKind: 'search field',
-    getCandidates: () => NO_MANIFEST_CANDIDATES,
-  },
-  workflow: {
-    entityKind: 'workflow',
-    getCandidates: () => NO_MANIFEST_CANDIDATES,
-  },
-  workflowVersion: {
-    entityKind: 'workflow version',
-    getCandidates: () => NO_MANIFEST_CANDIDATES,
-  },
-  agentChatChannel: {
-    entityKind: 'chat channel',
-    getCandidates: () => NO_MANIFEST_CANDIDATES,
-  },
-  agentChatChannelRole: {
-    entityKind: 'chat channel role',
     getCandidates: () => NO_MANIFEST_CANDIDATES,
   },
 };

@@ -85,11 +85,6 @@ export const USER_QUERY_FRAGMENT = gql`
       defaultRole {
         ...RoleFragment
       }
-      aiChatModelTier
-      aiAgentModelTier
-      isAutoModelSelectionEnabled
-      aiModelIdByTier
-      aiAdditionalInstructions
       isTwoFactorAuthenticationEnforced
       trashRetentionDays
       editableProfileFields

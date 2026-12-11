@@ -127,7 +127,6 @@ const getPrimaryLinkBookmarkIcon = (canvasElement: HTMLElement) =>
 const meta: Meta = {
   title: 'UI/Data/Field/Input/LinksFieldInput',
   component: LinksInputWithContext,
-  decorators: [],
   args: {
     value: {
       primaryLinkUrl: null,

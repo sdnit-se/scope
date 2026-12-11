@@ -154,7 +154,6 @@ const renderValueInput = ({
       <AdvancedFilterContext.Provider
         value={{
           objectMetadataItem: opportunity,
-          isWorkflowFindRecords: false,
         }}
       >
         <RecordFiltersComponentInstanceContext.Provider

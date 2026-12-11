@@ -16,7 +16,6 @@ export const SettingsRoleSettingsDeleteRoleConfirmationModalSubtitle = ({
   const roleName = settingsDraftRole.label;
   const memberCount = settingsDraftRole.workspaceMembers.length;
   const apiKeyCount = settingsDraftRole.apiKeys.length;
-  const agentCount = settingsDraftRole.agents.length;
 
   const segments: string[] = [];
 
@@ -34,15 +33,6 @@ export const SettingsRoleSettingsDeleteRoleConfirmationModalSubtitle = ({
       plural(apiKeyCount, {
         one: `${apiKeyCount} API key`,
         other: `${apiKeyCount} API keys`,
-      }),
-    );
-  }
-
-  if (agentCount > 0) {
-    segments.push(
-      plural(agentCount, {
-        one: `${agentCount} agent`,
-        other: `${agentCount} agents`,
       }),
     );
   }

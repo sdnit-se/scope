@@ -14,7 +14,6 @@ const FLAT_ROLE_TARGET_ROWS_REQUIREMENT = {
   roleTarget: true,
   application: ['id', 'universalIdentifier'],
   role: ['id', 'universalIdentifier'],
-  agent: ['id', 'universalIdentifier'],
 } as const;
 
 @Injectable()
@@ -31,15 +30,12 @@ export class WorkspaceFlatRoleTargetMapCacheService extends MetadataFlatEntityMa
       roleTarget: roleTargets,
       application: applications,
       role: roles,
-      agent: agents,
     } = rows;
 
     const applicationIdToUniversalIdentifierMap =
       createIdToUniversalIdentifierMap(applications);
     const roleIdToUniversalIdentifierMap =
       createIdToUniversalIdentifierMap(roles);
-    const agentIdToUniversalIdentifierMap =
-      createIdToUniversalIdentifierMap(agents);
 
     const flatRoleTargetMaps = createEmptyFlatEntityMaps();
 
@@ -48,7 +44,6 @@ export class WorkspaceFlatRoleTargetMapCacheService extends MetadataFlatEntityMa
         entity: roleTargetEntity,
         applicationIdToUniversalIdentifierMap,
         roleIdToUniversalIdentifierMap,
-        agentIdToUniversalIdentifierMap,
       });
 
       addFlatEntityToFlatEntityMapsThroughMutationOrThrow({

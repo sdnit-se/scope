@@ -2,7 +2,6 @@ import { type AllFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/
 
 export type DerivedCacheTriggers = {
   hasRolesPermissionsChanged: boolean;
-  hasWorkflowVersionsChanged: boolean;
   hasApplicationVariablesChanged: boolean;
 };
 
@@ -16,9 +15,6 @@ export const getDerivedCacheTriggers = (
       flatEntityMapsKey === 'flatObjectPermissionMaps' ||
       flatEntityMapsKey === 'flatFieldPermissionMaps' ||
       flatEntityMapsKey === 'flatRolePermissionFlagMaps',
-  ),
-  hasWorkflowVersionsChanged: flatEntityMapsKeys.includes(
-    'flatWorkflowVersionMaps',
   ),
   hasApplicationVariablesChanged: flatEntityMapsKeys.includes(
     'flatApplicationVariableMaps',
