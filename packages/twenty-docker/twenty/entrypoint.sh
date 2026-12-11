@@ -20,8 +20,11 @@ setup_and_migrate_db() {
         echo "Warning: Failed to flush cache before upgrade, but continuing startup..."
     fi
 
+    # Serving a half-upgraded schema is worse than not serving: stop, and let the
+    # next start resume the upgrade.
     if ! yarn command:prod upgrade; then
-        echo "Warning: Upgrade completed with errors. Some workspaces may not be fully migrated. Check logs for details."
+        echo "Upgrade failed: not starting. Check the logs above; the next start resumes the upgrade." >&2
+        exit 1
     fi
 
     if ! yarn command:prod cache:flush; then
