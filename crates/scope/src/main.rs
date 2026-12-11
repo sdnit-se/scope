@@ -1,3 +1,4 @@
+use std::future::IntoFuture;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -10,11 +11,15 @@ use model::Object;
 use ops::{Registry, schema_document};
 use serve::{Admit, router, version};
 use store::Store;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
 use tracing::Level;
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, fmt};
+
+const GRACE: Duration = Duration::from_secs(45);
 
 fn variable(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.trim().is_empty())
@@ -70,12 +75,21 @@ async fn api() -> Result<(), String> {
     let app = router(registry, admit)
         .route("/healthz", healthz)
         .route("/version", version(variable("SCOPE_REVISION")));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .map_err(|error| error.to_string())
+    let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
+    let stopping = Arc::new(Notify::new());
+    let stopped = stopping.clone();
+    let serving = axum::serve(listener, app)
+        .with_graceful_shutdown(async move { stopped.notified().await })
+        .into_future();
+    tokio::select! {
+        answer = serving => answer.map_err(|error| error.to_string()),
+        () = async {
+            tokio::select! { _ = terminate.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+            tracing::info!("stopping");
+            stopping.notify_one();
+            tokio::time::sleep(GRACE).await;
+        } => Err(format!("requests still running after {} s were cut", GRACE.as_secs())),
+    }
 }
 
 #[tokio::main]

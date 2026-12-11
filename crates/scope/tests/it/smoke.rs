@@ -179,3 +179,31 @@ async fn health_answers_without_sign_in_and_follows_whether_the_database_can_be_
     sqlx::raw_sql(AssertSqlSafe(open)).execute(&maintenance).await.unwrap();
     health(&server, 200).await;
 }
+
+#[tokio::test]
+async fn a_request_in_flight_when_the_server_is_told_to_stop_gets_its_answer() {
+    let database = database().await;
+    let mut server = serve(&database.server, None).await;
+    let key = captured("key", "token");
+    let (_, found) = http(&server.base, &key, "people.find", json!({ "limit": 200 })).await;
+    let anna = found["people"].as_array().unwrap().iter().find(|one| one["id"] == ANNA).unwrap();
+    let input =
+        json!({ "id": ANNA, "ifUpdatedAt": anna["updatedAt"], "set": { "jobTitle": "Kvar" } });
+    let admin = PgPool::connect(&database.admin).await.unwrap();
+    let mut lock = admin.begin().await.unwrap();
+    let hold = format!("SELECT FROM workspace_snapshot.person WHERE id = '{ANNA}' FOR UPDATE");
+    sqlx::raw_sql(AssertSqlSafe(hold)).execute(&mut *lock).await.unwrap();
+    let base = server.base.clone();
+    let update = tokio::spawn(async move { http(&base, &key, "people.update", input).await });
+    let waiting = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'scope' AND wait_event_type = 'Lock'";
+    while sqlx::query_scalar::<_, i64>(waiting).fetch_one(&admin).await.unwrap() == 0 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid = server.child.id().to_string();
+    assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(reqwest::get(format!("{}/healthz", server.base)).await.is_err(), "still accepting");
+    lock.rollback().await.unwrap();
+    assert_eq!(update.await.unwrap().0, 200);
+    assert!(server.child.wait().unwrap().success());
+}

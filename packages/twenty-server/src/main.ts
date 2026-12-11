@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
 
 import fs from 'fs';
+import { type ServerResponse } from 'http';
 import { inspect } from 'util';
 
 import bytes from 'bytes';
@@ -112,11 +113,25 @@ const bootstrap = async () => {
     ApplicationRepeatedEventRecorderService,
   );
 
+  const responses = new Set<ServerResponse>();
+
+  httpServer.on('request', (_request: unknown, response: ServerResponse) => {
+    responses.add(response);
+    response.once('close', () => responses.delete(response));
+  });
+
+  // Production kills the pod 50 s after SIGTERM; the rest is left to flush.
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {
-      void applicationRepeatedEventRecorder
-        .flushAndStop()
-        .finally(() => process.exit(0));
+      setTimeout(() => process.exit(1), 45_000).unref();
+      responses.forEach((response) => {
+        response.shouldKeepAlive = false;
+      });
+      httpServer.close(() => {
+        void applicationRepeatedEventRecorder
+          .flushAndStop()
+          .finally(() => process.exit(0));
+      });
     });
   }
 
