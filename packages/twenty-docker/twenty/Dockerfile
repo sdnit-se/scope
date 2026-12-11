@@ -76,6 +76,18 @@ RUN find /app/packages/twenty-server/dist -name '*.d.ts' -delete \
 RUN yarn workspaces focus --production twenty-emails twenty-shared twenty-client-sdk twenty-server
 
 
+FROM rust:1.99.1-alpine3.23@sha256:51e1b72c7f236093c084f6e3051239f033fba9e4c0c1430cc2ed479d0a3bd14c AS scope-build
+
+WORKDIR /scope
+COPY ./rust-toolchain.toml /tmp/
+RUN grep -qx "channel = \"$(rustc --version | cut -d ' ' -f 2)\"" /tmp/rust-toolchain.toml
+COPY ./Cargo.toml ./Cargo.lock /scope/
+COPY ./crates /scope/crates
+RUN --mount=type=cache,id=scope-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=scope-target,target=/scope/target,sharing=locked \
+    cargo build --release --locked -p scope && cp target/release/scope /usr/local/bin/scope
+
+
 FROM front-deps AS twenty-front-deps-build
 
 COPY ./packages/twenty-shared /app/packages/twenty-shared
@@ -213,6 +225,7 @@ USER 1000
 FROM twenty-server AS twenty
 
 COPY --chown=1000 --from=twenty-front-build /app/packages/twenty-front/build /app/packages/twenty-server/dist/front
+COPY --from=scope-build /usr/local/bin/scope /usr/local/bin/scope
 
 LABEL org.opencontainers.image.description="Twenty image with backend and frontend."
 
