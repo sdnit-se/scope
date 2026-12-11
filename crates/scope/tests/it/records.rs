@@ -339,3 +339,56 @@ async fn a_list_that_polls_sees_what_changed_and_what_was_deleted_since() {
     let wrong = scope.find("admin", json!({ "deletedSince": "not a time" })).await;
     assert_eq!(wrong, Err("input.invalid"));
 }
+
+#[tokio::test]
+async fn a_one_to_many_relation_shows_five_names_and_a_count() {
+    let scope = scope().await;
+    let company = |who: &'static str, fields: Value| {
+        let input = json!({ "object": "company", "fields": fields, "search": "Nordkraft" });
+        scope.call(who, "records.find", input)
+    };
+    let found = company("admin", json!(["people"])).await.unwrap();
+    let anna = json!({ "count": 1, "first": [{ "id": ANNA, "name": "Anna Berg" }] });
+    assert_eq!(found["rows"][0]["people"], anna, "the deleted Bo is not counted");
+    let more = r#"INSERT INTO workspace_snapshot.person ("nameFirstName", "nameLastName", "companyId")
+        SELECT first, 'Nord', '20000000-0000-4000-8000-000000000001' FROM unnest(ARRAY['Örjan', 'Åsa', 'Ulla', 'Bertil', 'Cilla', 'David', 'Eva']) first"#;
+    sqlx::raw_sql(more).execute(&scope.admin).await.unwrap();
+    let people = company("admin", json!(["people"])).await.unwrap()["rows"][0]["people"].clone();
+    let names: Vec<&str> = people["first"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        (people["count"].clone(), names),
+        (json!(8), vec!["Anna Berg", "Bertil Nord", "Cilla Nord", "David Nord", "Eva Nord"])
+    );
+    let described =
+        scope.call("admin", "records.describe", json!({ "object": "company" })).await.unwrap();
+    let fields = described["fields"].as_array().unwrap();
+    let field = fields.iter().find(|field| field["name"] == "people").unwrap();
+    assert_eq!(
+        (&field["relation"], &field["target"], &field["sortable"]),
+        (&json!("ONE_TO_MANY"), &json!("person"), &json!(false))
+    );
+    assert!(
+        !fields.iter().any(|field| field["name"] == "timelineActivities"),
+        "no list of a system object"
+    );
+    for input in [
+        json!({ "object": "company", "sort": { "field": "people" } }),
+        json!({ "object": "company", "filters": [{ "field": "people", "operand": "IS_EMPTY" }] }),
+    ] {
+        assert_eq!(
+            scope.call("admin", "records.find", input.clone()).await,
+            Err("input.invalid"),
+            "{input}"
+        );
+    }
+    let blind = company("blind", Value::Null).await.unwrap();
+    assert!(
+        blind["withheld"].as_array().unwrap().contains(&json!("people")),
+        "a role that may not read people"
+    );
+}

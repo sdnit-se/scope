@@ -16,6 +16,7 @@ export type FieldInfo = {
   sortable: boolean;
   options?: Choice[] | null;
   target?: string | null;
+  relation?: string | null;
 };
 
 export type Choice = {
