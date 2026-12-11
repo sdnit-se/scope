@@ -1,4 +1,4 @@
-use model::{ApiKeyId, Caller, MemberId};
+use model::{ApiKeyId, Caller, MemberId, Object};
 use store::Store;
 use twenty::sign_in::actor;
 
@@ -44,11 +44,44 @@ async fn only_a_live_token_twenty_signed_for_a_current_member_or_unrevoked_key_g
         ("not a token", "smoke-test-key".to_owned(), now(), Err("auth.refused")),
     ];
     for (case, token, now, expected) in rows {
-        let answer = actor(&store, &token, now).await;
+        let answer = actor(&store, &token, now, &Object::NAMES).await;
         assert_eq!(
             answer.map(|actor| actor.caller).map_err(|refusal| refusal.code),
             expected,
             "{case}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_caller_reads_only_what_twenty_lets_their_role_read() {
+    let store = Store::connect(&twenty().await, None).await.unwrap();
+    let objects = ["person", "company", "recordShare", "scopeProbe"];
+    let rows = [
+        ("an Admin reads people", "admin", "person", None, true),
+        ("an Admin reads e-mails", "admin", "person", Some("emails"), true),
+        ("no role reads an object switched off in metadata", "admin", "recordShare", None, false),
+        ("nor through an API key", "key", "recordShare", None, false),
+        (
+            "no role reads a field switched off in metadata",
+            "admin",
+            "scopeProbe",
+            Some("person"),
+            false,
+        ),
+        ("nor the other side of that relation", "admin", "person", Some("scopeProbes"), false),
+        ("a role without people", "blind", "person", None, false),
+        ("a role without e-mails", "masked", "person", Some("emails"), false),
+        ("a role without job titles", "untitled", "person", Some("jobTitle"), false),
+        ("a role without companies", "companyless", "company", None, false),
+    ];
+    for (case, who, object, field, expected) in rows {
+        let actor = actor(&store, &captured(who, "token"), now(), &objects).await.unwrap();
+        let rights = actor.rights;
+        let reads = rights.reads.iter().any(|name| name == object)
+            && field.is_none_or(|field| {
+                !rights.unreadable.iter().any(|(hidden, name)| hidden == object && name == field)
+            });
+        assert_eq!(reads, expected, "{case}");
     }
 }

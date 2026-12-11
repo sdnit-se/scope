@@ -36,7 +36,7 @@ pub enum Object {
 }
 
 impl Object {
-    pub const ALL: [Object; 2] = [Object::Person, Object::Company];
+    pub const NAMES: [&str; 2] = ["person", "company"];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -53,20 +53,23 @@ pub enum Need {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rights {
-    pub reads: Vec<Object>,
-    pub unreadable: Vec<(Object, String)>,
+    pub reads: Vec<String>,
+    pub unreadable: Vec<(String, String)>,
 }
 
 impl Rights {
     pub fn allows(&self, need: Need) -> bool {
         match need {
-            Need::Read(object) => self.reads.contains(&object),
+            Need::Read(object) => self.reads.iter().any(|name| name == object.name()),
         }
     }
 
     pub fn reads_field(&self, object: Object, field: &str) -> bool {
         self.allows(Need::Read(object))
-            && !self.unreadable.iter().any(|(hidden, name)| *hidden == object && name == field)
+            && !self
+                .unreadable
+                .iter()
+                .any(|(hidden, name)| hidden == object.name() && name == field)
     }
 }
 

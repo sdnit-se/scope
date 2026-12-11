@@ -18,9 +18,13 @@ WITH signed_in AS (
   UNION ALL SELECT 'core.role', to_jsonb(t) FROM core.role t WHERE id IN (SELECT "roleId" FROM target)
   UNION ALL SELECT 'core."objectPermission"', to_jsonb(t) FROM core."objectPermission" t WHERE "roleId" IN (SELECT "roleId" FROM target)
   UNION ALL SELECT 'core."fieldPermission"', to_jsonb(t) FROM core."fieldPermission" t WHERE "roleId" IN (SELECT "roleId" FROM target)
-  UNION ALL SELECT 'core."objectMetadata"', to_jsonb(t) FROM core."objectMetadata" t WHERE "nameSingular" IN ('person', 'company')
+  UNION ALL SELECT 'core."objectMetadata"', to_jsonb(t) FROM core."objectMetadata" t
+    WHERE "nameSingular" IN ('person', 'company', 'scopeProbe')
+      OR "disabledObjectPermissionActions" ? 'canReadObjectRecords' AND "nameSingular" = 'recordShare'
   UNION ALL SELECT 'core."fieldMetadata"', to_jsonb(t) FROM core."fieldMetadata" t
     WHERE id IN (SELECT "fieldMetadataId" FROM core."fieldPermission" WHERE "roleId" IN (SELECT "roleId" FROM target))
+      OR "disabledFieldPermissionActions" ? 'canReadFieldValue'
+      OR id IN (SELECT "relationTargetFieldMetadataId" FROM core."fieldMetadata" WHERE "disabledFieldPermissionActions" ? 'canReadFieldValue')
 )
 SELECT format('INSERT INTO %1$s (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, %3$L);', tab, columns, data)
 FROM rows, LATERAL (

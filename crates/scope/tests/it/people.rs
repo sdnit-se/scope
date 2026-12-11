@@ -1,3 +1,4 @@
+use model::Object;
 use ops::Registry;
 use serde_json::{Value, json};
 use store::Store;
@@ -18,7 +19,8 @@ async fn scope() -> Scope {
 
 impl Scope {
     async fn find(&self, who: &str, input: Value) -> Result<Value, &'static str> {
-        let actor = actor(&self.store, &captured(who, "token"), now()).await.unwrap();
+        let actor =
+            actor(&self.store, &captured(who, "token"), now(), &Object::NAMES).await.unwrap();
         self.registry.call(actor, "people.find", input).await.map_err(|refusal| refusal.code)
     }
 }
@@ -61,14 +63,18 @@ async fn a_member_whose_role_may_not_read_people_is_refused() {
 }
 
 #[tokio::test]
-async fn an_e_mail_the_role_may_not_read_comes_back_null_and_named_as_withheld() {
+async fn a_field_the_role_may_not_read_comes_back_null_and_named_as_withheld() {
     let scope = scope().await;
-    let found = scope.find("masked", json!({ "limit": 200 })).await.unwrap();
-    assert_eq!(found["withheld"], json!(["email"]));
-    assert_eq!(names(&found).len(), 7);
-    assert!(found["people"].as_array().unwrap().iter().all(|person| person["email"].is_null()));
-    assert_eq!(found["people"][0]["jobTitle"], "VD");
-    assert_eq!(found["people"][0]["company"]["name"], "Nordkraft AB");
+    for (who, field) in [("masked", "email"), ("untitled", "jobTitle"), ("companyless", "company")]
+    {
+        let found = scope.find(who, json!({ "limit": 200 })).await.unwrap();
+        assert_eq!(found["withheld"], json!([field]), "{who}");
+        let people = found["people"].as_array().unwrap();
+        assert_eq!(people.len(), 7, "{who}");
+        assert!(people.iter().all(|person| person[field].is_null()), "{who} sees {field}");
+        let shown = people.iter().filter(|person| !person["jobTitle"].is_null()).count();
+        assert_eq!(shown, if field == "jobTitle" { 0 } else { 1 }, "{who}");
+    }
     let searched = scope.find("masked", json!({ "search": "anna.berg@" })).await.unwrap();
     assert_eq!(names(&searched), Vec::<&str>::new());
 }

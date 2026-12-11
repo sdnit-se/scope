@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use model::Object;
 use ops::{Registry, schema_document};
 use serve::{Admit, router};
 use store::Store;
@@ -39,7 +40,7 @@ async fn api() -> Result<(), String> {
     let signing_in = store.clone();
     let admit: Admit = Arc::new(move |token| {
         let store = signing_in.clone();
-        Box::pin(async move { twenty::sign_in::actor(&store, &token, now()).await })
+        Box::pin(async move { twenty::sign_in::actor(&store, &token, now(), &Object::NAMES).await })
     });
     let operations = crm::operations().into_iter().map(|op| op.bind(store.clone())).collect();
     let registry = Registry {

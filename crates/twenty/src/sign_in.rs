@@ -1,4 +1,4 @@
-use model::{Actor, ApiKeyId, Caller, MemberId, Object, Refusal, Rights};
+use model::{Actor, ApiKeyId, Caller, MemberId, Refusal, Rights};
 use sqlx::FromRow;
 use store::{Store, failed};
 use uuid::Uuid;
@@ -23,7 +23,12 @@ struct Grant {
     unreadable: Vec<String>,
 }
 
-pub async fn actor(store: &Store, token: &str, now: u64) -> Result<Actor, Refusal> {
+pub async fn actor(
+    store: &Store,
+    token: &str,
+    now: u64,
+    objects: &[&str],
+) -> Result<Actor, Refusal> {
     let kid = key_id(token)?;
     let key: Option<String> =
         sqlx::query_scalar(KEY).bind(kid).fetch_optional(&store.pool).await.map_err(failed)?;
@@ -61,12 +66,11 @@ pub async fn actor(store: &Store, token: &str, now: u64) -> Result<Actor, Refusa
             (Caller::ApiKey(ApiKeyId(key)), None, Some(key))
         }
     };
-    let names: Vec<&str> = Object::ALL.iter().map(|object| object.name()).collect();
     let grants: Vec<Grant> = sqlx::query_as(include_str!("rights.sql"))
         .bind(store.workspace)
         .bind(user_workspace)
         .bind(api_key)
-        .bind(names)
+        .bind(objects)
         .fetch_all(&store.pool)
         .await
         .map_err(failed)?;
@@ -74,18 +78,15 @@ pub async fn actor(store: &Store, token: &str, now: u64) -> Result<Actor, Refusa
 }
 
 fn rights(grants: &[Grant]) -> Rights {
-    let object = |name: &str| Object::ALL.into_iter().find(|object| object.name() == name);
-    let reads = Object::ALL
-        .into_iter()
-        .filter(|candidate| {
-            let rows = grants.iter().filter(|grant| object(&grant.object) == Some(*candidate));
-            rows.clone().count() > 0 && rows.clone().all(|grant| grant.reads)
-        })
-        .collect();
-    let unreadable = grants
-        .iter()
-        .filter_map(|grant| Some((object(&grant.object)?, &grant.unreadable)))
-        .flat_map(|(object, fields)| fields.iter().map(move |field| (object, field.clone())))
-        .collect();
-    Rights { reads, unreadable }
+    let mut rights = Rights::default();
+    for grant in grants {
+        let denied = grants.iter().any(|other| other.object == grant.object && !other.reads);
+        if !denied && !rights.reads.contains(&grant.object) {
+            rights.reads.push(grant.object.clone());
+        }
+        for field in &grant.unreadable {
+            rights.unreadable.push((grant.object.clone(), field.clone()));
+        }
+    }
+    rights
 }

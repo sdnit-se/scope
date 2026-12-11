@@ -1,12 +1,28 @@
+WITH role AS (
+  SELECT r.id, r."canReadAllObjectRecords" FROM core."roleTarget" t JOIN core.role r ON r.id = t."roleId"
+  WHERE t."workspaceId" = $1 AND (t."userWorkspaceId" = $2 OR t."apiKeyId" = $3)
+), unreadable AS (
+  SELECT f."objectMetadataId", f.id, f.name FROM core."fieldMetadata" f
+  WHERE f."workspaceId" = $1 AND (
+    f."disabledFieldPermissionActions" ? 'canReadFieldValue'
+    OR f.id IN (
+      SELECT "fieldMetadataId" FROM core."fieldPermission"
+      WHERE "roleId" IN (SELECT id FROM role) AND "canReadFieldValue" = false
+    )
+    OR f.id IN (
+      SELECT "relationTargetFieldMetadataId" FROM core."fieldMetadata"
+      WHERE "workspaceId" = $1 AND type IN ('RELATION', 'MORPH_RELATION')
+        AND "disabledFieldPermissionActions" ? 'canReadFieldValue'
+    )
+  )
+)
 SELECT o."nameSingular"::text AS object,
-  coalesce(p."canReadObjectRecords", o."isSystem" OR r."canReadAllObjectRecords") AS reads,
+  coalesce(p."canReadObjectRecords", o."isSystem" OR role."canReadAllObjectRecords")
+    AND NOT coalesce(o."disabledObjectPermissionActions" ? 'canReadObjectRecords', false) AS reads,
   array(
-    SELECT f.name::text FROM core."fieldPermission" fp JOIN core."fieldMetadata" f ON f.id = fp."fieldMetadataId"
-    WHERE fp."roleId" = r.id AND fp."objectMetadataId" = o.id AND fp."canReadFieldValue" = false
-      AND fp."fieldMetadataId" IS DISTINCT FROM o."labelIdentifierFieldMetadataId"
+    SELECT u.name::text FROM unreadable u
+    WHERE u."objectMetadataId" = o.id AND u.id IS DISTINCT FROM o."labelIdentifierFieldMetadataId"
   ) AS unreadable
-FROM core."roleTarget" t
-JOIN core.role r ON r.id = t."roleId"
-JOIN core."objectMetadata" o ON o."workspaceId" = t."workspaceId" AND o."nameSingular" = ANY ($4)
-LEFT JOIN core."objectPermission" p ON p."roleId" = r.id AND p."objectMetadataId" = o.id
-WHERE t."workspaceId" = $1 AND (t."userWorkspaceId" = $2 OR t."apiKeyId" = $3)
+FROM role
+JOIN core."objectMetadata" o ON o."workspaceId" = $1 AND o."nameSingular" = ANY ($4)
+LEFT JOIN core."objectPermission" p ON p."roleId" = role.id AND p."objectMetadataId" = o.id
