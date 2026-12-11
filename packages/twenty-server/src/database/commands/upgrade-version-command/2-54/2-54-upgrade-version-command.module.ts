@@ -9,6 +9,7 @@ import { RemoveMessageCampaignFlagCommand } from 'src/database/commands/upgrade-
 import { AddCampaignsNavigationFolderCommand } from 'src/database/commands/upgrade-version-command/2-54/2-54-workspace-command-1793266210456-add-campaigns-navigation-folder.command';
 import { AddChatMentionResolutionCommand } from 'src/database/commands/upgrade-version-command/2-54/2-54-workspace-command-1793350721809-add-chat-mention-resolution.command';
 import { RemoveAiAndWorkflowMetadataCommand } from 'src/database/commands/upgrade-version-command/2-54/2-54-workspace-command-1796968786894-remove-ai-and-workflow-metadata.command';
+import { ReleasePathCanaryCommand } from 'src/database/commands/upgrade-version-command/2-54/2-54-workspace-command-1797001798324-release-path-canary.command';
 import { ApplicationModule } from 'src/engine/core-modules/application/application.module';
 import { WorkspaceCacheModule } from 'src/engine/workspace-cache/workspace-cache.module';
 import { WorkspaceMigrationModule } from 'src/engine/workspace-manager/workspace-migration/workspace-migration.module';
@@ -29,6 +30,7 @@ import { WorkspaceMigrationModule } from 'src/engine/workspace-manager/workspace
     AddCampaignsNavigationFolderCommand,
     AddChatMentionResolutionCommand,
     RemoveAiAndWorkflowMetadataCommand,
+    ReleasePathCanaryCommand,
   ],
 })
 export class V2_54_UpgradeVersionCommandModule {}
