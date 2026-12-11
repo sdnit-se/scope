@@ -30,8 +30,7 @@ JOIN scope.history h ON h.id = e.history_id
 JOIN pg_trigger t ON t.tgname = 'scope_capture'
 JOIN pg_class c ON c.oid = t.tgrelid AND c.relname = e.object
 JOIN core.workspace w ON w."databaseSchema" = c.relnamespace::regnamespace::text
-WHERE (e.old_row IS NOT NULL OR e.new_row IS NOT NULL)
-  AND e.txid < pg_snapshot_xmin(pg_current_snapshot())
+WHERE e.old_row IS NOT NULL OR e.new_row IS NOT NULL
 ORDER BY e.id LIMIT 1
 FOR UPDATE OF e SKIP LOCKED`;
 
@@ -52,6 +51,8 @@ export class ScopeBridgeService
 {
   private readonly logger = new Logger(ScopeBridgeService.name);
   private client: Client | undefined;
+  private running = false;
+  private reconnect: NodeJS.Timeout | undefined;
   private draining = false;
   private again = false;
   private retry: NodeJS.Timeout | undefined;
@@ -65,43 +66,84 @@ export class ScopeBridgeService
   ) {}
 
   async onApplicationBootstrap() {
-    if (
-      !isDefined(this.httpAdapterHost.httpAdapter) ||
-      isDefined(this.client)
-    ) {
+    if (!isDefined(this.httpAdapterHost.httpAdapter) || this.running) {
       return;
     }
 
-    const client = new Client({
-      connectionString: this.twentyConfigService.get('PG_DATABASE_URL'),
-    });
+    const probe = this.newClient();
 
-    await client.connect();
+    await probe.connect();
 
-    const { rows } = await client.query(
+    const { rows } = await probe.query(
       `SELECT to_regclass('scope.event') IS NOT NULL AS ready`,
     );
 
+    await probe.end();
+
     if (rows[0].ready !== true) {
       this.logger.log('scope.event does not exist, so the bridge is off');
-      await client.end();
 
       return;
     }
 
-    client.on('notification', () => void this.drain());
-    client.on('error', (error) =>
-      this.logger.error(`The bridge lost its connection: ${error.message}`),
-    );
-    await client.query('LISTEN scope_event');
-    this.client = client;
-    await this.drain();
+    this.running = true;
+    await this.connect();
   }
 
   async onModuleDestroy() {
+    this.running = false;
     clearTimeout(this.retry);
-    await this.client?.end();
+    clearTimeout(this.reconnect);
+
+    const client = this.client;
+
     this.client = undefined;
+    await client?.end();
+  }
+
+  private newClient() {
+    return new Client({
+      connectionString: this.twentyConfigService.get('PG_DATABASE_URL'),
+      application_name: 'scope-bridge',
+    });
+  }
+
+  private async connect() {
+    const client = this.newClient();
+    let lost = false;
+    const lose = (error: unknown) => {
+      if (lost || !this.running) {
+        return;
+      }
+
+      lost = true;
+      if (this.client === client) {
+        this.client = undefined;
+      }
+      void client.end().catch(() => undefined);
+      this.logger.error(
+        `The bridge has no connection and tries again in ${RETRY_MS / 1000} s: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      clearTimeout(this.reconnect);
+      this.reconnect = setTimeout(() => void this.connect(), RETRY_MS);
+    };
+
+    client.on('notification', () => void this.drain());
+    client.on('error', lose);
+    client.on('end', () => lose('the connection ended'));
+
+    try {
+      await client.connect();
+      await client.query('LISTEN scope_event');
+    } catch (error) {
+      lose(error);
+
+      return;
+    }
+
+    this.client = client;
+    this.logger.log('The bridge is listening');
+    await this.drain();
   }
 
   private async drain() {
@@ -155,7 +197,7 @@ export class ScopeBridgeService
 
       return isDefined(event);
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw new Error(
         `The bridge stopped at scope.event ${event?.id ?? '(claim)'}: ${error instanceof Error ? error.message : String(error)}`,
       );

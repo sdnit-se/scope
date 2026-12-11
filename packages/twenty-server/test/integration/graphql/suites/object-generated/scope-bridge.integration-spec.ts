@@ -40,11 +40,31 @@ describe('the bridge from Scope writes to Twenty events', () => {
 
   const payload = async () => {
     const [event] = await global.testDataSource.query(
-      `SELECT old_row IS NOT NULL OR new_row IS NOT NULL AS carried, bridged_at IS NOT NULL AS bridged FROM scope.event WHERE record_id = $1 AND action = 'updated'`,
+      `SELECT old_row IS NOT NULL OR new_row IS NOT NULL AS carried, bridged_at IS NOT NULL AS bridged FROM scope.event WHERE record_id = $1 AND action = 'updated' ORDER BY id DESC LIMIT 1`,
       [personId],
     );
 
     return event;
+  };
+
+  const writeAsScope = (jobTitle: string) =>
+    global.testDataSource.transaction(async (manager) => {
+      await manager.query(`SET LOCAL scope.actor = 'member'`);
+      await manager.query(
+        `UPDATE "${schema}".person SET "jobTitle" = $2, "updatedAt" = now(), "updatedBySource" = 'API', "updatedByName" = 'Scope' WHERE id = $1`,
+        [personId, jobTitle],
+      );
+    });
+
+  const delivered = async () => {
+    for (let waited = 0; waited < 15000; waited += 200) {
+      if ((await payload()).bridged === true) {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+
+    return false;
   };
 
   const emitted = (spy: jest.SpyInstance) =>
@@ -67,13 +87,7 @@ describe('the bridge from Scope writes to Twenty events', () => {
       `INSERT INTO "${schema}".person (id, "jobTitle") VALUES ($1, 'Before the bridge')`,
       [personId],
     );
-    await global.testDataSource.transaction(async (manager) => {
-      await manager.query(`SET LOCAL scope.actor = 'member'`);
-      await manager.query(
-        `UPDATE "${schema}".person SET "jobTitle" = 'Written by Scope', "updatedAt" = now(), "updatedBySource" = 'API', "updatedByName" = 'Scope' WHERE id = $1`,
-        [personId],
-      );
-    });
+    await writeAsScope('Written by Scope');
   });
 
   afterAll(async () => {
@@ -113,5 +127,34 @@ describe('the bridge from Scope writes to Twenty events', () => {
 
     expect(emitted(spy)).toHaveLength(1);
     spy.mockRestore();
+  });
+
+  it("does not wait for another record's open transaction", async () => {
+    const stranger = global.testDataSource.createQueryRunner();
+
+    await stranger.connect();
+    await stranger.startTransaction();
+    await stranger.query('SELECT pg_current_xact_id()');
+
+    try {
+      await writeAsScope('While a stranger holds a transaction');
+
+      expect(await delivered()).toBe(true);
+    } finally {
+      await stranger.rollbackTransaction();
+      await stranger.release();
+    }
+  });
+
+  it('comes back by itself after losing its connection', async () => {
+    const [{ killed }] = await global.testDataSource.query(
+      `SELECT count(pg_terminate_backend(pid)) AS killed FROM pg_stat_activity WHERE application_name = 'scope-bridge'`,
+    );
+
+    expect(Number(killed)).toBe(1);
+
+    await writeAsScope('After the connection was lost');
+
+    expect(await delivered()).toBe(true);
   });
 });
