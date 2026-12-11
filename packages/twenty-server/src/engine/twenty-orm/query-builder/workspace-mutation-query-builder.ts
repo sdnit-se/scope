@@ -141,26 +141,16 @@ export class WorkspaceMutationQueryBuilder {
       return [];
     }
 
-    if (this.kind === 'soft-delete') {
-      this.assertDeletedAtColumnExists();
-
-      return this.withUpdatedAtMaintenance([
-        {
-          columnName: DELETED_AT_COLUMN_NAME,
-          valueExpression: 'CURRENT_TIMESTAMP',
-        },
-      ]);
-    }
-
-    if (this.kind === 'restore') {
-      this.assertDeletedAtColumnExists();
-
-      return this.withUpdatedAtMaintenance([
-        { columnName: DELETED_AT_COLUMN_NAME, valueExpression: 'NULL' },
-      ]);
-    }
-
     const setClauses: SetClause[] = [];
+
+    if (this.kind === 'soft-delete' || this.kind === 'restore') {
+      this.assertDeletedAtColumnExists();
+      setClauses.push({
+        columnName: DELETED_AT_COLUMN_NAME,
+        valueExpression:
+          this.kind === 'soft-delete' ? 'CURRENT_TIMESTAMP' : 'NULL',
+      });
+    }
 
     for (const [columnName, value] of Object.entries(this.setRecord)) {
       this.assertColumnExists(columnName);

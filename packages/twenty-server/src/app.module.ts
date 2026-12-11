@@ -31,6 +31,7 @@ import { WorkspaceCacheStorageModule } from 'src/engine/workspace-cache-storage/
 import { WorkspaceNotSuspendedGuard } from 'src/engine/guards/workspace-not-suspended.guard';
 import { UnhandledExceptionFilter } from 'src/filters/unhandled-exception.filter';
 import { ModulesModule } from 'src/modules/modules.module';
+import { ScopeBridgeModule } from 'src/engine/scope-bridge/scope-bridge.module';
 
 import { ClickHouseModule } from './database/clickhouse/clickhouse.module';
 import { CoreEngineModule } from './engine/core-modules/core-engine.module';
@@ -68,6 +69,7 @@ const MIGRATED_REST_METHODS = [
     UserSessionModule,
     WorkspaceMetadataVersionModule,
     FrontendModule,
+    ScopeBridgeModule,
   ],
   providers: [
     {

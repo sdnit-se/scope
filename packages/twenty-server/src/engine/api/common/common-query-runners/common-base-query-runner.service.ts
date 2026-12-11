@@ -52,6 +52,7 @@ import { FlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/types/fl
 import { findFlatEntityByIdInFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps.util';
 import { type OrmFlatFieldMetadata } from 'src/engine/metadata-modules/flat-field-metadata/types/orm-flat-field-metadata.type';
 import { buildFieldMapsFromFlatObjectMetadata } from 'src/engine/metadata-modules/flat-field-metadata/utils/build-field-maps-from-flat-object-metadata.util';
+import { buildActorMetadataFromAuthContext } from 'src/engine/core-modules/actor/utils/build-actor-metadata-from-auth-context.util';
 import { FlatObjectMetadata } from 'src/engine/metadata-modules/flat-object-metadata/types/flat-object-metadata.type';
 import { RelationNestedQueries } from 'src/engine/twenty-orm/field-operations/relation-nested-queries/relation-nested-queries';
 import { type WorkspaceRepository } from 'src/engine/twenty-orm/repository/workspace-repository';
@@ -395,7 +396,12 @@ export abstract class CommonBaseQueryRunnerService<
     kind: MutationKind;
     data?: Partial<ObjectRecord>;
   }): Promise<ObjectRecord[]> {
-    const { flatObjectMetadata, commonQueryParser } = queryRunnerContext;
+    const {
+      flatObjectMetadata,
+      flatFieldMetadataMaps,
+      commonQueryParser,
+      authContext,
+    } = queryRunnerContext;
     const alias = flatObjectMetadata.nameSingular;
 
     if (isRecordFilterEmpty(filter)) {
@@ -417,7 +423,15 @@ export abstract class CommonBaseQueryRunnerService<
               writeRepository,
             })
           )[0]
-        : data;
+        : (kind === 'soft-delete' || kind === 'restore') &&
+            isDefined(
+              buildFieldMapsFromFlatObjectMetadata(
+                flatFieldMetadataMaps,
+                flatObjectMetadata,
+              ).fieldIdByName.updatedBy,
+            )
+          ? { updatedBy: buildActorMetadataFromAuthContext(authContext) }
+          : data;
 
     const { selectQueryBuilder, rowAccessPolicyApplied } =
       buildMutationQueryBuilder({

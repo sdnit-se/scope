@@ -2,7 +2,8 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use crate::workspace;
 
-const MIGRATIONS: [&str; 1] = [include_str!("migrations/1_capture.sql")];
+const MIGRATIONS: [&str; 2] =
+    [include_str!("migrations/1_capture.sql"), include_str!("migrations/2_bridge.sql")];
 
 pub async fn migrate(url: &str) -> Result<(), String> {
     let refused = |error: sqlx::Error| format!("The migration was refused: {error}");
