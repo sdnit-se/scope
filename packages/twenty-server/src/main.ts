@@ -13,6 +13,8 @@ import { ApiPath } from 'twenty-shared/types';
 
 import { NodeEnvironment } from 'src/engine/core-modules/twenty-config/interfaces/node-environment.interface';
 
+import { CommandModule } from 'src/command/command.module';
+import { upgradeBeforeServing } from 'src/database/commands/upgrade-before-serving';
 import { setPgDateTypeParser } from 'src/database/pg/set-pg-date-type-parser';
 import { ApplicationRepeatedEventRecorderService } from 'src/engine/core-modules/event-logs/emit/application-repeated-event-recorder.service';
 import { ExceptionHandlerService } from 'src/engine/core-modules/exception-handler/exception-handler.service';
@@ -33,7 +35,9 @@ const bootstrap = async () => {
   enableValidationMetadataCache();
   setPgDateTypeParser();
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+  const upgrading = process.argv.includes('--upgrade');
+  const RootModule = upgrading ? CommandModule : AppModule;
+  const app = await NestFactory.create<NestExpressApplication>(RootModule, {
     bufferLogs: process.env.LOGGER_IS_BUFFER_ENABLED === 'true',
     rawBody: true,
     snapshot: process.env.NODE_ENV === NodeEnvironment.DEVELOPMENT,
@@ -112,6 +116,10 @@ const bootstrap = async () => {
   const applicationRepeatedEventRecorder = app.get(
     ApplicationRepeatedEventRecorderService,
   );
+
+  if (upgrading) {
+    await upgradeBeforeServing(app);
+  }
 
   const responses = new Set<ServerResponse>();
 
