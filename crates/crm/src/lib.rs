@@ -1,4 +1,4 @@
-use model::{Actor, Need, Object, PersonId, Refusal};
+use model::{Actor, Caller, MemberId, Need, Object, PersonId, Refusal};
 use ops::{Effect, Operation, operation};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,11 @@ pub async fn find_records(
     actor: Actor,
     input: FindRecords,
 ) -> Result<FoundRecords, Refusal> {
-    records::find(&store, &actor.rights, input).await
+    let member = match actor.caller {
+        Caller::Member(MemberId(id)) => Some(id),
+        Caller::ApiKey(_) => None,
+    };
+    records::find(&store, &actor.rights, member, input).await
 }
 
 #[derive(Deserialize, JsonSchema)]

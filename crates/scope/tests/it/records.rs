@@ -132,7 +132,8 @@ async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
           'spak@example.se', 'Kim', 'Ek', '701234567', '20000000-0000-4000-8000-000000000001', '{ANNA}', 'Test', 'Test')"#
     );
     sqlx::raw_sql(AssertSqlSafe(insert)).execute(&scope.admin).await.unwrap();
-    let found = scope.call("admin", "records.find", json!({ "object": "gadget" })).await.unwrap();
+    let spak = json!({ "object": "gadget", "search": "Spak" });
+    let found = scope.call("admin", "records.find", spak).await.unwrap();
     let row = &found["rows"][0];
     let expected = json!({
         "id": "30000000-0000-4000-8000-000000000001", "name": "Spak", "remark": "Ny",
@@ -172,7 +173,7 @@ async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
         (field("price")["sortable"].clone(), field("tags")["sortable"].clone()),
         (json!(true), json!(false))
     );
-    let sorted = json!({ "object": "gadget", "sort": { "field": "holder" }, "fields": ["holder"] });
+    let sorted = json!({ "object": "gadget", "sort": { "field": "holder" }, "fields": ["holder"], "search": "Spak" });
     assert_eq!(
         scope.call("admin", "records.find", sorted).await.unwrap()["rows"][0]["holder"]["name"],
         "Anna Berg"
@@ -234,7 +235,7 @@ async fn an_answer_stops_at_its_byte_budget_and_the_rest_follows_on_the_next_pag
     let big = r#"INSERT INTO workspace_snapshot._gadget (name, "manualMarkdown", "createdByName", "updatedByName")
         SELECT 'Stor ' || g, repeat('x', 300000), 'Test', 'Test' FROM generate_series(1, 10) g"#;
     sqlx::raw_sql(big).execute(&scope.admin).await.unwrap();
-    let page = |after: Value| json!({ "object": "gadget", "fields": ["name", "manual"], "limit": 2000, "after": after });
+    let page = |after: Value| json!({ "object": "gadget", "fields": ["name", "manual"], "search": "Stor ", "limit": 2000, "after": after });
     let first = scope.call("admin", "records.find", page(Value::Null)).await.unwrap();
     let shown = first["rows"].as_array().unwrap().len();
     assert!((1..10).contains(&shown) && first["next"].is_object(), "{shown} rows of 300 kB");
@@ -261,4 +262,54 @@ async fn by_default_rows_come_in_twentys_manual_order() {
     let position =
         described["fields"].as_array().unwrap().iter().find(|field| field["name"] == "position");
     assert_eq!(position.unwrap()["sortable"], true);
+}
+
+#[tokio::test]
+async fn each_view_filter_keeps_the_rows_twentys_own_api_kept() {
+    let scope = scope().await;
+    let cases: Value = serde_json::from_str(include_str!("../../../twenty/filters.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let input =
+            json!({ "object": "gadget", "fields": [], "limit": 2000, "filters": [case["filter"]] });
+        let found = scope.call("admin", "records.find", input).await.unwrap();
+        let mut ids: Vec<&str> = found["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        let expected: Vec<&str> =
+            case["ids"].as_array().unwrap().iter().map(|id| id.as_str().unwrap()).collect();
+        assert_eq!(ids, expected, "{}", case["name"]);
+    }
+    let filter = |field: &str, operand: &str, value: &str| json!({ "filters": [{ "field": field, "operand": operand, "value": value }] });
+    let hidden = scope.find("masked", filter("emails", "CONTAINS", "nordkraft")).await;
+    assert_eq!(hidden, Err("forbidden"), "a filter on a field the role may not read");
+    let unsupported = scope.find("admin", filter("jobTitle", "IS", "VD")).await;
+    assert_eq!(unsupported, Err("input.invalid"), "a pair Scope does not support");
+    let unknown = scope.find("admin", filter("shoeSize", "IS_EMPTY", "")).await;
+    assert_eq!(unknown, Err("input.invalid"), "a field the object does not have");
+    let anna =
+        format!(r#"{{"isCurrentWorkspaceMemberSelected":true,"selectedRecordIds":["{ANNA}"]}}"#);
+    for value in
+        [r#"{"isCurrentWorkspaceMemberSelected":true,"selectedRecordIds":[]}"#, anna.as_str()]
+    {
+        for (field, sub) in [("steward", Value::Null), ("createdBy", json!("workspaceMemberId"))] {
+            let mine =
+                json!({ "field": field, "operand": "IS", "value": value, "subFieldName": sub });
+            let input = json!({ "object": "gadget", "filters": [mine] });
+            let answer = scope.call("key", "records.find", input).await;
+            assert_eq!(
+                answer,
+                Err("input.invalid"),
+                "the signed-in member through an API key, {field}: {value}"
+            );
+        }
+    }
+    let many =
+        json!({ "filters": vec![json!({ "field": "jobTitle", "operand": "IS_NOT_EMPTY" }); 21] });
+    assert_eq!(scope.find("admin", many).await, Err("input.invalid"), "21 filters");
+    let long = scope.find("admin", filter("jobTitle", "CONTAINS", &"x".repeat(4001))).await;
+    assert_eq!(long, Err("input.invalid"), "a value of 4001 characters");
 }

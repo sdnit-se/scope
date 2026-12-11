@@ -1,3 +1,4 @@
+mod filter;
 pub mod person;
 pub mod records;
 pub mod sign_in;
