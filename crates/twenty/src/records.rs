@@ -21,7 +21,7 @@ LEFT JOIN core."objectMetadata" t ON t.id = f."relationTargetObjectMetadataId"
 LEFT JOIN core.application ta ON ta.id = t."applicationId"
 LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
 WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND {o} AND NOT o."isSystem" AND (t.id IS NULL OR {t})
-  AND f.type NOT IN ('TS_VECTOR', 'POSITION', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
+  AND f.type NOT IN ('TS_VECTOR', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
   AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE')
 ORDER BY f."createdAt", f.name"#;
 
@@ -260,6 +260,7 @@ impl Meta {
                 column.text = self.is_label.then(|| own.clone());
             }
             "SELECT" | "RATING" => column.sort = Some((format!("{own}::text"), "text")),
+            "POSITION" => column.sort = Some((own, "float8")),
             kind => {
                 let cast = match kind {
                     "UUID" => "uuid",
@@ -362,7 +363,11 @@ pub async fn find(
         .collect();
     let by = match &input.sort {
         Some(sort) => named(&sort.field)?,
-        None => fields.iter().position(|field| field.is_label).unwrap_or_default(),
+        None => fields
+            .iter()
+            .position(|field| field.kind == "POSITION" && field.readable(rights, object))
+            .or_else(|| fields.iter().position(|field| field.is_label))
+            .unwrap_or_default(),
     };
     if !readable(&by) {
         return Err(Refusal::on(
