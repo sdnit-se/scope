@@ -1,4 +1,5 @@
 use model::{Actor, ApiKeyId, Caller, MemberId, Refusal, Rights};
+use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use store::{Store, failed};
 use uuid::Uuid;
@@ -10,12 +11,12 @@ const KEY: &str =
 
 const MEMBER: &str = r#"SELECT m.id, coalesce(m."nameFirstName", '') || ' ' || coalesce(m."nameLastName", '')
 FROM core."userWorkspace" w
-JOIN core."user" u ON u.id = w."userId" AND u."deletedAt" IS NULL
+JOIN core."user" u ON u.id = w."userId" AND u."deletedAt" IS NULL AND NOT u.disabled
 JOIN "workspaceMember" m ON m."userId" = w."userId" AND m."deletedAt" IS NULL
 WHERE w.id = $1 AND w."userId" = $2 AND w."workspaceId" = $3 AND w."deletedAt" IS NULL"#;
 
 const SESSION: &str = r#"SELECT "userId", "userWorkspaceId", "workspaceId" FROM core."userSession"
-WHERE "tokenHash" = encode(sha256(convert_to($1, 'UTF8')), 'hex') AND "revokedAt" IS NULL AND NOT "isImpersonating"
+WHERE "tokenHash" = $1 AND "revokedAt" IS NULL AND NOT "isImpersonating"
   AND "expiresAt" > to_timestamp($2) AND "lastActiveAt" + $3::interval > to_timestamp($2)"#;
 
 const API_KEY: &str = r#"SELECT "revokedAt" IS NOT NULL, extract(epoch FROM "expiresAt")::bigint, name
@@ -32,8 +33,10 @@ struct Grant {
 
 async fn presented(store: &Store, token: &str, now: u64, idle: &str) -> Result<Presented, Refusal> {
     if token.starts_with("sess_") {
+        let hash = Sha256::digest(token.as_bytes());
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         let session: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(SESSION)
-            .bind(token)
+            .bind(hash)
             .bind(now as f64)
             .bind(idle)
             .fetch_optional(&store.pool)

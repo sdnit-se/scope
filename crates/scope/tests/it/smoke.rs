@@ -219,10 +219,13 @@ async fn the_browser_signs_in_with_twentys_session_cookie_but_only_from_scopes_o
     let post = |origin: Option<&str>, cookie: String| {
         let mut request = reqwest::Client::new()
             .post(format!("{}/api/people.find", server.base))
-            .header("cookie", cookie)
+            .header("cookie", cookie.clone())
             .json(&json!({ "limit": 1 }));
         if let Some(origin) = origin {
             request = request.header("origin", origin);
+        }
+        if let Some(token) = cookie.strip_prefix("bearer=") {
+            request = request.bearer_auth(token);
         }
         async move { request.send().await.unwrap().status().as_u16() }
     };
@@ -243,6 +246,7 @@ async fn the_browser_signs_in_with_twentys_session_cookie_but_only_from_scopes_o
         ),
         ("with no origin at all", None, format!("twenty-session={session}"), 403),
         ("without the cookie", Some(ORIGIN), "theme=dark".to_owned(), 401),
+        ("as a bearer token", Some(ORIGIN), format!("bearer={session}"), 401),
     ];
     for (case, origin, cookie, expected) in rows {
         assert_eq!(post(origin, cookie).await, expected, "{case}");

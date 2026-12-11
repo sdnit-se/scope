@@ -128,3 +128,19 @@ async fn a_twenty_session_counts_while_twenty_would_still_accept_it() {
         assert_eq!(answer.map_err(|refusal| refusal.code).err(), Some("auth.refused"), "{case}");
     }
 }
+
+#[tokio::test]
+async fn a_disabled_user_is_refused_with_a_token_or_a_session() {
+    let database = database().await;
+    let store = Store::connect(&database.server, None).await.unwrap();
+    let admin = PgPool::connect(&database.admin).await.unwrap();
+    let disable = r#"UPDATE core."user" SET disabled = true WHERE id = (
+        SELECT w."userId" FROM core."userWorkspace" w JOIN workspace_snapshot."workspaceMember" m ON m."userId" = w."userId" WHERE m.id = $1::uuid)"#;
+    sqlx::query(disable).bind(captured("frozen", "member")).execute(&admin).await.unwrap();
+    for (case, token) in
+        [("a token", captured("frozen", "token")), ("a session", captured("frozen", "session"))]
+    {
+        let answer = actor(&store, &token, now(), "100y", &Object::NAMES).await;
+        assert_eq!(answer.map_err(|refusal| refusal.code).err(), Some("auth.refused"), "{case}");
+    }
+}

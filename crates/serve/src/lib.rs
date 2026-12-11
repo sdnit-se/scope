@@ -69,7 +69,14 @@ async fn admit(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
         let sent = headers.get(ORIGIN).and_then(|value| value.to_str().ok());
         session_cookie(headers, origin).map(|token| (token, sent == Some(origin)))
     });
-    let token = match (bearer.and_then(|value| value.strip_prefix("Bearer ")), cookie) {
+    let bearer = bearer.and_then(|value| value.strip_prefix("Bearer "));
+    if bearer.is_some_and(|token| token.starts_with("sess_")) {
+        return refused(Refusal::new(
+            "auth.refused",
+            "A Twenty session is accepted only as its cookie, not as a bearer token.",
+        ));
+    }
+    let token = match (bearer, cookie) {
         (Some(token), _) | (None, Some((token, true))) => token.to_owned(),
         (None, Some((_, false))) => {
             return refused(Refusal::new(
