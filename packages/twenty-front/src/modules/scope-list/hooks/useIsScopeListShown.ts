@@ -8,6 +8,9 @@ import { SCOPE_LIST_OBJECT_NAMES_SINGULAR } from '@/scope-list/constants/ScopeLi
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 
+// Picking another view drops the query, so ?list=scope switches the list on for the object until the page reloads
+const objectNamesWithScopeList = new Set<string>();
+
 // records.find has no filters or groups yet, so such a view keeps the table
 export const useIsScopeListShown = () => {
   const [searchParams] = useSearchParams();
@@ -22,8 +25,12 @@ export const useIsScopeListShown = () => {
     hasRecordGroupsComponentSelector,
   );
 
+  if (searchParams.get('list') === 'scope') {
+    objectNamesWithScopeList.add(objectNameSingular);
+  }
+
   return (
-    searchParams.get('list') === 'scope' &&
+    objectNamesWithScopeList.has(objectNameSingular) &&
     SCOPE_LIST_OBJECT_NAMES_SINGULAR.includes(objectNameSingular) &&
     currentRecordFilters.length === 0 &&
     currentRecordFilterGroups.length === 0 &&
