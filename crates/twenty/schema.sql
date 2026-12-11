@@ -473,24 +473,6 @@ CREATE TYPE workspace_snapshot."_scopeProbe_updatedBySource_enum" AS ENUM (
     'APPLICATION'
 );
 
-CREATE TYPE workspace_snapshot."agentChatThread_conversationType_enum" AS ENUM (
-    'STANDARD',
-    'DIRECT_MESSAGE'
-);
-
-CREATE TYPE workspace_snapshot."agentTurn_createdBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
 CREATE TYPE workspace_snapshot."attachment_createdBySource_enum" AS ENUM (
     'EMAIL',
     'CALENDAR',
@@ -1275,138 +1257,6 @@ CREATE TYPE workspace_snapshot."timelineActivity_createdBySource_enum" AS ENUM (
 );
 
 CREATE TYPE workspace_snapshot."timelineActivity_updatedBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowAutomatedTrigger_createdBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowAutomatedTrigger_type_enum" AS ENUM (
-    'DATABASE_EVENT',
-    'CRON'
-);
-
-CREATE TYPE workspace_snapshot."workflowAutomatedTrigger_updatedBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowRun_createdBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowRun_status_enum" AS ENUM (
-    'NOT_STARTED',
-    'RUNNING',
-    'COMPLETED',
-    'FAILED',
-    'ENQUEUED',
-    'STOPPING',
-    'STOPPED'
-);
-
-CREATE TYPE workspace_snapshot."workflowRun_updatedBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowVersion_createdBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflowVersion_status_enum" AS ENUM (
-    'DRAFT',
-    'ACTIVE',
-    'DEACTIVATED',
-    'ARCHIVED'
-);
-
-CREATE TYPE workspace_snapshot."workflowVersion_updatedBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot."workflow_createdBySource_enum" AS ENUM (
-    'EMAIL',
-    'CALENDAR',
-    'WORKFLOW',
-    'AGENT',
-    'API',
-    'IMPORT',
-    'MANUAL',
-    'SYSTEM',
-    'WEBHOOK',
-    'APPLICATION'
-);
-
-CREATE TYPE workspace_snapshot.workflow_statuses_enum AS ENUM (
-    'DRAFT',
-    'ACTIVE',
-    'DEACTIVATED'
-);
-
-CREATE TYPE workspace_snapshot."workflow_updatedBySource_enum" AS ENUM (
     'EMAIL',
     'CALENDAR',
     'WORKFLOW',
@@ -2901,143 +2751,6 @@ CREATE TABLE workspace_snapshot."_scopeProbe" (
     "personId" uuid
 );
 
-CREATE TABLE workspace_snapshot."agentChatThread" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    title text,
-    "conversationType" workspace_snapshot."agentChatThread_conversationType_enum" DEFAULT 'STANDARD'::workspace_snapshot."agentChatThread_conversationType_enum" NOT NULL,
-    "isAssistantParticipant" boolean DEFAULT true NOT NULL,
-    "totalInputTokens" double precision DEFAULT '0'::double precision NOT NULL,
-    "totalOutputTokens" double precision DEFAULT '0'::double precision NOT NULL,
-    "contextWindowTokens" double precision,
-    "conversationSize" double precision DEFAULT '0'::double precision NOT NULL,
-    "totalInputCredits" numeric DEFAULT '0'::numeric NOT NULL,
-    "totalOutputCredits" numeric DEFAULT '0'::numeric NOT NULL,
-    "totalCacheReadTokens" numeric DEFAULT '0'::numeric NOT NULL,
-    "totalCacheCreationTokens" numeric DEFAULT '0'::numeric NOT NULL,
-    "activeStreamId" text,
-    "pendingQuestionMessageId" uuid,
-    "deletedAt" timestamp with time zone,
-    "archivedAt" timestamp with time zone,
-    "lastActivityAt" timestamp with time zone,
-    "lastMessageText" text,
-    "lastMessageSenderWorkspaceMemberId" uuid,
-    "writerWorkspaceMemberIds" text[],
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "channelId" uuid,
-    "channelArchivedAt" timestamp with time zone,
-    "channelSnoozedUntil" timestamp with time zone,
-    "workspaceMemberId" uuid,
-    "assigneeId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentChatThreadParticipant" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "lastReadAt" timestamp with time zone,
-    "archivedAt" timestamp with time zone,
-    "snoozedUntil" timestamp with time zone,
-    "isSubscribed" boolean DEFAULT true NOT NULL,
-    "lastMentionedAt" timestamp with time zone,
-    "mentionsResolvedAt" timestamp with time zone,
-    "threadId" uuid,
-    "workspaceMemberId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentChatThreadTarget" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "threadId" uuid,
-    "targetPersonId" uuid,
-    "targetCompanyId" uuid,
-    "targetOpportunityId" uuid,
-    "targetScopeProbeId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentMessage" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "agentId" uuid,
-    "senderApplicationId" uuid,
-    role text NOT NULL,
-    status text DEFAULT 'sent'::text NOT NULL,
-    "processedAt" timestamp with time zone,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "senderWorkspaceMemberId" uuid,
-    "threadId" uuid,
-    "turnId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentMessagePart" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "orderIndex" double precision NOT NULL,
-    type text NOT NULL,
-    "textContent" text,
-    "reasoningContent" text,
-    "toolName" text,
-    "toolCallId" text,
-    "toolInput" jsonb,
-    "toolOutput" jsonb,
-    state text,
-    "providerExecuted" boolean,
-    "errorMessage" text,
-    "errorDetails" jsonb,
-    "sourceUrlSourceId" text,
-    "sourceUrlUrl" text,
-    "sourceUrlTitle" text,
-    "sourceDocumentSourceId" text,
-    "sourceDocumentMediaType" text,
-    "sourceDocumentTitle" text,
-    "sourceDocumentFilename" text,
-    "fileFilename" text,
-    "fileId" uuid,
-    "providerMetadata" jsonb,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "messageId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentMessageReaction" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "agentId" uuid,
-    emoji text NOT NULL,
-    "messageId" uuid,
-    "workspaceMemberId" uuid
-);
-
-CREATE TABLE workspace_snapshot."agentTurn" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "agentId" uuid,
-    status text DEFAULT 'completed'::text NOT NULL,
-    error jsonb,
-    "startedAt" timestamp with time zone,
-    "endedAt" timestamp with time zone,
-    "modelId" text,
-    "inputTokens" double precision,
-    "outputTokens" double precision,
-    "cacheReadTokens" numeric,
-    "cacheCreationTokens" numeric,
-    "inputCredits" numeric,
-    "outputCredits" numeric,
-    "createdBySource" workspace_snapshot."agentTurn_createdBySource_enum" DEFAULT 'SYSTEM'::workspace_snapshot."agentTurn_createdBySource_enum" NOT NULL,
-    "createdByWorkspaceMemberId" uuid,
-    "createdByName" text DEFAULT 'System'::text NOT NULL,
-    "createdByContext" jsonb,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "threadId" uuid
-);
-
 CREATE TABLE workspace_snapshot.attachment (
     id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
     "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
@@ -3057,14 +2770,12 @@ CREATE TABLE workspace_snapshot.attachment (
     "updatedByContext" jsonb,
     "position" double precision DEFAULT '0'::double precision NOT NULL,
     "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE(public.unaccent_immutable(name), ''::text))) STORED,
-    "targetAgentChatThreadId" uuid,
     "targetTaskId" uuid,
     "targetNoteId" uuid,
     "targetPersonId" uuid,
     "targetCompanyId" uuid,
     "targetOpportunityId" uuid,
     "targetDashboardId" uuid,
-    "targetWorkflowId" uuid,
     "targetScopeProbeId" uuid
 );
 
@@ -3735,102 +3446,7 @@ CREATE TABLE workspace_snapshot."timelineActivity" (
     "targetPersonId" uuid,
     "targetTaskId" uuid,
     "workspaceMemberId" uuid,
-    "targetWorkflowId" uuid,
-    "targetWorkflowVersionId" uuid,
-    "targetWorkflowRunId" uuid,
     "targetScopeProbeId" uuid
-);
-
-CREATE TABLE workspace_snapshot.workflow (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    name text,
-    "lastPublishedVersionId" text,
-    "coreWorkflowId" uuid,
-    statuses workspace_snapshot.workflow_statuses_enum[],
-    "position" double precision DEFAULT '0'::double precision NOT NULL,
-    "createdBySource" workspace_snapshot."workflow_createdBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflow_createdBySource_enum" NOT NULL,
-    "createdByWorkspaceMemberId" uuid,
-    "createdByName" text DEFAULT 'System'::text NOT NULL,
-    "createdByContext" jsonb,
-    "updatedBySource" workspace_snapshot."workflow_updatedBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflow_updatedBySource_enum" NOT NULL,
-    "updatedByWorkspaceMemberId" uuid,
-    "updatedByName" text DEFAULT 'System'::text NOT NULL,
-    "updatedByContext" jsonb,
-    "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE(public.unaccent_immutable(name), ''::text))) STORED
-);
-
-CREATE TABLE workspace_snapshot."workflowAutomatedTrigger" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "createdBySource" workspace_snapshot."workflowAutomatedTrigger_createdBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowAutomatedTrigger_createdBySource_enum" NOT NULL,
-    "createdByWorkspaceMemberId" uuid,
-    "createdByName" text DEFAULT 'System'::text NOT NULL,
-    "createdByContext" jsonb,
-    "updatedBySource" workspace_snapshot."workflowAutomatedTrigger_updatedBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowAutomatedTrigger_updatedBySource_enum" NOT NULL,
-    "updatedByWorkspaceMemberId" uuid,
-    "updatedByName" text DEFAULT 'System'::text NOT NULL,
-    "updatedByContext" jsonb,
-    "position" double precision DEFAULT '0'::double precision NOT NULL,
-    "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE((id)::text, ''::text))) STORED,
-    type workspace_snapshot."workflowAutomatedTrigger_type_enum" DEFAULT 'DATABASE_EVENT'::workspace_snapshot."workflowAutomatedTrigger_type_enum" NOT NULL,
-    settings jsonb NOT NULL,
-    "workflowId" uuid
-);
-
-CREATE TABLE workspace_snapshot."workflowRun" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    name text,
-    "enqueuedAt" timestamp with time zone,
-    "startedAt" timestamp with time zone,
-    "endedAt" timestamp with time zone,
-    status workspace_snapshot."workflowRun_status_enum" DEFAULT 'NOT_STARTED'::workspace_snapshot."workflowRun_status_enum" NOT NULL,
-    "createdBySource" workspace_snapshot."workflowRun_createdBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowRun_createdBySource_enum" NOT NULL,
-    "createdByWorkspaceMemberId" uuid,
-    "createdByName" text DEFAULT 'System'::text NOT NULL,
-    "createdByContext" jsonb,
-    "updatedBySource" workspace_snapshot."workflowRun_updatedBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowRun_updatedBySource_enum" NOT NULL,
-    "updatedByWorkspaceMemberId" uuid,
-    "updatedByName" text DEFAULT 'System'::text NOT NULL,
-    "updatedByContext" jsonb,
-    state jsonb NOT NULL,
-    "stepLogs" jsonb,
-    "coreWorkflowId" uuid,
-    "coreWorkflowVersionId" uuid,
-    "position" double precision DEFAULT '0'::double precision NOT NULL,
-    "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE(public.unaccent_immutable(name), ''::text))) STORED,
-    "workflowId" uuid,
-    "workflowVersionId" uuid
-);
-
-CREATE TABLE workspace_snapshot."workflowVersion" (
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
-    "createdAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
-    "deletedAt" timestamp with time zone,
-    "createdBySource" workspace_snapshot."workflowVersion_createdBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowVersion_createdBySource_enum" NOT NULL,
-    "createdByWorkspaceMemberId" uuid,
-    "createdByName" text DEFAULT 'System'::text NOT NULL,
-    "createdByContext" jsonb,
-    "updatedBySource" workspace_snapshot."workflowVersion_updatedBySource_enum" DEFAULT 'MANUAL'::workspace_snapshot."workflowVersion_updatedBySource_enum" NOT NULL,
-    "updatedByWorkspaceMemberId" uuid,
-    "updatedByName" text DEFAULT 'System'::text NOT NULL,
-    "updatedByContext" jsonb,
-    name text,
-    trigger jsonb,
-    steps jsonb,
-    "coreWorkflowVersionId" uuid,
-    status workspace_snapshot."workflowVersion_status_enum" DEFAULT 'DRAFT'::workspace_snapshot."workflowVersion_status_enum" NOT NULL,
-    "position" double precision DEFAULT '0'::double precision NOT NULL,
-    "searchVector" tsvector GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, COALESCE(public.unaccent_immutable(name), ''::text))) STORED,
-    "workflowId" uuid
 );
 
 CREATE TABLE workspace_snapshot."workspaceMember" (
@@ -4221,27 +3837,6 @@ ALTER TABLE ONLY core.workspace
 ALTER TABLE ONLY workspace_snapshot."_scopeProbe"
     ADD CONSTRAINT "_scopeProbe_pkey" PRIMARY KEY (id);
 
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadParticipant"
-    ADD CONSTRAINT "agentChatThreadParticipant_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "agentChatThreadTarget_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThread"
-    ADD CONSTRAINT "agentChatThread_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentMessagePart"
-    ADD CONSTRAINT "agentMessagePart_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentMessageReaction"
-    ADD CONSTRAINT "agentMessageReaction_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentMessage"
-    ADD CONSTRAINT "agentMessage_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."agentTurn"
-    ADD CONSTRAINT "agentTurn_pkey" PRIMARY KEY (id);
-
 ALTER TABLE ONLY workspace_snapshot.attachment
     ADD CONSTRAINT attachment_pkey PRIMARY KEY (id);
 
@@ -4328,18 +3923,6 @@ ALTER TABLE ONLY workspace_snapshot.task
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "timelineActivity_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."workflowAutomatedTrigger"
-    ADD CONSTRAINT "workflowAutomatedTrigger_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."workflowRun"
-    ADD CONSTRAINT "workflowRun_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot."workflowVersion"
-    ADD CONSTRAINT "workflowVersion_pkey" PRIMARY KEY (id);
-
-ALTER TABLE ONLY workspace_snapshot.workflow
-    ADD CONSTRAINT workflow_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY workspace_snapshot."workspaceMember"
     ADD CONSTRAINT "workspaceMember_pkey" PRIMARY KEY (id);
@@ -4796,11 +4379,7 @@ CREATE INDEX "IDX_006c9e63c08353053e46e6f0966" ON workspace_snapshot."messagePar
 
 CREATE INDEX "IDX_04d8ad72536bbeb4430998211f8" ON workspace_snapshot.attachment USING btree ("targetPersonId");
 
-CREATE INDEX "IDX_1094cdc601242db548c93bb9f9a" ON workspace_snapshot."agentMessage" USING btree ("threadId");
-
 CREATE INDEX "IDX_126b38d940fc5029aad4149cb5a" ON workspace_snapshot."timelineActivity" USING btree ("targetMessageCampaignId");
-
-CREATE INDEX "IDX_13be808510150ca50bd11943549" ON workspace_snapshot."agentMessage" USING btree ("agentId");
 
 CREATE INDEX "IDX_19ad12ae96a5d4357ff3a15ba2b" ON workspace_snapshot."messageParticipant" USING btree ("messageId");
 
@@ -4814,21 +4393,13 @@ CREATE INDEX "IDX_1ff229b8237e8368a92c08d11f0" ON workspace_snapshot."timelineAc
 
 CREATE INDEX "IDX_21649fe7fe250834d1dd37125b1" ON workspace_snapshot.attachment USING btree ("targetCompanyId");
 
-CREATE INDEX "IDX_261d8661b94dbb98cc85cffab46" ON workspace_snapshot."workflowRun" USING gin ("searchVector");
-
 CREATE INDEX "IDX_26a021921ba73b428be8f244ded" ON workspace_snapshot."timelineActivity" USING btree ("targetNoteId");
 
 CREATE INDEX "IDX_2e85541b739066142845bdef99a" ON workspace_snapshot."messageChannelMessageAssociation" USING btree ("messageChannelId");
 
 CREATE INDEX "IDX_2f07fa4cf183061692f8d99df80" ON workspace_snapshot."noteTarget" USING btree ("targetCompanyId");
 
-CREATE INDEX "IDX_30f5fd16a4aa058d1a6c4b8ac10" ON workspace_snapshot.attachment USING btree ("targetWorkflowId");
-
 CREATE INDEX "IDX_3491dc65669342b9bfb1637f5e0" ON workspace_snapshot.attachment USING btree ("targetTaskId");
-
-CREATE INDEX "IDX_36a243090edb9abec66fdaf501b" ON workspace_snapshot."agentChatThread" USING btree ("channelId", "lastActivityAt");
-
-CREATE INDEX "IDX_397bfb7946782933c476b98d925" ON workspace_snapshot."workflowAutomatedTrigger" USING btree ("workflowId");
 
 CREATE INDEX "IDX_3f4c0095cf17b62868bec089fab" ON workspace_snapshot."messageChannelMessageAssociation" USING btree ("messageId");
 
@@ -4846,8 +4417,6 @@ CREATE INDEX "IDX_42bed2be4b0c079e5dc21709e88" ON workspace_snapshot.attachment 
 
 CREATE INDEX "IDX_436a8c97506b504cd12f8058d68" ON workspace_snapshot."calendarEvent" USING btree ("iCalUid");
 
-CREATE INDEX "IDX_46d260f179659e359685d025b55" ON workspace_snapshot."agentMessagePart" USING btree ("messageId", "orderIndex");
-
 CREATE INDEX "IDX_47a5ea9e149973d6ef980bdc4f1" ON workspace_snapshot."messageParticipant" USING btree ("personId");
 
 CREATE INDEX "IDX_4a277b3dad18715d2619fee7c5b" ON workspace_snapshot."recordShare" USING btree ("principalId");
@@ -4856,15 +4425,11 @@ CREATE INDEX "IDX_4b9feee3298c853326bf6ff8e42" ON workspace_snapshot.opportunity
 
 CREATE INDEX "IDX_4c7e63468918a5d5233ccb65de7" ON workspace_snapshot.attachment USING btree ("targetDashboardId");
 
-CREATE INDEX "IDX_51329bbcdab6618a75361670c26" ON workspace_snapshot."workflowVersion" USING gin ("searchVector");
-
 CREATE INDEX "IDX_543763e64093e0f69a67143ed76" ON workspace_snapshot.message USING btree ("headerMessageId");
 
 CREATE INDEX "IDX_5519b21a3b491ab8b1ce594b119" ON workspace_snapshot."recordShare" USING btree ("sourceId");
 
 CREATE INDEX "IDX_56d88cda062c63919db0ee7709d" ON workspace_snapshot."messageCampaign" USING btree ("listId");
-
-CREATE INDEX "IDX_58b130a455b1451066c84dc63e2" ON workspace_snapshot."timelineActivity" USING btree ("targetWorkflowRunId");
 
 CREATE INDEX "IDX_5d002cd3b5be1cb05c0b7b28582" ON workspace_snapshot.message USING btree ("messageThreadId");
 
@@ -4872,13 +4437,9 @@ CREATE INDEX "IDX_6096ed9e3b57556811612066e60" ON workspace_snapshot."messageThr
 
 CREATE INDEX "IDX_62d09af534224aa478109b2d585" ON workspace_snapshot."timelineActivity" USING btree ("targetOpportunityId");
 
-CREATE INDEX "IDX_64d57b165b3cd64f71fe8a0ea4c" ON workspace_snapshot.attachment USING btree ("targetAgentChatThreadId");
-
 CREATE INDEX "IDX_699ff395576ff0f73cc87464166" ON workspace_snapshot.attachment USING btree ("targetNoteId");
 
 CREATE INDEX "IDX_6b2a27852dd0e0846577662a33a" ON workspace_snapshot."timelineActivity" USING btree ("targetDashboardId");
-
-CREATE INDEX "IDX_6dbfc4d091e55b676e5f698c2c2" ON workspace_snapshot."workflowVersion" USING btree ("workflowId");
 
 CREATE INDEX "IDX_70c8cfc3c0c8407789db32ad9cf" ON workspace_snapshot."calendarEventParticipant" USING btree ("workspaceMemberId");
 
@@ -4888,37 +4449,21 @@ CREATE INDEX "IDX_746238bc7fc291401a93df1e144" ON workspace_snapshot."callRecord
 
 CREATE INDEX "IDX_74ad70941560ba6b2a179ad460c" ON workspace_snapshot."taskTarget" USING btree ("taskId");
 
-CREATE INDEX "IDX_7579399b4a20615f1b1e4b06f61" ON workspace_snapshot."agentChatThread" USING btree ("workspaceMemberId");
-
 CREATE INDEX "IDX_7a56509bca48a709378017a9135" ON workspace_snapshot."messageParticipant" USING btree ("workspaceMemberId");
 
 CREATE INDEX "IDX_7bbbea99393fa98ed11835f096d" ON workspace_snapshot."messageThreadTarget" USING btree ("targetPersonId");
 
 CREATE INDEX "IDX_7e2582241f3b749d7a43d7d0231" ON workspace_snapshot."noteTarget" USING btree ("noteId");
 
-CREATE INDEX "IDX_7f4bdb408d2be2acc757c58b122" ON workspace_snapshot."agentChatThreadParticipant" USING btree ("workspaceMemberId");
-
-CREATE INDEX "IDX_84ba2c3b79b6421fb7a5f55df28" ON workspace_snapshot."agentMessageReaction" USING btree ("workspaceMemberId");
-
-CREATE INDEX "IDX_883e4188651697bc2a3d765462c" ON workspace_snapshot."agentChatThreadTarget" USING btree ("threadId");
-
 CREATE INDEX "IDX_8aef81915781c02a4072c572f24" ON workspace_snapshot."messageThreadTarget" USING btree ("targetCompanyId");
 
 CREATE INDEX "IDX_8b39f43d7bc0f901fcb343cf5e0" ON workspace_snapshot."messageThreadTarget" USING btree ("targetOpportunityId");
-
-CREATE INDEX "IDX_8b3b9fa5cb58ad45fd61eba8c6c" ON workspace_snapshot."agentMessage" USING btree ("turnId");
 
 CREATE INDEX "IDX_8f0e8249c3a27735c4ab5e1f30d" ON workspace_snapshot."calendarEventTarget" USING btree ("targetPersonId");
 
 CREATE INDEX "IDX_9058210268a941b4b77a609e982" ON workspace_snapshot."noteTarget" USING btree ("targetOpportunityId");
 
-CREATE INDEX "IDX_953cb9c73db904f98697f4867b2" ON workspace_snapshot."timelineActivity" USING btree ("targetWorkflowVersionId");
-
-CREATE INDEX "IDX_9566d8b8725ff67e68363574be6" ON workspace_snapshot."agentTurn" USING btree ("threadId");
-
 CREATE INDEX "IDX_968d4fd721a78b75c13a1b9ec12" ON workspace_snapshot."calendarChannelEventAssociation" USING btree ("calendarChannelId");
-
-CREATE INDEX "IDX_9a2065c2b56ffe8b74d1a12705f" ON workspace_snapshot."timelineActivity" USING btree ("targetWorkflowId");
 
 CREATE INDEX "IDX_9b267fc4a89dd1aaec4c5340f05" ON workspace_snapshot."timelineActivity" USING btree ("targetCompanyId");
 
@@ -4926,13 +4471,7 @@ CREATE INDEX "IDX_9e247b4ab168100e4aa8fb6a853" ON workspace_snapshot.blocklist U
 
 CREATE INDEX "IDX_9f96d65260c4676faac27cb6bf3" ON workspace_snapshot.opportunity USING gin ("searchVector");
 
-CREATE INDEX "IDX_9fdeb410f15f569f2843698c5b3" ON workspace_snapshot."workflowRun" USING btree ("workflowVersionId");
-
-CREATE UNIQUE INDEX "IDX_UNIQUE_06b56491f0f07b397a2593de27c" ON workspace_snapshot."agentChatThreadTarget" USING btree ("threadId", "targetPersonId") WHERE ("deletedAt" IS NULL);
-
 CREATE UNIQUE INDEX "IDX_UNIQUE_14866214efbeb5ae8a79feac12d" ON workspace_snapshot."messageSuppression" USING btree ("emailAddress", "unsubscribeTopicId");
-
-CREATE UNIQUE INDEX "IDX_UNIQUE_1d5a5eaa9988b2094229723149a" ON workspace_snapshot."agentMessageReaction" USING btree ("messageId", "workspaceMemberId", emoji) WHERE ("deletedAt" IS NULL);
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_20768e530f061d3d69d769c4086" ON workspace_snapshot."messageThreadTarget" USING btree ("messageThreadId", "targetCompanyId") WHERE ("deletedAt" IS NULL);
 
@@ -4946,13 +4485,9 @@ CREATE UNIQUE INDEX "IDX_UNIQUE_3726a3647f8a77e68a8b9d37c6b" ON workspace_snapsh
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_39954942ffa78c957b5dee47739" ON workspace_snapshot."workspaceMember" USING btree ("userEmail");
 
-CREATE UNIQUE INDEX "IDX_UNIQUE_5b7dc38ea61fa3881934d8d9c30" ON workspace_snapshot."agentChatThreadTarget" USING btree ("threadId", "targetOpportunityId") WHERE ("deletedAt" IS NULL);
-
 CREATE UNIQUE INDEX "IDX_UNIQUE_75e00e7c3d31b534e3817684e7b" ON workspace_snapshot."calendarEventTarget" USING btree ("calendarEventId", "targetOpportunityId") WHERE ("deletedAt" IS NULL);
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_7c957b135288e84154710892971" ON workspace_snapshot."messageThreadTarget" USING btree ("messageThreadId", "targetOpportunityId") WHERE ("deletedAt" IS NULL);
-
-CREATE UNIQUE INDEX "IDX_UNIQUE_7d44a0a2eb17d4a62633fdada52" ON workspace_snapshot."agentChatThreadTarget" USING btree ("threadId", "targetCompanyId") WHERE ("deletedAt" IS NULL);
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_87914cd3ce963115f8cb943e2ac" ON workspace_snapshot.person USING btree ("emailsPrimaryEmail");
 
@@ -4967,8 +4502,6 @@ CREATE UNIQUE INDEX "IDX_UNIQUE_9da382bc767f8645e027a4ede79" ON workspace_snapsh
 CREATE UNIQUE INDEX "IDX_UNIQUE_a4b191d45acc856a8561093dc3b" ON workspace_snapshot."messageListMember" USING btree ("personId", "listId") WHERE ("deletedAt" IS NULL);
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_a84a588c9b4600b1226535d4eca" ON workspace_snapshot."taskTarget" USING btree ("taskId", "targetCompanyId") WHERE ("deletedAt" IS NULL);
-
-CREATE UNIQUE INDEX "IDX_UNIQUE_aba87cbda880a133d7bf08867c1" ON workspace_snapshot."agentChatThreadParticipant" USING btree ("threadId", "workspaceMemberId");
 
 CREATE UNIQUE INDEX "IDX_UNIQUE_af63af1fe284f1d0475a1a2a64b" ON workspace_snapshot."noteTarget" USING btree ("noteId", "targetPersonId") WHERE ("deletedAt" IS NULL);
 
@@ -4987,10 +4520,6 @@ CREATE UNIQUE INDEX "IDX_UNIQUE_da8767d0e1e917b432d57881b51" ON workspace_snapsh
 CREATE INDEX "IDX_a1e176335c31525bf3cc12f0e00" ON workspace_snapshot."noteTarget" USING btree ("targetPersonId");
 
 CREATE INDEX "IDX_a3f7167eaf23ae0a9c14eef58c2" ON workspace_snapshot."_scopeProbe" USING gin ("searchVector");
-
-CREATE INDEX "IDX_a5dcf976f16b8ce26a74de4084d" ON workspace_snapshot."agentTurn" USING btree ("agentId");
-
-CREATE INDEX "IDX_aa4205942a2300605ed6531335f" ON workspace_snapshot."agentChatThreadTarget" USING btree ("targetOpportunityId");
 
 CREATE INDEX "IDX_ae09ff97967369e0644bacc0fce" ON workspace_snapshot.person USING btree ("companyId");
 
@@ -5012,23 +4541,15 @@ CREATE INDEX "IDX_c0ac950d77b75527f654b7f6a06" ON workspace_snapshot.opportunity
 
 CREATE INDEX "IDX_d01a000cf26e1225d894dc3d364" ON workspace_snapshot.task USING gin ("searchVector");
 
-CREATE INDEX "IDX_d09fc4b1711543f42c127270f1e" ON workspace_snapshot.workflow USING gin ("searchVector");
-
 CREATE INDEX "IDX_d1c48fde83b0c0ec4a1203d88cb" ON workspace_snapshot."messageList" USING gin ("searchVector");
 
-CREATE INDEX "IDX_d250cf8fc007e3ae5ab5c206b92" ON workspace_snapshot."agentChatThreadTarget" USING btree ("targetCompanyId");
-
 CREATE INDEX "IDX_d296dac8d69327aaaf9aec27d65" ON workspace_snapshot."calendarEventTarget" USING btree ("targetOpportunityId");
-
-CREATE INDEX "IDX_d2c427300cfaa66582eace551a6" ON workspace_snapshot."agentChatThread" USING btree ("assigneeId");
 
 CREATE INDEX "IDX_daf00d51b50634730fd77f16bb6" ON workspace_snapshot."messageChannelMessageAssociationMessageFolder" USING btree ("messageChannelMessageAssociationId");
 
 CREATE INDEX "IDX_db5edd55019fc47dc95b5da52e6" ON workspace_snapshot."campaignDelivery" USING btree ("campaignId", state);
 
 CREATE INDEX "IDX_dc68847d0ff0b17baef8fb632c2" ON workspace_snapshot."timelineActivity" USING btree ("workspaceMemberId");
-
-CREATE INDEX "IDX_df649f6cb2045b56149f294972f" ON workspace_snapshot."agentMessage" USING btree ("senderWorkspaceMemberId");
 
 CREATE INDEX "IDX_e0b9688852672194885987500d0" ON workspace_snapshot."calendarEventTarget" USING btree ("calendarEventId");
 
@@ -5042,17 +4563,11 @@ CREATE INDEX "IDX_e9281be0d7069727ef8dfa6d720" ON workspace_snapshot."noteTarget
 
 CREATE INDEX "IDX_eb0e80b3ed3d516f60454561450" ON workspace_snapshot."campaignDelivery" USING btree ("claimExpiresAt");
 
-CREATE INDEX "IDX_eced9eb2a6cc8f9a5b49fe4b04e" ON workspace_snapshot."workflowRun" USING btree ("workflowId");
-
 CREATE INDEX "IDX_ef1566ae69f6022f77d7f11b6c5" ON workspace_snapshot."calendarEventTarget" USING btree ("targetCompanyId");
 
 CREATE INDEX "IDX_f0e95ec5e72b91f28fffac1201b" ON workspace_snapshot."taskTarget" USING btree ("targetOpportunityId");
 
-CREATE INDEX "IDX_f1441ffea34b02323606d22c751" ON workspace_snapshot."agentChatThreadTarget" USING btree ("targetPersonId");
-
 CREATE INDEX "IDX_f20de8d7fc74a405e4083051275" ON workspace_snapshot.note USING gin ("searchVector");
-
-CREATE INDEX "IDX_f327fb8fef85a70af2a7321e4b1" ON workspace_snapshot."agentChatThreadTarget" USING btree ("targetScopeProbeId");
 
 CREATE INDEX "IDX_f34c350d237f0199b4d33298cd8" ON workspace_snapshot."calendarChannelEventAssociation" USING btree ("eventExternalId");
 
@@ -5720,9 +5235,6 @@ ALTER TABLE ONLY core."viewSort"
     ADD CONSTRAINT "FK_ff8cbebe1704954120df82bf393" FOREIGN KEY ("applicationId") REFERENCES core.application(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
-    ADD CONSTRAINT "FK_017f8e2306dc1b0182a33b062a5" FOREIGN KEY ("targetWorkflowId") REFERENCES workspace_snapshot.workflow(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_0482ca18fc5e49456ce97cf61aa" FOREIGN KEY ("targetOpportunityId") REFERENCES workspace_snapshot.opportunity(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY workspace_snapshot."taskTarget"
@@ -5737,56 +5249,20 @@ ALTER TABLE ONLY workspace_snapshot."calendarEventParticipant"
 ALTER TABLE ONLY workspace_snapshot."messageParticipant"
     ADD CONSTRAINT "FK_097516fa4a6f3b2d206e6574fa6" FOREIGN KEY ("messageCampaignId") REFERENCES workspace_snapshot."messageCampaign"(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadParticipant"
-    ADD CONSTRAINT "FK_0eff97f12996b031e58840a8d6d" FOREIGN KEY ("workspaceMemberId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY workspace_snapshot."messageListMember"
     ADD CONSTRAINT "FK_11ef3dc93face56b812aece0637" FOREIGN KEY ("personId") REFERENCES workspace_snapshot.person(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."calendarEventTarget"
     ADD CONSTRAINT "FK_138e52d02dcfd9624f4e82abb8e" FOREIGN KEY ("targetPersonId") REFERENCES workspace_snapshot.person(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "FK_1a1272c63027e5ae929fbc54e2d" FOREIGN KEY ("targetOpportunityId") REFERENCES workspace_snapshot.opportunity(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY workspace_snapshot."calendarChannelEventAssociation"
     ADD CONSTRAINT "FK_1fc99b189521f153bf3bbac7324" FOREIGN KEY ("calendarEventId") REFERENCES workspace_snapshot."calendarEvent"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
-    ADD CONSTRAINT "FK_23ea8a9080759633a448287c157" FOREIGN KEY ("targetWorkflowVersionId") REFERENCES workspace_snapshot."workflowVersion"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThread"
-    ADD CONSTRAINT "FK_256a1bec7a0b4ef293d5424c6c0" FOREIGN KEY ("assigneeId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."workflowRun"
-    ADD CONSTRAINT "FK_25b2bf1832ffa264f8dc39f7dab" FOREIGN KEY ("workflowVersionId") REFERENCES workspace_snapshot."workflowVersion"(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."agentMessageReaction"
-    ADD CONSTRAINT "FK_27abe7185ced257ca8b54b07fe8" FOREIGN KEY ("workspaceMemberId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentMessagePart"
-    ADD CONSTRAINT "FK_2aff9daad5cc3b5e15ca7173342" FOREIGN KEY ("messageId") REFERENCES workspace_snapshot."agentMessage"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "FK_3536a34831aaa37b3c0cd894444" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_393340ea834ab8660b51d482f29" FOREIGN KEY ("targetDashboardId") REFERENCES workspace_snapshot.dashboard(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."agentTurn"
-    ADD CONSTRAINT "FK_3be906dca9d5b50fbfe40e33f07" FOREIGN KEY ("threadId") REFERENCES workspace_snapshot."agentChatThread"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."timelineActivity"
-    ADD CONSTRAINT "FK_3c53994e4a67712996d6a9cbf8d" FOREIGN KEY ("targetWorkflowRunId") REFERENCES workspace_snapshot."workflowRun"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentMessage"
-    ADD CONSTRAINT "FK_4c31daa882e3130534995bf90ca" FOREIGN KEY ("threadId") REFERENCES workspace_snapshot."agentChatThread"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_4d266cbeff57096026be4b97ee3" FOREIGN KEY ("targetTaskId") REFERENCES workspace_snapshot.task(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadParticipant"
-    ADD CONSTRAINT "FK_4e72c75eb6e4d7bd139b9d9a59b" FOREIGN KEY ("threadId") REFERENCES workspace_snapshot."agentChatThread"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot.message
     ADD CONSTRAINT "FK_51fa5df1094bfdbf99ea91a72fa" FOREIGN KEY ("messageThreadId") REFERENCES workspace_snapshot."messageThread"(id) ON DELETE CASCADE;
@@ -5799,9 +5275,6 @@ ALTER TABLE ONLY workspace_snapshot."messageThreadTarget"
 
 ALTER TABLE ONLY workspace_snapshot.attachment
     ADD CONSTRAINT "FK_59071b50b641a16741369f61f1a" FOREIGN KEY ("targetNoteId") REFERENCES workspace_snapshot.note(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."agentMessageReaction"
-    ADD CONSTRAINT "FK_59e9b769814f37030e0490b62e3" FOREIGN KEY ("messageId") REFERENCES workspace_snapshot."agentMessage"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot.opportunity
     ADD CONSTRAINT "FK_5a104112b21bbebb37fca93a548" FOREIGN KEY ("companyId") REFERENCES workspace_snapshot.company(id) ON DELETE SET NULL;
@@ -5857,20 +5330,11 @@ ALTER TABLE ONLY workspace_snapshot."messageParticipant"
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_875809b410c253073b5aa812c9a" FOREIGN KEY ("targetPersonId") REFERENCES workspace_snapshot.person(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY workspace_snapshot."agentMessage"
-    ADD CONSTRAINT "FK_87dbab10ac94d9a091f8efaa67b" FOREIGN KEY ("turnId") REFERENCES workspace_snapshot."agentTurn"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "FK_9141b0e1cc92a0b5a55b7b3dd58" FOREIGN KEY ("targetCompanyId") REFERENCES workspace_snapshot.company(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY workspace_snapshot."messageChannelMessageAssociation"
     ADD CONSTRAINT "FK_9b53fe617a3a4c0fa231703a64f" FOREIGN KEY ("messageId") REFERENCES workspace_snapshot.message(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."messageCampaign"
     ADD CONSTRAINT "FK_9bac7666349e430e00b5d6a6d61" FOREIGN KEY ("listId") REFERENCES workspace_snapshot."messageList"(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThread"
-    ADD CONSTRAINT "FK_a16ebdffd99d29d0654fe67807f" FOREIGN KEY ("workspaceMemberId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot."timelineActivity"
     ADD CONSTRAINT "FK_a673e094d8178750dc4bba893cc" FOREIGN KEY ("targetMessageListId") REFERENCES workspace_snapshot."messageList"(id) ON DELETE SET NULL;
@@ -5890,9 +5354,6 @@ ALTER TABLE ONLY workspace_snapshot."_scopeProbe"
 ALTER TABLE ONLY workspace_snapshot."noteTarget"
     ADD CONSTRAINT "FK_b10df13291b5386b984298bdf20" FOREIGN KEY ("targetCompanyId") REFERENCES workspace_snapshot.company(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY workspace_snapshot."agentMessage"
-    ADD CONSTRAINT "FK_b4dc2405a344ec5fc1ce7dcfd7c" FOREIGN KEY ("senderWorkspaceMemberId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
-
 ALTER TABLE ONLY workspace_snapshot."messageChannelMessageAssociationMessageFolder"
     ADD CONSTRAINT "FK_b5510ced6b48600c5a1ab14ec42" FOREIGN KEY ("messageChannelMessageAssociationId") REFERENCES workspace_snapshot."messageChannelMessageAssociation"(id) ON DELETE CASCADE;
 
@@ -5908,12 +5369,6 @@ ALTER TABLE ONLY workspace_snapshot.blocklist
 ALTER TABLE ONLY workspace_snapshot."messageThreadTarget"
     ADD CONSTRAINT "FK_bfa1faa6fe9a01833c12912429c" FOREIGN KEY ("targetCompanyId") REFERENCES workspace_snapshot.company(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY workspace_snapshot."workflowVersion"
-    ADD CONSTRAINT "FK_c3d1cd364eab2fe2a207964738c" FOREIGN KEY ("workflowId") REFERENCES workspace_snapshot.workflow(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "FK_c8cf757f0fa3d7dd3f8d45cbaca" FOREIGN KEY ("threadId") REFERENCES workspace_snapshot."agentChatThread"(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY workspace_snapshot."taskTarget"
     ADD CONSTRAINT "FK_c95f3cce2b95309005a9d1ed824" FOREIGN KEY ("taskId") REFERENCES workspace_snapshot.task(id) ON DELETE CASCADE;
 
@@ -5922,9 +5377,6 @@ ALTER TABLE ONLY workspace_snapshot."messageParticipant"
 
 ALTER TABLE ONLY workspace_snapshot."calendarEventParticipant"
     ADD CONSTRAINT "FK_cd980caeb07e091a71780e5a367" FOREIGN KEY ("workspaceMemberId") REFERENCES workspace_snapshot."workspaceMember"(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY workspace_snapshot.attachment
-    ADD CONSTRAINT "FK_ce25e08f787c3eeabf25bbf1084" FOREIGN KEY ("targetAgentChatThreadId") REFERENCES workspace_snapshot."agentChatThread"(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot.opportunity
     ADD CONSTRAINT "FK_ce5aa294b17fe23a0b19267f1e1" FOREIGN KEY ("pointOfContactId") REFERENCES workspace_snapshot.person(id) ON DELETE SET NULL;
@@ -5935,20 +5387,8 @@ ALTER TABLE ONLY workspace_snapshot."taskTarget"
 ALTER TABLE ONLY workspace_snapshot."noteTarget"
     ADD CONSTRAINT "FK_d2486f545532ea3dbb4e4fc9a07" FOREIGN KEY ("targetScopeProbeId") REFERENCES workspace_snapshot."_scopeProbe"(id) ON DELETE SET NULL;
 
-ALTER TABLE ONLY workspace_snapshot.attachment
-    ADD CONSTRAINT "FK_d8e3323258d8fc337790047f7cf" FOREIGN KEY ("targetWorkflowId") REFERENCES workspace_snapshot.workflow(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."workflowRun"
-    ADD CONSTRAINT "FK_da6e20d423109a993f1d63938e6" FOREIGN KEY ("workflowId") REFERENCES workspace_snapshot.workflow(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."workflowAutomatedTrigger"
-    ADD CONSTRAINT "FK_e078063f0cbce9767a0f8ca431d" FOREIGN KEY ("workflowId") REFERENCES workspace_snapshot.workflow(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY workspace_snapshot."messageThreadTarget"
     ADD CONSTRAINT "FK_e3164a618efda5efba17de09ad8" FOREIGN KEY ("messageThreadId") REFERENCES workspace_snapshot."messageThread"(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY workspace_snapshot."agentChatThreadTarget"
-    ADD CONSTRAINT "FK_e3b662431e7c409c46e8e454e59" FOREIGN KEY ("targetPersonId") REFERENCES workspace_snapshot.person(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY workspace_snapshot.message
     ADD CONSTRAINT "FK_e6f710e358c428f95094a4adcaf" FOREIGN KEY ("messageCampaignId") REFERENCES workspace_snapshot."messageCampaign"(id) ON DELETE SET NULL;

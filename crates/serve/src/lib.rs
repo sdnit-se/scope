@@ -33,7 +33,8 @@ fn refused(refusal: Refusal) -> Response {
         Some("input") => StatusCode::BAD_REQUEST,
         Some("auth") => StatusCode::UNAUTHORIZED,
         Some("forbidden") => StatusCode::FORBIDDEN,
-        Some("operation") => StatusCode::NOT_FOUND,
+        Some("operation" | "not_found") => StatusCode::NOT_FOUND,
+        Some("conflict") => StatusCode::CONFLICT,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, Json(refusal)).into_response()

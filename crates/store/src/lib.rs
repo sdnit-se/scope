@@ -6,7 +6,9 @@ use sqlx::types::Uuid;
 use sqlx::{Connection, PgConnection, PgPool};
 
 mod migrate;
+mod write;
 pub use migrate::migrate;
+pub use write::{Change, Field, Written, timestamp, write};
 
 const WORKSPACE: &str = r"SELECT nspname::text FROM pg_namespace
 WHERE nspname LIKE 'workspace\_%' AND has_schema_privilege(oid, 'USAGE')";
@@ -16,6 +18,7 @@ const WORKSPACE_ID: &str = r#"SELECT id FROM core.workspace WHERE "databaseSchem
 #[derive(Clone)]
 pub struct Store {
     pub pool: PgPool,
+    writer: PgPool,
     pub workspace: Uuid,
 }
 
@@ -27,19 +30,22 @@ impl Store {
         if let Some(password) = password {
             options = options.password(password);
         }
-        let options = options
-            .application_name("scope")
-            .options([("default_transaction_read_only", "on"), ("statement_timeout", "10000")]);
+        let options = options.application_name("scope").options([("statement_timeout", "10000")]);
         let mut first = PgConnection::connect_with(&options).await.map_err(unreachable)?;
         let (schema, workspace) = workspace(&mut first).await?;
         first.close().await.map_err(unreachable)?;
+        let options = options.options([("search_path", schema.as_str())]);
         let pool = PgPoolOptions::new()
             .max_connections(8)
             .acquire_timeout(Duration::from_secs(5))
-            .connect_with(options.options([("search_path", schema.as_str())]))
+            .connect_with(options.clone().options([("default_transaction_read_only", "on")]))
             .await
             .map_err(unreachable)?;
-        Ok(Self { pool, workspace })
+        let writer = PgPoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy_with(options);
+        Ok(Self { pool, writer, workspace })
     }
 }
 

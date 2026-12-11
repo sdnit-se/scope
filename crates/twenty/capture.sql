@@ -23,7 +23,7 @@ WITH signed_in AS (
       OR "disabledObjectPermissionActions" ? 'canReadObjectRecords' AND "nameSingular" = 'recordShare'
   UNION ALL SELECT 'core."fieldMetadata"', to_jsonb(t) FROM core."fieldMetadata" t
     WHERE id IN (SELECT "fieldMetadataId" FROM core."fieldPermission" WHERE "roleId" IN (SELECT "roleId" FROM target))
-      OR "disabledFieldPermissionActions" ? 'canReadFieldValue'
+      OR "disabledFieldPermissionActions" ?| ARRAY['canReadFieldValue', 'canUpdateFieldValue']
       OR id IN (SELECT "relationTargetFieldMetadataId" FROM core."fieldMetadata" WHERE "disabledFieldPermissionActions" ? 'canReadFieldValue')
 )
 SELECT format('INSERT INTO %1$s (%2$s) SELECT %2$s FROM jsonb_populate_record(NULL::%1$s, %3$L);', tab, columns, data)

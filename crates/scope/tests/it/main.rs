@@ -6,3 +6,4 @@ mod people;
 mod rules;
 mod sign_in;
 mod smoke;
+mod update;

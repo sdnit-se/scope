@@ -15,6 +15,7 @@ import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twent
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
 import { findFlatEntityByIdInFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps.util';
 import { buildObjectIdByNameMaps } from 'src/engine/metadata-modules/flat-object-metadata/utils/build-object-id-by-name-maps.util';
+import { buildWorkspaceTableShape } from 'src/engine/twenty-orm/table-shape/utils/build-workspace-table-shape.util';
 import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
 import { formatResult } from 'src/engine/twenty-orm/utils/format-result.util';
 import { formatTwentyOrmEventToDatabaseBatchEvent } from 'src/engine/twenty-orm/utils/format-twenty-orm-event-to-database-batch-event.util';
@@ -223,18 +224,36 @@ export class ScopeBridgeService
       throw new Error(`No object is named ${event.object}`);
     }
 
-    const userId = isDefined(event.actor_member)
+    const member:
+      | { userId: string; userWorkspaceId: string | null }
+      | undefined = isDefined(event.actor_member)
       ? (
           await client.query(
-            `SELECT "userId" FROM ${client.escapeIdentifier(event.workspace_schema)}."workspaceMember" WHERE id = $1`,
-            [event.actor_member],
+            `SELECT m."userId", w.id AS "userWorkspaceId"
+              FROM ${client.escapeIdentifier(event.workspace_schema)}."workspaceMember" m
+              LEFT JOIN core."userWorkspace" w ON w."userId" = m."userId" AND w."workspaceId" = $2 AND w."deletedAt" IS NULL
+              WHERE m.id = $1`,
+            [event.actor_member, workspaceId],
           )
-        ).rows[0]?.userId
+        ).rows[0]
       : undefined;
+    const columns = Object.keys(
+      buildWorkspaceTableShape({
+        workspaceId,
+        flatObjectMetadata: objectMetadata,
+        flatFieldMetadataMaps,
+      }).columnShapeByColumnName,
+    );
     const format = (row: Record<string, unknown> | null) =>
       isDefined(row)
         ? formatResult<Record<string, unknown>[]>(
-            [row],
+            [
+              Object.fromEntries(
+                columns
+                  .filter((column) => column in row)
+                  .map((column) => [column, row[column]]),
+              ),
+            ],
             objectMetadata,
             flatObjectMetadataMaps,
             flatFieldMetadataMaps,
@@ -251,8 +270,9 @@ export class ScopeBridgeService
             workspaceId,
             authContext: {
               workspaceMemberId: event.actor_member ?? undefined,
-              user: isDefined(userId)
-                ? ({ id: userId } as FlatAuthContextUser)
+              userWorkspaceId: member?.userWorkspaceId ?? undefined,
+              user: isDefined(member)
+                ? ({ id: member.userId } as FlatAuthContextUser)
                 : undefined,
             },
             recordsBefore: format(event.old_row),

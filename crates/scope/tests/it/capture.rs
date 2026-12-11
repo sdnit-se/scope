@@ -37,7 +37,7 @@ fn captured() -> (Vec<(Value, Value)>, Vec<Value>, Uuid) {
     )
 }
 
-async fn seeded(database: &Database, row: &Value) -> (PgPool, String) {
+pub async fn seeded(database: &Database, rows: &[Value]) -> (PgPool, String) {
     let admin = PgPool::connect(&database.admin).await.unwrap();
     let columns: String = sqlx::query_scalar(COLUMNS).fetch_one(&admin).await.unwrap();
     let mut seed = admin.begin().await.unwrap();
@@ -47,9 +47,9 @@ async fn seeded(database: &Database, row: &Value) -> (PgPool, String) {
         .unwrap();
     sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO workspace_snapshot.person ({columns})
-        SELECT {columns} FROM jsonb_populate_record(NULL::workspace_snapshot.person, $1::text::jsonb)"
+        SELECT {columns} FROM jsonb_populate_recordset(NULL::workspace_snapshot.person, $1::text::jsonb)"
     )))
-    .bind(row.to_string())
+    .bind(Value::Array(rows.to_vec()).to_string())
     .execute(&mut *seed)
     .await
     .unwrap();
@@ -59,7 +59,7 @@ async fn seeded(database: &Database, row: &Value) -> (PgPool, String) {
 
 async fn replayed(database: &Database) -> (PgPool, Vec<History>) {
     let (writes, _, person) = captured();
-    let (admin, columns) = seeded(database, &writes[0].0).await;
+    let (admin, columns) = seeded(database, std::slice::from_ref(&writes[0].0)).await;
     let twenty = PgPool::connect(&database.twenty).await.unwrap();
     let mut newest = Vec::new();
     for (_, new) in &writes {
@@ -146,7 +146,7 @@ fn stamp(author: &Value) -> String {
 async fn twenty_may_claim_and_clear_a_scope_write_to_hand_itself_the_event() {
     let (writes, authors, person) = captured();
     let database = database().await;
-    seeded(&database, &writes[0].0).await;
+    seeded(&database, std::slice::from_ref(&writes[0].0)).await;
     let set = format!(r#""jobTitle" = 'Bridged', {}"#, stamp(&authors[0]));
     as_server(&database, person, "SET LOCAL scope.actor = 'member'", &set).await.unwrap();
     let twenty = PgPool::connect(&database.twenty).await.unwrap();
@@ -173,7 +173,7 @@ async fn twenty_may_claim_and_clear_a_scope_write_to_hand_itself_the_event() {
 async fn the_scope_server_may_write_a_person_only_as_a_named_actor_who_stamps_it() {
     let (writes, authors, person) = captured();
     let database = database().await;
-    let (admin, _) = seeded(&database, &writes[0].0).await;
+    let (admin, _) = seeded(&database, std::slice::from_ref(&writes[0].0)).await;
     let tim = &authors[0];
     let stamp = stamp(tim);
     let unnamed = format!(r#""jobTitle" = 'Unnamed', {stamp}"#);
