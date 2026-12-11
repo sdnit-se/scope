@@ -122,16 +122,25 @@ description = "Rewrite the front end's Scope types from the Rust server's operat
 run = "cargo run -q --locked -p scope -- schema | node packages/twenty-front/scripts/scope-types.mjs > packages/twenty-front/src/generated/scope.ts"
 
 [tasks."twenty:snapshot"]
-description = "Rewrite crates/twenty/schema.sql from a real Twenty at this commit; needs an empty Postgres 16 at PG_DATABASE_URL, a Redis at REDIS_URL, a built twenty-server, and pg_dump 16 (or PG_DUMP)"
+description = "Rewrite crates/twenty/schema.sql, rows.sql and tokens.json from a real Twenty at this commit; needs an empty Postgres 16 at PG_DATABASE_URL, a Redis at REDIS_URL, a built twenty-server, port 3091 free, and pg_dump and psql 16 (or PG_DUMP and PSQL)"
 dir = "packages/twenty-server"
-env = { NODE_ENV = "development", APP_SECRET = "twenty-snapshot", IS_BILLING_ENABLED = "false" }
+env = { NODE_ENV = "development", APP_SECRET = "twenty-snapshot", IS_BILLING_ENABLED = "false", NODE_PORT = "3091", SERVER_URL = "http://localhost:3091", ACCESS_TOKEN_EXPIRES_IN = "100y" }
 run = [
   "node dist/database/scripts/setup-db.js",
-  "node dist/command/command.js run-instance-commands --force --include-slow",
+  "node dist/command/command.js run-instance-commands --include-slow",
   "node dist/command/command.js cache:flush",
   "node dist/command/command.js workspace:seed:dev --light",
   '''
-  ${PG_DUMP:-pg_dump} --schema-only --no-owner --no-privileges --no-comments -n 'workspace_*' -n public -e '*' -d "$PG_DATABASE_URL" \
-    | grep -v -e '^\\' -e '^--' | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' | cat -s > ../../crates/twenty/schema.sql
+  node dist/main.js > /dev/null 2>&1 &
+  trap "kill $!" EXIT
+  for _ in $(seq 90); do curl -sf -o /dev/null "$SERVER_URL/healthz" && break; sleep 2; done
+  node ../../crates/twenty/capture.mjs ../../crates/twenty/tokens.json
+  ''',
+  '''
+  ${PG_DUMP:-pg_dump} --schema-only --no-owner --no-privileges --no-comments -n 'workspace_*' -n public -n core -e '*' -d "$PG_DATABASE_URL" \
+    | grep -v -e '^\\' -e '^--' -e '^CREATE SCHEMA public;$' | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' | cat -s > ../../crates/twenty/schema.sql
+  members=$(node -p "Object.values(require('../../crates/twenty/tokens.json')).map((one) => one.member).filter(Boolean).join()")
+  ${PSQL:-psql} -X -q -At -v ON_ERROR_STOP=1 -v members="$members" -d "$PG_DATABASE_URL" < ../../crates/twenty/capture.sql \
+    | sed -E 's/workspace_[0-9a-z]{25}/workspace_snapshot/g' > ../../crates/twenty/rows.sql
   ''',
 ]
