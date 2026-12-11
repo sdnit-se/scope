@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 
+import gql from 'graphql-tag';
+import { makeGraphqlApiRequest } from 'test/integration/graphql/utils/make-graphql-api-request.util';
+import { type EntityManager } from 'typeorm';
+
 import { type ScopeBridgeService } from 'src/engine/scope-bridge/scope-bridge.service';
 import { type WorkspaceEventEmitter } from 'src/engine/workspace-event-emitter/workspace-event-emitter';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
@@ -127,6 +131,79 @@ describe('the bridge from Scope writes to Twenty events', () => {
 
     expect(emitted(spy)).toHaveLength(1);
     spy.mockRestore();
+  });
+
+  it('emits for a Scope write the event Twenty emits for the same change', async () => {
+    const spy = jest.spyOn(
+      provider<WorkspaceEventEmitter>('WorkspaceEventEmitter'),
+      'emitDatabaseBatchEvent',
+    );
+    const [{ columns }] = await global.testDataSource.query(
+      `SELECT string_agg(quote_ident(column_name), ', ') AS columns FROM information_schema.columns
+      WHERE table_schema = $1 AND table_name = 'person' AND is_generated = 'NEVER'`,
+      [schema],
+    );
+    const row = async () =>
+      (
+        await global.testDataSource.query(
+          `SELECT to_jsonb(p) AS row FROM "${schema}".person p WHERE id = $1`,
+          [personId],
+        )
+      )[0].row;
+    const put = (manager: EntityManager, value: unknown) =>
+      manager.query(
+        `UPDATE "${schema}".person SET (${columns}) = (SELECT ${columns} FROM jsonb_populate_record(NULL::"${schema}".person, $2)) WHERE id = $1`,
+        [personId, value],
+      );
+
+    const before = await row();
+    const response = await makeGraphqlApiRequest(
+      {
+        query: gql`
+          mutation ($id: UUID!) {
+            updatePerson(
+              id: $id
+              data: {
+                jobTitle: "Compared"
+                name: { firstName: "Ada", lastName: "Lovelace" }
+                emails: {
+                  primaryEmail: "ada@example.com"
+                  additionalEmails: ["countess@example.com"]
+                }
+              }
+            ) {
+              id
+            }
+          }
+        `,
+        variables: { id: personId },
+      },
+      APPLE_JANE_ADMIN_ACCESS_TOKEN,
+    );
+
+    expect(response.body.errors).toBeUndefined();
+
+    const after = await row();
+
+    await global.testDataSource.transaction(async (manager) => {
+      await manager.query('SET LOCAL session_replication_role = replica');
+      await put(manager, before);
+    });
+    await global.testDataSource.transaction(async (manager) => {
+      await manager.query(`SET LOCAL scope.actor = 'member'`);
+      await put(manager, after);
+    });
+
+    expect(await delivered()).toBe(true);
+
+    const [twenty, bridged] = emitted(spy)
+      .map(([batch]) => batch)
+      .filter((batch) => batch.action === 'updated');
+
+    spy.mockRestore();
+
+    expect(twenty.events[0].workspaceMemberId).toBeDefined();
+    expect(bridged).toStrictEqual(twenty);
   });
 
   it("does not wait for another record's open transaction", async () => {
