@@ -8,7 +8,7 @@ use axum::routing::get;
 
 use model::Object;
 use ops::{Registry, schema_document};
-use serve::{Admit, router};
+use serve::{Admit, router, version};
 use store::Store;
 use tracing::Level;
 use tracing_subscriber::filter::filter_fn;
@@ -67,7 +67,10 @@ async fn api() -> Result<(), String> {
         .await
         .map_err(|error| format!("SCOPE_LISTEN {address} cannot be bound: {error}"))?;
     tracing::info!(address, "listening");
-    axum::serve(listener, router(registry, admit).route("/healthz", healthz))
+    let app = router(registry, admit)
+        .route("/healthz", healthz)
+        .route("/version", version(variable("SCOPE_REVISION")));
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

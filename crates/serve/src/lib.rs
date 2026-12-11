@@ -9,7 +9,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{MethodRouter, get, post};
 use axum::{Extension, Json, Router};
 use model::{Actor, Refusal};
 use ops::{Effect, Registry};
@@ -70,6 +70,11 @@ pub fn router(registry: Registry, admit_with: Admit) -> Router {
         .with_state(registry)
         .route_service("/mcp", service)
         .layer(from_fn_with_state(admit_with, admit))
+}
+
+pub fn version(revision: Option<String>) -> MethodRouter {
+    let answer = Json(json!({ "revision": revision }));
+    get(move || std::future::ready(answer.clone()))
 }
 
 async fn over_http(

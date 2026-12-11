@@ -199,6 +199,10 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 RUN mkdir -p /app/.local-storage /app/packages/twenty-server/.local-storage && \
     chown 1000:1000 /app/.local-storage /app/packages/twenty-server/.local-storage
 
+# The Scope commit this image is built from, served at /version by both servers
+ARG SCOPE_REVISION
+ENV SCOPE_REVISION=$SCOPE_REVISION
+
 USER 1000
 
 CMD ["node", "dist/main"]
