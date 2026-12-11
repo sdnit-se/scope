@@ -224,18 +224,19 @@ export class ScopeBridgeService
       throw new Error(`No object is named ${event.object}`);
     }
 
-    const member: { userId: string; userWorkspaceId: string | null } | undefined =
-      isDefined(event.actor_member)
-        ? (
-            await client.query(
-              `SELECT m."userId", w.id AS "userWorkspaceId"
+    const member:
+      | { userId: string; userWorkspaceId: string | null }
+      | undefined = isDefined(event.actor_member)
+      ? (
+          await client.query(
+            `SELECT m."userId", w.id AS "userWorkspaceId"
               FROM ${client.escapeIdentifier(event.workspace_schema)}."workspaceMember" m
               LEFT JOIN core."userWorkspace" w ON w."userId" = m."userId" AND w."workspaceId" = $2 AND w."deletedAt" IS NULL
               WHERE m.id = $1`,
-              [event.actor_member, workspaceId],
-            )
-          ).rows[0]
-        : undefined;
+            [event.actor_member, workspaceId],
+          )
+        ).rows[0]
+      : undefined;
     const columns = Object.keys(
       buildWorkspaceTableShape({
         workspaceId,
