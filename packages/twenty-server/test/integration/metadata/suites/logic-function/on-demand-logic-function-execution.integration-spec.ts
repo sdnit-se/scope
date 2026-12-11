@@ -159,7 +159,6 @@ describe('On-demand logic function execution from a session', () => {
       ).toBe(false);
     });
 
-
     it('should refuse to read the function source from the custom application folder', async () => {
       const { errors } = await getLogicFunctionSourceCode({
         input: { id: installedApplication.logicFunctionId },

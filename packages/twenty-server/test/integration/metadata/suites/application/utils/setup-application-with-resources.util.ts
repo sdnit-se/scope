@@ -186,17 +186,16 @@ export const setupApplicationWithResources = async ({
     [SHARED_DEPENDENCIES_BUILT_PATH, 'a'.repeat(64), application.id],
   );
 
-  const [logicFunctionId, frontComponentId] =
-    await Promise.all([
-      findIdByUniversalIdentifier({
-        table: 'logicFunction',
-        universalIdentifier: logicFunctionUniversalIdentifier,
-      }),
-      findIdByUniversalIdentifier({
-        table: 'frontComponent',
-        universalIdentifier: frontComponentUniversalIdentifier,
-      }),
-    ]);
+  const [logicFunctionId, frontComponentId] = await Promise.all([
+    findIdByUniversalIdentifier({
+      table: 'logicFunction',
+      universalIdentifier: logicFunctionUniversalIdentifier,
+    }),
+    findIdByUniversalIdentifier({
+      table: 'frontComponent',
+      universalIdentifier: frontComponentUniversalIdentifier,
+    }),
+  ]);
 
   return {
     id: application.id,
