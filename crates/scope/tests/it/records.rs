@@ -173,3 +173,20 @@ async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
         "Anna Berg"
     );
 }
+
+#[tokio::test]
+async fn system_objects_are_refused_but_a_relation_to_one_shows_its_name() {
+    let scope = scope().await;
+    for name in ["records.find", "records.describe"] {
+        let answer = scope.call("admin", name, json!({ "object": "workspaceMember" })).await;
+        assert_eq!(answer, Err("input.invalid"), "{name}");
+    }
+    let owner = captured("admin", "member");
+    let owned = r#"UPDATE workspace_snapshot.company SET "accountOwnerId" = $1::uuid"#;
+    sqlx::query(owned).bind(&owner).execute(&scope.admin).await.unwrap();
+    let input =
+        json!({ "object": "company", "fields": ["name", "accountOwner"], "search": "Nordkraft" });
+    let found = scope.call("admin", "records.find", input).await.unwrap();
+    assert_eq!(found["rows"][0]["accountOwner"]["id"], owner.as_str());
+    assert_eq!(found["rows"][0]["accountOwner"]["name"], "Tim Apple");
+}

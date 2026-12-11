@@ -11,7 +11,7 @@ const MOST: usize = 2000;
 const FIELDS: &str = r#"SELECT f.name, f.label, f.type AS kind, f.options::text AS options,
   f.settings ->> 'joinColumnName' AS join_column, t."nameSingular" AS target,
   CASE WHEN ta."universalIdentifier" = $3 THEN '' ELSE '_' END || t."nameSingular" AS target_table,
-  tl.name AS target_label, tl.type AS target_label_kind, o."labelSingular" AS object_label,
+  tl.name AS target_label, tl.type AS target_label_kind, t."isSystem" AS target_system, o."labelSingular" AS object_label,
   CASE WHEN a."universalIdentifier" = $3 THEN '' ELSE '_' END || o."nameSingular" AS object_table,
   f.id = o."labelIdentifierFieldMetadataId" AS is_label
 FROM core."objectMetadata" o
@@ -20,7 +20,7 @@ JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND f."isActive"
 LEFT JOIN core."objectMetadata" t ON t.id = f."relationTargetObjectMetadataId"
 LEFT JOIN core.application ta ON ta.id = t."applicationId"
 LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
-WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND o."isActive"
+WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND o."isActive" AND NOT o."isSystem"
   AND f.type NOT IN ('TS_VECTOR', 'POSITION', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
   AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE')
 ORDER BY f."createdAt", f.name"#;
@@ -150,6 +150,7 @@ struct Meta {
     target_table: Option<String>,
     target_label: Option<String>,
     target_label_kind: Option<String>,
+    target_system: Option<bool>,
     object_label: String,
     object_table: String,
     is_label: bool,
@@ -236,8 +237,13 @@ impl Meta {
                     "CASE WHEN {alias}.id IS NOT NULL THEN jsonb_build_object('id', {alias}.id, 'name', coalesce(btrim({name}), '')) END"
                 );
                 column.sort = Some((ordered(&name), "text"));
+                let live = if self.target_system == Some(false) {
+                    format!(r#" AND {alias}."deletedAt" IS NULL"#)
+                } else {
+                    String::new()
+                };
                 column.join = Some(format!(
-                    r#"LEFT JOIN {} {alias} ON {alias}.id = t.{} AND {alias}."deletedAt" IS NULL"#,
+                    "LEFT JOIN {} {alias} ON {alias}.id = t.{}{live}",
                     quoted(self.target_table.as_deref()?)?,
                     quoted(self.join_column.as_deref()?)?
                 ));
