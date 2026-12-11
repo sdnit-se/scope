@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 
-import { Client } from 'pg';
+import { Client, DatabaseError } from 'pg';
 import { isDefined } from 'twenty-shared/utils';
 
 import { type DatabaseEventAction } from 'src/engine/api/graphql/graphql-query-runner/enums/database-event-action';
@@ -23,6 +23,7 @@ import { WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager
 import { WorkspaceEventEmitter } from 'src/engine/workspace-event-emitter/workspace-event-emitter';
 
 const RETRY_MS = 5000;
+const UNDEFINED_TABLE = '42P01';
 
 const CLAIM = `SELECT e.id, e.object, e.action, e.old_row, e.new_row, h.actor_member,
   w.id AS workspace_id, w."databaseSchema" AS workspace_schema
@@ -53,6 +54,7 @@ export class ScopeBridgeService
   private readonly logger = new Logger(ScopeBridgeService.name);
   private client: Client | undefined;
   private running = false;
+  private started = false;
   private reconnect: NodeJS.Timeout | undefined;
   private draining = false;
   private again = false;
@@ -68,22 +70,6 @@ export class ScopeBridgeService
 
   async onApplicationBootstrap() {
     if (!isDefined(this.httpAdapterHost.httpAdapter) || this.running) {
-      return;
-    }
-
-    const probe = this.newClient();
-
-    await probe.connect();
-
-    const { rows } = await probe.query(
-      `SELECT to_regclass('scope.event') IS NOT NULL AS ready`,
-    );
-
-    await probe.end();
-
-    if (rows[0].ready !== true) {
-      this.logger.log('scope.event does not exist, so the bridge is off');
-
       return;
     }
 
@@ -143,7 +129,6 @@ export class ScopeBridgeService
     }
 
     this.client = client;
-    this.logger.log('The bridge is listening');
     await this.drain();
   }
 
@@ -186,6 +171,11 @@ export class ScopeBridgeService
     try {
       event = (await client.query<ClaimedEvent>(CLAIM)).rows[0];
 
+      if (!this.started) {
+        this.started = true;
+        this.logger.log('The bridge is on');
+      }
+
       if (isDefined(event)) {
         await this.emit(client, event);
         await client.query(
@@ -199,6 +189,15 @@ export class ScopeBridgeService
       return isDefined(event);
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
+
+      if (
+        !this.started &&
+        error instanceof DatabaseError &&
+        error.code === UNDEFINED_TABLE
+      ) {
+        return false;
+      }
+
       throw new Error(
         `The bridge stopped at scope.event ${event?.id ?? '(claim)'}: ${error instanceof Error ? error.message : String(error)}`,
       );
