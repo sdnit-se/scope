@@ -1,5 +1,6 @@
 import { styled } from '@linaria/react';
 import { memo } from 'react';
+import { isDefined } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 import { ScopeListCellContent } from '@/scope-list/components/ScopeListCellContent';
@@ -61,7 +62,7 @@ export const ScopeListRecordRow = memo(
             key={column.fieldMetadataItem.id}
             style={{ width: column.width }}
           >
-            {cell && <ScopeListCellContent cell={cell} />}
+            {isDefined(cell) && <ScopeListCellContent cell={cell} />}
           </Cell>
         );
       })}
