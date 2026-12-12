@@ -15,12 +15,16 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   });
   const rows = page.locator('[data-scope-list-row]');
   const tableRows = page.locator('[data-testid^="row-id-"]');
+  // Loading placeholders also have row-id-* test IDs. Only real records render display cells.
+  const loadedTableRows = tableRows.filter({
+    has: page.getByTestId('editable-cell-display-mode'),
+  });
   const open = async (key, mode = 'scope') => {
     const { viewId, plural } = views.find((view) => view.key === key);
     await page.goto(
       `${origin}/objects/${plural}?viewId=${viewId}&list=${mode}`,
     );
-    await (mode === 'scope' ? rows : tableRows).first().waitFor();
+    await (mode === 'scope' ? rows.first() : loadedTableRows.nth(2)).waitFor();
     reads.length = 0;
   };
   const press = async (...keys) => {
@@ -103,10 +107,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
 
   // The table matches both X and Shift+X here. Suppressing only the first turns two ticks into a range.
   await open('people-narrow', 'table');
-  // The table can replace the initial rows and clear focus when its remaining data arrives.
-  await page
-    .waitForLoadState('networkidle', { timeout: 3000 })
-    .catch(() => undefined);
   for (let index = 0; index < 3; index++) {
     await press('ArrowDown');
     await tableRows
@@ -1014,7 +1014,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
       }),
     );
     await poll();
-    await page.locator('[data-testid^="row-id-"]').first().waitFor();
+    await loadedTableRows.first().waitFor();
     assert.equal(await editing.count(), 0);
     await page.waitForFunction(() => document.activeElement === document.body);
     await paint();
