@@ -13,8 +13,9 @@ import {
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const ROOT = new URL('../../../../', import.meta.url).pathname;
+export const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 export const OUT = join(ROOT, '.cache/scope-list-look');
 const SERVER = join(ROOT, 'packages/twenty-server');
 // Twenty's datasources read this file over the environment, so the check writes its own and removes it after
@@ -80,30 +81,33 @@ const answers = (url) =>
   });
 
 // /scope/* goes to scope api with the prefix stripped, everything else to Twenty, as in production
-const startOrigin = () =>
-  http
-    .createServer((request, response) => {
-      const toScope = request.url.startsWith('/scope/');
-      const upstream = http.request(
-        {
-          host: '127.0.0.1',
-          port: toScope ? PORTS.scope : PORTS.twenty,
-          method: request.method,
-          path: toScope ? request.url.slice('/scope'.length) : request.url,
-          headers: request.headers,
-        },
-        (answer) => {
-          response.writeHead(answer.statusCode ?? 502, answer.headers);
-          answer.pipe(response);
-        },
-      );
-      upstream.on('error', () => {
-        if (!response.headersSent) response.writeHead(502);
-        response.end();
-      });
-      request.pipe(upstream);
-    })
-    .listen(PORTS.origin, '127.0.0.1');
+const startOrigin = () => {
+  const server = http.createServer((request, response) => {
+    const toScope = request.url.startsWith('/scope/');
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port: toScope ? PORTS.scope : PORTS.twenty,
+        method: request.method,
+        path: toScope ? request.url.slice('/scope'.length) : request.url,
+        headers: request.headers,
+      },
+      (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(response);
+      },
+    );
+    upstream.on('error', () => {
+      if (!response.headersSent) response.writeHead(502);
+      response.end();
+    });
+    request.pipe(upstream);
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(PORTS.origin, '127.0.0.1', () => resolve(server));
+  });
+};
 
 export const startStack = async ({
   build = process.env.LOOK_SKIP_BUILD !== '1',
@@ -139,6 +143,10 @@ export const startStack = async ({
     rmSync(SERVER_ENV_FILE, { force: true });
     log('stopped and removed its containers');
   };
+  // An interrupted run still removes what it started
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => stop().finally(() => process.exit(130)));
+  }
 
   try {
     if (build) {
@@ -205,6 +213,8 @@ export const startStack = async ({
       FRONTEND_URL: ORIGIN,
       SERVER_URL: ORIGIN,
       NODE_PORT: String(PORTS.twenty),
+      // The reset truncates ClickHouse at this URL; the caller's must never reach it
+      CLICKHOUSE_URL: '',
     };
     writeFileSync(
       SERVER_ENV_FILE,
@@ -218,6 +228,7 @@ export const startStack = async ({
         'FRONTEND_URL',
         'SERVER_URL',
         'NODE_PORT',
+        'CLICKHOUSE_URL',
       ]
         .map((key) => `${key}=${env[key]}\n`)
         .join(''),
@@ -276,7 +287,7 @@ export const startStack = async ({
         SCOPE_LISTEN: `127.0.0.1:${PORTS.scope}`,
       },
     });
-    origin = startOrigin();
+    origin = await startOrigin();
     await waitFor('Twenty', () => answers(`${ORIGIN}/healthz`));
     await waitFor('scope api', () => answers(`${ORIGIN}/scope/healthz`));
     log(`up at ${ORIGIN}`);

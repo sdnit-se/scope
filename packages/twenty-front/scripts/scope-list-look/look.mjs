@@ -24,10 +24,6 @@ const executablePath =
     existsSync,
   );
 const stack = await startStack();
-// An interrupted run still removes what it started
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => stack.stop().finally(() => process.exit(130)));
-}
 let isClean = true;
 let browser;
 try {
