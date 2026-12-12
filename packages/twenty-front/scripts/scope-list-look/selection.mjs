@@ -28,7 +28,10 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
     const selector =
       mode === 'table' ? '[data-testid^="row-id-"]' : '[data-scope-list-row]';
     await page.locator(selector).first().waitFor();
-    await page.getByPlaceholder('Search', { exact: true }).fill('Quavela');
+    const input = page.getByPlaceholder('Search', { exact: true });
+    await input.fill('Quavela');
+    // The screenshots freeze the clock, so blur to flush the search debounce.
+    await input.blur();
   };
   await search('table');
   await page.waitForFunction(
