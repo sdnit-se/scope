@@ -9,6 +9,10 @@ WITH role AS (
       SELECT "fieldMetadataId" FROM core."fieldPermission"
       WHERE "roleId" IN (SELECT id FROM role) AND "canReadFieldValue" = false
     )
+    OR f."morphId" IN (
+      SELECT h."morphId" FROM core."fieldMetadata" h JOIN core."fieldPermission" p ON p."fieldMetadataId" = h.id
+      WHERE p."roleId" IN (SELECT id FROM role) AND p."canReadFieldValue" = false AND h."universalIdentifier" = h."morphId"
+    )
     OR f.id IN (
       SELECT "relationTargetFieldMetadataId" FROM core."fieldMetadata"
       WHERE "workspaceId" = $1 AND type IN ('RELATION', 'MORPH_RELATION')

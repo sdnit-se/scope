@@ -1,1 +1,1 @@
-GRANT SELECT ("morphId") ON core."fieldMetadata" TO scope_server;
+GRANT SELECT ("morphId", "universalIdentifier") ON core."fieldMetadata" TO scope_server;

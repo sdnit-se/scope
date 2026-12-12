@@ -452,6 +452,17 @@ async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
     assert_eq!(companyless["withheld"], json!([]));
     assert_eq!(companyless["rows"][0]["noteTargets"]["count"], 2, "the company drops out");
     assert_eq!(objects(companyless), ["gadget", "opportunity"]);
+    let headless = r#"INSERT INTO core."fieldPermission" ("roleId", "objectMetadataId", "fieldMetadataId", "canReadFieldValue", "workspaceId", "universalIdentifier", "applicationId")
+        SELECT r.id, f."objectMetadataId", f.id, false, f."workspaceId", gen_random_uuid(), f."applicationId"
+        FROM core.role r, core."fieldMetadata" f JOIN core."objectMetadata" o ON o.id = f."objectMetadataId"
+        WHERE r.label = 'Scope test: no companies' AND o."nameSingular" = 'noteTarget' AND f."universalIdentifier" = f."morphId""#;
+    sqlx::raw_sql(headless).execute(&scope.admin).await.unwrap();
+    let headless = notes("companyless", "blandad").await.unwrap();
+    assert_eq!(
+        headless["withheld"],
+        json!(["noteTargets"]),
+        "the role may not read noteTarget.target"
+    );
     for input in [
         json!({ "object": "company", "fields": ["noteTargets"] }),
         json!({ "object": "note", "sort": { "field": "noteTargets" } }),
