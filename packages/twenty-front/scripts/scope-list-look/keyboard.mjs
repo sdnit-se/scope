@@ -5,20 +5,27 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   const updates = [];
   await page.route('**/*', (route) => {
     const request = route.request();
-    if (request.postData()?.includes('mutation UpdateOnePerson')) {
+    if (/mutation UpdateOne(Person|Project)/.test(request.postData())) {
       updates.push(request.postDataJSON().variables);
     }
     return request.url().startsWith(origin) ? route.continue() : route.abort();
   });
   const rows = page.locator('[data-scope-list-row]');
   const open = async (key) => {
-    const { viewId } = views.find((view) => view.key === key);
-    await page.goto(`${origin}/objects/people?viewId=${viewId}&list=scope`);
+    const { viewId, plural } = views.find((view) => view.key === key);
+    await page.goto(`${origin}/objects/${plural}?viewId=${viewId}&list=scope`);
     await rows.first().waitFor();
   };
   const press = async (...keys) => {
     for (const key of keys) await page.keyboard.press(key);
   };
+  const paint = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
   const focused = page.locator('[data-scope-focus]');
   const at = async (row, column) => {
     const target = rows.nth(row);
@@ -126,7 +133,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Enter');
   await editor.waitFor();
   const { createPerson } = await graphql(
-    'mutation { createPerson(data: {name:{firstName:"Nuvella"}, position:-9500}) {id} }',
+    'mutation { createPerson(data: {name:{firstName:"Nuvella"}, jobTitle:"Designer", position:-9500}) {id} }',
   );
   await poll();
   await page.locator(`[data-scope-list-row="${createPerson.id}"]`).waitFor();
@@ -148,12 +155,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
       ),
       press(key),
     ]);
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve)),
-        ),
-    );
+    await paint();
     await at(0, 6);
   }
   assert.equal(
@@ -174,8 +176,149 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     if (!(await focused.count())) await press('ArrowDown');
     await at(0);
   }
+  updates.length = 0;
+  const focusColumn = async (view, column) => {
+    await open(view);
+    await press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
+    await at(0, column);
+  };
+  const editing = page.getByTestId('editable-cell-edit-mode-container');
+  const reads = [];
+  let hold;
+  await page.route('**/graphql', async (route) => {
+    if (/query FindOne(Person|Project)/.test(route.request().postData())) {
+      reads.push(route.request());
+      await hold?.promise;
+    }
+    await route.fallback();
+  });
+
+  const finishReads = async () => {
+    await Promise.all(reads.splice(0).map((request) => request.response()));
+    await paint();
+  };
+  const checkNoEdit = async () => {
+    await paint();
+    await finishReads();
+    assert.deepEqual(updates, []);
+    assert.equal(await editing.count(), 0);
+  };
+
+  await focusColumn('projects-a', 3);
+  await page.evaluate(() =>
+    document.body.appendChild(document.createElement('button')).focus(),
+  );
+  await press('Enter');
+  await checkNoEdit();
+
+  await focusColumn('people-narrow', 2);
+  await rows.nth(1).evaluate((row) => {
+    const link = document.createElement('a');
+    link.href = '#';
+    row.appendChild(link).focus();
+  });
+  await press('Delete');
+  await checkNoEdit();
+  await page.evaluate(() => {
+    document.activeElement.blur();
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Dead',
+        code: 'Quote',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await checkNoEdit();
+
+  await scroller.evaluate((element) => {
+    element.style.zoom = '1.25';
+    element.scrollTop = 34;
+  });
+  await press('Delete');
+  await checkNoEdit();
+
+  const typeDuringRead = async (whileReading) => {
+    hold = Promise.withResolvers();
+    const reading = page.waitForRequest((request) =>
+      request.postData()?.includes('query FindOnePerson'),
+    );
+    await press('a');
+    await reading;
+    await whileReading();
+    hold.resolve();
+    hold = undefined;
+    await finishReads();
+  };
+  await focusColumn('people-narrow', 2);
+  await typeDuringRead(async () => {
+    await scroller.evaluate((element) => {
+      element.scrollTop = 6 * 33;
+    });
+    await press('b');
+  });
+  await press('Enter');
+  await checkNoEdit();
+
+  await focusColumn('people-narrow', 2);
+  const target = await rows.first().getAttribute('data-scope-list-row');
+  await typeDuringRead(async () => {
+    await press('b');
+    const { createPerson } = await graphql(
+      'mutation { createPerson(data: {name:{firstName:"Nuvoro"}, position:-9600}) {id} }',
+    );
+    await poll();
+    await page.locator(`[data-scope-list-row="${createPerson.id}"]`).waitFor();
+    await at(1, 2);
+    await press('Backspace');
+  });
+  assert.deepEqual(updates, []);
+  await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'a');
+  await press('Enter');
+  await rows.nth(1).getByText('a', { exact: true }).waitFor();
+  assert.deepEqual(updates, [{ idToUpdate: target, input: { jobTitle: 'a' } }]);
+  updates.length = 0;
+
+  await focusColumn('people-narrow', 2);
+  await press('Enter');
+  await editor.waitFor();
+  // A poll past the deleted-id cap forces a reload. A reload past ten pages hands the view to the table.
+  await page.route('**/scope/api/records.find', (route) =>
+    route.fulfill({
+      json: {
+        rows: [],
+        asOf: new Date().toISOString(),
+        ...(route.request().postDataJSON().deletedSince
+          ? { deleted: Array(2000).fill(target) }
+          : { next: { id: target } }),
+      },
+    }),
+  );
+  await poll();
+  await page.locator('[data-testid^="row-id-"]').first().waitFor();
+  assert.equal(await editing.count(), 0);
+  await paint();
+  await press('ArrowDown');
+  await page.locator('[data-testid^="row-id-"][data-focused="true"]').waitFor();
+  await page.unroute('**/scope/api/records.find');
+  console.log(
+    'Control focus, hidden cells, delayed reads, Backspace after insertion, dead keys and table fallback passed.',
+  );
+
+  for (const [view, column] of [
+    ['projects-a', 5],
+    ['projects-b', 1],
+    ['projects-b', 3],
+  ]) {
+    await focusColumn(view, column);
+    await press('q');
+    await editing.waitFor();
+    assert.deepEqual(updates, []);
+  }
   await page.close();
   console.log(
-    'Keyboard navigation, ticks, edits, read-only cells, poll, reload and removal passed.',
+    'Keyboard navigation, ticks, edits, read-only cells, poll, reload, removal and Date, Rich Text and Array editors passed.',
   );
 };

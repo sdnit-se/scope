@@ -11,6 +11,7 @@ import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldCont
 import { useClearField } from '@/object-record/record-field/ui/hooks/useClearField';
 import { useIsFieldClearable } from '@/object-record/record-field/ui/hooks/useIsFieldClearable';
 import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
+import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
 import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
 import { useRelevantRecordsGqlFields } from '@/object-record/record-field/hooks/useRelevantRecordsGqlFields';
@@ -35,12 +36,29 @@ import { useOpenRecordTableCell } from '@/object-record/record-table/record-tabl
 import { recordTableCellEditModePositionComponentState } from '@/object-record/record-table/states/recordTableCellEditModePositionComponentState';
 import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
 import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
-import { currentFocusIdSelector } from '@/ui/utilities/focus/states/currentFocusIdSelector';
+
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
+import { useRemoveFocusItemFromFocusStackById } from '@/ui/utilities/focus/hooks/useRemoveFocusItemFromFocusStackById';
+import { currentFocusIdSelector } from '@/ui/utilities/focus/states/currentFocusIdSelector';
+import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { FieldMetadataType } from '~/generated-metadata/graphql';
+
+// These are the types useInitDraftValue can seed from a keystroke. Other editors start with the saved value.
+const TYPED_DRAFT_TYPES = [
+  FieldMetadataType.TEXT,
+  FieldMetadataType.FULL_NAME,
+  FieldMetadataType.NUMBER,
+  FieldMetadataType.CURRENCY,
+  FieldMetadataType.EMAILS,
+  FieldMetadataType.DATE_TIME,
+  FieldMetadataType.RELATION,
+  FieldMetadataType.UUID,
+];
 
 type ScopeListCellEditorProps = {
+  isCurrentTarget: (cell: ScopeListCellClick) => boolean;
   cell: ScopeListCellClick;
   initialValue?: string;
   onMoveFocus: (direction: MoveFocusDirection) => void;
@@ -50,7 +68,7 @@ type ScopeListCellEditorProps = {
 
 type ScopeListCellEditModeProps = Pick<
   ScopeListCellEditorProps,
-  'cell' | 'onDone' | 'initialValue'
+  'cell' | 'onDone' | 'initialValue' | 'isCurrentTarget'
 >;
 
 // Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
@@ -68,6 +86,7 @@ const ScopeListCellEditMode = ({
   cell,
   onDone,
   initialValue,
+  isCurrentTarget,
 }: ScopeListCellEditModeProps) => {
   const store = useStore();
   const { recordTableId } = useRecordTableContextOrThrow();
@@ -79,6 +98,40 @@ const ScopeListCellEditMode = ({
   const recordTableCellEditModePosition = useAtomComponentStateValue(
     recordTableCellEditModePositionComponentState,
   );
+  const inputId = useAvailableComponentInstanceIdOrThrow(
+    RecordFieldComponentInstanceContext,
+  );
+  const { removeFocusItemFromFocusStackById } =
+    useRemoveFocusItemFromFocusStackById();
+  const { closeTableCell } = useCloseRecordTableCell();
+  // The table recreates its close callback on each render, including while typing.
+  const [closeOnUnmount] = useState(() => closeTableCell);
+
+  // The list can hand the view to the table without the input receiving a close event.
+  useLayoutEffect(() => {
+    if (!isDefined(recordTableCellEditModePosition)) return;
+    return () => {
+      const position = recordTableCellEditModePositionComponentState.atomFamily(
+        { instanceId: recordTableId },
+      );
+      if (store.get(position) !== recordTableCellEditModePosition) return;
+      if (store.get(currentFocusIdSelector.atom) === inputId) {
+        closeOnUnmount();
+      } else {
+        // A panel may now own the top input. Only remove the one this list opened.
+        store.set(position, null);
+        removeFocusItemFromFocusStackById({ focusId: inputId });
+      }
+    };
+  }, [
+    store,
+    recordTableId,
+    recordTableCellEditModePosition,
+    inputId,
+    closeOnUnmount,
+    removeFocusItemFromFocusStackById,
+  ]);
+
   useEffect(() => {
     if (openedClicks.has(cell)) {
       return;
@@ -88,10 +141,7 @@ const ScopeListCellEditMode = ({
 
     if (
       !cell.element.isConnected ||
-      (isDefined(cell.key) &&
-        (!cell.element.hasAttribute('data-scope-focus') ||
-          isRecordFieldReadOnly ||
-          store.get(currentFocusIdSelector.atom) !== cell.focusId))
+      (isDefined(cell.key) && (isRecordFieldReadOnly || !isCurrentTarget(cell)))
     ) {
       return onDone(cell);
     }
@@ -113,7 +163,11 @@ const ScopeListCellEditMode = ({
       return onDone(cell);
     }
 
-    openTableCell(initialValue);
+    openTableCell(
+      TYPED_DRAFT_TYPES.includes(fieldDefinition.type)
+        ? initialValue
+        : undefined,
+    );
 
     const isEditing = isDefined(
       store.get(
@@ -128,6 +182,7 @@ const ScopeListCellEditMode = ({
     }
   }, [
     cell,
+    isCurrentTarget,
     initialValue,
     fieldDefinition,
     isRecordFieldReadOnly,
@@ -165,6 +220,7 @@ const ScopeListCellEditorContexts = ({
   onDone,
   onMoveFocus,
   initialValue,
+  isCurrentTarget,
 }: ScopeListCellEditorContextsProps) => {
   const { recordTableId, objectMetadataItem, visibleRecordFields } =
     useRecordTableContextOrThrow();
@@ -187,11 +243,8 @@ const ScopeListCellEditorContexts = ({
   );
   const missing = !isDefined(rowIndex) || !isDefined(recordField);
   useLayoutEffect(() => {
-    if (missing) {
-      if (openedClicks.has(cell)) closeTableCell();
-      onDone(cell);
-    }
-  }, [missing, cell, closeTableCell, onDone]);
+    if (missing) onDone(cell);
+  }, [missing, cell, onDone]);
 
   if (missing) {
     return null;
@@ -228,6 +281,7 @@ const ScopeListCellEditorContexts = ({
             <ScopeListCellEditMode
               cell={cell}
               initialValue={initialValue}
+              isCurrentTarget={isCurrentTarget}
               onDone={onDone}
             />
           </RecordTableCellFieldContextWrapper>
@@ -244,6 +298,7 @@ export const ScopeListCellEditor = ({
   onDone,
   onMoveFocus,
   initialValue,
+  isCurrentTarget,
 }: ScopeListCellEditorProps) => {
   const {
     recordIndexId,
@@ -290,6 +345,7 @@ export const ScopeListCellEditor = ({
           cell={cell}
           onDone={onDone}
           initialValue={initialValue}
+          isCurrentTarget={isCurrentTarget}
           onMoveFocus={onMoveFocus}
         />
       </RecordTableContextProvider>

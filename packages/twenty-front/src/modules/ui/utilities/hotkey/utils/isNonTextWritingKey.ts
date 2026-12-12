@@ -2,6 +2,7 @@ import { doNotTranslate } from 'twenty-shared/i18n';
 
 export const isNonTextWritingKey = (key: string) => {
   const nonTextWritingKeys = doNotTranslate([
+    'Dead',
     'Enter',
     'Tab',
     'Shift',

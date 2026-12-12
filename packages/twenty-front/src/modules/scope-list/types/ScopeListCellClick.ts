@@ -5,5 +5,4 @@ export type ScopeListCellClick = {
   element: HTMLElement;
   isOnChip: boolean;
   key?: string;
-  focusId?: string;
 };
