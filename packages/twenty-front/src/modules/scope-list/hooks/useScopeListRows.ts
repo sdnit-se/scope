@@ -152,6 +152,7 @@ export const useScopeListRows = ({
 
       return {
         id: record.id,
+        source,
         updatedAt: isString(record.updatedAt) ? record.updatedAt : '',
         cellByFieldName: Object.fromEntries(cells),
         searchText: cells
@@ -335,6 +336,15 @@ export const useScopeListRows = ({
         });
     };
 
+    const source = {
+      // A save can run after a poll publishes rows but before React commits them.
+      latest: (id: string) => rows.find((row) => row.id === id),
+      requestPoll: () => {
+        isPollDue = true;
+        pollNow();
+      },
+    };
+
     // An edit made in this browser is read back at once instead of at the next poll
     const pollOnOwnEdit = (event: Event) => {
       const { detail } =
@@ -348,8 +358,7 @@ export const useScopeListRows = ({
         isReloadDue ||
         detail.objectMetadataItem.id === objectMetadataItem.id
       ) {
-        isPollDue = true;
-        pollNow();
+        source.requestPoll();
       }
     };
 

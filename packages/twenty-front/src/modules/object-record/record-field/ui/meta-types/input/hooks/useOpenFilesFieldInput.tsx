@@ -1,4 +1,5 @@
 import { useFileUpload } from '@/file-upload/hooks/useFileUpload';
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { useUploadFilesFieldFile } from '@/object-record/record-field/ui/meta-types/hooks/useUploadFilesFieldFile';
 import { uploadMultipleFiles } from '@/object-record/record-field/ui/meta-types/utils/uploadMultipleFiles';
 import { filesFieldUploadState } from '@/object-record/record-field/ui/states/filesFieldUploadState';
@@ -9,12 +10,13 @@ import { usePushFocusItemToFocusStack } from '@/ui/utilities/focus/hooks/usePush
 import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentType';
 import { useLingui } from '@lingui/react/macro';
 import { useStore } from 'jotai';
-import { useCallback } from 'react';
+import { useCallback, useContext } from 'react';
 import { MULTI_ITEM_FIELD_DEFAULT_MAX_VALUES } from 'twenty-shared/constants';
 import { isDefined } from 'twenty-shared/utils';
 import { useToast } from 'twenty-ui/components/feedback';
 
 export const useOpenFilesFieldInput = () => {
+  const gate = useContext(FieldWriteGateContext);
   const { openFileUpload } = useFileUpload();
   const { uploadFile } = useUploadFilesFieldFile();
   const { pushFocusItemToFocusStack } = usePushFocusItemToFocusStack();
@@ -114,7 +116,7 @@ export const useOpenFilesFieldInput = () => {
               uploadFile,
             );
 
-            if (uploadedFiles.length > 0) {
+            if (uploadedFiles.length > 0 && gate.canWrite()) {
               updateRecord({
                 [fieldName]: uploadedFiles,
               });
@@ -140,6 +142,7 @@ export const useOpenFilesFieldInput = () => {
     },
     [
       openFileUpload,
+      gate,
       uploadFile,
       pushFocusItemToFocusStack,
       enqueueToast,

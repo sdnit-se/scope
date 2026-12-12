@@ -1,6 +1,6 @@
 import { t } from '@lingui/core/macro';
 import { useStore } from 'jotai';
-import { useCallback, useState } from 'react';
+import { useContext, useCallback, useState } from 'react';
 import { v4 } from 'uuid';
 
 import { getToastOptionsFromError } from '@/error-handler/utils/getToastOptionsFromError';
@@ -12,6 +12,7 @@ import { findTargetFieldInfo } from '@/object-record/record-field/ui/utils/junct
 import { getSourceJoinColumnName } from '@/object-record/record-field/ui/utils/junction/getSourceJoinColumnName';
 import { type ValidJunctionConfig } from '@/object-record/record-field/ui/utils/junction/types/ValidJunctionConfig';
 import { upsertJunctionRecordInSourceRecordStore } from '@/object-record/record-field/ui/utils/junction/upsertJunctionRecordInSourceRecordStore';
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { useRecordCreationForm } from '@/object-record/record-form/hooks/useRecordCreationForm';
 import { type RecordPickerPickableMorphItem } from '@/object-record/record-picker/types/RecordPickerPickableMorphItem';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
@@ -37,6 +38,7 @@ export const useCreateJunctionRecordWithNestedTarget = ({
   const [isCreatePending, setIsCreatePending] = useState(false);
   const { objectMetadataItems } = useObjectMetadataItems();
   const { enqueueToast } = useToast();
+  const gate = useContext(FieldWriteGateContext);
   const { createRecordWithOptionalForm } = useRecordCreationForm();
   const { createOneRecord: createJunctionRecord } = useCreateOneRecord({
     objectNameSingular:
@@ -81,7 +83,10 @@ export const useCreateJunctionRecordWithNestedTarget = ({
         return undefined;
       }
 
+      if (!gate.canWrite()) return;
       const createRecord = async (draftRecord: Partial<ObjectRecord>) => {
+        if (!gate.canWrite())
+          throw new Error(t`The field changed while you were editing it.`);
         const targetRecordInput = {
           ...sanitizeRecordInput({
             objectMetadataItem: targetObjectMetadataItem,
@@ -148,6 +153,7 @@ export const useCreateJunctionRecordWithNestedTarget = ({
     },
     [
       createJunctionRecord,
+      gate,
       createRecordWithOptionalForm,
       enqueueToast,
       junctionConfig,

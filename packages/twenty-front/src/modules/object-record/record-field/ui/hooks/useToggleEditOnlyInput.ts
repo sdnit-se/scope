@@ -2,11 +2,13 @@ import { useCallback, useContext } from 'react';
 import { useStore } from 'jotai';
 
 import { recordStoreFamilySelector } from '@/object-record/record-store/states/selectors/recordStoreFamilySelector';
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
 import { doNotTranslate } from 'twenty-shared/i18n';
 
 export const useToggleEditOnlyInput = () => {
+  const gate = useContext(FieldWriteGateContext);
   const store = useStore();
   const {
     recordId,
@@ -20,6 +22,7 @@ export const useToggleEditOnlyInput = () => {
     const fieldIsBoolean = isFieldBoolean(fieldDefinition);
 
     if (fieldIsBoolean) {
+      if (!gate.canWrite()) return;
       const fieldName = fieldDefinition.metadata.fieldName;
       const oldValue = store.get(
         recordStoreFamilySelector.selectorFamily({ recordId, fieldName }),
@@ -45,7 +48,7 @@ export const useToggleEditOnlyInput = () => {
         ),
       );
     }
-  }, [recordId, fieldDefinition, store, updateRecord]);
+  }, [gate, recordId, fieldDefinition, store, updateRecord]);
 
   return toggleField;
 };

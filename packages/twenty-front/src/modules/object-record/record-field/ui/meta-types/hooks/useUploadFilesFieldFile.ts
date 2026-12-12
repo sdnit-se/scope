@@ -1,4 +1,6 @@
+import { useContext } from 'react';
 import { useDirectFileUpload } from '@/file/hooks/useDirectFileUpload';
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { useLingui } from '@lingui/react/macro';
 import { useToast } from 'twenty-ui/components/feedback';
 import { FileFolder } from '~/generated-metadata/graphql';
@@ -7,11 +9,13 @@ const DEFAULT_VALUE_BEFORE_SERVER_RESPONSE =
   'default-value-before-server-response';
 
 export const useUploadFilesFieldFile = () => {
+  const gate = useContext(FieldWriteGateContext);
   const { uploadFile: directUploadFile } = useDirectFileUpload();
   const { enqueueToast } = useToast();
   const { t } = useLingui();
 
   const uploadFile = async (file: File, fieldMetadataId: string) => {
+    if (!gate.canWrite()) return;
     try {
       const uploadedFile = await directUploadFile(file, {
         fileFolder: FileFolder.FilesField,

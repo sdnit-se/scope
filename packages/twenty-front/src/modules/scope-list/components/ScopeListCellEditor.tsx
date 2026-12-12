@@ -1,11 +1,12 @@
 import { useAtomValue, useStore } from 'jotai';
 import { useContext, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { fastDeepEqual, isDefined } from 'twenty-shared/utils';
+import { isDefined } from 'twenty-shared/utils';
 
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
 import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
@@ -32,7 +33,7 @@ import { recordTableCellEditModePositionComponentState } from '@/object-record/r
 import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
 import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
 
-import { isCurrentVersion } from '@/scope-list/components/ScopeListRecordReadEffect';
+import { createScopeListWriteGate } from '@/scope-list/utils/createScopeListWriteGate';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
@@ -130,10 +131,9 @@ const ScopeListCellEditMode = ({
   );
 };
 
-type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
+type ScopeListCellEditorContextsProps = Omit<ScopeListCellEditorProps, 'row'>;
 
 const ScopeListCellEditorContexts = ({
-  row,
   cell,
   onDone,
   onMoveFocus,
@@ -156,19 +156,7 @@ const ScopeListCellEditorContexts = ({
     recordTableRowIndexOfRecordComponentFamilySelector,
     cell.recordId,
   );
-  // The list can see a change before the full record arrives, and the store can change between polls.
-  const record = useAtomValue(recordStoreFamilyState.atomFamily(cell.recordId));
-  const { fieldMetadataItemByFieldMetadataItemId: fields } =
-    useRecordIndexContextOrThrow();
-  const field = fields[cell.fieldMetadataItemId]?.name;
-  const value = field && [row.cellByFieldName[field]?.value, record?.[field]];
-  const [original] = useState(() =>
-    isCurrentVersion(row, record?.updatedAt) ? value : undefined,
-  );
-  const invalid =
-    !isDefined(rowIndex) ||
-    !isDefined(recordField) ||
-    !fastDeepEqual(original, value);
+  const invalid = !isDefined(rowIndex) || !isDefined(recordField);
   useLayoutEffect(() => {
     if (invalid) onDone(cell);
   }, [invalid, cell, onDone]);
@@ -209,23 +197,44 @@ const ScopeListCellEditorContexts = ({
 };
 
 export const ScopeListCellEditor = (props: ScopeListCellEditorProps) => {
-  const { recordIndexId, objectNameSingular, viewBarInstanceId } =
-    useRecordIndexContextOrThrow();
-
+  const {
+    recordIndexId,
+    objectNameSingular,
+    viewBarInstanceId,
+    fieldMetadataItemByFieldMetadataItemId: fields,
+  } = useRecordIndexContextOrThrow();
+  const { cell, row, onDone } = props;
+  const store = useStore();
+  const atom = recordStoreFamilyState.atomFamily(cell.recordId);
+  const record = useAtomValue(atom);
+  const [gate] = useState(() =>
+    createScopeListWriteGate({
+      row,
+      field: fields[cell.fieldMetadataItemId]?.name,
+      getRecord: () => store.get(atom),
+      close: () => onDone(cell),
+    }),
+  );
+  const changed = !gate.matches(record);
+  useLayoutEffect(() => {
+    if (changed) onDone(cell);
+  }, [changed, cell, onDone]);
+  if (changed) return null;
   return (
-    <RecordTableComponentInstance recordTableId={recordIndexId}>
-      <RecordTableContextProvider
-        recordTableId={recordIndexId}
-        viewBarId={viewBarInstanceId}
-        objectNameSingular={objectNameSingular}
-      >
-        <ScopeListCellEditorContexts
-          cell={props.cell}
-          row={props.row}
-          onDone={props.onDone}
-          onMoveFocus={props.onMoveFocus}
-        />
-      </RecordTableContextProvider>
-    </RecordTableComponentInstance>
+    <FieldWriteGateContext.Provider value={gate}>
+      <RecordTableComponentInstance recordTableId={recordIndexId}>
+        <RecordTableContextProvider
+          recordTableId={recordIndexId}
+          viewBarId={viewBarInstanceId}
+          objectNameSingular={objectNameSingular}
+        >
+          <ScopeListCellEditorContexts
+            cell={props.cell}
+            onDone={props.onDone}
+            onMoveFocus={props.onMoveFocus}
+          />
+        </RecordTableContextProvider>
+      </RecordTableComponentInstance>
+    </FieldWriteGateContext.Provider>
   );
 };

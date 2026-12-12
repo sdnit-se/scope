@@ -5,12 +5,14 @@ import { objectMetadataItemsSelector } from '@/object-metadata/states/objectMeta
 import { recordStoreFamilySelector } from '@/object-record/record-store/states/selectors/recordStoreFamilySelector';
 import { generateEmptyFieldValue } from '@/object-record/utils/generateEmptyFieldValue';
 
+import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { getForeignKeyNameFromRelationFieldName } from '@/object-record/utils/getForeignKeyNameFromRelationFieldName';
 import { FieldMetadataType, RelationType } from 'twenty-shared/types';
 import { doNotTranslate } from 'twenty-shared/i18n';
 
 export const useClearField = () => {
+  const gate = useContext(FieldWriteGateContext);
   const store = useStore();
   const {
     recordId,
@@ -21,6 +23,7 @@ export const useClearField = () => {
   const [updateRecord] = useUpdateRecord();
 
   const clearField = useCallback(() => {
+    if (!gate.canWrite()) return;
     const objectMetadataItems = store.get(objectMetadataItemsSelector.atom);
 
     const foundObjectMetadataItem = objectMetadataItems.find(
@@ -88,7 +91,7 @@ export const useClearField = () => {
         },
       },
     });
-  }, [recordId, fieldDefinition, store, updateRecord]);
+  }, [gate, recordId, fieldDefinition, store, updateRecord]);
 
   return clearField;
 };

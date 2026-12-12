@@ -103,6 +103,135 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await poll();
   };
 
+  // A click can read a newer record before the list's next poll.
+  await focusColumn('people-narrow', 2);
+  const person = await firstId();
+  await graphql(
+    'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Planner"}) { id } }',
+    { id: person },
+  );
+  reads.length = 0;
+  const freshRead = page.waitForResponse((response) =>
+    isRead(response.request()),
+  );
+  await focused.click();
+  await (await freshRead).finished();
+  await paint();
+  const openedFromClick = await editor.count();
+  if (!(await focused.count()) && !openedFromClick)
+    await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
+  if (!(await editor.count())) await press('Enter');
+  await press('End');
+  await page.keyboard.type(' II');
+  await press('Enter');
+  await paint();
+  assert.deepEqual(updates, [
+    { idToUpdate: person, input: { jobTitle: 'Planner II' } },
+  ]);
+  assert.equal(openedFromClick, 1);
+  updates.length = 0;
+
+  // A repeat after a read or a modifier release is still the same press.
+  await duringRead(
+    () => focusColumn('projects-a', 3),
+    () => page.keyboard.down('Enter'),
+  );
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await checkNoEdit();
+  await open('people-narrow');
+  await press('ArrowDown');
+  await page.keyboard.down('Control');
+  await page.keyboard.down('x');
+  await page.keyboard.up('Control');
+  await page.keyboard.down('x');
+  await page.keyboard.up('x');
+  assert.equal(await ticked.count(), 0);
+  await page.keyboard.down('Control');
+  await page.keyboard.down('a');
+  await page.keyboard.down('a');
+  await page.keyboard.up('a');
+  await page.keyboard.up('Control');
+  assert.ok((await ticked.count()) > 1);
+
+  for (const modifier of ['Control', 'Meta']) {
+    await focusColumn('projects-a', 3);
+    const project = await firstId();
+    await page.keyboard.down(modifier);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up(modifier);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await checkNoEdit();
+    await page.waitForURL((url) =>
+      url.searchParams.get('panel')?.endsWith(project),
+    );
+  }
+
+  // Returning to a current record needs no network round trip.
+  await focusColumn('people-narrow', 2);
+  await press('ArrowDown');
+  await waitForRead();
+  reads.length = 0;
+  await press('ArrowUp', 'Enter');
+  await paint();
+  assert.equal(await editor.count(), 1);
+  assert.equal(reads.length, 0);
+
+  await focusColumn('projects-b', 3);
+  const projectId = await firstId();
+  await graphql(
+    'mutation ($id: UUID!) { updateProject(id:$id,data:{keywords:["alpha"]}) { id } }',
+    { id: projectId },
+  );
+  await focusColumn('projects-b', 3);
+  await press('Enter');
+  const item = page.getByText('alpha', { exact: true }).last();
+  await item.hover();
+  await page
+    .getByRole('button', { name: 'More options', exact: true })
+    .last()
+    .click();
+  await page.getByText('Edit', { exact: true }).last().click();
+  const input = page.getByPlaceholder('Enter value');
+  await input.fill('beta');
+  await page.getByText('Add Item', { exact: true }).click();
+  await paint();
+  assert.deepEqual(updates, [
+    { idToUpdate: projectId, input: { keywords: ['beta'] } },
+  ]);
+  await input.fill('gamma');
+  await press('Enter');
+  await paint();
+  assert.deepEqual(updates[1], {
+    idToUpdate: projectId,
+    input: { keywords: ['beta', 'gamma'] },
+  });
+  updates.length = 0;
+
+  await focusColumn('people-narrow', 2);
+  await press('Enter');
+  await editor.fill('Local draft');
+  reads.length = 0;
+  await duringRead(
+    () => change({ name: { firstName: 'Nuloro' } }),
+    () =>
+      graphql(
+        'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Newer title"}) { id } }',
+        { id: person },
+      ),
+  );
+  await editor.waitFor({ state: 'detached' });
+  await rows
+    .first()
+    .getByText('Newer title', { exact: true })
+    .waitFor({ timeout: 4000 });
+  assert.deepEqual(updates, []);
+  console.log(
+    'Newer reads, repeats, record shortcuts, cached rows and consecutive array writes passed.',
+  );
+
   for (const modifier of ['Shift', 'Alt', 'Control', 'Meta']) {
     await focusColumn('people-narrow', 1);
     await page.keyboard.down('ArrowRight');
@@ -407,8 +536,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await at(1, 0);
   await rows.first().getByText('xerox', { exact: true }).waitFor();
   await press('ArrowLeft');
-  await waitForRead();
-  reads.length = 0;
   await press('Delete', 'Backspace', 'Enter');
   assert.equal(await editor.inputValue(), 'xerox');
   await editor.selectText();
@@ -420,9 +547,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await ticked.count(), 0);
   await at(1, 2);
   await rows.first().getByText('X', { exact: true }).waitFor();
-  await press('ArrowUp');
-  await waitForRead();
-  await press('Enter');
+  await press('ArrowUp', 'Enter');
   await editor.fill('');
   await press('Escape');
   await rows
@@ -600,6 +725,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     async () => {
       await press('a', 'b');
       await scroll(6 * 33);
+      await focused.waitFor({ state: 'detached' });
       await scroll(0);
       await press('Backspace');
     },
