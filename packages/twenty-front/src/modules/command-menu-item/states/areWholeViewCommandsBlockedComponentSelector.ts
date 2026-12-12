@@ -1,4 +1,5 @@
 import { ContextStoreComponentInstanceContext } from '@/context-store/states/contexts/ContextStoreComponentInstanceContext';
+import { contextStoreNumberOfSelectedRecordsComponentState } from '@/context-store/states/contextStoreNumberOfSelectedRecordsComponentState';
 import { contextStoreRecordIndexIdComponentState } from '@/context-store/states/contextStoreRecordIndexIdComponentState';
 import { contextStoreTargetedRecordsRuleComponentState } from '@/context-store/states/contextStoreTargetedRecordsRuleComponentState';
 import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
@@ -19,7 +20,12 @@ export const areWholeViewCommandsBlockedComponentSelector =
           contextStoreTargetedRecordsRuleComponentState,
           context,
         );
-        if (rule.mode === 'exclusion' || rule.selectedRecordIds.length > 0) {
+        // Unticking the last row by hand leaves the table in exclusion mode.
+        const count =
+          rule.mode === 'exclusion'
+            ? get(contextStoreNumberOfSelectedRecordsComponentState, context)
+            : rule.selectedRecordIds.length;
+        if (count > 0) {
           return true;
         }
 
