@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { isDefined } from 'twenty-shared/utils';
 
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
+import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
 import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
@@ -33,7 +34,7 @@ type ScopeListBodyProps = {
   // The rows as loaded, before search and sort: a new value means other people changed the data
   data: ScopeListRow[];
   context: ScopeListCellContext;
-  onOpen: (recordId: string) => void;
+  onCellClick: (click: ScopeListCellClick) => void;
 };
 
 // Holds the scroll position alone, so a scroll re-renders only the rows in the window
@@ -43,7 +44,7 @@ export const ScopeListBody = ({
   rows,
   data,
   context,
-  onOpen,
+  onCellClick,
 }: ScopeListBodyProps) => {
   const [firstRowIndex, setFirstRowIndex] = useState(0);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
@@ -118,7 +119,7 @@ export const ScopeListBody = ({
             columns={columns}
             top={(firstRowIndex + offset + 1) * SCOPE_LIST_ROW_HEIGHT}
             context={context}
-            onOpen={onOpen}
+            onCellClick={onCellClick}
           />
         ))}
       </StyledContent>
