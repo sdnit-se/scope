@@ -60,3 +60,31 @@ async fn a_start_never_aborts_a_save_that_holds_person_in_its_trigger() {
     store::migrate(&database.admin, None, None).await.unwrap();
     assert!(started.elapsed() < Duration::from_secs(1), "the changed start recorded what it ran");
 }
+
+#[tokio::test]
+async fn a_start_after_an_older_binary_ran_migrates_again() {
+    let database = database().await;
+    let admin = PgPool::connect(&database.admin).await.unwrap();
+    let mark = || {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT obj_description(oid, 'pg_trigger') FROM pg_trigger WHERE tgname = 'scope_capture'",
+        )
+        .fetch_one(&admin)
+    };
+    let recorded = mark().await.unwrap();
+    store::migrate(&database.admin, None, None).await.unwrap();
+    assert_eq!(mark().await.unwrap(), recorded, "an unchanged start records nothing");
+    sqlx::raw_sql(
+        "CREATE OR REPLACE TRIGGER scope_capture AFTER INSERT OR UPDATE OR DELETE ON workspace_snapshot.person
+        FOR EACH ROW EXECUTE FUNCTION scope.capture()",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    store::migrate(&database.admin, None, None).await.unwrap();
+    assert_ne!(
+        mark().await.unwrap(),
+        recorded,
+        "every older start replaces the trigger, so this one ran again"
+    );
+}
