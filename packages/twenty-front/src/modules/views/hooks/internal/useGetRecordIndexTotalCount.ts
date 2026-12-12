@@ -73,7 +73,7 @@ export const useGetRecordIndexTotalCount = () => {
     recordIndexId,
   );
   const isCountedByScopeList =
-    isScopeListShown && scopeListRowCount !== 'table';
+    isScopeListShown !== false && scopeListRowCount !== 'table';
 
   const { data, loading } = useAggregateRecords<{
     id: { COUNT: number };

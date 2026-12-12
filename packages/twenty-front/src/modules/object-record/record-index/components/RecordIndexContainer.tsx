@@ -54,16 +54,17 @@ export const RecordIndexContainer = () => {
       ) : (
         <>
           <RecordIndexFiltersToContextStoreEffect />
-          {recordIndexViewType === ViewType.TABLE &&
-            (isScopeListShown ? (
-              <ScopeList
-                table={
-                  <RecordIndexTableContainer recordTableId={recordIndexId} />
-                }
-              />
-            ) : (
+          {isScopeListShown ? (
+            <ScopeList
+              table={
+                <RecordIndexTableContainer recordTableId={recordIndexId} />
+              }
+            />
+          ) : (
+            recordIndexViewType === ViewType.TABLE && (
               <RecordIndexTableContainer recordTableId={recordIndexId} />
-            ))}
+            )
+          )}
           {recordIndexViewType === ViewType.KANBAN && (
             <StyledContainerWithPadding>
               <RecordBoardContainer
