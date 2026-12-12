@@ -67,7 +67,6 @@ export const ScopeListChip = ({
         : undefined
     }
     data-clickable={isClickable || undefined}
-    // The click also reaches the row, which opens the cell's editor, as a click on a chip in the table does
     onClick={onClick}
   >
     {avatar}
