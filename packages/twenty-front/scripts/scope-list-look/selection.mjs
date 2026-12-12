@@ -33,10 +33,14 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
     // The screenshots freeze the clock, so blur to flush the search debounce.
     await input.blur();
   };
+  // The view bar's count, next to the view's name
+  const viewCount = (count) =>
+    page.getByText(`· ${count}`, { exact: true }).waitFor();
   await search('table');
   await page.waitForFunction(
     () => document.querySelectorAll('[data-testid^="row-id-"]').length === 3,
   );
+  await viewCount(3);
   for (const { id } of createCompanies) {
     await page.getByTestId(`row-id-${id}`).waitFor();
   }
@@ -46,6 +50,8 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   await rows.filter({ hasText: 'Quavela One' }).waitFor();
   assert.equal(await rows.count(), 2);
   assert.equal(await rows.filter({ hasText: 'Quavela Two' }).count(), 1);
+  // The list counts the rows it shows, not the server's matches
+  await viewCount(2);
   await page.getByText('Select', { exact: true }).click();
   await page.getByLabel('Select all rows').click();
   await page.getByText('2 selected', { exact: true }).waitFor();
@@ -56,6 +62,7 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   await page
     .getByText('2 selected', { exact: true })
     .waitFor({ state: 'detached' });
+  await viewCount(0);
   const { companies } = await graphql(
     'query ($filter: CompanyFilterInput!) { companies(filter: $filter) { edges { node { name } } } }',
     { filter: { id: { in: createCompanies.map(({ id }) => id) } } },
@@ -66,7 +73,7 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
     ['Zelmora'],
   );
   console.log(
-    'Table found three, list ticked and deleted two. The hidden match survived.',
+    'Table found and counted three, list counted, ticked and deleted two. The hidden match survived.',
   );
   const panel = views.find(({ key }) => key === 'people-narrow');
   const panelPath = `/objects/people?viewId=${panel.viewId}&list=scope`;

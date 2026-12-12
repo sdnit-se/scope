@@ -6,10 +6,14 @@ import { currentRecordFilterGroupsComponentState } from '@/object-record/record-
 import { useFilterValueDependencies } from '@/object-record/record-filter/hooks/useFilterValueDependencies';
 import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
 import { currentRecordFiltersComponentState } from '@/object-record/record-filter/states/currentRecordFiltersComponentState';
+import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { AggregateOperations } from '@/object-record/record-table/constants/AggregateOperations';
+import { useIsScopeListShown } from '@/scope-list/hooks/useIsScopeListShown';
+import { scopeListRowCountComponentState } from '@/scope-list/states/scopeListRowCountComponentState';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { useGetRecordGroupVisibilityFilters } from '@/views/hooks/useGetRecordGroupVisibilityFilters';
+import { isNumber } from '@sniptt/guards';
 import {
   computeRecordGqlOperationFilter,
   isDefined,
@@ -61,6 +65,16 @@ export const useGetRecordIndexTotalCount = () => {
       relatedRecordFilters: anyFieldFilterRelatedRecordFilters,
     });
 
+  // The list searches the text it draws, the server every readable field: while the list draws the view, it counts
+  const { recordIndexId } = useRecordIndexContextOrThrow();
+  const isScopeListShown = useIsScopeListShown();
+  const scopeListRowCount = useAtomComponentStateValue(
+    scopeListRowCountComponentState,
+    recordIndexId,
+  );
+  const isCountedByScopeList =
+    isScopeListShown !== false && scopeListRowCount !== 'table';
+
   const { data, loading } = useAggregateRecords<{
     id: { COUNT: number };
   }>({
@@ -69,9 +83,14 @@ export const useGetRecordIndexTotalCount = () => {
     recordGqlFieldsAggregate: {
       id: [AggregateOperations.COUNT],
     },
+    skip: isCountedByScopeList,
   });
 
-  const totalCount = data?.id?.COUNT;
+  const totalCount = isCountedByScopeList
+    ? isNumber(scopeListRowCount)
+      ? scopeListRowCount
+      : undefined
+    : data?.id?.COUNT;
 
   return {
     totalCount,
