@@ -16,7 +16,10 @@ import { resolveJunctionConfig } from '@/object-record/record-field/ui/utils/jun
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { buildScopeListCell } from '@/scope-list/utils/buildScopeListCell';
 import { callScope } from '@/scope-list/utils/callScope';
-import { findAllScopeRecords } from '@/scope-list/utils/findAllScopeRecords';
+import {
+  findAllScopeRecords,
+  MOST_ANSWERS_PER_LIST,
+} from '@/scope-list/utils/findAllScopeRecords';
 import { mergeScopeListChanges } from '@/scope-list/utils/mergeScopeListChanges';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { UserContext } from '@/users/contexts/UserContext';
@@ -160,9 +163,11 @@ export const useScopeListRows = ({
     };
 
     const load = async () => {
+      // Short: a long value comes back as the list draws it, a rich text only up to its first line
       const { rows: records, asOf } = await findAllScopeRecords(
-        { object, fields, filters },
+        { object, fields, filters, short: true },
         signal,
+        MOST_ANSWERS_PER_LIST,
       );
       const heldRowById = new Map(rows.map((row) => [row.id, row]));
 
@@ -229,6 +234,7 @@ export const useScopeListRows = ({
                 fields,
                 filters: [...filters, changedSince],
                 limit: ROWS_PER_POLL,
+                short: true,
               },
               signal,
             );

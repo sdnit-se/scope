@@ -58,6 +58,7 @@ export type FindRecords = {
   limit?: number | null;
   filters?: Filter[] | null;
   deletedSince?: string | null;
+  short?: boolean;
 };
 
 export type Related = {
