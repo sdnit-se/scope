@@ -148,13 +148,6 @@ export const startStack = async ({
       run('npx', ['nx', 'build', 'twenty-server']);
       run('cargo', ['build', '--release', '--locked', '-p', 'scope']);
     }
-    // The server serves the built front, as the image does
-    rmSync(join(SERVER, 'dist/front'), { recursive: true, force: true });
-    cpSync(
-      join(ROOT, 'packages/twenty-front/build'),
-      join(SERVER, 'dist/front'),
-      { recursive: true },
-    );
 
     for (const name of containers) {
       try {
@@ -239,6 +232,13 @@ export const startStack = async ({
       cwd: SERVER,
       env,
     });
+    // The server serves the built front, as the image does; after the reset, whose build step may empty dist
+    rmSync(join(SERVER, 'dist/front'), { recursive: true, force: true });
+    cpSync(
+      join(ROOT, 'packages/twenty-front/build'),
+      join(SERVER, 'dist/front'),
+      { recursive: true },
+    );
 
     const passwordFile = join(work, 'scope-password');
     writeFileSync(passwordFile, `${NAME}-${Date.now()}`, { mode: 0o600 });
