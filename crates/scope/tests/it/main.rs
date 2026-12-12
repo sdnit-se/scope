@@ -2,6 +2,7 @@
 
 mod capture;
 mod db;
+mod migrate;
 mod records;
 mod rules;
 mod sign_in;
