@@ -7,6 +7,7 @@ import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { ScopeListCellContent } from '@/scope-list/components/ScopeListCellContent';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
 import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
+import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
 import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
@@ -26,7 +27,7 @@ const rowClassName = css`
   }
 `;
 
-// The record table's cell box and its 8 px inset, in one element
+// The record table's cell box and its 8 px inset, in one element; positioned, so an editor can be laid over it
 const cellClassName = css`
   align-items: center;
   background: ${themeCssVariables.background.primary};
@@ -39,6 +40,7 @@ const cellClassName = css`
   height: ${SCOPE_LIST_ROW_HEIGHT}px;
   overflow: hidden;
   padding-left: ${themeCssVariables.spacing[2]};
+  position: relative;
   white-space: nowrap;
 `;
 
@@ -61,11 +63,11 @@ type ScopeListRecordRowProps = {
   columns: ScopeListColumn[];
   top: number;
   context: ScopeListCellContext;
-  onOpen: (recordId: string) => void;
+  onCellClick: (click: ScopeListCellClick) => void;
 };
 
 export const ScopeListRecordRow = memo(
-  ({ row, columns, top, context, onOpen }: ScopeListRecordRowProps) => {
+  ({ row, columns, top, context, onCellClick }: ScopeListRecordRowProps) => {
     const record = useMemo(
       () =>
         ({
@@ -84,7 +86,29 @@ export const ScopeListRecordRow = memo(
       <div
         className={rowClassName}
         style={{ top }}
-        onClick={() => onOpen(row.id)}
+        // One handler per row: the clicked cell is found from the target, so no cell holds a listener
+        onClick={(event) => {
+          const cells = [...event.currentTarget.children];
+          const element = cells.find((cell) =>
+            cell.contains(event.target as Node),
+          ) as HTMLElement | undefined;
+          const columnIndex = isDefined(element) ? cells.indexOf(element) : -1;
+          const column = columns[columnIndex];
+
+          if (isDefined(element) && isDefined(column)) {
+            onCellClick({
+              recordId: row.id,
+              // Rows sit below the header row
+              rowIndex: Math.round(top / SCOPE_LIST_ROW_HEIGHT) - 1,
+              columnIndex,
+              fieldMetadataItemId: column.fieldMetadataItem.id,
+              element,
+              isOnChip:
+                (event.target as HTMLElement).closest('[data-clickable]') !==
+                null,
+            });
+          }
+        }}
         data-scope-list-row
       >
         {columns.map((column, index) => {

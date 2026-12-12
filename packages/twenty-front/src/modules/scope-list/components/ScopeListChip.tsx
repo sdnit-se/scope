@@ -1,5 +1,5 @@
 import { css } from '@linaria/core';
-import { type MouseEvent, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { isDefined } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
@@ -67,14 +67,7 @@ export const ScopeListChip = ({
         : undefined
     }
     data-clickable={isClickable || undefined}
-    onClick={
-      isDefined(onClick)
-        ? (event: MouseEvent) => {
-            event.stopPropagation();
-            onClick();
-          }
-        : undefined
-    }
+    onClick={onClick}
   >
     {avatar}
     <span className={labelClassName}>{getChipLabel(name).content}</span>

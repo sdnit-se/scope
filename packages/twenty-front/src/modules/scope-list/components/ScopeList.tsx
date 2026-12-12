@@ -1,4 +1,10 @@
-import { type ReactNode, useCallback, useContext, useMemo } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+} from 'react';
 import { ViewSortDirection } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { useTheme } from 'twenty-ui/theme';
@@ -17,6 +23,8 @@ import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/u
 import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
+import { ScopeListCellEditor } from '@/scope-list/components/ScopeListCellEditor';
+import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
@@ -147,9 +155,24 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     [rowsState, anyFieldFilterValue, sortedField, isDescending],
   );
 
-  const openRecord = useCallback(
-    (recordId: string) => openRecordFromIndexView({ recordId }),
+  const [editedCell, setEditedCell] = useState<ScopeListCellClick>();
+
+  // As in the table, a click on a record chip only opens that record: the name chip opens the row's here, any other
+  // chip opens its own in its own handler. Any other click is the table's cell click.
+  const handleCellClick = useCallback(
+    (click: ScopeListCellClick) => {
+      if (!click.isOnChip) {
+        setEditedCell(click);
+      } else if (click.columnIndex === 0) {
+        openRecordFromIndexView({ recordId: click.recordId });
+      }
+    },
     [openRecordFromIndexView],
+  );
+  const handleEditDone = useCallback(
+    (done: ScopeListCellClick) =>
+      setEditedCell((current) => (current === done ? undefined : current)),
+    [],
   );
 
   const handleSort = (fieldMetadataItem: FieldMetadataItem) =>
@@ -169,20 +192,29 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   }
 
   return (
-    <ScopeListBody
-      header={
-        <ScopeListHeader
-          columns={columns}
-          sortedFieldName={sortedField?.name}
-          isDescending={isDescending}
-          onSort={handleSort}
+    <>
+      <ScopeListBody
+        header={
+          <ScopeListHeader
+            columns={columns}
+            sortedFieldName={sortedField?.name}
+            isDescending={isDescending}
+            onSort={handleSort}
+          />
+        }
+        columns={columns}
+        rows={shownRows}
+        data={rowsState.status === 'loaded' ? rowsState.rows : NO_ROWS}
+        context={cellContext}
+        onCellClick={handleCellClick}
+      />
+      {isDefined(editedCell) && (
+        <ScopeListCellEditor
+          key={`${editedCell.recordId}:${editedCell.fieldMetadataItemId}`}
+          cell={editedCell}
+          onDone={handleEditDone}
         />
-      }
-      columns={columns}
-      rows={shownRows}
-      data={rowsState.status === 'loaded' ? rowsState.rows : NO_ROWS}
-      context={cellContext}
-      onOpen={openRecord}
-    />
+      )}
+    </>
   );
 };
