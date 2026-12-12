@@ -67,6 +67,14 @@ export const useScopeListRows = ({
     const fields = [
       ...new Set([...viewFields.map((field) => field.name), 'updatedAt']),
     ];
+    // An edit to a related record changes this list's cells but not its records' updatedAt
+    const relatedObjectIds = new Set(
+      viewFields.flatMap((field) =>
+        isDefined(field.relation)
+          ? [field.relation.targetObjectMetadata.id]
+          : [],
+      ),
+    );
 
     const formatDate = (
       isoDate: string,
@@ -88,6 +96,8 @@ export const useScopeListRows = ({
     };
 
     const toRow = (record: FoundRecords['rows'][number]): ScopeListRow => {
+      readById.set(record.id, JSON.stringify(record));
+
       const cells = viewFields.map(
         (fieldMetadataItem) =>
           [
@@ -112,6 +122,8 @@ export const useScopeListRows = ({
     };
 
     let rows: ScopeListRow[] = [];
+    // Each row's record as read, so a reload redraws a row whose related records changed
+    const readById = new Map<string, string>();
     // Every record's updatedAt as last read, on screen or not, so a change is fetched once
     const knownUpdatedAtById = new Map<string, string>();
     // The database's time of the last read it was caught up to, never the browser's clock; it stamps updatedAt too
@@ -119,6 +131,7 @@ export const useScopeListRows = ({
     let timer: number | undefined;
     // Busy until the first load has finished, so nothing polls beside it
     let isPolling = true;
+    let isReloadDue = false;
 
     const show = (nextRows: ScopeListRow[]) => {
       rows = nextRows;
@@ -137,7 +150,8 @@ export const useScopeListRows = ({
         records.map((record) => {
           const heldRow = heldRowById.get(record.id);
 
-          return isDefined(heldRow) && heldRow.updatedAt === record.updatedAt
+          return isDefined(heldRow) &&
+            readById.get(record.id) === JSON.stringify(record)
             ? heldRow
             : toRow(record);
         }),
@@ -146,6 +160,15 @@ export const useScopeListRows = ({
     };
 
     const poll = async () => {
+      if (isReloadDue) {
+        isReloadDue = false;
+
+        return load().catch((error) => {
+          isReloadDue = true;
+          throw error;
+        });
+      }
+
       const from = new Date(
         Date.parse(since) - POLL_OVERLAP_IN_MS,
       ).toISOString();
@@ -244,7 +267,10 @@ export const useScopeListRows = ({
           isPolling = false;
 
           if (!signal.aborted) {
-            timer = window.setTimeout(pollNow, POLL_INTERVAL_IN_MS);
+            timer = window.setTimeout(
+              pollNow,
+              isReloadDue ? 0 : POLL_INTERVAL_IN_MS,
+            );
           }
         });
     };
@@ -254,7 +280,14 @@ export const useScopeListRows = ({
       const { detail } =
         event as CustomEvent<ObjectRecordOperationBrowserEventDetail>;
 
-      if (detail.objectMetadataItem.id === objectMetadataItem.id) {
+      if (relatedObjectIds.has(detail.objectMetadataItem.id)) {
+        isReloadDue = true;
+      }
+
+      if (
+        isReloadDue ||
+        detail.objectMetadataItem.id === objectMetadataItem.id
+      ) {
         pollNow();
       }
     };
