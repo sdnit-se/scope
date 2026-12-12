@@ -269,6 +269,11 @@ const LONG_PEOPLE = [
   ['Bo', 'Ek', 'CTO'],
 ];
 
+// Ids that sort in the order their rows are made. Twenty reads a cell's related records in no set order, so the
+// database answers a small table in id order and a large one in row order; with these ids both orders agree.
+const ascendingIds = (count) =>
+  Array.from({ length: count }, () => crypto.randomUUID()).sort();
+
 export const seed = async (session, { extraPeople = 0 } = {}) => {
   const { graphql, metadata } = session;
   let objects = (await metadata(objectsQuery)).objects.edges.map(
@@ -391,6 +396,8 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
       };
     }),
   ];
+  const peopleIds = ascendingIds(peopleData.length);
+  peopleData.forEach((person, index) => (person.id = peopleIds[index]));
   const people = [];
   for (const data of batches(peopleData)) {
     people.push(
@@ -499,10 +506,13 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
         },
       )
     )[`create${Name}`].id;
-    for (const [field, targetId] of targets) {
+    const joinIds = ascendingIds(targets.length);
+    for (const [index, [field, targetId]] of targets.entries()) {
       await graphql(
         `mutation ($data: ${Name}TargetCreateInput!) { create${Name}Target(data: $data) { id } }`,
-        { data: { [`${kind}Id`]: id, [field]: targetId } },
+        {
+          data: { id: joinIds[index], [`${kind}Id`]: id, [field]: targetId },
+        },
       );
     }
   }
