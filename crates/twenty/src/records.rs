@@ -127,6 +127,8 @@ pub struct FoundRecords {
     pub withheld: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deleted: Option<Vec<Uuid>>,
+    #[serde(rename = "asOf")]
+    pub as_of: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -201,6 +203,7 @@ struct Found {
     found: i64,
     key: Option<String>,
     id: Option<Uuid>,
+    as_of: String,
 }
 
 fn quoted(name: &str) -> Option<String> {
@@ -517,7 +520,7 @@ pub async fn find(
         .and_then(|field| quoted(&field.object_table))
         .ok_or_else(Refusal::internal)?;
     let sql = format!(
-        r#"SELECT coalesce('[' || string_agg(row, ',' ORDER BY n) FILTER (WHERE n < $4) || ']', '[]') AS rows,
+        r#"SELECT coalesce('[' || string_agg(row, ',' ORDER BY n) FILTER (WHERE n < $4) || ']', '[]') AS rows, {as_of} AS as_of,
   count(*) FILTER (WHERE n < $4) AS shown, coalesce(max(found), 0) AS found,
   (array_agg(key ORDER BY n DESC) FILTER (WHERE n < $4))[1] AS key, (array_agg(id ORDER BY n DESC) FILTER (WHERE n < $4))[1] AS id FROM (
   SELECT page.*, count(*) OVER () AS found, sum(octet_length(row)) OVER (ORDER BY n) - octet_length(row) AS before FROM (
@@ -530,6 +533,7 @@ pub async fn find(
     ORDER BY n LIMIT $4) page
 ) budgeted WHERE before < $5"#,
         texts = if texts.is_empty() { "''".to_owned() } else { texts.join(", ") },
+        as_of = timestamp("now()"),
     );
     let after = input.after.as_ref();
     let mut query = sqlx::query_as::<_, Found>(AssertSqlSafe(sql))
@@ -568,5 +572,5 @@ pub async fn find(
             })?,
         ),
     };
-    Ok(FoundRecords { rows, next, withheld, deleted })
+    Ok(FoundRecords { rows, next, withheld, deleted, as_of: page.as_of })
 }

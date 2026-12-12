@@ -122,7 +122,14 @@ async fn the_server_starts_and_gives_an_agent_the_same_people_over_mcp_and_http(
     let key = captured("key", "token");
     let (status, over_http) = http(base, &key, "records.find", arguments.clone()).await;
     assert_eq!(status, 200);
-    assert_eq!(called["structuredContent"], over_http);
+    let (mut called, mut over_http) = (called["structuredContent"].clone(), over_http);
+    for answer in [&mut called, &mut over_http] {
+        assert!(
+            answer.as_object_mut().unwrap().remove("asOf").is_some(),
+            "the answer says when it was read"
+        );
+    }
+    assert_eq!(called, over_http);
     assert_eq!(over_http["rows"].as_array().unwrap().len(), 7);
     for (token, status, code) in [
         ("not-a-token".to_owned(), 401, "auth.refused"),

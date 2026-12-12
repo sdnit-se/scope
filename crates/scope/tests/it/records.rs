@@ -453,3 +453,29 @@ async fn a_related_record_comes_with_its_image_as_its_own_column_would() {
         "a role that may not read the domain sees the name only"
     );
 }
+
+#[tokio::test]
+async fn a_poller_reads_from_the_last_answers_as_of_and_an_idle_object_gives_nothing() {
+    let scope = scope().await;
+    let since = |answer: &Value| json!({ "field": "updatedAt", "operand": "IS_AFTER", "value": answer["asOf"] });
+    let first = scope.find("admin", json!({ "fields": ["name"], "limit": 3 })).await.unwrap();
+    let as_of = first["asOf"].as_str().unwrap().to_owned();
+    assert!(as_of.ends_with('Z') && as_of.len() == 27, "the form updatedAt is served in: {as_of}");
+    let second = scope
+        .find("admin", json!({ "fields": ["name"], "limit": 3, "after": first["next"] }))
+        .await
+        .unwrap();
+    assert!(second["asOf"].as_str().unwrap() >= as_of.as_str(), "every page carries its own asOf");
+    let changed = r#"UPDATE workspace_snapshot.person SET "jobTitle" = 'Ny', "updatedAt" = now() WHERE "nameFirstName" = 'Anna'"#;
+    sqlx::raw_sql(changed).execute(&scope.admin).await.unwrap();
+    let poll = scope
+        .find("admin", json!({ "fields": ["name"], "filters": [since(&first)] }))
+        .await
+        .unwrap();
+    assert_eq!(names(&poll), ["Berg"], "the change after the first answer");
+    let idle = scope
+        .find("admin", json!({ "fields": ["name"], "filters": [since(&poll)] }))
+        .await
+        .unwrap();
+    assert_eq!(names(&idle), Vec::<&str>::new(), "nothing changed since the last answer");
+}

@@ -68,6 +68,7 @@ export type FoundRecords = {
   next: Cursor | null;
   withheld: string[];
   deleted?: string[] | null;
+  asOf: string;
 };
 
 export type PersonChanges = {
