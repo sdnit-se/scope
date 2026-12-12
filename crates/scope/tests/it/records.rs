@@ -621,6 +621,10 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
         ("Markdown", "\n  \n# Rubrik\nMer\n".to_owned()),
         ("Tiptap", "{trasig".to_owned()),
         ("Tiptap", document(json!([paragraph("Alla tre")]))),
+        (
+            "Tiptap",
+            r#"{"type": "doc", "content": [{"type": "text", "text": "noll \u0000"}]}"#.to_owned(),
+        ),
     ];
     for (index, (part, body)) in shapes.iter().enumerate() {
         let insert = format!(
@@ -652,13 +656,15 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
     assert_eq!(parsed(&short, 1, "tiptap")["content"], json!([list]), "a list is one block");
     assert_eq!(parsed(&short, 2, "blocknote").as_array().unwrap().len(), 2, "through the heading");
     assert_eq!(body(&short, 3, "markdown"), "\n  \n# Rubrik");
-    assert!(
-        short["rows"][4].get("bodyV2").is_none(),
-        "no JSON: the table reads the markdown, here none"
+    assert_eq!(
+        body(&short, 4, "tiptap"),
+        "{trasig",
+        "what PostgreSQL cannot parse is left as it is"
     );
+    assert_eq!(body(&short, 6, "tiptap"), shapes[6].1, "JSON that jsonb cannot hold too");
     assert_eq!(
         short["rows"][5]["bodyV2"].as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["tiptap"],
-        "only the form the table reads"
+        ["tiptap", "markdown"],
+        "the form the table reads and the markdown it falls back to, never the blocknote"
     );
 }

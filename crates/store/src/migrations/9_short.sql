@@ -17,19 +17,18 @@ END $$;
 CREATE OR REPLACE FUNCTION scope.first_lines(markdown text) RETURNS text LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
 DECLARE
   head text := left(markdown, 4096);
-  lines text[];
+  blank int;
+  line_end int;
 BEGIN
   IF coalesce(markdown, '') = '' THEN
     RETURN markdown;
   END IF;
   LOOP
-    lines := string_to_array(head, E'\n');
-    FOR i IN 1 .. coalesce(array_length(lines, 1), 0) LOOP
-      IF lines[i] ~ E'[^\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]'
-        AND (i < array_length(lines, 1) OR length(head) = length(markdown)) THEN
-        RETURN array_to_string(lines[1:i], E'\n');
-      END IF;
-    END LOOP;
+    blank := length(substring(head FROM E'^[\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*'));
+    line_end := strpos(substr(head, blank + 1), E'\n');
+    IF blank < length(head) AND line_end > 0 THEN
+      RETURN left(head, blank + line_end - 1);
+    END IF;
     IF length(head) = length(markdown) THEN
       RETURN markdown;
     END IF;
@@ -45,17 +44,18 @@ BEGIN
   IF coalesce(tiptap, '') <> '' THEN
     BEGIN
       parsed := tiptap::jsonb;
-    EXCEPTION WHEN invalid_text_representation THEN
-      parsed := NULL;
+    EXCEPTION WHEN data_exception THEN
+      RETURN jsonb_strip_nulls(jsonb_build_object('tiptap', tiptap, 'markdown', nullif(scope.first_lines(markdown), '')));
     END;
     IF jsonb_typeof(parsed) = 'object' AND parsed ->> 'type' = 'doc' THEN
-      RETURN jsonb_build_object('tiptap', scope.first_blocks(parsed)::text);
+      RETURN jsonb_strip_nulls(jsonb_build_object('tiptap', scope.first_blocks(parsed)::text,
+        'markdown', nullif(scope.first_lines(markdown), '')));
     END IF;
   ELSIF coalesce(blocknote, '') <> '' THEN
     BEGIN
       parsed := blocknote::jsonb;
-    EXCEPTION WHEN invalid_text_representation THEN
-      parsed := NULL;
+    EXCEPTION WHEN data_exception THEN
+      RETURN jsonb_strip_nulls(jsonb_build_object('blocknote', blocknote, 'markdown', nullif(scope.first_lines(markdown), '')));
     END;
     IF jsonb_typeof(parsed) = 'array' THEN
       RETURN jsonb_build_object('blocknote', scope.first_blocks(parsed)::text);
