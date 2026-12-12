@@ -30,7 +30,12 @@ const StyledHeaderCell = styled.div`
   font-weight: ${themeCssVariables.font.weight.medium};
   gap: ${themeCssVariables.spacing[1]};
   height: ${SCOPE_LIST_ROW_HEIGHT - 1}px;
-  padding: 0 ${themeCssVariables.spacing[2]};
+  /* The table centres its header in 32 px above the border; 1 px on top does the same in 31, where Chrome would
+     otherwise draw the label half a pixel high */
+  padding: 1px ${themeCssVariables.spacing[2]} 0;
+  /* The table's header cells are drag handles with will-change: transform, so Chrome draws their labels on a layer
+     of their own, in grey antialiasing where a screen would otherwise get subpixel colour; so does the list */
+  will-change: transform;
 
   &:hover {
     background: ${themeCssVariables.background.transparent.light};
@@ -50,6 +55,7 @@ const StyledTrailingHeaderCell = styled.div`
 const StyledFirstHeaderCell = styled(StyledHeaderCell)`
   left: 0;
   position: sticky;
+  will-change: auto;
   z-index: 1;
 `;
 
