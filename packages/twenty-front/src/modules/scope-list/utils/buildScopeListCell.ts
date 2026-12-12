@@ -4,6 +4,8 @@ import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
+import { type FieldRichTextValue } from '@/object-record/record-field/ui/types/FieldMetadata';
+import { getRichTextFieldTextLines } from '@/object-record/record-field/ui/utils/getRichTextFieldTextLines';
 import { type ScopeListCell } from '@/scope-list/types/ScopeListCell';
 
 type CompositeValue = Record<string, unknown>;
@@ -107,6 +109,11 @@ const describe = (
       return isNumber(value) || isString(value)
         ? { text: String(value), sortKey: Number(value) }
         : { text: '' };
+    case FieldMetadataType.RICH_TEXT:
+      // The table shows a rich text's first line
+      return {
+        text: getRichTextFieldTextLines(value as FieldRichTextValue)[0] ?? '',
+      };
     case FieldMetadataType.ARRAY:
       return {
         text: Array.isArray(value) ? joined(value.filter(isString), ', ') : '',
