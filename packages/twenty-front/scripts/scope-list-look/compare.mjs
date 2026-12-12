@@ -48,7 +48,26 @@ const screen = async (page, origin, view, mode) => {
     for (const box of await page.evaluate(region.find))
       regions.push({ name: region.name, ...box });
   }
-  return { png: PNG.sync.read(await page.screenshot()), regions };
+  // What the header row holds, to tell a failing header apart without the screens
+  const header = await page.evaluate(() =>
+    [...document.querySelectorAll('span, div')]
+      .filter((element) => {
+        const box = element.getBoundingClientRect();
+        return (
+          element.childElementCount === 0 &&
+          element.textContent.trim() !== '' &&
+          box.top > 88 &&
+          box.bottom < 122
+        );
+      })
+      .slice(0, 3)
+      .map((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return `${element.textContent.trim()} @${Math.round(box.left * 10) / 10},${Math.round(box.top * 10) / 10} ${style.fontFamily.slice(0, 20)} ${style.fontWeight} ${style.fontSize} ${style.color}`;
+      }),
+  );
+  return { png: PNG.sync.read(await page.screenshot()), regions, header };
 };
 
 export const compare = async ({ context, origin, views, out }) => {
@@ -128,6 +147,8 @@ export const compare = async ({ context, origin, views, out }) => {
           .map(([tile, count]) => `${tile}: ${count}`)
           .join('; ');
         console.log(`  where (x,y of ${TILE} px tiles: pixels): ${worst}`);
+        console.log(`  header, table: ${table.header.join(' | ')}`);
+        console.log(`  header, list:  ${list.header.join(' | ')}`);
       }
     }
     await page.close();
