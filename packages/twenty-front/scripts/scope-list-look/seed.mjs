@@ -168,6 +168,8 @@ const VIEWS = [
       ['name', 133],
       ['company', 133],
       ['jobTitle', 133],
+      // Tab must wrap past hidden fields.
+      ['emails', 133, false],
     ],
   },
   {
@@ -533,7 +535,10 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
         },
       },
     );
-    for (const [position, [name, size]] of view.columns.entries()) {
+    for (const [
+      position,
+      [name, size, isVisible = true],
+    ] of view.columns.entries()) {
       await metadata(
         'mutation ($input: CreateViewFieldInput!) { createViewField(input: $input) { id } }',
         {
@@ -541,7 +546,7 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
             viewId: createView.id,
             fieldMetadataId: fieldId(name),
             position,
-            isVisible: true,
+            isVisible,
             size,
           },
         },

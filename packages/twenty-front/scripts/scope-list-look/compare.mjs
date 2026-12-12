@@ -60,6 +60,12 @@ const screen = async (page, origin, view, mode) => {
   await page
     .waitForLoadState('networkidle', { timeout: 3000 })
     .catch(() => undefined);
+  if (view.focused) {
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowRight');
+    if (mode === 'scope') await page.locator('[data-scope-focus]').waitFor();
+  }
   if (view.ticked) {
     await page.getByText('Select', { exact: true }).click();
     const boxes = page.getByLabel('Select row', { exact: true });
@@ -168,6 +174,8 @@ export const compare = async ({ context, origin, views, out }) => {
         );
       }
     }
+    // Playwright's clock spans the context. Later keyboard checks need elapsed time for read ahead.
+    await page.clock.setSystemTime(new Date());
     await page.close();
   }
   return isClean;

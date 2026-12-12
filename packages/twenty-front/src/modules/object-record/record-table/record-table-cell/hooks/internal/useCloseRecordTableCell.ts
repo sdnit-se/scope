@@ -9,7 +9,7 @@ import { clickOutsideListenerIsActivatedComponentState } from '@/ui/utilities/po
 import { useStore } from 'jotai';
 import { useCallback } from 'react';
 
-export const useCloseRecordTableCell = () => {
+export const useCloseRecordTableCell = (inputId?: string) => {
   const { recordTableId } = useRecordTableContextOrThrow();
   const store = useStore();
 
@@ -19,8 +19,10 @@ export const useCloseRecordTableCell = () => {
     FOCUS_CLICK_OUTSIDE_LISTENER_ID,
   );
 
-  const closeCurrentTableCellInEditMode =
-    useCloseCurrentTableCellInEditMode(recordTableId);
+  const closeCurrentTableCellInEditMode = useCloseCurrentTableCellInEditMode(
+    recordTableId,
+    inputId,
+  );
 
   const closeTableCell = useCallback(() => {
     toggleClickOutside(true);

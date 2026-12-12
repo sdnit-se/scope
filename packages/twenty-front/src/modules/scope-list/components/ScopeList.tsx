@@ -18,18 +18,15 @@ import { getImageIdentifierFieldMetadataItem } from '@/object-metadata/utils/get
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { visibleRecordFieldsComponentSelector } from '@/object-record/record-field/states/visibleRecordFieldsComponentSelector';
 import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
+import { isFieldRichText } from '@/object-record/record-field/ui/types/guards/isFieldRichText';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/useOpenRecordFromIndexView';
 import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
-import { RecordSelectionEscapeHotkeyEffect } from '@/object-record/record-selection/components/RecordSelectionEscapeHotkeyEffect';
 import { isRecordTableSelectingComponentSelector } from '@/object-record/record-table/states/selectors/isRecordTableSelectingComponentSelector';
 import { ScopeListSelectionEffect } from '@/scope-list/components/ScopeListSelectionEffect';
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
-import {
-  hasScopeListCellEditorOpened,
-  ScopeListCellEditor,
-} from '@/scope-list/components/ScopeListCellEditor';
+import { hasScopeListCellEditorOpened } from '@/scope-list/components/ScopeListCellEditor';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
@@ -189,6 +186,15 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   // chip opens its own in its own handler. Any other click is the table's cell click.
   const handleCellClick = useCallback(
     (click: ScopeListCellClick) => {
+      // Rich text autosaves on blur and unmount, so it cannot be cancelled when a cell scrolls away.
+      if (isFieldRichText(columns[click.columnIndex].fieldMetadataItem)) {
+        cellContext.openRelatedRecord(
+          objectMetadataItem.nameSingular,
+          click.recordId,
+        );
+        return;
+      }
+
       if (!click.isOnChip) {
         setEditedCell(click);
 
@@ -200,7 +206,13 @@ export const ScopeList = ({ table }: ScopeListProps) => {
         openRecordFromIndexView({ recordId: click.recordId });
       }
     },
-    [cancelPendingEdit, openRecordFromIndexView],
+    [
+      columns,
+      objectMetadataItem.nameSingular,
+      cancelPendingEdit,
+      openRecordFromIndexView,
+      cellContext,
+    ],
   );
   const handleEditDone = useCallback(
     (done: ScopeListCellClick) =>
@@ -228,7 +240,6 @@ export const ScopeList = ({ table }: ScopeListProps) => {
 
   return (
     <>
-      <RecordSelectionEscapeHotkeyEffect />
       <ScopeListSelectionEffect rows={shownRows} />
       <ScopeListBody
         isSelecting={isSelecting}
@@ -247,14 +258,9 @@ export const ScopeList = ({ table }: ScopeListProps) => {
         data={rowsState.status === 'loaded' ? rowsState.rows : NO_ROWS}
         context={cellContext}
         onCellClick={handleCellClick}
+        editedCell={editedCell}
+        onEditDone={handleEditDone}
       />
-      {isDefined(editedCell) && (
-        <ScopeListCellEditor
-          key={`${editedCell.recordId}:${editedCell.fieldMetadataItemId}`}
-          cell={editedCell}
-          onDone={handleEditDone}
-        />
-      )}
     </>
   );
 };

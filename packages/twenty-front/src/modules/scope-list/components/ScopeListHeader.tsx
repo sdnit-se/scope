@@ -92,7 +92,7 @@ export const ScopeListHeader = ({
   const { getIcon } = useIcons();
 
   return (
-    <StyledHeader>
+    <StyledHeader data-scope-list-header="">
       {isSelecting && <ScopeListHeaderCheckbox disabled={isEmpty} />}
       {columns.map(({ fieldMetadataItem, width }, index) => {
         const Cell = index === 0 ? StyledFirstHeaderCell : StyledHeaderCell;

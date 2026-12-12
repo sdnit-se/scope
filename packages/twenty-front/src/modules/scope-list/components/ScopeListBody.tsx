@@ -5,6 +5,7 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
+import { ScopeListKeyboard } from '@/scope-list/components/ScopeListKeyboard';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
@@ -37,8 +38,13 @@ type ScopeListBodyProps = {
   // The rows as loaded, before search and sort: a new value means other people changed the data
   data: ScopeListRow[];
   context: ScopeListCellContext;
+  editedCell?: ScopeListCellClick;
+  onEditDone: (cell: ScopeListCellClick) => void;
   onCellClick: (click: ScopeListCellClick) => void;
 };
+
+const firstRowInWindow = (scrollTop: number) =>
+  Math.max(0, Math.floor(scrollTop / SCOPE_LIST_ROW_HEIGHT) - OVERSCAN_ROWS);
 
 // Holds the scroll position alone, so a scroll re-renders only the rows in the window
 export const ScopeListBody = ({
@@ -49,60 +55,58 @@ export const ScopeListBody = ({
   data,
   context,
   onCellClick,
+  editedCell,
+  onEditDone,
 }: ScopeListBodyProps) => {
   const { openRecordContextMenu } = useOpenRecordContextMenu();
   const [firstRowIndex, setFirstRowIndex] = useState(0);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [shown, setShown] = useState({ data, rows });
-  const [topRowToKeep, setTopRowToKeep] = useState<
-    { id: string; offset: number } | undefined
-  >(undefined);
+  const [viewport, setViewport] = useState<DOMRectReadOnly>();
+  useLayoutEffect(() => {
+    if (!scroller) return;
+    const observer = new ResizeObserver(([entry]) =>
+      setViewport(entry.contentRect),
+    );
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [scroller]);
 
-  // When other people's changes add or remove rows, the row that was at the top stays there
+  const [restoreTop, setRestoreTop] = useState<number>();
+  // Keep the anchor and its editor mounted even when a poll inserts more than the overscan.
   if (shown.data !== data || shown.rows !== rows) {
     const scrollTop = scroller?.scrollTop ?? 0;
-    const topRowIndex = Math.floor(scrollTop / SCOPE_LIST_ROW_HEIGHT);
-    const topRow = shown.rows[topRowIndex];
+    const index = Math.floor(scrollTop / SCOPE_LIST_ROW_HEIGHT);
+    const anchor = shown.rows[index];
 
-    if (shown.data !== data && isDefined(topRow)) {
-      setTopRowToKeep({
-        id: topRow.id,
-        offset: scrollTop - topRowIndex * SCOPE_LIST_ROW_HEIGHT,
-      });
+    if (shown.data !== data && isDefined(anchor)) {
+      const next = rows.findIndex((row) => row.id === anchor.id);
+      if (next >= 0 && next !== index) {
+        const top = scrollTop + (next - index) * SCOPE_LIST_ROW_HEIGHT;
+        setRestoreTop(top);
+        setFirstRowIndex(firstRowInWindow(top));
+      }
     }
-
     setShown({ data, rows });
   }
 
   useLayoutEffect(() => {
-    if (!isDefined(scroller) || !isDefined(topRowToKeep)) {
-      return;
-    }
+    if (!scroller || !isDefined(restoreTop)) return;
+    scroller.scrollTop = restoreTop;
+    setRestoreTop(undefined);
+  }, [scroller, restoreTop]);
 
-    const topRowIndex = rows.findIndex((row) => row.id === topRowToKeep.id);
-
-    if (topRowIndex >= 0) {
-      scroller.scrollTop =
-        topRowIndex * SCOPE_LIST_ROW_HEIGHT + topRowToKeep.offset;
-    }
-
-    setTopRowToKeep(undefined);
-  }, [scroller, rows, topRowToKeep]);
-
-  // Drawn before this frame paints: on a slow CPU a deferred render let two wheel steps outrun the overscan
+  // A deferred render on a slow CPU let two wheel steps outrun the overscan.
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
-    const nextFirstRowIndex = Math.max(
-      0,
-      Math.floor(event.currentTarget.scrollTop / SCOPE_LIST_ROW_HEIGHT) -
-        OVERSCAN_ROWS,
-    );
-
-    flushSync(() => setFirstRowIndex(nextFirstRowIndex));
+    const first = firstRowInWindow(event.currentTarget.scrollTop);
+    flushSync(() => setFirstRowIndex(first));
   };
 
   const lastRowIndex =
     firstRowIndex +
-    Math.ceil(window.innerHeight / SCOPE_LIST_ROW_HEIGHT) +
+    Math.ceil(
+      (viewport?.height ?? window.innerHeight) / SCOPE_LIST_ROW_HEIGHT,
+    ) +
     2 * OVERSCAN_ROWS;
 
   return (
@@ -119,6 +123,18 @@ export const ScopeListBody = ({
         }
       }}
     >
+      {isDefined(scroller) && (
+        <ScopeListKeyboard
+          scroller={scroller}
+          firstRowIndex={firstRowIndex}
+          rows={rows}
+          columns={columns}
+          isSelecting={isSelecting}
+          editedCell={editedCell}
+          onCellClick={onCellClick}
+          onEditDone={onEditDone}
+        />
+      )}
       <StyledContent
         style={{
           // Shift-click must not select the text between the two boxes.
