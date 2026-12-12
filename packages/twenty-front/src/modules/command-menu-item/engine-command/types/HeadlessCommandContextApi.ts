@@ -1,3 +1,4 @@
+import type { Atom } from 'jotai';
 import { type ContextStoreTargetedRecordsRule } from '@/context-store/states/contextStoreTargetedRecordsRuleComponentState';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
@@ -17,6 +18,7 @@ export type HeadlessEngineCommandContextApi = {
   currentViewId: Nullable<string>;
   recordIndexId: Nullable<string>;
   hasAnySoftDeleteFilterOnView?: boolean;
+  isRecordTargetCurrent?: Atom<boolean>;
   targetedRecordsRule: ContextStoreTargetedRecordsRule;
   selectedRecords: ObjectRecord[];
   graphqlFilter: Nullable<RecordGqlOperationFilter>;

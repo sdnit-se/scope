@@ -12,6 +12,7 @@ import { DEFAULT_SEARCH_REQUEST_LIMIT } from '@/object-record/constants/DefaultS
 import { useObjectRecordSearchRecords } from '@/object-record/hooks/useObjectRecordSearchRecords';
 import { SidePanelList } from '@/side-panel/components/SidePanelList';
 import { useOpenMergeRecordsPageInSidePanel } from '@/side-panel/hooks/useOpenMergeRecordsPageInSidePanel';
+import { useSidePanelRecordTarget } from '@/side-panel/hooks/useSidePanelRecordTarget';
 import { type MergeWithRecordSource } from '@/side-panel/pages/merge-with-record/types/MergeWithRecordSource';
 import { DropdownMenuSearchInput } from '@/ui/layout/dropdown/components/DropdownMenuSearchInput';
 import { SelectableListItem } from '@/ui/layout/selectable-list/components/SelectableListItem';
@@ -41,14 +42,18 @@ export const SidePanelMergeWithRecordList = ({
     limit: DEFAULT_SEARCH_REQUEST_LIMIT,
   });
 
+  const { isRecordTargetCurrent, canConfirm } = useSidePanelRecordTarget();
   const { openMergeRecordsPageInSidePanel } =
-    useOpenMergeRecordsPageInSidePanel({ objectNameSingular });
+    useOpenMergeRecordsPageInSidePanel({
+      objectNameSingular,
+      isRecordTargetCurrent,
+    });
 
   // A double click would otherwise push two merge pages while the records load
   const [isOpeningMerge, setIsOpeningMerge] = useState(false);
 
   const handleSelect = async (otherRecordId: string) => {
-    if (isOpeningMerge) {
+    if (isOpeningMerge || !canConfirm()) {
       return;
     }
 

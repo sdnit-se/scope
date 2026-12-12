@@ -17,14 +17,16 @@ import { useCallback } from 'react';
 import { useToast } from 'twenty-ui/components/feedback';
 import { IconArrowMerge } from 'twenty-ui/icon';
 import { v4 } from 'uuid';
-import { useStore } from 'jotai';
+import { type Atom, useStore } from 'jotai';
 
 type UseOpenMergeRecordsPageInSidePanelProps = {
   objectNameSingular: string;
+  isRecordTargetCurrent?: Atom<boolean>;
 };
 
 export const useOpenMergeRecordsPageInSidePanel = ({
   objectNameSingular,
+  isRecordTargetCurrent,
 }: UseOpenMergeRecordsPageInSidePanelProps) => {
   const store = useStore();
   const apolloCoreClient = useApolloCoreClient();
@@ -84,6 +86,7 @@ export const useOpenMergeRecordsPageInSidePanel = ({
       });
 
       navigateSidePanel({
+        isRecordTargetCurrent,
         page: SidePanelPages.MergeRecords,
         pageTitle: t(msg`Merge records`),
         pageIcon: IconArrowMerge,
@@ -91,6 +94,7 @@ export const useOpenMergeRecordsPageInSidePanel = ({
       });
     },
     [
+      isRecordTargetCurrent,
       objectMetadataItem.id,
       objectMetadataItem.namePlural,
       apolloCoreClient,

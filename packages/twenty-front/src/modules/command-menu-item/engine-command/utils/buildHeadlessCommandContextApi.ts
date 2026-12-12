@@ -2,6 +2,8 @@ import { isRecordFilterAboutSoftDelete } from '@/object-record/record-filter/uti
 import type { Store } from 'jotai/vanilla/store';
 
 import { type HeadlessEngineCommandContextApi } from '@/command-menu-item/engine-command/types/HeadlessCommandContextApi';
+import { captureRecordCommandTarget } from '@/command-menu-item/engine-command/utils/captureRecordCommandTarget';
+import { MAIN_CONTEXT_STORE_INSTANCE_ID } from '@/context-store/constants/MainContextStoreInstanceId';
 import { contextStoreCurrentObjectMetadataItemIdComponentState } from '@/context-store/states/contextStoreCurrentObjectMetadataItemIdComponentState';
 import { contextStoreCurrentViewIdComponentState } from '@/context-store/states/contextStoreCurrentViewIdComponentState';
 import { contextStoreFiltersComponentState } from '@/context-store/states/contextStoreFiltersComponentState';
@@ -11,9 +13,10 @@ import { objectMetadataItemsSelector } from '@/object-metadata/states/objectMeta
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { recordStoreFamilyState } from '@/object-record/record-store/states/recordStoreFamilyState';
 import { getRecordIndexIdFromObjectNamePluralAndViewId } from '@/object-record/utils/getRecordIndexIdFromObjectNamePluralAndViewId';
+import { getWorkspaceSurfaceScopedComponentInstanceId } from '@/ui/layout/hooks/useWorkspaceSurfaceScopedComponentInstanceId';
 import { isDefined } from 'twenty-shared/utils';
 import {
-  type EngineComponentKey,
+  EngineComponentKey,
   type CommandMenuItemPayload,
 } from '~/generated-metadata/graphql';
 
@@ -77,15 +80,35 @@ export const buildHeadlessCommandContextApi = ({
     contextStoreInstanceId,
   });
 
+  // A command menu in the panel can still belong to the main page.
+  const isRoutedPanel =
+    isInSidePanel && contextStoreInstanceId !== MAIN_CONTEXT_STORE_INSTANCE_ID;
   const recordIndexId =
     objectMetadataItem && currentViewId
-      ? getRecordIndexIdFromObjectNamePluralAndViewId(
-          objectMetadataItem.namePlural,
-          currentViewId,
-        )
+      ? getWorkspaceSurfaceScopedComponentInstanceId({
+          componentInstanceId: getRecordIndexIdFromObjectNamePluralAndViewId(
+            objectMetadataItem.namePlural,
+            currentViewId,
+          ),
+          surfaceType: isRoutedPanel ? 'side-panel' : 'main',
+          surfaceInstanceId: contextStoreInstanceId,
+        })
       : null;
 
+  // A routed panel is replaced by its picker. Only the main page stays editable behind it.
+  const watchTarget =
+    !isRoutedPanel &&
+    [
+      EngineComponentKey.ADD_TO_MESSAGE_LIST,
+      EngineComponentKey.ADD_VIEW_TO_MESSAGE_LIST,
+      EngineComponentKey.MERGE_MULTIPLE_RECORDS,
+      EngineComponentKey.MERGE_WITH_RECORD,
+    ].includes(engineComponentKey);
+
   return {
+    isRecordTargetCurrent: watchTarget
+      ? captureRecordCommandTarget(store, contextStoreInstanceId, recordIndexId)
+      : undefined,
     engineComponentKey,
     hasAnySoftDeleteFilterOnView: filters.some((recordFilter) =>
       isRecordFilterAboutSoftDelete({ recordFilter, objectMetadataItems }),

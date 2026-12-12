@@ -1,3 +1,4 @@
+import type { Atom } from 'jotai';
 import { createAtomState } from '@/ui/utilities/state/jotai/utils/createAtomState';
 import { type PageLayoutSidePanelPage } from '@/side-panel/pages/page-layout/types/PageLayoutSidePanelPage';
 import { type PageLayoutSidePanelTarget } from '@/side-panel/pages/page-layout/types/PageLayoutSidePanelTarget';
@@ -7,6 +8,7 @@ import type { SidePanelPages } from 'twenty-shared/types';
 import { type IconComponent } from 'twenty-ui/icon';
 
 type SidePanelNavigationStackItemBase = {
+  isRecordTargetCurrent?: Atom<boolean>;
   pageTitle: string;
   pageIcon: IconComponent;
   pageIconColor?: string;

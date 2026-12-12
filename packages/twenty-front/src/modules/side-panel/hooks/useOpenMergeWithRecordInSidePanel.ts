@@ -5,12 +5,14 @@ import { SidePanelPages } from 'twenty-shared/types';
 import { IconArrowMerge } from 'twenty-ui/icon';
 import { v4 } from 'uuid';
 
+import { useHeadlessCommandContextApi } from '@/command-menu-item/engine-command/hooks/useHeadlessCommandContextApi';
 import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
 import { mergeWithRecordSourceComponentState } from '@/side-panel/pages/merge-with-record/states/mergeWithRecordSourceComponentState';
 import { type MergeWithRecordSource } from '@/side-panel/pages/merge-with-record/types/MergeWithRecordSource';
 
 export const useOpenMergeWithRecordInSidePanel = () => {
   const { t } = useLingui();
+  const { isRecordTargetCurrent } = useHeadlessCommandContextApi();
   const store = useStore();
   const { navigateSidePanelMenu } = useSidePanelMenu();
 
@@ -24,13 +26,14 @@ export const useOpenMergeWithRecordInSidePanel = () => {
       );
 
       navigateSidePanelMenu({
+        isRecordTargetCurrent,
         page: SidePanelPages.MergeWithRecord,
         pageTitle: t`Merge with`,
         pageIcon: IconArrowMerge,
         pageId,
       });
     },
-    [navigateSidePanelMenu, store, t],
+    [isRecordTargetCurrent, navigateSidePanelMenu, store, t],
   );
 
   return { openMergeWithRecordInSidePanel };
