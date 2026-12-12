@@ -261,16 +261,17 @@ export const useScopeListRows = ({
       isPolling = true;
       window.clearTimeout(timer);
 
+      // A related edit that arrived during this poll is read at once; a failure waits for the next poll
       poll()
-        .catch(() => undefined)
-        .finally(() => {
+        .then(
+          () => (isReloadDue ? 0 : POLL_INTERVAL_IN_MS),
+          () => POLL_INTERVAL_IN_MS,
+        )
+        .then((delay) => {
           isPolling = false;
 
           if (!signal.aborted) {
-            timer = window.setTimeout(
-              pollNow,
-              isReloadDue ? 0 : POLL_INTERVAL_IN_MS,
-            );
+            timer = window.setTimeout(pollNow, delay);
           }
         });
     };
