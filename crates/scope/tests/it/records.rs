@@ -593,3 +593,60 @@ async fn a_poller_reads_from_the_last_answers_as_of_and_an_idle_object_gives_not
         .unwrap();
     assert_eq!(names(&idle), Vec::<&str>::new(), "nothing changed since the last answer");
 }
+
+#[tokio::test]
+async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
+    let scope = scope().await;
+    let paragraph =
+        |text: &str| json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] });
+    let document = |content: Value| json!({ "type": "doc", "content": content }).to_string();
+    let empty = json!({ "type": "paragraph" });
+    let list = json!({ "type": "bulletList", "content": [{ "type": "listItem", "content": [paragraph("Punkt")] }] });
+    let block = |kind: &str, text: &str| json!({ "id": kind, "type": kind, "props": {}, "content": [{ "type": "text", "text": text, "styles": {} }], "children": [] });
+    let blocknote =
+        json!([{ "id": "a", "type": "paragraph", "props": {}, "content": [], "children": [] }, block("heading", "Hej"), block("paragraph", "Mer")])
+            .to_string();
+    let shapes = [
+        (
+            "Tiptap",
+            document(json!([
+                empty,
+                paragraph(" \u{a0}"),
+                json!({ "type": "heading", "content": [{ "type": "text", "text": "Rubrik" }] }),
+                paragraph("Mer")
+            ])),
+        ),
+        ("Tiptap", document(json!([list, paragraph("Efter")]))),
+        ("Blocknote", blocknote),
+        ("Markdown", "\n  \n# Rubrik\nMer\n".to_owned()),
+        ("Tiptap", "{trasig".to_owned()),
+    ];
+    for (index, (part, body)) in shapes.iter().enumerate() {
+        let insert = format!(
+            r#"INSERT INTO workspace_snapshot.note (id, title, "bodyV2{part}") VALUES ('30000000-0000-4000-8000-00000000000{index}', 'Form {index}', $1)"#
+        );
+        sqlx::query(AssertSqlSafe(insert)).bind(body).execute(&scope.admin).await.unwrap();
+    }
+    let read = |short: bool| {
+        let input = json!({ "object": "note", "fields": ["title", "bodyV2"], "search": "Form", "short": short, "sort": { "field": "title" } });
+        scope.call("admin", "records.find", input)
+    };
+    let full = read(false).await.unwrap();
+    let short = read(true).await.unwrap();
+    let body = |answer: &Value, index: usize, part: &str| {
+        answer["rows"][index]["bodyV2"][part].as_str().unwrap().to_owned()
+    };
+    let parsed = |answer: &Value, index: usize, part: &str| {
+        serde_json::from_str::<Value>(&body(answer, index, part)).unwrap()
+    };
+    assert_eq!(body(&full, 0, "tiptap"), shapes[0].1, "the full form is unchanged");
+    assert_eq!(
+        parsed(&short, 0, "tiptap")["content"].as_array().unwrap().len(),
+        3,
+        "through the heading"
+    );
+    assert_eq!(parsed(&short, 1, "tiptap")["content"], json!([list]), "a list is one block");
+    assert_eq!(parsed(&short, 2, "blocknote").as_array().unwrap().len(), 2, "through the heading");
+    assert_eq!(body(&short, 3, "markdown"), "\n  \n# Rubrik");
+    assert_eq!(body(&short, 4, "tiptap"), "{trasig", "what is no JSON is left as it is");
+}

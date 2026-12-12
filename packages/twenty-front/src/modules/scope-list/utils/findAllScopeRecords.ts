@@ -4,6 +4,8 @@ import { callScope } from '@/scope-list/utils/callScope';
 import { type FindRecords, type FoundRecords } from '~/generated/scope';
 
 const ROWS_PER_ANSWER = 2000;
+// Each answer holds at most 2 MB, so more than this is a list too big to hold whole in the browser: the view shows the table
+export const MOST_ANSWERS_PER_LIST = 10;
 
 // Every page's rows, with the first page's asOf, the earliest, so a change made between pages is read by the next poll
 export const findAllScopeRecords = async (
@@ -17,8 +19,16 @@ export const findAllScopeRecords = async (
   );
   const { asOf, deleted } = answer;
   const rows = [...answer.rows];
+  let answers = 1;
 
   while (isDefined(answer.next)) {
+    if (answers === MOST_ANSWERS_PER_LIST) {
+      throw new Error(
+        `records.find needs more than ${MOST_ANSWERS_PER_LIST} answers for this list`,
+      );
+    }
+
+    answers += 1;
     answer = await callScope(
       'records.find',
       { ...input, limit: ROWS_PER_ANSWER, after: answer.next },
