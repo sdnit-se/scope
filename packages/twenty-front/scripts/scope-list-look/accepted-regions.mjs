@@ -75,12 +75,4 @@ export const ACCEPTED_REGIONS = [
           };
         }),
   },
-  {
-    name: 'the order inside multi-target chips',
-    // A one-to-many cell holding more than one record: the table keeps join-row order, the list sorts by name
-    find: () =>
-      [...document.querySelectorAll('[data-scope-list-row] > div')]
-        .filter((cell) => cell.querySelectorAll('[data-clickable]').length > 1)
-        .map((cell) => cell.getBoundingClientRect()),
-  },
 ];
