@@ -1,12 +1,15 @@
 import { useStore } from 'jotai';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Key } from 'ts-key-enum';
 import { isDefined } from 'twenty-shared/utils';
 
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
 import { useLazyFindOneRecord } from '@/object-record/hooks/useLazyFindOneRecord';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
+import { useClearField } from '@/object-record/record-field/ui/hooks/useClearField';
+import { useIsFieldClearable } from '@/object-record/record-field/ui/hooks/useIsFieldClearable';
 import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
 import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
@@ -24,7 +27,6 @@ import {
 import { RecordTableCellContext } from '@/object-record/record-table/contexts/RecordTableCellContext';
 import { useRecordTableContextOrThrow } from '@/object-record/record-table/contexts/RecordTableContext';
 import { RecordTableRowContextProvider } from '@/object-record/record-table/contexts/RecordTableRowContext';
-import { useLeaveTableFocus } from '@/object-record/record-table/hooks/internal/useLeaveTableFocus';
 import { RecordTableCellEditMode } from '@/object-record/record-table/record-table-cell/components/RecordTableCellEditMode';
 import { RecordTableCellFieldContextWrapper } from '@/object-record/record-table/record-table-cell/components/RecordTableCellFieldContextWrapper';
 import { RecordTableCellFieldInput } from '@/object-record/record-table/record-table-cell/components/RecordTableCellFieldInput';
@@ -33,16 +35,25 @@ import { RecordTableCellPortalRootContainer } from '@/object-record/record-table
 import { useCloseRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/internal/useCloseRecordTableCell';
 import { useOpenRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/useOpenRecordTableCell';
 import { recordTableCellEditModePositionComponentState } from '@/object-record/record-table/states/recordTableCellEditModePositionComponentState';
+import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
+import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
+import { currentFocusIdSelector } from '@/ui/utilities/focus/states/currentFocusIdSelector';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
+import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 
 type ScopeListCellEditorProps = {
   cell: ScopeListCellClick;
+  initialValue?: string;
+  onMoveFocus: (direction: MoveFocusDirection) => void;
   // Names its click, so a click that has since been replaced cannot close the editor that replaced it
   onDone: (cell: ScopeListCellClick) => void;
 };
 
-type ScopeListCellEditModeProps = ScopeListCellEditorProps;
+type ScopeListCellEditModeProps = Pick<
+  ScopeListCellEditorProps,
+  'cell' | 'onDone'
+>;
 
 // Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
 const readClicks = new WeakSet<ScopeListCellClick>();
@@ -64,6 +75,8 @@ const ScopeListCellEditMode = ({
   const { onOpenTableCell } = useRecordTableBodyContextOrThrow();
   const { recordId, fieldDefinition, isRecordFieldReadOnly } =
     useContext(FieldContext);
+  const clearField = useClearField();
+  const isFieldClearable = useIsFieldClearable();
   const toggleEditOnlyInput = useToggleEditOnlyInput();
   const recordTableCellEditModePosition = useAtomComponentStateValue(
     recordTableCellEditModePositionComponentState,
@@ -75,8 +88,27 @@ const ScopeListCellEditMode = ({
 
     openedClicks.add(cell);
 
+    if (
+      !cell.element.isConnected ||
+      (isDefined(cell.key) &&
+        (!cell.element.hasAttribute('data-scope-focus') ||
+          isRecordFieldReadOnly ||
+          store.get(currentFocusIdSelector.atom) !== cell.focusId))
+    ) {
+      return onDone(cell);
+    }
+
+    if (cell.key === Key.Delete || cell.key === Key.Backspace) {
+      if (!isFieldInputOnly(fieldDefinition) && isFieldClearable) clearField();
+      return onDone(cell);
+    }
+
     if (isFieldInputOnly(fieldDefinition)) {
-      if (!isRecordFieldReadOnly && isFieldBoolean(fieldDefinition)) {
+      if (
+        (!isDefined(cell.key) || cell.key === Key.Enter) &&
+        !isRecordFieldReadOnly &&
+        isFieldBoolean(fieldDefinition)
+      ) {
         toggleEditOnlyInput();
       }
 
@@ -110,6 +142,8 @@ const ScopeListCellEditMode = ({
     recordTableId,
     store,
     toggleEditOnlyInput,
+    clearField,
+    isFieldClearable,
     onOpenTableCell,
     onDone,
   ]);
@@ -137,6 +171,8 @@ const ScopeListCellEditMode = ({
 const ScopeListCellEditorContexts = ({
   cell,
   onDone,
+  onMoveFocus,
+  initialValue,
 }: ScopeListCellEditorContextsProps) => {
   const { recordTableId, objectMetadataItem, visibleRecordFields } =
     useRecordTableContextOrThrow();
@@ -147,27 +183,36 @@ const ScopeListCellEditorContexts = ({
   });
   const { openTableCell } = useOpenRecordTableCell(recordTableId);
   const { closeTableCell } = useCloseRecordTableCell();
-  const leaveTableFocus = useLeaveTableFocus(recordTableId);
 
   const recordField = visibleRecordFields.find(
     (field) => field.fieldMetadataItemId === cell.fieldMetadataItemId,
   );
 
-  if (!isDefined(recordField)) {
+  const rowIndex = useAtomComponentFamilySelectorValue(
+    recordTableRowIndexOfRecordComponentFamilySelector,
+    cell.recordId,
+  );
+  const missing = !isDefined(rowIndex) || !isDefined(recordField);
+  useLayoutEffect(() => {
+    if (missing) {
+      if (openedClicks.has(cell)) closeTableCell();
+      onDone(cell);
+    }
+  }, [missing, cell, closeTableCell, onDone]);
+
+  if (missing) {
     return null;
   }
 
   return (
     <RecordTableBodyContextValueProvider
       value={{
-        onOpenTableCell: openTableCell,
-        // The list has no focused cell to leave behind, so closing also leaves the table's focus
+        onOpenTableCell: (args) => openTableCell({ ...args, initialValue }),
         onCloseTableCell: () => {
           closeTableCell();
-          leaveTableFocus();
           onDone(cell);
         },
-        onMoveFocus: () => undefined,
+        onMoveFocus,
         onMoveHoverToCurrentCell: () => undefined,
         openRecordContextMenu: () => undefined,
       }}
@@ -202,6 +247,8 @@ const ScopeListCellEditorContexts = ({
 export const ScopeListCellEditor = ({
   cell,
   onDone,
+  onMoveFocus,
+  initialValue,
 }: ScopeListCellEditorProps) => {
   const {
     recordIndexId,
@@ -244,7 +291,12 @@ export const ScopeListCellEditor = ({
         viewBarId={viewBarInstanceId}
         objectNameSingular={objectNameSingular}
       >
-        <ScopeListCellEditorContexts cell={cell} onDone={onDone} />
+        <ScopeListCellEditorContexts
+          cell={cell}
+          onDone={onDone}
+          initialValue={initialValue}
+          onMoveFocus={onMoveFocus}
+        />
       </RecordTableContextProvider>
     </RecordTableComponentInstance>
   );

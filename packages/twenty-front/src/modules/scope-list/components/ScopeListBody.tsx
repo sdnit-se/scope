@@ -5,6 +5,7 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
+import { ScopeListKeyboard } from '@/scope-list/components/ScopeListKeyboard';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
@@ -37,6 +38,8 @@ type ScopeListBodyProps = {
   // The rows as loaded, before search and sort: a new value means other people changed the data
   data: ScopeListRow[];
   context: ScopeListCellContext;
+  editedCell?: ScopeListCellClick;
+  onEditDone: (cell: ScopeListCellClick) => void;
   onCellClick: (click: ScopeListCellClick) => void;
 };
 
@@ -49,6 +52,8 @@ export const ScopeListBody = ({
   data,
   context,
   onCellClick,
+  editedCell,
+  onEditDone,
 }: ScopeListBodyProps) => {
   const { openRecordContextMenu } = useOpenRecordContextMenu();
   const [firstRowIndex, setFirstRowIndex] = useState(0);
@@ -119,6 +124,18 @@ export const ScopeListBody = ({
         }
       }}
     >
+      {isDefined(scroller) && (
+        <ScopeListKeyboard
+          scroller={scroller}
+          firstRowIndex={firstRowIndex}
+          rows={rows}
+          columns={columns}
+          isSelecting={isSelecting}
+          editedCell={editedCell}
+          onCellClick={onCellClick}
+          onEditDone={onEditDone}
+        />
+      )}
       <StyledContent
         style={{
           // Shift-click must not select the text between the two boxes.

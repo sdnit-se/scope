@@ -28,6 +28,11 @@ const rowClassName = css`
     background: ${themeCssVariables.background.transparent.lighter};
   }
 
+  &[data-scope-focus] > * {
+    background: ${themeCssVariables.accent.quaternary};
+    border-color: ${themeCssVariables.border.color.medium};
+  }
+
   &:has(> [data-selected]) > * {
     background: ${themeCssVariables.accent.quaternary};
   }
@@ -48,6 +53,17 @@ const cellClassName = css`
   padding-left: ${themeCssVariables.spacing[2]};
   position: relative;
   white-space: nowrap;
+
+  &[data-scope-focus]::after {
+    border-radius: ${themeCssVariables.border.radius.sm};
+    content: '';
+    inset: 0;
+    outline: 1px solid ${themeCssVariables.color.blue8};
+    outline-offset: -1px;
+    pointer-events: none;
+    position: absolute;
+    transform: translateZ(0);
+  }
 `;
 
 const firstCellClassName = `${cellClassName} ${css`

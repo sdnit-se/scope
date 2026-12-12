@@ -92,6 +92,11 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   await editor.waitFor();
   await editor.press('Escape');
   await editor.waitFor({ state: 'detached' });
+  await page.keyboard.press('x');
+  await person.locator('[aria-checked="true"]').waitFor();
+  assert.equal(await company.locator('[aria-checked="true"]').count(), 0);
+  await page.keyboard.press('x');
+  await person.locator('[aria-checked="true"]').waitFor({ state: 'detached' });
   await page.keyboard.press('Control+a');
   await person.locator('[aria-checked="true"]').waitFor();
   assert.equal(await company.locator('[aria-checked="true"]').count(), 0);
