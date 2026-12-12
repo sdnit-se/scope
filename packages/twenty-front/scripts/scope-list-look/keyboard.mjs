@@ -15,6 +15,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     const { viewId, plural } = views.find((view) => view.key === key);
     await page.goto(`${origin}/objects/${plural}?viewId=${viewId}&list=scope`);
     await rows.first().waitFor();
+    reads.length = 0;
   };
   const press = async (...keys) => {
     for (const key of keys) await page.keyboard.press(key);
@@ -37,12 +38,209 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   };
   const editor = page.getByPlaceholder('Job Title', { exact: true });
   const ticked = rows.locator('[aria-checked="true"]');
+  const editing = page.getByTestId('editable-cell-edit-mode-container');
+  const scroller = rows.first().locator('../..');
+  const poll = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const reads = [];
+  let hold;
+  const isRead = (request) =>
+    /query FindOne(Person|Project|Company)\b/.test(request.postData());
+  await page.route('**/graphql', async (route) => {
+    if (isRead(route.request())) {
+      reads.push(route.request());
+      await hold?.promise;
+    }
+    await route.fallback();
+  });
+  const finishReads = async () => {
+    await Promise.all(
+      reads.map(async (request) => (await request.response())?.finished()),
+    );
+    await paint();
+  };
+  const waitForRead = async () => {
+    const id = await focused.evaluate(
+      (element) =>
+        element.closest('[data-scope-list-row]').dataset.scopeListRow,
+    );
+    const matches = (request) =>
+      isRead(request) && request.postDataJSON().variables.objectRecordId === id;
+    const request =
+      reads.findLast(matches) ?? (await page.waitForRequest(matches));
+    await (await request.response()).finished();
+    await paint();
+  };
+  const focusColumn = async (view, column) => {
+    await open(view);
+    await press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
+    await at(0, column);
+    if (!hold) await waitForRead();
+  };
+  const checkNoEdit = async () => {
+    await paint();
+    await finishReads();
+    assert.deepEqual(updates, []);
+    assert.equal(await editing.count(), 0);
+  };
+  const duringRead = async (start, keys) => {
+    hold = Promise.withResolvers();
+    await start();
+    const request = reads.at(-1) ?? (await page.waitForRequest(isRead));
+    await keys();
+    hold.resolve();
+    hold = undefined;
+    await (await request.response())?.finished();
+    await paint();
+  };
+
+  for (const keys of [
+    ['Enter'],
+    ['h'],
+    ['Delete'],
+    ['Backspace'],
+    ['Enter', 'h', 'Backspace'],
+    ['a', 'Control+a', 'Backspace'],
+    ['a', 'b', 'ArrowLeft', 'Backspace'],
+    ['Enter', '1', '2', '3'],
+  ]) {
+    await duringRead(
+      () => focusColumn('people-narrow', 2),
+      () => press(...keys),
+    );
+    await checkNoEdit();
+    await at(
+      0,
+      keys.includes('ArrowLeft') ? 1 : keys.includes('Control+a') ? 3 : 2,
+    );
+  }
+
+  const sendCharacter = (key, code) =>
+    page.evaluate(
+      ([key, code]) => {
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            code,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        return document.activeElement?.value;
+      },
+      [key, code],
+    );
+  await duringRead(
+    () => focusColumn('people-narrow', 2),
+    async () => {
+      await sendCharacter('🌱', 'KeyA');
+      await press('Backspace');
+    },
+  );
+  await checkNoEdit();
+
+  await duringRead(
+    () => focusColumn('projects-a', 2),
+    () => page.keyboard.type('1,234'),
+  );
+  await checkNoEdit();
+  // The mask must own the input before the first keydown returns.
+  assert.equal(await sendCharacter('1', 'Digit1'), '1');
+  await page.keyboard.type(',234');
+  const amount = page.getByPlaceholder('Currency', { exact: true });
+  assert.equal(await amount.inputValue(), '1,234');
+  const project = await rows.first().getAttribute('data-scope-list-row');
+  await press('Enter');
+  await editing.waitFor({ state: 'detached' });
+  await paint();
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].idToUpdate, project);
+  assert.equal(updates[0].input.budget.amountMicros, 1234000000);
+  updates.length = 0;
+
+  await open('people-narrow');
+  const title = rows.first().locator(':scope > div').nth(2);
+  const original = await title.innerText();
+  await duringRead(
+    () => title.click(),
+    () => press('h', 'ArrowLeft', 'Backspace', 'Enter'),
+  );
+  assert.equal(await editor.inputValue(), original);
+  await press('Escape');
+  await checkNoEdit();
+
+  await open('people-narrow');
+  await scroller.evaluate((element) => {
+    element.style.height = '330px';
+    element.scrollTop = 15 * 33;
+  });
+  await paint();
+  const bottom = page.locator(
+    `[data-scope-list-row][style*="top: ${24 * 33}px"]`,
+  );
+  const bottomId = await bottom.getAttribute('data-scope-list-row');
+  await bottom.locator(':scope > div').nth(2).click();
+  await editor.fill('Solaro');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await paint();
+  assert.equal(await editor.inputValue(), 'Solaro');
+  await page.route('**/scope/api/records.find', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (route.request().postDataJSON().deletedSince)
+      data.deleted = Array(2000).fill(data.rows[0]?.id);
+    else data.rows.unshift(data.rows.pop());
+    await route.fulfill({ response, json: data });
+  });
+  await poll();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-scope-list-header]').parentElement
+        .parentElement.scrollTop ===
+      16 * 33,
+  );
+  await paint();
+  assert.equal(await editor.inputValue(), 'Solaro');
+  assert.deepEqual(updates, []);
+  await press('Escape');
+  await editing.waitFor({ state: 'detached' });
+  await paint();
+  assert.deepEqual(updates, [
+    { idToUpdate: bottomId, input: { jobTitle: 'Solaro' } },
+  ]);
+  updates.length = 0;
+  await page.unroute('**/scope/api/records.find');
+
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.width, height: 430 });
+  await open('people-narrow');
+  await press('ArrowDown');
+  await waitForRead();
+  await press('Escape');
+  reads.length = 0;
+  await page.setViewportSize({ width: size.width, height: 1380 });
+  await paint();
+  assert.ok((await rows.count()) >= 38);
+  for (let index = 0; index < 38; index++)
+    await page.keyboard.down('ArrowDown');
+  await page.keyboard.up('ArrowDown');
+  assert.equal(reads.length, 0);
+  await at(37);
+  await waitForRead();
+  assert.equal(reads.length, 1);
+  await page.setViewportSize(size);
+  console.log(
+    'Read ahead, cold keys, currency, click, bottom-row draft, resize and held arrows passed.',
+  );
+
   await open('people-narrow');
   await press('ArrowRight');
   assert.equal(await focused.count(), 0);
   await press('ArrowUp', 'ArrowDown', 'Shift+Enter');
   await at(0);
-  const scroller = rows.first().locator('../..');
   await scroller.evaluate((element) => {
     element.scrollTop = 6 * 33;
   });
@@ -93,6 +291,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.locator(`[data-scope-list-row="${id}"]`).waitFor();
   await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
   await at(0, 2);
+  await waitForRead();
   await press('Control+c', 'Meta+c', 'F2', 'Home');
   await press('Enter');
   await editor.waitFor();
@@ -103,23 +302,31 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.keyboard.type('xerox');
   await editor.waitFor();
   assert.equal(await editor.inputValue(), 'xerox');
+  reads.length = 0;
   await press('Tab');
   assert.equal(await ticked.count(), 0);
   await at(1, 0);
   await rows.first().getByText('xerox', { exact: true }).waitFor();
-  await press('ArrowLeft', 'Delete');
+  await press('ArrowLeft');
+  await waitForRead();
+  reads.length = 0;
+  await press('Delete');
   await rows
     .first()
     .getByText('xerox', { exact: true })
     .waitFor({ state: 'detached' });
+  await waitForRead();
   await press('Shift+KeyX');
   await editor.waitFor();
   assert.equal(await editor.inputValue(), 'X');
+  reads.length = 0;
   await press('Enter');
   assert.equal(await ticked.count(), 0);
   await at(1, 2);
   await rows.first().getByText('X', { exact: true }).waitFor();
-  await press('ArrowUp', 'Backspace');
+  await press('ArrowUp');
+  await waitForRead();
+  await press('Backspace');
   await rows
     .first()
     .getByText('X', { exact: true })
@@ -137,8 +344,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Escape');
   await at(0, 2);
 
-  const poll = () =>
-    page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const update = async (jobTitle) => {
     await graphql(
       'mutation ($id: UUID!, $data: PersonUpdateInput!) { updatePerson(id:$id,data:$data) { id } }',
@@ -147,9 +352,12 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await poll();
     await focused.getByText(jobTitle, { exact: true }).waitFor();
   };
+  reads.length = 0;
   await update('Tavilo');
+  await waitForRead();
   await press('Enter');
   await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'Tavilo');
   const { createPerson } = await graphql(
     'mutation { createPerson(data: {name:{firstName:"Nuvella"}, jobTitle:"Designer", position:-9500}) {id} }',
   );
@@ -163,16 +371,9 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await focused.waitFor({ state: 'detached' });
   await press('x', 'q');
   assert.equal(await ticked.count(), 0);
-  await open('people');
-  await press('ArrowDown', 'Enter', ...Array(6).fill('ArrowRight'));
-  await at(0, 6);
+  await focusColumn('people', 6);
   for (const key of ['q', 'Enter', 'Backspace', 'Delete']) {
-    await Promise.all([
-      page.waitForResponse((response) =>
-        response.request().postData()?.includes('query FindOnePerson'),
-      ),
-      press(key),
-    ]);
+    await press(key);
     await paint();
     await at(0, 6);
   }
@@ -197,33 +398,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await at(0);
   }
   updates.length = 0;
-  const focusColumn = async (view, column) => {
-    await open(view);
-    await press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
-    await at(0, column);
-  };
-  const editing = page.getByTestId('editable-cell-edit-mode-container');
-  const reads = [];
-  let hold;
-  await page.route('**/graphql', async (route) => {
-    if (/query FindOne(Person|Project)/.test(route.request().postData())) {
-      reads.push(route.request());
-      await hold?.promise;
-    }
-    await route.fallback();
-  });
-
-  const finishReads = async () => {
-    await Promise.all(reads.splice(0).map((request) => request.response()));
-    await paint();
-  };
-  const checkNoEdit = async () => {
-    await paint();
-    await finishReads();
-    assert.deepEqual(updates, []);
-    assert.equal(await editing.count(), 0);
-  };
-
   await focusColumn('projects-a', 3);
   await page.evaluate(() =>
     document.body.appendChild(document.createElement('button')).focus(),
@@ -260,25 +434,16 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Delete');
   await checkNoEdit();
 
-  const typeDuringRead = async (whileReading) => {
-    hold = Promise.withResolvers();
-    const reading = page.waitForRequest((request) =>
-      request.postData()?.includes('query FindOnePerson'),
-    );
-    await press('a');
-    await reading;
-    await whileReading();
-    hold.resolve();
-    hold = undefined;
-    await finishReads();
-  };
-  await focusColumn('people-narrow', 2);
-  await typeDuringRead(async () => {
-    await scroller.evaluate((element) => {
-      element.scrollTop = 6 * 33;
-    });
-    await press('b');
-  });
+  await duringRead(
+    () => focusColumn('people-narrow', 2),
+    async () => {
+      await press('a');
+      await scroller.evaluate((element) => {
+        element.scrollTop = 6 * 33;
+      });
+      await press('b');
+    },
+  );
   await press('Enter');
   await checkNoEdit();
 
@@ -309,6 +474,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await focusColumn('people-narrow', 2);
     if (key === 'x') await press('Escape');
     await press(...Array(9).fill('ArrowDown'));
+    await waitForRead();
     await scroller.evaluate((element) => {
       element.style.height = '330px';
       // Headless Chromium uses overlay scrollbars. Reserve a real scrollbar's 15 px.
@@ -338,18 +504,21 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Tab');
   await checkCancelled();
 
-  await focusColumn('people-narrow', 2);
-  await typeDuringRead(async () => {
-    await press('b');
-    await scroll(6 * 33);
-    await scroll(0);
-    await press('Backspace');
-  });
+  await duringRead(
+    () => focusColumn('people-narrow', 2),
+    async () => {
+      await press('a', 'b');
+      await scroll(6 * 33);
+      await scroll(0);
+      await press('Backspace');
+    },
+  );
   await checkCancelled();
 
   await focusColumn('people-narrow', 2);
   await press(...Array(8).fill('ArrowDown'));
   await at(8, 2);
+  await waitForRead();
   await press('a');
   await editor.waitFor();
   await scroller.evaluate((element) => {
@@ -427,8 +596,9 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
 
   await focusColumn('people-narrow', 2);
   const target = await rows.first().getAttribute('data-scope-list-row');
-  await typeDuringRead(async () => {
-    await press('b');
+  await press('a', 'b');
+  await editor.waitFor();
+  {
     const { createPerson } = await graphql(
       'mutation { createPerson(data: {name:{firstName:"Nuvoro"}, position:-9600}) {id} }',
     );
@@ -436,7 +606,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await page.locator(`[data-scope-list-row="${createPerson.id}"]`).waitFor();
     await at(1, 2);
     await press('Backspace');
-  });
+  }
   assert.deepEqual(updates, []);
   await editor.waitFor();
   assert.equal(await editor.inputValue(), 'a');

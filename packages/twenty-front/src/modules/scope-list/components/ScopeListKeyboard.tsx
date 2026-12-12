@@ -1,8 +1,7 @@
-import { useStore } from 'jotai';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Key } from 'ts-key-enum';
-import { doNotTranslate } from 'twenty-shared/i18n';
+import { useDebounce } from 'use-debounce';
 import { isDefined } from 'twenty-shared/utils';
 
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
@@ -11,10 +10,11 @@ import { useSelectAllRecords } from '@/object-record/record-selection/hooks/useS
 import { useToggleRecordSelection } from '@/object-record/record-selection/hooks/useToggleRecordSelection';
 import { useRecordTableMoveFocusedCell } from '@/object-record/record-table/hooks/useRecordTableMoveFocusedCell';
 import { useRecordTableMoveFocusedRow } from '@/object-record/record-table/hooks/useRecordTableMoveFocusedRow';
+import { ScopeListCellEditor } from '@/scope-list/components/ScopeListCellEditor';
 import {
-  ScopeListCellEditor,
-  hasScopeListCellEditorOpened,
-} from '@/scope-list/components/ScopeListCellEditor';
+  ScopeListRecordReadEffect,
+  type ScopeListRead,
+} from '@/scope-list/components/ScopeListRecordReadEffect';
 import {
   useScopeListFocus,
   type ScopeListWindow,
@@ -23,7 +23,6 @@ import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight
 import { isScopeListTargetVisible } from '@/scope-list/utils/isScopeListTargetVisible';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
-import { currentFocusIdSelector } from '@/ui/utilities/focus/states/currentFocusIdSelector';
 import { useHotkeysOnFocusedElement } from '@/ui/utilities/hotkey/hooks/useHotkeysOnFocusedElement';
 import { isNonTextWritingKey } from '@/ui/utilities/hotkey/utils/isNonTextWritingKey';
 
@@ -56,8 +55,14 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
   const { toggleRecordSelection } = useToggleRecordSelection();
   const { selectAllRecords } = useSelectAllRecords();
   const { openRecordInSidePanel } = useOpenRecordInSidePanel();
-  const [draft, setDraft] = useState<string>();
-  const store = useStore();
+  const click = isDefined(editedCell?.key) ? undefined : editedCell;
+  const row = click
+    ? props.rows.find((item) => item.id === click.recordId)
+    : props.rows[rowIndex];
+  // Unchanged rows keep their identity through polls. A replacement needs a fresh read.
+  const [restedRow] = useDebounce(row, 120);
+  const [ready, setReady] = useState<ScopeListRead>();
+  const waitingForClick = isDefined(click) && ready?.click !== click;
 
   // Tab can leave a button or link focused after its panel leaves Twenty's focus stack.
   const ownsTarget = (target: EventTarget | null) =>
@@ -69,21 +74,14 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     enableOnFormTags: false,
     enableOnContentEditable: false,
     ignoreEventWhen: (event: KeyboardEvent) =>
-      !ownsTarget(event.target) || !ownsTarget(document.activeElement),
+      isDefined(editedCell) ||
+      !ownsTarget(event.target) ||
+      !ownsTarget(document.activeElement),
   };
 
   const editorFocus = useRef<Element>(null);
-  const isCurrentTarget = (target: ScopeListCellClick) =>
-    ownsTarget(document.activeElement) &&
-    isScopeListTargetVisible(props, target.element) &&
-    (!isDefined(target.key) ||
-      (target.recordId === recordId &&
-        target.fieldMetadataItemId ===
-          columns[columnIndex]?.fieldMetadataItem.id &&
-        store.get(currentFocusIdSelector.atom) === focusId &&
-        target.element.hasAttribute('data-scope-focus')));
-
-  useLayoutEffect(() => {
+  // The parent restores scroll in a layout effect after a poll. Only the final rectangle matters.
+  useEffect(() => {
     if (!isDefined(recordId) && !editedCell) return;
     const target =
       editedCell?.element ??
@@ -96,8 +94,7 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     let clicking = false;
     const pointerDown = (event: PointerEvent) => {
       if (event.target === scroller) return;
-      if (editedCell && hasScopeListCellEditorOpened(editedCell))
-        clicking = true;
+      if (editedCell && !waitingForClick) clicking = true;
       else cancel();
     };
     const pointerUp = () => {
@@ -118,15 +115,12 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       }
     };
     check();
-    const observer = new ResizeObserver(() => check());
-    observer.observe(scroller);
     scroller.addEventListener('scroll', check);
     document.addEventListener('focusin', check);
     document.addEventListener('keydown', check, true);
     document.addEventListener('pointerdown', pointerDown, true);
     document.addEventListener('pointerup', pointerUp, true);
     return () => {
-      observer.disconnect();
       scroller.removeEventListener('scroll', check);
       document.removeEventListener('focusin', check);
       document.removeEventListener('keydown', check, true);
@@ -137,18 +131,6 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
 
   const handleKey = (event: KeyboardEvent) => {
     const { key, ctrlKey, metaKey, shiftKey } = event;
-    if (isDefined(editedCell) && !hasScopeListCellEditorOpened(editedCell)) {
-      // The record may still be on the wire when the next character arrives.
-      if (isDefined(editedCell.key) && isDefined(draft)) {
-        if (key === Key.Backspace) return setDraft(draft.slice(0, -1));
-        if (!ctrlKey && !metaKey && !isNonTextWritingKey(key))
-          return setDraft(draft + key);
-        if (key === Key.Delete || key === Key.Enter) return;
-      }
-      onEditDone(editedCell);
-      // A cancelled draft may yield to navigation, but Backspace must never become a clear.
-      if (!key.startsWith(doNotTranslate('Arrow'))) return;
-    }
     if ((ctrlKey || metaKey) && key !== Key.Enter) return selectAllRecords();
     if (key === Key.Escape) {
       if (cell) restoreRecordTableRowFocusFromCellPosition();
@@ -190,16 +172,18 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       toggleRecordSelection({ recordId, shouldSelectRange: shiftKey });
     } else if (!cell) {
       focusRecordTableCell({ row: rowIndex, column: 0 });
-    } else {
-      setDraft(isNonTextWritingKey(key) ? undefined : key);
-      onCellClick({
-        recordId,
-        columnIndex,
-        element,
-        isOnChip: false,
-        fieldMetadataItemId: columns[columnIndex].fieldMetadataItem.id,
-        key,
-      });
+    } else if (ready?.row === row) {
+      // The next key belongs to the real input, including its caret, selection and mask.
+      flushSync(() =>
+        onCellClick({
+          recordId,
+          columnIndex,
+          element,
+          isOnChip: false,
+          fieldMetadataItemId: columns[columnIndex].fieldMetadataItem.id,
+          key,
+        }),
+      );
     }
   };
 
@@ -244,32 +228,51 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     options: { ...options, preventDefault: false },
   });
 
-  return isDefined(editedCell) ? (
-    // React focus events follow the editor through both its floating portal and nested pickers.
-    <div
-      style={{ display: 'contents' }}
-      onFocusCapture={(event) => {
-        editorFocus.current = event.target;
-      }}
-      onBlurCapture={() => {
-        editorFocus.current = null;
-      }}
-    >
-      <ScopeListCellEditor
-        key={`${editedCell.recordId}:${editedCell.fieldMetadataItemId}`}
-        initialValue={isDefined(editedCell.key) ? draft : undefined}
-        isCurrentTarget={isCurrentTarget}
-        cell={editedCell}
-        onDone={onEditDone}
-        onMoveFocus={(direction) => {
-          // The editor moves synchronously on close, before the uncovered cell can follow a reordered row.
-          if (rowIndex < 0 || columnIndex < 0) return;
-          if (cell?.row !== rowIndex || cell.column !== columnIndex) {
-            focusRecordTableCell({ row: rowIndex, column: columnIndex });
-          }
-          moveFocus(direction);
-        }}
-      />
-    </div>
-  ) : null;
+  return (
+    <>
+      {row &&
+        (waitingForClick || (row === restedRow && ready?.row !== row)) && (
+          <ScopeListRecordReadEffect
+            row={row}
+            click={click}
+            onReady={(read) => {
+              if (
+                click &&
+                (!ownsTarget(document.activeElement) ||
+                  !isScopeListTargetVisible(props, click.element))
+              )
+                return onEditDone(click);
+              setReady(read);
+            }}
+            onError={onEditDone}
+          />
+        )}
+      {isDefined(editedCell) && !waitingForClick && (
+        // React focus events follow the editor through both its floating portal and nested pickers.
+        <div
+          style={{ display: 'contents' }}
+          onFocusCapture={(event) => {
+            editorFocus.current = event.target;
+          }}
+          onBlurCapture={() => {
+            editorFocus.current = null;
+          }}
+        >
+          <ScopeListCellEditor
+            key={`${editedCell.recordId}:${editedCell.fieldMetadataItemId}`}
+            cell={editedCell}
+            onDone={onEditDone}
+            onMoveFocus={(direction) => {
+              // The editor moves synchronously on close, before the uncovered cell can follow a reordered row.
+              if (rowIndex < 0 || columnIndex < 0) return;
+              if (cell?.row !== rowIndex || cell.column !== columnIndex) {
+                focusRecordTableCell({ row: rowIndex, column: columnIndex });
+              }
+              moveFocus(direction);
+            }}
+          />
+        </div>
+      )}
+    </>
+  );
 };

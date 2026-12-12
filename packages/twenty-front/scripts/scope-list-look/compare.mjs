@@ -174,6 +174,8 @@ export const compare = async ({ context, origin, views, out }) => {
         );
       }
     }
+    // Playwright's clock spans the context. Later keyboard checks need elapsed time for read ahead.
+    await page.clock.setSystemTime(new Date());
     await page.close();
   }
   return isClean;

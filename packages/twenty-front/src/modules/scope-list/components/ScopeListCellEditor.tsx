@@ -1,11 +1,10 @@
-import { useStore } from 'jotai';
-import { useContext, useEffect, useLayoutEffect, useState } from 'react';
+import { useAtomValue, useStore } from 'jotai';
+import { useContext, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Key } from 'ts-key-enum';
 import { isDefined } from 'twenty-shared/utils';
 
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
-import { useLazyFindOneRecord } from '@/object-record/hooks/useLazyFindOneRecord';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { useClearField } from '@/object-record/record-field/ui/hooks/useClearField';
@@ -14,10 +13,8 @@ import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/us
 import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
 import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
-import { useRelevantRecordsGqlFields } from '@/object-record/record-field/hooks/useRelevantRecordsGqlFields';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { useRecordRestrictedFieldNames } from '@/object-record/record-store/hooks/useRecordRestrictedFieldNames';
-import { useUpsertRecordsInStore } from '@/object-record/record-store/hooks/useUpsertRecordsInStore';
 import { RecordTableComponentInstance } from '@/object-record/record-table/components/RecordTableComponentInstance';
 import { RecordTableContextProvider } from '@/object-record/record-table/components/RecordTableContextProvider';
 import { TABLE_Z_INDEX } from '@/object-record/record-table/constants/TableZIndex';
@@ -40,7 +37,7 @@ import { type MoveFocusDirection } from '@/object-record/record-table/types/Move
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
-import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
 import { FieldMetadataType } from '~/generated-metadata/graphql';
 
 // These are the types useInitDraftValue can seed from a keystroke. Other editors start with the saved value.
@@ -56,9 +53,7 @@ const TYPED_DRAFT_TYPES = [
 ];
 
 type ScopeListCellEditorProps = {
-  isCurrentTarget: (cell: ScopeListCellClick) => boolean;
   cell: ScopeListCellClick;
-  initialValue?: string;
   onMoveFocus: (direction: MoveFocusDirection) => void;
   // Names its click, so a click that has since been replaced cannot close the editor that replaced it
   onDone: (cell: ScopeListCellClick) => void;
@@ -66,36 +61,29 @@ type ScopeListCellEditorProps = {
 
 type ScopeListCellEditModeProps = Pick<
   ScopeListCellEditorProps,
-  'cell' | 'onDone' | 'initialValue' | 'isCurrentTarget'
+  'cell' | 'onDone'
 >;
 
-// Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
-const readClicks = new WeakSet<ScopeListCellClick>();
+// StrictMode mounts twice, but a Boolean must toggle once.
 const openedClicks = new WeakSet<ScopeListCellClick>();
 
 export const hasScopeListCellEditorOpened = (cell: ScopeListCellClick) =>
   openedClicks.has(cell);
 
-type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
-
-// Opens the clicked cell as the table's click does, once its field context is known: the table's rules decide
-// whether it opens the record, an editor, or nothing; a boolean toggles, as the table's inline input does
 const ScopeListCellEditMode = ({
   cell,
   onDone,
-  initialValue,
-  isCurrentTarget,
 }: ScopeListCellEditModeProps) => {
   const store = useStore();
-  const { recordTableId } = useRecordTableContextOrThrow();
   const { openTableCell } = useOpenRecordTableCellFromCell();
   const { fieldDefinition, isRecordFieldReadOnly } = useContext(FieldContext);
   const clearField = useClearField();
   const isFieldClearable = useIsFieldClearable();
   const toggleEditOnlyInput = useToggleEditOnlyInput();
-  const recordTableCellEditModePosition = useAtomComponentStateValue(
+  const editPosition = useAtomComponentStateCallbackState(
     recordTableCellEditModePositionComponentState,
   );
+  const position = useAtomValue(editPosition);
   const inputId = useAvailableComponentInstanceIdOrThrow(
     RecordFieldComponentInstanceContext,
   );
@@ -103,10 +91,10 @@ const ScopeListCellEditMode = ({
   // The table recreates the callback on each keystroke. Close once, including on fallback or removal.
   const [closeOnUnmount] = useState(() => closeTableCell);
   useLayoutEffect(() => {
-    if (isDefined(recordTableCellEditModePosition)) return closeOnUnmount;
-  }, [recordTableCellEditModePosition, closeOnUnmount]);
+    if (isDefined(position)) return closeOnUnmount;
+  }, [position, closeOnUnmount]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (openedClicks.has(cell)) {
       return;
     }
@@ -114,7 +102,7 @@ const ScopeListCellEditMode = ({
     openedClicks.add(cell);
 
     if (
-      !isCurrentTarget(cell) ||
+      !cell.element.isConnected ||
       (isDefined(cell.key) && isRecordFieldReadOnly)
     ) {
       return onDone(cell);
@@ -138,29 +126,17 @@ const ScopeListCellEditMode = ({
     }
 
     openTableCell(
-      TYPED_DRAFT_TYPES.includes(fieldDefinition.type)
-        ? initialValue
+      cell.key !== Key.Enter && TYPED_DRAFT_TYPES.includes(fieldDefinition.type)
+        ? cell.key
         : undefined,
     );
 
-    const isEditing = isDefined(
-      store.get(
-        recordTableCellEditModePositionComponentState.atomFamily({
-          instanceId: recordTableId,
-        }),
-      ),
-    );
-
-    if (!isEditing) {
-      onDone(cell);
-    }
+    if (!isDefined(store.get(editPosition))) onDone(cell);
   }, [
     cell,
-    isCurrentTarget,
-    initialValue,
     fieldDefinition,
     isRecordFieldReadOnly,
-    recordTableId,
+    editPosition,
     store,
     toggleEditOnlyInput,
     clearField,
@@ -169,7 +145,7 @@ const ScopeListCellEditMode = ({
     onDone,
   ]);
 
-  if (!isDefined(recordTableCellEditModePosition)) {
+  if (!isDefined(position)) {
     return null;
   }
 
@@ -189,12 +165,12 @@ const ScopeListCellEditMode = ({
   );
 };
 
+type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
+
 const ScopeListCellEditorContexts = ({
   cell,
   onDone,
   onMoveFocus,
-  initialValue,
-  isCurrentTarget,
 }: ScopeListCellEditorContextsProps) => {
   const { recordTableId, objectMetadataItem, visibleRecordFields } =
     useRecordTableContextOrThrow();
@@ -248,12 +224,7 @@ const ScopeListCellEditorContexts = ({
       >
         <RecordTableCellContext.Provider value={{ recordField, columnIndex }}>
           <RecordTableCellFieldContextWrapper recordField={recordField}>
-            <ScopeListCellEditMode
-              cell={cell}
-              initialValue={initialValue}
-              isCurrentTarget={isCurrentTarget}
-              onDone={onDone}
-            />
+            <ScopeListCellEditMode cell={cell} onDone={onDone} />
           </RecordTableCellFieldContextWrapper>
         </RecordTableCellContext.Provider>
       </RecordTableRowContextProvider>
@@ -261,49 +232,9 @@ const ScopeListCellEditorContexts = ({
   );
 };
 
-// One clicked cell at a time is handed to the table's own editor, under the table's own contexts. The editor reads
-// the record from the record store, which the list does not fill, so the record is read first, with the table's fields.
-export const ScopeListCellEditor = ({
-  cell,
-  onDone,
-  onMoveFocus,
-  initialValue,
-  isCurrentTarget,
-}: ScopeListCellEditorProps) => {
-  const {
-    recordIndexId,
-    objectNameSingular,
-    objectMetadataItem,
-    viewBarInstanceId,
-  } = useRecordIndexContextOrThrow();
-  const recordGqlFields = useRelevantRecordsGqlFields({ objectMetadataItem });
-  const { findOneRecord } = useLazyFindOneRecord({
-    objectNameSingular,
-    recordGqlFields,
-    fetchPolicy: 'network-only',
-  });
-  const { upsertRecordsInStore } = useUpsertRecordsInStore();
-  const [isRecordRead, setIsRecordRead] = useState(false);
-
-  useEffect(() => {
-    if (readClicks.has(cell)) {
-      return;
-    }
-
-    readClicks.add(cell);
-    findOneRecord({
-      objectRecordId: cell.recordId,
-      onCompleted: (record) => {
-        // The query already selected these fields. Filtering twice turns empty relation arrays into objects.
-        upsertRecordsInStore({ partialRecords: [record] });
-        setIsRecordRead(true);
-      },
-    }).catch(() => onDone(cell));
-  }, [cell, findOneRecord, upsertRecordsInStore, onDone]);
-
-  if (!isRecordRead) {
-    return null;
-  }
+export const ScopeListCellEditor = (props: ScopeListCellEditorProps) => {
+  const { recordIndexId, objectNameSingular, viewBarInstanceId } =
+    useRecordIndexContextOrThrow();
 
   return (
     <RecordTableComponentInstance recordTableId={recordIndexId}>
@@ -313,11 +244,9 @@ export const ScopeListCellEditor = ({
         objectNameSingular={objectNameSingular}
       >
         <ScopeListCellEditorContexts
-          cell={cell}
-          onDone={onDone}
-          initialValue={initialValue}
-          isCurrentTarget={isCurrentTarget}
-          onMoveFocus={onMoveFocus}
+          cell={props.cell}
+          onDone={props.onDone}
+          onMoveFocus={props.onMoveFocus}
         />
       </RecordTableContextProvider>
     </RecordTableComponentInstance>
