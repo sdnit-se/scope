@@ -17,7 +17,7 @@ const FIELDS: &str = r#"SELECT f.name, f.label, f.type AS kind, f.options::text 
   CASE WHEN a."universalIdentifier" = $3 THEN '' ELSE '_' END || o."nameSingular" AS object_table,
   f.id = o."labelIdentifierFieldMetadataId" AS is_label, f.settings ->> 'relationType' AS relation,
   bf.name AS back, bf.settings ->> 'joinColumnName' AS back_column,
-  t."isSystem" AS target_system, ti.name AS target_image, ti.type AS target_image_kind
+  t."isSystem" AS target_system, ti.name AS target_image, ti.type AS target_image_kind, j.ends::text AS ends
 FROM core."objectMetadata" o
 JOIN core.application a ON a.id = o."applicationId"
 JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id AND {f}
@@ -26,10 +26,22 @@ LEFT JOIN core.application ta ON ta.id = t."applicationId"
 LEFT JOIN core."fieldMetadata" tl ON tl.id = t."labelIdentifierFieldMetadataId"
 LEFT JOIN core."fieldMetadata" bf ON bf.id = f."relationTargetFieldMetadataId"
 LEFT JOIN core."fieldMetadata" ti ON ti.id = t."imageIdentifierFieldMetadataId" AND {ti}
+LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('object', ft."nameSingular",
+    'table', CASE WHEN fa."universalIdentifier" = $3 THEN '' ELSE '_' END || ft."nameSingular",
+    'column', jf.settings ->> 'joinColumnName', 'via', jf.name, 'label', fl.name, 'label_kind', fl.type,
+    'image', fi.name, 'image_kind', fi.type, 'system', ft."isSystem") ORDER BY jf.name) AS ends
+  FROM core."fieldMetadata" jm
+  JOIN core."fieldMetadata" jf ON jf."objectMetadataId" = jm."objectMetadataId" AND (jf.id = jm.id OR jf."morphId" = jm."morphId") AND {jf}
+  JOIN core."objectMetadata" ft ON ft.id = jf."relationTargetObjectMetadataId" AND {ft}
+  JOIN core.application fa ON fa.id = ft."applicationId"
+  LEFT JOIN core."fieldMetadata" fl ON fl.id = ft."labelIdentifierFieldMetadataId"
+  LEFT JOIN core."fieldMetadata" fi ON fi.id = ft."imageIdentifierFieldMetadataId" AND {fi}
+  WHERE jm.id::text = f.settings ->> 'junctionTargetFieldId' AND jm."objectMetadataId" = t.id AND jm.id <> bf.id AND {jm}
+    AND jf.settings ->> 'relationType' = 'MANY_TO_ONE') j ON f.settings ->> 'relationType' = 'ONE_TO_MANY'
 WHERE o."workspaceId" = $1 AND o."nameSingular" = $2 AND {o} AND NOT o."isSystem" AND (t.id IS NULL OR {t})
   AND f.type NOT IN ('TS_VECTOR', 'MORPH_RELATION') AND f.name NOT IN ('id', 'deletedAt')
   AND (f.type <> 'RELATION' OR f.settings ->> 'relationType' = 'MANY_TO_ONE'
-    OR f.settings ->> 'relationType' = 'ONE_TO_MANY' AND NOT t."isSystem" AND {bf})
+    OR f.settings ->> 'relationType' = 'ONE_TO_MANY' AND {bf} AND (NOT t."isSystem" OR j.ends IS NOT NULL))
 ORDER BY f."createdAt", f.name"#;
 
 const BUDGET: i64 = 2_000_000;
@@ -114,7 +126,17 @@ pub struct FindRecords {
     pub deleted_since: Option<String>,
 }
 
-fn rows(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+fn rows(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let open =
+        serde_json::json!({ "type": "object", "properties": {}, "additionalProperties": true });
+    let related = serde_json::json!({ "type": "object", "required": ["id", "name"], "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" },
+        "image": { "anyOf": [{ "type": "string" }, open, { "type": "array", "items": open }] },
+        "object": { "type": "string" } } });
+    let many = serde_json::json!({ "type": "object", "required": ["count", "first"], "properties": {
+        "count": { "type": "integer" }, "first": { "type": "array", "items": related.clone() } } });
+    generator.definitions_mut().insert("Related".to_owned(), related);
+    generator.definitions_mut().insert("RelatedMany".to_owned(), many);
     schemars::json_schema!({ "type": "array", "items": { "type": "object", "required": ["id"],
         "properties": { "id": { "type": "string" } }, "additionalProperties": true } })
 }
@@ -185,7 +207,25 @@ struct Meta {
     target_system: Option<bool>,
     target_image: Option<String>,
     target_image_kind: Option<String>,
+    ends: Option<String>,
     #[sqlx(skip)]
+    image_shown: bool,
+    #[sqlx(skip)]
+    far: Vec<Far>,
+}
+
+#[derive(Deserialize)]
+struct Far {
+    object: String,
+    table: String,
+    column: String,
+    via: String,
+    label: Option<String>,
+    label_kind: Option<String>,
+    image: Option<String>,
+    image_kind: Option<String>,
+    system: bool,
+    #[serde(skip)]
     image_shown: bool,
 }
 
@@ -238,6 +278,23 @@ fn ordered(expression: &str) -> String {
     format!(r#"nullif(btrim({expression}), '') COLLATE "sv-x-icu""#)
 }
 
+fn named(label: &str, kind: Option<&str>, alias: &str) -> Option<String> {
+    Some(if kind == Some("FULL_NAME") {
+        let part = |suffix| quoted(&format!("{label}{suffix}"));
+        format!("concat_ws(' ', {alias}.{}, {alias}.{})", part("FirstName")?, part("LastName")?)
+    } else {
+        format!("{alias}.{}::text", quoted(label)?)
+    })
+}
+
+fn picture(shown: bool, image: Option<&str>, kind: Option<&str>, alias: &str) -> String {
+    image
+        .zip(kind)
+        .filter(|_| shown)
+        .and_then(|(name, kind)| value(kind, name, alias))
+        .unwrap_or_else(|| "NULL::jsonb".to_owned())
+}
+
 impl Meta {
     fn column(&self, index: usize) -> Option<Column> {
         let own = format!("t.{}", quoted(&self.name)?);
@@ -254,13 +311,14 @@ impl Meta {
             text: None,
             join: None,
         };
-        let image =
-            |alias: &str| match (self.image_shown, &self.target_image, &self.target_image_kind) {
-                (true, Some(name), Some(kind)) => {
-                    value(kind, name, alias).or(Some("NULL".to_owned()))
-                }
-                _ => Some("NULL".to_owned()),
-            };
+        let image = |alias: &str| {
+            picture(
+                self.image_shown,
+                self.target_image.as_deref(),
+                self.target_image_kind.as_deref(),
+                alias,
+            )
+        };
         if PARTS.iter().any(|(kind, _)| *kind == self.kind) {
             column.sort = match self.kind.as_str() {
                 "FULL_NAME" => Some((ordered(&full_name()?), "text")),
@@ -281,43 +339,61 @@ impl Meta {
             return Some(column);
         }
         match self.kind.as_str() {
-            "RELATION" if self.relation.as_deref() == Some("ONE_TO_MANY") => {
-                let label = self.target_label.as_deref()?;
-                let name = if self.target_label_kind.as_deref() == Some("FULL_NAME") {
-                    let part = |suffix| quoted(&format!("{label}{suffix}"));
-                    format!("concat_ws(' ', r.{}, r.{})", part("FirstName")?, part("LastName")?)
+            "RELATION" if self.many() => {
+                let back = quoted(self.back_column.as_deref()?)?;
+                let table = quoted(self.target_table.as_deref()?)?;
+                let rows = if self.ends.is_none() {
+                    let name = named(
+                        self.target_label.as_deref()?,
+                        self.target_label_kind.as_deref(),
+                        "r",
+                    )?;
+                    format!(
+                        r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, NULL AS object, {} AS sort
+    FROM {table} r WHERE r.{back} = t.id AND r."deletedAt" IS NULL"#,
+                        image("r"),
+                        ordered(&name)
+                    )
                 } else {
-                    format!("r.{}::text", quoted(label)?)
+                    let far = |far: &Far| {
+                        let name = match far.label.as_deref() {
+                            Some(label) => named(label, far.label_kind.as_deref(), "r")?,
+                            None => "''".to_owned(),
+                        };
+                        quoted(&far.object)?;
+                        Some(format!(
+                            r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, '{}' AS object, {} AS sort
+    FROM {table} j JOIN {} r ON r.id = j.{} AND r."deletedAt" IS NULL WHERE j.{back} = t.id AND j."deletedAt" IS NULL"#,
+                            picture(
+                                far.image_shown,
+                                far.image.as_deref(),
+                                far.image_kind.as_deref(),
+                                "r"
+                            ),
+                            far.object,
+                            ordered(&name),
+                            quoted(&far.table)?,
+                            quoted(&far.column)?
+                        ))
+                    };
+                    self.far.iter().map(far).collect::<Option<Vec<_>>>()?.join("\n    UNION ALL ")
                 };
                 column.value = format!(
                     r#"(SELECT CASE WHEN count(*) > 0 THEN jsonb_build_object('count', count(*), 'first',
-  jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'image', x.image) ORDER BY x.n) FILTER (WHERE x.n <= 5)) END
-  FROM (SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image,
-    row_number() OVER (ORDER BY {} NULLS LAST, r.id) AS n
-    FROM {} r WHERE r.{} = t.id AND r."deletedAt" IS NULL) x)"#,
-                    image("r")?,
-                    ordered(&name),
-                    quoted(self.target_table.as_deref()?)?,
-                    quoted(self.back_column.as_deref()?)?
+  jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'image', x.image, 'object', x.object) ORDER BY x.n) FILTER (WHERE x.n <= 5)) END
+  FROM (SELECT x.*, row_number() OVER (ORDER BY x.sort NULLS LAST, x.id) AS n FROM ({rows}) x) x)"#
                 );
             }
             "RELATION" => {
                 let alias = format!("r{index}");
-                let label = quoted(self.target_label.as_deref()?)?;
-                let name = if self.target_label_kind.as_deref() == Some("FULL_NAME") {
-                    let part =
-                        |suffix| quoted(&format!("{}{suffix}", self.target_label.as_deref()?));
-                    format!(
-                        "concat_ws(' ', {alias}.{}, {alias}.{})",
-                        part("FirstName")?,
-                        part("LastName")?
-                    )
-                } else {
-                    format!("{alias}.{label}::text")
-                };
+                let name = named(
+                    self.target_label.as_deref()?,
+                    self.target_label_kind.as_deref(),
+                    &alias,
+                )?;
                 column.value = format!(
                     "CASE WHEN {alias}.id IS NOT NULL THEN jsonb_build_object('id', {alias}.id, 'name', coalesce(btrim({name}), ''), 'image', {}) END",
-                    image(&alias)?
+                    image(&alias)
                 );
                 column.sort = Some((ordered(&name), "text"));
                 column.join = Some(format!(
@@ -352,6 +428,7 @@ impl Meta {
             && self.target.as_deref().is_none_or(|target| {
                 rights.reads_named(target, self.back.as_deref().filter(|_| self.many()))
             })
+            && (self.ends.is_none() || !self.far.is_empty())
     }
 
     fn many(&self) -> bool {
@@ -362,6 +439,10 @@ impl Meta {
 async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta>, Refusal> {
     let sql = FIELDS
         .replace("{ti}", &active("ti"))
+        .replace("{jm}", &active("jm"))
+        .replace("{jf}", &active("jf"))
+        .replace("{ft}", &active("ft"))
+        .replace("{fi}", &active("fi"))
         .replace("{bf}", &active("bf"))
         .replace("{o}", &active("o"))
         .replace("{f}", &active("f"))
@@ -382,19 +463,37 @@ async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta
         Some(_) if !rights.reads_named(object, None) => {
             Err(Refusal::new("forbidden", format!("Your role in Twenty may not read {object}.")))
         }
-        Some(_) => Ok(fields
+        Some(_) => fields
             .into_iter()
             .map(|mut field| {
+                field.far = match field.ends.as_deref() {
+                    Some(ends) => serde_json::from_str(ends).map_err(|_| Refusal::internal())?,
+                    None => Vec::new(),
+                };
+                field.far.retain(|far| {
+                    field
+                        .target
+                        .as_deref()
+                        .is_some_and(|join| rights.reads_named(join, Some(&far.via)))
+                        && rights.reads_named(&far.object, None)
+                });
+                for far in &mut field.far {
+                    far.image_shown = !far.system
+                        && far
+                            .image
+                            .as_deref()
+                            .is_some_and(|image| rights.reads_named(&far.object, Some(image)));
+                }
                 field.image_shown = field.target_system == Some(false)
                     && field
                         .target
                         .as_deref()
                         .zip(field.target_image.as_deref())
                         .is_some_and(|(target, image)| rights.reads_named(target, Some(image)));
-                field
+                Ok(field)
             })
-            .filter(|field| field.column(0).is_some())
-            .collect()),
+            .filter(|field| field.as_ref().map_or(true, |field| field.column(0).is_some()))
+            .collect(),
     }
 }
 

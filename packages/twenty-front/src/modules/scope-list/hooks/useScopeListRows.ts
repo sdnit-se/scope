@@ -6,10 +6,13 @@ import { isDefined } from 'twenty-shared/utils';
 import { OBJECT_RECORD_OPERATION_BROWSER_EVENT_NAME } from '@/browser-event/constants/ObjectRecordOperationBrowserEventName';
 import { type ObjectRecordOperationBrowserEventDetail } from '@/browser-event/types/ObjectRecordOperationBrowserEventDetail';
 import { dateLocaleState } from '@/localization/states/dateLocaleState';
+import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { formatDateString } from '@/object-record/record-field/ui/utils/formatDateString';
 import { formatDateTimeString } from '@/object-record/record-field/ui/utils/formatDateTimeString';
+import { getTargetObjectMetadataIdsFromField } from '@/object-record/record-field/ui/utils/junction/getTargetObjectMetadataIdsFromField';
+import { resolveJunctionConfig } from '@/object-record/record-field/ui/utils/junction/resolveJunctionConfig';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { buildScopeListCell } from '@/scope-list/utils/buildScopeListCell';
 import { callScope } from '@/scope-list/utils/callScope';
@@ -41,6 +44,7 @@ export const useScopeListRows = ({
   filters: Filter[];
 }): ScopeListRowsState => {
   const { dateFormat, timeFormat, timeZone } = useContext(UserContext);
+  const { objectMetadataItems } = useObjectMetadataItems();
   const { localeCatalog } = useAtomStateValue(dateLocaleState);
   const [state, setState] = useState<ScopeListRowsState>(LOADING);
 
@@ -68,12 +72,28 @@ export const useScopeListRows = ({
       ...new Set([...viewFields.map((field) => field.name), 'updatedAt']),
     ];
     // An edit to a related record changes this list's cells but not its records' updatedAt
+    // Through a join object (a note's targets) the cells also show the records it points at, as the table finds them
     const relatedObjectIds = new Set(
-      viewFields.flatMap((field) =>
-        isDefined(field.relation)
-          ? [field.relation.targetObjectMetadata.id]
-          : [],
-      ),
+      viewFields.flatMap((field) => {
+        if (!isDefined(field.relation)) {
+          return [];
+        }
+
+        const junctionConfig = resolveJunctionConfig({
+          settings: field.settings,
+          relationObjectMetadataId: field.relation.targetObjectMetadata.id,
+          relationTargetFieldMetadataId: field.relation.targetFieldMetadata.id,
+          sourceObjectMetadataId: objectMetadataItem.id,
+          objectMetadataItems,
+        });
+
+        return [
+          field.relation.targetObjectMetadata.id,
+          ...(junctionConfig?.targetFields ?? []).flatMap(
+            getTargetObjectMetadataIdsFromField,
+          ),
+        ];
+      }),
     );
 
     const formatDate = (
@@ -320,6 +340,7 @@ export const useScopeListRows = ({
     };
   }, [
     objectMetadataItem,
+    objectMetadataItems,
     fieldNames,
     filters,
     request,

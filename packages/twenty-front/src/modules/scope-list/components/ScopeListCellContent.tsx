@@ -31,6 +31,7 @@ import { ActorDisplay } from '@/ui/field/display/components/ActorDisplay';
 import { AvatarOrIcon } from '@/ui/field/display/components/internal/AvatarOrIcon/AvatarOrIcon';
 import { getActorSourceIcon } from '@/ui/field/display/utils/getActorSourceIcon';
 import { TimeZoneAbbreviation } from '@/ui/input/components/internal/date/components/TimeZoneAbbreviation';
+import { type Related, type RelatedMany } from '~/generated/scope';
 import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
 import { BooleanDisplay } from '@/ui/field/display/components/BooleanDisplay';
 import { CurrencyDisplay } from '@/ui/field/display/components/CurrencyDisplay';
@@ -169,12 +170,10 @@ const RecordAvatarChip = ({
   );
 };
 
-type RelatedRecord = { id: string; name: string; image?: unknown };
-
 // A relation is served as { id, name, image? }, image in the target's image field's own form; the chip's record
 // is rebuilt from it, and a member from the front end's list
 const relationRecord = (
-  value: RelatedRecord,
+  value: Related,
   targetNameSingular: string,
   context: ScopeListCellContext,
 ): ObjectRecord => {
@@ -252,31 +251,35 @@ export const ScopeListCellContent = ({
         return null;
       }
 
-      const isMember =
-        targetNameSingular === CoreObjectNameSingular.WorkspaceMember;
+      // Through a join object (a note's targets), each entry names its own object, and one cell can mix several
+      const toChip = (target: Related) => {
+        const objectNameSingular = target.object ?? targetNameSingular;
+        const isMember =
+          objectNameSingular === CoreObjectNameSingular.WorkspaceMember;
 
-      const toChip = (target: RelatedRecord) => (
-        <RecordAvatarChip
-          key={target.id}
-          objectNameSingular={targetNameSingular}
-          record={relationRecord(target, targetNameSingular, context)}
-          variant={isMember ? 'plain' : 'soft'}
-          onClick={
-            isMember
-              ? undefined
-              : () => context.openRelatedRecord(targetNameSingular, target.id)
-          }
-          context={context}
-        />
-      );
+        return (
+          <RecordAvatarChip
+            key={target.id}
+            objectNameSingular={objectNameSingular}
+            record={relationRecord(target, objectNameSingular, context)}
+            variant={isMember ? 'plain' : 'soft'}
+            onClick={
+              isMember
+                ? undefined
+                : () => context.openRelatedRecord(objectNameSingular, target.id)
+            }
+            context={context}
+          />
+        );
+      };
 
       // A one-to-many relation's first five, each at its own width and clipped by the cell, as the table draws them
       return fieldMetadataItem.relation?.type === RelationType.ONE_TO_MANY ? (
         <div className={tagsClassName}>
-          {((value as { first?: RelatedRecord[] }).first ?? []).map(toChip)}
+          {((value as Partial<RelatedMany>).first ?? []).map(toChip)}
         </div>
       ) : (
-        toChip(value as RelatedRecord)
+        toChip(value as Related)
       );
     }
     case FieldMetadataType.ACTOR: {
