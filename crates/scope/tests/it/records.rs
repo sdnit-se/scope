@@ -620,6 +620,7 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
         ("Blocknote", blocknote),
         ("Markdown", "\n  \n# Rubrik\nMer\n".to_owned()),
         ("Tiptap", "{trasig".to_owned()),
+        ("Tiptap", document(json!([paragraph("Alla tre")]))),
     ];
     for (index, (part, body)) in shapes.iter().enumerate() {
         let insert = format!(
@@ -627,6 +628,9 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
         );
         sqlx::query(AssertSqlSafe(insert)).bind(body).execute(&scope.admin).await.unwrap();
     }
+    let all_three = r#"UPDATE workspace_snapshot.note SET "bodyV2Blocknote" = '[{"type": "paragraph"}]', "bodyV2Markdown" = 'Alla tre'
+        WHERE title = 'Form 5'"#;
+    sqlx::raw_sql(all_three).execute(&scope.admin).await.unwrap();
     let read = |short: bool| {
         let input = json!({ "object": "note", "fields": ["title", "bodyV2"], "search": "Form", "short": short, "sort": { "field": "title" } });
         scope.call("admin", "records.find", input)
@@ -648,5 +652,13 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
     assert_eq!(parsed(&short, 1, "tiptap")["content"], json!([list]), "a list is one block");
     assert_eq!(parsed(&short, 2, "blocknote").as_array().unwrap().len(), 2, "through the heading");
     assert_eq!(body(&short, 3, "markdown"), "\n  \n# Rubrik");
-    assert_eq!(body(&short, 4, "tiptap"), "{trasig", "what is no JSON is left as it is");
+    assert!(
+        short["rows"][4].get("bodyV2").is_none(),
+        "no JSON: the table reads the markdown, here none"
+    );
+    assert_eq!(
+        short["rows"][5]["bodyV2"].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["tiptap"],
+        "only the form the table reads"
+    );
 }
