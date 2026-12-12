@@ -1,3 +1,4 @@
+import { doNotTranslate } from 'twenty-shared/i18n';
 import { isDefined } from 'twenty-shared/utils';
 
 import { callScope } from '@/scope-list/utils/callScope';
@@ -11,6 +12,7 @@ export const MOST_ANSWERS_PER_LIST = 10;
 export const findAllScopeRecords = async (
   input: Omit<FindRecords, 'after' | 'limit'>,
   signal?: AbortSignal,
+  mostAnswers = Infinity,
 ): Promise<Pick<FoundRecords, 'rows' | 'asOf' | 'deleted'>> => {
   let answer: FoundRecords = await callScope(
     'records.find',
@@ -22,9 +24,11 @@ export const findAllScopeRecords = async (
   let answers = 1;
 
   while (isDefined(answer.next)) {
-    if (answers === MOST_ANSWERS_PER_LIST) {
+    if (answers >= mostAnswers) {
       throw new Error(
-        `records.find needs more than ${MOST_ANSWERS_PER_LIST} answers for this list`,
+        doNotTranslate(
+          `records.find needs more than ${mostAnswers} answers for this list`,
+        ),
       );
     }
 
