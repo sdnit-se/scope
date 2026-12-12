@@ -38,8 +38,6 @@ import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-rec
 import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
 
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
-import { useRemoveFocusItemFromFocusStackById } from '@/ui/utilities/focus/hooks/useRemoveFocusItemFromFocusStackById';
-import { currentFocusIdSelector } from '@/ui/utilities/focus/states/currentFocusIdSelector';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
@@ -101,36 +99,12 @@ const ScopeListCellEditMode = ({
   const inputId = useAvailableComponentInstanceIdOrThrow(
     RecordFieldComponentInstanceContext,
   );
-  const { removeFocusItemFromFocusStackById } =
-    useRemoveFocusItemFromFocusStackById();
-  const { closeTableCell } = useCloseRecordTableCell();
-  // The table recreates its close callback on each render, including while typing.
+  const { closeTableCell } = useCloseRecordTableCell(inputId);
+  // The table recreates the callback on each keystroke. Close once, including on fallback or removal.
   const [closeOnUnmount] = useState(() => closeTableCell);
-
-  // The list can hand the view to the table without the input receiving a close event.
   useLayoutEffect(() => {
-    if (!isDefined(recordTableCellEditModePosition)) return;
-    return () => {
-      const position = recordTableCellEditModePositionComponentState.atomFamily(
-        { instanceId: recordTableId },
-      );
-      if (store.get(position) !== recordTableCellEditModePosition) return;
-      if (store.get(currentFocusIdSelector.atom) === inputId) {
-        closeOnUnmount();
-      } else {
-        // A panel may now own the top input. Only remove the one this list opened.
-        store.set(position, null);
-        removeFocusItemFromFocusStackById({ focusId: inputId });
-      }
-    };
-  }, [
-    store,
-    recordTableId,
-    recordTableCellEditModePosition,
-    inputId,
-    closeOnUnmount,
-    removeFocusItemFromFocusStackById,
-  ]);
+    if (isDefined(recordTableCellEditModePosition)) return closeOnUnmount;
+  }, [recordTableCellEditModePosition, closeOnUnmount]);
 
   useEffect(() => {
     if (openedClicks.has(cell)) {
@@ -140,8 +114,8 @@ const ScopeListCellEditMode = ({
     openedClicks.add(cell);
 
     if (
-      !cell.element.isConnected ||
-      (isDefined(cell.key) && (isRecordFieldReadOnly || !isCurrentTarget(cell)))
+      !isCurrentTarget(cell) ||
+      (isDefined(cell.key) && isRecordFieldReadOnly)
     ) {
       return onDone(cell);
     }
@@ -230,7 +204,6 @@ const ScopeListCellEditorContexts = ({
     objectMetadataId: objectMetadataItem.id,
   });
   const { openTableCell } = useOpenRecordTableCell(recordTableId);
-  const { closeTableCell } = useCloseRecordTableCell();
 
   const columnIndex = visibleRecordFields.findIndex(
     (field) => field.fieldMetadataItemId === cell.fieldMetadataItemId,
@@ -254,10 +227,7 @@ const ScopeListCellEditorContexts = ({
     <RecordTableBodyContextValueProvider
       value={{
         onOpenTableCell: openTableCell,
-        onCloseTableCell: () => {
-          closeTableCell();
-          onDone(cell);
-        },
+        onCloseTableCell: () => onDone(cell),
         onMoveFocus,
         onMoveHoverToCurrentCell: () => undefined,
         openRecordContextMenu: () => undefined,
@@ -324,11 +294,12 @@ export const ScopeListCellEditor = ({
     findOneRecord({
       objectRecordId: cell.recordId,
       onCompleted: (record) => {
-        upsertRecordsInStore({ partialRecords: [record], recordGqlFields });
+        // The query already selected these fields. Filtering twice turns empty relation arrays into objects.
+        upsertRecordsInStore({ partialRecords: [record] });
         setIsRecordRead(true);
       },
     }).catch(() => onDone(cell));
-  }, [cell, recordGqlFields, findOneRecord, upsertRecordsInStore, onDone]);
+  }, [cell, findOneRecord, upsertRecordsInStore, onDone]);
 
   if (!isRecordRead) {
     return null;

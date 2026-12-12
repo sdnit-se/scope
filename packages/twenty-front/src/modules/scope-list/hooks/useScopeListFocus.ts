@@ -150,7 +150,9 @@ export const useScopeListFocus = ({
         ),
       );
     }
-  }, [scroller, rowIndex, columnIndex, columns, isSelecting, position]);
+    // Only a move to a new record or field should scroll. A poll or column change can move it out of view.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [scroller, recordId, fieldId]);
 
   // Rows mount and unmount while scrolling. Only the two focus outlines need to change on a move.
   useLayoutEffect(() => {
@@ -180,6 +182,7 @@ export const useScopeListFocus = ({
     columnIndex,
     recordId,
     leave,
+    focusRecordTableRow,
     focusRecordTableCell,
     restoreRecordTableRowFocusFromCellPosition,
   };
