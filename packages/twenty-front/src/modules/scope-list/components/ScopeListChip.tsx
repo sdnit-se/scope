@@ -67,7 +67,12 @@ export const ScopeListChip = ({
         : undefined
     }
     data-clickable={isClickable || undefined}
-    onClick={onClick}
+    // On mouse down, as the table's record chips open: an open editor then sees no click outside it, as in the table
+    onMouseDown={
+      isDefined(onClick)
+        ? (event) => event.button === 0 && onClick()
+        : undefined
+    }
   >
     {avatar}
     <span className={labelClassName}>{getChipLabel(name).content}</span>
