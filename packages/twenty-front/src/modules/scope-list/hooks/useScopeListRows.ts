@@ -125,7 +125,8 @@ export const useScopeListRows = ({
     // The newest updatedAt the server has shown for this object, never the browser's clock
     let since = new Date(0).toISOString();
     let timer: number | undefined;
-    let isPolling = false;
+    // Busy until the first load has finished, so nothing polls beside it
+    let isPolling = true;
 
     const show = (nextRows: ScopeListRow[]) => {
       rows = nextRows;
@@ -187,61 +188,59 @@ export const useScopeListRows = ({
         signal,
       );
 
-      since = newestUpdatedAt(changes.rows, since);
-
       if (isDefined(changes.next)) {
         return load();
       }
 
-      const changedIds = new Set(
-        changes.rows
-          .filter(
-            (change) => knownUpdatedAtById.get(change.id) !== change.updatedAt,
-          )
-          .map((change) => change.id),
+      const changed = changes.rows.filter(
+        (change) => knownUpdatedAtById.get(change.id) !== change.updatedAt,
       );
+      const changedIds = new Set(changed.map((change) => change.id));
       const heldIds = new Set(rows.map((row) => row.id));
       const deletedIds = new Set(
         (changes.deleted ?? []).filter((id) => heldIds.has(id)),
       );
 
-      changes.rows.forEach(
-        (change) =>
-          isString(change.updatedAt) &&
-          knownUpdatedAtById.set(change.id, change.updatedAt),
-      );
-
-      if (changedIds.size === 0 && deletedIds.size === 0) {
-        return;
-      }
-
-      const changedRecords =
+      const found =
         changedIds.size === 0
-          ? []
-          : (
-              await callScope(
-                'records.find',
-                {
-                  object,
-                  fields,
-                  filters: [...filters, changedSince],
-                  limit: ROWS_PER_POLL,
-                },
-                signal,
-              )
-            ).rows.filter((record) => changedIds.has(record.id));
+          ? undefined
+          : await callScope(
+              'records.find',
+              {
+                object,
+                fields,
+                filters: [...filters, changedSince],
+                limit: ROWS_PER_POLL,
+              },
+              signal,
+            );
+
+      // An answer cut short cannot tell a record that left the filters from one on a later page
+      if (isDefined(found?.next)) {
+        return load();
+      }
 
       const merged = mergeScopeListChanges({
         rows,
         changedIds,
         deletedIds,
-        changedRecords,
+        changedRecords: (found?.rows ?? []).filter((record) =>
+          changedIds.has(record.id),
+        ),
         toRow,
       });
 
       if (merged === 'reload') {
         return load();
       }
+
+      // Seen only now: a request that failed above leaves these changes for the next poll
+      since = newestUpdatedAt(changes.rows, since);
+      changed.forEach(
+        (change) =>
+          isString(change.updatedAt) &&
+          knownUpdatedAtById.set(change.id, change.updatedAt),
+      );
 
       // Only records outside the view changed: nothing on screen to redraw
       if (
@@ -295,6 +294,7 @@ export const useScopeListRows = ({
 
     load()
       .then(() => {
+        isPolling = false;
         timer = window.setTimeout(pollNow, POLL_INTERVAL_IN_MS);
       })
       .catch(() => !signal.aborted && setState({ status: 'failed' }));
