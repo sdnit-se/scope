@@ -43,6 +43,10 @@ type ScopeListCellEditorProps = {
 
 type ScopeListCellEditModeProps = ScopeListCellEditorProps;
 
+// Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
+const readClicks = new WeakSet<ScopeListCellClick>();
+const openedClicks = new WeakSet<ScopeListCellClick>();
+
 type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
 
 // Opens the clicked cell as the table's click does, once its field context is known: the table's rules decide
@@ -60,14 +64,12 @@ const ScopeListCellEditMode = ({
   const recordTableCellEditModePosition = useAtomComponentStateValue(
     recordTableCellEditModePositionComponentState,
   );
-  const [isOpened, setIsOpened] = useState(false);
-
   useEffect(() => {
-    if (isOpened) {
+    if (openedClicks.has(cell)) {
       return;
     }
 
-    setIsOpened(true);
+    openedClicks.add(cell);
 
     if (isFieldInputOnly(fieldDefinition)) {
       if (!isRecordFieldReadOnly && isFieldBoolean(fieldDefinition)) {
@@ -97,7 +99,6 @@ const ScopeListCellEditMode = ({
       onDone();
     }
   }, [
-    isOpened,
     cell,
     recordId,
     fieldDefinition,
@@ -109,7 +110,7 @@ const ScopeListCellEditMode = ({
     onDone,
   ]);
 
-  if (!isOpened || !isDefined(recordTableCellEditModePosition)) {
+  if (!isDefined(recordTableCellEditModePosition)) {
     return null;
   }
 
@@ -211,33 +212,24 @@ export const ScopeListCellEditor = ({
     fetchPolicy: 'network-only',
   });
   const { upsertRecordsInStore } = useUpsertRecordsInStore();
-  const [recordState, setRecordState] = useState<'unread' | 'reading' | 'read'>(
-    'unread',
-  );
+  const [isRecordRead, setIsRecordRead] = useState(false);
 
   useEffect(() => {
-    if (recordState !== 'unread') {
+    if (readClicks.has(cell)) {
       return;
     }
 
-    setRecordState('reading');
+    readClicks.add(cell);
     findOneRecord({
       objectRecordId: cell.recordId,
       onCompleted: (record) => {
         upsertRecordsInStore({ partialRecords: [record], recordGqlFields });
-        setRecordState('read');
+        setIsRecordRead(true);
       },
     }).catch(onDone);
-  }, [
-    recordState,
-    cell.recordId,
-    recordGqlFields,
-    findOneRecord,
-    upsertRecordsInStore,
-    onDone,
-  ]);
+  }, [cell, recordGqlFields, findOneRecord, upsertRecordsInStore, onDone]);
 
-  if (recordState !== 'read') {
+  if (!isRecordRead) {
     return null;
   }
 
