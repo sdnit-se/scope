@@ -157,8 +157,8 @@ export const ScopeList = ({ table }: ScopeListProps) => {
 
   const [editedCell, setEditedCell] = useState<ScopeListCellClick>();
 
-  // As in the table, a click on a record chip only opens that record: the name chip opens the row's, any other chip
-  // opened its own on mouse down. Any other click is the table's cell click.
+  // As in the table, a click on a record chip only opens that record: the name chip opens the row's here, any other
+  // chip opens its own in its own handler. Any other click is the table's cell click.
   const handleCellClick = useCallback(
     (click: ScopeListCellClick) => {
       if (!click.isOnChip) {
