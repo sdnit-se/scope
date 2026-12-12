@@ -20,10 +20,7 @@ import { useUpsertRecordsInStore } from '@/object-record/record-store/hooks/useU
 import { RecordTableComponentInstance } from '@/object-record/record-table/components/RecordTableComponentInstance';
 import { RecordTableContextProvider } from '@/object-record/record-table/components/RecordTableContextProvider';
 import { TABLE_Z_INDEX } from '@/object-record/record-table/constants/TableZIndex';
-import {
-  RecordTableBodyContextValueProvider,
-  useRecordTableBodyContextOrThrow,
-} from '@/object-record/record-table/contexts/RecordTableBodyContext';
+import { RecordTableBodyContextValueProvider } from '@/object-record/record-table/contexts/RecordTableBodyContext';
 import { RecordTableCellContext } from '@/object-record/record-table/contexts/RecordTableCellContext';
 import { useRecordTableContextOrThrow } from '@/object-record/record-table/contexts/RecordTableContext';
 import { RecordTableRowContextProvider } from '@/object-record/record-table/contexts/RecordTableRowContext';
@@ -33,6 +30,7 @@ import { RecordTableCellFieldInput } from '@/object-record/record-table/record-t
 import { RecordTableCellHoveredPortalContent } from '@/object-record/record-table/record-table-cell/components/RecordTableCellHoveredPortalContent';
 import { RecordTableCellPortalRootContainer } from '@/object-record/record-table/record-table-cell/components/RecordTableCellPortalRootContainer';
 import { useCloseRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/internal/useCloseRecordTableCell';
+import { useOpenRecordTableCellFromCell } from '@/object-record/record-table/record-table-cell/hooks/useOpenRecordTableCellFromCell';
 import { useOpenRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/useOpenRecordTableCell';
 import { recordTableCellEditModePositionComponentState } from '@/object-record/record-table/states/recordTableCellEditModePositionComponentState';
 import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
@@ -52,7 +50,7 @@ type ScopeListCellEditorProps = {
 
 type ScopeListCellEditModeProps = Pick<
   ScopeListCellEditorProps,
-  'cell' | 'onDone'
+  'cell' | 'onDone' | 'initialValue'
 >;
 
 // Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
@@ -69,12 +67,12 @@ type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
 const ScopeListCellEditMode = ({
   cell,
   onDone,
+  initialValue,
 }: ScopeListCellEditModeProps) => {
   const store = useStore();
   const { recordTableId } = useRecordTableContextOrThrow();
-  const { onOpenTableCell } = useRecordTableBodyContextOrThrow();
-  const { recordId, fieldDefinition, isRecordFieldReadOnly } =
-    useContext(FieldContext);
+  const { openTableCell } = useOpenRecordTableCellFromCell();
+  const { fieldDefinition, isRecordFieldReadOnly } = useContext(FieldContext);
   const clearField = useClearField();
   const isFieldClearable = useIsFieldClearable();
   const toggleEditOnlyInput = useToggleEditOnlyInput();
@@ -115,13 +113,7 @@ const ScopeListCellEditMode = ({
       return onDone(cell);
     }
 
-    onOpenTableCell({
-      cellPosition: { row: cell.rowIndex, column: cell.columnIndex },
-      recordId,
-      fieldDefinition,
-      isReadOnly: isRecordFieldReadOnly,
-      isNavigating: false,
-    });
+    openTableCell(initialValue);
 
     const isEditing = isDefined(
       store.get(
@@ -136,7 +128,7 @@ const ScopeListCellEditMode = ({
     }
   }, [
     cell,
-    recordId,
+    initialValue,
     fieldDefinition,
     isRecordFieldReadOnly,
     recordTableId,
@@ -144,7 +136,7 @@ const ScopeListCellEditMode = ({
     toggleEditOnlyInput,
     clearField,
     isFieldClearable,
-    onOpenTableCell,
+    openTableCell,
     onDone,
   ]);
 
@@ -184,10 +176,11 @@ const ScopeListCellEditorContexts = ({
   const { openTableCell } = useOpenRecordTableCell(recordTableId);
   const { closeTableCell } = useCloseRecordTableCell();
 
-  const recordField = visibleRecordFields.find(
+  const columnIndex = visibleRecordFields.findIndex(
     (field) => field.fieldMetadataItemId === cell.fieldMetadataItemId,
   );
 
+  const recordField = visibleRecordFields[columnIndex];
   const rowIndex = useAtomComponentFamilySelectorValue(
     recordTableRowIndexOfRecordComponentFamilySelector,
     cell.recordId,
@@ -207,7 +200,7 @@ const ScopeListCellEditorContexts = ({
   return (
     <RecordTableBodyContextValueProvider
       value={{
-        onOpenTableCell: (args) => openTableCell({ ...args, initialValue }),
+        onOpenTableCell: openTableCell,
         onCloseTableCell: () => {
           closeTableCell();
           onDone(cell);
@@ -230,11 +223,13 @@ const ScopeListCellEditorContexts = ({
           isRecordReadOnly,
         }}
       >
-        <RecordTableCellContext.Provider
-          value={{ recordField, columnIndex: cell.columnIndex }}
-        >
+        <RecordTableCellContext.Provider value={{ recordField, columnIndex }}>
           <RecordTableCellFieldContextWrapper recordField={recordField}>
-            <ScopeListCellEditMode cell={cell} onDone={onDone} />
+            <ScopeListCellEditMode
+              cell={cell}
+              initialValue={initialValue}
+              onDone={onDone}
+            />
           </RecordTableCellFieldContextWrapper>
         </RecordTableCellContext.Provider>
       </RecordTableRowContextProvider>

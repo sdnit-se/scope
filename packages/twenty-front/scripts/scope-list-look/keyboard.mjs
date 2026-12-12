@@ -119,12 +119,16 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await focused.getByText(jobTitle, { exact: true }).waitFor();
   };
   await update('Tavilo');
+  await press('Enter');
+  await editor.waitFor();
   const { createPerson } = await graphql(
     'mutation { createPerson(data: {name:{firstName:"Nuvella"}, position:-9500}) {id} }',
   );
   await poll();
   await page.locator(`[data-scope-list-row="${createPerson.id}"]`).waitFor();
   await at(1, 2);
+  await press('Shift+Tab');
+  await at(1, 1);
   await graphql('mutation ($id: UUID!) { deletePerson(id:$id) {id} }', { id });
   await poll();
   await focused.waitFor({ state: 'detached' });

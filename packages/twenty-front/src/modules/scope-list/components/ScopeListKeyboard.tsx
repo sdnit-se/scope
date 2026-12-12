@@ -43,7 +43,10 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     restoreRecordTableRowFocusFromCellPosition,
   } = useScopeListFocus(props);
   const { moveFocusedRow } = useRecordTableMoveFocusedRow(recordIndexId);
-  const { moveFocus } = useRecordTableMoveFocusedCell(recordIndexId);
+  const { moveFocus } = useRecordTableMoveFocusedCell(
+    recordIndexId,
+    columns.length,
+  );
   const { resetRecordSelection } = useResetRecordSelection();
   const { toggleRecordSelection } = useToggleRecordSelection();
   const { selectAllRecords } = useSelectAllRecords();
@@ -140,7 +143,6 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       setDraft(isNonTextWritingKey(key) ? undefined : key);
       onCellClick({
         recordId,
-        rowIndex,
         columnIndex,
         element,
         isOnChip: false,
@@ -202,7 +204,14 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       initialValue={isDefined(editedCell.focusId) ? draft : undefined}
       cell={editedCell}
       onDone={onEditDone}
-      onMoveFocus={moveFocus}
+      onMoveFocus={(direction) => {
+        // The editor moves synchronously on close, before the uncovered cell can follow a reordered row.
+        if (rowIndex < 0 || columnIndex < 0) return;
+        if (cell?.row !== rowIndex || cell.column !== columnIndex) {
+          focusRecordTableCell({ row: rowIndex, column: columnIndex });
+        }
+        moveFocus(direction);
+      }}
     />
   ) : null;
 };

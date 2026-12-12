@@ -134,8 +134,6 @@ export const ScopeListRecordRow = memo(
           if (isDefined(element) && isDefined(column)) {
             onCellClick({
               recordId: row.id,
-              // Rows sit below the header row
-              rowIndex: Math.round(top / SCOPE_LIST_ROW_HEIGHT) - 1,
               columnIndex,
               fieldMetadataItemId: column.fieldMetadataItem.id,
               element,
