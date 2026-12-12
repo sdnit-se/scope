@@ -1039,6 +1039,82 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await editing.waitFor();
     assert.deepEqual(updates, []);
   }
+
+  // The first row anchors the scroll position. Keep it fixed so the editor stays visible as its record moves.
+  const { createPeople } = await graphql(
+    'mutation ($data: [PersonCreateInput!]!) { createPeople(data: $data) { id } }',
+    {
+      data: ['00 Anchor', '01 Vilo', '02 Savo', '04 Runa'].map((firstName) => ({
+        name: { firstName },
+      })),
+    },
+  );
+  const [, edited, following, afterSort] = createPeople;
+  await open('people');
+  await page.locator('[data-scope-list-header] > div').first().click();
+  const record = ({ id }) => page.locator(`[data-scope-list-row="${id}"]`);
+  const editedRow = record(edited);
+  const checkEditorMove = async (
+    key,
+    scenario,
+    [from, to],
+    mutate,
+    successor = following,
+  ) => {
+    await rows.nth(from).and(editedRow).waitFor();
+    await focus(4);
+    await press(...Array(from).fill('ArrowDown'), 'Enter');
+    const jobTitle = `${key} after ${scenario}`;
+    await editor.fill(jobTitle);
+    await mutate();
+    await poll();
+    await rows.nth(to).and(editedRow).waitFor();
+    await at(to, 4);
+    assert.equal(await editor.inputValue(), jobTitle);
+    await press(key);
+    await editing.waitFor({ state: 'detached' });
+    await editedRow.getByText(jobTitle, { exact: true }).waitFor();
+    assert.deepEqual(updates.splice(0), [
+      { idToUpdate: edited.id, input: { jobTitle } },
+    ]);
+    const destination = key === 'Enter' ? record(successor) : editedRow;
+    assert.equal(
+      await destination
+        .locator(':scope > div')
+        .nth(key === 'Enter' ? 4 : 5)
+        .getAttribute('data-scope-focus'),
+      '',
+      jobTitle,
+    );
+    await press('Escape', 'Escape');
+    console.log(`${jobTitle} landed on the expected record and field.`);
+  };
+  for (const key of ['Enter', 'Tab']) {
+    const id = crypto.randomUUID();
+    await checkEditorMove(key, 'insertion', [1, 2], () =>
+      graphql(
+        'mutation ($id: UUID!) { createPerson(data:{id:$id,name:{firstName:"00 Felo"}}) {id} }',
+        { id },
+      ),
+    );
+    await checkEditorMove(key, 'removal', [2, 1], () =>
+      graphql('mutation ($id: UUID!) { deletePerson(id:$id) {id} }', { id }),
+    );
+  }
+  const rename = (firstName) =>
+    graphql(
+      'mutation ($id: UUID!, $firstName: String!) { updatePerson(id:$id,data:{name:{firstName:$firstName}}) {id} }',
+      { id: edited.id, firstName },
+    );
+  await checkEditorMove(
+    'Enter',
+    're-sort',
+    [1, 2],
+    () => rename('03 Vilo'),
+    afterSort,
+  );
+  await checkEditorMove('Tab', 're-sort', [2, 1], () => rename('01 Vilo'));
+
   await page.close();
   console.log(
     'Keyboard navigation, ticks, edits, read-only cells, poll, reload, removal, Date and Array editors, and opening rich text and one-to-many relations in the record passed.',
