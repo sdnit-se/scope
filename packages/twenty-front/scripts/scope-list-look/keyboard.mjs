@@ -14,10 +14,13 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
       : route.abort();
   });
   const rows = page.locator('[data-scope-list-row]');
-  const open = async (key) => {
+  const tableRows = page.locator('[data-testid^="row-id-"]');
+  const open = async (key, mode = 'scope') => {
     const { viewId, plural } = views.find((view) => view.key === key);
-    await page.goto(`${origin}/objects/${plural}?viewId=${viewId}&list=scope`);
-    await rows.first().waitFor();
+    await page.goto(
+      `${origin}/objects/${plural}?viewId=${viewId}&list=${mode}`,
+    );
+    await (mode === 'scope' ? rows : tableRows).first().waitFor();
     reads.length = 0;
   };
   const press = async (...keys) => {
@@ -97,6 +100,35 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     );
     await poll();
   };
+
+  // The table matches both X and Shift+X here. Suppressing only the first turns two ticks into a range.
+  await open('people-narrow', 'table');
+  // The table can replace the initial rows and clear focus when its remaining data arrives.
+  await page
+    .waitForLoadState('networkidle', { timeout: 3000 })
+    .catch(() => undefined);
+  for (let index = 0; index < 3; index++) {
+    await press('ArrowDown');
+    await tableRows
+      .nth(index)
+      .and(page.locator('[data-focused="true"]'))
+      .waitFor();
+    if (index === 0) {
+      await page.keyboard.down('x');
+      await tableRows.first().locator('[aria-checked="true"]').waitFor();
+    }
+  }
+  await press('Shift');
+  await page.keyboard.up('x');
+  await paint();
+  assert.deepEqual(
+    await tableRows.evaluateAll((elements) =>
+      elements.flatMap((row, index) =>
+        row.querySelector('[aria-checked="true"]') ? [index + 1] : [],
+      ),
+    ),
+    [1, 3],
+  );
 
   // Changing views keeps Twenty's store. The first read omits Headcount.
   await open('projects-b');
@@ -306,6 +338,22 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   updates.length = 0;
   await open('people-narrow');
   await press('ArrowDown');
+  // A different keyboard layout can send the key X from the physical A key.
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    await page.evaluate((modifier) => {
+      for (const type of ['keydown', 'keyup'])
+        document.body.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'x',
+            code: 'KeyA',
+            [modifier]: true,
+            bubbles: true,
+          }),
+        );
+    }, modifier);
+    await paint();
+    assert.equal(await ticked.count(), 0);
+  }
   await page.keyboard.down('Control');
   await page.keyboard.down('x');
   await page.keyboard.up('Control');
@@ -349,11 +397,22 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     assert.equal(await ticked.count(), 0);
   }
 
+  // The list can catch up with the opening read while the user is already typing.
   await focusColumn('people-narrow', 2);
+  await page.route('**/scope/api/records.find', stalePoll);
+  await change({ jobTitle: 'Coordinator' });
   await press('Enter');
-  await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'Coordinator');
   reads.length = 0;
   await editor.fill('Local draft');
+  await page.unroute('**/scope/api/records.find', stalePoll);
+  await poll();
+  await cell(2)
+    .locator(':scope > span')
+    .getByText('Coordinator', { exact: true })
+    .waitFor();
+  await paint();
+  assert.equal(await editor.inputValue(), 'Local draft');
   await change({ jobTitle: 'Manager' });
   await editor.waitFor({ state: 'detached' });
   await cell(2).getByText('Manager', { exact: true }).waitFor();
@@ -369,6 +428,46 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await rows.first().getByText('Veloro', { exact: false }).waitFor();
   assert.equal(await editor.inputValue(), 'Draft');
   assert.deepEqual(updates, []);
+
+  // A poll can dismiss a picker without ever invoking its own cancel handler.
+  await open('companies');
+  const firstCompany = await firstId();
+  const nextCompany = await rows.nth(1).getAttribute('data-scope-list-row');
+  await open('people-narrow');
+  await change({ companyId: firstCompany });
+  await cell(1)
+    .getByText(/Kvarnberga/)
+    .waitFor();
+  await focus(1);
+  await press('Enter');
+  const selectedCompany = page.getByRole('option', { selected: true });
+  await selectedCompany.filter({ hasText: 'Kvarnberga' }).waitFor();
+  await press('ArrowDown');
+  await page
+    .locator('[role="option"][data-highlighted]')
+    .filter({ hasText: 'No Company' })
+    .waitFor();
+  await change({ companyId: nextCompany });
+  await editing.waitFor({ state: 'detached' });
+  await press('Enter');
+  await selectedCompany.filter({ hasText: 'Lindqvarn' }).waitFor();
+  await press('Enter');
+  await paint();
+  assert.deepEqual(updates, []);
+  assert.equal(await editing.count(), 1);
+  const search = page.locator('input[placeholder="Search"]:focus');
+  await search.fill('Kvarnberga');
+  await page.getByRole('option').filter({ hasText: 'Kvarnberga' }).waitFor();
+  await change({ companyId: firstCompany });
+  await editing.waitFor({ state: 'detached' });
+  await press('Enter');
+  await selectedCompany.filter({ hasText: 'Kvarnberga' }).waitFor();
+  assert.equal(await search.inputValue(), '');
+  await page.getByRole('option').nth(2).waitFor();
+  assert.deepEqual(updates, []);
+  console.log(
+    'Reopening a dismissed picker clears the search and highlight. Enter left the new relation intact.',
+  );
 
   for (const end of ['pointerup', 'pointercancel']) {
     await focusColumn('people-narrow', 2);
@@ -595,7 +694,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await ticked.count(), 0);
   await at(1, 0);
   await rows.first().getByText('xerox', { exact: true }).waitFor();
-  await press('ArrowLeft');
+  await press('ArrowLeft', 'Escape', 'x', 'Enter', 'ArrowRight', 'ArrowRight');
   await press('Delete', 'Backspace', 'Enter');
   assert.equal(await editor.inputValue(), 'xerox');
   await editor.selectText();
@@ -604,8 +703,9 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await editor.inputValue(), 'X');
   reads.length = 0;
   await press('Enter');
-  assert.equal(await ticked.count(), 0);
-  await at(1, 2);
+  assert.equal(await ticked.count(), 1);
+  await rows.first().locator('[aria-checked="true"]').waitFor();
+  await at(1, 3);
   await rows.first().getByText('X', { exact: true }).waitFor();
   await press('ArrowUp', 'Enter');
   await editor.fill('');

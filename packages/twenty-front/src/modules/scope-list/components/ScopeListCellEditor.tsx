@@ -12,6 +12,11 @@ import { useListenToObjectRecordOperationBrowserEvent } from '@/browser-event/ho
 import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
 import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
+import { isFieldMorphRelationManyToOne } from '@/object-record/record-field/ui/types/guards/isFieldMorphRelationManyToOne';
+import { isFieldRelationManyToOne } from '@/object-record/record-field/ui/types/guards/isFieldRelationManyToOne';
+import { useSingleRecordPickerSearch } from '@/object-record/record-picker/single-record-picker/hooks/useSingleRecordPickerSearch';
+import { getSingleRecordPickerSelectableListId } from '@/object-record/record-picker/single-record-picker/utils/getSingleRecordPickerSelectableListId';
+import { useSelectableList } from '@/ui/layout/selectable-list/hooks/useSelectableList';
 import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { useUpsertRecordsInStore } from '@/object-record/record-store/hooks/useUpsertRecordsInStore';
@@ -78,11 +83,24 @@ const ScopeListCellEditMode = ({
     RecordFieldComponentInstanceContext,
   );
   const { closeTableCell } = useCloseRecordTableCell(inputId);
-  // The table recreates the callback on each keystroke. Close once, including on fallback or removal.
-  const [closeOnUnmount] = useState(() => closeTableCell);
+  const { resetSelectedItem } = useSelectableList(
+    getSingleRecordPickerSelectableListId(inputId),
+  );
+  const { resetSearchFilter } = useSingleRecordPickerSearch(inputId);
+  const closeOnUnmount = useEffectEvent(() => {
+    // Removing a picker bypasses its Escape handler. A retained highlight would turn Enter into a choice.
+    if (
+      isFieldRelationManyToOne(fieldDefinition) ||
+      isFieldMorphRelationManyToOne(fieldDefinition)
+    ) {
+      resetSelectedItem();
+      resetSearchFilter();
+    }
+    closeTableCell();
+  });
   useLayoutEffect(() => {
-    if (isDefined(position)) return closeOnUnmount;
-  }, [position, closeOnUnmount]);
+    if (isDefined(position)) return () => closeOnUnmount();
+  }, [position]);
 
   useLayoutEffect(() => {
     if (openedClicks.has(cell)) return;
@@ -215,7 +233,7 @@ export const ScopeListCellEditor = ({
   const field = fields[cell.fieldMetadataItemId]?.name;
   const value = row.cellByFieldName[field]?.value;
   const [previous, setPrevious] = useState(value);
-  const [saved, setSaved] = useState<Record<string, unknown>>();
+  const [expected, setExpected] = useState<Record<string, unknown>>();
 
   // A multi-item editor can already hold the next draft when the previous save reaches the list.
   useListenToObjectRecordOperationBrowserEvent({
@@ -225,24 +243,26 @@ export const ScopeListCellEditor = ({
       const { recordId, updatedFields, updatedRecord } =
         operation.result.updateInput;
       // Server events include the full record. Only a local submission explains our own change.
-      if (recordId === cell.recordId && !updatedRecord)
-        setSaved(updatedFields.find((update) => field in update));
+      if (recordId === cell.recordId && !updatedRecord) {
+        const change = updatedFields.find((update) => field in update);
+        if (change) setExpected(change);
+      }
     },
   });
   useLayoutEffect(() => {
     if (isDeeplyEqual(previous, value)) return;
-    const submitted = saved?.[field];
+    const fieldValue = expected?.[field];
     // The list omits empty parts of a composite value.
-    const ownChange =
-      isPlainObject(value) && isPlainObject(submitted)
+    const matchesEditor =
+      isPlainObject(value) && isPlainObject(fieldValue)
         ? Object.keys(value).every((key) =>
-            isDeeplyEqual(value[key], submitted[key]),
+            isDeeplyEqual(value[key], fieldValue[key]),
           )
-        : isDeeplyEqual(value, submitted);
-    if (!saved || !ownChange) return onDone(cell);
+        : isDeeplyEqual(value, fieldValue);
+    if (!expected || !matchesEditor) return onDone(cell);
     setPrevious(value);
-    setSaved(undefined);
-  }, [value, previous, saved, field, cell, onDone]);
+    setExpected(undefined);
+  }, [value, previous, expected, field, cell, onDone]);
 
   const recordGqlFields = useRelevantRecordsGqlFields({ objectMetadataItem });
   const { findOneRecord } = useLazyFindOneRecord({
@@ -264,6 +284,8 @@ export const ScopeListCellEditor = ({
         if (!current) return;
         if (!stillVisible()) return onDone(cell);
         upsertRecordsInStore({ partialRecords: [record] });
+        // The list can still be one poll behind the record we are about to show.
+        setExpected(record);
         setOpened(cell);
       },
     }).catch(() => {

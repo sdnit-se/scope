@@ -181,7 +181,13 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     const element = scroller.querySelector<HTMLElement>('[data-scope-focus]');
     if (!isDefined(element)) return;
 
-    if (!cell && key.toLowerCase() === 'x')
+    if (
+      !cell &&
+      !ctrlKey &&
+      !metaKey &&
+      !event.altKey &&
+      key.toLowerCase() === 'x'
+    )
       return toggleRecordSelection({ recordId, shouldSelectRange: shiftKey });
     if (key !== Key.Enter) return;
 

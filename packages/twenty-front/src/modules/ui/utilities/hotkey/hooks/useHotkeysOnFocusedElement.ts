@@ -50,14 +50,11 @@ export const useHotkeysOnFocusedElement = ({
   return useHotkeys(
     keys,
     (keyboardEvent, hotkeysEvent) => {
-      // The matcher can report a held key again when an unrelated modifier goes down.
-      const { key } = keyboardEvent;
+      // A modifier pressed while Enter is held must not submit the input Enter just opened.
       if (
         isKeyboardEventComposing(keyboardEvent) ||
-        (key === Key.Shift && !hotkeysEvent.shift) ||
-        (key === Key.Alt && !hotkeysEvent.alt) ||
-        (key === Key.Control && !hotkeysEvent.ctrl && !hotkeysEvent.mod) ||
-        (key === Key.Meta && !hotkeysEvent.meta && !hotkeysEvent.mod)
+        (hotkeysEvent.keys?.includes('enter') &&
+          keyboardEvent.key !== Key.Enter)
       ) {
         return;
       }
