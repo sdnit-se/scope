@@ -1,6 +1,7 @@
 import { styled } from '@linaria/react';
-import { type ReactNode, type UIEvent, useState } from 'react';
+import { type ReactNode, type UIEvent, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { isDefined } from 'twenty-shared/utils';
 
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
@@ -29,6 +30,8 @@ type ScopeListBodyProps = {
   header: ReactNode;
   columns: ScopeListColumn[];
   rows: ScopeListRow[];
+  // The rows as loaded, before search and sort: a new value means other people changed the data
+  data: ScopeListRow[];
   context: ScopeListCellContext;
   onOpen: (recordId: string) => void;
 };
@@ -38,10 +41,47 @@ export const ScopeListBody = ({
   header,
   columns,
   rows,
+  data,
   context,
   onOpen,
 }: ScopeListBodyProps) => {
   const [firstRowIndex, setFirstRowIndex] = useState(0);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [shown, setShown] = useState({ data, rows });
+  const [topRowToKeep, setTopRowToKeep] = useState<
+    { id: string; offset: number } | undefined
+  >(undefined);
+
+  // When other people's changes add or remove rows, the row that was at the top stays there
+  if (shown.data !== data || shown.rows !== rows) {
+    const scrollTop = scroller?.scrollTop ?? 0;
+    const topRowIndex = Math.floor(scrollTop / SCOPE_LIST_ROW_HEIGHT);
+    const topRow = shown.rows[topRowIndex];
+
+    if (shown.data !== data && isDefined(topRow)) {
+      setTopRowToKeep({
+        id: topRow.id,
+        offset: scrollTop - topRowIndex * SCOPE_LIST_ROW_HEIGHT,
+      });
+    }
+
+    setShown({ data, rows });
+  }
+
+  useLayoutEffect(() => {
+    if (!isDefined(scroller) || !isDefined(topRowToKeep)) {
+      return;
+    }
+
+    const topRowIndex = rows.findIndex((row) => row.id === topRowToKeep.id);
+
+    if (topRowIndex >= 0) {
+      scroller.scrollTop =
+        topRowIndex * SCOPE_LIST_ROW_HEIGHT + topRowToKeep.offset;
+    }
+
+    setTopRowToKeep(undefined);
+  }, [scroller, rows, topRowToKeep]);
 
   // Drawn before this frame paints: on a slow CPU a deferred render let two wheel steps outrun the overscan
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
@@ -60,7 +100,7 @@ export const ScopeListBody = ({
     2 * OVERSCAN_ROWS;
 
   return (
-    <StyledScrollContainer onScroll={handleScroll}>
+    <StyledScrollContainer ref={setScroller} onScroll={handleScroll}>
       <StyledContent
         style={{
           height: SCOPE_LIST_ROW_HEIGHT * (rows.length + 1),

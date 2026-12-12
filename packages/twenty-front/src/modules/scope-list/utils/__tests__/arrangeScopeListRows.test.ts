@@ -3,6 +3,7 @@ import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
 
 const row = (name: string | null): ScopeListRow => ({
   id: name ?? 'empty',
+  updatedAt: '',
   cellByFieldName: {
     name: { value: name, text: name ?? '', sortKey: name },
   },
