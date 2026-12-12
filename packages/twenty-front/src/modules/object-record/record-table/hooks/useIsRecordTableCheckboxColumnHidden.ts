@@ -1,7 +1,6 @@
-import { allRecordsSelectedStatusComponentSelector } from '@/object-record/record-selection/states/selectors/allRecordsSelectedStatusComponentSelector';
+import { isRecordTableSelectingComponentSelector } from '@/object-record/record-table/states/selectors/isRecordTableSelectingComponentSelector';
 import { RecordTableComponentInstanceContext } from '@/object-record/record-table/states/context/RecordTableComponentInstanceContext';
 import { isRecordTableCheckboxColumnHiddenComponentState } from '@/object-record/record-table/states/isRecordTableCheckboxColumnHiddenComponentState';
-import { isRecordTableSelectModeComponentState } from '@/object-record/record-table/states/isRecordTableSelectModeComponentState';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
@@ -21,19 +20,10 @@ export const useIsRecordTableCheckboxColumnHidden = (instanceId?: string) => {
     recordTableId,
   );
 
-  const isRecordTableSelectMode = useAtomComponentStateValue(
-    isRecordTableSelectModeComponentState,
+  const isSelecting = useAtomComponentSelectorValue(
+    isRecordTableSelectingComponentSelector,
     recordTableId,
   );
 
-  const allRecordsSelectedStatus = useAtomComponentSelectorValue(
-    allRecordsSelectedStatusComponentSelector,
-    recordTableId,
-  );
-
-  return (
-    isRecordTableCheckboxColumnHidden ||
-    isMobile ||
-    (!isRecordTableSelectMode && allRecordsSelectedStatus === 'none')
-  );
+  return isRecordTableCheckboxColumnHidden || isMobile || !isSelecting;
 };

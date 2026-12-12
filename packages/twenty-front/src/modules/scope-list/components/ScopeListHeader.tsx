@@ -3,6 +3,8 @@ import { IconArrowDown, IconArrowUp, useIcons } from 'twenty-ui/icon';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
+import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
+import { ScopeListHeaderCheckbox } from '@/scope-list/components/ScopeListCheckbox';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
 import { SCOPE_LIST_TRAILING_CELL_WIDTH } from '@/scope-list/constants/ScopeListTrailingCellWidth';
 import { type ScopeListColumn } from '@/scope-list/types/ScopeListColumn';
@@ -54,6 +56,11 @@ const StyledTrailingHeaderCell = styled.div`
 
 const StyledFirstHeaderCell = styled(StyledHeaderCell)`
   left: 0;
+
+  &:not(:first-child) {
+    left: ${RECORD_TABLE_COLUMN_CHECKBOX_WIDTH}px;
+  }
+
   position: sticky;
   will-change: auto;
   z-index: 1;
@@ -67,6 +74,8 @@ const StyledLabel = styled.span`
 
 type ScopeListHeaderProps = {
   columns: ScopeListColumn[];
+  isSelecting: boolean;
+  isEmpty: boolean;
   sortedFieldName: string | undefined;
   isDescending: boolean;
   onSort: (fieldMetadataItem: FieldMetadataItem) => void;
@@ -74,6 +83,8 @@ type ScopeListHeaderProps = {
 
 export const ScopeListHeader = ({
   columns,
+  isSelecting,
+  isEmpty,
   sortedFieldName,
   isDescending,
   onSort,
@@ -82,6 +93,7 @@ export const ScopeListHeader = ({
 
   return (
     <StyledHeader>
+      {isSelecting && <ScopeListHeaderCheckbox disabled={isEmpty} />}
       {columns.map(({ fieldMetadataItem, width }, index) => {
         const Cell = index === 0 ? StyledFirstHeaderCell : StyledHeaderCell;
         const FieldIcon = getIcon(fieldMetadataItem.icon);

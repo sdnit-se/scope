@@ -60,6 +60,13 @@ const screen = async (page, origin, view, mode) => {
   await page
     .waitForLoadState('networkidle', { timeout: 3000 })
     .catch(() => undefined);
+  if (view.ticked) {
+    await page.getByText('Select', { exact: true }).click();
+    const boxes = page.getByLabel('Select row', { exact: true });
+    await boxes.nth(1).click();
+    await boxes.nth(3).click({ modifiers: ['Shift'] });
+    await page.getByText('3 selected', { exact: true }).waitFor();
+  }
   await page.mouse.move(5, HEIGHT - 5);
   await page.waitForTimeout(1500);
   const regions = [];

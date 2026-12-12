@@ -8,6 +8,8 @@ import { IconSettings } from 'twenty-ui/icon';
 
 import { PageChangeEffect } from '@/app/effect-components/PageChangeEffect';
 import { WorkspaceRouteObjectsContext } from '@/app/routing/components/WorkspaceRouteObjectsProvider';
+import { isRecordSelectedComponentFamilyState } from '@/object-record/record-selection/states/isRecordSelectedComponentFamilyState';
+import { scopeListRecordIdsComponentState } from '@/scope-list/states/scopeListRecordIdsComponentState';
 import { isSidePanelOpenedState } from '@/side-panel/states/isSidePanelOpenedState';
 import {
   type SidePanelNavigationStackItem,
@@ -76,7 +78,7 @@ const renderPageChangeEffect = () => {
     </BaseWrapper>
   );
 
-  render(<PageChangeEffect />, { wrapper });
+  return render(<PageChangeEffect />, { wrapper });
 };
 
 const openSidePanelWith = (
@@ -92,6 +94,25 @@ const openSidePanelWith = (
 };
 
 describe('PageChangeEffect', () => {
+  it('keeps ticks when the same index renders again', () => {
+    const { rerender } = renderPageChangeEffect();
+    act(() => navigateMainPage?.('/objects/companies'));
+
+    const index = { instanceId: 'companies-' };
+    const ids = scopeListRecordIdsComponentState.atomFamily(index);
+    const tick = isRecordSelectedComponentFamilyState.atomFamily({
+      ...index,
+      familyKey: 'one',
+    });
+    jotaiStore.set(ids, ['one']);
+    jotaiStore.set(tick, true);
+
+    rerender(<PageChangeEffect />);
+    expect(jotaiStore.get(tick)).toBe(true);
+    jotaiStore.set(tick, false);
+    jotaiStore.set(ids, undefined);
+  });
+
   it('should close a page layout page when leaving the page it edits', async () => {
     renderPageChangeEffect();
     openSidePanelWith([WIDGET_SETTINGS_PAGE]);

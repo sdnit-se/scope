@@ -3,6 +3,8 @@ import { memo, useMemo } from 'react';
 import { isDefined } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
+import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
+import { ScopeListRowCheckbox } from '@/scope-list/components/ScopeListCheckbox';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { ScopeListCellContent } from '@/scope-list/components/ScopeListCellContent';
 import { SCOPE_LIST_ROW_HEIGHT } from '@/scope-list/constants/ScopeListRowHeight';
@@ -25,6 +27,10 @@ const rowClassName = css`
   &:hover > * {
     background: ${themeCssVariables.background.transparent.lighter};
   }
+
+  &:has(> [data-selected]) > * {
+    background: ${themeCssVariables.accent.quaternary};
+  }
 `;
 
 // The record table's cell box and its 8 px inset, in one element; positioned, so an editor can be laid over it
@@ -46,6 +52,10 @@ const cellClassName = css`
 
 const firstCellClassName = `${cellClassName} ${css`
   left: 0;
+  &:not(:first-child) {
+    left: ${RECORD_TABLE_COLUMN_CHECKBOX_WIDTH}px;
+  }
+
   position: sticky;
   z-index: 1;
 `}`;
@@ -60,6 +70,7 @@ const trailingCellClassName = `${cellClassName} ${css`
 
 type ScopeListRecordRowProps = {
   row: ScopeListRow;
+  isSelecting: boolean;
   columns: ScopeListColumn[];
   top: number;
   context: ScopeListCellContext;
@@ -67,7 +78,14 @@ type ScopeListRecordRowProps = {
 };
 
 export const ScopeListRecordRow = memo(
-  ({ row, columns, top, context, onCellClick }: ScopeListRecordRowProps) => {
+  ({
+    row,
+    columns,
+    top,
+    context,
+    onCellClick,
+    isSelecting,
+  }: ScopeListRecordRowProps) => {
     const record = useMemo(
       () =>
         ({
@@ -88,7 +106,9 @@ export const ScopeListRecordRow = memo(
         style={{ top }}
         // One handler per row: the clicked cell is found from the target, so no cell holds a listener
         onClick={(event) => {
-          const cells = [...event.currentTarget.children];
+          const cells = Array.from(event.currentTarget.children).slice(
+            isSelecting ? 1 : 0,
+          );
           const element = cells.find((cell) =>
             cell.contains(event.target as Node),
           ) as HTMLElement | undefined;
@@ -109,8 +129,9 @@ export const ScopeListRecordRow = memo(
             });
           }
         }}
-        data-scope-list-row
+        data-scope-list-row={row.id}
       >
+        {isSelecting && <ScopeListRowCheckbox recordId={row.id} />}
         {columns.map((column, index) => {
           const cell = row.cellByFieldName[column.fieldMetadataItem.name];
 

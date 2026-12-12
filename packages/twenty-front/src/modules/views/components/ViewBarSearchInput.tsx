@@ -3,9 +3,10 @@ import { usePushFocusItemToFocusStack } from '@/ui/utilities/focus/hooks/usePush
 import { useRemoveFocusItemFromFocusStackById } from '@/ui/utilities/focus/hooks/useRemoveFocusItemFromFocusStackById';
 import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentType';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
+import { viewBarSearchDraftComponentState } from '@/views/states/viewBarSearchDraftComponentState';
 import { styled } from '@linaria/react';
 import { useLingui } from '@lingui/react/macro';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId } from 'react';
 import { SearchInput } from 'twenty-ui/components/input';
 import { useDebouncedCallback } from 'use-debounce';
 
@@ -22,11 +23,13 @@ export const ViewBarSearchInput = () => {
   );
 
   // Each change of the search queries the list and its counts, so typed text waits for a pause.
-  const [typedValue, setTypedValue] = useState<string | null>(null);
+  const [viewBarSearchDraft, setViewBarSearchDraft] = useAtomComponentState(
+    viewBarSearchDraftComponentState,
+  );
 
   const applyTypedValue = useDebouncedCallback((value: string) => {
     setAnyFieldFilterValue(value);
-    setTypedValue(null);
+    setViewBarSearchDraft(null);
   }, 300);
 
   const { pushFocusItemToFocusStack } = usePushFocusItemToFocusStack();
@@ -35,9 +38,10 @@ export const ViewBarSearchInput = () => {
 
   useEffect(
     () => () => {
+      setViewBarSearchDraft(null);
       removeFocusItemFromFocusStackById({ focusId });
     },
-    [focusId, removeFocusItemFromFocusStackById],
+    [focusId, removeFocusItemFromFocusStackById, setViewBarSearchDraft],
   );
 
   const handleFocus = () => {
@@ -62,10 +66,10 @@ export const ViewBarSearchInput = () => {
     <StyledContainer>
       <SearchInput
         size="sm"
-        value={typedValue ?? anyFieldFilterValue}
+        value={viewBarSearchDraft ?? anyFieldFilterValue}
         placeholder={t`Search`}
         onChange={(event) => {
-          setTypedValue(event.target.value);
+          setViewBarSearchDraft(event.target.value);
           applyTypedValue(event.target.value);
         }}
         onFocus={handleFocus}

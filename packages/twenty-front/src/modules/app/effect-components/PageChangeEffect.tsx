@@ -85,6 +85,8 @@ export const PageChangeEffect = () => {
     contextStoreCurrentViewId || '',
   );
 
+  const [previousRecordIndexId, setPreviousRecordIndexId] =
+    useState(recordIndexId);
   const { resetRecordSelection } = useResetRecordSelection(recordIndexId);
   const { unfocusRecordTableRow } = useFocusedRecordTableRow(recordIndexId);
   const { deactivateRecordTableRow } = useActiveRecordTableRow(recordIndexId);
@@ -189,10 +191,14 @@ export const PageChangeEffect = () => {
   ]);
 
   useEffect(() => {
-    const isLeavingRecordIndexPage = !!matchPath(
-      AppPath.RecordIndexPage,
-      previousLocation,
-    );
+    // Views can share a path. A metadata refresh in the same view must keep the selection.
+    const isLeavingRecordIndexPage =
+      (location.pathname !== previousLocation ||
+        previousRecordIndexId !== recordIndexId) &&
+      !!matchPath(AppPath.RecordIndexPage, previousLocation);
+    if (previousRecordIndexId !== recordIndexId) {
+      setPreviousRecordIndexId(recordIndexId);
+    }
 
     if (isLeavingRecordIndexPage) {
       resetRecordSelection();
@@ -385,6 +391,8 @@ export const PageChangeEffect = () => {
   }, [
     location,
     previousLocation,
+    previousRecordIndexId,
+    recordIndexId,
     contextStoreCurrentViewType,
     resetRecordSelection,
     unfocusRecordTableRow,

@@ -1,5 +1,6 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { dispatchObjectRecordOperationBrowserEvent } from '@/browser-event/utils/dispatchObjectRecordOperationBrowserEvent';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
@@ -23,7 +24,7 @@ const note = {
   nameSingular: 'note',
   fields: [titleField],
 } as unknown as EnrichedObjectMetadataItem;
-const input = {
+const input: Parameters<typeof useScopeListRows>[0] = {
   objectMetadataItem: note,
   fieldMetadataItems: [titleField],
   filters: [],
@@ -53,7 +54,7 @@ describe('useScopeListRows', () => {
     });
   });
 
-  it('draws a small first answer, then appends each later answer as it arrives', async () => {
+  it('appends answers on first open but replaces visible rows only once after a column change', async () => {
     const pending: (() => void)[] = [];
     jest.mocked(callScope).mockReset();
     jest.mocked(callScope).mockImplementation(
@@ -71,7 +72,9 @@ describe('useScopeListRows', () => {
         ),
     );
 
-    const { result } = renderHook(() => useScopeListRows(input));
+    const { result, rerender } = renderHook(useScopeListRows, {
+      initialProps: input,
+    });
 
     await waitFor(() => expect(pending).toHaveLength(1));
     pending[0]();
@@ -107,6 +110,49 @@ describe('useScopeListRows', () => {
       [100, null],
       [2000, { id: 'n' }],
     ]);
+
+    const visible = result.current;
+    rerender({ ...input, fieldMetadataItems: [] });
+    await act(async () => pending[2]());
+    expect(result.current).toBe(visible);
+
+    await act(async () => pending[3]());
+    expect(result.current).toMatchObject({
+      isComplete: true,
+      rows: [{ id: 'row 3' }, { id: 'row 4' }],
+    });
+  });
+
+  it('withdraws the old rows as soon as the filters change', async () => {
+    const page = {
+      rows: [{ id: 'one' }, { id: 'two' }, { id: 'three' }],
+      next: null,
+      withheld: [],
+      asOf: '2026-12-12T00:00:00Z',
+    };
+    jest
+      .mocked(callScope)
+      .mockReset()
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({ ...page, rows: [page.rows[0]] });
+    const { result, rerender } = renderHook(useScopeListRows, {
+      initialProps: input,
+    });
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ rows: { length: 3 } }),
+    );
+    rerender({
+      ...input,
+      filters: [{ field: 'title', operand: 'CONTAINS', value: 'One' }],
+    });
+    expect(result.current).toEqual({ status: 'loading' });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ rows: [{ id: 'one' }] }),
+    );
+    expect(jest.mocked(callScope).mock.calls[1][1]).toMatchObject({
+      limit: 100,
+    });
   });
 
   it('asks a sorted list for full answers only, as before, and draws it once all have arrived', async () => {
@@ -159,6 +205,35 @@ describe('useScopeListRows', () => {
     expect(result.current).toMatchObject({
       rows: { length: MOST_ANSWERS_PER_LIST },
     });
+  });
+
+  it('reads back a bulk delete during loading, including deletions beyond the poll limit', async () => {
+    const page = {
+      rows: [{ id: 'last', title: 'Last' }],
+      next: null,
+      withheld: [],
+      asOf: '2026-12-12T00:00:00Z',
+    };
+    jest
+      .mocked(callScope)
+      .mockReset()
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({
+        ...page,
+        rows: [],
+        deleted: Array.from({ length: 2000 }, (_, index) => String(index)),
+      })
+      .mockResolvedValueOnce({ ...page, rows: [] });
+
+    const { result } = renderHook(() => useScopeListRows(input));
+    dispatchObjectRecordOperationBrowserEvent({
+      objectMetadataItem: note,
+      operation: { type: 'delete-many', deletedRecordIds: ['last'] },
+    });
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ status: 'loaded', rows: [] }),
+    );
   });
 
   it('shows the table when a list on screen grows past ten answers on a reload, and stops polling', async () => {
