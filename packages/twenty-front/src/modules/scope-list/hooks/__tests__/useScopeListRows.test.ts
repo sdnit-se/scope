@@ -42,10 +42,101 @@ describe('useScopeListRows', () => {
     const { result } = renderHook(() => useScopeListRows(input));
 
     await waitFor(() => expect(result.current.status).toBe('failed'));
-    expect(callScope).toHaveBeenCalledTimes(MOST_ANSWERS_PER_LIST);
+    // The small first answer, then ten full ones
+    expect(
+      jest
+        .mocked(callScope)
+        .mock.calls.map(([, request]) => (request as FindRecords).limit),
+    ).toEqual([100, ...Array(MOST_ANSWERS_PER_LIST).fill(2000)]);
     expect(jest.mocked(callScope).mock.calls[0][1]).toMatchObject({
       short: true,
     });
+  });
+
+  it('draws a small first answer, then appends each later answer as it arrives', async () => {
+    const pending: (() => void)[] = [];
+    jest.mocked(callScope).mockReset();
+    jest.mocked(callScope).mockImplementation(
+      (_method, request) =>
+        new Promise((resolve) =>
+          pending.push(() =>
+            resolve({
+              rows: [{ id: `row ${pending.length}`, title: 'Row' }],
+              next:
+                (request as FindRecords).after === null ? { id: 'n' } : null,
+              withheld: [],
+              asOf: '2026-12-12T00:00:00Z',
+            }),
+          ),
+        ),
+    );
+
+    const { result } = renderHook(() => useScopeListRows(input));
+
+    await waitFor(() => expect(pending).toHaveLength(1));
+    pending[0]();
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        isComplete: false,
+        rows: [{ id: 'row 1' }],
+      }),
+    );
+    const firstRow =
+      result.current.status === 'loaded' ? result.current.rows[0] : undefined;
+
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]();
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        isComplete: true,
+        rows: [{ id: 'row 1' }, { id: 'row 2' }],
+      }),
+    );
+    // Appended, not replaced: the first row keeps its object, so it is not drawn again
+    expect(result.current.status === 'loaded' && result.current.rows[0]).toBe(
+      firstRow,
+    );
+    expect(
+      jest
+        .mocked(callScope)
+        .mock.calls.map(([, request]) => [
+          (request as FindRecords).limit,
+          (request as FindRecords).after,
+        ]),
+    ).toEqual([
+      [100, null],
+      [2000, { id: 'n' }],
+    ]);
+  });
+
+  it('asks a sorted list for full answers only, as before, and draws it once all have arrived', async () => {
+    let answered = 0;
+    jest.mocked(callScope).mockReset();
+    jest.mocked(callScope).mockImplementation(async () => {
+      answered += 1;
+
+      return {
+        rows: [{ id: `row ${answered}`, title: 'Row' }],
+        next: answered < 2 ? { id: 'next' } : null,
+        withheld: [],
+        asOf: '2026-12-12T00:00:00Z',
+      };
+    });
+
+    const { result } = renderHook(() =>
+      useScopeListRows({ ...input, isSorted: true }),
+    );
+
+    await waitFor(() => expect(result.current.status).toBe('loaded'));
+    expect(result.current).toMatchObject({
+      isComplete: true,
+      rows: [{ id: 'row 1' }, { id: 'row 2' }],
+    });
+    expect(
+      jest
+        .mocked(callScope)
+        .mock.calls.map(([, request]) => (request as FindRecords).limit),
+    ).toEqual([2000, 2000]);
   });
 
   it('loads a list that fits in ten answers', async () => {
