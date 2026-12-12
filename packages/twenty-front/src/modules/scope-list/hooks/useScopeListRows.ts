@@ -20,7 +20,7 @@ import { UserContext } from '@/users/contexts/UserContext';
 import { type Filter, type FoundRecords } from '~/generated/scope';
 
 const POLL_INTERVAL_IN_MS = 5_000;
-// Each poll looks this far back past the newest change it has seen, for a write whose transaction committed late
+// Each poll looks this far back past the last read, for a write whose transaction committed after that read began
 const POLL_OVERLAP_IN_MS = 10_000;
 const ROWS_PER_POLL = 2000;
 
@@ -28,15 +28,6 @@ const isServedByScope = (fieldMetadataItem: FieldMetadataItem) =>
   fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION &&
   (fieldMetadataItem.type !== FieldMetadataType.RELATION ||
     fieldMetadataItem.relation?.type === RelationType.MANY_TO_ONE);
-
-const newestUpdatedAt = (records: FoundRecords['rows'], since: string) =>
-  records.reduce(
-    (newest, record) =>
-      isString(record.updatedAt) && record.updatedAt > newest
-        ? record.updatedAt
-        : newest,
-    since,
-  );
 
 export type ScopeListRowsState =
   | { status: 'loading' }
@@ -122,7 +113,7 @@ export const useScopeListRows = ({
     let rows: ScopeListRow[] = [];
     // Every record's updatedAt as last read, on screen or not, so a change is fetched once
     const knownUpdatedAtById = new Map<string, string>();
-    // The newest updatedAt the server has shown for this object, never the browser's clock
+    // The database's time of the last read it was caught up to, never the browser's clock; it stamps updatedAt too
     let since = new Date(0).toISOString();
     let timer: number | undefined;
     // Busy until the first load has finished, so nothing polls beside it
@@ -135,22 +126,10 @@ export const useScopeListRows = ({
     };
 
     const load = async () => {
-      const [records, newest] = await Promise.all([
-        findAllScopeRecords({ object, fields, filters }, signal),
-        callScope(
-          'records.find',
-          {
-            object,
-            fields: ['updatedAt'],
-            sort: { field: 'updatedAt', direction: 'desc' },
-            limit: 1,
-          },
-          signal,
-        ),
-      ]);
-
-      since = newestUpdatedAt(newest.rows, since);
-
+      const { rows: records, asOf } = await findAllScopeRecords(
+        { object, fields, filters },
+        signal,
+      );
       const heldRowById = new Map(rows.map((row) => [row.id, row]));
 
       show(
@@ -162,10 +141,10 @@ export const useScopeListRows = ({
             : toRow(record);
         }),
       );
+      since = asOf;
     };
 
     const poll = async () => {
-      // IS_AFTER includes its own millisecond, so a change stamped like the newest one seen still comes back
       const from = new Date(
         Date.parse(since) - POLL_OVERLAP_IN_MS,
       ).toISOString();
@@ -175,22 +154,17 @@ export const useScopeListRows = ({
         value: from,
       };
 
-      // Every change to the object, filters aside, so a record that left the view's filters is seen too
-      const changes = await callScope(
-        'records.find',
+      // Every change to the object, filters aside, so a record that left the view's filters is seen too.
+      // Read in full: after a burst, the changes still inside the overlap are known and cost no reload.
+      const changes = await findAllScopeRecords(
         {
           object,
           fields: ['updatedAt'],
           filters: [changedSince],
           deletedSince: from,
-          limit: ROWS_PER_POLL,
         },
         signal,
       );
-
-      if (isDefined(changes.next)) {
-        return load();
-      }
 
       const changed = changes.rows.filter(
         (change) => knownUpdatedAtById.get(change.id) !== change.updatedAt,
@@ -216,39 +190,38 @@ export const useScopeListRows = ({
             );
 
       // An answer cut short cannot tell a record that left the filters from one on a later page
-      if (isDefined(found?.next)) {
-        return load();
-      }
-
-      const merged = mergeScopeListChanges({
-        rows,
-        changedIds,
-        deletedIds,
-        changedRecords: (found?.rows ?? []).filter((record) =>
-          changedIds.has(record.id),
-        ),
-        toRow,
-      });
+      const merged = isDefined(found?.next)
+        ? 'reload'
+        : mergeScopeListChanges({
+            rows,
+            changedIds,
+            deletedIds,
+            changedRecords: (found?.rows ?? []).filter((record) =>
+              changedIds.has(record.id),
+            ),
+            toRow,
+          });
 
       if (merged === 'reload') {
-        return load();
+        await load();
+      } else {
+        since = changes.asOf;
+
+        // Only records outside the view changed: nothing on screen to redraw
+        if (
+          merged.length !== rows.length ||
+          merged.some((row, index) => row !== rows[index])
+        ) {
+          show(merged);
+        }
       }
 
       // Seen only now: a request that failed above leaves these changes for the next poll
-      since = newestUpdatedAt(changes.rows, since);
       changed.forEach(
         (change) =>
           isString(change.updatedAt) &&
           knownUpdatedAtById.set(change.id, change.updatedAt),
       );
-
-      // Only records outside the view changed: nothing on screen to redraw
-      if (
-        merged.length !== rows.length ||
-        merged.some((row, index) => row !== rows[index])
-      ) {
-        show(merged);
-      }
     };
 
     // Polls only while the tab is visible; showing it again, or focusing the window, polls at once
