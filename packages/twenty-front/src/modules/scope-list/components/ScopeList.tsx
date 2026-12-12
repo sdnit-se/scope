@@ -35,6 +35,7 @@ import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListCol
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
+import { useScopeListRowCount } from '@/scope-list/hooks/useScopeListRowCount';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
 import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
@@ -218,6 +219,8 @@ export const ScopeList = ({ table }: ScopeListProps) => {
             : ViewSortDirection.ASC,
       },
     ]);
+
+  useScopeListRowCount(rowsState, shownRows.length);
 
   if (rowsState.status === 'failed') {
     return table;
