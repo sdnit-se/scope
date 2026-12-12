@@ -56,7 +56,11 @@ export const RecordIndexContainer = () => {
           <RecordIndexFiltersToContextStoreEffect />
           {recordIndexViewType === ViewType.TABLE &&
             (isScopeListShown ? (
-              <ScopeList />
+              <ScopeList
+                table={
+                  <RecordIndexTableContainer recordTableId={recordIndexId} />
+                }
+              />
             ) : (
               <RecordIndexTableContainer recordTableId={recordIndexId} />
             ))}

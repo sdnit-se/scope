@@ -1,9 +1,7 @@
-import { styled } from '@linaria/react';
-import { t } from '@lingui/core/macro';
-import { useCallback, useContext, useMemo } from 'react';
+import { type ReactNode, useCallback, useContext, useMemo } from 'react';
 import { ViewSortDirection } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
-import { themeCssVariables, useTheme } from 'twenty-ui/theme';
+import { useTheme } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
 
 import { AuthContext } from '@/auth/contexts/AuthContext';
@@ -35,12 +33,12 @@ import { type Filter } from '~/generated/scope';
 const NO_FILTERS: Filter[] = [];
 const NO_ROWS: ScopeListRow[] = [];
 
-const StyledMessage = styled.div`
-  color: ${themeCssVariables.font.color.tertiary};
-  padding: ${themeCssVariables.spacing[4]};
-`;
+type ScopeListProps = {
+  table: ReactNode;
+};
 
-export const ScopeList = () => {
+// The server decides what it serves: a view it refuses, or a server that fails, shows the table instead
+export const ScopeList = ({ table }: ScopeListProps) => {
   const { objectMetadataItem } = useRecordIndexContextOrThrow();
   const visibleRecordFields = useAtomComponentSelectorValue(
     visibleRecordFieldsComponentSelector,
@@ -167,7 +165,7 @@ export const ScopeList = () => {
     ]);
 
   if (rowsState.status === 'failed') {
-    return <StyledMessage>{t`This list could not be loaded.`}</StyledMessage>;
+    return table;
   }
 
   return (
