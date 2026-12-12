@@ -46,6 +46,8 @@ ORDER BY f."createdAt", f.name"#;
 
 const BUDGET: i64 = 2_000_000;
 
+const SHOWN: usize = 10;
+
 fn active(alias: &str) -> String {
     format!(
         r#"coalesce(CASE WHEN jsonb_typeof({alias}.overrides -> 'isActive') = 'boolean' THEN ({alias}.overrides ->> 'isActive')::boolean END,
@@ -342,6 +344,11 @@ impl Meta {
             "RELATION" if self.many() => {
                 let back = quoted(self.back_column.as_deref()?)?;
                 let table = quoted(self.target_table.as_deref()?)?;
+                let made = |alias: &str| {
+                    format!(
+                        r#"{alias}."createdAt" AS made, {alias}.ctid AS spot, {alias}.id AS link"#
+                    )
+                };
                 let rows = if self.ends.is_none() {
                     let name = named(
                         self.target_label.as_deref()?,
@@ -349,10 +356,10 @@ impl Meta {
                         "r",
                     )?;
                     format!(
-                        r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, NULL AS object, {} AS sort
+                        r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, NULL AS object, {}
     FROM {table} r WHERE r.{back} = t.id AND r."deletedAt" IS NULL"#,
                         image("r"),
-                        ordered(&name)
+                        made("r")
                     )
                 } else {
                     let far = |far: &Far| {
@@ -362,7 +369,7 @@ impl Meta {
                         };
                         quoted(&far.object)?;
                         Some(format!(
-                            r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, '{}' AS object, {} AS sort
+                            r#"SELECT r.id, coalesce(btrim({name}), '') AS name, ({}) AS image, '{}' AS object, {}
     FROM {table} j JOIN {} r ON r.id = j.{} AND r."deletedAt" IS NULL WHERE j.{back} = t.id AND j."deletedAt" IS NULL"#,
                             picture(
                                 far.image_shown,
@@ -371,7 +378,7 @@ impl Meta {
                                 "r"
                             ),
                             far.object,
-                            ordered(&name),
+                            made("j"),
                             quoted(&far.table)?,
                             quoted(&far.column)?
                         ))
@@ -380,8 +387,8 @@ impl Meta {
                 };
                 column.value = format!(
                     r#"(SELECT CASE WHEN count(*) > 0 THEN jsonb_build_object('count', count(*), 'first',
-  jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'image', x.image, 'object', x.object) ORDER BY x.n) FILTER (WHERE x.n <= 5)) END
-  FROM (SELECT x.*, row_number() OVER (ORDER BY x.sort NULLS LAST, x.id) AS n FROM ({rows}) x) x)"#
+  jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'image', x.image, 'object', x.object) ORDER BY x.n) FILTER (WHERE x.n <= {SHOWN})) END
+  FROM (SELECT x.*, row_number() OVER (ORDER BY x.made, x.spot, x.link) AS n FROM ({rows}) x) x)"#
                 );
             }
             "RELATION" => {

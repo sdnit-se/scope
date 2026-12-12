@@ -341,7 +341,7 @@ async fn a_list_that_polls_sees_what_changed_and_what_was_deleted_since() {
 }
 
 #[tokio::test]
-async fn a_one_to_many_relation_shows_five_names_and_a_count() {
+async fn a_one_to_many_relation_shows_ten_names_in_the_order_they_were_added_and_a_count() {
     let scope = scope().await;
     let company = |who: &'static str, fields: Value| {
         let input = json!({ "object": "company", "fields": fields, "search": "Nordkraft" });
@@ -350,8 +350,9 @@ async fn a_one_to_many_relation_shows_five_names_and_a_count() {
     let found = company("admin", json!(["people"])).await.unwrap();
     let anna = json!({ "count": 1, "first": [{ "id": ANNA, "name": "Anna Berg" }] });
     assert_eq!(found["rows"][0]["people"], anna, "the deleted Bo is not counted");
-    let more = r#"INSERT INTO workspace_snapshot.person ("nameFirstName", "nameLastName", "companyId")
-        SELECT first, 'Nord', '20000000-0000-4000-8000-000000000001' FROM unnest(ARRAY['Örjan', 'Åsa', 'Ulla', 'Bertil', 'Cilla', 'David', 'Eva']) first"#;
+    let more = r#"INSERT INTO workspace_snapshot.person ("nameFirstName", "nameLastName", "companyId", "createdAt")
+        SELECT first, 'Nord', '20000000-0000-4000-8000-000000000001', now() + n * interval '1 second'
+        FROM unnest(ARRAY['Örjan', 'Åsa', 'Ulla', 'Bertil', 'Cilla', 'David', 'Eva', 'Fia', 'Gun', 'Hugo', 'Ivar']) WITH ORDINALITY s(first, n)"#;
     sqlx::raw_sql(more).execute(&scope.admin).await.unwrap();
     let people = company("admin", json!(["people"])).await.unwrap()["rows"][0]["people"].clone();
     let names: Vec<&str> = people["first"]
@@ -362,7 +363,21 @@ async fn a_one_to_many_relation_shows_five_names_and_a_count() {
         .collect();
     assert_eq!(
         (people["count"].clone(), names),
-        (json!(8), vec!["Anna Berg", "Bertil Nord", "Cilla Nord", "David Nord", "Eva Nord"])
+        (
+            json!(12),
+            vec![
+                "Anna Berg",
+                "Örjan Nord",
+                "Åsa Nord",
+                "Ulla Nord",
+                "Bertil Nord",
+                "Cilla Nord",
+                "David Nord",
+                "Eva Nord",
+                "Fia Nord",
+                "Gun Nord"
+            ]
+        )
     );
     let described =
         scope.call("admin", "records.describe", json!({ "object": "company" })).await.unwrap();
@@ -427,7 +442,11 @@ async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
     };
     let crowded = notes("admin", "trängsel").await.unwrap();
     assert_eq!(crowded["rows"][0]["noteTargets"]["count"], 7);
-    assert_eq!(names(crowded), ["Mål 1 AB", "Mål 2 AB", "Mål 3 AB", "Mål 4 AB", "Mål 5 AB"]);
+    assert_eq!(
+        names(crowded),
+        ["Mål 1 AB", "Mål 2 AB", "Mål 3 AB", "Mål 4 AB", "Mål 5 AB", "Mål 6 AB", "Mål 7 AB"],
+        "in the order they were attached, one batch in insertion order"
+    );
     let objects = |found: Value| -> Vec<String> {
         let first = targets(found);
         let mut objects: Vec<String> = first
