@@ -400,13 +400,13 @@ async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
         serde_json::from_str(include_str!("../../../twenty/junctions.json")).unwrap();
     for case in cases.as_array().unwrap() {
         let input = json!({ "object": case["object"], "fields": [case["field"]], "limit": 2000 });
-        let found = scope.call("admin", "records.find", input).await.unwrap();
+        let found = scope.call(case["who"].as_str().unwrap(), "records.find", input).await.unwrap();
         let rows = found["rows"].as_array().unwrap();
         let row = rows.iter().find(|row| row["id"] == case["id"]).unwrap();
         let targets = &row[case["field"].as_str().unwrap()];
         let far = case["far"].as_array().unwrap();
-        assert_eq!(targets["count"], far.len(), "{case}");
-        for one in targets["first"].as_array().unwrap() {
+        assert_eq!(targets["count"].as_u64().unwrap_or(0), far.len() as u64, "{case}");
+        for one in targets["first"].as_array().into_iter().flatten() {
             let pair = json!({ "object": one["object"], "id": one["id"] });
             assert!(far.contains(&pair), "{pair} is not among Twenty's targets of {case}");
         }
@@ -428,21 +428,30 @@ async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
     let crowded = notes("admin", "trängsel").await.unwrap();
     assert_eq!(crowded["rows"][0]["noteTargets"]["count"], 7);
     assert_eq!(names(crowded), ["Mål 1 AB", "Mål 2 AB", "Mål 3 AB", "Mål 4 AB", "Mål 5 AB"]);
-    let mixed = targets(notes("admin", "blandad").await.unwrap());
-    let objects: Vec<&str> =
-        mixed.as_array().unwrap().iter().map(|one| one["object"].as_str().unwrap()).collect();
-    assert_eq!(objects.len(), 3);
-    for object in ["company", "opportunity", "gadget"] {
-        assert!(objects.contains(&object), "{object} in {mixed}");
-    }
+    let objects = |found: Value| -> Vec<String> {
+        let first = targets(found);
+        let mut objects: Vec<String> = first
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["object"].as_str().unwrap().to_owned())
+            .collect();
+        objects.sort();
+        objects
+    };
+    assert_eq!(
+        objects(notes("admin", "blandad").await.unwrap()),
+        ["company", "gadget", "opportunity"]
+    );
     assert_eq!(
         names(notes("admin", "borttagen").await.unwrap()),
         ["Mål 2 AB"],
         "neither the deleted join row's gadget nor the deleted Borta AB"
     );
     let companyless = notes("companyless", "blandad").await.unwrap();
-    assert_eq!(companyless["withheld"], json!(["noteTargets"]));
-    assert!(companyless["rows"][0].get("noteTargets").is_none());
+    assert_eq!(companyless["withheld"], json!([]));
+    assert_eq!(companyless["rows"][0]["noteTargets"]["count"], 2, "the company drops out");
+    assert_eq!(objects(companyless), ["gadget", "opportunity"]);
     for input in [
         json!({ "object": "company", "fields": ["noteTargets"] }),
         json!({ "object": "note", "sort": { "field": "noteTargets" } }),
@@ -451,6 +460,21 @@ async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
         let answer = scope.call("admin", "records.find", input.clone()).await;
         assert_eq!(answer, Err("input.invalid"), "{input}");
     }
+    let hide = |fields: &'static str| {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            r#"UPDATE core."fieldMetadata" f SET "disabledFieldPermissionActions" = '["canReadFieldValue"]'
+            FROM core."objectMetadata" o WHERE o.id = f."objectMetadataId" AND o."nameSingular" = 'noteTarget' AND {fields}"#
+        )))
+        .execute(&scope.admin)
+    };
+    hide("f.name = 'targetGadget'").await.unwrap();
+    let linkless = notes("admin", "blandad").await.unwrap();
+    assert_eq!(linkless["rows"][0]["noteTargets"]["count"], 2, "an unreadable link field");
+    assert_eq!(objects(linkless), ["company", "opportunity"]);
+    hide("f.type = 'MORPH_RELATION'").await.unwrap();
+    let blind = notes("admin", "blandad").await.unwrap();
+    assert_eq!(blind["withheld"], json!(["noteTargets"]), "no far object left to read");
+    assert!(blind["rows"][0].get("noteTargets").is_none(), "never the join rows");
 }
 
 #[tokio::test]

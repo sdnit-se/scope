@@ -342,7 +342,7 @@ impl Meta {
             "RELATION" if self.many() => {
                 let back = quoted(self.back_column.as_deref()?)?;
                 let table = quoted(self.target_table.as_deref()?)?;
-                let rows = if self.far.is_empty() {
+                let rows = if self.ends.is_none() {
                     let name = named(
                         self.target_label.as_deref()?,
                         self.target_label_kind.as_deref(),
@@ -427,11 +427,8 @@ impl Meta {
         rights.reads_named(object, Some(&self.name))
             && self.target.as_deref().is_none_or(|target| {
                 rights.reads_named(target, self.back.as_deref().filter(|_| self.many()))
-                    && self.far.iter().all(|far| {
-                        rights.reads_named(target, Some(&far.via))
-                            && rights.reads_named(&far.object, None)
-                    })
             })
+            && (self.ends.is_none() || !self.far.is_empty())
     }
 
     fn many(&self) -> bool {
@@ -473,6 +470,13 @@ async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta
                     Some(ends) => serde_json::from_str(ends).map_err(|_| Refusal::internal())?,
                     None => Vec::new(),
                 };
+                field.far.retain(|far| {
+                    field
+                        .target
+                        .as_deref()
+                        .is_some_and(|join| rights.reads_named(join, Some(&far.via)))
+                        && rights.reads_named(&far.object, None)
+                });
                 for far in &mut field.far {
                     far.image_shown = !far.system
                         && far

@@ -633,14 +633,16 @@ const [noteGoneTarget] = await made('NoteTarget', 'NoteTargets', [{ noteId: note
 await made('TaskTarget', 'TaskTargets', [{ taskId: taskMixed.id, targetCompanyId: goalCompanies[2].id }, { taskId: taskMixed.id, targetGadgetId: gadgetB.id }]);
 await dropped('NoteTarget', noteGoneTarget.id);
 await dropped('Company', goalCompanies[7].id);
-const farFields = 'targetCompany { id } targetOpportunity { id } targetGadget { id } targetPerson { id } targetScopeProbe { id }';
+const farFields = 'targetOpportunity { id } targetGadget { id } targetPerson { id } targetScopeProbe { id }';
 const junctionCases = [];
-for (const [object, plural, field, ids] of [['note', 'notes', 'noteTargets', [noteMixed, noteCrowded, noteGone]], ['task', 'tasks', 'taskTargets', [taskMixed]]]) {
-  const answer = await call('graphql', admin.token, `query ($ids: [UUID!]) { ${plural}(filter: { id: { in: $ids } }) { edges { node { id ${field} { edges { node { ${farFields} } } } } } } }`, { ids: ids.map((one) => one.id) });
-  for (const { node } of answer[plural].edges) {
-    const far = node[field].edges.flatMap(({ node: join }) =>
-      Object.entries(join).filter(([, value]) => value).map(([key, value]) => ({ object: key[6].toLowerCase() + key.slice(7), id: value.id })));
-    junctionCases.push({ object, id: node.id, field, far: far.sort((a, b) => a.id.localeCompare(b.id)) });
+for (const [who, token, far] of [['admin', admin.token, `targetCompany { id } ${farFields}`], ['companyless', companyless.token, farFields]]) {
+  for (const [object, plural, field, ids] of [['note', 'notes', 'noteTargets', [noteMixed, noteCrowded, noteGone]], ['task', 'tasks', 'taskTargets', [taskMixed]]]) {
+    const answer = await call('graphql', token, `query ($ids: [UUID!]) { ${plural}(filter: { id: { in: $ids } }) { edges { node { id ${field} { edges { node { ${far} } } } } } } }`, { ids: ids.map((one) => one.id) });
+    for (const { node } of answer[plural].edges) {
+      const targets = node[field].edges.flatMap(({ node: join }) =>
+        Object.entries(join).filter(([, value]) => value).map(([key, value]) => ({ object: key[6].toLowerCase() + key.slice(7), id: value.id })));
+      junctionCases.push({ who, object, id: node.id, field, far: targets.sort((a, b) => a.id.localeCompare(b.id)) });
+    }
   }
 }
 writeFileSync(join(dirname(process.argv[2]), 'junctions.json'), `${JSON.stringify(junctionCases, null, 2)}\n`);
