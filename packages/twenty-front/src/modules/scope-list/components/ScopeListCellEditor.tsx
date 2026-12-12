@@ -48,6 +48,9 @@ type ScopeListCellEditModeProps = ScopeListCellEditorProps;
 const readClicks = new WeakSet<ScopeListCellClick>();
 const openedClicks = new WeakSet<ScopeListCellClick>();
 
+export const hasScopeListCellEditorOpened = (cell: ScopeListCellClick) =>
+  openedClicks.has(cell);
+
 type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
 
 // Opens the clicked cell as the table's click does, once its field context is known: the table's rules decide

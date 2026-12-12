@@ -23,7 +23,10 @@ import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/u
 import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
-import { ScopeListCellEditor } from '@/scope-list/components/ScopeListCellEditor';
+import {
+  hasScopeListCellEditorOpened,
+  ScopeListCellEditor,
+} from '@/scope-list/components/ScopeListCellEditor';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
@@ -163,7 +166,19 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     (click: ScopeListCellClick) => {
       if (!click.isOnChip) {
         setEditedCell(click);
-      } else if (click.columnIndex === 0) {
+
+        return;
+      }
+
+      // An edit still reading its record would open after the record and take the keyboard from it. An open
+      // editor is left to close on the click outside it, as the table's does.
+      setEditedCell((current) =>
+        isDefined(current) && !hasScopeListCellEditorOpened(current)
+          ? undefined
+          : current,
+      );
+
+      if (click.columnIndex === 0) {
         openRecordFromIndexView({ recordId: click.recordId });
       }
     },
