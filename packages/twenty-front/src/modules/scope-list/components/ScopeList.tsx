@@ -102,6 +102,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       ...(isDefined(sortedField) ? [sortedField] : []),
       ...(isDefined(imageField) ? [imageField] : []),
     ],
+    isSorted: isDefined(sortedField),
   });
 
   const { objectMetadataItems } = useObjectMetadataItems();
@@ -160,9 +161,11 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const isDescending =
     currentRecordSorts[0]?.direction === ViewSortDirection.DESC;
 
+  // Sorting rows that are still arriving would move them as the rest lands
   const shownRows = useMemo(
     () =>
-      rowsState.status === 'loaded'
+      rowsState.status === 'loaded' &&
+      (rowsState.isComplete || !isDefined(sortedField))
         ? arrangeScopeListRows({
             rows: rowsState.rows,
             search: anyFieldFilterValue,

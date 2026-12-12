@@ -30,11 +30,13 @@ const POLL_INTERVAL_IN_MS = 5_000;
 // Each poll looks this far back past the last read, for a write whose transaction committed after that read began
 const POLL_OVERLAP_IN_MS = 10_000;
 const ROWS_PER_POLL = 2000;
+// About four screens: small enough to answer at once on the largest lists
+const ROWS_IN_FIRST_ANSWER = 100;
 
 export type ScopeListRowsState =
   | { status: 'loading' }
   | { status: 'failed'; request: string }
-  | { status: 'loaded'; rows: ScopeListRow[] };
+  | { status: 'loaded'; rows: ScopeListRow[]; isComplete: boolean };
 
 const LOADING: ScopeListRowsState = { status: 'loading' };
 
@@ -42,10 +44,12 @@ export const useScopeListRows = ({
   objectMetadataItem,
   fieldMetadataItems,
   filters,
+  isSorted = false,
 }: {
   objectMetadataItem: EnrichedObjectMetadataItem;
   fieldMetadataItems: FieldMetadataItem[];
   filters: Filter[];
+  isSorted?: boolean;
 }): ScopeListRowsState => {
   const { dateFormat, timeFormat, timeZone } = useContext(UserContext);
   const { objectMetadataItems } = useObjectMetadataItems();
@@ -157,10 +161,10 @@ export const useScopeListRows = ({
     let isPolling = true;
     let isReloadDue = false;
 
-    const show = (nextRows: ScopeListRow[]) => {
+    const show = (nextRows: ScopeListRow[], isComplete = true) => {
       rows = nextRows;
       nextRows.forEach((row) => knownUpdatedAtById.set(row.id, row.updatedAt));
-      setState({ status: 'loaded', rows });
+      setState({ status: 'loaded', rows, isComplete });
     };
 
     const load = async () => {
@@ -336,7 +340,23 @@ export const useScopeListRows = ({
       pollOnOwnEdit,
     );
 
-    load()
+    // The server's first rows are an unsorted list's first rows, so they can be drawn before the rest arrives behind
+    // them; a sorted list waits for its last answer, so it asks as it always has
+    const loadFirst = async () => {
+      const { asOf } = await findAllScopeRecords(
+        { object, fields, filters, short: true },
+        signal,
+        MOST_ANSWERS_PER_LIST,
+        {
+          firstLimit: ROWS_IN_FIRST_ANSWER,
+          onAnswer: (records, isLast) =>
+            show([...rows, ...records.map(toRow)], isLast),
+        },
+      );
+      since = asOf;
+    };
+
+    (isSorted ? load() : loadFirst())
       .then(() => {
         isPolling = false;
         timer = window.setTimeout(pollNow, POLL_INTERVAL_IN_MS);
@@ -354,6 +374,8 @@ export const useScopeListRows = ({
         pollOnOwnEdit,
       );
     };
+    // Without isSorted: sorting the rows already loaded must not load them again
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [
     objectMetadataItem,
     objectMetadataItems,

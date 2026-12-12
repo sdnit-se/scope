@@ -15,15 +15,24 @@ export const findAllScopeRecords = async (
   input: Omit<FindRecords, 'after' | 'limit'>,
   signal?: AbortSignal,
   mostAnswers = Infinity,
+  {
+    firstLimit = ROWS_PER_ANSWER,
+    onAnswer,
+  }: {
+    firstLimit?: number;
+    onAnswer?: (rows: FoundRecords['rows'], isLast: boolean) => void;
+  } = {},
 ): Promise<Pick<FoundRecords, 'rows' | 'asOf' | 'deleted'>> => {
   let answer: FoundRecords = await callScope(
     'records.find',
-    { ...input, limit: ROWS_PER_ANSWER, after: null },
+    { ...input, limit: firstLimit, after: null },
     signal,
   );
   const { asOf, deleted } = answer;
   const rows = [...answer.rows];
-  let answers = 1;
+  // The ceiling is about how much the browser holds, so a smaller first answer does not use up a full one
+  let answers = firstLimit < ROWS_PER_ANSWER ? 0 : 1;
+  onAnswer?.(answer.rows, !isDefined(answer.next));
 
   while (isDefined(answer.next)) {
     if (answers >= mostAnswers) {
@@ -41,6 +50,7 @@ export const findAllScopeRecords = async (
       signal,
     );
     rows.push(...answer.rows);
+    onAnswer?.(answer.rows, !isDefined(answer.next));
   }
 
   return { rows, asOf, deleted };
