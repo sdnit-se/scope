@@ -36,7 +36,12 @@ const ROWS_IN_FIRST_ANSWER = 100;
 export type ScopeListRowsState =
   | { status: 'loading' }
   | { status: 'failed'; request: string }
-  | { status: 'loaded'; rows: ScopeListRow[]; isComplete: boolean };
+  | {
+      status: 'loaded';
+      rows: ScopeListRow[];
+      isComplete: boolean;
+      filterKey: string;
+    };
 
 const LOADING: ScopeListRowsState = { status: 'loading' };
 
@@ -60,7 +65,14 @@ export const useScopeListRows = ({
   const fieldNames = [
     ...new Set(fieldMetadataItems.map((field) => field.name)),
   ].join(',');
-  const request = `${objectMetadataItem.nameSingular}:${fieldNames}:${JSON.stringify(filters)}`;
+  const filterKey = `${objectMetadataItem.nameSingular}:${JSON.stringify(filters)}`;
+  const request = `${filterKey}:${fieldNames}`;
+  // A column change keeps the same records. A filter change must withdraw the old rows before another tick.
+  const current =
+    state.status === 'loaded' && state.filterKey !== filterKey
+      ? LOADING
+      : state;
+  const hasRows = current.status === 'loaded' && current.rows.length > 0;
   // A failed request leaves the view on the table until the view asks for other fields or filters
   const hasFailed = state.status === 'failed' && state.request === request;
 
@@ -165,7 +177,7 @@ export const useScopeListRows = ({
     const show = (nextRows: ScopeListRow[], isComplete = true) => {
       rows = nextRows;
       nextRows.forEach((row) => knownUpdatedAtById.set(row.id, row.updatedAt));
-      setState({ status: 'loaded', rows, isComplete });
+      setState({ status: 'loaded', rows, isComplete, filterKey });
     };
 
     const load = async () => {
@@ -348,8 +360,7 @@ export const useScopeListRows = ({
       pollOnOwnEdit,
     );
 
-    // The server's first rows are an unsorted list's first rows, so they can be drawn before the rest arrives behind
-    // them; a sorted list waits for its last answer, so it asks as it always has
+    // Only an empty, unsorted list can grow page by page without moving rows or dropping ticks.
     const loadFirst = async () => {
       const { asOf } = await findAllScopeRecords(
         { object, fields, filters, short: true },
@@ -364,7 +375,7 @@ export const useScopeListRows = ({
       since = asOf;
     };
 
-    (isSorted ? load() : loadFirst())
+    (isSorted || hasRows ? load() : loadFirst())
       .then(() => {
         isPolling = false;
         timer = window.setTimeout(pollNow, isPollDue ? 0 : POLL_INTERVAL_IN_MS);
@@ -382,13 +393,14 @@ export const useScopeListRows = ({
         pollOnOwnEdit,
       );
     };
-    // Without isSorted: sorting the rows already loaded must not load them again
+    // Neither sorting nor receiving rows should restart the request.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [
     objectMetadataItem,
     objectMetadataItems,
     fieldNames,
     filters,
+    filterKey,
     request,
     hasFailed,
     dateFormat,
@@ -397,5 +409,5 @@ export const useScopeListRows = ({
     localeCatalog,
   ]);
 
-  return state.status === 'failed' && !hasFailed ? LOADING : state;
+  return current.status === 'failed' && !hasFailed ? LOADING : current;
 };

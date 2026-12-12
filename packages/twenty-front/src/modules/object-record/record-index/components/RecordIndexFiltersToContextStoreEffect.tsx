@@ -1,9 +1,10 @@
 import { type PrimitiveAtom, useStore } from 'jotai';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 
 import { contextStoreAnyFieldFilterValueComponentState } from '@/context-store/states/contextStoreAnyFieldFilterValueComponentState';
 import { contextStoreFilterGroupsComponentState } from '@/context-store/states/contextStoreFilterGroupsComponentState';
 import { contextStoreFiltersComponentState } from '@/context-store/states/contextStoreFiltersComponentState';
+import { contextStoreRecordIndexIdComponentState } from '@/context-store/states/contextStoreRecordIndexIdComponentState';
 import { contextStoreRecordIdsInSelectionOrderComponentState } from '@/context-store/states/contextStoreRecordIdsInSelectionOrderComponentState';
 import { contextStoreTargetedRecordsRuleComponentState } from '@/context-store/states/contextStoreTargetedRecordsRuleComponentState';
 import { orderRecordIdsBySelection } from '@/context-store/utils/orderRecordIdsBySelection';
@@ -19,12 +20,21 @@ import { selectedRecordIdsComponentSelector } from '@/object-record/record-selec
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { useSetAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useSetAtomComponentState';
 import { isDeeplyEqual } from '~/utils/isDeeplyEqual';
 
 export const RecordIndexFiltersToContextStoreEffect = () => {
   const { recordIndexId } = useRecordIndexContextOrThrow();
 
   const store = useStore();
+  const setContextStoreRecordIndexId = useSetAtomComponentState(
+    contextStoreRecordIndexIdComponentState,
+  );
+
+  useLayoutEffect(() => {
+    setContextStoreRecordIndexId(recordIndexId);
+    return () => setContextStoreRecordIndexId(undefined);
+  }, [recordIndexId, setContextStoreRecordIndexId]);
 
   const currentRecordFilters = useAtomComponentStateValue(
     currentRecordFiltersComponentState,

@@ -11,7 +11,9 @@ import { selectedRecordIdsComponentSelector } from '@/object-record/record-selec
 import { useUpsertRecordsInStore } from '@/object-record/record-store/hooks/useUpsertRecordsInStore';
 import { scopeListRecordIdsComponentState } from '@/scope-list/states/scopeListRecordIdsComponentState';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
+import { SIDE_PANEL_FOCUS_ID } from '@/side-panel/constants/SidePanelFocusId';
 import { PageFocusId } from '@/types/PageFocusId';
+import { useWorkspaceSurface } from '@/ui/layout/hooks/useWorkspaceSurface';
 import { useHotkeysOnFocusedElement } from '@/ui/utilities/hotkey/hooks/useHotkeysOnFocusedElement';
 
 type ScopeListSelectionEffectProps = {
@@ -23,6 +25,7 @@ export const ScopeListSelectionEffect = ({
 }: ScopeListSelectionEffectProps) => {
   const { recordIndexId, objectNameSingular } = useRecordIndexContextOrThrow();
   const store = useStore();
+  const surface = useWorkspaceSurface();
   const listIds = scopeListRecordIdsComponentState.atomFamily({
     instanceId: recordIndexId,
   });
@@ -86,7 +89,10 @@ export const ScopeListSelectionEffect = ({
   useHotkeysOnFocusedElement({
     keys: ['ctrl+a', 'meta+a'],
     callback: selectAllRecords,
-    focusId: PageFocusId.RecordIndex,
+    focusId:
+      surface.type === 'side-panel'
+        ? SIDE_PANEL_FOCUS_ID
+        : PageFocusId.RecordIndex,
     dependencies: [selectAllRecords],
     options: { enableOnFormTags: false },
   });

@@ -4,6 +4,8 @@ import { useMountCommand } from '@/command-menu-item/engine-command/hooks/useMou
 import { isPathCommandMenuItemPayload } from '@/command-menu-item/engine-command/utils/isPathCommandMenuItemPayload';
 import { isEngineCommandMountedFamilySelector } from '@/command-menu-item/engine-command/states/selectors/isEngineCommandMountedFamilySelector';
 import { useCloseCommandMenu } from '@/command-menu-item/hooks/useCloseCommandMenu';
+import { areWholeViewCommandsBlockedComponentSelector } from '@/command-menu-item/states/areWholeViewCommandsBlockedComponentSelector';
+import { resolveCommandMenuItemSection } from '@/command-menu-item/utils/resolveCommandMenuItemSection';
 import { commandMenuItemProgressFamilyState } from '@/command-menu-item/states/commandMenuItemProgressFamilyState';
 import { ContextStoreComponentInstanceContext } from '@/context-store/states/contexts/ContextStoreComponentInstanceContext';
 import { contextStoreTargetedRecordsRuleComponentState } from '@/context-store/states/contextStoreTargetedRecordsRuleComponentState';
@@ -77,6 +79,18 @@ export const useCommandMenuItemClick = ({
   const disabled = shouldMountCommand ? isMounted : false;
 
   const handleClick = async () => {
+    // A pinned button or an already open menu can still hold an older handler.
+    if (
+      resolveCommandMenuItemSection(item) === 'CURRENT_VIEW' &&
+      store.get(
+        areWholeViewCommandsBlockedComponentSelector.selectorFamily({
+          instanceId: contextStoreInstanceId,
+        }),
+      )
+    ) {
+      return;
+    }
+
     if (shouldMountCommand) {
       if (isMounted) {
         return;

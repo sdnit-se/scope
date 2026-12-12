@@ -6,6 +6,7 @@ import { useUnfocusRecordTableCell } from '@/object-record/record-table/record-t
 import { RecordTableComponentInstanceContext } from '@/object-record/record-table/states/context/RecordTableComponentInstanceContext';
 import { recordTableFocusPositionComponentState } from '@/object-record/record-table/states/recordTableFocusPositionComponentState';
 import { recordTableHoverPositionComponentState } from '@/object-record/record-table/states/recordTableHoverPositionComponentState';
+import { useWorkspaceSurface } from '@/ui/layout/hooks/useWorkspaceSurface';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useSetAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useSetAtomComponentState';
 
@@ -15,6 +16,7 @@ export const useLeaveTableFocus = (recordTableId?: string) => {
     recordTableId,
   );
 
+  const surface = useWorkspaceSurface();
   const { resetRecordSelection } = useResetRecordSelection();
 
   const setRecordTableHoverPosition = useSetAtomComponentState(
@@ -53,6 +55,9 @@ export const useLeaveTableFocus = (recordTableId?: string) => {
     setRecordTableHoverPosition(null);
     setRecordTableFocusPosition(null);
 
-    resetFocusStackToRecordIndex();
+    // Removing the editor already uncovers panel focus. Resetting the stack would send shortcuts to the main page.
+    if (surface.type === 'main') {
+      resetFocusStackToRecordIndex();
+    }
   };
 };

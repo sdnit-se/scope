@@ -1,6 +1,7 @@
 import { doesCommandMenuItemMatchSelectionState } from '@/command-menu-item/utils/doesCommandMenuItemMatchSelectionState';
 import {
   CommandMenuItemAvailabilityType,
+  EngineComponentKey,
   type CommandMenuItemFieldsFragment,
 } from '~/generated-metadata/graphql';
 
@@ -12,6 +13,27 @@ const buildCommandMenuItem = (
   }) as CommandMenuItemFieldsFragment;
 
 describe('doesCommandMenuItemMatchSelectionState', () => {
+  it.each([
+    EngineComponentKey.EXPORT_VIEW,
+    EngineComponentKey.ADD_VIEW_TO_MESSAGE_LIST,
+  ])(
+    'hides %s for a selection or a browser search, even if pinned',
+    (engineComponentKey) => {
+      const item = {
+        ...buildCommandMenuItem(
+          CommandMenuItemAvailabilityType.GLOBAL_OBJECT_CONTEXT,
+        ),
+        engineComponentKey,
+        isPinned: true,
+      };
+      expect(doesCommandMenuItemMatchSelectionState(false)(item)).toBe(true);
+      expect(doesCommandMenuItemMatchSelectionState(true)(item)).toBe(false);
+      expect(doesCommandMenuItemMatchSelectionState(false, true)(item)).toBe(
+        false,
+      );
+    },
+  );
+
   it('should keep a non-record-selection item when no records are selected', () => {
     const item = buildCommandMenuItem(CommandMenuItemAvailabilityType.GLOBAL);
 

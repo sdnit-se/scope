@@ -68,5 +68,35 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   console.log(
     'Table found three, list ticked and deleted two. The hidden match survived.',
   );
+  const panel = views.find(({ key }) => key === 'people-narrow');
+  const panelPath = `/objects/people?viewId=${panel.viewId}&list=scope`;
+  const firstRow = async (object) => {
+    const response = await page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/scope/api/records.find') &&
+        response.request().postDataJSON().object === object,
+    );
+    const { rows } = await response.json();
+    return page.locator(`[data-scope-list-row="${rows[0].id}"]`);
+  };
+  const [company, person] = await Promise.all([
+    firstRow('company'),
+    firstRow('person'),
+    page.goto(
+      `${origin}/objects/companies?viewId=${view.viewId}&list=scope&panel=${encodeURIComponent(panelPath)}`,
+    ),
+  ]);
+  await company.waitFor();
+  await person.locator(':scope > div').nth(2).click();
+  const editor = page.getByPlaceholder('Job Title', { exact: true });
+  await editor.waitFor();
+  await editor.press('Escape');
+  await editor.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+a');
+  await person.locator('[aria-checked="true"]').waitFor();
+  assert.equal(await company.locator('[aria-checked="true"]').count(), 0);
+  console.log(
+    'After a side-panel edit, Select All ticked only the panel list.',
+  );
   await page.close();
 };

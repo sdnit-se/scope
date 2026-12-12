@@ -3,11 +3,16 @@ import { type ReactNode } from 'react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { type CommandMenuContextApi } from 'twenty-shared/types';
 import { IconApps } from 'twenty-ui/icon';
+import { EngineComponentKey } from '~/generated-metadata/graphql';
 
 import { EMPTY_COMMAND_MENU_CONTEXT_API } from '@/command-menu-item/constants/EmptyCommandMenuContextApi';
 import { CommandMenuContext } from '@/command-menu-item/contexts/CommandMenuContext';
 import { useCommandMenuItemClick } from '@/command-menu-item/hooks/useCommandMenuItemClick';
 import { CommandMenuItemContainerType } from '@/command-menu-item/types/CommandMenuItemContainerType';
+import { contextStoreRecordIndexIdComponentState } from '@/context-store/states/contextStoreRecordIndexIdComponentState';
+import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
+import { scopeListRecordIdsComponentState } from '@/scope-list/states/scopeListRecordIdsComponentState';
+import { viewBarSearchDraftComponentState } from '@/views/states/viewBarSearchDraftComponentState';
 import { contextStoreCurrentObjectMetadataItemIdComponentState } from '@/context-store/states/contextStoreCurrentObjectMetadataItemIdComponentState';
 import {
   type ContextStoreTargetedRecordsRule,
@@ -79,13 +84,14 @@ const FRONT_COMPONENT_COMMAND_MENU_ITEM = {
 } as CommandMenuItemDefinition;
 
 const getWrapper = ({
+  store = createStore(),
   commandMenuContextApi,
   targetedRecordsRule,
 }: {
+  store?: ReturnType<typeof createStore>;
   commandMenuContextApi: CommandMenuContextApi;
   targetedRecordsRule: ContextStoreTargetedRecordsRule;
 }) => {
-  const store = createStore();
   store.set(
     contextStoreCurrentObjectMetadataItemIdComponentState.atomFamily({
       instanceId: 'context-store-instance-id',
@@ -120,6 +126,67 @@ describe('useCommandMenuItemClick', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
+
+  it.each([
+    EngineComponentKey.ADD_VIEW_TO_MESSAGE_LIST,
+    EngineComponentKey.EXPORT_VIEW,
+  ])(
+    'checks for ticks or a local search again when %s is clicked',
+    async (engineComponentKey) => {
+      const store = createStore();
+      const context = { instanceId: 'context-store-instance-id' };
+      const index = { instanceId: 'people' };
+      store.set(
+        contextStoreRecordIndexIdComponentState.atomFamily(context),
+        index.instanceId,
+      );
+      const { result } = renderHook(
+        () =>
+          useCommandMenuItemClick({
+            item: {
+              id: 'view-action',
+              engineComponentKey,
+            } as CommandMenuItemDefinition,
+            Icon: IconApps,
+            label: 'View action',
+          }),
+        {
+          wrapper: getWrapper({
+            store,
+            commandMenuContextApi: EMPTY_COMMAND_MENU_CONTEXT_API,
+            targetedRecordsRule: {
+              mode: 'selection',
+              selectedRecordIds: ['one'],
+            },
+          }),
+        },
+      );
+      await result.current.handleClick();
+      expect(mockMountCommand).not.toHaveBeenCalled();
+
+      act(() =>
+        store.set(
+          contextStoreTargetedRecordsRuleComponentState.atomFamily(context),
+          { mode: 'selection', selectedRecordIds: [] },
+        ),
+      );
+      const { handleClick } = result.current;
+      store.set(scopeListRecordIdsComponentState.atomFamily(index), ['one']);
+      store.set(viewBarSearchDraftComponentState.atomFamily(index), 'Quavela');
+      await handleClick();
+      expect(mockMountCommand).not.toHaveBeenCalled();
+
+      store.set(viewBarSearchDraftComponentState.atomFamily(index), null);
+      store.set(anyFieldFilterValueComponentState.atomFamily(index), 'Quavela');
+      await handleClick();
+      expect(mockMountCommand).not.toHaveBeenCalled();
+
+      // The table uses the same search as the whole-view command.
+      store.set(scopeListRecordIdsComponentState.atomFamily(index), undefined);
+      await handleClick();
+      expect(mockMountCommand).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([
     {

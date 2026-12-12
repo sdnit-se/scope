@@ -7,6 +7,7 @@ import {
 } from '@/command-menu-item/contexts/CommandMenuContext';
 import { commandMenuItemsDraftState } from '@/command-menu-item/edit/states/commandMenuItemsDraftState';
 import { commandMenuItemsSelector } from '@/command-menu-item/states/commandMenuItemsSelector';
+import { areWholeViewCommandsBlockedComponentSelector } from '@/command-menu-item/states/areWholeViewCommandsBlockedComponentSelector';
 import { doesCommandMenuItemMatchObjectMetadataId } from '@/command-menu-item/utils/doesCommandMenuItemMatchObjectMetadataId';
 import { doesCommandMenuItemMatchPageLayoutId } from '@/command-menu-item/utils/doesCommandMenuItemMatchPageLayoutId';
 import { resolveCommandMenuItemPinning } from '@/command-menu-item/utils/resolveCommandMenuItemPinning';
@@ -19,6 +20,7 @@ import {
   currentPageLayoutIdState,
   PageLayoutIdContext,
 } from '@/page-layout/states/currentPageLayoutIdState';
+import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { useContext, useMemo } from 'react';
 import { isString } from '@sniptt/guards';
@@ -52,6 +54,9 @@ export const CommandMenuContextProviderContent = ({
   const isLayoutCustomizationAllowedOnCurrentPage =
     useIsLayoutCustomizationAllowedOnCurrentPage();
   const commandMenuItemsDraft = useAtomStateValue(commandMenuItemsDraftState);
+  const blockWholeView = useAtomComponentSelectorValue(
+    areWholeViewCommandsBlockedComponentSelector,
+  );
   const currentPageLayoutId = useAtomStateValue(currentPageLayoutIdState);
   const pageLayoutIdFromContext = useContext(PageLayoutIdContext);
   const effectivePageLayoutId =
@@ -91,7 +96,12 @@ export const CommandMenuContextProviderContent = ({
         doesCommandMenuItemMatchObjectMetadataId(currentObjectMetadataItemId),
       )
       .filter(doesCommandMenuItemMatchPageType(commandMenuContextApi.pageType))
-      .filter(doesCommandMenuItemMatchSelectionState(hasSelectedRecords))
+      .filter(
+        doesCommandMenuItemMatchSelectionState(
+          hasSelectedRecords,
+          blockWholeView,
+        ),
+      )
       .filter(doesCommandMenuItemMatchPageLayoutId(effectivePageLayoutId))
       .filter((item) =>
         evaluateConditionalAvailabilityExpression(
@@ -115,6 +125,7 @@ export const CommandMenuContextProviderContent = ({
       shouldDisplayGlobalRecordCreationCommands,
     });
   }, [
+    blockWholeView,
     commandMenuContextApi,
     commandMenuContextApiForAvailability,
     globalRecordCreationCommandMenuItems,
