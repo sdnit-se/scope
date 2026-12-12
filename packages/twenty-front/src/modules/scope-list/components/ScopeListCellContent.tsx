@@ -52,13 +52,61 @@ const ellipsisClassName = `${truncateClassName} ${css`
   width: 100%;
 `}`;
 
+// TextDisplay's text grows to its full width, so the cell clips it mid-letter, with no ellipsis
+const clippedClassName = css`
+  display: block;
+  height: ${themeCssVariables.spacing[5]};
+  line-height: ${themeCssVariables.spacing[5]};
+  overflow: hidden;
+  white-space: nowrap;
+`;
+
+// A text field is clamped to one line instead, as the table passes displayedMaxRows 1 (twenty-ui Text's lineClamp)
+const clampedClassName = css`
+  align-items: center;
+  display: flex;
+  height: ${themeCssVariables.spacing[5]};
+
+  > span {
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    display: -webkit-box;
+    max-width: 100%;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+  }
+`;
+
+// twenty-ui OverflowingList at rest when it may count its overflow: only the last chip shrinks, to an ellipsis
+const shrinkingChipsClassName = css`
+  display: flex;
+  gap: ${themeCssVariables.spacing[1]};
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+
+  > span {
+    display: flex;
+    flex: 0 0 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  > span:last-child {
+    flex-shrink: 1;
+  }
+`;
+
 const tagsClassName = css`
   display: flex;
   gap: ${themeCssVariables.spacing[1]};
   overflow: hidden;
 
+  // Each chip at its full width, as the table's list of chips draws them; the cell clips the last one
   > * {
     flex: 0 0 auto;
+    max-width: none;
   }
 `;
 
@@ -85,6 +133,7 @@ const RecordAvatarChip = ({
   objectNameSingular,
   record,
   variant,
+  maxWidth,
   isClickable,
   onClick,
   context,
@@ -92,6 +141,7 @@ const RecordAvatarChip = ({
   objectNameSingular: string;
   record: ObjectRecord;
   variant: 'soft' | 'plain';
+  maxWidth?: number;
   isClickable?: boolean;
   onClick?: () => void;
   context: ScopeListCellContext;
@@ -103,6 +153,7 @@ const RecordAvatarChip = ({
     <ScopeListChip
       name={chipData?.name ?? ''}
       variant={variant}
+      maxWidth={maxWidth}
       isClickable={isClickable}
       onClick={onClick}
       avatar={
@@ -160,6 +211,7 @@ type ScopeListCellContentProps = {
   record: ObjectRecord;
   cell: ScopeListCell;
   fieldMetadataItem: FieldMetadataItem;
+  width: number;
   isLabelIdentifier: boolean;
   context: ScopeListCellContext;
 };
@@ -168,6 +220,7 @@ export const ScopeListCellContent = ({
   record,
   cell,
   fieldMetadataItem,
+  width,
   isLabelIdentifier,
   context,
 }: ScopeListCellContentProps) => {
@@ -179,6 +232,7 @@ export const ScopeListCellContent = ({
         objectNameSingular={context.objectMetadataItem.nameSingular}
         record={record}
         variant="soft"
+        maxWidth={width}
         isClickable
         context={context}
       />
@@ -308,7 +362,7 @@ export const ScopeListCellContent = ({
       );
     case FieldMetadataType.ADDRESS:
       return (
-        <span className={ellipsisClassName}>
+        <span className={clippedClassName}>
           {formatAddressDisplay(
             value as Parameters<typeof formatAddressDisplay>[0],
             fieldMetadataItem.settings?.subFields,
@@ -329,6 +383,16 @@ export const ScopeListCellContent = ({
       );
     case FieldMetadataType.BOOLEAN:
       return <BooleanDisplay value={value as boolean} />;
+    case FieldMetadataType.ARRAY:
+      return (
+        <div className={shrinkingChipsClassName}>
+          {(Array.isArray(value) ? value : []).map((item, index) => (
+            <span key={`${item}-${index}`}>
+              <ScopeListChip name={String(item)} variant="soft" avatar={null} />
+            </span>
+          ))}
+        </div>
+      );
     case FieldMetadataType.NUMBER:
     case FieldMetadataType.NUMERIC:
       return (
@@ -337,7 +401,13 @@ export const ScopeListCellContent = ({
           fieldMetadataItem={fieldMetadataItem}
         />
       );
+    case FieldMetadataType.TEXT:
+      return (
+        <span className={clampedClassName}>
+          <span>{cell.text}</span>
+        </span>
+      );
     default:
-      return <span className={ellipsisClassName}>{cell.text}</span>;
+      return <span className={clippedClassName}>{cell.text}</span>;
   }
 };

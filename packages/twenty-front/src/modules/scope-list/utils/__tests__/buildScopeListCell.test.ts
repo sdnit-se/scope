@@ -23,6 +23,15 @@ const build = (value: unknown, fieldMetadataItem: FieldMetadataItem) =>
   });
 
 describe('buildScopeListCell', () => {
+  it('searches a rich text by its first line, the line the table shows', () => {
+    expect(
+      build(
+        { blocknote: null, markdown: '\nKickoff notes\nSecond line' },
+        field(FieldMetadataType.RICH_TEXT),
+      ).text,
+    ).toBe('Kickoff notes');
+  });
+
   it('keeps the value to draw, and searches a relation and a full name by name', () => {
     const owner = { id: 'id', name: 'Ada' };
 

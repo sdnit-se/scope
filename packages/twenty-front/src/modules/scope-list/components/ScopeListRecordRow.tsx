@@ -101,6 +101,7 @@ export const ScopeListRecordRow = memo(
                   record={record}
                   cell={cell}
                   fieldMetadataItem={column.fieldMetadataItem}
+                  width={column.width}
                   isLabelIdentifier={
                     column.fieldMetadataItem.id ===
                     context.objectMetadataItem.labelIdentifierFieldMetadataId
