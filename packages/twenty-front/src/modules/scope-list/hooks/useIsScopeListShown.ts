@@ -10,7 +10,7 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 // Picking another view drops the query, so ?list=scope switches the list on for the object until the page reloads
 const objectNamesWithScopeList = new Set<string>();
 
-// A view with record groups, or a filter records.find refuses, keeps the table
+// A view with record groups, or filters one records.find call cannot express, keeps the table without asking
 export const useIsScopeListShown = () => {
   const [searchParams] = useSearchParams();
   const { objectNameSingular } = useRecordIndexContextOrThrow();

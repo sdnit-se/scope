@@ -39,6 +39,21 @@ describe('buildScopeListCell', () => {
     ).toBe('Ada Lovelace');
   });
 
+  it('searches a one-to-many relation by the names it carries', () => {
+    expect(
+      build(
+        {
+          count: 7,
+          first: [
+            { id: 'a', name: 'Ada' },
+            { id: 'b', name: 'Bo' },
+          ],
+        },
+        field(FieldMetadataType.RELATION),
+      ).text,
+    ).toBe('Ada, Bo');
+  });
+
   it('sorts a select by the option order and searches it by label', () => {
     const select = field(FieldMetadataType.SELECT, {
       options: [

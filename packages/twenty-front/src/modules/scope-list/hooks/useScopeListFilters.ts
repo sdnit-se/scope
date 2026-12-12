@@ -1,13 +1,15 @@
 import { useMemo } from 'react';
 import { RecordFilterGroupLogicalOperator } from 'twenty-shared/types';
+import { isDefined } from 'twenty-shared/utils';
 
 import { currentRecordFilterGroupsComponentState } from '@/object-record/record-filter-group/states/currentRecordFilterGroupsComponentState';
 import { currentRecordFiltersComponentState } from '@/object-record/record-filter/states/currentRecordFiltersComponentState';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
-import { toScopeListFilters } from '@/scope-list/utils/toScopeListFilters';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { type Filter } from '~/generated/scope';
 
-// The view's filters for records.find, or undefined when the view needs the table: records.find ANDs them all
+// The view's filters as one records.find call takes them, or undefined when they cannot be written as one:
+// records.find ANDs filters on the object's own fields. Whether it serves them is the server's to say.
 export const useScopeListFilters = () => {
   const { objectMetadataItem } = useRecordIndexContextOrThrow();
   const currentRecordFilters = useAtomComponentStateValue(
@@ -18,17 +20,40 @@ export const useScopeListFilters = () => {
   );
 
   return useMemo(() => {
-    const hasOnlyAnAndGroup = currentRecordFilterGroups.every(
-      (recordFilterGroup) =>
-        recordFilterGroup.logicalOperator ===
-        RecordFilterGroupLogicalOperator.AND,
-    );
+    const isOneAndGroup =
+      currentRecordFilterGroups.length <= 1 &&
+      currentRecordFilterGroups.every(
+        (recordFilterGroup) =>
+          recordFilterGroup.logicalOperator ===
+          RecordFilterGroupLogicalOperator.AND,
+      );
 
-    return currentRecordFilterGroups.length <= 1 && hasOnlyAnAndGroup
-      ? toScopeListFilters({
-          recordFilters: currentRecordFilters,
-          objectMetadataItem,
-        })
-      : undefined;
+    if (!isOneAndGroup) {
+      return undefined;
+    }
+
+    const filters: Filter[] = [];
+
+    for (const recordFilter of currentRecordFilters) {
+      const field = objectMetadataItem.fields.find(
+        (objectField) => objectField.id === recordFilter.fieldMetadataId,
+      );
+
+      if (
+        !isDefined(field) ||
+        isDefined(recordFilter.relationTargetFieldMetadataId)
+      ) {
+        return undefined;
+      }
+
+      filters.push({
+        field: field.name,
+        operand: recordFilter.operand,
+        value: recordFilter.value,
+        subFieldName: recordFilter.subFieldName ?? null,
+      });
+    }
+
+    return filters;
   }, [currentRecordFilters, currentRecordFilterGroups, objectMetadataItem]);
 };

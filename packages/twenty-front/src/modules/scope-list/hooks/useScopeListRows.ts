@@ -1,6 +1,6 @@
 import { isString } from '@sniptt/guards';
 import { useContext, useEffect, useState } from 'react';
-import { FieldMetadataType, RelationType } from 'twenty-shared/types';
+import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 
 import { OBJECT_RECORD_OPERATION_BROWSER_EVENT_NAME } from '@/browser-event/constants/ObjectRecordOperationBrowserEventName';
@@ -24,15 +24,12 @@ const POLL_INTERVAL_IN_MS = 5_000;
 const POLL_OVERLAP_IN_MS = 10_000;
 const ROWS_PER_POLL = 2000;
 
-const isServedByScope = (fieldMetadataItem: FieldMetadataItem) =>
-  fieldMetadataItem.type !== FieldMetadataType.MORPH_RELATION &&
-  (fieldMetadataItem.type !== FieldMetadataType.RELATION ||
-    fieldMetadataItem.relation?.type === RelationType.MANY_TO_ONE);
-
 export type ScopeListRowsState =
   | { status: 'loading' }
-  | { status: 'failed' }
+  | { status: 'failed'; request: string }
   | { status: 'loaded'; rows: ScopeListRow[] };
+
+const LOADING: ScopeListRowsState = { status: 'loading' };
 
 export const useScopeListRows = ({
   objectMetadataItem,
@@ -45,26 +42,30 @@ export const useScopeListRows = ({
 }): ScopeListRowsState => {
   const { dateFormat, timeFormat, timeZone } = useContext(UserContext);
   const { localeCatalog } = useAtomStateValue(dateLocaleState);
-  const [state, setState] = useState<ScopeListRowsState>({
-    status: 'loading',
-  });
+  const [state, setState] = useState<ScopeListRowsState>(LOADING);
 
   // Keyed by name, so resizing or reordering a column does not reload the list
-  const servedFieldNames = fieldMetadataItems
-    .filter(isServedByScope)
-    .map((field) => field.name)
-    .join(',');
+  const fieldNames = [
+    ...new Set(fieldMetadataItems.map((field) => field.name)),
+  ].join(',');
+  const request = `${objectMetadataItem.nameSingular}:${fieldNames}:${JSON.stringify(filters)}`;
+  // A failed request leaves the view on the table until the view asks for other fields or filters
+  const hasFailed = state.status === 'failed' && state.request === request;
 
   useEffect(() => {
+    if (hasFailed) {
+      return;
+    }
+
     const controller = new AbortController();
     const { signal } = controller;
     const object = objectMetadataItem.nameSingular;
 
-    const servedFields = objectMetadataItem.fields.filter((field) =>
-      servedFieldNames.split(',').includes(field.name),
+    const viewFields = objectMetadataItem.fields.filter((field) =>
+      fieldNames.split(',').includes(field.name),
     );
     const fields = [
-      ...new Set([...servedFields.map((field) => field.name), 'updatedAt']),
+      ...new Set([...viewFields.map((field) => field.name), 'updatedAt']),
     ];
 
     const formatDate = (
@@ -87,7 +88,7 @@ export const useScopeListRows = ({
     };
 
     const toRow = (record: FoundRecords['rows'][number]): ScopeListRow => {
-      const cells = servedFields.map(
+      const cells = viewFields.map(
         (fieldMetadataItem) =>
           [
             fieldMetadataItem.name,
@@ -270,7 +271,7 @@ export const useScopeListRows = ({
         isPolling = false;
         timer = window.setTimeout(pollNow, POLL_INTERVAL_IN_MS);
       })
-      .catch(() => !signal.aborted && setState({ status: 'failed' }));
+      .catch(() => !signal.aborted && setState({ status: 'failed', request }));
 
     // A view's columns can settle after the first render; drop the answer for the old ones unread
     return () => {
@@ -285,13 +286,15 @@ export const useScopeListRows = ({
     };
   }, [
     objectMetadataItem,
-    servedFieldNames,
+    fieldNames,
     filters,
+    request,
+    hasFailed,
     dateFormat,
     timeFormat,
     timeZone,
     localeCatalog,
   ]);
 
-  return state;
+  return state.status === 'failed' && !hasFailed ? LOADING : state;
 };
