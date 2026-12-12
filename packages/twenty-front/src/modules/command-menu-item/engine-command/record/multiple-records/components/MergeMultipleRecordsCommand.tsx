@@ -5,7 +5,7 @@ import { isDefined } from 'twenty-shared/utils';
 import { doNotTranslate } from 'twenty-shared/i18n';
 
 export const MergeMultipleRecordsCommand = () => {
-  const { objectMetadataItem, selectedRecords } =
+  const { objectMetadataItem, selectedRecords, isRecordTargetCurrent } =
     useHeadlessCommandContextApi();
 
   const selectedRecordIds = selectedRecords.map((record) => record.id);
@@ -20,6 +20,7 @@ export const MergeMultipleRecordsCommand = () => {
 
   const { openMergeRecordsPageInSidePanel } =
     useOpenMergeRecordsPageInSidePanel({
+      isRecordTargetCurrent,
       objectNameSingular: objectMetadataItem.nameSingular,
     });
 

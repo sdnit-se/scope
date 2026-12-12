@@ -1,5 +1,6 @@
 import { useTrackedQueueJob } from '@/queue-job/hooks/useTrackedQueueJob';
 import { type TrackedJobStatus } from '@/queue-job/types/TrackedJobStatus';
+import { useSidePanelRecordTarget } from '@/side-panel/hooks/useSidePanelRecordTarget';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { useMutation } from '@apollo/client/react';
 import { t } from '@lingui/core/macro';
@@ -24,6 +25,7 @@ export const useAddPeopleToMessageList = ({
   personFilter,
   onCompleted,
 }: UseAddPeopleToMessageListArgs) => {
+  const { canConfirm } = useSidePanelRecordTarget();
   const { enqueueToast } = useToast();
   const [triggerAddPeopleToMessageListJob, { loading: isTriggeringAdd }] =
     useMutation(TriggerAddPeopleToMessageListJobDocument);
@@ -52,7 +54,7 @@ export const useAddPeopleToMessageList = ({
   });
 
   const addPeopleToMessageList = async (): Promise<void> => {
-    if (!isDefined(messageListId)) {
+    if (!isDefined(messageListId) || !canConfirm()) {
       return;
     }
 

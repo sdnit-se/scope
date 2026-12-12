@@ -5,7 +5,7 @@ import { useMergeManyRecords } from '@/object-record/hooks/useMergeManyRecords';
 import { useMergeRecordsSelectedRecords } from '@/object-record/record-merge/hooks/useMergeRecordsSelectedRecords';
 import { isMergeInProgressState } from '@/object-record/record-merge/states/mergeInProgressState';
 import { mergeSettingsState } from '@/object-record/record-merge/states/mergeSettingsState';
-import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
+import { useSidePanelRecordTarget } from '@/side-panel/hooks/useSidePanelRecordTarget';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { useSetAtomState } from '@/ui/utilities/state/jotai/hooks/useSetAtomState';
 import { AppPath } from 'twenty-shared/types';
@@ -31,10 +31,13 @@ export const useMergeRecordsActions = ({
 
   const { t } = useLingui();
   const { enqueueToast } = useToast();
-  const { closeSidePanelMenu } = useSidePanelMenu();
-
+  const { canConfirm, closeSidePanelMenu } = useSidePanelRecordTarget();
   const navigate = useNavigateApp();
   const handleMergeRecords = async () => {
+    if (!canConfirm()) {
+      return;
+    }
+
     setIsMergeInProgress(true);
     try {
       const mergedRecord = await mergeManyRecords({

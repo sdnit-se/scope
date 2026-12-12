@@ -8,10 +8,12 @@ import {
 import { IconUserPlus } from 'twenty-ui/icon';
 import { v4 } from 'uuid';
 
+import { useHeadlessCommandContextApi } from '@/command-menu-item/engine-command/hooks/useHeadlessCommandContextApi';
 import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
 import { addToMessageListPersonFilterComponentState } from '@/side-panel/pages/add-to-message-list/states/addToMessageListPersonFilterComponentState';
 
 export const useOpenAddToMessageListInSidePanel = () => {
+  const { isRecordTargetCurrent } = useHeadlessCommandContextApi();
   const store = useStore();
   const { navigateSidePanelMenu } = useSidePanelMenu();
 
@@ -27,13 +29,14 @@ export const useOpenAddToMessageListInSidePanel = () => {
       );
 
       navigateSidePanelMenu({
+        isRecordTargetCurrent,
         page: SidePanelPages.AddToMessageList,
         pageTitle: t`Add to List`,
         pageIcon: IconUserPlus,
         pageId,
       });
     },
-    [navigateSidePanelMenu, store],
+    [isRecordTargetCurrent, navigateSidePanelMenu, store],
   );
 
   return { openAddToMessageListInSidePanel };
