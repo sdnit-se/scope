@@ -38,7 +38,8 @@ import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/use
 
 type ScopeListCellEditorProps = {
   cell: ScopeListCellClick;
-  onDone: () => void;
+  // Names its click, so a click that has since been replaced cannot close the editor that replaced it
+  onDone: (cell: ScopeListCellClick) => void;
 };
 
 type ScopeListCellEditModeProps = ScopeListCellEditorProps;
@@ -76,7 +77,7 @@ const ScopeListCellEditMode = ({
         toggleEditOnlyInput();
       }
 
-      return onDone();
+      return onDone(cell);
     }
 
     onOpenTableCell({
@@ -96,7 +97,7 @@ const ScopeListCellEditMode = ({
     );
 
     if (!isEditing) {
-      onDone();
+      onDone(cell);
     }
   }, [
     cell,
@@ -161,7 +162,7 @@ const ScopeListCellEditorContexts = ({
         onCloseTableCell: () => {
           closeTableCell();
           leaveTableFocus();
-          onDone();
+          onDone(cell);
         },
         onMoveFocus: () => undefined,
         onMoveHoverToCurrentCell: () => undefined,
@@ -226,7 +227,7 @@ export const ScopeListCellEditor = ({
         upsertRecordsInStore({ partialRecords: [record], recordGqlFields });
         setIsRecordRead(true);
       },
-    }).catch(onDone);
+    }).catch(() => onDone(cell));
   }, [cell, recordGqlFields, findOneRecord, upsertRecordsInStore, onDone]);
 
   if (!isRecordRead) {

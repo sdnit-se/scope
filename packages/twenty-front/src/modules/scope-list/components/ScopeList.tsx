@@ -165,7 +165,11 @@ export const ScopeList = ({ table }: ScopeListProps) => {
         : setEditedCell(click),
     [openRecordFromIndexView],
   );
-  const handleEditDone = useCallback(() => setEditedCell(undefined), []);
+  const handleEditDone = useCallback(
+    (done: ScopeListCellClick) =>
+      setEditedCell((current) => (current === done ? undefined : current)),
+    [],
+  );
 
   const handleSort = (fieldMetadataItem: FieldMetadataItem) =>
     setCurrentRecordSorts([
