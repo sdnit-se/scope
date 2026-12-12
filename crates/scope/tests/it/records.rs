@@ -341,7 +341,8 @@ async fn a_list_that_polls_sees_what_changed_and_what_was_deleted_since() {
 }
 
 #[tokio::test]
-async fn a_one_to_many_relation_shows_ten_names_in_the_order_they_were_added_and_a_count() {
+async fn a_one_to_many_relation_shows_ten_names_in_the_order_twentys_table_reads_them_and_a_count()
+{
     let scope = scope().await;
     let company = |who: &'static str, fields: Value| {
         let input = json!({ "object": "company", "fields": fields, "search": "Nordkraft" });
@@ -379,6 +380,20 @@ async fn a_one_to_many_relation_shows_ten_names_in_the_order_they_were_added_and
             ]
         )
     );
+    let updated =
+        r#"UPDATE workspace_snapshot.person SET "jobTitle" = 'Ny' WHERE "nameFirstName" = 'Anna'"#;
+    sqlx::raw_sql(updated).execute(&scope.admin).await.unwrap();
+    let physical: Vec<String> = sqlx::query_scalar(
+        r#"SELECT id::text FROM workspace_snapshot.person
+        WHERE "companyId" = '20000000-0000-4000-8000-000000000001' AND "deletedAt" IS NULL ORDER BY ctid LIMIT 10"#,
+    )
+    .fetch_all(&scope.admin)
+    .await
+    .unwrap();
+    let people = company("admin", json!(["people"])).await.unwrap()["rows"][0]["people"].clone();
+    let ids: Vec<&str> =
+        people["first"].as_array().unwrap().iter().map(|one| one["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, physical, "an updated person moves where Twenty's table reads it");
     let described =
         scope.call("admin", "records.describe", json!({ "object": "company" })).await.unwrap();
     let fields = described["fields"].as_array().unwrap();
