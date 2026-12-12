@@ -75,13 +75,4 @@ export const ACCEPTED_REGIONS = [
           };
         }),
   },
-  {
-    name: 'the order inside multi-target chips',
-    // Twenty leaves the order of a cell's records to the database's plan. The list serves row order, which is what
-    // the table shows on pages of real size, but not on this seed's notes and tasks. Goes when the seed's order is fixed.
-    find: () =>
-      [...document.querySelectorAll('[data-scope-list-row] > div')]
-        .filter((cell) => cell.querySelectorAll('[data-clickable]').length > 1)
-        .map((cell) => cell.getBoundingClientRect()),
-  },
 ];
