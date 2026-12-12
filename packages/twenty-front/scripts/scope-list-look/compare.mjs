@@ -17,6 +17,25 @@ const differs = (a, b, i) =>
   Math.abs(a[i + 1] - b[i + 1]) > TOLERANCE ||
   Math.abs(a[i + 2] - b[i + 2]) > TOLERANCE;
 
+// What is drawn at a point, to tell a failing spot apart in a log without the screens
+const describe = (page, x, y) =>
+  page.evaluate(
+    ({ x, y }) => {
+      const element = document.elementFromPoint(x, y);
+      if (!element) return 'nothing';
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return [
+        `<${element.tagName.toLowerCase()}> "${element.textContent.trim().slice(0, 24)}"`,
+        `box ${box.left},${box.top} ${box.width}x${box.height}`,
+        `font ${style.fontWeight} ${style.fontSize}/${style.lineHeight} spacing ${style.letterSpacing}`,
+        `features ${style.fontFeatureSettings} kerning ${style.fontKerning} rendering ${style.textRendering} smoothing ${style.webkitFontSmoothing}`,
+        `color ${style.color} stroke ${style.strokeWidth} transform ${style.transform}`,
+      ].join(' · ');
+    },
+    { x, y },
+  );
+
 const screen = async (page, origin, view, mode) => {
   await page.goto(
     `${origin}/objects/${view.plural}?viewId=${view.viewId}&list=${mode}`,
@@ -48,26 +67,7 @@ const screen = async (page, origin, view, mode) => {
     for (const box of await page.evaluate(region.find))
       regions.push({ name: region.name, ...box });
   }
-  // What the header row holds, to tell a failing header apart without the screens
-  const header = await page.evaluate(() =>
-    [...document.querySelectorAll('span, div')]
-      .filter((element) => {
-        const box = element.getBoundingClientRect();
-        return (
-          element.childElementCount === 0 &&
-          element.textContent.trim() !== '' &&
-          box.top > 88 &&
-          box.bottom < 122
-        );
-      })
-      .slice(0, 3)
-      .map((element) => {
-        const box = element.getBoundingClientRect();
-        const style = getComputedStyle(element);
-        return `${element.textContent.trim()} @${Math.round(box.left * 10) / 10},${Math.round(box.top * 10) / 10} ${style.fontFamily.slice(0, 20)} ${style.fontWeight} ${style.fontSize} ${style.color}`;
-      }),
-  );
-  return { png: PNG.sync.read(await page.screenshot()), regions, header };
+  return { png: PNG.sync.read(await page.screenshot()), regions };
 };
 
 export const compare = async ({ context, origin, views, out }) => {
@@ -98,6 +98,7 @@ export const compare = async ({ context, origin, views, out }) => {
       const tiles = new Map();
       const acceptedByName = {};
       let failing = 0;
+      let firstFailing;
       for (let y = 0; y < HEIGHT; y++) {
         for (let x = 0; x < WIDTH; x++) {
           const i = (y * WIDTH + x) * 4;
@@ -108,6 +109,7 @@ export const compare = async ({ context, origin, views, out }) => {
               (acceptedByName[region.name] ?? 0) + 1;
           if (isDifferent && !region) {
             failing++;
+            firstFailing ??= { x, y };
             const tile = `${Math.floor(x / TILE) * TILE},${Math.floor(y / TILE) * TILE}`;
             tiles.set(tile, (tiles.get(tile) ?? 0) + 1);
           }
@@ -147,8 +149,16 @@ export const compare = async ({ context, origin, views, out }) => {
           .map(([tile, count]) => `${tile}: ${count}`)
           .join('; ');
         console.log(`  where (x,y of ${TILE} px tiles: pixels): ${worst}`);
-        console.log(`  header, table: ${table.header.join(' | ')}`);
-        console.log(`  header, list:  ${list.header.join(' | ')}`);
+        await screen(page, origin, view, 'table');
+        const inTable = await describe(page, firstFailing.x, firstFailing.y);
+        await screen(page, origin, view, 'scope');
+        const inList = await describe(page, firstFailing.x, firstFailing.y);
+        console.log(
+          `  first at ${firstFailing.x},${firstFailing.y}, table: ${inTable}`,
+        );
+        console.log(
+          `  first at ${firstFailing.x},${firstFailing.y}, list:  ${inList}`,
+        );
       }
     }
     await page.close();
