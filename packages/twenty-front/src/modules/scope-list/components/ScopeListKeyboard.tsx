@@ -123,11 +123,7 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
         recordId,
         isNewRecord: false,
       });
-    } else if (
-      key.toLowerCase() === 'x' &&
-      !event.altKey &&
-      (!cell || !shiftKey)
-    ) {
+    } else if (!cell && key.toLowerCase() === 'x') {
       toggleRecordSelection({ recordId, shouldSelectRange: shiftKey });
     } else if (!cell) {
       focusRecordTableCell({ row: rowIndex, column: 0 });
@@ -163,9 +159,9 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       ...(!cell
         ? ['shift+enter']
         : [Key.ArrowLeft, Key.ArrowRight, Key.Delete, Key.Backspace]),
-      ...(isDefined(recordId) ? ['x', Key.Enter] : []),
+      ...(isDefined(recordId) ? [Key.Enter] : []),
       ...(isDefined(recordId) && !cell
-        ? ['shift+x', 'ctrl+enter', 'meta+enter']
+        ? ['x', 'shift+x', 'ctrl+enter', 'meta+enter']
         : []),
     ],
     focusId,

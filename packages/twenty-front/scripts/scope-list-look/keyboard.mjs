@@ -35,8 +35,18 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await focused.count(), 0);
   await press('ArrowUp', 'ArrowDown', 'Shift+Enter');
   await at(0);
-  await press('x', 'ArrowDown', 'Shift+x');
-  assert.equal(await ticked.count(), 2);
+  const scroller = rows.first().locator('../..');
+  await scroller.evaluate((element) => {
+    element.scrollTop = 6 * 33;
+  });
+  await press('x');
+  assert.equal(await ticked.count(), 0);
+  await press('ArrowDown', 'ArrowUp', 'x');
+  await rows.first().locator('[aria-checked="true"]').waitFor();
+  await press('x');
+  assert.equal(await ticked.count(), 0);
+  await press('x', 'ArrowDown', 'ArrowDown', 'Shift+KeyX');
+  assert.equal(await ticked.count(), 3);
   await press(
     'Escape',
     'ArrowDown',
@@ -48,56 +58,50 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   );
   await at(0, 2);
   const id = await rows.first().getAttribute('data-scope-list-row');
-  const scroller = rows.first().locator('../..');
-  await scroller.evaluate((element) => {
-    element.scrollTop = 6 * 33;
-  });
-  await press('x', 'q', 'Delete');
-  assert.equal(await ticked.count(), 0);
   await scroller.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
   await focused.waitFor({ state: 'detached' });
-  await press('x', 'q');
+  await press('x', 'q', 'Delete');
   await press('ArrowDown');
   await focused.waitFor();
   await at(1, 2);
   await press('ArrowUp');
   await at(0, 2);
-  await press('x');
-  await ticked.waitFor();
-  await press('x');
-  await ticked.waitFor({ state: 'detached' });
   await press('Control+c', 'Meta+c', 'F2', 'Home');
   await press('Enter');
   await editor.waitFor();
   await press('Shift+Tab');
   await at(0, 1);
   assert.deepEqual(updates, []);
-  await press('ArrowRight', 'q', 'x', 'b');
+  await press('ArrowRight');
+  await page.keyboard.type('xerox');
   await editor.waitFor();
-  assert.equal(await editor.inputValue(), 'qxb');
+  assert.equal(await editor.inputValue(), 'xerox');
   await press('Tab');
+  assert.equal(await ticked.count(), 0);
   await at(1, 0);
-  await rows.first().getByText('qxb', { exact: true }).waitFor();
+  await rows.first().getByText('xerox', { exact: true }).waitFor();
   await press('ArrowLeft', 'Delete');
   await rows
     .first()
-    .getByText('qxb', { exact: true })
+    .getByText('xerox', { exact: true })
     .waitFor({ state: 'detached' });
-  await press('b');
+  await press('Shift+KeyX');
   await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'X');
   await press('Enter');
+  assert.equal(await ticked.count(), 0);
   await at(1, 2);
-  await rows.first().getByText('b', { exact: true }).waitFor();
+  await rows.first().getByText('X', { exact: true }).waitFor();
   await press('ArrowUp', 'Backspace');
   await rows
     .first()
-    .getByText('b', { exact: true })
+    .getByText('X', { exact: true })
     .waitFor({ state: 'detached' });
   assert.deepEqual(
     updates.map(({ idToUpdate, input }) => [idToUpdate, input.jobTitle]),
-    ['qxb', '', 'b', ''].map((value) => [id, value]),
+    ['xerox', '', 'X', ''].map((value) => [id, value]),
   );
   await press('Escape');
   await at(0);
