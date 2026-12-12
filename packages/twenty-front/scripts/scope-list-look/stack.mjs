@@ -134,14 +134,14 @@ export const startStack = async ({
     }
     for (const name of containers) {
       try {
-        quiet(tool, ['rm', '-f', name]);
+        quiet(tool, ['rm', '-f', '-v', name]);
       } catch {
         /* not there */
       }
     }
     rmSync(work, { recursive: true, force: true });
     rmSync(SERVER_ENV_FILE, { force: true });
-    log('stopped and removed its containers');
+    log('stopped and removed its containers and their volumes');
   };
   // An interrupted run still removes what it started
   for (const signal of ['SIGINT', 'SIGTERM']) {
@@ -159,7 +159,7 @@ export const startStack = async ({
 
     for (const name of containers) {
       try {
-        quiet(tool, ['rm', '-f', name]);
+        quiet(tool, ['rm', '-f', '-v', name]);
       } catch {
         /* not there */
       }
