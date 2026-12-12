@@ -66,14 +66,22 @@ export const signIn = async (browser, origin) => {
   const page = await context.newPage();
   await page.goto(`${origin}/welcome`);
   // The dev seed's sign-in is prefilled; the check never names its user
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL(
-    (url) =>
-      !url.pathname.startsWith('/welcome') &&
-      !url.pathname.startsWith('/verify'),
-    { timeout: 60000 },
-  );
+  try {
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.waitForURL(
+      (url) =>
+        !url.pathname.startsWith('/welcome') &&
+        !url.pathname.startsWith('/verify'),
+      { timeout: 60000 },
+    );
+  } catch (error) {
+    const text = await page.evaluate(() => document.body.innerText);
+    throw new Error(
+      `Signing in failed at ${page.url()}, showing: ${text.slice(0, 600)}`,
+      { cause: error },
+    );
+  }
   const call = async (path, query, variables) => {
     for (let attempt = 0; ; attempt++) {
       const response = await context.request.post(`${origin}/${path}`, {
