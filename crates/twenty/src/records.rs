@@ -48,43 +48,15 @@ const BUDGET: i64 = 2_000_000;
 
 const SHOWN: usize = 10;
 
-const BLANK: &str = r"\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
-
-fn first_lines(own: &str) -> String {
-    format!(
-        r#"(SELECT string_agg(l, E'\n' ORDER BY n) FROM regexp_split_to_table({own}, E'\n') WITH ORDINALITY s(l, n)
-  WHERE n <= coalesce((SELECT min(n) FROM regexp_split_to_table({own}, E'\n') WITH ORDINALITY s(l, n) WHERE l ~ E'[^{BLANK}]'), n))"#,
-        BLANK = BLANK.replace('\\', "\\\\")
-    )
-}
-
-fn first_blocks(own: &str) -> String {
-    let prefix = |array: &str| {
-        format!(
-            r#"(SELECT coalesce(jsonb_agg(e ORDER BY n), '[]') FROM jsonb_array_elements({array}) WITH ORDINALITY s(e, n)
-  WHERE n <= coalesce((SELECT min(n) FROM jsonb_array_elements({array}) WITH ORDINALITY s(e, n)
-    WHERE jsonb_path_exists(e, '$.**.text ? (@ like_regex "[^{BLANK}]")')), n))"#
-        )
-    };
-    format!(
-        r#"CASE WHEN {own} IS NULL OR NOT pg_input_is_valid({own}, 'jsonb') THEN {own}
-  WHEN jsonb_typeof({own}::jsonb) = 'array' THEN {}::text
-  WHEN jsonb_typeof({own}::jsonb -> 'content') = 'array' THEN jsonb_set({own}::jsonb, '{{content}}', {})::text
-  ELSE {own} END"#,
-        prefix(&format!("{own}::jsonb")),
-        prefix(&format!("{own}::jsonb -> 'content'"))
-    )
-}
-
 fn short(kind: &str, name: &str, alias: &str) -> Option<String> {
     let part =
         |suffix: &str| quoted(&format!("{name}{suffix}")).map(|column| format!("{alias}.{column}"));
     (kind == "RICH_TEXT").then_some(())?;
     Some(format!(
-        "nullif(jsonb_strip_nulls(jsonb_build_object('blocknote', nullif(to_jsonb({}), '\"\"'), 'markdown', nullif(to_jsonb({}), '\"\"'), 'tiptap', nullif(to_jsonb({}), '\"\"'))), '{{}}')",
-        first_blocks(&part("Blocknote")?),
-        first_lines(&part("Markdown")?),
-        first_blocks(&part("Tiptap")?)
+        "scope.short_rich_text({}, {}, {})",
+        part("Tiptap")?,
+        part("Blocknote")?,
+        part("Markdown")?
     ))
 }
 

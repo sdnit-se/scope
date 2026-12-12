@@ -2,7 +2,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use crate::{options, workspace};
 
-const MIGRATIONS: [&str; 8] = [
+const MIGRATIONS: [&str; 9] = [
     include_str!("migrations/1_capture.sql"),
     include_str!("migrations/2_bridge.sql"),
     include_str!("migrations/3_write.sql"),
@@ -11,6 +11,7 @@ const MIGRATIONS: [&str; 8] = [
     include_str!("migrations/6_list.sql"),
     include_str!("migrations/7_image.sql"),
     include_str!("migrations/8_junction.sql"),
+    include_str!("migrations/9_short.sql"),
 ];
 
 const CURRENT: &str = "SELECT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'scope_capture'
