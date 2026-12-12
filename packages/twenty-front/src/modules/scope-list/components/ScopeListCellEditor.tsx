@@ -1,19 +1,17 @@
 import { useAtomValue, useStore } from 'jotai';
 import { useContext, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Key } from 'ts-key-enum';
-import { isDefined } from 'twenty-shared/utils';
+import { fastDeepEqual, isDefined } from 'twenty-shared/utils';
 
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
-import { useClearField } from '@/object-record/record-field/ui/hooks/useClearField';
-import { useIsFieldClearable } from '@/object-record/record-field/ui/hooks/useIsFieldClearable';
 import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
 import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
 import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
 import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
+import { recordStoreFamilyState } from '@/object-record/record-store/states/recordStoreFamilyState';
 import { useRecordRestrictedFieldNames } from '@/object-record/record-store/hooks/useRecordRestrictedFieldNames';
 import { RecordTableComponentInstance } from '@/object-record/record-table/components/RecordTableComponentInstance';
 import { RecordTableContextProvider } from '@/object-record/record-table/components/RecordTableContextProvider';
@@ -34,26 +32,16 @@ import { recordTableCellEditModePositionComponentState } from '@/object-record/r
 import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
 import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
 
+import { isCurrentVersion } from '@/scope-list/components/ScopeListRecordReadEffect';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
+import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
 import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
 import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
-import { FieldMetadataType } from '~/generated-metadata/graphql';
-
-// These are the types useInitDraftValue can seed from a keystroke. Other editors start with the saved value.
-const TYPED_DRAFT_TYPES = [
-  FieldMetadataType.TEXT,
-  FieldMetadataType.FULL_NAME,
-  FieldMetadataType.NUMBER,
-  FieldMetadataType.CURRENCY,
-  FieldMetadataType.EMAILS,
-  FieldMetadataType.DATE_TIME,
-  FieldMetadataType.RELATION,
-  FieldMetadataType.UUID,
-];
 
 type ScopeListCellEditorProps = {
   cell: ScopeListCellClick;
+  row: ScopeListRow;
   onMoveFocus: (direction: MoveFocusDirection) => void;
   // Names its click, so a click that has since been replaced cannot close the editor that replaced it
   onDone: (cell: ScopeListCellClick) => void;
@@ -77,8 +65,6 @@ const ScopeListCellEditMode = ({
   const store = useStore();
   const { openTableCell } = useOpenRecordTableCellFromCell();
   const { fieldDefinition, isRecordFieldReadOnly } = useContext(FieldContext);
-  const clearField = useClearField();
-  const isFieldClearable = useIsFieldClearable();
   const toggleEditOnlyInput = useToggleEditOnlyInput();
   const editPosition = useAtomComponentStateCallbackState(
     recordTableCellEditModePositionComponentState,
@@ -95,41 +81,22 @@ const ScopeListCellEditMode = ({
   }, [position, closeOnUnmount]);
 
   useLayoutEffect(() => {
-    if (openedClicks.has(cell)) {
-      return;
-    }
-
+    if (openedClicks.has(cell)) return;
     openedClicks.add(cell);
 
     if (
       !cell.element.isConnected ||
-      (isDefined(cell.key) && isRecordFieldReadOnly)
-    ) {
+      (cell.fromKeyboard && isRecordFieldReadOnly)
+    )
       return onDone(cell);
-    }
-
-    if (cell.key === Key.Delete || cell.key === Key.Backspace) {
-      if (!isFieldInputOnly(fieldDefinition) && isFieldClearable) clearField();
-      return onDone(cell);
-    }
 
     if (isFieldInputOnly(fieldDefinition)) {
-      if (
-        (!isDefined(cell.key) || cell.key === Key.Enter) &&
-        !isRecordFieldReadOnly &&
-        isFieldBoolean(fieldDefinition)
-      ) {
+      if (!isRecordFieldReadOnly && isFieldBoolean(fieldDefinition))
         toggleEditOnlyInput();
-      }
-
       return onDone(cell);
     }
 
-    openTableCell(
-      cell.key !== Key.Enter && TYPED_DRAFT_TYPES.includes(fieldDefinition.type)
-        ? cell.key
-        : undefined,
-    );
+    openTableCell();
 
     if (!isDefined(store.get(editPosition))) onDone(cell);
   }, [
@@ -139,8 +106,6 @@ const ScopeListCellEditMode = ({
     editPosition,
     store,
     toggleEditOnlyInput,
-    clearField,
-    isFieldClearable,
     openTableCell,
     onDone,
   ]);
@@ -168,6 +133,7 @@ const ScopeListCellEditMode = ({
 type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
 
 const ScopeListCellEditorContexts = ({
+  row,
   cell,
   onDone,
   onMoveFocus,
@@ -190,14 +156,24 @@ const ScopeListCellEditorContexts = ({
     recordTableRowIndexOfRecordComponentFamilySelector,
     cell.recordId,
   );
-  const missing = !isDefined(rowIndex) || !isDefined(recordField);
+  // The list can see a change before the full record arrives, and the store can change between polls.
+  const record = useAtomValue(recordStoreFamilyState.atomFamily(cell.recordId));
+  const { fieldMetadataItemByFieldMetadataItemId: fields } =
+    useRecordIndexContextOrThrow();
+  const field = fields[cell.fieldMetadataItemId]?.name;
+  const value = field && [row.cellByFieldName[field]?.value, record?.[field]];
+  const [original] = useState(() =>
+    isCurrentVersion(row, record?.updatedAt) ? value : undefined,
+  );
+  const invalid =
+    !isDefined(rowIndex) ||
+    !isDefined(recordField) ||
+    !fastDeepEqual(original, value);
   useLayoutEffect(() => {
-    if (missing) onDone(cell);
-  }, [missing, cell, onDone]);
+    if (invalid) onDone(cell);
+  }, [invalid, cell, onDone]);
 
-  if (missing) {
-    return null;
-  }
+  if (invalid) return null;
 
   return (
     <RecordTableBodyContextValueProvider
@@ -245,6 +221,7 @@ export const ScopeListCellEditor = (props: ScopeListCellEditorProps) => {
       >
         <ScopeListCellEditorContexts
           cell={props.cell}
+          row={props.row}
           onDone={props.onDone}
           onMoveFocus={props.onMoveFocus}
         />

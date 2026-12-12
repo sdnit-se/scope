@@ -4,5 +4,5 @@ export type ScopeListCellClick = {
   fieldMetadataItemId: string;
   element: HTMLElement;
   isOnChip: boolean;
-  key?: string;
+  fromKeyboard?: boolean;
 };

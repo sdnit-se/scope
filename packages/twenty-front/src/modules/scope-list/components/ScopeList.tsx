@@ -5,7 +5,6 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { Key } from 'ts-key-enum';
 import { ViewSortDirection } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { useTheme } from 'twenty-ui/theme';
@@ -189,12 +188,10 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     (click: ScopeListCellClick) => {
       // Rich text autosaves on blur and unmount, so it cannot be cancelled when a cell scrolls away.
       if (isFieldRichText(columns[click.columnIndex].fieldMetadataItem)) {
-        if (!isDefined(click.key) || click.key === Key.Enter) {
-          cellContext.openRelatedRecord(
-            objectMetadataItem.nameSingular,
-            click.recordId,
-          );
-        }
+        cellContext.openRelatedRecord(
+          objectMetadataItem.nameSingular,
+          click.recordId,
+        );
         return;
       }
 
