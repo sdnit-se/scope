@@ -22,6 +22,7 @@ import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
 import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
+import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
 import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
@@ -32,6 +33,7 @@ import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/use
 import { type Filter } from '~/generated/scope';
 
 const NO_FILTERS: Filter[] = [];
+const NO_ROWS: ScopeListRow[] = [];
 
 const StyledMessage = styled.div`
   color: ${themeCssVariables.font.color.tertiary};
@@ -180,6 +182,7 @@ export const ScopeList = () => {
       }
       columns={columns}
       rows={shownRows}
+      data={rowsState.status === 'loaded' ? rowsState.rows : NO_ROWS}
       context={cellContext}
       onOpen={openRecord}
     />
