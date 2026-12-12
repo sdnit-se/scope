@@ -4,6 +4,7 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { recordIndexDisplayedRecordIdsComponentSelector } from '@/object-record/record-index/states/selectors/recordIndexDisplayedRecordIdsComponentSelector';
 import { RecordSelectionComponentInstanceContext } from '@/object-record/record-selection/states/contexts/RecordSelectionComponentInstanceContext';
+import { useChangeRecordSelection } from '@/object-record/record-selection/hooks/useChangeRecordSelection';
 import { isRecordSelectedComponentFamilyState } from '@/object-record/record-selection/states/isRecordSelectedComponentFamilyState';
 import { recordSelectionRangeComponentState } from '@/object-record/record-selection/states/recordSelectionRangeComponentState';
 import { getRecordIdsBetween } from '@/object-record/record-selection/utils/getRecordIdsBetween';
@@ -33,6 +34,7 @@ export const useToggleRecordSelection = (recordIndexId?: string) => {
     instanceId,
   );
 
+  const changeRecordSelection = useChangeRecordSelection(instanceId);
   const store = useStore();
 
   const toggleRecordSelection = useCallback(
@@ -65,18 +67,12 @@ export const useToggleRecordSelection = (recordIndexId?: string) => {
             !store.get(isRecordSelectedFamilyState(rangeRecordId)),
         );
 
-        for (const previouslyAddedRecordId of previouslyAddedRecordIds) {
-          if (!rangeRecordIdSet.has(previouslyAddedRecordId)) {
-            store.set(
-              isRecordSelectedFamilyState(previouslyAddedRecordId),
-              false,
-            );
-          }
-        }
-
-        for (const rangeRecordId of rangeRecordIds) {
-          store.set(isRecordSelectedFamilyState(rangeRecordId), true);
-        }
+        changeRecordSelection({
+          select: rangeRecordIds,
+          unselect: range.addedRecordIds.filter(
+            (id) => !rangeRecordIdSet.has(id),
+          ),
+        });
 
         store.set(recordSelectionRange, {
           anchorRecordId: range.anchorRecordId,
@@ -102,6 +98,7 @@ export const useToggleRecordSelection = (recordIndexId?: string) => {
       );
     },
     [
+      changeRecordSelection,
       displayedRecordIds,
       isRecordSelectedFamilyState,
       recordSelectionRange,

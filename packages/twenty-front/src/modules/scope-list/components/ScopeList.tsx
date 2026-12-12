@@ -21,6 +21,9 @@ import { anyFieldFilterValueComponentState } from '@/object-record/record-filter
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/useOpenRecordFromIndexView';
 import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
+import { RecordSelectionEscapeHotkeyEffect } from '@/object-record/record-selection/components/RecordSelectionEscapeHotkeyEffect';
+import { isRecordTableSelectingComponentSelector } from '@/object-record/record-table/states/selectors/isRecordTableSelectingComponentSelector';
+import { ScopeListSelectionEffect } from '@/scope-list/components/ScopeListSelectionEffect';
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
 import {
@@ -50,7 +53,11 @@ type ScopeListProps = {
 
 // The server decides what it serves: a view it refuses, or a server that fails, shows the table instead
 export const ScopeList = ({ table }: ScopeListProps) => {
-  const { objectMetadataItem } = useRecordIndexContextOrThrow();
+  const { objectMetadataItem, recordIndexId } = useRecordIndexContextOrThrow();
+  const isSelecting = useAtomComponentSelectorValue(
+    isRecordTableSelectingComponentSelector,
+    recordIndexId,
+  );
   const visibleRecordFields = useAtomComponentSelectorValue(
     visibleRecordFieldsComponentSelector,
   );
@@ -218,9 +225,18 @@ export const ScopeList = ({ table }: ScopeListProps) => {
 
   return (
     <>
+      <RecordSelectionEscapeHotkeyEffect />
+      <ScopeListSelectionEffect
+        key={recordIndexId}
+        rows={shownRows}
+        isComplete={rowsState.status === 'loaded' && rowsState.isComplete}
+      />
       <ScopeListBody
+        isSelecting={isSelecting}
         header={
           <ScopeListHeader
+            isSelecting={isSelecting}
+            isEmpty={shownRows.length === 0}
             columns={columns}
             sortedFieldName={sortedField?.name}
             isDescending={isDescending}

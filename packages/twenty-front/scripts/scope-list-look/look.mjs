@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { compare } from './compare.mjs';
 import { fling } from './fling.mjs';
 import { seed, signIn } from './seed.mjs';
+import { checkSelection } from './selection.mjs';
 import { OUT, startStack } from './stack.mjs';
 
 const command = process.argv[2] ?? 'check';
@@ -39,7 +40,9 @@ try {
     out: OUT,
   };
   if (command === 'check') {
-    isClean = await compare(run);
+    const ticked = { ...views[0], key: 'companies-ticked', ticked: true };
+    isClean = await compare({ ...run, views: [...views, ticked] });
+    await checkSelection({ ...run, graphql: session.graphql });
     console.log(
       isClean
         ? 'The list matches the table outside the accepted regions.'

@@ -1,5 +1,7 @@
 import { recordGroupIdsComponentState } from '@/object-record/record-group/states/recordGroupIdsComponentState';
 import { recordIndexRecordIdsByGroupComponentFamilyState } from '@/object-record/record-index/states/recordIndexRecordIdsByGroupComponentFamilyState';
+import { scopeListRecordIdsComponentState } from '@/scope-list/states/scopeListRecordIdsComponentState';
+import { isDefined } from 'twenty-shared/utils';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { createAtomComponentSelector } from '@/ui/utilities/state/jotai/utils/createAtomComponentSelector';
 import { ViewComponentInstanceContext } from '@/views/states/contexts/ViewComponentInstanceContext';
@@ -13,6 +15,12 @@ export const recordIndexAllRecordIdsComponentSelector =
     get:
       ({ instanceId }) =>
       ({ get }) => {
+        const listIds = get(scopeListRecordIdsComponentState, { instanceId });
+
+        if (isDefined(listIds)) {
+          return listIds;
+        }
+
         const recordGroupIds = get(recordGroupIdsComponentState, {
           instanceId,
         });

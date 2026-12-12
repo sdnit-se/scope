@@ -1,5 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react';
 
+import { dispatchObjectRecordOperationBrowserEvent } from '@/browser-event/utils/dispatchObjectRecordOperationBrowserEvent';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
@@ -159,6 +160,35 @@ describe('useScopeListRows', () => {
     expect(result.current).toMatchObject({
       rows: { length: MOST_ANSWERS_PER_LIST },
     });
+  });
+
+  it('reads back a bulk delete during loading, including deletions beyond the poll limit', async () => {
+    const page = {
+      rows: [{ id: 'last', title: 'Last' }],
+      next: null,
+      withheld: [],
+      asOf: '2026-12-12T00:00:00Z',
+    };
+    jest
+      .mocked(callScope)
+      .mockReset()
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({
+        ...page,
+        rows: [],
+        deleted: Array.from({ length: 2000 }, (_, index) => String(index)),
+      })
+      .mockResolvedValueOnce({ ...page, rows: [] });
+
+    const { result } = renderHook(() => useScopeListRows(input));
+    dispatchObjectRecordOperationBrowserEvent({
+      objectMetadataItem: note,
+      operation: { type: 'delete-many', deletedRecordIds: ['last'] },
+    });
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ status: 'loaded', rows: [] }),
+    );
   });
 
   it('shows the table when a list on screen grows past ten answers on a reload, and stops polling', async () => {

@@ -3,10 +3,9 @@ import { useCallback } from 'react';
 
 import { recordIndexAllRecordIdsComponentSelector } from '@/object-record/record-index/states/selectors/recordIndexAllRecordIdsComponentSelector';
 import { useResetRecordSelection } from '@/object-record/record-selection/hooks/useResetRecordSelection';
-import { isRecordSelectedComponentFamilyState } from '@/object-record/record-selection/states/isRecordSelectedComponentFamilyState';
+import { useChangeRecordSelection } from '@/object-record/record-selection/hooks/useChangeRecordSelection';
 import { recordSelectionRangeComponentState } from '@/object-record/record-selection/states/recordSelectionRangeComponentState';
 import { allRecordsSelectedStatusComponentSelector } from '@/object-record/record-selection/states/selectors/allRecordsSelectedStatusComponentSelector';
-import { useAtomComponentFamilyStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilyStateCallbackState';
 import { useAtomComponentSelectorCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorCallbackState';
 import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
 
@@ -16,10 +15,7 @@ export const useSelectAllRecords = (recordIndexId?: string) => {
     recordIndexId,
   );
 
-  const isRecordSelectedFamilyState = useAtomComponentFamilyStateCallbackState(
-    isRecordSelectedComponentFamilyState,
-    recordIndexId,
-  );
+  const changeRecordSelection = useChangeRecordSelection(recordIndexId);
 
   const allRecordIds = useAtomComponentSelectorCallbackState(
     recordIndexAllRecordIdsComponentSelector,
@@ -41,9 +37,7 @@ export const useSelectAllRecords = (recordIndexId?: string) => {
       return false;
     }
 
-    for (const recordId of store.get(allRecordIds)) {
-      store.set(isRecordSelectedFamilyState(recordId), true);
-    }
+    changeRecordSelection({ select: store.get(allRecordIds) });
 
     store.set(recordSelectionRange, null);
 
@@ -53,7 +47,7 @@ export const useSelectAllRecords = (recordIndexId?: string) => {
     allRecordIds,
     recordSelectionRange,
     resetRecordSelection,
-    isRecordSelectedFamilyState,
+    changeRecordSelection,
     store,
   ]);
 

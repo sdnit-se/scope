@@ -5,12 +5,11 @@ import { getCommandMenuDropdownIdFromCommandMenuId } from '@/command-menu-item/u
 import { getCommandMenuIdFromRecordIndexId } from '@/command-menu-item/utils/getCommandMenuIdFromRecordIndexId';
 import { RecordSelectionComponentInstanceContext } from '@/object-record/record-selection/states/contexts/RecordSelectionComponentInstanceContext';
 import { hasUserSelectedAllRecordsComponentState } from '@/object-record/record-selection/states/hasUserSelectedAllRecordsComponentState';
-import { isRecordSelectedComponentFamilyState } from '@/object-record/record-selection/states/isRecordSelectedComponentFamilyState';
+import { useChangeRecordSelection } from '@/object-record/record-selection/hooks/useChangeRecordSelection';
 import { recordSelectionRangeComponentState } from '@/object-record/record-selection/states/recordSelectionRangeComponentState';
 import { selectedRecordIdsComponentSelector } from '@/object-record/record-selection/states/selectors/selectedRecordIdsComponentSelector';
 import { useCloseDropdown } from '@/ui/layout/dropdown/hooks/useCloseDropdown';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
-import { useAtomComponentFamilyStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilyStateCallbackState';
 import { useAtomComponentSelectorCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorCallbackState';
 import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
 
@@ -20,10 +19,7 @@ export const useResetRecordSelection = (recordIndexId?: string) => {
     recordIndexId,
   );
 
-  const isRecordSelectedFamilyState = useAtomComponentFamilyStateCallbackState(
-    isRecordSelectedComponentFamilyState,
-    instanceId,
-  );
+  const changeRecordSelection = useChangeRecordSelection(instanceId);
 
   const selectedRecordIds = useAtomComponentSelectorCallbackState(
     selectedRecordIdsComponentSelector,
@@ -44,9 +40,7 @@ export const useResetRecordSelection = (recordIndexId?: string) => {
   const store = useStore();
 
   const resetRecordSelection = useCallback(() => {
-    for (const recordId of store.get(selectedRecordIds)) {
-      store.set(isRecordSelectedFamilyState(recordId), false);
-    }
+    changeRecordSelection({ unselect: store.get(selectedRecordIds) });
 
     store.set(hasUserSelectedAllRecords, false);
     store.set(recordSelectionRange, null);
@@ -58,7 +52,7 @@ export const useResetRecordSelection = (recordIndexId?: string) => {
     );
   }, [
     selectedRecordIds,
-    isRecordSelectedFamilyState,
+    changeRecordSelection,
     hasUserSelectedAllRecords,
     recordSelectionRange,
     closeDropdown,

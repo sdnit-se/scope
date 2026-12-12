@@ -3,6 +3,8 @@ import { type ReactNode, type UIEvent, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { isDefined } from 'twenty-shared/utils';
 
+import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
+import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
 import { SCOPE_LIST_GUTTER_WIDTH } from '@/scope-list/constants/ScopeListGutterWidth';
@@ -29,6 +31,7 @@ const StyledContent = styled.div`
 
 type ScopeListBodyProps = {
   header: ReactNode;
+  isSelecting: boolean;
   columns: ScopeListColumn[];
   rows: ScopeListRow[];
   // The rows as loaded, before search and sort: a new value means other people changed the data
@@ -40,12 +43,14 @@ type ScopeListBodyProps = {
 // Holds the scroll position alone, so a scroll re-renders only the rows in the window
 export const ScopeListBody = ({
   header,
+  isSelecting,
   columns,
   rows,
   data,
   context,
   onCellClick,
 }: ScopeListBodyProps) => {
+  const { openRecordContextMenu } = useOpenRecordContextMenu();
   const [firstRowIndex, setFirstRowIndex] = useState(0);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [shown, setShown] = useState({ data, rows });
@@ -101,13 +106,28 @@ export const ScopeListBody = ({
     2 * OVERSCAN_ROWS;
 
   return (
-    <StyledScrollContainer ref={setScroller} onScroll={handleScroll}>
+    <StyledScrollContainer
+      ref={setScroller}
+      onScroll={handleScroll}
+      onContextMenu={(event) => {
+        const recordId = (event.target as Element).closest<HTMLElement>(
+          '[data-scope-list-row]',
+        )?.dataset.scopeListRow;
+
+        if (isDefined(recordId)) {
+          openRecordContextMenu({ event, recordId });
+        }
+      }}
+    >
       <StyledContent
         style={{
+          // Shift-click must not select the text between the two boxes.
+          userSelect: isSelecting ? 'none' : undefined,
           height: SCOPE_LIST_ROW_HEIGHT * (rows.length + 1),
           width: columns.reduce(
             (width, column) => width + column.width,
-            SCOPE_LIST_TRAILING_CELL_WIDTH,
+            SCOPE_LIST_TRAILING_CELL_WIDTH +
+              (isSelecting ? RECORD_TABLE_COLUMN_CHECKBOX_WIDTH : 0),
           ),
         }}
       >
@@ -116,6 +136,7 @@ export const ScopeListBody = ({
           <ScopeListRecordRow
             key={row.id}
             row={row}
+            isSelecting={isSelecting}
             columns={columns}
             top={(firstRowIndex + offset + 1) * SCOPE_LIST_ROW_HEIGHT}
             context={context}

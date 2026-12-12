@@ -160,6 +160,7 @@ export const useScopeListRows = ({
     // Busy until the first load has finished, so nothing polls beside it
     let isPolling = true;
     let isReloadDue = false;
+    let isPollDue = false;
 
     const show = (nextRows: ScopeListRow[], isComplete = true) => {
       rows = nextRows;
@@ -219,6 +220,11 @@ export const useScopeListRows = ({
         },
         signal,
       );
+
+      // records.find caps deleted ids separately, without a cursor. Advancing since could strand deleted rows.
+      if (changes.deleted?.length === ROWS_PER_POLL) {
+        return load();
+      }
 
       const changed = changes.rows.filter(
         (change) => knownUpdatedAtById.get(change.id) !== change.updatedAt,
@@ -290,13 +296,14 @@ export const useScopeListRows = ({
       }
 
       isPolling = true;
+      isPollDue = false;
       window.clearTimeout(timer);
 
       // A related edit that arrived during this poll is read at once; a failure waits for the next poll, except a list
       // grown past what the browser holds, which shows the table as a first load that big does
       poll()
         .then(
-          () => (isReloadDue ? 0 : POLL_INTERVAL_IN_MS),
+          () => (isReloadDue || isPollDue ? 0 : POLL_INTERVAL_IN_MS),
           (error) => {
             if (!(error instanceof ScopeListTooLargeError)) {
               return POLL_INTERVAL_IN_MS;
@@ -329,6 +336,7 @@ export const useScopeListRows = ({
         isReloadDue ||
         detail.objectMetadataItem.id === objectMetadataItem.id
       ) {
+        isPollDue = true;
         pollNow();
       }
     };
@@ -359,7 +367,7 @@ export const useScopeListRows = ({
     (isSorted ? load() : loadFirst())
       .then(() => {
         isPolling = false;
-        timer = window.setTimeout(pollNow, POLL_INTERVAL_IN_MS);
+        timer = window.setTimeout(pollNow, isPollDue ? 0 : POLL_INTERVAL_IN_MS);
       })
       .catch(() => !signal.aborted && setState({ status: 'failed', request }));
 
