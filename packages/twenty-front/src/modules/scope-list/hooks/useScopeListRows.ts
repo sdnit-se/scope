@@ -19,6 +19,7 @@ import { callScope } from '@/scope-list/utils/callScope';
 import {
   findAllScopeRecords,
   MOST_ANSWERS_PER_LIST,
+  ScopeListTooLargeError,
 } from '@/scope-list/utils/findAllScopeRecords';
 import { mergeScopeListChanges } from '@/scope-list/utils/mergeScopeListChanges';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
@@ -287,16 +288,25 @@ export const useScopeListRows = ({
       isPolling = true;
       window.clearTimeout(timer);
 
-      // A related edit that arrived during this poll is read at once; a failure waits for the next poll
+      // A related edit that arrived during this poll is read at once; a failure waits for the next poll, except a list
+      // grown past what the browser holds, which shows the table as a first load that big does
       poll()
         .then(
           () => (isReloadDue ? 0 : POLL_INTERVAL_IN_MS),
-          () => POLL_INTERVAL_IN_MS,
+          (error) => {
+            if (!(error instanceof ScopeListTooLargeError)) {
+              return POLL_INTERVAL_IN_MS;
+            }
+
+            if (!signal.aborted) {
+              setState({ status: 'failed', request });
+            }
+          },
         )
         .then((delay) => {
           isPolling = false;
 
-          if (!signal.aborted) {
+          if (isDefined(delay) && !signal.aborted) {
             timer = window.setTimeout(pollNow, delay);
           }
         });

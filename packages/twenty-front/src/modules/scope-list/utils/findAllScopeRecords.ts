@@ -8,6 +8,8 @@ const ROWS_PER_ANSWER = 2000;
 // Each answer holds at most 2 MB, so more than this is a list too big to hold whole in the browser: the view shows the table
 export const MOST_ANSWERS_PER_LIST = 10;
 
+export class ScopeListTooLargeError extends Error {}
+
 // Every page's rows, with the first page's asOf, the earliest, so a change made between pages is read by the next poll
 export const findAllScopeRecords = async (
   input: Omit<FindRecords, 'after' | 'limit'>,
@@ -25,7 +27,7 @@ export const findAllScopeRecords = async (
 
   while (isDefined(answer.next)) {
     if (answers >= mostAnswers) {
-      throw new Error(
+      throw new ScopeListTooLargeError(
         doNotTranslate(
           `records.find needs more than ${mostAnswers} answers for this list`,
         ),
