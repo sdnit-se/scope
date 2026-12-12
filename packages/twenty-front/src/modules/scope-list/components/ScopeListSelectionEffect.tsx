@@ -1,6 +1,5 @@
 import { useAtomValue, useStore } from 'jotai';
-import { useLayoutEffect, useState } from 'react';
-import { doNotTranslate } from 'twenty-shared/i18n';
+import { useLayoutEffect } from 'react';
 
 import { getObjectTypename } from '@/object-record/cache/utils/getObjectTypename';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
@@ -17,12 +16,10 @@ import { useHotkeysOnFocusedElement } from '@/ui/utilities/hotkey/hooks/useHotke
 
 type ScopeListSelectionEffectProps = {
   rows: ScopeListRow[];
-  isComplete: boolean;
 };
 
 export const ScopeListSelectionEffect = ({
   rows,
-  isComplete,
 }: ScopeListSelectionEffectProps) => {
   const { recordIndexId, objectNameSingular } = useRecordIndexContextOrThrow();
   const store = useStore();
@@ -37,45 +34,16 @@ export const ScopeListSelectionEffect = ({
   const changeRecordSelection = useChangeRecordSelection();
   const { selectAllRecords } = useSelectAllRecords();
   const { upsertRecordsInStore } = useUpsertRecordsInStore();
-  const key = doNotTranslate(`scope-list-selection-${recordIndexId}`);
-  const [savedIds, setSavedIds] = useState(() => {
-    try {
-      const [navigation] = performance.getEntriesByType('navigation');
-      if (
-        navigation instanceof PerformanceNavigationTiming &&
-        navigation.type === 'reload'
-      ) {
-        return sessionStorage.getItem(key)?.split(',');
-      }
-    } catch {
-      // Storage can be blocked.
-    }
-  });
 
   // The table's "all" includes server matches the list's text search may never show.
   useLayoutEffect(() => {
     resetRecordSelection();
 
-    const save = () => {
-      try {
-        sessionStorage.setItem(key, store.get(selection).join(','));
-      } catch {
-        // Storage can be blocked or full.
-      }
-    };
-    try {
-      sessionStorage.removeItem(key);
-    } catch {
-      // Storage can be blocked.
-    }
-    window.addEventListener('pagehide', save);
-
     return () => {
-      window.removeEventListener('pagehide', save);
       resetRecordSelection();
       store.set(listIds, undefined);
     };
-  }, [store, listIds, key, selection, resetRecordSelection]);
+  }, [store, listIds, resetRecordSelection]);
 
   useLayoutEffect(() => {
     const ids = rows.map((row) => row.id);
@@ -98,25 +66,9 @@ export const ScopeListSelectionEffect = ({
         ...selected.filter((id) => !shown.has(id)),
         ...ids.filter((id) => !previous.has(id)),
       ],
-      select:
-        isComplete && !selected.length
-          ? savedIds?.filter((id) => shown.has(id))
-          : [],
     });
-    if (savedIds && (isComplete || selected.length > 0)) {
-      setSavedIds(undefined);
-    }
     store.set(listIds, ids);
-  }, [
-    store,
-    listIds,
-    selection,
-    recordIndexId,
-    rows,
-    isComplete,
-    savedIds,
-    changeRecordSelection,
-  ]);
+  }, [store, listIds, selection, recordIndexId, rows, changeRecordSelection]);
 
   // Favourites and merge read identities from the record store. Shortened cell values must not overwrite edits there.
   useLayoutEffect(() => {

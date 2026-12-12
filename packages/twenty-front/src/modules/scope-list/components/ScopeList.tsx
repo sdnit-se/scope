@@ -226,11 +226,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   return (
     <>
       <RecordSelectionEscapeHotkeyEffect />
-      <ScopeListSelectionEffect
-        key={recordIndexId}
-        rows={shownRows}
-        isComplete={rowsState.status === 'loaded' && rowsState.isComplete}
-      />
+      <ScopeListSelectionEffect rows={shownRows} />
       <ScopeListBody
         isSelecting={isSelecting}
         header={
