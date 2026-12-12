@@ -389,11 +389,7 @@ impl Meta {
             "RELATION" if self.many() => {
                 let back = quoted(self.back_column.as_deref()?)?;
                 let table = quoted(self.target_table.as_deref()?)?;
-                let made = |alias: &str| {
-                    format!(
-                        r#"{alias}."createdAt" AS made, {alias}.ctid AS spot, {alias}.id AS link"#
-                    )
-                };
+                let made = |alias: &str| format!(r#"{alias}.ctid AS spot, {alias}.id AS link"#);
                 let rows = if self.ends.is_none() {
                     let name = named(
                         self.target_label.as_deref()?,
@@ -433,7 +429,7 @@ impl Meta {
                 column.value = format!(
                     r#"(SELECT CASE WHEN count(*) > 0 THEN jsonb_build_object('count', count(*), 'first',
   jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'image', x.image, 'object', x.object) ORDER BY x.n) FILTER (WHERE x.n <= {SHOWN})) END
-  FROM (SELECT x.*, row_number() OVER (ORDER BY x.made, x.spot, x.link) AS n FROM ({rows}) x) x)"#
+  FROM (SELECT x.*, row_number() OVER (ORDER BY x.spot, x.link) AS n FROM ({rows}) x) x)"#
                 );
             }
             "RELATION" => {
