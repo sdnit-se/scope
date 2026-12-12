@@ -1,6 +1,8 @@
-// Builds Twenty and scope api, and runs them behind one origin on a database of their own, in containers that carry
-// this tool's name. stop() removes exactly what start() made.
+// Builds Twenty and scope api, and runs them behind one origin on a database of their own, in containers named after
+// this checkout, on ports the system hands out, so checkouts on one machine can run at once. stop() removes exactly
+// what start() made.
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -11,8 +13,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -20,15 +23,14 @@ export const OUT = join(ROOT, '.cache/scope-list-look');
 const SERVER = join(ROOT, 'packages/twenty-server');
 // Twenty's datasources read this file over the environment, so the check writes its own and removes it after
 const SERVER_ENV_FILE = join(SERVER, '.env');
-const NAME = 'scope-list-look';
-const PORTS = {
-  postgres: 55491,
-  redis: 56491,
-  twenty: 3391,
-  scope: 8891,
-  origin: 3392,
-};
-export const ORIGIN = `http://localhost:${PORTS.origin}`;
+// Whose run a container is shows in its name; the hash keeps two checkouts with the same directory names apart
+const NAME = `scope-list-look-${[basename(dirname(ROOT)), basename(ROOT)]
+  .join('-')
+  .toLowerCase()
+  .replace(
+    /[^a-z0-9_.-]+/g,
+    '-',
+  )}-${createHash('sha1').update(ROOT).digest('hex').slice(0, 6)}`;
 // The images and digests scope-ci.yaml's services use
 const POSTGRES_IMAGE =
   'docker.io/library/postgres:16@sha256:485935f94cc7165afa896978809c37b592dc07f0a37d2c8f645f12412d0212c8';
@@ -70,6 +72,16 @@ const waitFor = async (what, check, seconds = 180) => {
   throw new Error(`${what} did not come up within ${seconds} s.`);
 };
 
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+
 const answers = (url) =>
   new Promise((resolve) => {
     http
@@ -81,13 +93,13 @@ const answers = (url) =>
   });
 
 // /scope/* goes to scope api with the prefix stripped, everything else to Twenty, as in production
-const startOrigin = () => {
+const startOrigin = (ports) => {
   const server = http.createServer((request, response) => {
     const toScope = request.url.startsWith('/scope/');
     const upstream = http.request(
       {
         host: '127.0.0.1',
-        port: toScope ? PORTS.scope : PORTS.twenty,
+        port: toScope ? ports.scope : ports.twenty,
         method: request.method,
         path: toScope ? request.url.slice('/scope'.length) : request.url,
         headers: request.headers,
@@ -105,7 +117,7 @@ const startOrigin = () => {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(PORTS.origin, '127.0.0.1', () => resolve(server));
+    server.listen(0, '127.0.0.1', () => resolve(server));
   });
 };
 
@@ -172,7 +184,7 @@ export const startStack = async ({
       '-e',
       'POSTGRES_PASSWORD=postgres',
       '-p',
-      `127.0.0.1:${PORTS.postgres}:5432`,
+      '127.0.0.1::5432',
       POSTGRES_IMAGE,
     ]);
     quiet(tool, [
@@ -181,9 +193,22 @@ export const startStack = async ({
       '--name',
       containers[1],
       '-p',
-      `127.0.0.1:${PORTS.redis}:6379`,
+      '127.0.0.1::6379',
       REDIS_IMAGE,
     ]);
+    const hostPort = (container, port) =>
+      quiet(tool, ['port', container, `${port}/tcp`])
+        .split('\n')[0]
+        .split(':')
+        .pop();
+    const ports = {
+      postgres: hostPort(containers[0], 5432),
+      redis: hostPort(containers[1], 6379),
+      twenty: await freePort(),
+      scope: await freePort(),
+    };
+    origin = await startOrigin(ports);
+    const originUrl = `http://localhost:${origin.address().port}`;
     await waitFor('PostgreSQL', () => {
       quiet(tool, ['exec', containers[0], 'pg_isready', '-U', 'postgres']);
       return true;
@@ -201,18 +226,18 @@ export const startStack = async ({
       return true;
     });
 
-    const databaseUrl = `postgres://postgres:postgres@127.0.0.1:${PORTS.postgres}/default`;
+    const databaseUrl = `postgres://postgres:postgres@127.0.0.1:${ports.postgres}/default`;
     const env = {
       ...process.env,
       NODE_ENV: 'development',
       PG_DATABASE_URL: databaseUrl,
-      REDIS_URL: `redis://127.0.0.1:${PORTS.redis}`,
+      REDIS_URL: `redis://127.0.0.1:${ports.redis}`,
       APP_SECRET: `${NAME}-local-secret-not-for-production`,
       SIGN_IN_PREFILLED: 'true',
       IS_WORKSPACE_CREATION_LIMITED_TO_SERVER_ADMINS: 'false',
-      FRONTEND_URL: ORIGIN,
-      SERVER_URL: ORIGIN,
-      NODE_PORT: String(PORTS.twenty),
+      FRONTEND_URL: originUrl,
+      SERVER_URL: originUrl,
+      NODE_PORT: String(ports.twenty),
       // The reset truncates ClickHouse at this URL; the caller's must never reach it
       CLICKHOUSE_URL: '',
     };
@@ -281,17 +306,16 @@ export const startStack = async ({
     start('scope', scope, ['api'], {
       env: {
         ...env,
-        SCOPE_DATABASE_URL: `postgres://scope_server@127.0.0.1:${PORTS.postgres}/default`,
+        SCOPE_DATABASE_URL: `postgres://scope_server@127.0.0.1:${ports.postgres}/default`,
         SCOPE_DATABASE_PASSWORD_FILE: passwordFile,
-        SCOPE_ORIGIN: ORIGIN,
-        SCOPE_LISTEN: `127.0.0.1:${PORTS.scope}`,
+        SCOPE_ORIGIN: originUrl,
+        SCOPE_LISTEN: `127.0.0.1:${ports.scope}`,
       },
     });
-    origin = await startOrigin();
-    await waitFor('Twenty', () => answers(`${ORIGIN}/healthz`));
-    await waitFor('scope api', () => answers(`${ORIGIN}/scope/healthz`));
-    log(`up at ${ORIGIN}`);
-    return { stop, origin: ORIGIN };
+    await waitFor('Twenty', () => answers(`${originUrl}/healthz`));
+    await waitFor('scope api', () => answers(`${originUrl}/scope/healthz`));
+    log(`up at ${originUrl}`);
+    return { stop, origin: originUrl };
   } catch (error) {
     await stop();
     throw error;
