@@ -49,8 +49,14 @@ export const useScopeListRows = ({
     ...new Set(fieldMetadataItems.map((field) => field.name)),
   ].join(',');
   const request = `${objectMetadataItem.nameSingular}:${fieldNames}:${JSON.stringify(filters)}`;
+  // A failed request leaves the view on the table until the view asks for other fields or filters
+  const hasFailed = state.status === 'failed' && state.request === request;
 
   useEffect(() => {
+    if (hasFailed) {
+      return;
+    }
+
     const controller = new AbortController();
     const { signal } = controller;
     const object = objectMetadataItem.nameSingular;
@@ -283,14 +289,12 @@ export const useScopeListRows = ({
     fieldNames,
     filters,
     request,
+    hasFailed,
     dateFormat,
     timeFormat,
     timeZone,
     localeCatalog,
   ]);
 
-  // A failed request leaves the view on the table until the view asks for other fields or filters
-  return state.status === 'failed' && state.request !== request
-    ? LOADING
-    : state;
+  return state.status === 'failed' && !hasFailed ? LOADING : state;
 };
