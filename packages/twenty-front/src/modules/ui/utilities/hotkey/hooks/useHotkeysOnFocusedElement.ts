@@ -3,6 +3,7 @@ import { pendingHotkeyState } from '@/ui/utilities/hotkey/states/internal/pendin
 import { isKeyboardEventComposing } from '@/ui/utilities/hotkey/utils/isKeyboardEventComposing';
 import { useAtomState } from '@/ui/utilities/state/jotai/hooks/useAtomState';
 import { useHotkeys } from 'react-hotkeys-hook';
+import { Key } from 'ts-key-enum';
 import {
   type HotkeyCallback,
   type Keys,
@@ -49,7 +50,15 @@ export const useHotkeysOnFocusedElement = ({
   return useHotkeys(
     keys,
     (keyboardEvent, hotkeysEvent) => {
-      if (isKeyboardEventComposing(keyboardEvent)) {
+      // The matcher can report a held key again when an unrelated modifier goes down.
+      const { key } = keyboardEvent;
+      if (
+        isKeyboardEventComposing(keyboardEvent) ||
+        (key === Key.Shift && !hotkeysEvent.shift) ||
+        (key === Key.Alt && !hotkeysEvent.alt) ||
+        (key === Key.Control && !hotkeysEvent.ctrl && !hotkeysEvent.mod) ||
+        (key === Key.Meta && !hotkeysEvent.meta && !hotkeysEvent.mod)
+      ) {
         return;
       }
 

@@ -1,7 +1,6 @@
 import { useStore } from 'jotai';
-import { useCallback, useContext } from 'react';
+import { useCallback } from 'react';
 
-import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { type FieldDefinition } from '@/object-record/record-field/ui/types/FieldDefinition';
 import { type FieldMetadata } from '@/object-record/record-field/ui/types/FieldMetadata';
 import { recordStoreFamilySelector } from '@/object-record/record-store/states/selectors/recordStoreFamilySelector';
@@ -24,7 +23,6 @@ export type MorphPersistManyToOneProps = {
 export const useMorphPersistManyToOne = ({
   objectMetadataNameSingular,
 }: MorphPersistManyToOneProps) => {
-  const gate = useContext(FieldWriteGateContext);
   const store = useStore();
   const { objectMetadataItems } = useObjectMetadataItems();
 
@@ -91,20 +89,13 @@ export const useMorphPersistManyToOne = ({
         targetObjectMetadataId: targetObjectMetadataItem?.id,
       });
 
-      if (!gate.canWrite()) return;
       updateOneRecord({
         objectNameSingular: objectMetadataNameSingular,
         idToUpdate: recordId,
         updateOneRecordInput: updateInput,
       });
     },
-    [
-      objectMetadataItems,
-      gate,
-      objectMetadataNameSingular,
-      store,
-      updateOneRecord,
-    ],
+    [objectMetadataItems, objectMetadataNameSingular, store, updateOneRecord],
   );
 
   return { persistMorphManyToOne };

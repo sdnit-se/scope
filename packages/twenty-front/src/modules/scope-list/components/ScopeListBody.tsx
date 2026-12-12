@@ -131,7 +131,6 @@ export const ScopeListBody = ({
           columns={columns}
           isSelecting={isSelecting}
           editedCell={editedCell}
-          onCellClick={onCellClick}
           onEditDone={onEditDone}
         />
       )}

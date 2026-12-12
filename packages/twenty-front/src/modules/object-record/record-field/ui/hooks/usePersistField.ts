@@ -1,7 +1,6 @@
 import { useStore } from 'jotai';
-import { useCallback, useContext } from 'react';
+import { useCallback } from 'react';
 
-import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { type FieldDefinition } from '@/object-record/record-field/ui/types/FieldDefinition';
 import {
   type FieldMetadata,
@@ -71,7 +70,6 @@ export const usePersistField = ({
 
   const { objectMetadataItems } = useObjectMetadataItems();
 
-  const gate = useContext(FieldWriteGateContext);
   const { updateOneRecord } = useUpdateOneRecord();
 
   const store = useStore();
@@ -187,7 +185,6 @@ export const usePersistField = ({
         fieldIsRichText;
 
       if (isValuePersistable) {
-        if (!gate.canWrite()) return;
         const fieldName = fieldDefinition.metadata.fieldName;
 
         const currentValue = store.get(
@@ -273,7 +270,7 @@ export const usePersistField = ({
           return;
         }
 
-        const result = updateOneRecord({
+        updateOneRecord({
           objectNameSingular: objectMetadataItem.nameSingular,
           idToUpdate: recordId,
           updateOneRecordInput: {
@@ -281,7 +278,6 @@ export const usePersistField = ({
           },
         });
 
-        gate.onOptimisticWrite?.(result, valueToPersist);
         store.set(
           recordStoreFamilySelector.selectorFamily({ recordId, fieldName }),
           valueToPersist,
@@ -300,7 +296,6 @@ export const usePersistField = ({
     },
     [
       objectMetadataItem?.nameSingular,
-      gate,
       objectMetadataItems,
       store,
       updateOneRecord,

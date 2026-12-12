@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   const page = await context.newPage();
   const updates = [];
-  await page.route('**/*', (route) => {
-    const request = route.request();
-    if (/mutation UpdateOne(Person|Project)/.test(request.postData())) {
+  page.on('request', (request) => {
+    if (/mutation UpdateOne(Person|Project|Company)/.test(request.postData())) {
       updates.push(request.postDataJSON().variables);
     }
-    return request.url().startsWith(origin) ? route.continue() : route.abort();
+  });
+  await page.route('**/*', (route) => {
+    return route.request().url().startsWith(origin)
+      ? route.continue()
+      : route.abort();
   });
   const rows = page.locator('[data-scope-list-row]');
   const open = async (key) => {
@@ -59,23 +62,16 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     );
     await paint();
   };
-  const waitForRead = async () => {
-    const id = await focused.evaluate(
-      (element) =>
-        element.closest('[data-scope-list-row]').dataset.scopeListRow,
-    );
-    const matches = (request) =>
-      isRead(request) && request.postDataJSON().variables.objectRecordId === id;
-    const request =
-      reads.findLast(matches) ?? (await page.waitForRequest(matches));
-    await (await request.response()).finished();
-    await paint();
-  };
-  const focusColumn = async (view, column) => {
-    await open(view);
+  const firstId = () => rows.first().getAttribute('data-scope-list-row');
+  const focus = async (column) => {
     await press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
     await at(0, column);
-    if (!hold) await waitForRead();
+  };
+  const cell = (column) => rows.first().locator(':scope > div').nth(column);
+
+  const focusColumn = async (view, column) => {
+    await open(view);
+    await focus(column);
   };
   const checkNoEdit = async () => {
     await paint();
@@ -94,7 +90,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await paint();
   };
 
-  const firstId = () => rows.first().getAttribute('data-scope-list-row');
   const change = async (data) => {
     await graphql(
       'mutation ($id: UUID!, $data: PersonUpdateInput!) { updatePerson(id:$id,data:$data) { id } }',
@@ -103,43 +98,212 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await poll();
   };
 
-  // A click can read a newer record before the list's next poll.
-  await focusColumn('people-narrow', 2);
-  const person = await firstId();
+  // Changing views keeps Twenty's store. The first read omits Headcount.
+  await open('projects-b');
+  const projectId = await firstId();
   await graphql(
-    'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Planner"}) { id } }',
+    'mutation ($id: UUID!) { updateProject(id:$id,data:{headcount:27,keywords:["alpha"]}) {id} }',
+    { id: projectId },
+  );
+  await open('projects-b');
+  await cell(3).click();
+  await editing.waitFor();
+  assert.doesNotMatch(reads[0].postDataJSON().query, /headcount/);
+  await press('Escape', 'Escape', 'Escape');
+  await page.evaluate(
+    (id) => {
+      const url = new URL(location.href);
+      url.searchParams.set('viewId', id);
+      history.pushState({}, '', url);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    views.find((view) => view.key === 'projects-a').viewId,
+  );
+  await cell(4).getByText('27', { exact: true }).waitFor();
+  await focus(4);
+  await press('Enter');
+  const headcount = await page.getByPlaceholder('Headcount').inputValue();
+  await press('Enter');
+  await paint();
+  assert.deepEqual(updates, []);
+  assert.equal(headcount, '27');
+  assert.match(reads.at(-1).postDataJSON().query, /headcount/);
+
+  // The same read and editor, even when the previous activation populated the store.
+  await open('people-narrow');
+  const person = await firstId();
+  const firstTitle = await cell(2).innerText();
+  await focus(2);
+  for (const action of ['click', 'Enter']) {
+    if (action === 'click') await cell(2).click();
+    else await press(action);
+    assert.equal(await editor.inputValue(), firstTitle);
+    await press('Escape');
+    await at(0, 2);
+    assert.deepEqual(updates, []);
+    assert.equal(await editing.count(), 0);
+  }
+  assert.equal(reads.length, 2);
+  assert.deepEqual(reads[0].postDataJSON(), reads[1].postDataJSON());
+
+  // A late save response must not seed the next edit.
+  await open('people-narrow');
+  const saved = Promise.withResolvers();
+  const isSave = (request) =>
+    /mutation UpdateOnePerson/.test(request.postData());
+  const release = Promise.withResolvers();
+  const delaySave = async (route) => {
+    if (!isSave(route.request())) return route.fallback();
+    const response = await route.fetch();
+    saved.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  };
+  await page.route('**/graphql', delaySave);
+  // Keep the list at its previous snapshot until both responses have arrived.
+  const stalePoll = (route) =>
+    route.fulfill({ json: { rows: [], asOf: new Date().toISOString() } });
+  await page.route('**/scope/api/records.find', stalePoll);
+  await cell(2).click();
+  await editor.fill('Clerk');
+  const [request] = await Promise.all([
+    page.waitForRequest(isSave),
+    press('Enter'),
+    saved.promise,
+  ]);
+  await graphql(
+    'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Director"}) { id } }',
     { id: person },
   );
-  reads.length = 0;
-  const freshRead = page.waitForResponse((response) =>
-    isRead(response.request()),
-  );
-  await focused.click();
-  await (await freshRead).finished();
+  await cell(2).click();
+  assert.equal(await editor.inputValue(), 'Director');
+  await press('Escape');
+  release.resolve();
+  await (await request.response()).finished();
+  await page.unroute('**/graphql', delaySave);
   await paint();
-  const openedFromClick = await editor.count();
-  if (!(await focused.count()) && !openedFromClick)
-    await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
-  if (!(await editor.count())) await press('Enter');
-  await press('End');
-  await page.keyboard.type(' II');
+  reads.length = 0;
+  await press('Enter');
+  await page.unroute('**/scope/api/records.find', stalePoll);
+  const reopened = await editor.inputValue();
   await press('Enter');
   await paint();
   assert.deepEqual(updates, [
-    { idToUpdate: person, input: { jobTitle: 'Planner II' } },
+    { idToUpdate: person, input: { jobTitle: 'Clerk' } },
   ]);
-  assert.equal(openedFromClick, 1);
+  assert.equal(reopened, 'Director');
+  assert.equal(reads.length, 1);
   updates.length = 0;
 
+  // Multi-item inputs can submit again before the first response arrives.
+  await open('projects-b');
+  const savedItems = (request) =>
+    /mutation UpdateOneProject/.test(request.postData()) &&
+    request.postDataJSON().variables.input.keywords?.length;
+  const sendSecond = Promise.withResolvers();
+  const secondSave = page.waitForRequest(
+    (request) => savedItems(request) === 2,
+  );
+  const delaySaves = async (route) => {
+    const count = savedItems(route.request());
+    if (!count) return route.fallback();
+    if (count === 2) {
+      await sendSecond.promise;
+      return route.fallback();
+    }
+    const response = await route.fetch();
+    await secondSave;
+    await route.fulfill({ response });
+  };
+  await page.route('**/graphql', delaySaves);
+  await cell(3).click();
+  await editing.waitFor();
+  const item = page.getByText('alpha', { exact: true }).last();
+  await item.hover();
+  await page
+    .getByRole('button', { name: 'More options', exact: true })
+    .last()
+    .click();
+  await page.getByText('Edit', { exact: true }).last().click();
+  const input = page.getByPlaceholder('Enter value');
+  await input.fill('beta');
+  await Promise.all([
+    page.waitForRequest((request) => savedItems(request) === 1),
+    page.getByText('Add Item', { exact: true }).click(),
+  ]);
+  await input.fill('gamma');
+  await press('Enter');
+  await secondSave;
+  const chips = cell(3).locator(':scope > div:first-child');
+  await chips.getByText('beta', { exact: true }).waitFor();
+  await paint();
+  sendSecond.resolve();
+  assert.equal(await editing.count(), 1);
+  await chips.getByText('gamma', { exact: true }).waitFor();
+  await page.unroute('**/graphql', delaySaves);
+  await paint();
+  assert.deepEqual(updates, [
+    { idToUpdate: projectId, input: { keywords: ['beta'] } },
+    { idToUpdate: projectId, input: { keywords: ['beta', 'gamma'] } },
+  ]);
+  assert.equal(await editing.count(), 1);
+  updates.length = 0;
+
+  // The GraphQL response adds __typename to the email object.
+  await open('people');
+  const contact = await firstId();
+  await graphql(
+    'mutation ($id: UUID!) { updatePerson(id:$id,data:{emails:{primaryEmail:"",additionalEmails:[]}}) { id } }',
+    { id: contact },
+  );
+  await open('people');
+  await cell(1).click();
+  const email = page.getByPlaceholder('Email', { exact: true });
+  const primaryEmail = `velora-${contact.slice(0, 8)}@example.com`;
+  await email.fill(primaryEmail);
+  await press('Enter');
+  const addresses = cell(1).locator(':scope > div > a');
+  await addresses.getByText(primaryEmail, { exact: true }).waitFor();
+  await paint();
+  assert.equal(await editing.count(), 1);
+  await page.getByText('Add Email', { exact: true }).click();
+  await email.fill('selora@example.com');
+  await press('Enter');
+  await addresses
+    .getByText('selora@example.com', { exact: true })
+    .waitFor({ state: 'attached' });
+  await paint();
+  assert.equal(await editing.count(), 1);
+  assert.deepEqual(
+    updates.map((update) => update.input.emails),
+    [
+      { primaryEmail, additionalEmails: [] },
+      {
+        primaryEmail,
+        additionalEmails: ['selora@example.com'],
+      },
+    ],
+  );
+  updates.length = 0;
+
+  console.log(
+    'View changes, fresh reads on click and Enter, late responses and consecutive saves passed.',
+  );
+
   // A repeat after a read or a modifier release is still the same press.
+  await focusColumn('projects-a', 3);
+  const checkboxId = await firstId();
   await duringRead(
-    () => focusColumn('projects-a', 3),
+    () => page.keyboard.down('Enter'),
     () => page.keyboard.down('Enter'),
   );
   await page.keyboard.down('Enter');
-  await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
-  await checkNoEdit();
+  await paint();
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].idToUpdate, checkboxId);
+  assert.equal(typeof updates[0].input.billable, 'boolean');
+  updates.length = 0;
   await open('people-narrow');
   await press('ArrowDown');
   await page.keyboard.down('Control');
@@ -169,126 +333,33 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     );
   }
 
-  // Returning to a current record needs no network round trip.
-  await focusColumn('people-narrow', 2);
-  await press('ArrowDown');
-  await waitForRead();
-  reads.length = 0;
-  await press('ArrowUp', 'Enter');
-  await paint();
-  assert.equal(await editor.count(), 1);
-  assert.equal(reads.length, 0);
-
-  await focusColumn('projects-b', 3);
-  const projectId = await firstId();
-  await graphql(
-    'mutation ($id: UUID!) { updateProject(id:$id,data:{keywords:["alpha"]}) { id } }',
-    { id: projectId },
-  );
-  await focusColumn('projects-b', 3);
-  await press('Enter');
-  const item = page.getByText('alpha', { exact: true }).last();
-  await item.hover();
-  await page
-    .getByRole('button', { name: 'More options', exact: true })
-    .last()
-    .click();
-  await page.getByText('Edit', { exact: true }).last().click();
-  const input = page.getByPlaceholder('Enter value');
-  await input.fill('beta');
-  await page.getByText('Add Item', { exact: true }).click();
-  await paint();
-  assert.deepEqual(updates, [
-    { idToUpdate: projectId, input: { keywords: ['beta'] } },
-  ]);
-  await input.fill('gamma');
-  await press('Enter');
-  await paint();
-  assert.deepEqual(updates[1], {
-    idToUpdate: projectId,
-    input: { keywords: ['beta', 'gamma'] },
-  });
-  updates.length = 0;
-
-  await focusColumn('people-narrow', 2);
-  await press('Enter');
-  await editor.fill('Local draft');
-  reads.length = 0;
-  await duringRead(
-    () => change({ name: { firstName: 'Nuloro' } }),
-    () =>
-      graphql(
-        'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Newer title"}) { id } }',
-        { id: person },
-      ),
-  );
-  await editor.waitFor({ state: 'detached' });
-  await rows
-    .first()
-    .getByText('Newer title', { exact: true })
-    .waitFor({ timeout: 4000 });
-  assert.deepEqual(updates, []);
-  console.log(
-    'Newer reads, repeats, record shortcuts, cached rows and consecutive array writes passed.',
-  );
-
   for (const modifier of ['Shift', 'Alt', 'Control', 'Meta']) {
     await focusColumn('people-narrow', 1);
     await page.keyboard.down('ArrowRight');
     await press(modifier);
     await page.keyboard.up('ArrowRight');
     await at(0, 2);
-    await press('Enter');
+    await page.keyboard.down('Enter');
+    await editor.waitFor();
+    await press(modifier);
+    await page.keyboard.up('Enter');
     await paint();
+    assert.equal(await editor.count(), 1);
     assert.deepEqual(updates, []);
     assert.equal(await ticked.count(), 0);
-    await editor.waitFor();
   }
 
   await focusColumn('people-narrow', 2);
   await press('Enter');
   await editor.waitFor();
   reads.length = 0;
+  await editor.fill('Local draft');
   await change({ jobTitle: 'Manager' });
-  await waitForRead();
+  await editor.waitFor({ state: 'detached' });
+  await cell(2).getByText('Manager', { exact: true }).waitFor();
+  await checkNoEdit();
   await press('Enter');
-  await paint();
-  assert.deepEqual(updates, []);
   assert.equal(await editor.inputValue(), 'Manager');
-
-  // Apollo can share the first response with a second read for the replacement row.
-  await open('people-narrow');
-  const captured = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  const delay = async (route) => {
-    if (!isRead(route.request())) return route.fallback();
-    const response = await route.fetch();
-    captured.resolve(route.request());
-    await release.promise;
-    await route.fulfill({ response });
-  };
-  await page.route('**/graphql', delay);
-  await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
-  const old = await captured.promise;
-  await change({ jobTitle: 'Director' });
-  await focused.getByText('Director', { exact: true }).waitFor();
-  // Let the replacement's 120 ms read ahead join the in-flight request.
-  await page.waitForTimeout(200);
-  release.resolve();
-  await (await old.response()).finished();
-  await page.unroute('**/graphql', delay);
-  await paint();
-  await press('Enter');
-  if (await editor.count()) {
-    await press('End');
-    await page.keyboard.type(' II');
-    await press('Enter');
-  }
-  await paint();
-  assert.deepEqual(updates, []);
-  await waitForRead();
-  await press('Enter');
-  assert.equal(await editor.inputValue(), 'Director');
 
   await open('people-narrow');
   await rows.first().locator(':scope > div').nth(2).click();
@@ -296,7 +367,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   reads.length = 0;
   await change({ name: { firstName: 'Veloro' } });
   await rows.first().getByText('Veloro', { exact: false }).waitFor();
-  await waitForRead();
   assert.equal(await editor.inputValue(), 'Draft');
   assert.deepEqual(updates, []);
 
@@ -335,43 +405,45 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
       : route.fallback();
   await page.route('**/graphql', failRead);
   const failed = page.waitForResponse((response) => isRead(response.request()));
-  await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
+  await focus(2);
+  await press('Enter');
   await (await failed).finished();
   await paint();
   await page.unroute('**/graphql', failRead);
-  await press('Enter');
-  await waitForRead();
   await checkNoEdit();
   await press('Enter');
-  assert.equal(await editor.inputValue(), 'Director');
+  assert.equal(await editor.inputValue(), 'Manager');
 
-  for (const keys of [
-    ['Enter'],
-    ['h'],
-    ['Delete'],
-    ['Backspace'],
-    ['Enter', 'h', 'Backspace'],
-    ['a', 'Control+a', 'Backspace'],
-    ['a', 'b', 'ArrowLeft', 'Backspace'],
-    ['Enter', '1', '2', '3'],
-  ]) {
+  for (const action of ['Enter', 'click']) {
+    await focusColumn('people-narrow', 2);
     await duringRead(
-      () => focusColumn('people-narrow', 2),
-      () => press(...keys),
+      () => (action === 'click' ? focused.click() : press(action)),
+      () =>
+        press(
+          'h',
+          'ArrowLeft',
+          'Backspace',
+          'Delete',
+          'Enter',
+          'Tab',
+          'x',
+          'Control+a',
+          'Escape',
+        ),
     );
+    assert.equal(await editor.inputValue(), 'Manager');
+    assert.equal(reads.length, 1);
+    assert.equal(await ticked.count(), 0);
+    await press('Escape');
     await checkNoEdit();
-    await at(
-      0,
-      keys.includes('ArrowLeft') ? 1 : keys.includes('Control+a') ? 3 : 2,
-    );
+    await at(0, 2);
   }
 
+  await focusColumn('projects-a', 2);
   await duringRead(
-    () => focusColumn('projects-a', 2),
-    () => page.keyboard.type('1,234'),
+    () => press('Enter'),
+    () => page.keyboard.type('987'),
   );
-  await checkNoEdit();
-  await press('Enter');
   const amount = page.getByPlaceholder('Currency', { exact: true });
   await amount.selectText();
   await page.keyboard.type('1,234');
@@ -384,17 +456,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(updates[0].idToUpdate, project);
   assert.equal(updates[0].input.budget.amountMicros, 1234000000);
   updates.length = 0;
-
-  await open('people-narrow');
-  const title = rows.first().locator(':scope > div').nth(2);
-  const original = await title.innerText();
-  await duringRead(
-    () => title.click(),
-    () => press('h', 'ArrowLeft', 'Backspace', 'Enter'),
-  );
-  assert.equal(await editor.inputValue(), original);
-  await press('Escape');
-  await checkNoEdit();
 
   await open('people-narrow');
   await scroller.evaluate((element) => {
@@ -445,7 +506,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.setViewportSize({ width: size.width, height: 430 });
   await open('people-narrow');
   await press('ArrowDown');
-  await waitForRead();
   await press('Escape');
   reads.length = 0;
   await page.setViewportSize({ width: size.width, height: 1380 });
@@ -456,11 +516,11 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.keyboard.up('ArrowDown');
   assert.equal(reads.length, 0);
   await at(37);
-  await waitForRead();
-  assert.equal(reads.length, 1);
+  await page.waitForTimeout(200);
+  assert.equal(reads.length, 0);
   await page.setViewportSize(size);
   console.log(
-    'Read ahead, cold keys, currency, click, bottom-row draft, resize and held arrows passed.',
+    'Pending edits, currency, bottom-row draft, resize and held arrows without reads passed.',
   );
 
   await open('people-narrow');
@@ -518,8 +578,8 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.locator(`[data-scope-list-row="${id}"]`).waitFor();
   await press('ArrowDown', 'Enter', 'ArrowRight', 'ArrowRight');
   await at(0, 2);
-  await waitForRead();
   await press('Control+c', 'Meta+c', 'F2', 'Home');
+  assert.equal(reads.length, 0);
   await press('Enter');
   await editor.waitFor();
   await press('Shift+Tab');
@@ -570,7 +630,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   reads.length = 0;
   await change({ jobTitle: 'Tavilo' });
   await focused.getByText('Tavilo', { exact: true }).waitFor();
-  await waitForRead();
   await press('Enter');
   await editor.waitFor();
   assert.equal(await editor.inputValue(), 'Tavilo');
@@ -590,7 +649,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await focusColumn('people', 6);
   for (const key of ['q', 'Enter', 'Backspace', 'Delete']) {
     await press(key);
-    await paint();
+    await finishReads();
     await at(0, 6);
   }
   assert.equal(
@@ -650,8 +709,9 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Delete');
   await checkNoEdit();
 
+  await focusColumn('people-narrow', 2);
   await duringRead(
-    () => focusColumn('people-narrow', 2),
+    () => press('Enter'),
     async () => {
       await press('a');
       await scroller.evaluate((element) => {
@@ -690,7 +750,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await focusColumn('people-narrow', 2);
     if (key === 'x') await press('Escape');
     await press(...Array(9).fill('ArrowDown'));
-    await waitForRead();
     await scroller.evaluate((element) => {
       element.style.height = '330px';
       // Headless Chromium uses overlay scrollbars. Reserve a real scrollbar's 15 px.
@@ -720,8 +779,9 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Tab');
   await checkCancelled();
 
+  await focusColumn('people-narrow', 2);
   await duringRead(
-    () => focusColumn('people-narrow', 2),
+    () => press('Enter'),
     async () => {
       await press('a', 'b');
       await scroll(6 * 33);
@@ -735,7 +795,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await focusColumn('people-narrow', 2);
   await press(...Array(8).fill('ArrowDown'));
   await at(8, 2);
-  await waitForRead();
   await press('Enter');
   await editor.fill('a');
   await scroller.evaluate((element) => {
@@ -797,22 +856,24 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await checkCancelled();
   await page.unroute('**/scope/api/records.find');
 
-  for (const action of ['Enter', 'click']) {
-    await duringRead(
-      () => focusColumn('projects-b', 1),
-      async () => {
-        const record = await firstId();
-        await press('q', 'Delete', 'Backspace');
-        assert.equal(await editing.count(), 0);
-        if (action === 'click') await focused.click();
-        else await press(action);
-        await page.waitForURL((url) =>
-          url.searchParams.get('panel')?.endsWith(record),
-        );
-      },
-    );
-    assert.equal(await editing.count(), 0);
-    assert.deepEqual(updates, []);
+  for (const [view, column] of [
+    ['projects-b', 1],
+    ['companies', 2],
+  ]) {
+    for (const action of ['click', 'Enter']) {
+      await focusColumn(view, column);
+      const record = await firstId();
+      await press('q', 'Delete', 'Backspace');
+      await checkNoEdit();
+      // The chip inside a one-to-many cell still opens its own record.
+      if (action === 'click') await focused.click({ position: { x: 2, y: 5 } });
+      else await press(action);
+      await page.waitForURL((url) =>
+        url.searchParams.get('panel')?.endsWith(record),
+      );
+      assert.equal(await editing.count(), 0);
+      assert.deepEqual(updates, []);
+    }
   }
 
   await focusColumn('people-narrow', 2);
@@ -836,12 +897,10 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.deepEqual(updates, [{ idToUpdate: target, input: { jobTitle: 'a' } }]);
   updates.length = 0;
 
-  for (const view of ['people-narrow', 'companies']) {
-    await focusColumn(view, 2);
+  for (const column of [2, 1]) {
+    await focusColumn('people-narrow', column);
     await press('Enter');
     await editing.waitFor();
-    if (view === 'companies')
-      await page.locator('[data-dropdown-search]').waitFor();
     // A poll past the deleted-id cap forces a reload. A reload past ten pages hands the view to the table.
     await page.route('**/scope/api/records.find', (route) =>
       route.fulfill({
@@ -882,6 +941,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   }
   await page.close();
   console.log(
-    'Keyboard navigation, ticks, edits, read-only cells, poll, reload, removal, Date and Array editors, and opening Rich Text in the record passed.',
+    'Keyboard navigation, ticks, edits, read-only cells, poll, reload, removal, Date and Array editors, and opening rich text and one-to-many relations in the record passed.',
   );
 };

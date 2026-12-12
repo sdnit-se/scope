@@ -320,6 +320,17 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
     (edge) => edge.node,
   );
 
+  // A single-address field closes on Enter, so it cannot exercise successive saves in one editor.
+  await metadata(
+    'mutation ($id: UUID!, $update: UpdateFieldInput!) { updateOneField(input:{id:$id,update:$update}) { id } }',
+    {
+      id: object('person').fields.edges.find(
+        ({ node }) => node.name === 'emails',
+      ).node.id,
+      update: { settings: { maxNumberOfValues: 3 } },
+    },
+  );
+
   // Companies, the long names first, at the top of every list
   const companyData = [
     ...LONG_COMPANIES.map((name, index) => ({ name, position: -9000 + index })),

@@ -5,7 +5,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { ViewSortDirection } from 'twenty-shared/types';
+import { RelationType, ViewSortDirection } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { useTheme } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
@@ -186,25 +186,28 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   // chip opens its own in its own handler. Any other click is the table's cell click.
   const handleCellClick = useCallback(
     (click: ScopeListCellClick) => {
-      // Rich text autosaves on blur and unmount, so it cannot be cancelled when a cell scrolls away.
-      if (isFieldRichText(columns[click.columnIndex].fieldMetadataItem)) {
+      if (click.isOnChip) {
+        if (click.columnIndex === 0) {
+          cancelPendingEdit();
+          openRecordFromIndexView({ recordId: click.recordId });
+        }
+        return;
+      }
+
+      // Rich text autosaves on unmount. A one-to-many picker would write to another record.
+      const field = columns[click.columnIndex].fieldMetadataItem;
+      if (
+        isFieldRichText(field) ||
+        field.relation?.type === RelationType.ONE_TO_MANY ||
+        field.morphRelations?.[0]?.type === RelationType.ONE_TO_MANY
+      ) {
         cellContext.openRelatedRecord(
           objectMetadataItem.nameSingular,
           click.recordId,
         );
         return;
       }
-
-      if (!click.isOnChip) {
-        setEditedCell(click);
-
-        return;
-      }
-
-      if (click.columnIndex === 0) {
-        cancelPendingEdit();
-        openRecordFromIndexView({ recordId: click.recordId });
-      }
+      setEditedCell(click);
     },
     [
       columns,

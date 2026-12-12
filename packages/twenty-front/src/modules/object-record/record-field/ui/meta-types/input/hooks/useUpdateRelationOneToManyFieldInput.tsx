@@ -3,7 +3,6 @@ import { useCallback, useContext } from 'react';
 import { useObjectMetadataItem } from '@/object-metadata/hooks/useObjectMetadataItem';
 import { useRecordOneToManyFieldAttachTargetRecord } from '@/object-record/hooks/useRecordOneToManyFieldAttachTargetRecord';
 import { useRecordOneToManyFieldDetachTargetRecord } from '@/object-record/hooks/useRecordOneToManyFieldDetachTargetRecord';
-import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { assertFieldMetadata } from '@/object-record/record-field/ui/types/guards/assertFieldMetadata';
 import { isFieldRelation } from '@/object-record/record-field/ui/types/guards/isFieldRelation';
@@ -16,7 +15,6 @@ import { doNotTranslate } from 'twenty-shared/i18n';
 import { FieldMetadataType } from '~/generated-metadata/graphql';
 
 export const useUpdateRelationOneToManyFieldInput = () => {
-  const gate = useContext(FieldWriteGateContext);
   const { recordId, fieldDefinition } = useContext(FieldContext);
 
   assertFieldMetadata(
@@ -91,24 +89,29 @@ export const useUpdateRelationOneToManyFieldInput = () => {
         targetGQLFieldName = fieldDefinition.metadata.targetFieldMetadataName;
       }
 
-      if (!gate.canWrite()) return;
-      const write = morphItem.isSelected
-        ? recordOneToManyFieldAttachTargetRecord
-        : recordOneToManyFieldDetachTargetRecord;
-      const result = write({
-        sourceObjectNameSingular:
-          fieldDefinition.metadata.objectMetadataNameSingular,
-        targetObjectNameSingular:
-          fieldDefinition.metadata.relationObjectMetadataNameSingular,
-        targetGQLFieldName,
-        sourceRecordId: recordId,
-        targetRecordId: morphItem.recordId,
-      });
-      gate.onOptimisticWrite?.(result);
-      await result;
+      if (morphItem.isSelected) {
+        await recordOneToManyFieldAttachTargetRecord({
+          sourceObjectNameSingular:
+            fieldDefinition.metadata.objectMetadataNameSingular,
+          targetObjectNameSingular:
+            fieldDefinition.metadata.relationObjectMetadataNameSingular,
+          targetGQLFieldName,
+          sourceRecordId: recordId,
+          targetRecordId: morphItem.recordId,
+        });
+      } else {
+        await recordOneToManyFieldDetachTargetRecord({
+          sourceObjectNameSingular:
+            fieldDefinition.metadata.objectMetadataNameSingular,
+          targetObjectNameSingular:
+            fieldDefinition.metadata.relationObjectMetadataNameSingular,
+          targetGQLFieldName,
+          sourceRecordId: recordId,
+          targetRecordId: morphItem.recordId,
+        });
+      }
     },
     [
-      gate,
       fieldDefinition.metadata.objectMetadataNameSingular,
       fieldDefinition.metadata.relationObjectMetadataNameSingular,
       fieldDefinition.metadata.targetFieldMetadataName,

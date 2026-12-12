@@ -1,4 +1,4 @@
-import { useCallback, useContext } from 'react';
+import { useCallback } from 'react';
 import { useStore } from 'jotai';
 import { isDefined } from 'twenty-shared/utils';
 
@@ -6,7 +6,6 @@ import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadat
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { useCreateManyRecords } from '@/object-record/hooks/useCreateManyRecords';
 import { useDeleteOneRecord } from '@/object-record/hooks/useDeleteOneRecord';
-import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { type FieldDefinition } from '@/object-record/record-field/ui/types/FieldDefinition';
 import {
   type FieldRelationFromManyValue,
@@ -32,7 +31,6 @@ export const useUpdateJunctionRelationFromCell = ({
   fieldDefinition,
   recordId,
 }: UseUpdateJunctionRelationFromCellArgs) => {
-  const gate = useContext(FieldWriteGateContext);
   const { objectMetadataItems } = useObjectMetadataItems();
 
   const sourceObjectMetadata = objectMetadataItems.find(
@@ -67,7 +65,6 @@ export const useUpdateJunctionRelationFromCell = ({
   const store = useStore();
   const updateJunctionRelationFromCell = useCallback(
     async ({ morphItem }: { morphItem: RecordPickerPickableMorphItem }) => {
-      if (!gate.canWrite()) return;
       const targetFields = junctionConfig?.targetFields;
 
       if (
@@ -131,11 +128,9 @@ export const useUpdateJunctionRelationFromCell = ({
           return;
         }
 
-        const result = deleteJunctionRecord(junctionRecordToDelete.id);
-        gate.onOptimisticWrite?.(result);
-        await result;
+        await deleteJunctionRecord(junctionRecordToDelete.id);
       } else {
-        const result = createJunctionRecords({
+        await createJunctionRecords({
           recordsToCreate: [
             {
               [sourceJoinColumnName]: recordId,
@@ -144,13 +139,10 @@ export const useUpdateJunctionRelationFromCell = ({
           ],
           upsert: true,
         });
-        gate.onOptimisticWrite?.(result);
-        await result;
       }
     },
     [
       store,
-      gate,
       createJunctionRecords,
       deleteJunctionRecord,
       fieldDefinition.metadata.fieldName,

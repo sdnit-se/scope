@@ -1,5 +1,3 @@
-import { t } from '@lingui/core/macro';
-import { useContext } from 'react';
 import { v4 } from 'uuid';
 
 import { SEARCH_QUERY } from '@/command-menu/graphql/queries/search';
@@ -11,7 +9,6 @@ import { useCreateOneRecord } from '@/object-record/hooks/useCreateOneRecord';
 import { useObjectPermissionsForObject } from '@/object-record/hooks/useObjectPermissionsForObject';
 import { buildSourceRecordLink } from '@/object-record/record-field/ui/meta-types/input/utils/buildSourceRecordLink';
 import { createRecordWithAttachmentHandler } from '@/object-record/record-field/ui/meta-types/input/utils/createRecordWithAttachmentHandler';
-import { FieldWriteGateContext } from '@/object-record/record-field/ui/contexts/FieldWriteGateContext';
 import { useRecordCreationForm } from '@/object-record/record-form/hooks/useRecordCreationForm';
 import { canCreateRecordsForObjectMetadataItem } from '@/object-record/utils/canCreateRecordsForObjectMetadataItem';
 
@@ -41,7 +38,6 @@ export const useAddNewRecordAndOpenSidePanel = ({
   relationFieldMetadataItem,
   recordId,
 }: useAddNewRecordAndOpenSidePanelProps) => {
-  const gate = useContext(FieldWriteGateContext);
   const { createOneRecord } = useCreateOneRecord({
     objectNameSingular: relationObjectMetadataNameSingular,
   });
@@ -75,9 +71,7 @@ export const useAddNewRecordAndOpenSidePanel = ({
 
   return {
     createNewRecordAndOpenSidePanel: async (searchInput?: string) => {
-      if (!gate.canWrite()) return;
       const attachRecord = async (targetRecordId: string) => {
-        if (!gate.canWrite()) return;
         await updateOneRecord({
           objectNameSingular: objectMetadataItem.nameSingular,
           idToUpdate: recordId,
@@ -118,8 +112,6 @@ export const useAddNewRecordAndOpenSidePanel = ({
         },
         canCreateAnother: !shouldAttachToSourceRecord,
         createRecord: async (draftRecord) => {
-          if (!gate.canWrite())
-            throw new Error(t`The field changed while you were editing it.`);
           const createdRecord = await saveRecordWithAttachment(draftRecord);
 
           apolloCoreClient.refetchQueries({

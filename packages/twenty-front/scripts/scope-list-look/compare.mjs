@@ -174,7 +174,7 @@ export const compare = async ({ context, origin, views, out }) => {
         );
       }
     }
-    // Playwright's clock spans the context. Later keyboard checks need elapsed time for read ahead.
+    // Playwright's frozen screenshot time would also apply to edits and polls on subsequent pages.
     await page.clock.setSystemTime(new Date());
     await page.close();
   }
