@@ -60,6 +60,31 @@ export type FindRecords = {
   deletedSince?: string | null;
 };
 
+export type Related = {
+  id: string;
+  name: string;
+  image?: string | {
+  [field: string]: unknown;
+} | {
+  [field: string]: unknown;
+}[];
+  object?: string;
+};
+
+export type RelatedMany = {
+  count: number;
+  first: ({
+  id: string;
+  name: string;
+  image?: string | {
+  [field: string]: unknown;
+} | {
+  [field: string]: unknown;
+}[];
+  object?: string;
+})[];
+};
+
 export type FoundRecords = {
   rows: {
   id: string;

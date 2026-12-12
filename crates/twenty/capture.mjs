@@ -121,10 +121,10 @@ for (const [name, type, extra] of [
 ]) {
   await created({ objectMetadataId: gadget.id, name, label: name, type, ...extra });
 }
-const task = object('task');
+const dashboard = object('dashboard');
 const workspaceMember = object('workspaceMember');
 for (const [name, target, back] of [
-  ['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets'], ['chore', task, 'gadgets'], ['steward', workspaceMember, 'stewardedGadgets'],
+  ['maker', company, 'madeGadgets'], ['holder', person, 'heldGadgets'], ['chore', dashboard, 'gadgets'], ['steward', workspaceMember, 'stewardedGadgets'],
 ]) {
   await created({
     objectMetadataId: gadget.id, name, label: name, type: 'RELATION',
@@ -137,7 +137,7 @@ await settled(() =>
   }),
 );
 await settled(() =>
-  metadata('mutation ($id: UUID!) { updateOneObject(input: { id: $id, update: { isActive: false } }) { id } }', { id: task.id }),
+  metadata('mutation ($id: UUID!) { updateOneObject(input: { id: $id, update: { isActive: false } }) { id } }', { id: dashboard.id }),
 );
 
 const role = async (label, permissions) => {
@@ -613,6 +613,37 @@ await madeBy(live.token, [
   { name: 'Delta', size: 'SMALL', checkedAt: '2050-06-01T00:00:00.000Z', remark: 'Röd', contactEmails: mailbox('', ['delta@exempel.se']) },
   { name: 'Epsilon', size: 'LARGE', fits: ['LARGE'], weight: 4.5, checkedAt: '2050-05-31T23:59:59.000Z', stewardId: admin.member },
 ]);
+
+// Notes and a task whose targets go through Twenty's join objects, and the targets Twenty's own API returns for them.
+const made = async (name, plural, data) =>
+  (await call('graphql', admin.token, `mutation ($data: [${name}CreateInput!]!) { create${plural}(data: $data) { id } }`, { data }))[`create${plural}`];
+const dropped = (name, id) => call('graphql', admin.token, `mutation ($id: UUID!) { delete${name}(id: $id) { id } }`, { id });
+const goalCompanies = await made('Company', 'Companies', [...'1234567'].map((n) => ({ name: `Mål ${n} AB` })).concat([{ name: 'Borta AB' }]));
+const [goalDeal] = await made('Opportunity', 'Opportunities', [{ name: 'Affär Mål' }]);
+const [gadgetA, gadgetB] = (await call('graphql', admin.token, '{ gadgets(first: 2, orderBy: { name: AscNullsFirst }) { edges { node { id } } } }')).gadgets.edges.map((e) => e.node);
+const [noteMixed, noteCrowded, noteGone] = await made('Note', 'Notes', [{ title: 'Scope: blandad' }, { title: 'Scope: trängsel' }, { title: 'Scope: borttagen' }]);
+const [taskMixed] = await made('Task', 'Tasks', [{ title: 'Scope: uppgift' }]);
+await made('NoteTarget', 'NoteTargets', [
+  { noteId: noteMixed.id, targetCompanyId: goalCompanies[0].id }, { noteId: noteMixed.id, targetOpportunityId: goalDeal.id },
+  { noteId: noteMixed.id, targetGadgetId: gadgetA.id },
+  ...goalCompanies.slice(0, 7).map((goal) => ({ noteId: noteCrowded.id, targetCompanyId: goal.id })),
+  { noteId: noteGone.id, targetCompanyId: goalCompanies[1].id }, { noteId: noteGone.id, targetCompanyId: goalCompanies[7].id },
+]);
+const [noteGoneTarget] = await made('NoteTarget', 'NoteTargets', [{ noteId: noteGone.id, targetGadgetId: gadgetB.id }]);
+await made('TaskTarget', 'TaskTargets', [{ taskId: taskMixed.id, targetCompanyId: goalCompanies[2].id }, { taskId: taskMixed.id, targetGadgetId: gadgetB.id }]);
+await dropped('NoteTarget', noteGoneTarget.id);
+await dropped('Company', goalCompanies[7].id);
+const farFields = 'targetCompany { id } targetOpportunity { id } targetGadget { id } targetPerson { id } targetScopeProbe { id }';
+const junctionCases = [];
+for (const [object, plural, field, ids] of [['note', 'notes', 'noteTargets', [noteMixed, noteCrowded, noteGone]], ['task', 'tasks', 'taskTargets', [taskMixed]]]) {
+  const answer = await call('graphql', admin.token, `query ($ids: [UUID!]) { ${plural}(filter: { id: { in: $ids } }) { edges { node { id ${field} { edges { node { ${farFields} } } } } } } }`, { ids: ids.map((one) => one.id) });
+  for (const { node } of answer[plural].edges) {
+    const far = node[field].edges.flatMap(({ node: join }) =>
+      Object.entries(join).filter(([, value]) => value).map(([key, value]) => ({ object: key[6].toLowerCase() + key.slice(7), id: value.id })));
+    junctionCases.push({ object, id: node.id, field, far: far.sort((a, b) => a.id.localeCompare(b.id)) });
+  }
+}
+writeFileSync(join(dirname(process.argv[2]), 'junctions.json'), `${JSON.stringify(junctionCases, null, 2)}\n`);
 const me = { isCurrentWorkspaceMemberSelected: true, selectedRecordIds: [] };
 const filterCases = [
   ['select is', 'size', 'IS', '["SMALL"]'], ['select is or empty', 'size', 'IS', '["LARGE",""]'],

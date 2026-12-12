@@ -208,7 +208,7 @@ async fn system_objects_are_refused_but_a_relation_to_one_shows_its_name() {
 async fn what_twenty_switched_off_is_not_offered_or_served() {
     let scope = scope().await;
     for name in ["records.find", "records.describe"] {
-        let answer = scope.call("admin", name, json!({ "object": "task" })).await;
+        let answer = scope.call("admin", name, json!({ "object": "dashboard" })).await;
         assert_eq!(answer, Err("input.invalid"), "{name} of a deactivated object");
     }
     let person =
@@ -391,6 +391,66 @@ async fn a_one_to_many_relation_shows_five_names_and_a_count() {
         blind["withheld"].as_array().unwrap().contains(&json!("people")),
         "a role that may not read people"
     );
+}
+
+#[tokio::test]
+async fn a_note_lists_the_records_its_targets_point_at_as_twentys_api_does() {
+    let scope = scope().await;
+    let cases: Value =
+        serde_json::from_str(include_str!("../../../twenty/junctions.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let input = json!({ "object": case["object"], "fields": [case["field"]], "limit": 2000 });
+        let found = scope.call("admin", "records.find", input).await.unwrap();
+        let rows = found["rows"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == case["id"]).unwrap();
+        let targets = &row[case["field"].as_str().unwrap()];
+        let far = case["far"].as_array().unwrap();
+        assert_eq!(targets["count"], far.len(), "{case}");
+        for one in targets["first"].as_array().unwrap() {
+            let pair = json!({ "object": one["object"], "id": one["id"] });
+            assert!(far.contains(&pair), "{pair} is not among Twenty's targets of {case}");
+        }
+    }
+    let notes = |who: &'static str, search: &str| {
+        let input = json!({ "object": "note", "fields": ["noteTargets"], "search": search });
+        scope.call(who, "records.find", input)
+    };
+    let targets = |found: Value| found["rows"][0]["noteTargets"]["first"].clone();
+    let names = |found: Value| -> Vec<String> {
+        let first = targets(found);
+        first
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let crowded = notes("admin", "trängsel").await.unwrap();
+    assert_eq!(crowded["rows"][0]["noteTargets"]["count"], 7);
+    assert_eq!(names(crowded), ["Mål 1 AB", "Mål 2 AB", "Mål 3 AB", "Mål 4 AB", "Mål 5 AB"]);
+    let mixed = targets(notes("admin", "blandad").await.unwrap());
+    let objects: Vec<&str> =
+        mixed.as_array().unwrap().iter().map(|one| one["object"].as_str().unwrap()).collect();
+    assert_eq!(objects.len(), 3);
+    for object in ["company", "opportunity", "gadget"] {
+        assert!(objects.contains(&object), "{object} in {mixed}");
+    }
+    assert_eq!(
+        names(notes("admin", "borttagen").await.unwrap()),
+        ["Mål 2 AB"],
+        "neither the deleted join row's gadget nor the deleted Borta AB"
+    );
+    let companyless = notes("companyless", "blandad").await.unwrap();
+    assert_eq!(companyless["withheld"], json!(["noteTargets"]));
+    assert!(companyless["rows"][0].get("noteTargets").is_none());
+    for input in [
+        json!({ "object": "company", "fields": ["noteTargets"] }),
+        json!({ "object": "note", "sort": { "field": "noteTargets" } }),
+        json!({ "object": "note", "filters": [{ "field": "noteTargets", "operand": "IS_EMPTY" }] }),
+    ] {
+        let answer = scope.call("admin", "records.find", input.clone()).await;
+        assert_eq!(answer, Err("input.invalid"), "{input}");
+    }
 }
 
 #[tokio::test]
