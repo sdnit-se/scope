@@ -12,6 +12,7 @@ export type ScopeListPhoto = {
   listeners: Set<() => void>;
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => string | undefined;
+  onLoad: (url: string) => void;
   onError: () => void;
 };
 
@@ -90,6 +91,9 @@ export const createScopeListPhotos = (
           photo.listeners.delete(listener);
           if (!photo.listeners.size) pending.delete(photo);
         };
+      },
+      onLoad: (url) => {
+        if (url === photo.url) retried = false;
       },
       onError: () => {
         if (!isDefined(photo.url)) return;

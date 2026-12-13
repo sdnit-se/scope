@@ -112,7 +112,10 @@ const FileImage = ({ photo }: { photo: ScopeListPhoto }) => {
       data-scope-photo=""
       src={getAbsoluteImageUrl(url)}
       alt=""
-      onLoad={handleLoad}
+      onLoad={(event) => {
+        photo.onLoad(url);
+        handleLoad(event);
+      }}
       onError={photo.onError}
     />
   ) : null;

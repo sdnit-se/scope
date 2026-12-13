@@ -1,7 +1,10 @@
-import { renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
 import { FieldMetadataType } from 'twenty-shared/types';
+import { useTheme } from 'twenty-ui/theme';
 
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
+import { ScopeListAvatar } from '@/scope-list/components/ScopeListAvatar';
 import { useScopeListPhotos } from '@/scope-list/hooks/useScopeListPhotos';
 
 const mockQuery = jest.fn();
@@ -117,7 +120,33 @@ describe('useScopeListPhotos', () => {
     ).toBeUndefined();
   });
 
-  it('refreshes a failed image only once, even with two copies of the chip', async () => {
+  it('can refresh the same photo on successive days after each image loads', async () => {
+    const photo = open().get('artist')!.get(record('one'))!;
+    const avatar = createElement(ScopeListAvatar, {
+      name: 'Artist',
+      colorSeed: 'one',
+      shape: 'circle',
+      src: undefined,
+      theme: renderHook(useTheme).result.current,
+      photo,
+    });
+    for (const day of [1, 2, 3]) {
+      const url = `https://example.com/photo?day=${day}`;
+      mockQuery.mockResolvedValueOnce(answer('one', url));
+      const chip = render(avatar);
+      if (day > 1) fireEvent.error(chip.getByAltText(''));
+      await act(async () => {
+        await jest.runAllTimersAsync();
+      });
+      expect(mockQuery).toHaveBeenCalledTimes(day);
+      const image = chip.getByAltText('');
+      expect(image.getAttribute('src')).toBe(url);
+      fireEvent.load(image);
+      chip.unmount();
+    }
+  });
+
+  it('stops asking after two consecutive image failures, even with two copies of the chip', async () => {
     mockQuery
       .mockResolvedValueOnce(answer('one', 'expired'))
       .mockResolvedValueOnce(answer('one', 'fresh'));
@@ -132,6 +161,7 @@ describe('useScopeListPhotos', () => {
     await jest.runAllTimersAsync();
     expect(photo.getSnapshot()).toBe('fresh');
     photo.onError();
+    photo.subscribe(jest.fn());
     await jest.runAllTimersAsync();
     expect(photo.getSnapshot()).toBeUndefined();
     expect(mockQuery).toHaveBeenCalledTimes(2);
