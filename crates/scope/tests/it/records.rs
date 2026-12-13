@@ -799,6 +799,29 @@ async fn search_can_only_match_and_quote_readable_values() {
 }
 
 #[tokio::test]
+async fn search_does_not_cache_whole_notes() {
+    let scope = scope().await;
+    // Simulate statistics from before an import without racing auto-analyze.
+    sqlx::raw_sql(r#"INSERT INTO workspace_snapshot.note (title, "bodyV2Markdown", "bodyV2Tiptap", "bodyV2Blocknote")
+        SELECT 'Call', 'Note ' || i, '{}', '[]' FROM generate_series(1, 500) i;
+        ALTER TABLE workspace_snapshot.note ALTER COLUMN "bodyV2Markdown" SET (n_distinct = 4);
+        ANALYZE workspace_snapshot.note;"#)
+        .execute(&scope.admin).await.unwrap();
+    let actor = actor(&scope.store, &captured("admin", "token"), now(), "30d", &[]).await.unwrap();
+    let input = serde_json::from_value(json!({"object":"note", "search":"missing"})).unwrap();
+    let mut statement = twenty::records::search::prepare(&scope.store, &actor.rights, &input)
+        .await
+        .unwrap()
+        .unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!("EXPLAIN {}", statement.sql)))
+        .bind("missing")
+        .fetch_all(&mut *statement.transaction)
+        .await
+        .unwrap();
+    assert!(!plan.iter().any(|line| line.contains("Memoize")), "{plan:#?}");
+}
+
+#[tokio::test]
 async fn rich_text_search_uses_markdown_and_falls_back_to_json_only_when_missing() {
     let scope = scope().await;
     sqlx::raw_sql(r#"INSERT INTO workspace_snapshot.note (title, "bodyV2Markdown", "bodyV2Tiptap", "bodyV2Blocknote") VALUES

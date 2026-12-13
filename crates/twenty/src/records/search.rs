@@ -3,7 +3,7 @@ use model::{Refusal, Rights};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{AssertSqlSafe, FromRow};
+use sqlx::{AssertSqlSafe, FromRow, Postgres, Transaction};
 use store::{Store, failed};
 use uuid::Uuid;
 
@@ -88,11 +88,17 @@ fn text(field: &Meta, index: usize, joins: &mut Vec<String>) -> Option<String> {
     })
 }
 
-pub async fn search(
+pub struct SearchStatement {
+    pub transaction: Transaction<'static, Postgres>,
+    pub sql: String,
+    labels: Option<String>,
+}
+
+pub async fn prepare(
     store: &Store,
     rights: &Rights,
-    input: SearchRecords,
-) -> Result<SearchResults, Refusal> {
+    input: &SearchRecords,
+) -> Result<Option<SearchStatement>, Refusal> {
     let fields = fields(store, rights, &input.object).await?;
     let table = fields
         .first()
@@ -120,9 +126,8 @@ pub async fn search(
             }
         }
     }
-    let search = input.search.trim();
-    if values.is_empty() || search.is_empty() {
-        return Ok(SearchResults { matches: Vec::new() });
+    if values.is_empty() || input.search.trim().is_empty() {
+        return Ok(None);
     }
     let sql = format!(
         r#"SELECT t.id, hit.field, substr(hit.body, greatest(1, hit.pos - 24), 64) AS snippet
@@ -136,10 +141,30 @@ CROSS JOIN LATERAL (
         joins = joins.join(" "),
         values = values.join(", ")
     );
-    let mut query = sqlx::query_as(AssertSqlSafe(sql)).bind(search);
-    if labels != json!({}) {
-        query = query.bind(labels.to_string());
+    let labels = (labels != json!({})).then(|| labels.to_string());
+    let mut transaction = store.pool.begin().await.map_err(failed)?;
+    sqlx::query("SET LOCAL enable_memoize = off")
+        .execute(&mut *transaction)
+        .await
+        .map_err(failed)?;
+    Ok(Some(SearchStatement { transaction, sql, labels }))
+}
+
+pub async fn search(
+    store: &Store,
+    rights: &Rights,
+    input: SearchRecords,
+) -> Result<SearchResults, Refusal> {
+    let Some(SearchStatement { mut transaction, sql, labels }) =
+        prepare(store, rights, &input).await?
+    else {
+        return Ok(SearchResults { matches: Vec::new() });
+    };
+    let mut query = sqlx::query_as(AssertSqlSafe(sql)).bind(input.search.trim());
+    if let Some(labels) = labels {
+        query = query.bind(labels);
     }
-    let matches = query.fetch_all(&store.pool).await.map_err(failed)?;
+    let matches = query.fetch_all(&mut *transaction).await.map_err(failed)?;
+    transaction.commit().await.map_err(failed)?;
     Ok(SearchResults { matches })
 }
