@@ -251,11 +251,42 @@ export const checkSearch = async ({
     'requestfailed',
     (request) => request === stale.request(),
   );
-  await search('Unmatchedqz');
+  const phone = '708612434';
+  await search(phone);
   await empty.waitFor();
   await stale.continue();
   await aborted;
   assert.equal(await rows.count(), 0);
+
+  const poll = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const { createPerson } = await graphql(
+    'mutation ($phone: String!) { createPerson(data: { name: { firstName: "Velqua" }, phones: { primaryPhoneNumber: $phone, primaryPhoneCallingCode: "+46", primaryPhoneCountryCode: "SE" } }) { id } }',
+    { phone },
+  );
+  await poll();
+  const created = page.locator(`[data-scope-list-row="${createPerson.id}"]`);
+  await created.getByText('Phones', { exact: true }).waitFor();
+  const refresh = Promise.withResolvers();
+  await intercept(async (route) => {
+    await refresh.promise;
+    await route.continue();
+  });
+  await Promise.all([
+    page.waitForRequest(url),
+    graphql(
+      'mutation ($id: UUID!) { updatePerson(id: $id, data: { phones: { primaryPhoneNumber: "708612435", primaryPhoneCallingCode: "+46", primaryPhoneCountryCode: "SE" } }) { id } }',
+      { id: createPerson.id },
+    ).then(poll),
+  ]);
+  assert.ok(await created.isVisible());
+  assert.ok(await page.getByLabel('Select all rows').isDisabled());
+  refresh.resolve();
+  await empty.waitFor();
+  console.log(
+    'The hidden phone matched after creation and stayed visible until the edit was checked.',
+  );
+
   await intercept((route) => route.fulfill({ status: 503 }));
   await search('Fenqua');
   await page.getByText('Search incomplete', { exact: true }).waitFor();

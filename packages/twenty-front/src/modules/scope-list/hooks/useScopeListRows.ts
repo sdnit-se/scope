@@ -39,6 +39,7 @@ export type ScopeListRowsState =
   | {
       status: 'loaded';
       rows: ScopeListRow[];
+      revision: number;
       isComplete: boolean;
       filterKey: string;
     };
@@ -169,6 +170,7 @@ export const useScopeListRows = ({
     };
 
     let rows: ScopeListRow[] = [];
+    let loaded = false;
     // Each row's record as read, so a reload redraws a row whose related records changed
     const readById = new Map<string, string>();
     // Every record's updatedAt as last read, on screen or not, so a change is fetched once
@@ -182,9 +184,29 @@ export const useScopeListRows = ({
     let isPollDue = false;
 
     const show = (nextRows: ScopeListRow[], isComplete = true) => {
+      // Reloads reuse unchanged rows too. An idle poll must not restart a search.
+      if (
+        loaded &&
+        nextRows.length === rows.length &&
+        nextRows.every((row, index) => row === rows[index])
+      ) {
+        return;
+      }
+
       rows = nextRows;
+      loaded = isComplete;
       nextRows.forEach((row) => knownUpdatedAtById.set(row.id, row.updatedAt));
-      setState({ status: 'loaded', rows, isComplete, filterKey });
+      // The pages of the first load share one search.
+      setState((previous) => ({
+        status: 'loaded',
+        rows: nextRows,
+        isComplete,
+        filterKey,
+        revision:
+          previous.status === 'loaded'
+            ? previous.revision + Number(previous.isComplete)
+            : 0,
+      }));
     };
 
     const load = async () => {
@@ -286,14 +308,7 @@ export const useScopeListRows = ({
         await load();
       } else {
         since = changes.asOf;
-
-        // Only records outside the view changed: nothing on screen to redraw
-        if (
-          merged.length !== rows.length ||
-          merged.some((row, index) => row !== rows[index])
-        ) {
-          show(merged);
-        }
+        show(merged);
       }
 
       // Seen only now: a request that failed above leaves these changes for the next poll

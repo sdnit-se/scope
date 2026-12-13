@@ -185,9 +185,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const isDescending =
     currentRecordSorts[0]?.direction === ViewSortDirection.DESC;
 
-  const { search, matches, complete, failed } = useScopeListSearch(
-    rowsState.status !== 'failed',
-  );
+  const { search, matches, complete, failed } = useScopeListSearch(rowsState);
 
   // Sorting rows that are still arriving would move them as the rest lands
   const shownRows = useMemo(
