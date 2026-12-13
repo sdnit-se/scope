@@ -80,6 +80,8 @@ export const ScopeListChip = ({
                 event.stopPropagation();
               } else {
                 event.preventDefault();
+                // Keyboard activation dispatches a click without a preceding mouse down.
+                if (event.detail === 0) onClick?.();
               }
             }
           : undefined

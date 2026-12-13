@@ -1036,6 +1036,12 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     assert.equal(await editing.count(), 0);
   }
 
+  const companyLink = rows.locator('a[href^="/object/company/"]').first();
+  const destination = await companyLink.getAttribute('href');
+  await companyLink.focus();
+  await press('Enter');
+  await page.waitForURL((url) => url.searchParams.get('panel') === destination);
+
   for (const [view, column] of [
     ['projects-b', 1],
     ['companies', 2],
