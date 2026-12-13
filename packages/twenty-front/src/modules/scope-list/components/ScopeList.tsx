@@ -48,6 +48,7 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
 import { useUserTimezone } from '@/ui/input/components/internal/date/hooks/useUserTimezone';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
+import { useGetCurrentViewOnly } from '@/views/hooks/useGetCurrentViewOnly';
 import { AggregateOperations } from '~/generated-metadata/graphql';
 import { type Filter } from '~/generated/scope';
 
@@ -73,6 +74,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const visibleRecordFields = useAtomComponentSelectorValue(
     visibleRecordFieldsComponentSelector,
   );
+  const { currentView } = useGetCurrentViewOnly();
   const [currentRecordSorts, setCurrentRecordSorts] = useAtomComponentState(
     currentRecordSortsComponentState,
   );
@@ -250,7 +252,14 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const handleSort = (fieldMetadataItem: FieldMetadataItem) =>
     setCurrentRecordSorts([
       {
-        id: v4(),
+        // A saved sort still exists if the user tried another column before coming back to this one.
+        id:
+          currentView?.viewSorts?.find(
+            (sort) => sort.fieldMetadataId === fieldMetadataItem.id,
+          )?.id ??
+          (sortedField?.id === fieldMetadataItem.id
+            ? currentRecordSorts[0].id
+            : v4()),
         fieldMetadataId: fieldMetadataItem.id,
         direction:
           sortedField?.id === fieldMetadataItem.id && !isDescending

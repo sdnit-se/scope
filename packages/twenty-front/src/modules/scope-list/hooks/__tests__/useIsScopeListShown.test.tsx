@@ -3,6 +3,7 @@ import { type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 
 import { hasRecordGroupsComponentSelector } from '@/object-record/record-group/states/selectors/hasRecordGroupsComponentSelector';
+import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
 import { useIsScopeListShown } from '@/scope-list/hooks/useIsScopeListShown';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
@@ -44,7 +45,11 @@ describe('useIsScopeListShown', () => {
   ])(
     'with the list switched on, a %s view is drawn by the list: %s',
     (viewType, isShown) => {
-      jest.mocked(useAtomComponentStateValue).mockReturnValue(viewType);
+      jest
+        .mocked(useAtomComponentStateValue)
+        .mockImplementation((state) =>
+          state === currentRecordSortsComponentState ? [] : viewType,
+        );
 
       const { result } = renderHook(() => useIsScopeListShown(), { wrapper });
 

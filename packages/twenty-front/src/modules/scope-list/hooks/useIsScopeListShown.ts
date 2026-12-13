@@ -6,6 +6,7 @@ import { visibleRecordFieldsComponentSelector } from '@/object-record/record-fie
 import { hasRecordGroupsComponentSelector } from '@/object-record/record-group/states/selectors/hasRecordGroupsComponentSelector';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { recordIndexViewTypeState } from '@/object-record/record-index/states/recordIndexViewTypeState';
+import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
 import { SCOPE_LIST_DRAWN_FIELD_TYPES } from '@/scope-list/constants/ScopeListDrawnFieldTypes';
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
@@ -50,6 +51,9 @@ export const useIsScopeListShown = (): boolean | undefined => {
     recordIndexViewTypeState,
     recordIndexId,
   );
+  const currentRecordSorts = useAtomComponentStateValue(
+    currentRecordSortsComponentState,
+  );
   const scopeListFilters = useScopeListFilters();
   const hasRecordGroups = useAtomComponentSelectorValue(
     hasRecordGroupsComponentSelector,
@@ -86,6 +90,8 @@ export const useIsScopeListShown = (): boolean | undefined => {
     recordIndexViewType === ViewType.TABLE &&
     isDefined(scopeListFilters) &&
     !hasRecordGroups &&
+    currentRecordSorts.length <= 1 &&
+    !isDefined(currentRecordSorts[0]?.subFieldName) &&
     drawsEveryColumn
   );
 };

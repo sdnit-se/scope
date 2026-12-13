@@ -12,6 +12,7 @@ import { fling } from './fling.mjs';
 import { seed, signIn } from './seed.mjs';
 import { checkSearch } from './search.mjs';
 import { checkSelection } from './selection.mjs';
+import { checkSorts } from './sorts.mjs';
 import { OUT, startStack } from './stack.mjs';
 
 const command = process.argv[2] ?? 'check';
@@ -48,6 +49,7 @@ try {
     await checkKeyboard({ ...run, graphql: session.graphql });
     await checkSelection({ ...run, graphql: session.graphql });
     await checkSearch({ ...run, ...session });
+    await checkSorts({ ...run, metadata: session.metadata });
     console.log(
       isClean
         ? 'The list matches the table outside the accepted regions.'
