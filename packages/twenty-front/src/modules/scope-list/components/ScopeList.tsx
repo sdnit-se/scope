@@ -80,6 +80,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const { openRecordFromIndexView } = useOpenRecordFromIndexView();
 
   const mobileWidth = useRecordTableFirstColumnWidthOverride(recordIndexId);
+  const [resize, setResize] = useState<{ id: string; width: number }>();
   const columns = useMemo(
     () =>
       [...visibleRecordFields]
@@ -100,13 +101,15 @@ export const ScopeList = ({ table }: ScopeListProps) => {
                       fieldMetadataItem.type === FieldMetadataType.CURRENCY),
                   width: Math.min(
                     index === 0 ? (mobileWidth ?? Infinity) : Infinity,
-                    Math.max(recordField.size, SCOPE_LIST_COLUMN_MIN_WIDTH),
+                    resize?.id === fieldMetadataItem.id
+                      ? resize.width
+                      : Math.max(recordField.size, SCOPE_LIST_COLUMN_MIN_WIDTH),
                   ),
                 },
               ]
             : [];
         }),
-    [visibleRecordFields, objectMetadataItem.fields, mobileWidth],
+    [visibleRecordFields, objectMetadataItem.fields, mobileWidth, resize],
   );
 
   const sortedField = objectMetadataItem.fields.find(
@@ -298,6 +301,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
               sortedFieldName={sortedField?.name}
               isDescending={isDescending}
               onSort={handleSort}
+              onResize={setResize}
             />
             {search && shownRows.length === 0 && !failed && (
               <StyledSearchStatus role="status">
