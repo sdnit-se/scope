@@ -209,6 +209,23 @@ const VIEWS = [
     ],
   },
   {
+    key: 'projects-sum',
+    object: 'project',
+    columns: [
+      ['name', 240],
+      ['headcount', 240, true, 'SUM'],
+    ],
+  },
+  {
+    key: 'opportunities-sum',
+    filter: { field: 'name', operand: 'CONTAINS', value: 'Deal ' },
+    object: 'opportunity',
+    columns: [
+      ['name', 240],
+      ['amount', 240, true, 'SUM'],
+    ],
+  },
+  {
     key: 'notes',
     object: 'note',
     columns: [
@@ -548,7 +565,7 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
     );
     for (const [
       position,
-      [name, size, isVisible = true],
+      [name, size, isVisible = true, aggregateOperation],
     ] of view.columns.entries()) {
       await metadata(
         'mutation ($input: CreateViewFieldInput!) { createViewField(input: $input) { id } }',
@@ -559,6 +576,7 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
             position,
             isVisible,
             size,
+            aggregateOperation,
           },
         },
       );

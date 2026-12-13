@@ -5,7 +5,11 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { RelationType, ViewSortDirection } from 'twenty-shared/types';
+import {
+  FieldMetadataType,
+  RelationType,
+  ViewSortDirection,
+} from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { useTheme } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
@@ -24,6 +28,7 @@ import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/u
 import { currentRecordSortsComponentState } from '@/object-record/record-sort/states/currentRecordSortsComponentState';
 import { isRecordTableSelectingComponentSelector } from '@/object-record/record-table/states/selectors/isRecordTableSelectingComponentSelector';
 import { ScopeListSelectionEffect } from '@/scope-list/components/ScopeListSelectionEffect';
+import { ScopeListFooter } from '@/scope-list/components/ScopeListFooter';
 import { ScopeListHeader } from '@/scope-list/components/ScopeListHeader';
 import { ScopeListBody } from '@/scope-list/components/ScopeListBody';
 import { hasScopeListCellEditorOpened } from '@/scope-list/components/ScopeListCellEditor';
@@ -40,6 +45,7 @@ import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSide
 import { useUserTimezone } from '@/ui/input/components/internal/date/hooks/useUserTimezone';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { AggregateOperations } from '~/generated-metadata/graphql';
 import { type Filter } from '~/generated/scope';
 
 const NO_FILTERS: Filter[] = [];
@@ -80,6 +86,11 @@ export const ScopeList = ({ table }: ScopeListProps) => {
             ? [
                 {
                   fieldMetadataItem,
+                  hasSum:
+                    recordField.aggregateOperation ===
+                      AggregateOperations.SUM &&
+                    (fieldMetadataItem.type === FieldMetadataType.NUMBER ||
+                      fieldMetadataItem.type === FieldMetadataType.CURRENCY),
                   width: Math.max(
                     recordField.size,
                     SCOPE_LIST_COLUMN_MIN_WIDTH,
@@ -246,6 +257,19 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       <ScopeListSelectionEffect rows={shownRows} />
       <ScopeListBody
         isSelecting={isSelecting}
+        footer={
+          columns.some((column) => column.hasSum) ? (
+            <ScopeListFooter
+              columns={columns}
+              rows={
+                rowsState.status === 'loaded' && rowsState.isComplete
+                  ? shownRows
+                  : undefined
+              }
+              isSelecting={isSelecting}
+            />
+          ) : null
+        }
         header={
           <ScopeListHeader
             isSelecting={isSelecting}

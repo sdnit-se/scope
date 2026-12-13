@@ -129,7 +129,11 @@ export const useScopeListFocus = ({
   useLayoutEffect(() => {
     if (rowIndex < 0) return;
     const top = rowIndex * SCOPE_LIST_ROW_HEIGHT;
-    const bottom = top + 2 * SCOPE_LIST_ROW_HEIGHT;
+    const footer = scroller.querySelector<HTMLElement>(
+      '[data-scope-list-footer]',
+    );
+    const bottom =
+      top + 2 * SCOPE_LIST_ROW_HEIGHT + (footer?.offsetHeight ?? 0);
     scroller.scrollTop = Math.min(
       top,
       Math.max(scroller.scrollTop, bottom - scroller.clientHeight),

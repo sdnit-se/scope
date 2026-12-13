@@ -13,7 +13,10 @@ export const isScopeListTargetVisible = (
   const scaleX = scroller.offsetWidth ? box.width / scroller.offsetWidth : 1;
   const scaleY = scroller.offsetHeight ? box.height / scroller.offsetHeight : 1;
   const right = box.left + scroller.clientWidth * scaleX;
-  const bottom = box.top + scroller.clientHeight * scaleY;
+  const footer = scroller.querySelector('[data-scope-list-footer]');
+  const bottom =
+    footer?.getBoundingClientRect().top ??
+    box.top + scroller.clientHeight * scaleY;
   const first = Number(isSelecting);
   const frozen =
     target === row.children[first]
