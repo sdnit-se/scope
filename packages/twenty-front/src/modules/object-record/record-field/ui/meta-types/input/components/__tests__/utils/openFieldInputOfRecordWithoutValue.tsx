@@ -1,3 +1,5 @@
+import { recordFieldInputDraftValueComponentState } from '@/object-record/record-field/ui/states/recordFieldInputDraftValueComponentState';
+import { recordStoreFamilySelector } from '@/object-record/record-store/states/selectors/recordStoreFamilySelector';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { FieldInputEventContext } from '@/object-record/record-field/ui/contexts/FieldInputEventContext';
 import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
@@ -38,13 +40,32 @@ const OpenedFieldInputFocusEffect = () => {
 export const openFieldInputOfRecordWithoutValue = (
   field: Pick<FieldDefinition<FieldMetadata>, 'type' | 'defaultValue'>,
   fieldInput: ReactNode,
+  initial?: { fieldValue: unknown; draftValue: unknown },
 ) => {
   const onSubmit = jest.fn();
   const onClickOutside = jest.fn();
 
-  render(
+  const onTab = jest.fn();
+  const store = createStore();
+  if (initial) {
+    store.set(
+      recordStoreFamilySelector.selectorFamily({
+        recordId: 'record-id',
+        fieldName: 'field',
+      }),
+      initial.fieldValue,
+    );
+    store.set(
+      recordFieldInputDraftValueComponentState.atomFamily({
+        instanceId: INSTANCE_ID,
+      }),
+      initial.draftValue,
+    );
+  }
+
+  const { unmount } = render(
     <I18nProvider i18n={i18n}>
-      <Provider store={createStore()}>
+      <Provider store={store}>
         <RecordFieldComponentInstanceContext.Provider
           value={{ instanceId: INSTANCE_ID }}
         >
@@ -63,7 +84,7 @@ export const openFieldInputOfRecordWithoutValue = (
             }}
           >
             <FieldInputEventContext.Provider
-              value={{ onSubmit, onClickOutside }}
+              value={{ onSubmit, onClickOutside, onTab }}
             >
               <OpenedFieldInputFocusEffect />
               <ToastProvider>{fieldInput}</ToastProvider>
@@ -75,7 +96,13 @@ export const openFieldInputOfRecordWithoutValue = (
     </I18nProvider>,
   );
 
-  return { onSubmit, onClickOutside, input: screen.getByRole('textbox') };
+  return {
+    unmount,
+    onTab,
+    onSubmit,
+    onClickOutside,
+    input: screen.getByRole('textbox'),
+  };
 };
 
 export const clickElsewhere = () =>

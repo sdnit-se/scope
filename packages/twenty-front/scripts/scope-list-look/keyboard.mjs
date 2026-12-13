@@ -147,6 +147,29 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     [1, 3],
   );
 
+  // The currency shown beside an empty amount is only a display default.
+  await open('projects-a');
+  await graphql(
+    'mutation ($id: UUID!) { updateProject(id:$id,data:{budget:{amountMicros:null,currencyCode:null}}) { id } }',
+    { id: await firstId() },
+  );
+  for (const mode of ['table', 'scope']) {
+    await open('projects-a', mode);
+    const field =
+      mode === 'table'
+        ? loadedTableRows
+            .first()
+            .getByTestId('editable-cell-display-mode')
+            .nth(2)
+        : cell(2);
+    await field.click({ position: { x: 3, y: 9 } });
+    await editing.waitFor();
+    assert.equal(await page.getByPlaceholder('Currency').inputValue(), '');
+    await press('Tab');
+    await editing.waitFor({ state: 'detached' });
+    await checkNoEdit();
+  }
+
   // Changing views keeps Twenty's store. The first read omits Headcount.
   await open('projects-b');
   const projectId = await firstId();

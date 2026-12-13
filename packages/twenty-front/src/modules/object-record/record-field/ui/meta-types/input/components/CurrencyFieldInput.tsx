@@ -12,7 +12,7 @@ import { RecordFieldComponentInstanceContext } from '@/object-record/record-fiel
 import { hasCurrencyValueChanged } from '@/object-record/record-field/ui/meta-types/input/utils/hasCurrencyValueChanged';
 import { isFieldCurrencyValue } from '@/object-record/record-field/ui/types/guards/isFieldCurrencyValue';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import {
   convertCurrencyAmountToCurrencyMicros,
   isDefined,
@@ -38,13 +38,19 @@ export const CurrencyFieldInput = () => {
     defaultCurrencyCodeWithoutSQLQuotes,
   );
 
+  const amountText = draftValue?.amount?.toString() ?? '';
+  // The key that opened a table editor can already be in the first draft.
+  const [opening] = useState(() => ({
+    amountText,
+    value: isFieldCurrencyValue(fieldValue) ? fieldValue : undefined,
+  }));
+  const [pickedCurrency, setPickedCurrency] = useState(false);
+
   const draftCurrencyCode = draftValue?.currencyCode;
 
   const draftCurrencyCodeIsEmptyIsNotEmpty =
     isNonEmptyString(draftCurrencyCode);
-  const recordCurrencyCode = isFieldCurrencyValue(fieldValue)
-    ? fieldValue.currencyCode
-    : undefined;
+  const recordCurrencyCode = opening.value?.currencyCode;
 
   const recordCurrencyCodeIsNotEmpty = isNonEmptyString(recordCurrencyCode);
 
@@ -83,11 +89,19 @@ export const CurrencyFieldInput = () => {
   const getExitArgs = (amountText: string) => {
     const newValue = getNewCurrencyValue({ amountText, currencyCode });
 
+    if (
+      !pickedCurrency &&
+      amountText === opening.amountText &&
+      newValue?.amountMicros === (opening.value?.amountMicros ?? null)
+    ) {
+      return { skipPersist: true };
+    }
+
     return {
       newValue,
       skipPersist: !hasCurrencyValueChanged({
         newValue,
-        currentValue: fieldValue,
+        currentValue: opening.value,
       }),
     };
   };
@@ -123,6 +137,7 @@ export const CurrencyFieldInput = () => {
   };
 
   const handleSelect = (newValue: string) => {
+    setPickedCurrency(true);
     setDraftValue({
       amount: !isDefined(draftValue?.amount) ? '' : draftValue?.amount,
       currencyCode: newValue as CurrencyCode,
@@ -132,7 +147,7 @@ export const CurrencyFieldInput = () => {
   return (
     <CurrencyInput
       instanceId={instanceId}
-      value={draftValue?.amount?.toString() ?? ''}
+      value={amountText}
       currencyCode={currencyCode}
       autoFocus
       placeholder={t`Currency`}
