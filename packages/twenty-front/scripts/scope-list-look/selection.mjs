@@ -1,5 +1,77 @@
 import assert from 'node:assert/strict';
 
+const checkPagedSelection = async (page, graphql, url) => {
+  const peopleIds = async () => {
+    const { people } = await graphql(
+      '{ people(first: 2000) { totalCount edges { node { id } } } }',
+    );
+    assert.equal(people.edges.length, people.totalCount);
+    return people.edges.map(({ node }) => node.id).sort();
+  };
+  const before = await peopleIds();
+  const count = (value) => value.toLocaleString('en-US');
+  const header = page.getByLabel('Select all rows');
+  const boxes = page.getByLabel('Select row', { exact: true });
+  const ticked = page.locator('[aria-label="Select row"][aria-checked="true"]');
+  const clearMixed = async () => {
+    await boxes.nth(1).click();
+    assert.equal(await header.getAttribute('aria-checked'), 'mixed');
+    await header.click();
+    assert.equal(await ticked.count(), 0);
+  };
+  await page.goto(url + 'table');
+  await page.getByTestId('editable-cell-display-mode').first().waitFor();
+  await page.getByText('Select', { exact: true }).click();
+  await clearMixed();
+
+  const hold = Promise.withResolvers();
+  const path = '**/scope/api/records.find';
+  const isNext = (request) =>
+    request.url().endsWith('/scope/api/records.find') &&
+    request.postDataJSON().after;
+  await page.route(path, async (route) => {
+    if (isNext(route.request())) await hold.promise;
+    await route.fallback();
+  });
+  const rows = page.locator('[data-scope-list-row]');
+  try {
+    await Promise.all([page.waitForRequest(isNext), page.goto(url + 'scope')]);
+    await rows.first().waitFor();
+    await page.keyboard.press('Control+a');
+    assert.equal(await ticked.count(), 0);
+    await page.getByText('Select', { exact: true }).click();
+    assert.ok(await header.isDisabled());
+    await header.click({ force: true });
+    assert.equal(await ticked.count(), 0);
+    await clearMixed();
+  } finally {
+    hold.resolve();
+    await page.unroute(path);
+  }
+
+  await page.getByText(`· ${count(before.length)}`, { exact: true }).waitFor();
+  await header.click();
+  await page
+    .getByText(`${count(before.length)} selected`, { exact: true })
+    .waitFor();
+  await header.click();
+  await boxes.first().click();
+  await boxes.nth(2).click();
+  const selected = await rows
+    .filter({ has: ticked })
+    .evaluateAll((elements) => elements.map((row) => row.dataset.scopeListRow));
+  assert.equal(selected.length, 2);
+  await page.getByTestId('page-header-side-panel-button').click();
+  await page.getByText('Delete People', { exact: true }).click();
+  await page
+    .getByText(`· ${count(before.length - 2)}`, { exact: true })
+    .waitFor();
+  assert.deepEqual(
+    await peopleIds(),
+    before.filter((id) => !selected.includes(id)),
+  );
+};
+
 // Only the table searches the hidden address. A server-side "all" would delete the third company too.
 export const checkSelection = async ({ context, graphql, origin, views }) => {
   const view = views.find(({ key }) => key === 'companies-narrow');
@@ -111,6 +183,11 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   assert.equal(await company.locator('[aria-checked="true"]').count(), 0);
   console.log(
     'After a side-panel edit, Select All ticked only the panel list.',
+  );
+  await checkPagedSelection(
+    page,
+    graphql,
+    `${origin}/objects/people?viewId=${panel.viewId}&list=`,
   );
   await page.close();
 };

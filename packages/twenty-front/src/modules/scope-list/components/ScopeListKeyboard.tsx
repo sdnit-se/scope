@@ -24,6 +24,7 @@ import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSide
 import { useHotkeysOnFocusedElement } from '@/ui/utilities/hotkey/hooks/useHotkeysOnFocusedElement';
 
 type ScopeListKeyboardProps = ScopeListWindow & {
+  canSelectAll: boolean;
   editedCell?: ScopeListCellClick;
   onEditDone: (cell: ScopeListCellClick) => void;
 };
@@ -150,7 +151,7 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
     const { key, ctrlKey, metaKey, shiftKey } = event;
     if (event.repeat && !/^Arrow(Up|Down|Left|Right)$/.test(key)) return;
     if ((ctrlKey || metaKey) && key.toLowerCase() === 'a')
-      return selectAllRecords();
+      return props.canSelectAll && selectAllRecords();
     if (key === Key.Escape) {
       if (cell) restoreRecordTableRowFocusFromCellPosition();
       else {

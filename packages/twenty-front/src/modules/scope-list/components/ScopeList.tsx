@@ -256,10 +256,16 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     return table;
   }
 
+  const canSelectAll =
+    rowsState.status === 'loaded' &&
+    rowsState.isComplete &&
+    shownRows.length > 0;
+
   return (
     <>
       <ScopeListSelectionEffect rows={shownRows} />
       <ScopeListBody
+        canSelectAll={canSelectAll}
         isSelecting={isSelecting}
         footer={
           columns.some((column) => column.hasSum) ? (
@@ -277,7 +283,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
         header={
           <ScopeListHeader
             isSelecting={isSelecting}
-            isEmpty={shownRows.length === 0}
+            canSelectAll={canSelectAll}
             columns={columns}
             sortedFieldName={sortedField?.name}
             isDescending={isDescending}
