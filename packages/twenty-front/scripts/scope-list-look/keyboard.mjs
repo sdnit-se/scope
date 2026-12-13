@@ -122,6 +122,19 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     assert.equal(await editing.count(), 0);
   }
 
+  // The explicit table choice survives a fresh document without a list parameter.
+  await open('projects-b', 'table');
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('twenty-scope-list')),
+    'table',
+  );
+  const nextView = views.find((view) => view.key === 'people-narrow');
+  await page.goto(`${origin}/objects/people?viewId=${nextView.viewId}`);
+  await loadedTableRows.first().waitFor();
+  await page.reload();
+  await loadedTableRows.first().waitFor();
+  assert.equal(await rows.count(), 0);
+
   // The table matches both X and Shift+X here. Suppressing only the first turns two ticks into a range.
   await open('people-narrow', 'table');
   for (let index = 0; index < 3; index++) {

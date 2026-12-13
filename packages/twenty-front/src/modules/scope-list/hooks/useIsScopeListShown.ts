@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { doNotTranslate } from 'twenty-shared/i18n';
 import { isDefined } from 'twenty-shared/utils';
@@ -12,14 +13,18 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { ViewType } from '@/views/types/ViewType';
 
+const DEFAULT_IS_SCOPE_LIST_ON = false;
 const STORAGE_KEY = doNotTranslate('twenty-scope-list');
 
 // Storage can be missing or blocked; the choice then lasts until the page reloads
 const readIsScopeListOn = () => {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'on';
+    const choice = localStorage.getItem(STORAGE_KEY);
+    if (choice === 'on') return true;
+    if (choice === 'table') return false;
+    return DEFAULT_IS_SCOPE_LIST_ON;
   } catch {
-    return false;
+    return DEFAULT_IS_SCOPE_LIST_ON;
   }
 };
 
@@ -29,11 +34,7 @@ const rememberIsScopeListOn = (isOn: boolean) => {
   isScopeListOn = isOn;
 
   try {
-    if (isOn) {
-      localStorage.setItem(STORAGE_KEY, 'on');
-    } else {
-      localStorage.removeItem(STORAGE_KEY);
-    }
+    localStorage.setItem(STORAGE_KEY, isOn ? 'on' : 'table');
   } catch {
     return;
   }
@@ -59,9 +60,15 @@ export const useIsScopeListShown = (): boolean | undefined => {
   );
   const list = searchParams.get('list');
 
-  if (list === 'scope' || list === 'table') {
-    rememberIsScopeListOn(list === 'scope');
-  }
+  const choice =
+    list === 'scope' || list === 'table' ? list === 'scope' : undefined;
+
+  // A redraw in an older tab must not overwrite the choice made in another.
+  useEffect(() => {
+    if (isDefined(choice)) {
+      rememberIsScopeListOn(choice);
+    }
+  }, [choice]);
 
   const drawsEveryColumn = visibleRecordFields.every((recordField) => {
     const fieldMetadataItem = objectMetadataItem.fields.find(
@@ -74,7 +81,7 @@ export const useIsScopeListShown = (): boolean | undefined => {
     );
   });
 
-  if (!isScopeListOn) {
+  if (!(choice ?? isScopeListOn)) {
     return false;
   }
 
