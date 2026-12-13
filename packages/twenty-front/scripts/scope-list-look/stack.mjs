@@ -163,10 +163,36 @@ export const startStack = async ({
   try {
     if (build) {
       log('building twenty-shared, twenty-front, twenty-server and scope');
-      run('npx', ['nx', 'build', 'twenty-shared']);
-      run('npx', ['nx', 'build', 'twenty-front']);
-      run('npx', ['nx', 'build', 'twenty-server']);
-      run('cargo', ['build', '--release', '--locked', '-p', 'scope']);
+      // The Rust binary builds beside the front and server, which Nx builds side by side once twenty-shared is built
+      const cargo = spawn(
+        'cargo',
+        ['build', '--release', '--locked', '-p', 'scope'],
+        {
+          cwd: ROOT,
+          stdio: 'inherit',
+        },
+      );
+      const cargoDone = new Promise((resolve, reject) =>
+        cargo.on('exit', (code) =>
+          code === 0 ? resolve() : reject(new Error(`cargo exited ${code}`)),
+        ),
+      );
+      try {
+        run('npx', [
+          'nx',
+          'run-many',
+          '-t',
+          'build',
+          '-p',
+          'twenty-shared',
+          'twenty-front',
+          'twenty-server',
+        ]);
+      } catch (error) {
+        cargo.kill();
+        throw error;
+      }
+      await cargoDone;
     }
 
     for (const name of containers) {

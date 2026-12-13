@@ -43,6 +43,43 @@ const searches = {
   'opportunities-sum': ['Quagu', '438k'],
 };
 
+// Requests a page has sent and not yet seen answered. An event stream stays open by design, and so does anything open
+// for longer than a screen takes, so neither is waited for.
+const trackRequests = (page) => {
+  const pending = new Map();
+  page.on('request', (request) => {
+    if (!(request.headers().accept ?? '').includes('text/event-stream'))
+      pending.set(request, Date.now());
+  });
+  for (const event of ['requestfinished', 'requestfailed'])
+    page.on(event, (request) => pending.delete(request));
+  page.pendingRequests = pending;
+};
+
+// What the check compares is what is drawn once the page has nothing left to do: every request it sent has answered,
+// fonts and images are in, and two screenshots a beat apart are the same. A request sent late, after an answer, keeps
+// the picture moving, so it is caught too. Returns that screenshot.
+const settled = async (page) => {
+  await page.waitForFunction(
+    () =>
+      document.fonts.status === 'loaded' &&
+      [...document.images].every((image) => image.complete),
+  );
+  for (let previous, attempt = 0; attempt < 40; attempt++) {
+    while (
+      [...page.pendingRequests.values()].some(
+        (sentAt) => Date.now() - sentAt < 10000,
+      )
+    )
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    const shot = await page.screenshot();
+    if (previous?.equals(shot)) return shot;
+    previous = shot;
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`${page.url()}: the picture kept changing`);
+};
+
 const screen = async (page, origin, view, mode) => {
   await page.goto(
     `${origin}/objects/${view.plural}?viewId=${view.viewId}&list=${mode}`,
@@ -63,10 +100,6 @@ const screen = async (page, origin, view, mode) => {
         `${view.key}: the ${mode === 'scope' ? 'list' : 'table'} did not show`,
       );
     });
-  // The page header's buttons arrive with the permissions, after the rows; polling keeps the network from ever idling
-  await page
-    .waitForLoadState('networkidle', { timeout: 3000 })
-    .catch(() => undefined);
   // Initials in both renderers would also match pixel for pixel.
   if (view.key === 'people' || view.key === 'companies') {
     await page.waitForFunction(() => {
@@ -101,7 +134,6 @@ const screen = async (page, origin, view, mode) => {
     await page.getByText('3 selected', { exact: true }).waitFor();
   }
   await page.mouse.move(5, HEIGHT - 5);
-  await page.waitForTimeout(1500);
   let sum;
   if (searches[view.key]) {
     const selector =
@@ -112,22 +144,26 @@ const screen = async (page, origin, view, mode) => {
   } else if (mode === 'scope') {
     assert.equal(await page.locator('[data-scope-list-footer]').count(), 0);
   }
+  const shot = await settled(page);
   const regions = [];
   for (const region of ACCEPTED_REGIONS) {
     for (const box of await page.evaluate(region.find))
       regions.push({ name: region.name, ...box });
   }
-  return { png: PNG.sync.read(await page.screenshot()), regions, sum };
+  return { png: PNG.sync.read(shot), regions, sum };
 };
 
 export const compare = async ({ context, origin, views, out }) => {
   mkdirSync(out, { recursive: true });
-  let isClean = true;
-  for (const theme of ['light', 'dark']) {
+  // Light and dark share nothing but the stack, so they run side by side; each prints its lines when done
+  const compareTheme = async (theme) => {
+    const lines = [];
+    const log = (line) => lines.push(line);
+    let isClean = true;
     const page = await context.newPage();
+    trackRequests(page);
     await page.emulateMedia({ colorScheme: theme });
-    // Relative dates must not tick over between the two screens, and outside images must not decide a pixel
-    await page.clock.setFixedTime(new Date(Date.now()));
+    // Outside images must not decide a pixel
     await page.route('**/*', (route) =>
       route.request().url().startsWith(origin)
         ? route.continue()
@@ -149,7 +185,7 @@ export const compare = async ({ context, origin, views, out }) => {
           .locator('[data-scope-list-footer]')
           .getByText(expected, { exact: true })
           .waitFor();
-        console.log(
+        log(
           `${view.key}: ${list.sum} in both, ${expected} for "${search}" in the list.`,
         );
       }
@@ -197,7 +233,7 @@ export const compare = async ({ context, origin, views, out }) => {
       const acceptedText = Object.entries(acceptedByName)
         .map(([region, count]) => `${count} in ${region}`)
         .join(', ');
-      console.log(
+      log(
         `${name.padEnd(26)} ${String(failing).padStart(6)} px differ outside accepted regions${acceptedText ? ` (accepted: ${acceptedText})` : ''}`,
       );
       if (failing > 0) {
@@ -212,22 +248,25 @@ export const compare = async ({ context, origin, views, out }) => {
           .slice(0, 8)
           .map(([tile, count]) => `${tile}: ${count}`)
           .join('; ');
-        console.log(`  where (x,y of ${TILE} px tiles: pixels): ${worst}`);
+        log(`  where (x,y of ${TILE} px tiles: pixels): ${worst}`);
         await screen(page, origin, view, 'table');
         const inTable = await describe(page, firstFailing.x, firstFailing.y);
         await screen(page, origin, view, 'scope');
         const inList = await describe(page, firstFailing.x, firstFailing.y);
-        console.log(
+        log(
           `  first at ${firstFailing.x},${firstFailing.y}, table: ${inTable}`,
         );
-        console.log(
-          `  first at ${firstFailing.x},${firstFailing.y}, list:  ${inList}`,
-        );
+        log(`  first at ${firstFailing.x},${firstFailing.y}, list:  ${inList}`);
       }
     }
-    // Playwright's frozen screenshot time would also apply to edits and polls on subsequent pages.
-    await page.clock.setSystemTime(new Date());
     await page.close();
-  }
-  return isClean;
+    console.log(lines.join('\n'));
+    return isClean;
+  };
+  // Relative dates must not tick over between two screens. The clock belongs to the context, so both themes share it.
+  await context.clock.setFixedTime(new Date(Date.now()));
+  const results = await Promise.all(['light', 'dark'].map(compareTheme));
+  // Playwright's frozen screenshot time would also apply to edits and polls on subsequent pages.
+  await context.clock.setSystemTime(new Date());
+  return results.every(Boolean);
 };
