@@ -3,6 +3,7 @@ import { type ReactNode } from 'react';
 import { isDefined } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
+import { isNavigationModifierPressed } from '@/ui/navigation/utils/isNavigationModifierPressed';
 import { getChipLabel } from '@/ui/field/display/utils/getChipLabel';
 
 // Twenty's small chip (twenty-ui Chip.module.scss) without the tooltip every Chip label mounts; its default
@@ -20,6 +21,7 @@ const chipClassName = css`
   height: ${themeCssVariables.spacing[3]};
   max-width: 100%;
   padding: ${themeCssVariables.spacing[1]};
+  text-decoration: none;
   user-select: none;
 
   &[data-variant='plain'] {
@@ -44,7 +46,7 @@ type ScopeListChipProps = {
   avatar: ReactNode;
   variant: 'soft' | 'plain';
   maxWidth?: number;
-  isClickable?: boolean;
+  href?: string;
   onClick?: () => void;
 };
 
@@ -54,27 +56,43 @@ export const ScopeListChip = ({
   variant,
   maxWidth,
   onClick,
-  isClickable = isDefined(onClick),
-}: ScopeListChipProps) => (
-  <span
-    className={chipClassName}
-    data-variant={variant}
-    style={
-      isDefined(maxWidth)
-        ? {
-            maxWidth: `calc(${maxWidth}px - ${variant === 'plain' ? 1 : 2} * ${themeCssVariables.spacing[1]})`,
-          }
-        : undefined
-    }
-    data-clickable={isClickable || undefined}
-    // On mouse down, as the table's record chips open: an open editor then sees no click outside it, as in the table
-    onMouseDown={
-      isDefined(onClick)
-        ? (event) => event.button === 0 && onClick()
-        : undefined
-    }
-  >
-    {avatar}
-    <span className={labelClassName}>{getChipLabel(name).content}</span>
-  </span>
-);
+  href,
+}: ScopeListChipProps) => {
+  const Chip = isDefined(href) ? 'a' : 'span';
+
+  return (
+    <Chip
+      href={href}
+      className={chipClassName}
+      data-variant={variant}
+      style={
+        isDefined(maxWidth)
+          ? {
+              maxWidth: `calc(${maxWidth}px - ${variant === 'plain' ? 1 : 2} * ${themeCssVariables.spacing[1]})`,
+            }
+          : undefined
+      }
+      data-clickable={isDefined(href) || undefined}
+      onClick={
+        isDefined(href)
+          ? (event) => {
+              if (isNavigationModifierPressed(event)) {
+                event.stopPropagation();
+              } else {
+                event.preventDefault();
+              }
+            }
+          : undefined
+      }
+      // On mouse down, as the table's record chips open: an open editor then sees no click outside it, as in the table
+      onMouseDown={
+        isDefined(onClick)
+          ? (event) => !isNavigationModifierPressed(event) && onClick()
+          : undefined
+      }
+    >
+      {avatar}
+      <span className={labelClassName}>{getChipLabel(name).content}</span>
+    </Chip>
+  );
+};

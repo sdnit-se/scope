@@ -12,6 +12,7 @@ import { useNumberFormat } from '@/localization/hooks/useNumberFormat';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { formatFieldMetadataItemAsFieldDefinition } from '@/object-metadata/utils/formatFieldMetadataItemAsFieldDefinition';
 import { getImageIdentifierFieldMetadataItem } from '@/object-metadata/utils/getImageIdentifierFieldMetadataItem';
+import { getLinkToShowPage } from '@/object-metadata/utils/getLinkToShowPage';
 import { getLabelIdentifierFieldMetadataItem } from '@/object-metadata/utils/getLabelIdentifierFieldMetadataItem';
 import {
   type FieldActorValue,
@@ -135,7 +136,7 @@ const RecordAvatarChip = ({
   record,
   variant,
   maxWidth,
-  isClickable,
+  href,
   onClick,
   context,
 }: {
@@ -143,7 +144,7 @@ const RecordAvatarChip = ({
   record: ObjectRecord;
   variant: 'soft' | 'plain';
   maxWidth?: number;
-  isClickable?: boolean;
+  href?: string;
   onClick?: () => void;
   context: ScopeListCellContext;
 }) => {
@@ -155,7 +156,7 @@ const RecordAvatarChip = ({
       name={chipData?.name ?? ''}
       variant={variant}
       maxWidth={maxWidth}
-      isClickable={isClickable}
+      href={href}
       onClick={onClick}
       avatar={
         <ScopeListAvatar
@@ -233,7 +234,7 @@ export const ScopeListCellContent = ({
         record={record}
         variant="soft"
         maxWidth={width}
-        isClickable
+        href={context.indexIdentifierUrl(record.id)}
         context={context}
       />
     );
@@ -264,6 +265,11 @@ export const ScopeListCellContent = ({
             objectNameSingular={objectNameSingular}
             record={relationRecord(target, objectNameSingular, context)}
             variant={isMember ? 'plain' : 'soft'}
+            href={
+              isMember
+                ? undefined
+                : getLinkToShowPage(objectNameSingular, { id: target.id })
+            }
             onClick={
               isMember
                 ? undefined
