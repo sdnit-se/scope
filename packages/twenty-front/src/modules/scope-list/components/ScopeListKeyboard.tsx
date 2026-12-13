@@ -129,6 +129,8 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
         // A pending read has no input to consume Tab or arrows. A held Enter must not submit the input it opened.
         event.preventDefault();
         event.stopImmediatePropagation();
+        // Unmount before a late answer can toggle a Boolean. Keep the cell focused, like Escape in the editor.
+        if (event.key === Key.Escape) flushSync(() => onEditDone(editedCell));
       }
     };
     const controller = new AbortController();
@@ -144,7 +146,7 @@ export const ScopeListKeyboard = (props: ScopeListKeyboardProps) => {
       controller.abort();
       window.clearTimeout(reconcile);
     };
-  }, [active, editedCell, scroller]);
+  }, [active, editedCell, onEditDone, scroller]);
 
   const handleKey = (event: KeyboardEvent) => {
     const { key, ctrlKey, metaKey, shiftKey } = event;

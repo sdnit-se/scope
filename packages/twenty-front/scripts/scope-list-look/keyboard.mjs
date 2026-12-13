@@ -514,6 +514,20 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await editor.inputValue(), 'Manager');
 
   for (const action of ['Enter', 'click']) {
+    for (const [view, column] of [
+      ['people-narrow', 2],
+      ['projects-a', 3],
+    ]) {
+      await focusColumn(view, column);
+      await duringRead(
+        () => (action === 'click' ? focused.click() : press(action)),
+        () => press('Escape'),
+      );
+      assert.equal(reads.length, 1);
+      await checkNoEdit();
+      if (action === 'Enter') await at(0, column);
+    }
+
     await focusColumn('people-narrow', 2);
     await duringRead(
       () => (action === 'click' ? focused.click() : press(action)),
@@ -527,7 +541,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
           'Tab',
           'x',
           'Control+a',
-          'Escape',
         ),
     );
     assert.equal(await editor.inputValue(), 'Manager');
