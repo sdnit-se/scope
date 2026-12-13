@@ -14,6 +14,9 @@ export type AddressInputProps = {
     newAddress: FieldAddressDraftValue;
   }) => void;
   clearable?: boolean;
-  onChange?: (updatedValue: FieldAddressDraftValue) => void;
+  onChange?: (
+    updatedValue: FieldAddressDraftValue,
+    field?: keyof FieldAddressDraftValue,
+  ) => void;
   subFields?: AllowedAddressSubField[] | null;
 };

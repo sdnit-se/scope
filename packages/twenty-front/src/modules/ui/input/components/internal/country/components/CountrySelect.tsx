@@ -22,6 +22,7 @@ type CountrySelectProps = {
   label: string;
   selectedCountryName: string;
   onChange: (countryName: string) => void;
+  notifyOnReselect?: boolean;
   dropdownId?: string;
 };
 
@@ -29,6 +30,7 @@ export const CountrySelect = ({
   label,
   selectedCountryName,
   onChange,
+  notifyOnReselect = false,
   dropdownId = SELECT_COUNTRY_DROPDOWN_ID,
 }: CountrySelectProps) => {
   const countries = useCountries();
@@ -82,6 +84,19 @@ export const CountrySelect = ({
           if (event.key === Key.Enter) {
             event.stopPropagation();
           }
+        }}
+        optionsProps={{
+          // The picker skips onValueChange for the selected option, even for an unsaved suggestion.
+          onClickCapture: (event) => {
+            if (
+              notifyOnReselect &&
+              isDefined(selectedCountryValue) &&
+              event.target instanceof Element &&
+              event.target.closest('[role="option"][aria-selected="true"]')
+            ) {
+              onChange(selectedCountryName);
+            }
+          },
         }}
         popupProps={{
           render: (popupProps) => (

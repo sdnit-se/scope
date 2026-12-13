@@ -136,7 +136,7 @@ export const AddressInput = ({
       }
       const updatedAddress = { ...internalValue, [field]: updatedAddressPart };
       setInternalValue(updatedAddress);
-      onChange?.(updatedAddress);
+      onChange?.(updatedAddress, field);
 
       if (field === 'addressStreet1' || field === 'addressCity') {
         searchPlaces({
@@ -322,6 +322,7 @@ export const AddressInput = ({
           )}
           {isFieldInputInSubFieldsAddress('addressCountry') && (
             <CountrySelect
+              notifyOnReselect
               label={t`Country`}
               onChange={getChangeHandler('addressCountry')}
               selectedCountryName={internalValue.addressCountry ?? ''}

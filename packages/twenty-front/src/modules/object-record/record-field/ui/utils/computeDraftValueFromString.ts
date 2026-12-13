@@ -47,6 +47,7 @@ export const computeDraftValueFromString = <FieldValue>({
   if (isFieldFullName(fieldDefinition)) {
     return {
       firstName: value,
+      startedByTyping: true,
       lastName: '',
     } as FieldInputDraftValue<FieldValue>;
   }
@@ -73,6 +74,7 @@ export const computeDraftValueFromString = <FieldValue>({
   if (isFieldEmails(fieldDefinition)) {
     return {
       primaryEmail: value,
+      startedByTyping: true,
     } as FieldInputDraftValue<FieldValue>;
   }
 

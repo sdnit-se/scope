@@ -31,6 +31,7 @@ export type FieldPhonesDraftValue = {
   additionalPhones?: PhoneRecord[] | null;
 };
 export type FieldEmailsDraftValue = {
+  startedByTyping?: true;
   primaryEmail: string;
   additionalEmails: string[] | null;
 };
@@ -47,7 +48,11 @@ export type FieldCurrencyDraftValue = {
   currencyCode: CurrencyCode;
   amount: string;
 };
-export type FieldFullNameDraftValue = { firstName: string; lastName: string };
+export type FieldFullNameDraftValue = {
+  startedByTyping?: true;
+  firstName: string;
+  lastName: string;
+};
 export type FieldAddressDraftValue = {
   addressStreet1: string | null;
   addressStreet2: string | null;
