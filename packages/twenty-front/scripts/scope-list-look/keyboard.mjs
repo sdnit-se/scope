@@ -1035,6 +1035,30 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await checkCancelled();
   await page.unroute('**/scope/api/records.find');
 
+  await open('people-narrow');
+  const source = page.url();
+  for (const [object, action] of [
+    ['person', { modifiers: ['Control'] }],
+    ['company', { button: 'middle' }],
+  ]) {
+    const chip = rows.locator(`a[href^="/object/${object}/"]`).first();
+    const href = await chip.getAttribute('href');
+    const [tab] = await Promise.all([
+      context.waitForEvent('page'),
+      chip.click(action),
+    ]);
+    await tab.waitForURL(origin + href, { waitUntil: 'commit' });
+    await tab.close();
+    assert.equal(page.url(), source);
+    assert.equal(await editing.count(), 0);
+  }
+
+  const companyLink = rows.locator('a[href^="/object/company/"]').first();
+  const destination = await companyLink.getAttribute('href');
+  await companyLink.focus();
+  await press('Enter');
+  await page.waitForURL((url) => url.searchParams.get('panel') === destination);
+
   for (const [view, column] of [
     ['projects-b', 1],
     ['companies', 2],

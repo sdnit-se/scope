@@ -67,7 +67,8 @@ type ScopeListProps = {
 
 // The server decides what it serves: a view it refuses, or a server that fails, shows the table instead
 export const ScopeList = ({ table }: ScopeListProps) => {
-  const { objectMetadataItem, recordIndexId } = useRecordIndexContextOrThrow();
+  const { objectMetadataItem, recordIndexId, indexIdentifierUrl } =
+    useRecordIndexContextOrThrow();
   const isSelecting = useAtomComponentSelectorValue(
     isRecordTableSelectingComponentSelector,
     recordIndexId,
@@ -163,6 +164,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
           ...(currentWorkspaceMembers ?? []),
         ].map((member) => [member.id, member as ObjectRecord]),
       ),
+      indexIdentifierUrl,
       identifierChipGeneratorPerObject,
       isTimeZoneShown: !isSystemTimezone,
       theme,
@@ -178,6 +180,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       photos,
       currentWorkspaceMembers,
       currentWorkspaceDeletedMembers,
+      indexIdentifierUrl,
       identifierChipGeneratorPerObject,
       isSystemTimezone,
       theme,

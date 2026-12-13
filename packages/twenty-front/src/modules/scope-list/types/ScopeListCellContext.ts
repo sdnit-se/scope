@@ -13,5 +13,6 @@ export type ScopeListCellContext = {
   theme: ThemeType;
   photos: ReturnType<typeof useScopeListPhotos>;
   openEmail: (email: string) => void;
+  indexIdentifierUrl: (recordId: string) => string;
   openRelatedRecord: (objectNameSingular: string, recordId: string) => void;
 };
