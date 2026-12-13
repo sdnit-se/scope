@@ -785,3 +785,34 @@ async fn rich_text_search_uses_markdown_and_falls_back_to_json_only_when_missing
     }
     assert_eq!(search("Earlier draft").await.unwrap()["matches"], json!([]));
 }
+
+#[tokio::test]
+async fn a_denied_target_name_cannot_be_read_or_matched_through_a_relation() {
+    let scope = scope().await;
+    sqlx::query(r#"INSERT INTO workspace_snapshot._gadget (name, "holderId", "makerId", "createdByName", "updatedByName")
+        SELECT 'Velnira', id, "companyId", 'Test', 'Test' FROM workspace_snapshot.person WHERE id = $1"#)
+        .bind(uuid::Uuid::parse_str(ANNA).unwrap()).execute(&scope.admin).await.unwrap();
+    for (field, target, name) in
+        [("holder", "person", "Anna Berg"), ("maker", "company", "Nordkraft AB")]
+    {
+        let find = json!({"object":"gadget", "fields":[field], "search":"Velnira"});
+        let search = json!({"object":"gadget", "search":name});
+        let visible = scope.call("masked", "records.find", find.clone()).await.unwrap();
+        assert_eq!(visible["rows"][0][field]["name"], name);
+        let id = &visible["rows"][0]["id"];
+        let hits = scope.call("masked", "records.search", search.clone()).await.unwrap();
+        assert!(hits["matches"].as_array().unwrap().iter().any(|hit| hit["id"] == *id));
+        // Twenty exempts label identifiers when loading roles, so deny the label in the effective rights.
+        let mut role =
+            actor(&scope.store, &captured("masked", "token"), now(), "30d", &[]).await.unwrap();
+        role.rights.unreadable.push((target.to_owned(), "name".to_owned()));
+        let call = async |op, input| {
+            let raw = scope.registry.call(role.clone(), op, input).await.unwrap();
+            serde_json::from_str::<Value>(raw.get()).unwrap()
+        };
+        let hidden = call("records.find", find).await;
+        assert_eq!(hidden["withheld"], json!([field]));
+        assert!(hidden["rows"][0].get(field).is_none());
+        assert_eq!(call("records.search", search).await["matches"], json!([]));
+    }
+}
