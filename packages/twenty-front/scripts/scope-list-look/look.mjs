@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 import { compare } from './compare.mjs';
-import { checkKeyboard } from './keyboard.mjs';
+import { checkKeyboard, checkListChoice } from './keyboard.mjs';
 import { fling } from './fling.mjs';
 import { seed, signIn } from './seed.mjs';
 import { checkSearch } from './search.mjs';
@@ -43,6 +43,7 @@ try {
     out: OUT,
   };
   if (command === 'check') {
+    await checkListChoice(run);
     const ticked = { ...views[0], key: 'companies-ticked', ticked: true };
     const focused = { ...views[0], key: 'companies-focused', focused: true };
     isClean = await compare({ ...run, views: [...views, ticked, focused] });

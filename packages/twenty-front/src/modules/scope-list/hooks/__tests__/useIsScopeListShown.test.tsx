@@ -36,6 +36,29 @@ describe('useIsScopeListShown', () => {
       );
   });
 
+  it.each([
+    [undefined, undefined],
+    [ViewType.TABLE, true],
+    [ViewType.CALENDAR, false],
+    [ViewType.LIST, false],
+    [ViewType.KANBAN, false],
+  ])(
+    'without a browser choice, a %s view is drawn by the list: %s',
+    (viewType, isShown) => {
+      jest
+        .mocked(useAtomComponentStateValue)
+        .mockImplementation((state) =>
+          state === currentRecordSortsComponentState ? [] : viewType,
+        );
+
+      const { result } = renderHook(() => useIsScopeListShown(), {
+        wrapper: MemoryRouter,
+      });
+
+      expect(result.current).toBe(isShown);
+    },
+  );
+
   it('leaves a later choice in another tab alone when the list redraws', () => {
     const { rerender, unmount } = renderHook(() => useIsScopeListShown(), {
       wrapper,
@@ -47,25 +70,4 @@ describe('useIsScopeListShown', () => {
     unmount();
     localStorage.removeItem('twenty-scope-list');
   });
-
-  it.each([
-    [undefined, undefined],
-    [ViewType.TABLE, true],
-    [ViewType.CALENDAR, false],
-    [ViewType.LIST, false],
-    [ViewType.KANBAN, false],
-  ])(
-    'with the list switched on, a %s view is drawn by the list: %s',
-    (viewType, isShown) => {
-      jest
-        .mocked(useAtomComponentStateValue)
-        .mockImplementation((state) =>
-          state === currentRecordSortsComponentState ? [] : viewType,
-        );
-
-      const { result } = renderHook(() => useIsScopeListShown(), { wrapper });
-
-      expect(result.current).toBe(isShown);
-    },
-  );
 });
