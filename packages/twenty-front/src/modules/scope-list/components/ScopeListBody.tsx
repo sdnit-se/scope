@@ -3,6 +3,8 @@ import { type ReactNode, type UIEvent, useLayoutEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { isDefined } from 'twenty-shared/utils';
 
+import { RecordListEmptyState } from '@/object-record/record-list/components/RecordListEmptyState';
+import { RecordTableCellLoading } from '@/object-record/record-table/record-table-cell/components/RecordTableCellLoading';
 import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
 import { RECORD_TABLE_ROW_HEIGHT } from '@/object-record/record-table/constants/RecordTableRowHeight';
@@ -34,7 +36,21 @@ const StyledContent = styled.div`
   position: relative;
 `;
 
+const StyledLoadingRows = styled.div`
+  display: grid;
+  grid-auto-rows: ${SCOPE_LIST_ROW_HEIGHT}px;
+  overflow: hidden;
+`;
+
+const StyledEmpty = styled.div`
+  flex: 1;
+  left: 0;
+  position: sticky;
+`;
+
 type ScopeListBodyProps = {
+  isLoading: boolean;
+  isEmpty: boolean;
   header: ReactNode;
   footer: ReactNode;
   isSelecting: boolean;
@@ -54,6 +70,8 @@ const firstRowInWindow = (scrollTop: number) =>
 
 // Holds the scroll position alone, so a scroll re-renders only the rows in the window
 export const ScopeListBody = ({
+  isLoading,
+  isEmpty,
   header,
   footer,
   isSelecting,
@@ -159,6 +177,28 @@ export const ScopeListBody = ({
         }}
       >
         {header}
+        {isLoading && (
+          <StyledLoadingRows
+            aria-busy="true"
+            style={{
+              gridTemplateColumns: columns
+                .map(({ width }) => `${width}px`)
+                .join(' '),
+            }}
+          >
+            {Array.from({ length: 10 * columns.length }, (_, index) => (
+              <RecordTableCellLoading
+                key={index}
+                recordFieldIndex={index % columns.length}
+              />
+            ))}
+          </StyledLoadingRows>
+        )}
+        {isEmpty && (
+          <StyledEmpty style={{ width: viewport?.width }}>
+            <RecordListEmptyState />
+          </StyledEmpty>
+        )}
         {rows.slice(firstRowIndex, lastRowIndex).map((row, offset) => (
           <ScopeListRecordRow
             key={row.id}
@@ -170,7 +210,7 @@ export const ScopeListBody = ({
             onCellClick={onCellClick}
           />
         ))}
-        {footer}
+        {!isEmpty && !isLoading && footer}
       </StyledContent>
     </StyledScrollContainer>
   );

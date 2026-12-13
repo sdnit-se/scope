@@ -278,6 +278,8 @@ export const ScopeList = ({ table }: ScopeListProps) => {
         </StyledSearchStatus>
       )}
       <ScopeListBody
+        isLoading={!search && !isComplete && shownRows.length === 0}
+        isEmpty={!search && isComplete && shownRows.length === 0}
         canSelectAll={canSelectAll}
         isSelecting={isSelecting}
         footer={
