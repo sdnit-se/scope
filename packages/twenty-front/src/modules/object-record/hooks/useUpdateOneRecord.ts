@@ -37,13 +37,26 @@ type UpdateOneRecordArgs<UpdatedObjectRecord> = {
 // Editors can unmount between saves, so all hook instances share the last request per record.
 const pendingUpdates = new Map<string, Promise<unknown>>();
 
-const sendInOrder = <T>(key: string, send: () => Promise<T>) => {
+export const hasPendingFieldUpdate = (
+  objectId: string,
+  recordId: string,
+  field: string,
+) => pendingUpdates.has(`${objectId}:${recordId}:${field}`);
+
+const sendInOrder = <T>(
+  key: string,
+  fields: string[],
+  send: () => Promise<T>,
+) => {
   const previous = pendingUpdates.get(key);
   const request = previous ? previous.then(send, send) : send();
-  pendingUpdates.set(key, request);
+  const keys = [key, ...fields.map((field) => `${key}:${field}`)];
+  for (const id of keys) pendingUpdates.set(id, request);
 
   return request.finally(() => {
-    if (pendingUpdates.get(key) === request) pendingUpdates.delete(key);
+    for (const id of keys) {
+      if (pendingUpdates.get(id) === request) pendingUpdates.delete(id);
+    }
   });
 };
 
@@ -210,7 +223,8 @@ export const useUpdateOneRecord = () => {
       });
 
     const recordKey = `${objectMetadataItem.id}:${idToUpdate}`;
-    const updatedRecord = await sendInOrder(recordKey, send).catch(
+    const fields = Object.keys(sanitizedInput);
+    const updatedRecord = await sendInOrder(recordKey, fields, send).catch(
       (error: Error) => {
         if (!shouldHandleOptimisticCache) {
           throw error;

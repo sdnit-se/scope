@@ -16,7 +16,8 @@ export const RecordTitleCellTextFieldInput = ({
   instanceId,
   sizeVariant,
 }: RecordTitleCellTextFieldInputProps) => {
-  const { fieldDefinition, draftValue, setDraftValue } = useTextField();
+  const { fieldDefinition, draftValue, getExitArgs, setDraftValue } =
+    useTextField();
 
   const wrapperRef = useRef<HTMLInputElement>(null);
 
@@ -32,21 +33,13 @@ export const RecordTitleCellTextFieldInput = ({
     focusId: instanceId,
     inputRef: wrapperRef,
     inputValue: draftValue ?? '',
-    onEnter: (inputValue) => {
-      onEnter?.({ newValue: inputValue });
-    },
-    onEscape: (inputValue) => {
-      onEscape?.({ newValue: inputValue });
-    },
+    onEnter: (text) => onEnter?.(getExitArgs(text)),
+    onEscape: (text) => onEscape?.(getExitArgs(text)),
     onClickOutside: (event, inputValue) => {
-      onClickOutside?.({ newValue: inputValue, event });
+      onClickOutside?.({ ...getExitArgs(inputValue), event });
     },
-    onTab: (inputValue) => {
-      onTab?.({ newValue: inputValue });
-    },
-    onShiftTab: (inputValue) => {
-      onShiftTab?.({ newValue: inputValue });
-    },
+    onTab: (text) => onTab?.(getExitArgs(text)),
+    onShiftTab: (text) => onShiftTab?.(getExitArgs(text)),
   });
 
   const handleFocus = (event: React.FocusEvent<HTMLInputElement>) => {

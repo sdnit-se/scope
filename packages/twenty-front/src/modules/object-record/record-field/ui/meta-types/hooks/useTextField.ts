@@ -1,7 +1,8 @@
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
 import { useRecordFieldInput } from '@/object-record/record-field/ui/hooks/useRecordFieldInput';
+import { recordFieldInputStartedByTypingComponentState } from '@/object-record/record-field/ui/states/recordFieldInputStartedByTypingComponentState';
 import { recordFieldInputDraftValueComponentState } from '@/object-record/record-field/ui/states/recordFieldInputDraftValueComponentState';
 import { type FieldTextValue } from '@/object-record/record-field/ui/types/FieldMetadata';
 import { assertFieldMetadata } from '@/object-record/record-field/ui/types/guards/assertFieldMetadata';
@@ -31,7 +32,22 @@ export const useTextField = () => {
     recordFieldInputDraftValueComponentState,
   );
 
+  const recordFieldInputStartedByTyping = useAtomComponentStateValue(
+    recordFieldInputStartedByTypingComponentState,
+  );
+  const [openingText] = useState(() =>
+    recordFieldInputStartedByTyping
+      ? undefined
+      : (recordFieldInputDraftValue ?? ''),
+  );
+
+  const getExitArgs = (text: string, newValue = text) => ({
+    newValue,
+    skipPersist: text === openingText,
+  });
+
   return {
+    getExitArgs,
     draftValue: recordFieldInputDraftValue,
     setDraftValue,
     maxWidth,

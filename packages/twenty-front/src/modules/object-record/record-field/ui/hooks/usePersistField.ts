@@ -30,7 +30,10 @@ import { recordStoreFamilySelector } from '@/object-record/record-store/states/s
 import { useObjectMetadataItemById } from '@/object-metadata/hooks/useObjectMetadataItemById';
 import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
 import { getRecordFromRecordNode } from '@/object-record/cache/utils/getRecordFromRecordNode';
-import { useUpdateOneRecord } from '@/object-record/hooks/useUpdateOneRecord';
+import {
+  hasPendingFieldUpdate,
+  useUpdateOneRecord,
+} from '@/object-record/hooks/useUpdateOneRecord';
 import { buildMorphRelationUpdateInput } from '@/object-record/record-field/ui/meta-types/input/utils/buildMorphRelationUpdateInput';
 import { isFieldArray } from '@/object-record/record-field/ui/types/guards/isFieldArray';
 import { isFieldArrayValue } from '@/object-record/record-field/ui/types/guards/isFieldArrayValue';
@@ -266,7 +269,23 @@ export const usePersistField = ({
           return;
         }
 
-        if (isDeeplyEqual(valueToPersist, currentValue)) {
+        // These editors discard unchanged drafts themselves. An earlier reply
+        // can put the same value in the store while another save is pending.
+        const checksOwnDraft =
+          fieldIsText ||
+          fieldIsEmails ||
+          fieldIsLinks ||
+          fieldIsPhones ||
+          fieldIsFullName ||
+          fieldIsAddress ||
+          fieldIsCurrency;
+        if (
+          isDeeplyEqual(valueToPersist, currentValue) &&
+          !(
+            checksOwnDraft &&
+            hasPendingFieldUpdate(objectMetadataItemId, recordId, fieldName)
+          )
+        ) {
           return;
         }
 
@@ -296,6 +315,7 @@ export const usePersistField = ({
     },
     [
       objectMetadataItem?.nameSingular,
+      objectMetadataItemId,
       objectMetadataItems,
       store,
       updateOneRecord,

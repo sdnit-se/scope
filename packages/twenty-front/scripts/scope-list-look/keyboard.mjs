@@ -314,69 +314,161 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(reads.length, 1);
   updates.length = 0;
 
-  // An older request held before it reaches the server must not overwrite a newer edit.
-  for (const mode of ['scope', 'table']) {
-    for (const failFirst of [false, true]) {
-      await open('people-narrow', mode);
-      const suffix = mode + (failFirst ? ' retry' : '');
-      const older = 'Earlier ' + suffix;
-      const newer = 'Later ' + suffix;
-      const other = 'Independent ' + suffix;
-      const saveTitle = async (row, title) => {
-        const field =
-          mode === 'table'
-            ? loadedTableRows
-                .nth(row)
-                .getByTestId('editable-cell-display-mode')
-                .nth(2)
-            : rows.nth(row).locator(':scope > div').nth(2);
-        await press('Escape', 'Escape');
+  // Delay the first two updates before they reach the server.
+  const holdEdits = async (id, failFirst = false) => {
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
+    const matches = (request) =>
+      isSave(request) && request.postDataJSON().variables.idToUpdate === id;
+    let count = 0;
+    const intercept = async (route) => {
+      if (!matches(route.request())) return route.fallback();
+      const index = count++;
+      await gates[index]?.promise;
+      return index === 0 && failFirst
+        ? route.fulfill({ json: { errors: [{ message: 'Save failed' }] } })
+        : route.fallback();
+    };
+    await page.route('**/graphql', intercept);
+    updates.length = 0;
+    return {
+      start: (save) => Promise.all([page.waitForRequest(matches), save()]),
+      next: async () => {
+        const second = page.waitForRequest(matches);
+        gates[0].resolve();
+        await second;
         await paint();
-        await page.mouse.move(10, 10);
-        await field.click({ position: { x: 10, y: 12 } });
-        await editor.fill(title);
-        await press('Enter');
-        await editing.waitFor({ state: 'detached' });
-      };
-      const titleOf = (request) =>
-        /mutation UpdateOnePerson/.test(request.postData()) &&
-        request.postDataJSON().variables.input.jobTitle;
-      const waitForSave = (title) =>
-        page.waitForResponse(
-          (response) => titleOf(response.request()) === title,
+      },
+      finish: async (total) => {
+        const last = page.waitForResponse(
+          (response) => matches(response.request()) && count === total,
         );
-      const gate = Promise.withResolvers();
-      const holdFirst = async (route) => {
-        if (titleOf(route.request()) !== older) return route.fallback();
-        await gate.promise;
-        return failFirst
-          ? route.fulfill({ json: { errors: [{ message: 'Save failed' }] } })
-          : route.fallback();
-      };
-      await page.route('**/graphql', holdFirst);
-      updates.length = 0;
-      const first = page.waitForRequest(
-        (request) => titleOf(request) === older,
-      );
-      await saveTitle(0, older);
-      const id = (await first).postDataJSON().variables.idToUpdate;
-      await saveTitle(0, newer);
-      await Promise.all([waitForSave(other), saveTitle(1, other)]);
-      assert.deepEqual(
-        updates.map((update) => update.input.jobTitle),
-        [older, other],
-      );
-      const second = waitForSave(newer);
-      gate.resolve();
-      await (await second).finished();
-      await page.unroute('**/graphql', holdFirst);
-      const { person: stored } = await graphql(
+        for (const gate of gates) gate.resolve();
+        await (await last).finished();
+        await paint();
+        await page.unroute('**/graphql', intercept);
+      },
+    };
+  };
+
+  for (const mode of ['scope', 'table']) {
+    const edit = async (row, title) => {
+      const field =
+        mode === 'table'
+          ? loadedTableRows
+              .nth(row)
+              .getByTestId('editable-cell-display-mode')
+              .nth(2)
+          : rows.nth(row).locator(':scope > div').nth(2);
+      await press('Escape', 'Escape');
+      await paint();
+      await page.mouse.move(10, 10);
+      await field.click({ position: { x: 10, y: 12 } });
+      await editor.waitFor();
+      if (title) await editor.fill(title);
+    };
+    const submit = async () => {
+      await press('Enter');
+      await editing.waitFor({ state: 'detached' });
+    };
+    for (const scenario of ['ordered', 'failed', 'repeat', 'untouched']) {
+      await open('people-narrow', mode);
+      const id =
+        mode === 'scope'
+          ? await firstId()
+          : (await loadedTableRows.first().getAttribute('data-testid')).slice(
+              'row-id-'.length,
+            );
+      const held = await holdEdits(id, scenario === 'failed');
+      const a = 'First ' + mode + scenario;
+      const b = 'Second ' + mode + scenario;
+      await edit(0, a);
+      await held.start(submit);
+      const expected = [a];
+      if (scenario === 'untouched') {
+        await edit(0);
+        await page.mouse.click(10, 10);
+        await editing.waitFor({ state: 'detached' });
+      } else {
+        await edit(0, b);
+        await submit();
+        expected.push(b);
+        if (scenario === 'repeat') {
+          // A's reply reaches the store between typing A again and saving it.
+          await edit(0, a);
+          await held.next();
+          await submit();
+          expected.push(a);
+        } else {
+          await edit(1, 'Independent ' + mode + scenario);
+          await Promise.all([
+            page.waitForResponse(
+              (response) =>
+                isSave(response.request()) &&
+                response.request().postDataJSON().variables.idToUpdate !== id,
+            ),
+            submit(),
+          ]);
+          assert.equal(updates.length, 2);
+          assert.notEqual(updates[1].idToUpdate, id);
+        }
+      }
+      await held.finish(expected.length);
+      const { person } = await graphql(
         'query ($id: UUID!) {person(filter:{id:{eq:$id}}){jobTitle}}',
         { id },
       );
-      assert.equal(stored.jobTitle, newer);
+      assert.equal(person.jobTitle, expected.at(-1));
+      assert.deepEqual(
+        updates
+          .filter((update) => update.idToUpdate === id)
+          .map((update) => update.input.jobTitle),
+        expected,
+      );
     }
   }
+
+  // Removing the second email while its add is pending is a real third edit.
+  const {
+    createPerson: { id: pendingId },
+  } = await graphql('mutation { createPerson(data:{position:-13000}) {id} }');
+  await open('people', 'table');
+  await page
+    .getByTestId('row-id-' + pendingId)
+    .getByTestId('editable-cell-display-mode')
+    .nth(1)
+    .click();
+  const held = await holdEdits(pendingId);
+  const primary = pendingId + '@example.org';
+  const additional = 'other-' + primary;
+  const addEmail = async (value) => {
+    await page.getByPlaceholder('Email', { exact: true }).fill(value);
+    await press('Enter');
+  };
+  await held.start(() => addEmail(primary));
+  await page.getByText('Add Email', { exact: true }).click();
+  await addEmail(additional);
+  await held.next();
+  await page.getByText(additional, { exact: true }).last().hover();
+  await page
+    .getByRole('button', { name: 'More options', exact: true })
+    .last()
+    .click();
+  await page.getByText('Delete', { exact: true }).last().click();
+  await page.mouse.click(10, 10);
+  await editing.waitFor({ state: 'detached' });
+  await held.finish(3);
+  assert.equal(updates.length, 3);
+  const { person: result } = await graphql(
+    'query ($id: UUID!) {person(filter:{id:{eq:$id}}){emails{primaryEmail additionalEmails}}}',
+    { id: pendingId },
+  );
+  assert.deepEqual(result.emails, {
+    primaryEmail: primary,
+    additionalEmails: [],
+  });
+  await graphql('mutation ($id: UUID!){deletePerson(id:$id){id}}', {
+    id: pendingId,
+  });
   updates.length = 0;
 
   // Multi-item inputs can submit again before the first response arrives.

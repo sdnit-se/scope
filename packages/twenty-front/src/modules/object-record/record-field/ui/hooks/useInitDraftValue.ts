@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { useStore } from 'jotai';
 
 import { FIELD_NOT_OVERWRITTEN_AT_DRAFT } from '@/object-record/constants/FieldsNotOverwrittenAtDraft';
+import { recordFieldInputStartedByTypingComponentState } from '@/object-record/record-field/ui/states/recordFieldInputStartedByTypingComponentState';
 import { recordFieldInputDraftValueComponentState } from '@/object-record/record-field/ui/states/recordFieldInputDraftValueComponentState';
 import { type FieldDefinition } from '@/object-record/record-field/ui/types/FieldDefinition';
 import { type FieldMetadata } from '@/object-record/record-field/ui/types/FieldMetadata';
@@ -35,6 +36,13 @@ export const useInitDraftValue = <FieldValue>() => {
       const draftValue = recordFieldInputDraftValueComponentState.atomFamily({
         instanceId: fieldComponentInstanceId,
       });
+
+      store.set(
+        recordFieldInputStartedByTypingComponentState.atomFamily({
+          instanceId: fieldComponentInstanceId,
+        }),
+        !isUndefined(value),
+      );
 
       if (
         isUndefined(value) ||

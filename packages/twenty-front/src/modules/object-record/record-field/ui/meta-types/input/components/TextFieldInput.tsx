@@ -11,7 +11,8 @@ import { useContext } from 'react';
 import { turnIntoUndefinedIfWhitespacesOnly } from '~/utils/string/turnIntoUndefinedIfWhitespacesOnly';
 
 export const TextFieldInput = () => {
-  const { fieldDefinition, draftValue, setDraftValue } = useTextField();
+  const { fieldDefinition, draftValue, getExitArgs, setDraftValue } =
+    useTextField();
 
   const { onEnter, onEscape, onClickOutside, onTab, onShiftTab } = useContext(
     FieldInputEventContext,
@@ -21,31 +22,7 @@ export const TextFieldInput = () => {
     RecordFieldComponentInstanceContext,
   );
 
-  const handleEnter = (newText: string) => {
-    onEnter?.({ newValue: newText.trim() });
-  };
-
-  const handleEscape = (newText: string) => {
-    onEscape?.({ newValue: newText.trim() });
-  };
-
-  const handleClickOutside = (
-    event: MouseEvent | TouchEvent,
-    newText: string,
-  ) => {
-    onClickOutside?.({
-      newValue: newText.trim(),
-      event,
-    });
-  };
-
-  const handleTab = (newText: string) => {
-    onTab?.({ newValue: newText.trim() });
-  };
-
-  const handleShiftTab = (newText: string) => {
-    onShiftTab?.({ newValue: newText.trim() });
-  };
+  const exit = (text: string) => getExitArgs(text, text.trim());
 
   const handleChange = (newText: string) => {
     setDraftValue(turnIntoUndefinedIfWhitespacesOnly(newText));
@@ -58,11 +35,13 @@ export const TextFieldInput = () => {
         placeholder={fieldDefinition.metadata.placeHolder}
         autoFocus
         value={draftValue ?? ''}
-        onClickOutside={handleClickOutside}
-        onEnter={handleEnter}
-        onEscape={handleEscape}
-        onShiftTab={handleShiftTab}
-        onTab={handleTab}
+        onClickOutside={(event, text) =>
+          onClickOutside?.({ ...exit(text), event })
+        }
+        onEnter={(text) => onEnter?.(exit(text))}
+        onEscape={(text) => onEscape?.(exit(text))}
+        onShiftTab={(text) => onShiftTab?.(exit(text))}
+        onTab={(text) => onTab?.(exit(text))}
         onChange={handleChange}
       />
     </FieldInputContainer>
