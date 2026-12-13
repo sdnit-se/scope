@@ -152,4 +152,45 @@ describe('useScopeListPhotos', () => {
     }
     expect(mockQuery).toHaveBeenCalledTimes(2);
   });
+
+  it('tries again after going offline only when a chip comes back', async () => {
+    mockQuery
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(answer('one', 'back'));
+    const photo = open().get('artist')!.get(record('one'))!;
+    const unmount = photo.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    unmount();
+    photo.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    expect(photo.getSnapshot()).toBe('back');
+  });
+
+  it('uses the new API names when the field and object keep their IDs', async () => {
+    open();
+    const artist = object('artist');
+    const renamed = {
+      ...artist,
+      nameSingular: 'performer',
+      namePlural: 'performers',
+      readableFields: artist.readableFields.map((field) =>
+        field.id === 'artist' ? { ...field, name: 'headshot' } : field,
+      ),
+    };
+    const node = { id: 'one', headshot: [{ fileId: 'new', url: 'current' }] };
+    mockQuery.mockResolvedValueOnce({
+      data: { performers: { edges: [{ node }] } },
+    });
+    const { result } = renderHook(() => useScopeListPhotos([renamed]));
+    const photo = result.current
+      .get('performer')!
+      .get({ id: 'one', headshot: [{ fileId: 'new' }] });
+    photo?.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    expect(photo?.getSnapshot()).toBe('current');
+    expect(mockQuery.mock.calls[0][0].query.loc.source.body).toContain(
+      'performers(',
+    );
+  });
 });

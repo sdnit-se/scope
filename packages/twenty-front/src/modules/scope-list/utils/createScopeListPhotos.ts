@@ -1,3 +1,4 @@
+import { ServerError } from '@apollo/client/errors';
 import { isNonEmptyString } from '@sniptt/guards';
 import { isDefined } from 'twenty-shared/utils';
 
@@ -28,10 +29,16 @@ export const createScopeListPhotos = (
     if (!batch.length) return;
     for (const photo of batch) photo.asked = true;
 
-    // A denied field or record should leave the initials in place, even on remount.
-    const images = await load([...new Set(batch.map(({ id }) => id))]).catch(
-      () => undefined,
-    );
+    const ids = [...new Set(batch.map(({ id }) => id))];
+    const images = await load(ids).catch((error: unknown) => {
+      // A failed fetch has no answer to cache. Let the next mount retry without looping while offline.
+      if (
+        error instanceof TypeError ||
+        (ServerError.is(error) && error.statusCode >= 500)
+      ) {
+        for (const photo of batch) photo.asked = false;
+      }
+    });
     for (const photo of batch) {
       const file = images?.get(photo.id);
       if (file?.fileId === photo.fileId && isNonEmptyString(file.url)) {

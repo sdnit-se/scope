@@ -54,8 +54,9 @@ export const useScopeListPhotos = (
         continue;
       }
 
+      const key = [field.id, nameSingular, namePlural, field.name].join(':');
       const images =
-        session.get(field.id) ??
+        session.get(key) ??
         createScopeListPhotos(field.name, async (ids) => {
           const { data } = await client.query<RecordGqlOperationFindManyResult>(
             {
@@ -77,7 +78,7 @@ export const useScopeListPhotos = (
             ]),
           );
         });
-      session.set(field.id, images);
+      session.set(key, images);
       photos.set(nameSingular, images);
     }
     return photos;
