@@ -160,13 +160,14 @@ const GENERATE_NOTE_SEEDS = (): NoteDataSeed[] => {
   for (let INDEX = 1; INDEX <= 1200; INDEX++) {
     const TEMPLATE_INDEX = (INDEX - 1) % PERSON_NOTE_TEMPLATES.length;
     const TEMPLATE = PERSON_NOTE_TEMPLATES[TEMPLATE_INDEX];
+    const CONTENT = `${TEMPLATE.content} Reference ${INDEX}.`;
 
     NOTE_SEEDS.push({
       id: NOTE_DATA_SEED_IDS[`ID_${INDEX}`],
       position: INDEX,
       title: TEMPLATE.title,
-      bodyV2Tiptap: BUILD_BODY_TIPTAP(TEMPLATE.content),
-      bodyV2Markdown: TEMPLATE.content,
+      bodyV2Tiptap: BUILD_BODY_TIPTAP(CONTENT),
+      bodyV2Markdown: CONTENT,
       createdBySource: 'MANUAL',
       createdByWorkspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.TIM,
       createdByName: 'Tim A',
@@ -181,13 +182,14 @@ const GENERATE_NOTE_SEEDS = (): NoteDataSeed[] => {
   for (let INDEX = 1201; INDEX <= 1800; INDEX++) {
     const TEMPLATE_INDEX = (INDEX - 1201) % COMPANY_NOTE_TEMPLATES.length;
     const TEMPLATE = COMPANY_NOTE_TEMPLATES[TEMPLATE_INDEX];
+    const CONTENT = `${TEMPLATE.content} Reference ${INDEX}.`;
 
     NOTE_SEEDS.push({
       id: NOTE_DATA_SEED_IDS[`ID_${INDEX}`],
       position: INDEX,
       title: TEMPLATE.title,
-      bodyV2Tiptap: BUILD_BODY_TIPTAP(TEMPLATE.content),
-      bodyV2Markdown: TEMPLATE.content,
+      bodyV2Tiptap: BUILD_BODY_TIPTAP(CONTENT),
+      bodyV2Markdown: CONTENT,
       createdBySource: 'MANUAL',
       createdByWorkspaceMemberId: WORKSPACE_MEMBER_DATA_SEED_IDS.TIM,
       createdByName: 'Tim A',
