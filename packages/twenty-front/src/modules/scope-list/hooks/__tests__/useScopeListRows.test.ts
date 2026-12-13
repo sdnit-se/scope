@@ -207,6 +207,64 @@ describe('useScopeListRows', () => {
     });
   });
 
+  it('refreshes a related name even when the row timestamp did not change', async () => {
+    const owner = {
+      name: 'owner',
+      type: 'RELATION',
+      relation: {
+        targetObjectMetadata: { id: 'person' },
+        targetFieldMetadata: { id: 'notes' },
+      },
+    } as FieldMetadataItem;
+    const answer = (name: string) => ({
+      rows: [
+        { id: 'one', owner: { id: 'same', name }, updatedAt: 'unchanged' },
+      ],
+      next: null,
+      withheld: [],
+      asOf: '2026-12-12T00:00:00Z',
+    });
+    const idle = { ...answer(''), rows: [], asOf: '2026-12-12T00:01:00Z' };
+    jest
+      .mocked(callScope)
+      .mockReset()
+      .mockResolvedValueOnce({
+        ...answer('Old'),
+        rows: [...answer('Old').rows, { id: 'two' }],
+      })
+      .mockResolvedValueOnce(idle)
+      .mockResolvedValueOnce(idle)
+      .mockResolvedValueOnce({ ...idle, asOf: '2026-12-12T00:02:00Z' })
+      .mockResolvedValueOnce(answer('New'));
+    const objectMetadataItem = { ...note, fields: [owner] };
+    const { result } = renderHook(() =>
+      useScopeListRows({
+        ...input,
+        objectMetadataItem,
+        fieldMetadataItems: [owner],
+      }),
+    );
+    await waitFor(() => expect(result.current.status).toBe('loaded'));
+    const before = result.current;
+    const poll = () =>
+      act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+    await poll();
+    expect(result.current).toBe(before);
+    expect(jest.mocked(callScope).mock.calls[2][1]).toMatchObject({
+      relatedSince: '2026-12-11T23:59:50.000Z',
+    });
+    await poll();
+    expect(callScope).toHaveBeenCalledTimes(5);
+    expect(jest.mocked(callScope).mock.calls[4][1]).toMatchObject({
+      relatedSince: '2026-12-12T00:00:50.000Z',
+    });
+    expect(result.current).toMatchObject({
+      rows: [{ cellByFieldName: { owner: { text: 'New' } } }, { id: 'two' }],
+    });
+  });
+
   it('reads back a bulk delete during loading, including deletions beyond the poll limit', async () => {
     const page = {
       rows: [{ id: 'last', title: 'Last' }],

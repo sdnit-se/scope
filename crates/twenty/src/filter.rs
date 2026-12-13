@@ -30,7 +30,7 @@ pub struct Binds {
 }
 
 impl Binds {
-    fn add(&mut self, bind: Bind) -> String {
+    pub(crate) fn add(&mut self, bind: Bind) -> String {
         self.values.push(bind);
         format!("${}", self.first + self.values.len())
     }
