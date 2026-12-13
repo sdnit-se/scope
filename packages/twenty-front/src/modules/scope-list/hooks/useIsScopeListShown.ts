@@ -14,7 +14,7 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { ViewType } from '@/views/types/ViewType';
 
-const DEFAULT_IS_SCOPE_LIST_ON = false;
+const DEFAULT_IS_SCOPE_LIST_ON = true;
 const STORAGE_KEY = doNotTranslate('twenty-scope-list');
 
 // Storage can be missing or blocked; the choice then lasts until the page reloads
@@ -99,6 +99,7 @@ export const useIsScopeListShown = (): boolean | undefined => {
     !hasRecordGroups &&
     currentRecordSorts.length <= 1 &&
     !isDefined(currentRecordSorts[0]?.subFieldName) &&
+    visibleRecordFields.length > 0 &&
     drawsEveryColumn
   );
 };

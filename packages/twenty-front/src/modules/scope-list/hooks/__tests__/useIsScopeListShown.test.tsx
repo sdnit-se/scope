@@ -11,7 +11,7 @@ import { ViewType } from '@/views/types/ViewType';
 
 jest.mock('@/object-record/record-index/contexts/RecordIndexContext', () => ({
   useRecordIndexContextOrThrow: () => ({
-    objectMetadataItem: { fields: [] },
+    objectMetadataItem: { fields: [{ id: 'name', type: 'TEXT' }] },
     recordIndexId: 'index',
   }),
 }));
@@ -28,15 +28,54 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 
 describe('useIsScopeListShown', () => {
-  beforeEach(() => {
+  const mockView = (
+    viewType: ViewType | undefined,
+    visibleFields = [{ fieldMetadataItemId: 'name' }],
+  ) => {
     jest
       .mocked(useAtomComponentSelectorValue)
       .mockImplementation((selector) =>
-        selector === hasRecordGroupsComponentSelector ? false : [],
+        selector === hasRecordGroupsComponentSelector ? false : visibleFields,
       );
+    jest
+      .mocked(useAtomComponentStateValue)
+      .mockImplementation((state) =>
+        state === currentRecordSortsComponentState ? [] : viewType,
+      );
+  };
+
+  it.each<[ViewType | undefined, boolean | undefined]>([
+    [undefined, undefined],
+    [ViewType.TABLE, true],
+    [ViewType.CALENDAR, false],
+    [ViewType.LIST, false],
+    [ViewType.KANBAN, false],
+  ])(
+    'without a browser choice, a %s view is drawn by the list: %s',
+    (viewType, isShown) => {
+      mockView(viewType);
+
+      const { result } = renderHook(() => useIsScopeListShown(), {
+        wrapper: MemoryRouter,
+      });
+
+      expect(result.current).toBe(isShown);
+    },
+  );
+
+  it('keeps the table when no columns are visible', () => {
+    mockView(ViewType.TABLE, []);
+
+    const { result } = renderHook(() => useIsScopeListShown(), {
+      wrapper: MemoryRouter,
+    });
+
+    expect(result.current).toBe(false);
   });
 
   it('leaves a later choice in another tab alone when the list redraws', () => {
+    mockView(ViewType.TABLE);
+
     const { rerender, unmount } = renderHook(() => useIsScopeListShown(), {
       wrapper,
     });
@@ -47,25 +86,4 @@ describe('useIsScopeListShown', () => {
     unmount();
     localStorage.removeItem('twenty-scope-list');
   });
-
-  it.each([
-    [undefined, undefined],
-    [ViewType.TABLE, true],
-    [ViewType.CALENDAR, false],
-    [ViewType.LIST, false],
-    [ViewType.KANBAN, false],
-  ])(
-    'with the list switched on, a %s view is drawn by the list: %s',
-    (viewType, isShown) => {
-      jest
-        .mocked(useAtomComponentStateValue)
-        .mockImplementation((state) =>
-          state === currentRecordSortsComponentState ? [] : viewType,
-        );
-
-      const { result } = renderHook(() => useIsScopeListShown(), { wrapper });
-
-      expect(result.current).toBe(isShown);
-    },
-  );
 });

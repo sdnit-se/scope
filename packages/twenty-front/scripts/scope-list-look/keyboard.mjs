@@ -1,18 +1,66 @@
 import assert from 'node:assert/strict';
 import { signIn } from './seed.mjs';
 
-export const checkKeyboard = async ({ context, graphql, origin, views }) => {
+const localPage = async (context, origin) => {
   const page = await context.newPage();
+  await page.route('**/*', (route) => {
+    return route.request().url().startsWith(origin)
+      ? route.continue()
+      : route.abort();
+  });
+  return page;
+};
+
+export const checkListChoice = async ({ context, origin, views }) => {
+  const page = await localPage(context, origin);
+  const url = (key) => {
+    const { plural, viewId } = views.find((view) => view.key === key);
+    return `${origin}/objects/${plural}?viewId=${viewId}`;
+  };
+  const choice = () =>
+    page.evaluate(() => localStorage.getItem('twenty-scope-list'));
+  const list = page.locator('[data-scope-list-row]').first();
+  const table = page
+    .locator('[data-testid^="row-id-"]')
+    .getByTestId('editable-cell-display-mode')
+    .first();
+
+  await page.goto(url('projects-b'));
+  await list.waitFor();
+  assert.equal(await choice(), null);
+
+  await page.goto(url('projects-b') + '&list=table');
+  await table.waitFor();
+  assert.equal(await choice(), 'table');
+  await page.goto(url('projects-b'));
+  await table.waitFor();
+  await page.reload();
+  await table.waitFor();
+  await page.goto(url('people-narrow'));
+  await table.waitFor();
+  assert.equal(await list.count(), 0);
+
+  await page.goto(url('people-narrow') + '&list=scope');
+  await list.waitFor();
+  assert.equal(await choice(), 'on');
+
+  await page.goto(url('projects-no-columns'));
+  const tableWrapper = page.locator(
+    '[id^="scroll-wrapper-record-table-scroll-"]',
+  );
+  await tableWrapper.or(list).waitFor();
+  assert.equal(await tableWrapper.count(), 1);
+  assert.equal(await list.count(), 0);
+  await page.close();
+};
+
+export const checkKeyboard = async ({ context, graphql, origin, views }) => {
+  const page = await localPage(context, origin);
   const updates = [];
   page.on('request', (request) => {
     if (/mutation UpdateOne(Person|Project|Company)/.test(request.postData())) {
       updates.push(request.postDataJSON().variables);
     }
-  });
-  await page.route('**/*', (route) => {
-    return route.request().url().startsWith(origin)
-      ? route.continue()
-      : route.abort();
   });
   const rows = page.locator('[data-scope-list-row]');
   const tableRows = page.locator('[data-testid^="row-id-"]');
@@ -122,19 +170,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await page.getByText('New Email', { exact: true }).waitFor();
     assert.equal(await editing.count(), 0);
   }
-
-  // The explicit table choice survives a fresh document without a list parameter.
-  await open('projects-b', 'table');
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('twenty-scope-list')),
-    'table',
-  );
-  const nextView = views.find((view) => view.key === 'people-narrow');
-  await page.goto(`${origin}/objects/people?viewId=${nextView.viewId}`);
-  await loadedTableRows.first().waitFor();
-  await page.reload();
-  await loadedTableRows.first().waitFor();
-  assert.equal(await rows.count(), 0);
 
   // The table matches both X and Shift+X here. Suppressing only the first turns two ticks into a range.
   await open('people-narrow', 'table');
