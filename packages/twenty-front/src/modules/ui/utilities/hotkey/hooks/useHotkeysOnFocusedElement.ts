@@ -3,6 +3,7 @@ import { pendingHotkeyState } from '@/ui/utilities/hotkey/states/internal/pendin
 import { isKeyboardEventComposing } from '@/ui/utilities/hotkey/utils/isKeyboardEventComposing';
 import { useAtomState } from '@/ui/utilities/state/jotai/hooks/useAtomState';
 import { useHotkeys } from 'react-hotkeys-hook';
+import { Key } from 'ts-key-enum';
 import {
   type HotkeyCallback,
   type Keys,
@@ -49,7 +50,12 @@ export const useHotkeysOnFocusedElement = ({
   return useHotkeys(
     keys,
     (keyboardEvent, hotkeysEvent) => {
-      if (isKeyboardEventComposing(keyboardEvent)) {
+      // A modifier pressed while Enter is held must not submit the input Enter just opened.
+      if (
+        isKeyboardEventComposing(keyboardEvent) ||
+        (hotkeysEvent.keys?.includes('enter') &&
+          keyboardEvent.key !== Key.Enter)
+      ) {
         return;
       }
 

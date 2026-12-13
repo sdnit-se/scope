@@ -1,120 +1,134 @@
-import { useStore } from 'jotai';
-import { useContext, useEffect, useState } from 'react';
+import { useAtomValue, useStore } from 'jotai';
+import { useContext, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isDefined } from 'twenty-shared/utils';
+import { isDefined, isPlainObject } from 'twenty-shared/utils';
 
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
-import { useLazyFindOneRecord } from '@/object-record/hooks/useLazyFindOneRecord';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
-import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
-import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
-import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
+import { useLazyFindOneRecord } from '@/object-record/hooks/useLazyFindOneRecord';
 import { useRelevantRecordsGqlFields } from '@/object-record/record-field/hooks/useRelevantRecordsGqlFields';
+import { useListenToObjectRecordOperationBrowserEvent } from '@/browser-event/hooks/useListenToObjectRecordOperationBrowserEvent';
+import { useToggleEditOnlyInput } from '@/object-record/record-field/ui/hooks/useToggleEditOnlyInput';
+import { RecordFieldComponentInstanceContext } from '@/object-record/record-field/ui/states/contexts/RecordFieldComponentInstanceContext';
+import { isFieldBoolean } from '@/object-record/record-field/ui/types/guards/isFieldBoolean';
+import { isFieldMorphRelationManyToOne } from '@/object-record/record-field/ui/types/guards/isFieldMorphRelationManyToOne';
+import { isFieldRelationManyToOne } from '@/object-record/record-field/ui/types/guards/isFieldRelationManyToOne';
+import { useSingleRecordPickerSearch } from '@/object-record/record-picker/single-record-picker/hooks/useSingleRecordPickerSearch';
+import { getSingleRecordPickerSelectableListId } from '@/object-record/record-picker/single-record-picker/utils/getSingleRecordPickerSelectableListId';
+import { useSelectableList } from '@/ui/layout/selectable-list/hooks/useSelectableList';
+import { isFieldInputOnly } from '@/object-record/record-field/ui/types/guards/isFieldInputOnly';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
-import { useRecordRestrictedFieldNames } from '@/object-record/record-store/hooks/useRecordRestrictedFieldNames';
 import { useUpsertRecordsInStore } from '@/object-record/record-store/hooks/useUpsertRecordsInStore';
+import { useRecordRestrictedFieldNames } from '@/object-record/record-store/hooks/useRecordRestrictedFieldNames';
 import { RecordTableComponentInstance } from '@/object-record/record-table/components/RecordTableComponentInstance';
 import { RecordTableContextProvider } from '@/object-record/record-table/components/RecordTableContextProvider';
 import { TABLE_Z_INDEX } from '@/object-record/record-table/constants/TableZIndex';
-import {
-  RecordTableBodyContextValueProvider,
-  useRecordTableBodyContextOrThrow,
-} from '@/object-record/record-table/contexts/RecordTableBodyContext';
+import { RecordTableBodyContextValueProvider } from '@/object-record/record-table/contexts/RecordTableBodyContext';
 import { RecordTableCellContext } from '@/object-record/record-table/contexts/RecordTableCellContext';
 import { useRecordTableContextOrThrow } from '@/object-record/record-table/contexts/RecordTableContext';
 import { RecordTableRowContextProvider } from '@/object-record/record-table/contexts/RecordTableRowContext';
-import { useLeaveTableFocus } from '@/object-record/record-table/hooks/internal/useLeaveTableFocus';
 import { RecordTableCellEditMode } from '@/object-record/record-table/record-table-cell/components/RecordTableCellEditMode';
 import { RecordTableCellFieldContextWrapper } from '@/object-record/record-table/record-table-cell/components/RecordTableCellFieldContextWrapper';
 import { RecordTableCellFieldInput } from '@/object-record/record-table/record-table-cell/components/RecordTableCellFieldInput';
 import { RecordTableCellHoveredPortalContent } from '@/object-record/record-table/record-table-cell/components/RecordTableCellHoveredPortalContent';
 import { RecordTableCellPortalRootContainer } from '@/object-record/record-table/record-table-cell/components/RecordTableCellPortalRootContainer';
 import { useCloseRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/internal/useCloseRecordTableCell';
+import { useOpenRecordTableCellFromCell } from '@/object-record/record-table/record-table-cell/hooks/useOpenRecordTableCellFromCell';
 import { useOpenRecordTableCell } from '@/object-record/record-table/record-table-cell/hooks/useOpenRecordTableCell';
 import { recordTableCellEditModePositionComponentState } from '@/object-record/record-table/states/recordTableCellEditModePositionComponentState';
+import { recordTableRowIndexOfRecordComponentFamilySelector } from '@/object-record/record-table/states/selectors/recordTableRowIndexOfRecordComponentFamilySelector';
+import { type MoveFocusDirection } from '@/object-record/record-table/types/MoveFocusDirection';
+
+import { isDeeplyEqual } from '~/utils/isDeeplyEqual';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
-import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
+import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
+import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
+import { useAtomComponentFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentFamilySelectorValue';
+import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateCallbackState';
 
 type ScopeListCellEditorProps = {
   cell: ScopeListCellClick;
+  row: ScopeListRow;
+  canOpen: () => boolean;
+  onMoveFocus: (direction: MoveFocusDirection) => void;
   // Names its click, so a click that has since been replaced cannot close the editor that replaced it
   onDone: (cell: ScopeListCellClick) => void;
 };
 
-type ScopeListCellEditModeProps = ScopeListCellEditorProps;
+type ScopeListCellEditModeProps = Pick<
+  ScopeListCellEditorProps,
+  'cell' | 'onDone'
+>;
 
-// Each click is read and opened once, also where StrictMode runs a mount effect twice with the same click
-const readClicks = new WeakSet<ScopeListCellClick>();
+// StrictMode mounts twice, but a Boolean must toggle once.
 const openedClicks = new WeakSet<ScopeListCellClick>();
 
 export const hasScopeListCellEditorOpened = (cell: ScopeListCellClick) =>
   openedClicks.has(cell);
 
-type ScopeListCellEditorContextsProps = ScopeListCellEditorProps;
-
-// Opens the clicked cell as the table's click does, once its field context is known: the table's rules decide
-// whether it opens the record, an editor, or nothing; a boolean toggles, as the table's inline input does
 const ScopeListCellEditMode = ({
   cell,
   onDone,
 }: ScopeListCellEditModeProps) => {
   const store = useStore();
-  const { recordTableId } = useRecordTableContextOrThrow();
-  const { onOpenTableCell } = useRecordTableBodyContextOrThrow();
-  const { recordId, fieldDefinition, isRecordFieldReadOnly } =
-    useContext(FieldContext);
+  const { openTableCell } = useOpenRecordTableCellFromCell();
+  const { fieldDefinition, isRecordFieldReadOnly } = useContext(FieldContext);
   const toggleEditOnlyInput = useToggleEditOnlyInput();
-  const recordTableCellEditModePosition = useAtomComponentStateValue(
+  const editPosition = useAtomComponentStateCallbackState(
     recordTableCellEditModePositionComponentState,
   );
-  useEffect(() => {
-    if (openedClicks.has(cell)) {
-      return;
+  const position = useAtomValue(editPosition);
+  const inputId = useAvailableComponentInstanceIdOrThrow(
+    RecordFieldComponentInstanceContext,
+  );
+  const { closeTableCell } = useCloseRecordTableCell(inputId);
+  const { resetSelectedItem } = useSelectableList(
+    getSingleRecordPickerSelectableListId(inputId),
+  );
+  const { resetSearchFilter } = useSingleRecordPickerSearch(inputId);
+  const closeOnUnmount = useEffectEvent(() => {
+    // Removing a picker bypasses its Escape handler. A retained highlight would turn Enter into a choice.
+    if (
+      isFieldRelationManyToOne(fieldDefinition) ||
+      isFieldMorphRelationManyToOne(fieldDefinition)
+    ) {
+      resetSelectedItem();
+      resetSearchFilter();
     }
+    closeTableCell();
+  });
+  useLayoutEffect(() => {
+    if (isDefined(position)) return () => closeOnUnmount();
+  }, [position]);
 
+  useLayoutEffect(() => {
+    if (openedClicks.has(cell)) return;
     openedClicks.add(cell);
 
-    if (isFieldInputOnly(fieldDefinition)) {
-      if (!isRecordFieldReadOnly && isFieldBoolean(fieldDefinition)) {
-        toggleEditOnlyInput();
-      }
+    if (!cell.element.isConnected) return onDone(cell);
 
+    if (isFieldInputOnly(fieldDefinition)) {
+      if (!isRecordFieldReadOnly && isFieldBoolean(fieldDefinition))
+        toggleEditOnlyInput();
       return onDone(cell);
     }
 
-    onOpenTableCell({
-      cellPosition: { row: cell.rowIndex, column: cell.columnIndex },
-      recordId,
-      fieldDefinition,
-      isReadOnly: isRecordFieldReadOnly,
-      isNavigating: false,
-    });
+    openTableCell();
 
-    const isEditing = isDefined(
-      store.get(
-        recordTableCellEditModePositionComponentState.atomFamily({
-          instanceId: recordTableId,
-        }),
-      ),
-    );
-
-    if (!isEditing) {
-      onDone(cell);
-    }
+    if (!isDefined(store.get(editPosition))) onDone(cell);
   }, [
     cell,
-    recordId,
     fieldDefinition,
     isRecordFieldReadOnly,
-    recordTableId,
+    editPosition,
     store,
     toggleEditOnlyInput,
-    onOpenTableCell,
+    openTableCell,
     onDone,
   ]);
 
-  if (!isDefined(recordTableCellEditModePosition)) {
+  if (!isDefined(position)) {
     return null;
   }
 
@@ -134,9 +148,15 @@ const ScopeListCellEditMode = ({
   );
 };
 
+type ScopeListCellEditorContextsProps = Omit<
+  ScopeListCellEditorProps,
+  'row' | 'canOpen'
+>;
+
 const ScopeListCellEditorContexts = ({
   cell,
   onDone,
+  onMoveFocus,
 }: ScopeListCellEditorContextsProps) => {
   const { recordTableId, objectMetadataItem, visibleRecordFields } =
     useRecordTableContextOrThrow();
@@ -146,28 +166,29 @@ const ScopeListCellEditorContexts = ({
     objectMetadataId: objectMetadataItem.id,
   });
   const { openTableCell } = useOpenRecordTableCell(recordTableId);
-  const { closeTableCell } = useCloseRecordTableCell();
-  const leaveTableFocus = useLeaveTableFocus(recordTableId);
 
-  const recordField = visibleRecordFields.find(
+  const columnIndex = visibleRecordFields.findIndex(
     (field) => field.fieldMetadataItemId === cell.fieldMetadataItemId,
   );
 
-  if (!isDefined(recordField)) {
-    return null;
-  }
+  const recordField = visibleRecordFields[columnIndex];
+  const rowIndex = useAtomComponentFamilySelectorValue(
+    recordTableRowIndexOfRecordComponentFamilySelector,
+    cell.recordId,
+  );
+  const invalid = !isDefined(rowIndex) || !isDefined(recordField);
+  useLayoutEffect(() => {
+    if (invalid) onDone(cell);
+  }, [invalid, cell, onDone]);
+
+  if (invalid) return null;
 
   return (
     <RecordTableBodyContextValueProvider
       value={{
         onOpenTableCell: openTableCell,
-        // The list has no focused cell to leave behind, so closing also leaves the table's focus
-        onCloseTableCell: () => {
-          closeTableCell();
-          leaveTableFocus();
-          onDone(cell);
-        },
-        onMoveFocus: () => undefined,
+        onCloseTableCell: () => onDone(cell),
+        onMoveFocus,
         onMoveHoverToCurrentCell: () => undefined,
         openRecordContextMenu: () => undefined,
       }}
@@ -185,9 +206,7 @@ const ScopeListCellEditorContexts = ({
           isRecordReadOnly,
         }}
       >
-        <RecordTableCellContext.Provider
-          value={{ recordField, columnIndex: cell.columnIndex }}
-        >
+        <RecordTableCellContext.Provider value={{ recordField, columnIndex }}>
           <RecordTableCellFieldContextWrapper recordField={recordField}>
             <ScopeListCellEditMode cell={cell} onDone={onDone} />
           </RecordTableCellFieldContextWrapper>
@@ -197,18 +216,54 @@ const ScopeListCellEditorContexts = ({
   );
 };
 
-// One clicked cell at a time is handed to the table's own editor, under the table's own contexts. The editor reads
-// the record from the record store, which the list does not fill, so the record is read first, with the table's fields.
 export const ScopeListCellEditor = ({
+  canOpen,
   cell,
+  row,
   onDone,
+  onMoveFocus,
 }: ScopeListCellEditorProps) => {
   const {
     recordIndexId,
     objectNameSingular,
     objectMetadataItem,
     viewBarInstanceId,
+    fieldMetadataItemByFieldMetadataItemId: fields,
   } = useRecordIndexContextOrThrow();
+  const field = fields[cell.fieldMetadataItemId]?.name;
+  const value = row.cellByFieldName[field]?.value;
+  const [previous, setPrevious] = useState(value);
+  const [expected, setExpected] = useState<Record<string, unknown>>();
+
+  // A multi-item editor can already hold the next draft when the previous save reaches the list.
+  useListenToObjectRecordOperationBrowserEvent({
+    objectMetadataItemId: objectMetadataItem.id,
+    onObjectRecordOperationBrowserEvent: ({ operation }) => {
+      if (operation.type !== 'update-one') return;
+      const { recordId, updatedFields, updatedRecord } =
+        operation.result.updateInput;
+      // Server events include the full record. Only a local submission explains our own change.
+      if (recordId === cell.recordId && !updatedRecord) {
+        const change = updatedFields.find((update) => field in update);
+        if (change) setExpected(change);
+      }
+    },
+  });
+  useLayoutEffect(() => {
+    if (isDeeplyEqual(previous, value)) return;
+    const fieldValue = expected?.[field];
+    // The list omits empty parts of a composite value.
+    const matchesEditor =
+      isPlainObject(value) && isPlainObject(fieldValue)
+        ? Object.keys(value).every((key) =>
+            isDeeplyEqual(value[key], fieldValue[key]),
+          )
+        : isDeeplyEqual(value, fieldValue);
+    if (!expected || !matchesEditor) return onDone(cell);
+    setPrevious(value);
+    setExpected(undefined);
+  }, [value, previous, expected, field, cell, onDone]);
+
   const recordGqlFields = useRelevantRecordsGqlFields({ objectMetadataItem });
   const { findOneRecord } = useLazyFindOneRecord({
     objectNameSingular,
@@ -216,27 +271,32 @@ export const ScopeListCellEditor = ({
     fetchPolicy: 'network-only',
   });
   const { upsertRecordsInStore } = useUpsertRecordsInStore();
-  const [isRecordRead, setIsRecordRead] = useState(false);
+  const [opened, setOpened] = useState<ScopeListCellClick>();
+  const read = useEffectEvent(findOneRecord);
+  const stillVisible = useEffectEvent(canOpen);
 
-  useEffect(() => {
-    if (readClicks.has(cell)) {
-      return;
-    }
-
-    readClicks.add(cell);
-    findOneRecord({
+  useLayoutEffect(() => {
+    // Another view's record can omit the field being opened.
+    let current = true;
+    read({
       objectRecordId: cell.recordId,
       onCompleted: (record) => {
-        upsertRecordsInStore({ partialRecords: [record], recordGqlFields });
-        setIsRecordRead(true);
+        if (!current) return;
+        if (!stillVisible()) return onDone(cell);
+        upsertRecordsInStore({ partialRecords: [record] });
+        // The list can still be one poll behind the record we are about to show.
+        setExpected(record);
+        setOpened(cell);
       },
-    }).catch(() => onDone(cell));
-  }, [cell, recordGqlFields, findOneRecord, upsertRecordsInStore, onDone]);
+    }).catch(() => {
+      if (current) onDone(cell);
+    });
+    return () => {
+      current = false;
+    };
+  }, [cell, onDone, upsertRecordsInStore]);
 
-  if (!isRecordRead) {
-    return null;
-  }
-
+  if (opened !== cell) return null;
   return (
     <RecordTableComponentInstance recordTableId={recordIndexId}>
       <RecordTableContextProvider
@@ -244,7 +304,11 @@ export const ScopeListCellEditor = ({
         viewBarId={viewBarInstanceId}
         objectNameSingular={objectNameSingular}
       >
-        <ScopeListCellEditorContexts cell={cell} onDone={onDone} />
+        <ScopeListCellEditorContexts
+          cell={cell}
+          onDone={onDone}
+          onMoveFocus={onMoveFocus}
+        />
       </RecordTableContextProvider>
     </RecordTableComponentInstance>
   );

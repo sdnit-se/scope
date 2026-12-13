@@ -11,7 +11,10 @@ import { useAtomComponentStateCallbackState } from '@/ui/utilities/state/jotai/h
 import { useStore } from 'jotai';
 import { isDefined } from 'twenty-shared/utils';
 
-export const useRecordTableMoveFocusedCell = (recordTableId?: string) => {
+export const useRecordTableMoveFocusedCell = (
+  recordTableId?: string,
+  columnCount?: number,
+) => {
   const { focusRecordTableCell } = useFocusRecordTableCell(recordTableId);
 
   const focusPosition = useAtomComponentStateCallbackState(
@@ -79,7 +82,8 @@ export const useRecordTableMoveFocusedCell = (recordTableId?: string) => {
       return;
     }
 
-    const numberOfRecordFields = store.get(currentRecordFields).length;
+    const numberOfRecordFields =
+      columnCount ?? store.get(currentRecordFields).length;
 
     const currentColumnIndex = currentFocusPosition.column;
     const currentRowIndex = currentFocusPosition.row;
@@ -114,6 +118,7 @@ export const useRecordTableMoveFocusedCell = (recordTableId?: string) => {
     store,
     focusPosition,
     currentRecordFields,
+    columnCount,
     focusRecordTableCell,
   ]);
 
@@ -124,7 +129,8 @@ export const useRecordTableMoveFocusedCell = (recordTableId?: string) => {
       return;
     }
 
-    const numberOfRecordFields = store.get(currentRecordFields).length;
+    const numberOfRecordFields =
+      columnCount ?? store.get(currentRecordFields).length;
 
     const currentColumnIndex = currentFocusPosition.column;
     const currentRowIndex = currentFocusPosition.row;
@@ -152,7 +158,13 @@ export const useRecordTableMoveFocusedCell = (recordTableId?: string) => {
         column: numberOfRecordFields - 1,
       });
     }
-  }, [currentRecordFields, focusPosition, focusRecordTableCell, store]);
+  }, [
+    columnCount,
+    currentRecordFields,
+    focusPosition,
+    focusRecordTableCell,
+    store,
+  ]);
 
   const moveFocus = (direction: MoveFocusDirection) => {
     switch (direction) {

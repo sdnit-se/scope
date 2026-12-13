@@ -168,6 +168,8 @@ const VIEWS = [
       ['name', 133],
       ['company', 133],
       ['jobTitle', 133],
+      // Tab must wrap past hidden fields.
+      ['emails', 133, false],
     ],
   },
   {
@@ -316,6 +318,17 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
   }
   objects = (await metadata(objectsQuery)).objects.edges.map(
     (edge) => edge.node,
+  );
+
+  // A single-address field closes on Enter, so it cannot exercise successive saves in one editor.
+  await metadata(
+    'mutation ($id: UUID!, $update: UpdateFieldInput!) { updateOneField(input:{id:$id,update:$update}) { id } }',
+    {
+      id: object('person').fields.edges.find(
+        ({ node }) => node.name === 'emails',
+      ).node.id,
+      update: { settings: { maxNumberOfValues: 3 } },
+    },
   );
 
   // Companies, the long names first, at the top of every list
@@ -533,7 +546,10 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
         },
       },
     );
-    for (const [position, [name, size]] of view.columns.entries()) {
+    for (const [
+      position,
+      [name, size, isVisible = true],
+    ] of view.columns.entries()) {
       await metadata(
         'mutation ($input: CreateViewFieldInput!) { createViewField(input: $input) { id } }',
         {
@@ -541,7 +557,7 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
             viewId: createView.id,
             fieldMetadataId: fieldId(name),
             position,
-            isVisible: true,
+            isVisible,
             size,
           },
         },
