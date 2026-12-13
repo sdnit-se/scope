@@ -4,13 +4,16 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
+import { type ScopeListRowsState } from '@/scope-list/hooks/useScopeListRows';
 import { type ScopeListMatch } from '@/scope-list/types/ScopeListRow';
 import { callScope } from '@/scope-list/utils/callScope';
 import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { viewBarSearchDraftComponentState } from '@/views/states/viewBarSearchDraftComponentState';
 import { type SearchMatch, type SearchRecords } from '~/generated/scope';
 
-export const useScopeListSearch = (enabled: boolean) => {
+export const useScopeListSearch = (rowsState: ScopeListRowsState) => {
+  const enabled = rowsState.status !== 'failed';
+  const revision = rowsState.status === 'loaded' ? rowsState.revision : 0;
   const { objectMetadataItem } = useRecordIndexContextOrThrow();
   const object = objectMetadataItem.nameSingular;
   const anyFieldFilterValue = useAtomComponentStateValue(
@@ -34,6 +37,7 @@ export const useScopeListSearch = (enabled: boolean) => {
 
   const [answer, setAnswer] = useState<{
     request: SearchRecords;
+    revision: number;
     matches?: SearchMatch[];
   }>();
 
@@ -47,14 +51,15 @@ export const useScopeListSearch = (enabled: boolean) => {
     ]);
     callScope('records.search', request, signal)
       .then(({ matches }) => {
-        if (!controller.signal.aborted) setAnswer({ request, matches });
+        if (!controller.signal.aborted)
+          setAnswer({ request, revision, matches });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setAnswer({ request });
+        if (!controller.signal.aborted) setAnswer({ request, revision });
       });
 
     return () => controller.abort();
-  }, [request]);
+  }, [request, revision]);
 
   const current = answer?.request === request ? answer : undefined;
   const matches = useMemo(() => {
@@ -73,10 +78,12 @@ export const useScopeListSearch = (enabled: boolean) => {
     return hits;
   }, [current, objectMetadataItem.readableFields]);
 
+  const fresh = current?.revision === revision;
+
   return {
     search,
     matches,
-    failed: isDefined(current) && !isDefined(current.matches),
-    complete: !search || isDefined(current?.matches),
+    failed: fresh && !isDefined(current.matches),
+    complete: !search || (fresh && isDefined(current.matches)),
   };
 };
