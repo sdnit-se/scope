@@ -425,6 +425,24 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
         expected,
       );
     }
+
+    // A key that opens the editor is itself an edit.
+    if (mode === 'table') {
+      await edit(0);
+      await press('Escape');
+      await editing.waitFor({ state: 'detached' });
+      await paint();
+      await press('q');
+      assert.equal(await editor.inputValue(), 'q');
+      const [savedTitle] = await Promise.all([
+        page.waitForResponse((response) => isSave(response.request())),
+        submit(),
+      ]);
+      assert.equal(
+        savedTitle.request().postDataJSON().variables.input.jobTitle,
+        'q',
+      );
+    }
   }
 
   // Removing the second email while its add is pending is a real third edit.
