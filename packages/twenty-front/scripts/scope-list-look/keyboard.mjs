@@ -178,6 +178,40 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(headcount, '27');
   assert.match(reads.at(-1).postDataJSON().query, /headcount/);
 
+  // Escape cancels the draft, including a multi-select toggle that hasn't been submitted.
+  for (const mode of ['table', 'scope']) {
+    const edit = async (column) => {
+      const field =
+        mode === 'table'
+          ? loadedTableRows
+              .first()
+              .getByTestId('editable-cell-display-mode')
+              .nth(column)
+          : cell(column);
+      await field.click({ position: { x: 3, y: 9 } });
+      await editing.waitFor();
+    };
+    const cancel = async () => {
+      await press('Escape');
+      await editing.waitFor({ state: 'detached' });
+      await checkNoEdit();
+    };
+    await open('people-narrow', mode);
+    await edit(2);
+    const original = await editor.inputValue();
+    await editor.fill('Discard this');
+    await cancel();
+    await press('Enter');
+    assert.equal(await editor.inputValue(), original);
+    await cancel();
+
+    await open('projects-a', mode);
+    await edit(6);
+    await page.getByPlaceholder('Search', { exact: true }).last().waitFor();
+    await page.getByText('Alpha', { exact: true }).last().click();
+    await cancel();
+  }
+
   // The same read and editor, even when the previous activation populated the store.
   await open('people-narrow');
   const person = await firstId();
@@ -333,6 +367,10 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
       },
     ],
   );
+  await press('Escape');
+  await editing.waitFor({ state: 'detached' });
+  await paint();
+  assert.equal(updates.length, 2);
   updates.length = 0;
 
   console.log(
@@ -595,7 +633,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   const bottom = page.locator(
     `[data-scope-list-row][style*="top: ${24 * 33}px"]`,
   );
-  const bottomId = await bottom.getAttribute('data-scope-list-row');
   await bottom.locator(':scope > div').nth(2).click();
   await editor.fill('Solaro');
   await page.evaluate(() => {
@@ -625,10 +662,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('Escape');
   await editing.waitFor({ state: 'detached' });
   await paint();
-  assert.deepEqual(updates, [
-    { idToUpdate: bottomId, input: { jobTitle: 'Solaro' } },
-  ]);
-  updates.length = 0;
+  assert.deepEqual(updates, []);
   await page.unroute('**/scope/api/records.find');
 
   const size = page.viewportSize();
@@ -740,13 +774,11 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await press('ArrowUp', 'Enter');
   await editor.fill('');
   await press('Escape');
-  await rows
-    .first()
-    .getByText('X', { exact: true })
-    .waitFor({ state: 'detached' });
+  await editing.waitFor({ state: 'detached' });
+  await rows.first().getByText('X', { exact: true }).waitFor();
   assert.deepEqual(
     updates.map(({ idToUpdate, input }) => [idToUpdate, input.jobTitle]),
-    ['xerox', 'X', ''].map((value) => [id, value]),
+    ['xerox', 'X'].map((value) => [id, value]),
   );
   await press('Escape');
   await at(0);
@@ -786,7 +818,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await page.getByTestId('editable-cell-edit-mode-container').count(),
     0,
   );
-  assert.equal(updates.length, 3);
+  assert.equal(updates.length, 2);
   await press('Escape');
   await at(0);
   const first = await rows.first().getAttribute('data-scope-list-row');

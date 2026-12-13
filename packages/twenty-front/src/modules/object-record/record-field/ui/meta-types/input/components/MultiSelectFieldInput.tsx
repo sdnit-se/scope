@@ -17,19 +17,19 @@ export const MultiSelectFieldInput = () => {
     fieldDefinition.fieldMetadataId,
   );
 
-  const { onSubmit, onEnter } = useContext(FieldInputEventContext);
+  const { onSubmit, onEnter, onEscape } = useContext(FieldInputEventContext);
 
   const handleOptionSelected = (newDraftValue: FieldMultiSelectValue) => {
     setDraftValue(newDraftValue);
   };
 
-  const handleCancel = () => {
+  const handleSubmit = () => {
     onSubmit?.({ newValue: draftValue });
   };
 
   const handleEnter = () => {
     if (!isDefined(onEnter)) {
-      handleCancel();
+      handleSubmit();
       return;
     }
 
@@ -37,7 +37,16 @@ export const MultiSelectFieldInput = () => {
   };
 
   return (
-    <FieldInputDropdown value={draftValue} onDismiss={handleCancel} multiple>
+    <FieldInputDropdown
+      value={draftValue}
+      onDismiss={handleSubmit}
+      onEscape={
+        isDefined(onEscape)
+          ? () => onEscape({ newValue: draftValue })
+          : undefined
+      }
+      multiple
+    >
       <MultiSelectInput
         onEnter={handleEnter}
         options={fieldDefinition.metadata.options}
