@@ -1,3 +1,13 @@
+import { useLingui } from '@lingui/react';
+import { useState } from 'react';
+import { getLocaleTextDirection } from 'twenty-shared/translations';
+import { useIsMobile } from 'twenty-ui/utilities';
+import { RecordColumnResizeHandle } from '@/object-record/record-index/components/RecordColumnResizeHandle';
+import { getRecordColumnResizeOffset } from '@/object-record/record-index/utils/getRecordColumnResizeOffset';
+import { useUpdateRecordField } from '@/object-record/record-field/hooks/useUpdateRecordField';
+import { useSaveRecordFields } from '@/views/hooks/useSaveRecordFields';
+import { getUiZoom } from '@/ui/theme/utils/getUiZoom';
+import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListColumnMinWidth';
 import { styled } from '@linaria/react';
 import { IconArrowDown, IconArrowUp, useIcons } from 'twenty-ui/icon';
 import { themeCssVariables } from 'twenty-ui/theme';
@@ -35,6 +45,8 @@ const StyledHeaderCell = styled.div`
   /* The table centres its header in 32 px above the border; 1 px on top does the same in 31, where Chrome would
      otherwise draw the label half a pixel high */
   padding: 1px ${themeCssVariables.spacing[2]} 0;
+  position: relative;
+  user-select: none;
   /* The table's header cells are drag handles with will-change: transform, so Chrome draws their labels on a layer
      of their own, in grey antialiasing where a screen would otherwise get subpixel colour; so does the list */
   will-change: transform;
@@ -78,6 +90,7 @@ type ScopeListHeaderProps = {
   canSelectAll: boolean;
   sortedFieldName: string | undefined;
   isDescending: boolean;
+  onResize: (preview?: { id: string; width: number }) => void;
   onSort: (fieldMetadataItem: FieldMetadataItem) => void;
 };
 
@@ -88,11 +101,53 @@ export const ScopeListHeader = ({
   sortedFieldName,
   isDescending,
   onSort,
+  onResize,
 }: ScopeListHeaderProps) => {
   const { getIcon } = useIcons();
+  const isMobile = useIsMobile();
+  const { i18n } = useLingui();
+  const { updateRecordField } = useUpdateRecordField();
+  const { saveRecordFields } = useSaveRecordFields();
+  const [drag, setDrag] = useState<{
+    id: string;
+    width: number;
+    x: number;
+    zoom: number;
+    pointerId: number;
+  }>();
+  const resizedWidth = (x: number) => {
+    if (!drag) return;
+    const offset = getRecordColumnResizeOffset({
+      pointerDeltaX: x - drag.x,
+      textDirection: getLocaleTextDirection(i18n.locale),
+      uiZoom: drag.zoom,
+    });
+    return Math.max(
+      SCOPE_LIST_COLUMN_MIN_WIDTH,
+      Math.round(drag.width + offset),
+    );
+  };
 
   return (
-    <StyledHeader data-scope-list-header="">
+    <StyledHeader
+      data-scope-list-header=""
+      onPointerMove={(event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        const width = resizedWidth(event.clientX);
+        if (width !== undefined) onResize({ id: drag.id, width });
+      }}
+      onPointerUp={(event) => {
+        if (drag?.pointerId !== event.pointerId) return;
+        const size = resizedWidth(event.clientX);
+        if (size !== undefined && size !== drag.width) {
+          saveRecordFields([updateRecordField(drag.id, { size })]);
+        }
+      }}
+      onLostPointerCapture={() => {
+        setDrag(undefined);
+        onResize();
+      }}
+    >
       {isSelecting && <ScopeListHeaderCheckbox disabled={!canSelectAll} />}
       {columns.map(({ fieldMetadataItem, width }, index) => {
         const Cell = index === 0 ? StyledFirstHeaderCell : StyledHeaderCell;
@@ -103,12 +158,34 @@ export const ScopeListHeader = ({
           <Cell
             key={fieldMetadataItem.id}
             style={{ width }}
-            onClick={() => onSort(fieldMetadataItem)}
+            onClick={(event) => {
+              if (!(event.target as Element).closest('[role="separator"]'))
+                onSort(fieldMetadataItem);
+            }}
           >
             <FieldIcon size={16} />
             <StyledLabel>{fieldMetadataItem.label}</StyledLabel>
             {fieldMetadataItem.name === sortedFieldName && (
               <SortIcon size={14} />
+            )}
+            {!isMobile && (
+              <RecordColumnResizeHandle
+                position="end"
+                isResizing={drag?.id === fieldMetadataItem.id}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || !event.isPrimary) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setDrag({
+                    id: fieldMetadataItem.id,
+                    width,
+                    x: event.clientX,
+                    zoom: getUiZoom(),
+                    pointerId: event.pointerId,
+                  });
+                }}
+              />
             )}
           </Cell>
         );

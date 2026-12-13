@@ -407,6 +407,29 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     'View changes, fresh reads on click and Enter, late responses and consecutive saves passed.',
   );
 
+  // Dragging a header edge changes only the width and survives reopening the view.
+  await open('projects-sum');
+  const header = page.locator('[data-scope-list-header] > div').nth(1);
+  const handle = await header.getByRole('separator').boundingBox();
+  const start = (await header.boundingBox()).width;
+  const beforeDrag = await firstId();
+  await page.mouse.move(handle.x + 5, handle.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 52, handle.y + 12, { steps: 5 });
+  await paint();
+  assert.equal((await cell(1).boundingBox()).width, start + 47);
+  await Promise.all([
+    page.waitForResponse((response) =>
+      response.request().postData()?.includes('updateViewField('),
+    ),
+    page.mouse.up(),
+  ]);
+  assert.equal(await firstId(), beforeDrag);
+  assert.equal(await page.getByText('Update view', { exact: true }).count(), 0);
+  await open('projects-sum');
+  assert.equal((await header.boundingBox()).width, start + 47);
+  assert.equal((await cell(1).boundingBox()).width, start + 47);
+
   // A repeat after a read or a modifier release is still the same press.
   await focusColumn('projects-a', 3);
   const checkboxId = await firstId();
