@@ -245,6 +245,7 @@ const VIEWS = [
       ['externalRef', 200],
     ],
   },
+  { key: 'projects-no-columns', object: 'project', columns: [] },
   {
     key: 'projects-sum',
     object: 'project',

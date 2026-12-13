@@ -99,6 +99,7 @@ export const useIsScopeListShown = (): boolean | undefined => {
     !hasRecordGroups &&
     currentRecordSorts.length <= 1 &&
     !isDefined(currentRecordSorts[0]?.subFieldName) &&
+    visibleRecordFields.length > 0 &&
     drawsEveryColumn
   );
 };

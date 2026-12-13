@@ -11,7 +11,7 @@ import { ViewType } from '@/views/types/ViewType';
 
 jest.mock('@/object-record/record-index/contexts/RecordIndexContext', () => ({
   useRecordIndexContextOrThrow: () => ({
-    objectMetadataItem: { fields: [] },
+    objectMetadataItem: { fields: [{ id: 'name', type: 'TEXT' }] },
     recordIndexId: 'index',
   }),
 }));
@@ -28,15 +28,23 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 
 describe('useIsScopeListShown', () => {
-  beforeEach(() => {
+  const mockView = (
+    viewType: ViewType | undefined,
+    visibleFields = [{ fieldMetadataItemId: 'name' }],
+  ) => {
     jest
       .mocked(useAtomComponentSelectorValue)
       .mockImplementation((selector) =>
-        selector === hasRecordGroupsComponentSelector ? false : [],
+        selector === hasRecordGroupsComponentSelector ? false : visibleFields,
       );
-  });
+    jest
+      .mocked(useAtomComponentStateValue)
+      .mockImplementation((state) =>
+        state === currentRecordSortsComponentState ? [] : viewType,
+      );
+  };
 
-  it.each([
+  it.each<[ViewType | undefined, boolean | undefined]>([
     [undefined, undefined],
     [ViewType.TABLE, true],
     [ViewType.CALENDAR, false],
@@ -45,11 +53,7 @@ describe('useIsScopeListShown', () => {
   ])(
     'without a browser choice, a %s view is drawn by the list: %s',
     (viewType, isShown) => {
-      jest
-        .mocked(useAtomComponentStateValue)
-        .mockImplementation((state) =>
-          state === currentRecordSortsComponentState ? [] : viewType,
-        );
+      mockView(viewType);
 
       const { result } = renderHook(() => useIsScopeListShown(), {
         wrapper: MemoryRouter,
@@ -59,7 +63,19 @@ describe('useIsScopeListShown', () => {
     },
   );
 
+  it('keeps the table when no columns are visible', () => {
+    mockView(ViewType.TABLE, []);
+
+    const { result } = renderHook(() => useIsScopeListShown(), {
+      wrapper: MemoryRouter,
+    });
+
+    expect(result.current).toBe(false);
+  });
+
   it('leaves a later choice in another tab alone when the list redraws', () => {
+    mockView(ViewType.TABLE);
+
     const { rerender, unmount } = renderHook(() => useIsScopeListShown(), {
       wrapper,
     });

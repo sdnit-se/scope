@@ -43,6 +43,14 @@ export const checkListChoice = async ({ context, origin, views }) => {
   await page.goto(url('people-narrow') + '&list=scope');
   await list.waitFor();
   assert.equal(await choice(), 'on');
+
+  await page.goto(url('projects-no-columns'));
+  const tableWrapper = page.locator(
+    '[id^="scroll-wrapper-record-table-scroll-"]',
+  );
+  await tableWrapper.or(list).waitFor();
+  assert.equal(await tableWrapper.count(), 1);
+  assert.equal(await list.count(), 0);
   await page.close();
 };
 
