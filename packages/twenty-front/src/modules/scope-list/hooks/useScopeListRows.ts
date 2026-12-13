@@ -353,7 +353,7 @@ export const useScopeListRows = ({
       window.clearTimeout(timer);
 
       // A related edit that arrived during this poll is read at once; a failure waits for the next poll, except when
-      // the list has outgrown the browser or a role change requires Twenty to enforce row permissions
+      // the list has outgrown the browser or Twenty needs to handle sign-in or row permissions
       poll()
         .then(
           () => (isReloadDue || isPollDue ? 0 : POLL_INTERVAL_IN_MS),
