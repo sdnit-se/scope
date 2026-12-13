@@ -1,3 +1,5 @@
+pub mod search;
+
 use model::{Refusal, Rights};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -446,7 +448,8 @@ impl Meta {
     fn readable(&self, rights: &Rights, object: &str) -> bool {
         rights.reads_named(object, Some(&self.name))
             && self.target.as_deref().is_none_or(|target| {
-                rights.reads_named(target, self.back.as_deref().filter(|_| self.many()))
+                let field = if self.many() { &self.back } else { &self.target_label };
+                rights.reads_named(target, field.as_deref())
             })
             && (self.ends.is_none() || !self.far.is_empty())
     }

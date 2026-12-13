@@ -1,3 +1,4 @@
+import { scopeListRecordIdsComponentState } from '@/scope-list/states/scopeListRecordIdsComponentState';
 import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
 import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataItem';
 import { isManyToOneRelationField } from '@/object-metadata/utils/isManyToOneRelationField';
@@ -82,12 +83,19 @@ const ViewBarAnyFieldRelationMatchEffect = ({
 // Lets the list search match records through a many-to-one relation by the related record's name, such as people by
 // their company. Only relations whose target is named by a text field take part.
 export const ViewBarAnyFieldRelationSearch = () => {
-  const { objectMetadataItem } = useRecordIndexContextOrThrow();
+  const { objectMetadataItem, recordIndexId } = useRecordIndexContextOrThrow();
   const { objectMetadataItems } = useObjectMetadataItems();
 
   const anyFieldFilterValue = useAtomComponentStateValue(
     anyFieldFilterValueComponentState,
   );
+
+  // The list searches all relations in the same request as the other fields.
+  const scopeListRecordIds = useAtomComponentStateValue(
+    scopeListRecordIdsComponentState,
+    recordIndexId,
+  );
+  if (isDefined(scopeListRecordIds)) return null;
 
   const searchableRelations = objectMetadataItem.readableFields.flatMap(
     (field: FieldMetadataItem) => {

@@ -72,7 +72,7 @@ const checkPagedSelection = async (page, graphql, url) => {
   );
 };
 
-// Only the table searches the hidden address. A server-side "all" would delete the third company too.
+// A late match must stay unticked when the earlier matches were selected individually.
 export const checkSelection = async ({ context, graphql, origin, views }) => {
   const view = views.find(({ key }) => key === 'companies-narrow');
   const { createCompanies } = await graphql(
@@ -100,6 +100,7 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
     const selector =
       mode === 'table' ? '[data-testid^="row-id-"]' : '[data-scope-list-row]';
     await page.locator(selector).first().waitFor();
+    if (mode === 'scope') await viewCount(before.toLocaleString('en-US'));
     const input = page.getByPlaceholder('Search', { exact: true });
     await input.fill('Quavela');
     // The screenshots freeze the clock, so blur to flush the search debounce.
@@ -116,6 +117,16 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   for (const { id } of createCompanies) {
     await page.getByTestId(`row-id-${id}`).waitFor();
   }
+  const pending = Promise.withResolvers();
+  await page.route(
+    '**/scope/api/records.search',
+    async (route) => {
+      const response = await route.fetch();
+      await pending.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   await search('scope');
   const rows = page.locator('[data-scope-list-row]');
   await rows.nth(2).waitFor({ state: 'detached' });
@@ -124,17 +135,32 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
   assert.equal(await rows.filter({ hasText: 'Quavela Two' }).count(), 1);
   // The list counts the rows it shows, not the server's matches
   await viewCount(2);
+  await page.keyboard.press('Control+a');
+  assert.equal(await rows.locator('[aria-checked="true"]').count(), 0);
   await page.getByText('Select', { exact: true }).click();
-  await page.getByLabel('Select all rows').click();
+  const header = page.getByLabel('Select all rows');
+  assert.ok(await header.isDisabled());
+  await header.click({ force: true });
+  assert.equal(await rows.locator('[aria-checked="true"]').count(), 0);
+  const boxes = page.getByLabel('Select row', { exact: true });
+  await boxes.first().click();
+  await boxes.nth(1).click();
   await page.getByText('2 selected', { exact: true }).waitFor();
+  assert.equal(await rows.locator('[aria-checked="true"]').count(), 2);
+  pending.resolve();
+  const late = rows.filter({ hasText: 'Zelmora' });
+  await late.getByText('Address', { exact: true }).waitFor();
+  await viewCount(3);
+  assert.equal(await late.locator('[aria-checked="true"]').count(), 0);
   assert.equal(await rows.locator('[aria-checked="true"]').count(), 2);
   await page.getByTestId('page-header-side-panel-button').click();
   await page.getByText('Delete Companies', { exact: true }).click();
-  await rows.first().waitFor({ state: 'detached', timeout: 4500 });
+  await rows.nth(1).waitFor({ state: 'detached', timeout: 4500 });
   await page
     .getByText('2 selected', { exact: true })
     .waitFor({ state: 'detached' });
-  await viewCount(0);
+  await viewCount(1);
+  await late.waitFor();
   const { companies } = await graphql(
     'query ($filter: CompanyFilterInput!) { companies(filter: $filter) { edges { node { name } } } }',
     { filter: { id: { in: createCompanies.map(({ id }) => id) } } },
@@ -145,7 +171,7 @@ export const checkSelection = async ({ context, graphql, origin, views }) => {
     ['Zelmora'],
   );
   console.log(
-    'Table found and counted three, list counted, ticked and deleted two. The hidden match survived.',
+    'Select All waited for search. Only the two individual ticks were deleted. The late address match survived.',
   );
   const panel = views.find(({ key }) => key === 'people-narrow');
   const panelPath = `/objects/people?viewId=${panel.viewId}&list=scope`;

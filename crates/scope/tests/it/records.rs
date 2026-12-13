@@ -111,9 +111,11 @@ async fn a_role_with_row_rules_leaves_that_object_to_twenty() {
         WHERE r.label = 'Scope test: no e-mail' AND o."nameSingular" = 'person' AND f.name = 'jobTitle'"#;
     assert_eq!(sqlx::query(rule).execute(&scope.admin).await.unwrap().rows_affected(), 1);
     let actor = actor(&scope.store, &captured("masked", "token"), now(), "30d", &[]).await.unwrap();
-    for (operation, input) in
-        [("records.find", json!({"object": "person"})), ("people.update", json!({}))]
-    {
+    for (operation, input) in [
+        ("records.find", json!({"object": "person"})),
+        ("records.search", json!({"object": "person", "search": "Manager"})),
+        ("people.update", json!({})),
+    ] {
         let refusal = scope.registry.call(actor.clone(), operation, input).await.unwrap_err();
         assert_eq!(refusal.code, "forbidden");
         assert!(refusal.sentence.contains("row-level"));
@@ -161,6 +163,26 @@ async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
           'spak@example.se', 'Kim', 'Ek', '701234567', '20000000-0000-4000-8000-000000000001', '{ANNA}', 'Test', 'Test')"#
     );
     sqlx::raw_sql(AssertSqlSafe(insert)).execute(&scope.admin).await.unwrap();
+    for (needle, field) in [
+        ("LARGE", "fits"),
+        ("krona", "price"),
+        ("1.5", "price"),
+        ("2.5", "weight"),
+        ("RÖD", "tags"),
+        ("Kim Ek", "keeper"),
+        ("MALMÖ", "depot"),
+        ("Anna Berg", "holder"),
+    ] {
+        let input = json!({"object": "gadget", "search": needle, "currencies": [{"value": "SEK", "label": "Swedish krona"}]});
+        let found = scope.call("admin", "records.search", input).await.unwrap();
+        let hit = found["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["id"] == "30000000-0000-4000-8000-000000000001")
+            .unwrap();
+        assert_eq!(hit["field"], field, "{needle}");
+    }
     let spak = json!({ "object": "gadget", "search": "Spak" });
     let found = scope.call("admin", "records.find", spak).await.unwrap();
     let row = &found["rows"][0];
@@ -711,4 +733,88 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
         ["tiptap", "markdown"],
         "the form the table reads and the markdown it falls back to, never the blocknote"
     );
+}
+
+#[tokio::test]
+async fn search_can_only_match_and_quote_readable_values() {
+    let scope = scope().await;
+    sqlx::raw_sql(r#"SET search_path = workspace_snapshot;
+        UPDATE company SET name = 'Ljusvik' WHERE "deletedAt" IS NULL;
+        UPDATE person SET "jobTitle" = 'BlåbärÖ 15%_pro', "emailsAdditionalEmails" = '["extra@fjell.example"]'
+          WHERE "companyId" IS NOT NULL AND "deletedAt" IS NULL;"#)
+        .execute(&scope.admin).await.unwrap();
+    let search = |who, object, search| {
+        scope.call(who, "records.search", json!({ "object": object, "search": search }))
+    };
+    for (needle, field, role) in [
+        ("BLÅBÄRö 15%_", "jobTitle", "untitled"),
+        ("extra@fjell", "emails", "masked"),
+        ("ljusvik", "company", "companyless"),
+    ] {
+        let found = search("admin", "person", needle).await.unwrap();
+        let hits = found["matches"].as_array().unwrap();
+        assert!(hits.iter().any(|hit| hit["id"] == ANNA));
+        assert!(hits.iter().all(|hit| hit["field"] == field
+            && hit["snippet"].as_str().unwrap().to_lowercase().contains(&needle.to_lowercase())));
+        assert_eq!(search(role, "person", needle).await.unwrap()["matches"], json!([]));
+    }
+    assert_eq!(search("blind", "person", "a").await, Err("forbidden"));
+    for needle in ["15_pro", "15%pro", "Nedlagd", "bo@nordkraft"] {
+        assert_eq!(search("admin", "person", needle).await.unwrap()["matches"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn rich_text_search_uses_markdown_and_falls_back_to_json_only_when_missing() {
+    let scope = scope().await;
+    sqlx::raw_sql(r#"INSERT INTO workspace_snapshot.note (title, "bodyV2Markdown", "bodyV2Tiptap", "bodyV2Blocknote") VALUES
+        ('Both', 'See [brief](https://fenqua.example)', '{"type":"doc","content":[{"type":"text","text":"Earlier draft"}]}', NULL),
+        ('Tiptap', NULL, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Beginning"}]},{"type":"paragraph","content":[{"type":"text","text":"Final passage"}]}]}', NULL),
+        ('Blocknote', '', NULL, '[{"type":"paragraph","content":[{"type":"text","text":"Third chapter"}]}]');"#)
+        .execute(&scope.admin).await.unwrap();
+    let search =
+        |needle| scope.call("admin", "records.search", json!({"object": "note", "search": needle}));
+    for (needle, snippet) in [
+        ("fenqua", "See [brief](https://fenqua.example)"),
+        ("passage", "Beginning Final passage"),
+        ("chapter", "Third chapter"),
+    ] {
+        let found = search(needle).await.unwrap();
+        let hits = found["matches"].as_array().unwrap();
+        assert_eq!(hits.len(), 1, "{needle}");
+        assert_eq!(hits[0]["field"], "bodyV2");
+        assert_eq!(hits[0]["snippet"], snippet);
+    }
+    assert_eq!(search("Earlier draft").await.unwrap()["matches"], json!([]));
+}
+
+#[tokio::test]
+async fn a_denied_target_name_cannot_be_read_or_matched_through_a_relation() {
+    let scope = scope().await;
+    sqlx::query(r#"INSERT INTO workspace_snapshot._gadget (name, "holderId", "makerId", "createdByName", "updatedByName")
+        SELECT 'Velnira', id, "companyId", 'Test', 'Test' FROM workspace_snapshot.person WHERE id = $1"#)
+        .bind(uuid::Uuid::parse_str(ANNA).unwrap()).execute(&scope.admin).await.unwrap();
+    for (field, target, name) in
+        [("holder", "person", "Anna Berg"), ("maker", "company", "Nordkraft AB")]
+    {
+        let find = json!({"object":"gadget", "fields":[field], "search":"Velnira"});
+        let search = json!({"object":"gadget", "search":name});
+        let visible = scope.call("masked", "records.find", find.clone()).await.unwrap();
+        assert_eq!(visible["rows"][0][field]["name"], name);
+        let id = &visible["rows"][0]["id"];
+        let hits = scope.call("masked", "records.search", search.clone()).await.unwrap();
+        assert!(hits["matches"].as_array().unwrap().iter().any(|hit| hit["id"] == *id));
+        // Twenty exempts label identifiers when loading roles, so deny the label in the effective rights.
+        let mut role =
+            actor(&scope.store, &captured("masked", "token"), now(), "30d", &[]).await.unwrap();
+        role.rights.unreadable.push((target.to_owned(), "name".to_owned()));
+        let call = async |op, input| {
+            let raw = scope.registry.call(role.clone(), op, input).await.unwrap();
+            serde_json::from_str::<Value>(raw.get()).unwrap()
+        };
+        let hidden = call("records.find", find).await;
+        assert_eq!(hidden["withheld"], json!([field]));
+        assert!(hidden["rows"][0].get(field).is_none());
+        assert_eq!(call("records.search", search).await["matches"], json!([]));
+    }
 }

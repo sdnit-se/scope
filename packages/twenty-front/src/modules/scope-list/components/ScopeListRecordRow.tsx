@@ -1,6 +1,7 @@
 import { css } from '@linaria/core';
 import { memo, useMemo } from 'react';
 import { isDefined } from 'twenty-shared/utils';
+import { Tooltip } from 'twenty-ui/primitives/surfaces';
 import { themeCssVariables } from 'twenty-ui/theme';
 
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
@@ -76,6 +77,10 @@ const firstCellClassName = `${cellClassName} ${css`
   position: sticky;
   z-index: 1;
 
+  [data-scope-list-match] > & > [data-clickable] {
+    min-width: 0;
+  }
+
   & [data-scope-photo] {
     transform: translateZ(0);
   }
@@ -88,6 +93,18 @@ const trailingCellClassName = `${cellClassName} ${css`
   padding-left: 0;
   width: ${SCOPE_LIST_TRAILING_CELL_WIDTH}px;
 `}`;
+
+const matchClassName = css`
+  color: ${themeCssVariables.font.color.tertiary};
+  cursor: help;
+  flex-shrink: 0;
+  font-size: ${themeCssVariables.font.size.sm};
+  margin: 0 ${themeCssVariables.spacing[2]} 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  padding-left: ${themeCssVariables.spacing[1]};
+  text-overflow: ellipsis;
+`;
 
 type ScopeListRecordRowProps = {
   row: ScopeListRow;
@@ -149,6 +166,7 @@ export const ScopeListRecordRow = memo(
           }
         }}
         data-scope-list-row={row.id}
+        data-scope-list-match={row.match?.label}
       >
         {isSelecting && <ScopeListRowCheckbox recordId={row.id} />}
         {columns.map((column, index) => {
@@ -172,6 +190,16 @@ export const ScopeListRecordRow = memo(
                   }
                   context={context}
                 />
+              )}
+              {index === 0 && isDefined(row.match) && (
+                <Tooltip content={row.match.snippet}>
+                  <span
+                    className={matchClassName}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {row.match.label}
+                  </span>
+                </Tooltip>
               )}
             </div>
           );
