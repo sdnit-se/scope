@@ -36,6 +36,18 @@ describe('useIsScopeListShown', () => {
       );
   });
 
+  it('leaves a later choice in another tab alone when the list redraws', () => {
+    const { rerender, unmount } = renderHook(() => useIsScopeListShown(), {
+      wrapper,
+    });
+    expect(localStorage.getItem('twenty-scope-list')).toBe('on');
+    localStorage.setItem('twenty-scope-list', 'table');
+    rerender();
+    expect(localStorage.getItem('twenty-scope-list')).toBe('table');
+    unmount();
+    localStorage.removeItem('twenty-scope-list');
+  });
+
   it.each([
     [undefined, undefined],
     [ViewType.TABLE, true],
