@@ -266,11 +266,84 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(reads.length, 2);
   assert.deepEqual(reads[0].postDataJSON(), reads[1].postDataJSON());
 
+  const isSave = (request) =>
+    /mutation UpdateOnePerson/.test(request.postData());
+  // Hold a save before it reaches the server and try reopening the same record.
+  const holdSave = async (submit, fail = false) => {
+    const gate = Promise.withResolvers();
+    const isUpdate = (request) =>
+      /mutation UpdateOne(Person|Project)/.test(request.postData());
+    const pause = async (route) => {
+      if (!isUpdate(route.request())) return route.fallback();
+      await gate.promise;
+      return fail
+        ? route.fulfill({ json: { errors: [{ message: 'Save failed' }] } })
+        : route.fallback();
+    };
+    await page.route('**/graphql', pause);
+    const [request] = await Promise.all([
+      page.waitForRequest(isUpdate),
+      submit(),
+    ]);
+    reads.length = 0;
+    return async () => {
+      gate.resolve();
+      await (await request.response()).finished();
+      await page.unroute('**/graphql', pause);
+      await paint();
+    };
+  };
+  const saveTitle = async (title) => {
+    await editor.fill(title);
+    const [response] = await Promise.all([
+      page.waitForResponse((response) => isSave(response.request())),
+      press('Enter'),
+    ]);
+    await response.finished();
+    const { person: stored } = await graphql(
+      'query ($id: UUID!) {person(filter:{id:{eq:$id}}){jobTitle}}',
+      { id: person },
+    );
+    assert.equal(stored.jobTitle, title);
+  };
+  for (const fail of [false, true]) {
+    await open('people-narrow');
+    await cell(2).click();
+    const original = await editor.inputValue();
+    const first = fail ? 'Failed edit' : 'First title';
+    await editor.fill(first);
+    const releaseFirst = await holdSave(() => press('Enter'), fail);
+    await cell(2).click();
+    await press('q', 'Tab', 'ArrowDown', 'Enter');
+    await paint();
+    assert.equal(reads.length, 0);
+    assert.equal(await editing.count(), 0);
+    await releaseFirst();
+    assert.equal(await editor.inputValue(), fail ? original : first);
+    await saveTitle('Later');
+    if (!fail) {
+      await cell(2).click();
+      assert.equal(await editor.inputValue(), 'Later');
+      await saveTitle(first);
+    }
+    assert.deepEqual(
+      updates.splice(0).map((update) => update.input.jobTitle),
+      fail ? [first, 'Later'] : [first, 'Later', first],
+    );
+  }
+
+  // Escape cancels a waiting Boolean toggle before the read or the write.
+  await focusColumn('projects-a', 3);
+  const releaseToggle = await holdSave(() => cell(3).click());
+  await cell(3).click();
+  await press('Escape');
+  await releaseToggle();
+  assert.equal(reads.length, 0);
+  assert.equal(updates.splice(0).length, 1);
+
   // A late save response must not seed the next edit.
   await open('people-narrow');
   const saved = Promise.withResolvers();
-  const isSave = (request) =>
-    /mutation UpdateOnePerson/.test(request.postData());
   const release = Promise.withResolvers();
   const delaySave = async (route) => {
     if (!isSave(route.request())) return route.fallback();
@@ -280,22 +353,27 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await route.fulfill({ response });
   };
   await page.route('**/graphql', delaySave);
-  // Keep the list at its previous snapshot until both responses have arrived.
   const stalePoll = (route) =>
     route.fulfill({ json: { rows: [], asOf: new Date().toISOString() } });
-  await page.route('**/scope/api/records.find', stalePoll);
   await cell(2).click();
   await editor.fill('Clerk');
+  const waitingSince = Date.now();
   const [request] = await Promise.all([
     page.waitForRequest(isSave),
     press('Enter'),
     saved.promise,
   ]);
+  // A poll can reach the list first. A missing save response must not block editing forever.
+  await cell(2).click();
+  await poll();
+  await cell(2).getByText('Clerk', { exact: true }).waitFor();
+  await page.route('**/scope/api/records.find', stalePoll);
   await graphql(
     'mutation ($id: UUID!) { updatePerson(id:$id,data:{jobTitle:"Director"}) { id } }',
     { id: person },
   );
-  await cell(2).click();
+  await editor.waitFor({ timeout: 6000 });
+  assert.ok(Date.now() - waitingSince >= 2700);
   assert.equal(await editor.inputValue(), 'Director');
   await press('Escape');
   release.resolve();

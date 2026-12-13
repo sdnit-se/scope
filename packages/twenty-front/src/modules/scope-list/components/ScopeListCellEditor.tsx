@@ -3,6 +3,8 @@ import { useContext, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isDefined, isPlainObject } from 'twenty-shared/utils';
 
+import { ApolloCoreClientContext } from '@/object-metadata/contexts/ApolloCoreClientContext';
+import { useApolloCoreClient } from '@/object-metadata/hooks/useApolloCoreClient';
 import { getBasePathToShowPage } from '@/object-metadata/utils/getBasePathToShowPage';
 import { useIsRecordReadOnly } from '@/object-record/read-only/hooks/useIsRecordReadOnly';
 import { FieldContext } from '@/object-record/record-field/ui/contexts/FieldContext';
@@ -60,6 +62,24 @@ type ScopeListCellEditModeProps = Pick<
   ScopeListCellEditorProps,
   'cell' | 'onDone'
 >;
+
+// A cell unmounts on submit. Remember its saves across editors, including overlapping item saves.
+const pendingSaves = new Map<string, Promise<void>>();
+
+const trackSave = (key: string, save: Promise<unknown>) => {
+  const settled = new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, 3000);
+    const finish = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    void save.then(finish, finish);
+  });
+  const done = Promise.all([pendingSaves.get(key), settled]).then(() => {
+    if (pendingSaves.get(key) === done) pendingSaves.delete(key);
+  });
+  pendingSaves.set(key, done);
+};
 
 // StrictMode mounts twice, but a Boolean must toggle once.
 const openedClicks = new WeakSet<ScopeListCellClick>();
@@ -230,6 +250,18 @@ export const ScopeListCellEditor = ({
     viewBarInstanceId,
     fieldMetadataItemByFieldMetadataItemId: fields,
   } = useRecordIndexContextOrThrow();
+  const client = useApolloCoreClient();
+  const key = `${objectMetadataItem.id}:${cell.recordId}`;
+  // This editor is keyed by record and field. Only its descendants observe this client.
+  const [editorClient] = useState(() => {
+    const local: typeof client = Object.create(client);
+    local.mutate = (options: Parameters<typeof client.mutate>[0]) => {
+      const save = client.mutate(options);
+      if (options.variables?.idToUpdate === cell.recordId) trackSave(key, save);
+      return save;
+    };
+    return local;
+  });
   const field = fields[cell.fieldMetadataItemId]?.name;
   const value = row.cellByFieldName[field]?.value;
   const [previous, setPrevious] = useState(value);
@@ -251,6 +283,9 @@ export const ScopeListCellEditor = ({
   });
   useLayoutEffect(() => {
     if (isDeeplyEqual(previous, value)) return;
+    // A poll can see the previous edit before its response arrives. The opening read is still ahead.
+    if (!openedClicks.has(cell) && pendingSaves.has(key))
+      return setPrevious(value);
     const fieldValue = expected?.[field];
     // The list omits empty parts of a composite value.
     const matchesEditor =
@@ -262,7 +297,7 @@ export const ScopeListCellEditor = ({
     if (!expected || !matchesEditor) return onDone(cell);
     setPrevious(value);
     setExpected(undefined);
-  }, [value, previous, expected, field, cell, onDone]);
+  }, [value, previous, expected, field, cell, key, onDone]);
 
   const recordGqlFields = useRelevantRecordsGqlFields({ objectMetadataItem });
   const { findOneRecord } = useLazyFindOneRecord({
@@ -278,38 +313,45 @@ export const ScopeListCellEditor = ({
   useLayoutEffect(() => {
     // Another view's record can omit the field being opened.
     let current = true;
-    read({
-      objectRecordId: cell.recordId,
-      onCompleted: (record) => {
-        if (!current) return;
-        if (!stillVisible()) return onDone(cell);
-        upsertRecordsInStore({ partialRecords: [record] });
-        // The list can still be one poll behind the record we are about to show.
-        setExpected(record);
-        setOpened(cell);
-      },
-    }).catch(() => {
+    const open = async () => {
+      await pendingSaves.get(key);
+      if (!current) return;
+      await read({
+        objectRecordId: cell.recordId,
+        onCompleted: (record) => {
+          if (!current) return;
+          if (!stillVisible()) return onDone(cell);
+          upsertRecordsInStore({ partialRecords: [record] });
+          // The list can still be one poll behind the record we are about to show.
+          setExpected(record);
+          setOpened(cell);
+        },
+      });
+    };
+    open().catch(() => {
       if (current) onDone(cell);
     });
     return () => {
       current = false;
     };
-  }, [cell, onDone, upsertRecordsInStore]);
+  }, [cell, key, onDone, upsertRecordsInStore]);
 
   if (opened !== cell) return null;
   return (
-    <RecordTableComponentInstance recordTableId={recordIndexId}>
-      <RecordTableContextProvider
-        recordTableId={recordIndexId}
-        viewBarId={viewBarInstanceId}
-        objectNameSingular={objectNameSingular}
-      >
-        <ScopeListCellEditorContexts
-          cell={cell}
-          onDone={onDone}
-          onMoveFocus={onMoveFocus}
-        />
-      </RecordTableContextProvider>
-    </RecordTableComponentInstance>
+    <ApolloCoreClientContext.Provider value={editorClient}>
+      <RecordTableComponentInstance recordTableId={recordIndexId}>
+        <RecordTableContextProvider
+          recordTableId={recordIndexId}
+          viewBarId={viewBarInstanceId}
+          objectNameSingular={objectNameSingular}
+        >
+          <ScopeListCellEditorContexts
+            cell={cell}
+            onDone={onDone}
+            onMoveFocus={onMoveFocus}
+          />
+        </RecordTableContextProvider>
+      </RecordTableComponentInstance>
+    </ApolloCoreClientContext.Provider>
   );
 };
