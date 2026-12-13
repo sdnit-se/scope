@@ -332,6 +332,23 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await editing.count(), 1);
   updates.length = 0;
 
+  // The frozen name must leave room for the next field on a phone.
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 785 });
+  await open('projects-sum', 'table');
+  const mobileWidth = await loadedTableRows
+    .first()
+    .getByTestId('editable-cell-display-mode')
+    .first()
+    .evaluate((field) => field.parentElement.parentElement.offsetWidth);
+  await open('projects-sum');
+  await paint();
+  assert.equal(
+    await cell(0).evaluate((field) => field.offsetWidth),
+    mobileWidth,
+  );
+  await page.setViewportSize(desktop);
+
   // The GraphQL response adds __typename to the email object.
   await open('people');
   const contact = await firstId();

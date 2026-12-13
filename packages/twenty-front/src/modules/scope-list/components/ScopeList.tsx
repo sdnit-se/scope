@@ -17,6 +17,7 @@ import { useTheme, themeCssVariables } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
 
 import { useOpenEmailInAppOrFallback } from '@/activities/emails/hooks/useOpenEmailInAppOrFallback';
+import { useRecordTableFirstColumnWidthOverride } from '@/object-record/record-table/hooks/useRecordTableFirstColumnWidthOverride';
 import { AuthContext } from '@/auth/contexts/AuthContext';
 import { PreComputedChipGeneratorsContext } from '@/object-metadata/contexts/PreComputedChipGeneratorsContext';
 import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
@@ -78,11 +79,12 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   );
   const { openRecordFromIndexView } = useOpenRecordFromIndexView();
 
+  const mobileWidth = useRecordTableFirstColumnWidthOverride(recordIndexId);
   const columns = useMemo(
     () =>
       [...visibleRecordFields]
         .sort((fieldA, fieldB) => fieldA.position - fieldB.position)
-        .flatMap((recordField) => {
+        .flatMap((recordField, index) => {
           const fieldMetadataItem = objectMetadataItem.fields.find(
             (field) => field.id === recordField.fieldMetadataItemId,
           );
@@ -96,15 +98,15 @@ export const ScopeList = ({ table }: ScopeListProps) => {
                       AggregateOperations.SUM &&
                     (fieldMetadataItem.type === FieldMetadataType.NUMBER ||
                       fieldMetadataItem.type === FieldMetadataType.CURRENCY),
-                  width: Math.max(
-                    recordField.size,
-                    SCOPE_LIST_COLUMN_MIN_WIDTH,
+                  width: Math.min(
+                    index === 0 ? (mobileWidth ?? Infinity) : Infinity,
+                    Math.max(recordField.size, SCOPE_LIST_COLUMN_MIN_WIDTH),
                   ),
                 },
               ]
             : [];
         }),
-    [visibleRecordFields, objectMetadataItem.fields],
+    [visibleRecordFields, objectMetadataItem.fields, mobileWidth],
   );
 
   const sortedField = objectMetadataItem.fields.find(
