@@ -19,6 +19,7 @@ import { useLingui } from '@lingui/react/macro';
 import { isNonEmptyString } from '@sniptt/guards';
 import { useContext, useRef, useState } from 'react';
 import { isDefined } from 'twenty-shared/utils';
+import { isDeeplyEqual } from '~/utils/isDeeplyEqual';
 
 const StyledFullNameContainer = styled.div`
   display: flex;
@@ -42,6 +43,9 @@ export const FullNameFieldInput = () => {
     firstName: draftValue?.firstName ?? '',
     lastName: draftValue?.lastName ?? '',
   });
+  const [openingName] = useState(() =>
+    draftValue?.startedByTyping ? undefined : fullName,
+  );
   const [fullNameText, setFullNameText] = useState(() =>
     joinFullName(fullName),
   );
@@ -79,6 +83,11 @@ export const FullNameFieldInput = () => {
     updateFullName(nextFullName);
   };
 
+  const getExitArgs = (name: FieldFullNameValue) => ({
+    newValue: trimFullName(name),
+    skipPersist: isDeeplyEqual(name, openingName),
+  });
+
   const handleTab = (currentFullName: FieldFullNameValue) => {
     const nextInputRef = focusableInputRefs[focusedInputIndex + 1];
 
@@ -87,7 +96,7 @@ export const FullNameFieldInput = () => {
       return;
     }
 
-    onTab?.({ newValue: trimFullName(currentFullName) });
+    onTab?.(getExitArgs(currentFullName));
   };
 
   const handleShiftTab = (currentFullName: FieldFullNameValue) => {
@@ -98,21 +107,19 @@ export const FullNameFieldInput = () => {
       return;
     }
 
-    onShiftTab?.({ newValue: trimFullName(currentFullName) });
+    onShiftTab?.(getExitArgs(currentFullName));
   };
 
   useRegisterInputEvents({
     focusId: instanceId,
     inputRef: containerRef,
     inputValue: fullName,
-    onEnter: (currentFullName) =>
-      onEnter?.({ newValue: trimFullName(currentFullName) }),
-    onEscape: (currentFullName) =>
-      onEscape?.({ newValue: trimFullName(currentFullName) }),
+    onEnter: (currentFullName) => onEnter?.(getExitArgs(currentFullName)),
+    onEscape: (currentFullName) => onEscape?.(getExitArgs(currentFullName)),
     onTab: handleTab,
     onShiftTab: handleShiftTab,
     onClickOutside: (event, currentFullName) =>
-      onClickOutside?.({ newValue: trimFullName(currentFullName), event }),
+      onClickOutside?.({ ...getExitArgs(currentFullName), event }),
   });
 
   return (

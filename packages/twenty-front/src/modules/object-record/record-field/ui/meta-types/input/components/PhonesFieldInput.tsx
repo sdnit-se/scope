@@ -94,6 +94,8 @@ export const PhonesFieldInput = () => {
 
   const {
     isInputOpen,
+    openingItems,
+    isInputUnchanged,
     editedItemIndex,
     inputValue,
     hasError,
@@ -121,7 +123,12 @@ export const PhonesFieldInput = () => {
 
   const isEditingItemInPlace = isDefined(editedItemIndex) && !isSingleItemMode;
 
+  const skipPersist =
+    isInputUnchanged &&
+    (isDefined(onSubmit) || isDeeplyEqual(phones, openingItems));
   const saveInputValue = () => {
+    if (isInputUnchanged) return phones;
+
     const sanitizedInput = validateInputValue();
 
     if (!isDefined(sanitizedInput)) {
@@ -149,7 +156,10 @@ export const PhonesFieldInput = () => {
     }
 
     if (isSingleItemMode) {
-      onEnter?.({ newValue: parseArrayToPhonesValue(updatedPhones) });
+      onEnter?.({
+        skipPersist,
+        newValue: parseArrayToPhonesValue(updatedPhones),
+      });
     } else {
       handleSubmit(updatedPhones);
     }
@@ -173,7 +183,10 @@ export const PhonesFieldInput = () => {
   };
 
   const handleEscape = () => {
-    onEscape?.({ newValue: parseArrayToPhonesValue(phones) });
+    onEscape?.({
+      skipPersist: true,
+      newValue: parseArrayToPhonesValue(phones),
+    });
   };
 
   useMultiItemFieldDismiss({
@@ -187,6 +200,7 @@ export const PhonesFieldInput = () => {
       }
 
       onClickOutside?.({
+        skipPersist,
         newValue: parseArrayToPhonesValue(updatedPhones),
         event,
       });

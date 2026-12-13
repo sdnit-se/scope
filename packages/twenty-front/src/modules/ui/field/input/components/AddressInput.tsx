@@ -136,7 +136,7 @@ export const AddressInput = ({
       }
       const updatedAddress = { ...internalValue, [field]: updatedAddressPart };
       setInternalValue(updatedAddress);
-      onChange?.(updatedAddress);
+      onChange?.(updatedAddress, field);
 
       if (field === 'addressStreet1' || field === 'addressCity') {
         searchPlaces({

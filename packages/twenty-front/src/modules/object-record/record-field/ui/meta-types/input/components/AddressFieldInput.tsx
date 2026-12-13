@@ -5,7 +5,8 @@ import { RecordFieldComponentInstanceContext } from '@/object-record/record-fiel
 
 import { FieldInputEventContext } from '@/object-record/record-field/ui/contexts/FieldInputEventContext';
 import { useAvailableComponentInstanceIdOrThrow } from '@/ui/utilities/state/component-state/hooks/useAvailableComponentInstanceIdOrThrow';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
+import { isDeeplyEqual } from '~/utils/isDeeplyEqual';
 import { castAsNumberOrNull } from '~/utils/cast-as-number-or-null';
 import { normalizeAddressFieldValueForPersist } from '@/object-record/record-field/ui/utils/normalizeAddressFieldValueForPersist';
 
@@ -30,25 +31,34 @@ export const AddressFieldInput = () => {
       addressLng: castAsNumberOrNull(newAddress?.addressLng),
     });
   };
+  const [openingAddress] = useState(() => convertToAddress(draftValue));
+  const [pickedCountry, setPickedCountry] = useState(false);
+  const getExitArgs = (address: FieldAddressDraftValue) => {
+    const newValue = convertToAddress(address);
+    return {
+      newValue,
+      skipPersist: !pickedCountry && isDeeplyEqual(newValue, openingAddress),
+    };
+  };
   const settings = fieldDefinition.metadata.settings;
 
   const subFields =
     settings && 'subFields' in settings ? settings.subFields : undefined;
 
   const handleEnter = (newAddress: FieldAddressDraftValue) => {
-    onEnter?.({ newValue: convertToAddress(newAddress) });
+    onEnter?.(getExitArgs(newAddress));
   };
 
   const handleTab = (newAddress: FieldAddressDraftValue) => {
-    onTab?.({ newValue: convertToAddress(newAddress) });
+    onTab?.(getExitArgs(newAddress));
   };
 
   const handleShiftTab = (newAddress: FieldAddressDraftValue) => {
-    onShiftTab?.({ newValue: convertToAddress(newAddress) });
+    onShiftTab?.(getExitArgs(newAddress));
   };
 
   const handleEscape = (newAddress: FieldAddressDraftValue) => {
-    onEscape?.({ newValue: convertToAddress(newAddress) });
+    onEscape?.(getExitArgs(newAddress));
   };
 
   const handleClickOutside = ({
@@ -58,10 +68,15 @@ export const AddressFieldInput = () => {
     event: MouseEvent | TouchEvent;
     newAddress: FieldAddressDraftValue;
   }) => {
-    onClickOutside?.({ newValue: convertToAddress(newAddress), event });
+    onClickOutside?.({ ...getExitArgs(newAddress), event });
   };
 
-  const handleChange = (newAddress: FieldAddressDraftValue) => {
+  const handleChange = (
+    newAddress: FieldAddressDraftValue,
+    field?: keyof FieldAddressDraftValue,
+  ) => {
+    // The opening draft can already show a suggested country that has never been saved.
+    if (field === 'addressCountry') setPickedCountry(true);
     setDraftValue(convertToAddress(newAddress));
   };
 
