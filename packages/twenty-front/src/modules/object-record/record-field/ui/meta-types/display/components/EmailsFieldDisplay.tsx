@@ -1,43 +1,18 @@
+import { FieldMetadataType } from 'twenty-shared/types';
+
 import { useOpenEmailInAppOrFallback } from '@/activities/emails/hooks/useOpenEmailInAppOrFallback';
+import { useFieldLinkClick } from '@/object-record/record-field/ui/meta-types/hooks/useFieldLinkClick';
 import { useEmailsFieldDisplay } from '@/object-record/record-field/ui/meta-types/hooks/useEmailsFieldDisplay';
 import { EmailsDisplay } from '@/ui/field/display/components/EmailsDisplay';
-import { useLingui } from '@lingui/react/macro';
-import React from 'react';
-import { FieldMetadataSettingsOnClickAction } from 'twenty-shared/types';
-import { useCopyToClipboard } from '~/hooks/useCopyToClipboard';
 
 export const EmailsFieldDisplay = () => {
   const { fieldValue, fieldDefinition } = useEmailsFieldDisplay();
-  const { copyToClipboard } = useCopyToClipboard();
-  const { t } = useLingui();
-
-  const onClickAction =
-    fieldDefinition.metadata.settings?.clickAction ??
-    FieldMetadataSettingsOnClickAction.OPEN_IN_APP;
-
-  const isOpenInApp =
-    onClickAction === FieldMetadataSettingsOnClickAction.OPEN_IN_APP;
-
   const { openEmail } = useOpenEmailInAppOrFallback();
+  const handleClick = useFieldLinkClick(
+    FieldMetadataType.EMAILS,
+    fieldDefinition.metadata.settings?.clickAction,
+    openEmail,
+  );
 
-  const handleEmailClick = (
-    email: string,
-    event: React.MouseEvent<HTMLElement>,
-  ) => {
-    if (onClickAction === FieldMetadataSettingsOnClickAction.COPY) {
-      event.preventDefault();
-      copyToClipboard(email, t`Email copied to clipboard`);
-
-      return;
-    }
-
-    if (isOpenInApp) {
-      event.preventDefault();
-      openEmail(email);
-
-      return;
-    }
-  };
-
-  return <EmailsDisplay value={fieldValue} onEmailClick={handleEmailClick} />;
+  return <EmailsDisplay value={fieldValue} onEmailClick={handleClick} />;
 };

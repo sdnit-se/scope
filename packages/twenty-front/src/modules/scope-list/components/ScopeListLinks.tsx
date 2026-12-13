@@ -1,7 +1,9 @@
 import { css } from '@linaria/core';
 import { parsePhoneNumber } from 'libphonenumber-js';
-import { type MouseEvent } from 'react';
-import { FieldMetadataType } from 'twenty-shared/types';
+import {
+  FieldMetadataType,
+  type FieldMetadataSettingsOnClickAction,
+} from 'twenty-shared/types';
 import {
   getAbsoluteUrlOrThrow,
   getSafeUrl,
@@ -9,6 +11,7 @@ import {
 } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 
+import { useFieldLinkClick } from '@/object-record/record-field/ui/meta-types/hooks/useFieldLinkClick';
 import { getFieldLinkDefinedLinks } from '@/object-record/record-field/ui/meta-types/input/utils/getFieldLinkDefinedLinks';
 import { createPhonesFromFieldValue } from '@/object-record/record-field/ui/meta-types/input/utils/phonesUtils';
 import {
@@ -58,7 +61,12 @@ const labelClassName = css`
   white-space: nowrap;
 `;
 
-type ScopeListLink = { label: string; href: string; dir?: 'ltr' };
+type ScopeListLink = {
+  label: string;
+  href: string;
+  value: string;
+  dir?: 'ltr';
+};
 
 // The labels Twenty's LinksDisplay, EmailsDisplay and PhonesDisplay show
 const toLinks = (type: FieldMetadataType, value: unknown): ScopeListLink[] => {
@@ -73,7 +81,7 @@ const toLinks = (type: FieldMetadataType, value: unknown): ScopeListLink[] => {
               ? label || getDisplayValueByUrlType({ type: urlType, href })
               : label || getUrlHostnameOrThrow(href);
 
-            return name ? [{ label: name, href }] : [];
+            return name ? [{ label: name, href, value: href }] : [];
           } catch {
             return [];
           }
@@ -84,7 +92,11 @@ const toLinks = (type: FieldMetadataType, value: unknown): ScopeListLink[] => {
 
       return [emails.primaryEmail, ...(emails.additionalEmails ?? [])]
         .filter((email) => email !== '')
-        .map((email) => ({ label: email, href: `mailto:${email}` }));
+        .map((email) => ({
+          label: email,
+          value: email,
+          href: `mailto:${email}`,
+        }));
     }
     default:
       return createPhonesFromFieldValue(value as FieldPhonesValue).map(
@@ -93,12 +105,14 @@ const toLinks = (type: FieldMetadataType, value: unknown): ScopeListLink[] => {
             const phone = parsePhoneNumber(callingCode + number);
 
             return {
+              value: callingCode + number,
               label: phone.formatInternational(),
               href: phone.getURI(),
               dir: 'ltr' as const,
             };
           } catch {
             return {
+              value: callingCode + number,
               label: callingCode + number,
               href: '',
               dir: 'ltr' as const,
@@ -109,28 +123,36 @@ const toLinks = (type: FieldMetadataType, value: unknown): ScopeListLink[] => {
   }
 };
 
-const stopRowClick = (event: MouseEvent) => event.stopPropagation();
-
 export const ScopeListLinks = ({
   type,
   value,
+  clickAction,
+  openEmail,
 }: {
   type: FieldMetadataType;
   value: unknown;
-}) => (
-  <div className={linksClassName}>
-    {toLinks(type, value).map(({ label, href, dir }) => (
-      <a
-        className={linkClassName}
-        key={href + label}
-        href={getSafeUrl(href)}
-        target="_blank"
-        rel="noreferrer"
-        dir={dir}
-        onClick={stopRowClick}
-      >
-        <span className={labelClassName}>{label}</span>
-      </a>
-    ))}
-  </div>
-);
+  clickAction?: FieldMetadataSettingsOnClickAction;
+  openEmail?: (email: string) => void;
+}) => {
+  const handleClick = useFieldLinkClick(type, clickAction, openEmail);
+  return (
+    <div className={linksClassName}>
+      {toLinks(type, value).map(({ label, href, dir, value: linkValue }) => (
+        <a
+          className={linkClassName}
+          key={href + label}
+          href={getSafeUrl(href)}
+          target="_blank"
+          rel="noreferrer"
+          dir={dir}
+          onClick={(event) => {
+            event.stopPropagation();
+            handleClick(linkValue, event);
+          }}
+        >
+          <span className={labelClassName}>{label}</span>
+        </a>
+      ))}
+    </div>
+  );
+};

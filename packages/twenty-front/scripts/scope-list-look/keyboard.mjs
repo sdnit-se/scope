@@ -105,6 +105,23 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await poll();
   };
 
+  let links;
+  for (const mode of ['table', 'scope']) {
+    await open('people', mode);
+    const records = mode === 'table' ? tableRows : rows;
+    const link = (prefix) => records.locator(`a[href^="${prefix}"]`).first();
+    const destinations = await Promise.all(
+      ['mailto:', 'tel:', 'https://social.example/'].map((prefix) =>
+        link(prefix).getAttribute('href'),
+      ),
+    );
+    if (mode === 'table') links = destinations;
+    else assert.deepEqual(destinations, links);
+    await link('mailto:').evaluate((anchor) => anchor.click());
+    await page.getByText('New Email', { exact: true }).waitFor();
+    assert.equal(await editing.count(), 0);
+  }
+
   // The table matches both X and Shift+X here. Suppressing only the first turns two ticks into a range.
   await open('people-narrow', 'table');
   for (let index = 0; index < 3; index++) {
