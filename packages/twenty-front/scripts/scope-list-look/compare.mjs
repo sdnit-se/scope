@@ -1,5 +1,6 @@
 // The table and the new list at rest, light and dark at 1440×900: every pixel that differs outside an accepted region
 // fails the check.
+import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -35,6 +36,12 @@ const describe = (page, x, y) =>
     },
     { x, y },
   );
+
+// The table's Calculate controls are outside the pixel comparison. Check the totals as displayed text.
+const searches = {
+  'projects-sum': ['Launch', '158'],
+  'opportunities-sum': ['Quagu', '438k'],
+};
 
 const screen = async (page, origin, view, mode) => {
   await page.goto(
@@ -75,12 +82,22 @@ const screen = async (page, origin, view, mode) => {
   }
   await page.mouse.move(5, HEIGHT - 5);
   await page.waitForTimeout(1500);
+  let sum;
+  if (searches[view.key]) {
+    const selector =
+      mode === 'scope' ? '[data-scope-list-footer]' : '.footer-cell';
+    const cell = page.locator(selector).filter({ hasText: /Sum of .*\d/ });
+    await cell.waitFor();
+    sum = await cell.textContent();
+  } else if (mode === 'scope') {
+    assert.equal(await page.locator('[data-scope-list-footer]').count(), 0);
+  }
   const regions = [];
   for (const region of ACCEPTED_REGIONS) {
     for (const box of await page.evaluate(region.find))
       regions.push({ name: region.name, ...box });
   }
-  return { png: PNG.sync.read(await page.screenshot()), regions };
+  return { png: PNG.sync.read(await page.screenshot()), regions, sum };
 };
 
 export const compare = async ({ context, origin, views, out }) => {
@@ -102,6 +119,20 @@ export const compare = async ({ context, origin, views, out }) => {
     for (const view of views) {
       const table = await screen(page, origin, view, 'table');
       const list = await screen(page, origin, view, 'scope');
+      if (searches[view.key]) {
+        assert.equal(list.sum, table.sum);
+        const [search, expected] = searches[view.key];
+        const input = page.getByPlaceholder('Search', { exact: true });
+        await input.fill(search);
+        await input.blur();
+        await page
+          .locator('[data-scope-list-footer]')
+          .getByText(expected, { exact: true })
+          .waitFor();
+        console.log(
+          `${view.key}: ${list.sum} in both, ${expected} for "${search}" in the list.`,
+        );
+      }
       const regions = [...table.regions, ...list.regions];
       const accepted = (x, y) =>
         regions.find(

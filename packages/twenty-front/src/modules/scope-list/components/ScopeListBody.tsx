@@ -5,6 +5,7 @@ import { isDefined } from 'twenty-shared/utils';
 
 import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
+import { RECORD_TABLE_ROW_HEIGHT } from '@/object-record/record-table/constants/RecordTableRowHeight';
 import { ScopeListKeyboard } from '@/scope-list/components/ScopeListKeyboard';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
@@ -26,12 +27,16 @@ const StyledScrollContainer = styled.div`
 `;
 
 const StyledContent = styled.div`
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
   min-width: 100%;
   position: relative;
 `;
 
 type ScopeListBodyProps = {
   header: ReactNode;
+  footer: ReactNode;
   isSelecting: boolean;
   columns: ScopeListColumn[];
   rows: ScopeListRow[];
@@ -49,6 +54,7 @@ const firstRowInWindow = (scrollTop: number) =>
 // Holds the scroll position alone, so a scroll re-renders only the rows in the window
 export const ScopeListBody = ({
   header,
+  footer,
   isSelecting,
   columns,
   rows,
@@ -138,7 +144,9 @@ export const ScopeListBody = ({
         style={{
           // Shift-click must not select the text between the two boxes.
           userSelect: isSelecting ? 'none' : undefined,
-          height: SCOPE_LIST_ROW_HEIGHT * (rows.length + 1),
+          height:
+            SCOPE_LIST_ROW_HEIGHT * (rows.length + 1) +
+            (isDefined(footer) ? RECORD_TABLE_ROW_HEIGHT : 0),
           width: columns.reduce(
             (width, column) => width + column.width,
             SCOPE_LIST_TRAILING_CELL_WIDTH +
@@ -158,6 +166,7 @@ export const ScopeListBody = ({
             onCellClick={onCellClick}
           />
         ))}
+        {footer}
       </StyledContent>
     </StyledScrollContainer>
   );
