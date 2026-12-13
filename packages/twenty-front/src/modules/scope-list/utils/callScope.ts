@@ -21,7 +21,7 @@ export const callScope = async <TOperation extends keyof ScopeOperations>(
 
   if (!response.ok) {
     const message = `${operation} answered ${response.status}`;
-    throw response.status === 403
+    throw response.status === 401 || response.status === 403
       ? new ScopeForbiddenError(message)
       : new Error(message);
   }

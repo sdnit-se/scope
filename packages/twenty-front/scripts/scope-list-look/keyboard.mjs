@@ -1208,18 +1208,25 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   await page.unroute('**/scope/api/records.search');
   await page.unroute('**/scope/api/records.find');
 
-  // A role can acquire a row rule while the list is open.
-  await open('companies');
-  await page.route('**/scope/api/records.find', (route) =>
-    route.fulfill({ status: 403, json: { code: 'forbidden' } }),
-  );
-  await poll();
-  await loadedTableRows.first().waitFor();
-  assert.equal(await rows.count(), 0);
-  await page.reload();
-  await loadedTableRows.first().waitFor();
-  assert.equal(await rows.count(), 0);
-  await page.unroute('**/scope/api/records.find');
+  // Losing the session or access to the rows must also clear an already loaded list.
+  for (const [status, code] of [
+    [401, 'unauthorized'],
+    [403, 'forbidden'],
+  ]) {
+    await open('companies');
+    await press('ArrowDown', 'x');
+    await ticked.first().waitFor();
+    await page.route('**/scope/api/records.find', (route) =>
+      route.fulfill({ status, json: { code } }),
+    );
+    await poll();
+    await loadedTableRows.first().waitFor();
+    assert.equal(await rows.count(), 0);
+    await page.reload();
+    await loadedTableRows.first().waitFor();
+    assert.equal(await rows.count(), 0);
+    await page.unroute('**/scope/api/records.find');
+  }
 
   for (const column of [2, 1]) {
     await focusColumn('people-narrow', column);
