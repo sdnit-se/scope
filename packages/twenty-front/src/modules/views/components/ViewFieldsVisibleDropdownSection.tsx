@@ -15,13 +15,28 @@ import { type DraggableListDropResult } from '@/ui/layout/draggable-list/types/D
 import { DropdownMenuItemsContainer } from '@/ui/layout/dropdown/components/DropdownMenuItemsContainer';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { ViewType } from '@/views/types/ViewType';
+import { styled } from '@linaria/react';
 import { t } from '@lingui/core/macro';
 import { useContext } from 'react';
 import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { LightIconButton } from 'twenty-ui/components/input';
 import { IconEyeOff, IconSum, useIcons } from 'twenty-ui/icon';
+import { themeCssVariables } from 'twenty-ui/theme';
 import { sortByProperty } from '~/utils/array/sortByProperty';
+
+const StyledHideFieldAction = styled.span`
+  display: flex;
+
+  @media (hover: hover) and (not (any-pointer: coarse)) {
+    transition: opacity
+      calc(${themeCssVariables.animation.duration.instant} * 1s) ease;
+
+    [data-draggable-list-row]:not(:hover, :focus-within) & {
+      opacity: 0;
+    }
+  }
+`;
 
 export const ViewFieldsVisibleDropdownSection = () => {
   const { viewType, objectMetadataItem, recordIndexId } = useContext(
@@ -140,6 +155,7 @@ export const ViewFieldsVisibleDropdownSection = () => {
                               applicationId={fieldMetadataItem.applicationId}
                             />
                           }
+                          actionsVisibility="always"
                           actions={
                             <>
                               {canSum && (
@@ -149,6 +165,7 @@ export const ViewFieldsVisibleDropdownSection = () => {
                                   }
                                   aria-pressed={isSummed}
                                   color={isSummed ? 'accent' : 'neutral'}
+                                  emphasis="subtle"
                                   disabled={isSaving}
                                   onClick={() =>
                                     toggleRecordFieldSum(recordField)
@@ -157,18 +174,20 @@ export const ViewFieldsVisibleDropdownSection = () => {
                                   <IconSum />
                                 </LightIconButton>
                               )}
-                              <LightIconButton
-                                aria-label={t`Hide field`}
-                                onClick={() => {
-                                  handleChangeFieldVisibility({
-                                    fieldMetadataId:
-                                      recordField.fieldMetadataItemId,
-                                    isVisible: false,
-                                  });
-                                }}
-                              >
-                                <IconEyeOff />
-                              </LightIconButton>
+                              <StyledHideFieldAction>
+                                <LightIconButton
+                                  aria-label={t`Hide field`}
+                                  onClick={() => {
+                                    handleChangeFieldVisibility({
+                                      fieldMetadataId:
+                                        recordField.fieldMetadataItemId,
+                                      isVisible: false,
+                                    });
+                                  }}
+                                >
+                                  <IconEyeOff />
+                                </LightIconButton>
+                              </StyledHideFieldAction>
                             </>
                           }
                           dragHandleVisibility="always"
