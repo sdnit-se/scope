@@ -1,6 +1,12 @@
 WITH role AS (
   SELECT r.id, r."canReadAllObjectRecords", r."canUpdateAllObjectRecords" FROM core."roleTarget" t JOIN core.role r ON r.id = t."roleId"
   WHERE t."workspaceId" = $1 AND (t."userWorkspaceId" = $2 OR t."apiKeyId" = $3)
+), row_rules AS (
+  SELECT "roleId", "objectMetadataId" FROM core."rowLevelPermissionPredicate"
+  WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
+  UNION ALL
+  SELECT "roleId", "objectMetadataId" FROM core."rowLevelPermissionPredicateGroup"
+  WHERE "workspaceId" = $1 AND "deletedAt" IS NULL
 ), unreadable AS (
   SELECT f."objectMetadataId", f.id, f.name FROM core."fieldMetadata" f
   WHERE f."workspaceId" = $1 AND (
@@ -30,6 +36,7 @@ WITH role AS (
   )
 )
 SELECT o."nameSingular"::text AS object,
+  EXISTS (SELECT FROM row_rules WHERE "roleId" = role.id AND "objectMetadataId" = o.id) AS restricted,
   coalesce(p."canReadObjectRecords", o."isSystem" OR role."canReadAllObjectRecords")
     AND NOT coalesce(o."disabledObjectPermissionActions" ? 'canReadObjectRecords', false) AS reads,
   array(

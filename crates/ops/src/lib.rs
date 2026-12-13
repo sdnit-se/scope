@@ -137,10 +137,9 @@ impl Registry {
             None => {
                 Err(Refusal::new("operation.unknown", format!("There is no operation {name}.")))
             }
-            Some(operation) if !actor.rights.allows(operation.need) => Err(Refusal::new(
-                "forbidden",
-                format!("Your role in Twenty does not allow {name}."),
-            )),
+            Some(operation) if let Some(refusal) = actor.rights.refusal(operation.need) => {
+                Err(refusal)
+            }
             Some(operation) => (operation.run)(&(), actor, input).await,
         };
         let outcome = answer.as_ref().map_or_else(|refusal| refusal.code, |_| "ok");

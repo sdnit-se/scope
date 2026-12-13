@@ -15,7 +15,7 @@ import { getTargetObjectMetadataIdsFromField } from '@/object-record/record-fiel
 import { resolveJunctionConfig } from '@/object-record/record-field/ui/utils/junction/resolveJunctionConfig';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { buildScopeListCell } from '@/scope-list/utils/buildScopeListCell';
-import { callScope } from '@/scope-list/utils/callScope';
+import { callScope, ScopeForbiddenError } from '@/scope-list/utils/callScope';
 import {
   findAllScopeRecords,
   MOST_ANSWERS_PER_LIST,
@@ -311,13 +311,16 @@ export const useScopeListRows = ({
       isPollDue = false;
       window.clearTimeout(timer);
 
-      // A related edit that arrived during this poll is read at once; a failure waits for the next poll, except a list
-      // grown past what the browser holds, which shows the table as a first load that big does
+      // A related edit that arrived during this poll is read at once; a failure waits for the next poll, except when
+      // the list has outgrown the browser or a role change requires Twenty to enforce row permissions
       poll()
         .then(
           () => (isReloadDue || isPollDue ? 0 : POLL_INTERVAL_IN_MS),
           (error) => {
-            if (!(error instanceof ScopeListTooLargeError)) {
+            if (
+              !(error instanceof ScopeListTooLargeError) &&
+              !(error instanceof ScopeForbiddenError)
+            ) {
               return POLL_INTERVAL_IN_MS;
             }
 

@@ -26,6 +26,7 @@ FROM core."apiKey" WHERE id = $1 AND "workspaceId" = $2"#;
 struct Grant {
     object: String,
     reads: bool,
+    restricted: bool,
     unreadable: Vec<String>,
     updates: bool,
     unwritable: Vec<String>,
@@ -111,11 +112,18 @@ pub async fn actor(
 fn rights(grants: &[Grant]) -> Rights {
     let mut rights = Rights::default();
     for grant in grants {
-        let denied = grants.iter().any(|other| other.object == grant.object && !other.reads);
+        if grant.restricted {
+            rights.row_restricted.push(grant.object.clone());
+        }
+        let denied = grants
+            .iter()
+            .any(|other| other.object == grant.object && (!other.reads || other.restricted));
         if !denied && !rights.reads.contains(&grant.object) {
             rights.reads.push(grant.object.clone());
         }
-        let frozen = grants.iter().any(|other| other.object == grant.object && !other.updates);
+        let frozen = grants
+            .iter()
+            .any(|other| other.object == grant.object && (!other.updates || other.restricted));
         if !frozen && !rights.updates.contains(&grant.object) {
             rights.updates.push(grant.object.clone());
         }
