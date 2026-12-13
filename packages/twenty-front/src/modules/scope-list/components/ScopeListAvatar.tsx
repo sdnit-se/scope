@@ -41,12 +41,12 @@ const avatarClassName = css`
     corner-shape: round;
   }
 
-  &[data-loaded] {
+  &:has(> img[data-loaded]) {
     background: none !important;
-  }
 
-  &[data-loaded] > span {
-    visibility: hidden;
+    & > span {
+      visibility: hidden;
+    }
   }
 `;
 
@@ -63,7 +63,7 @@ const imageClassName = css`
   position: absolute;
   width: 100%;
 
-  [data-loaded] > & {
+  &[data-loaded] {
     opacity: 1;
   }
 `;
@@ -79,7 +79,7 @@ const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
     return;
   }
 
-  image.parentElement?.setAttribute('data-loaded', '');
+  image.setAttribute('data-loaded', '');
 };
 
 const handleError = (event: SyntheticEvent<HTMLImageElement>) => {
@@ -109,6 +109,7 @@ const FileImage = ({ photo }: { photo: ScopeListPhoto }) => {
   return isNonEmptyString(url) ? (
     <img
       className={imageClassName}
+      key={url}
       data-scope-photo=""
       src={getAbsoluteImageUrl(url)}
       alt=""
@@ -137,7 +138,6 @@ export const ScopeListAvatar = ({
 
   return (
     <span
-      key={src ?? photo?.fileId}
       className={avatarClassName}
       data-shape={shape}
       style={{
@@ -160,6 +160,7 @@ export const ScopeListAvatar = ({
         isNonEmptyString(shownSrc) && (
           <img
             className={imageClassName}
+            key={shownSrc}
             src={shownSrc}
             alt=""
             referrerPolicy={shownSrc === src ? undefined : 'no-referrer'}

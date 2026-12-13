@@ -57,6 +57,18 @@ const answer = (fileId: string, url: string) => ({
   },
 });
 
+const artistAvatar = () => {
+  const photo = open().get('artist')!.get(record('one'))!;
+  return createElement(ScopeListAvatar, {
+    name: 'Artist',
+    colorSeed: 'one',
+    shape: 'circle',
+    src: undefined,
+    theme: renderHook(useTheme).result.current,
+    photo,
+  });
+};
+
 describe('useScopeListPhotos', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -121,15 +133,7 @@ describe('useScopeListPhotos', () => {
   });
 
   it('can refresh the same photo on successive days after each image loads', async () => {
-    const photo = open().get('artist')!.get(record('one'))!;
-    const avatar = createElement(ScopeListAvatar, {
-      name: 'Artist',
-      colorSeed: 'one',
-      shape: 'circle',
-      src: undefined,
-      theme: renderHook(useTheme).result.current,
-      photo,
-    });
+    const avatar = artistAvatar();
     for (const day of [1, 2, 3]) {
       const url = `https://example.com/photo?day=${day}`;
       mockQuery.mockResolvedValueOnce(answer('one', url));
@@ -144,6 +148,30 @@ describe('useScopeListPhotos', () => {
       fireEvent.load(image);
       chip.unmount();
     }
+  });
+
+  it('shows both initials when one copy fails and the refresh has no photo', async () => {
+    mockQuery.mockResolvedValueOnce(answer('one', 'https://example.com/photo'));
+    const avatar = artistAvatar();
+    const chips = render(createElement('div', null, avatar, avatar));
+    await act(async () => {
+      await jest.runAllTimersAsync();
+    });
+    const images = chips.getAllByAltText('');
+    expect(images).toHaveLength(2);
+    for (const image of images) fireEvent.load(image);
+    const loaded = () => chips.container.querySelectorAll('[data-loaded]');
+    expect(loaded()).toHaveLength(2);
+
+    fireEvent.error(images[1]);
+    expect(loaded()).toHaveLength(0);
+    await act(async () => {
+      await jest.runAllTimersAsync();
+    });
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(chips.queryAllByAltText('')).toHaveLength(0);
+    expect(loaded()).toHaveLength(0);
+    expect(chips.getAllByText('A')).toHaveLength(2);
   });
 
   it('stops asking after two consecutive image failures, even with two copies of the chip', async () => {
