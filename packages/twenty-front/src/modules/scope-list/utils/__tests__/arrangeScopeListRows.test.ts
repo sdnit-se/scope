@@ -42,6 +42,19 @@ describe('arrangeScopeListRows', () => {
     ).toEqual(['Örebro AB', 'Åre', 'Zeta', 'Alfa', 'empty']);
   });
 
+  it('adds only view members and explains only the hits outside the drawn text', () => {
+    const matches = new Map(
+      ['Alfa', 'Åre', 'Elsewhere'].map((id) => [
+        id,
+        { label: 'Notes', snippet: 'alfa' },
+      ]),
+    );
+    const found = arrangeScopeListRows({ rows, search: 'Alfa', matches });
+    expect(names(found)).toEqual(['Åre', 'Alfa']);
+    expect(found[0].match).toEqual(matches.get('Åre'));
+    expect(found[1]).toBe(rows[4]);
+  });
+
   it('keeps the rows whose text contains the search, ignoring case', () => {
     expect(names(arrangeScopeListRows({ rows, search: ' ÖREBRO ' }))).toEqual([
       'Örebro AB',

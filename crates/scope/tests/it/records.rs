@@ -161,6 +161,26 @@ async fn a_custom_object_comes_back_with_each_value_shaped_by_its_type() {
           'spak@example.se', 'Kim', 'Ek', '701234567', '20000000-0000-4000-8000-000000000001', '{ANNA}', 'Test', 'Test')"#
     );
     sqlx::raw_sql(AssertSqlSafe(insert)).execute(&scope.admin).await.unwrap();
+    for (needle, field) in [
+        ("LARGE", "fits"),
+        ("krona", "price"),
+        ("1.5", "price"),
+        ("2.5", "weight"),
+        ("RÖD", "tags"),
+        ("Kim Ek", "keeper"),
+        ("MALMÖ", "depot"),
+        ("Anna Berg", "holder"),
+    ] {
+        let input = json!({"object": "gadget", "search": needle, "currencies": [{"value": "SEK", "label": "Swedish krona"}]});
+        let found = scope.call("admin", "records.search", input).await.unwrap();
+        let hit = found["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["id"] == "30000000-0000-4000-8000-000000000001")
+            .unwrap();
+        assert_eq!(hit["field"], field, "{needle}");
+    }
     let spak = json!({ "object": "gadget", "search": "Spak" });
     let found = scope.call("admin", "records.find", spak).await.unwrap();
     let row = &found["rows"][0];
@@ -711,4 +731,37 @@ async fn a_short_answer_keeps_a_rich_text_up_to_its_first_line_with_text() {
         ["tiptap", "markdown"],
         "the form the table reads and the markdown it falls back to, never the blocknote"
     );
+}
+
+#[tokio::test]
+async fn search_can_only_match_and_quote_readable_values() {
+    let scope = scope().await;
+    sqlx::raw_sql(r#"SET search_path = workspace_snapshot;
+        UPDATE company SET name = 'Ljusvik' WHERE "deletedAt" IS NULL;
+        UPDATE person SET "jobTitle" = 'BlåbärÖ 15%_pro', "emailsAdditionalEmails" = '["extra@fjell.example"]'
+          WHERE "companyId" IS NOT NULL AND "deletedAt" IS NULL;
+        INSERT INTO note (title, "bodyV2Tiptap") VALUES ('Deep', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Beginning"}]},{"type":"paragraph","content":[{"type":"text","text":"Final passage"}]}]}');"#)
+        .execute(&scope.admin).await.unwrap();
+    let search = |who, object, search| {
+        scope.call(who, "records.search", json!({ "object": object, "search": search }))
+    };
+    for (needle, field, role) in [
+        ("BLÅBÄRö 15%_", "jobTitle", "untitled"),
+        ("extra@fjell", "emails", "masked"),
+        ("ljusvik", "company", "companyless"),
+    ] {
+        let found = search("admin", "person", needle).await.unwrap();
+        let hits = found["matches"].as_array().unwrap();
+        assert!(hits.iter().any(|hit| hit["id"] == ANNA));
+        assert!(hits.iter().all(|hit| hit["field"] == field
+            && hit["snippet"].as_str().unwrap().to_lowercase().contains(&needle.to_lowercase())));
+        assert_eq!(search(role, "person", needle).await.unwrap()["matches"], json!([]));
+    }
+    assert_eq!(search("blind", "person", "a").await, Err("forbidden"));
+    for needle in ["15_pro", "15%pro", "Nedlagd", "bo@nordkraft"] {
+        assert_eq!(search("admin", "person", needle).await.unwrap()["matches"], json!([]));
+    }
+    let body = search("admin", "note", "passage").await.unwrap();
+    assert_eq!(body["matches"][0]["field"], "bodyV2");
+    assert!(body["matches"][0]["snippet"].as_str().unwrap().ends_with("Final passage"));
 }

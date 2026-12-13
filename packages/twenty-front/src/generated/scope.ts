@@ -97,6 +97,27 @@ export type FoundRecords = {
   asOf: string;
 };
 
+export type SearchLabel = {
+  value: string;
+  label: string;
+};
+
+export type SearchRecords = {
+  object: string;
+  search: string;
+  currencies?: SearchLabel[] | null;
+};
+
+export type SearchMatch = {
+  id: string;
+  field: string;
+  snippet: string;
+};
+
+export type SearchResults = {
+  matches: SearchMatch[];
+};
+
 export type PersonChanges = {
   name?: SetName | null;
   jobTitle?: string | null;
@@ -157,5 +178,6 @@ export type UpdatedPerson = {
 export type ScopeOperations = {
   'records.describe': { input: DescribeObject; output: Description };
   'records.find': { input: FindRecords; output: FoundRecords };
+  'records.search': { input: SearchRecords; output: SearchResults };
   'people.update': { input: UpdatePerson; output: UpdatedPerson };
 };

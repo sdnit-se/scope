@@ -48,11 +48,13 @@ const LOADING: ScopeListRowsState = { status: 'loading' };
 export const useScopeListRows = ({
   objectMetadataItem,
   fieldMetadataItems,
+  extraFields = [],
   filters,
   isSorted = false,
 }: {
   objectMetadataItem: EnrichedObjectMetadataItem;
   fieldMetadataItems: FieldMetadataItem[];
+  extraFields?: FieldMetadataItem[];
   filters: Filter[];
   isSorted?: boolean;
 }): ScopeListRowsState => {
@@ -62,11 +64,14 @@ export const useScopeListRows = ({
   const [state, setState] = useState<ScopeListRowsState>(LOADING);
 
   // Keyed by name, so resizing or reordering a column does not reload the list
-  const fieldNames = [
-    ...new Set(fieldMetadataItems.map((field) => field.name)),
-  ].join(',');
+  const drawn = new Set(fieldMetadataItems.map((field) => field.name));
+  const fieldNames = [...drawn].join(',');
+  const hidden = extraFields
+    .map((field) => field.name)
+    .filter((name) => !drawn.has(name))
+    .join(',');
   const filterKey = `${objectMetadataItem.nameSingular}:${JSON.stringify(filters)}`;
-  const request = `${filterKey}:${fieldNames}`;
+  const request = `${filterKey}:${fieldNames}:${hidden}`;
   // A column change keeps the same records. A filter change must withdraw the old rows before another tick.
   const current =
     state.status === 'loaded' && state.filterKey !== filterKey
@@ -85,8 +90,9 @@ export const useScopeListRows = ({
     const { signal } = controller;
     const object = objectMetadataItem.nameSingular;
 
-    const viewFields = objectMetadataItem.fields.filter((field) =>
-      fieldNames.split(',').includes(field.name),
+    const viewFields = objectMetadataItem.fields.filter(
+      (field) =>
+        drawn.has(field.name) || hidden.split(',').includes(field.name),
     );
     const fields = [
       ...new Set([...viewFields.map((field) => field.name), 'updatedAt']),
@@ -155,6 +161,7 @@ export const useScopeListRows = ({
         updatedAt: isString(record.updatedAt) ? record.updatedAt : '',
         cellByFieldName: Object.fromEntries(cells),
         searchText: cells
+          .filter(([name]) => drawn.has(name))
           .map(([, cell]) => cell.text)
           .join(' ')
           .toLocaleLowerCase(),

@@ -11,7 +11,9 @@ import {
   ViewSortDirection,
 } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
-import { useTheme } from 'twenty-ui/theme';
+import { styled } from '@linaria/react';
+import { t } from '@lingui/core/macro';
+import { useTheme, themeCssVariables } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
 
 import { AuthContext } from '@/auth/contexts/AuthContext';
@@ -21,7 +23,6 @@ import { type FieldMetadataItem } from '@/object-metadata/types/FieldMetadataIte
 import { getImageIdentifierFieldMetadataItem } from '@/object-metadata/utils/getImageIdentifierFieldMetadataItem';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
 import { visibleRecordFieldsComponentSelector } from '@/object-record/record-field/states/visibleRecordFieldsComponentSelector';
-import { anyFieldFilterValueComponentState } from '@/object-record/record-filter/states/anyFieldFilterValueComponentState';
 import { isFieldRichText } from '@/object-record/record-field/ui/types/guards/isFieldRichText';
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { useOpenRecordFromIndexView } from '@/object-record/record-index/hooks/useOpenRecordFromIndexView';
@@ -40,14 +41,19 @@ import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
 import { useScopeListPhotos } from '@/scope-list/hooks/useScopeListPhotos';
 import { useScopeListRowCount } from '@/scope-list/hooks/useScopeListRowCount';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
+import { useScopeListSearch } from '@/scope-list/hooks/useScopeListSearch';
 import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
 import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentSelectorValue';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
 import { useUserTimezone } from '@/ui/input/components/internal/date/hooks/useUserTimezone';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
-import { useAtomComponentStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomComponentStateValue';
 import { AggregateOperations } from '~/generated-metadata/graphql';
 import { type Filter } from '~/generated/scope';
+
+const StyledSearchStatus = styled.div`
+  color: ${themeCssVariables.font.color.tertiary};
+  padding: ${themeCssVariables.spacing[2]} ${themeCssVariables.spacing[5]};
+`;
 
 const NO_FILTERS: Filter[] = [];
 const NO_ROWS: ScopeListRow[] = [];
@@ -68,9 +74,6 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   );
   const [currentRecordSorts, setCurrentRecordSorts] = useAtomComponentState(
     currentRecordSortsComponentState,
-  );
-  const anyFieldFilterValue = useAtomComponentStateValue(
-    anyFieldFilterValueComponentState,
   );
   const { openRecordFromIndexView } = useOpenRecordFromIndexView();
 
@@ -114,11 +117,8 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const rowsState = useScopeListRows({
     objectMetadataItem,
     filters: scopeListFilters ?? NO_FILTERS,
-    fieldMetadataItems: [
-      ...columns.map((column) => column.fieldMetadataItem),
-      ...(isDefined(sortedField) ? [sortedField] : []),
-      ...(isDefined(imageField) ? [imageField] : []),
-    ],
+    fieldMetadataItems: columns.map((column) => column.fieldMetadataItem),
+    extraFields: [sortedField, imageField].filter(isDefined),
     isSorted: isDefined(sortedField),
   });
 
@@ -181,6 +181,10 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   const isDescending =
     currentRecordSorts[0]?.direction === ViewSortDirection.DESC;
 
+  const { search, matches, complete, failed } = useScopeListSearch(
+    rowsState.status !== 'failed',
+  );
+
   // Sorting rows that are still arriving would move them as the rest lands
   const shownRows = useMemo(
     () =>
@@ -188,13 +192,14 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       (rowsState.isComplete || !isDefined(sortedField))
         ? arrangeScopeListRows({
             rows: rowsState.rows,
-            search: anyFieldFilterValue,
+            search,
+            matches,
             sort: isDefined(sortedField)
               ? { fieldName: sortedField.name, isDescending }
               : undefined,
           })
         : [],
-    [rowsState, anyFieldFilterValue, sortedField, isDescending],
+    [rowsState, search, matches, sortedField, isDescending],
   );
 
   // As in the table, a click on a record chip only opens that record: the name chip opens the row's here, any other
@@ -252,18 +257,22 @@ export const ScopeList = ({ table }: ScopeListProps) => {
 
   useScopeListRowCount(rowsState, shownRows.length);
 
+  const isComplete =
+    rowsState.status === 'loaded' && rowsState.isComplete && complete;
   if (rowsState.status === 'failed') {
     return table;
   }
 
-  const canSelectAll =
-    rowsState.status === 'loaded' &&
-    rowsState.isComplete &&
-    shownRows.length > 0;
+  const canSelectAll = isComplete && shownRows.length > 0;
 
   return (
     <>
       <ScopeListSelectionEffect rows={shownRows} />
+      {failed && (
+        <StyledSearchStatus role="status">
+          {t({ id: 'Search incomplete', message: 'Search incomplete' })}
+        </StyledSearchStatus>
+      )}
       <ScopeListBody
         canSelectAll={canSelectAll}
         isSelecting={isSelecting}
@@ -271,24 +280,27 @@ export const ScopeList = ({ table }: ScopeListProps) => {
           columns.some((column) => column.hasSum) ? (
             <ScopeListFooter
               columns={columns}
-              rows={
-                rowsState.status === 'loaded' && rowsState.isComplete
-                  ? shownRows
-                  : undefined
-              }
+              rows={isComplete ? shownRows : undefined}
               isSelecting={isSelecting}
             />
           ) : null
         }
         header={
-          <ScopeListHeader
-            isSelecting={isSelecting}
-            canSelectAll={canSelectAll}
-            columns={columns}
-            sortedFieldName={sortedField?.name}
-            isDescending={isDescending}
-            onSort={handleSort}
-          />
+          <>
+            <ScopeListHeader
+              isSelecting={isSelecting}
+              canSelectAll={canSelectAll}
+              columns={columns}
+              sortedFieldName={sortedField?.name}
+              isDescending={isDescending}
+              onSort={handleSort}
+            />
+            {search && shownRows.length === 0 && !failed && (
+              <StyledSearchStatus role="status">
+                {isComplete ? t`No results` : t`Loading records`}
+              </StyledSearchStatus>
+            )}
+          </>
         }
         columns={columns}
         rows={shownRows}

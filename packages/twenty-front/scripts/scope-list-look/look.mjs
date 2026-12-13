@@ -10,6 +10,7 @@ import { compare } from './compare.mjs';
 import { checkKeyboard } from './keyboard.mjs';
 import { fling } from './fling.mjs';
 import { seed, signIn } from './seed.mjs';
+import { checkSearch } from './search.mjs';
 import { checkSelection } from './selection.mjs';
 import { OUT, startStack } from './stack.mjs';
 
@@ -46,6 +47,7 @@ try {
     isClean = await compare({ ...run, views: [...views, ticked, focused] });
     await checkKeyboard({ ...run, graphql: session.graphql });
     await checkSelection({ ...run, graphql: session.graphql });
+    await checkSearch({ ...run, ...session });
     console.log(
       isClean
         ? 'The list matches the table outside the accepted regions.'

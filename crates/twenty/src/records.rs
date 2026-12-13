@@ -1,3 +1,5 @@
+pub mod search;
+
 use model::{Refusal, Rights};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

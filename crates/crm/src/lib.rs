@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use store::Store;
 use twenty::person::{PersonChanges, Settable};
+use twenty::records::search::{self, SearchRecords, SearchResults};
 use twenty::records::{self, DescribeObject, Description, FindRecords, FoundRecords};
 use twenty::{Person, PersonField};
 
@@ -13,6 +14,14 @@ pub async fn describe_records(
     input: DescribeObject,
 ) -> Result<Description, Refusal> {
     records::describe(&store, &actor.rights, input).await
+}
+
+pub async fn search_records(
+    store: Store,
+    actor: Actor,
+    input: SearchRecords,
+) -> Result<SearchResults, Refusal> {
+    search::search(&store, &actor.rights, input).await
 }
 
 pub async fn find_records(
@@ -80,6 +89,13 @@ pub fn operations() -> Vec<Operation<Store>> {
             Effect::Read,
             Need::SignedIn,
             find_records,
+        ),
+        operation(
+            "records.search",
+            "Find literal text ignoring case in an object's readable fields and many-to-one names. Returns the id, one matching field name and a short excerpt per record. Pass currency labels to search those as well as currency codes.",
+            Effect::Read,
+            Need::SignedIn,
+            search_records,
         ),
         operation(
             "people.update",
