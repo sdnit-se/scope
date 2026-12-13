@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { signIn } from './seed.mjs';
 
 export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   const page = await context.newPage();
@@ -1509,6 +1510,79 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     afterSort,
   );
   await checkEditorMove('Tab', 're-sort', [2, 1], () => rename('01 Vilo'));
+
+  // A second session saves while the first still has the empty editor open.
+  const other = await signIn(context.browser(), origin);
+  for (const mode of ['scope', 'table']) {
+    const { createPerson, createCompany } = await graphql(
+      'mutation { createPerson(data:{position:-12000}) {id} createCompany(data:{position:-12000}) {id} }',
+    );
+    for (const [view, id, fields] of [
+      [
+        'people',
+        createPerson.id,
+        [
+          [1, 'primaryEmail', 'emails', `${createPerson.id}@example.org`],
+          [2, 'primaryPhoneNumber', 'phones', '700000002'],
+          [5, 'primaryLinkUrl', 'linkedinLink', 'https://example.org/new'],
+          [0, 'firstName', 'name', 'Velqua'],
+        ],
+      ],
+      [
+        'companies',
+        createCompany.id,
+        [[5, 'addressStreet1', 'address', '17 Example Road']],
+      ],
+    ]) {
+      const company = view === 'companies';
+      const cells =
+        mode === 'table'
+          ? page
+              .getByTestId(`row-id-${id}`)
+              .getByTestId('editable-cell-display-mode')
+          : page.locator(`[data-scope-list-row="${id}"] > div`);
+      for (const [column, part, field, value] of fields) {
+        await open(view, mode);
+        await cells
+          .nth(column)
+          .click({ position: { x: column === 0 ? 3 : 10, y: 12 } });
+        await editing.waitFor();
+        updates.length = 0;
+        await other.graphql(
+          `mutation ($id: UUID!, $data: ${company ? 'Company' : 'Person'}UpdateInput!) {
+             ${company ? 'updateCompany' : 'updatePerson'}(id:$id,data:$data) {id}
+          }`,
+          {
+            id,
+            data: {
+              [field]:
+                field === 'phones'
+                  ? {
+                      [part]: value,
+                      primaryPhoneCallingCode: '+46',
+                      primaryPhoneCountryCode: 'SE',
+                    }
+                  : { [part]: value },
+            },
+          },
+        );
+        await page.mouse.click(10, 10);
+        await editing.waitFor({ state: 'detached' });
+        await paint();
+        const { record } = await graphql(
+          `query ($id: UUID!) {record: ${company ? 'company' : 'person'}(filter:{id:{eq:$id}}){${field}{${part}}}}`,
+          { id },
+        );
+        assert.deepEqual(updates, [], `${mode} submitted untouched ${field}`);
+        assert.equal(record[field][part], value);
+      }
+    }
+    await graphql(
+      'mutation ($p:UUID!, $c:UUID!) { deletePerson(id:$p){id} deleteCompany(id:$c){id} }',
+      { p: createPerson.id, c: createCompany.id },
+    );
+  }
+  await other.context.close();
 
   await page.close();
   console.log(

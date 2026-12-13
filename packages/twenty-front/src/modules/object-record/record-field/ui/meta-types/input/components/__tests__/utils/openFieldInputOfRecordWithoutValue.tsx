@@ -101,7 +101,9 @@ export const openFieldInputOfRecordWithoutValue = (
     onTab,
     onSubmit,
     onClickOutside,
-    input: screen.getByRole('textbox'),
+    get input() {
+      return screen.getByRole('textbox');
+    },
   };
 };
 

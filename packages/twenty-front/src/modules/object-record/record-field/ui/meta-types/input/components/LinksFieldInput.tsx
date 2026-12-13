@@ -112,6 +112,8 @@ export const LinksFieldInput = () => {
 
   const {
     isInputOpen,
+    openingItems,
+    isInputUnchanged,
     editedItemIndex,
     inputValue,
     hasError,
@@ -140,7 +142,14 @@ export const LinksFieldInput = () => {
   const isEditingItemInPlace = isDefined(editedItemIndex) && !isSingleItemMode;
   const shouldEditLabel = isEditingItemInPlace && !isDomainField;
 
+  const unchanged =
+    isInputUnchanged &&
+    (!shouldEditLabel || labelDraft === (links[editedItemIndex]?.label ?? ''));
+  const skipPersist =
+    unchanged && (isDefined(onSubmit) || isDeeplyEqual(links, openingItems));
   const saveInputValue = () => {
+    if (unchanged) return links;
+
     const sanitizedInput = validateInputValue();
 
     if (!isDefined(sanitizedInput)) {
@@ -173,7 +182,10 @@ export const LinksFieldInput = () => {
     }
 
     if (isSingleItemMode) {
-      onEnter?.({ newValue: parseArrayToLinksValue(updatedLinks) });
+      onEnter?.({
+        skipPersist,
+        newValue: parseArrayToLinksValue(updatedLinks),
+      });
     } else {
       handleSubmit(updatedLinks);
     }
@@ -197,7 +209,7 @@ export const LinksFieldInput = () => {
   };
 
   const handleEscape = () => {
-    onEscape?.({ newValue: parseArrayToLinksValue(links) });
+    onEscape?.({ skipPersist: true, newValue: parseArrayToLinksValue(links) });
   };
 
   useMultiItemFieldDismiss({
@@ -211,6 +223,7 @@ export const LinksFieldInput = () => {
       }
 
       onClickOutside?.({
+        skipPersist,
         newValue: parseArrayToLinksValue(updatedLinks),
         event,
       });

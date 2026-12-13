@@ -99,6 +99,8 @@ export const EmailsFieldInput = () => {
 
   const {
     isInputOpen,
+    openingItems,
+    isInputUnchanged,
     editedItemIndex,
     inputValue,
     hasError,
@@ -127,7 +129,12 @@ export const EmailsFieldInput = () => {
 
   const isEditingItemInPlace = isDefined(editedItemIndex) && !isSingleItemMode;
 
+  const unchanged = isInputUnchanged && !draftValue?.startedByTyping;
+  const skipPersist =
+    unchanged && (isDefined(onSubmit) || isDeeplyEqual(emails, openingItems));
   const saveInputValue = () => {
+    if (unchanged) return emails;
+
     const sanitizedInput = validateInputValue();
 
     if (!isDefined(sanitizedInput)) {
@@ -154,7 +161,10 @@ export const EmailsFieldInput = () => {
     }
 
     if (isSingleItemMode) {
-      onEnter?.({ newValue: parseStringArrayToEmailsValue(updatedEmails) });
+      onEnter?.({
+        skipPersist,
+        newValue: parseStringArrayToEmailsValue(updatedEmails),
+      });
     } else {
       handleSubmit(updatedEmails);
     }
@@ -178,7 +188,10 @@ export const EmailsFieldInput = () => {
   };
 
   const handleEscape = () => {
-    onEscape?.({ newValue: parseStringArrayToEmailsValue(emails) });
+    onEscape?.({
+      skipPersist: true,
+      newValue: parseStringArrayToEmailsValue(emails),
+    });
   };
 
   useMultiItemFieldDismiss({
@@ -192,6 +205,7 @@ export const EmailsFieldInput = () => {
       }
 
       onClickOutside?.({
+        skipPersist,
         newValue: parseStringArrayToEmailsValue(updatedEmails),
         event,
       });

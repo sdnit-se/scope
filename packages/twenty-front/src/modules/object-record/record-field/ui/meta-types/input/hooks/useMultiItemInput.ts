@@ -29,6 +29,8 @@ export const useMultiItemInput = <TItem>({
       ? getItemText(items[initialEditedItemIndex])
       : '',
   );
+  const [openingItems] = useState(items);
+  const [openingText, setOpeningText] = useState(inputValue);
   const [hasError, setHasError] = useState(false);
 
   const updateHasError = (nextHasError: boolean) => {
@@ -45,6 +47,7 @@ export const useMultiItemInput = <TItem>({
   const startAddingItem = () => {
     setIsInputOpen(true);
     setEditedItemIndex(null);
+    setOpeningText('');
     setInputValue('');
     clearError();
   };
@@ -58,13 +61,16 @@ export const useMultiItemInput = <TItem>({
   }) => {
     setIsInputOpen(true);
     setEditedItemIndex(itemIndex);
-    setInputValue(getItemText(currentItems[itemIndex]));
+    const text = getItemText(currentItems[itemIndex]);
+    setOpeningText(text);
+    setInputValue(text);
     clearError();
   };
 
   const closeInput = () => {
     setIsInputOpen(false);
     setEditedItemIndex(null);
+    setOpeningText('');
     setInputValue('');
     clearError();
   };
@@ -97,6 +103,8 @@ export const useMultiItemInput = <TItem>({
     isInputOpen,
     editedItemIndex,
     inputValue,
+    openingItems,
+    isInputUnchanged: inputValue === openingText,
     hasError,
     startAddingItem,
     startEditingItem,
