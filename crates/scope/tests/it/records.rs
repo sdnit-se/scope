@@ -111,9 +111,11 @@ async fn a_role_with_row_rules_leaves_that_object_to_twenty() {
         WHERE r.label = 'Scope test: no e-mail' AND o."nameSingular" = 'person' AND f.name = 'jobTitle'"#;
     assert_eq!(sqlx::query(rule).execute(&scope.admin).await.unwrap().rows_affected(), 1);
     let actor = actor(&scope.store, &captured("masked", "token"), now(), "30d", &[]).await.unwrap();
-    for (operation, input) in
-        [("records.find", json!({"object": "person"})), ("people.update", json!({}))]
-    {
+    for (operation, input) in [
+        ("records.find", json!({"object": "person"})),
+        ("records.search", json!({"object": "person", "search": "Manager"})),
+        ("people.update", json!({})),
+    ] {
         let refusal = scope.registry.call(actor.clone(), operation, input).await.unwrap_err();
         assert_eq!(refusal.code, "forbidden");
         assert!(refusal.sentence.contains("row-level"));
