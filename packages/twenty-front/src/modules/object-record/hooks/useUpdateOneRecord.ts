@@ -34,6 +34,19 @@ type UpdateOneRecordArgs<UpdatedObjectRecord> = {
   recordGqlFields?: RecordGqlFields;
 };
 
+// Editors can unmount between saves, so all hook instances share the last request per record.
+const pendingUpdates = new Map<string, Promise<unknown>>();
+
+const sendInOrder = <T>(key: string, send: () => Promise<T>) => {
+  const previous = pendingUpdates.get(key);
+  const request = previous ? previous.then(send, send) : send();
+  pendingUpdates.set(key, request);
+
+  return request.finally(() => {
+    if (pendingUpdates.get(key) === request) pendingUpdates.delete(key);
+  });
+};
+
 export const useUpdateOneRecord = () => {
   const apolloCoreClient = useApolloCoreClient();
   const { upsertRecordsInStore } = useUpsertRecordsInStore();
@@ -168,8 +181,8 @@ export const useUpdateOneRecord = () => {
       objectPermissionsByObjectMetadataId,
     });
 
-    const updatedRecord = await apolloCoreClient
-      .mutate({
+    const send = () =>
+      apolloCoreClient.mutate({
         mutation: updateOneRecordMutation,
         variables: {
           idToUpdate,
@@ -194,8 +207,11 @@ export const useUpdateOneRecord = () => {
             upsertRecordsInStore,
           });
         },
-      })
-      .catch((error: Error) => {
+      });
+
+    const recordKey = `${objectMetadataItem.id}:${idToUpdate}`;
+    const updatedRecord = await sendInOrder(recordKey, send).catch(
+      (error: Error) => {
         if (!shouldHandleOptimisticCache) {
           throw error;
         }
@@ -265,7 +281,8 @@ export const useUpdateOneRecord = () => {
         });
 
         throw error;
-      });
+      },
+    );
 
     await refetchAggregateQueries({
       objectMetadataNamePlural: objectMetadataItem.namePlural,

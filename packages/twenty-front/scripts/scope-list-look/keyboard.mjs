@@ -314,25 +314,83 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(reads.length, 1);
   updates.length = 0;
 
+  // An older request held before it reaches the server must not overwrite a newer edit.
+  for (const mode of ['scope', 'table']) {
+    for (const failFirst of [false, true]) {
+      await open('people-narrow', mode);
+      const suffix = mode + (failFirst ? ' retry' : '');
+      const older = 'Earlier ' + suffix;
+      const newer = 'Later ' + suffix;
+      const other = 'Independent ' + suffix;
+      const saveTitle = async (row, title) => {
+        const field =
+          mode === 'table'
+            ? loadedTableRows
+                .nth(row)
+                .getByTestId('editable-cell-display-mode')
+                .nth(2)
+            : rows.nth(row).locator(':scope > div').nth(2);
+        await press('Escape', 'Escape');
+        await paint();
+        await page.mouse.move(10, 10);
+        await field.click({ position: { x: 10, y: 12 } });
+        await editor.fill(title);
+        await press('Enter');
+        await editing.waitFor({ state: 'detached' });
+      };
+      const titleOf = (request) =>
+        /mutation UpdateOnePerson/.test(request.postData()) &&
+        request.postDataJSON().variables.input.jobTitle;
+      const waitForSave = (title) =>
+        page.waitForResponse(
+          (response) => titleOf(response.request()) === title,
+        );
+      const gate = Promise.withResolvers();
+      const holdFirst = async (route) => {
+        if (titleOf(route.request()) !== older) return route.fallback();
+        await gate.promise;
+        return failFirst
+          ? route.fulfill({ json: { errors: [{ message: 'Save failed' }] } })
+          : route.fallback();
+      };
+      await page.route('**/graphql', holdFirst);
+      updates.length = 0;
+      const first = page.waitForRequest(
+        (request) => titleOf(request) === older,
+      );
+      await saveTitle(0, older);
+      const id = (await first).postDataJSON().variables.idToUpdate;
+      await saveTitle(0, newer);
+      await Promise.all([waitForSave(other), saveTitle(1, other)]);
+      assert.deepEqual(
+        updates.map((update) => update.input.jobTitle),
+        [older, other],
+      );
+      const second = waitForSave(newer);
+      gate.resolve();
+      await (await second).finished();
+      await page.unroute('**/graphql', holdFirst);
+      const { person: stored } = await graphql(
+        'query ($id: UUID!) {person(filter:{id:{eq:$id}}){jobTitle}}',
+        { id },
+      );
+      assert.equal(stored.jobTitle, newer);
+    }
+  }
+  updates.length = 0;
+
   // Multi-item inputs can submit again before the first response arrives.
   await open('projects-b');
   const savedItems = (request) =>
     /mutation UpdateOneProject/.test(request.postData()) &&
     request.postDataJSON().variables.input.keywords?.length;
+  const releaseFirst = Promise.withResolvers();
   const sendSecond = Promise.withResolvers();
-  const secondSave = page.waitForRequest(
-    (request) => savedItems(request) === 2,
-  );
   const delaySaves = async (route) => {
     const count = savedItems(route.request());
-    if (!count) return route.fallback();
-    if (count === 2) {
-      await sendSecond.promise;
-      return route.fallback();
-    }
-    const response = await route.fetch();
-    await secondSave;
-    await route.fulfill({ response });
+    if (count === 1) await releaseFirst.promise;
+    if (count === 2) await sendSecond.promise;
+    return route.fallback();
   };
   await page.route('**/graphql', delaySaves);
   await cell(3).click();
@@ -352,12 +410,15 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   ]);
   await input.fill('gamma');
   await press('Enter');
-  await secondSave;
+  await page.getByText('gamma', { exact: true }).first().waitFor();
+  assert.equal(await editing.count(), 1);
+  assert.equal(updates.length, 1);
+  releaseFirst.resolve();
   const chips = cell(3).locator(':scope > div:first-child');
   await chips.getByText('beta', { exact: true }).waitFor();
   await paint();
-  sendSecond.resolve();
   assert.equal(await editing.count(), 1);
+  sendSecond.resolve();
   await chips.getByText('gamma', { exact: true }).waitFor();
   await page.unroute('**/graphql', delaySaves);
   await paint();
