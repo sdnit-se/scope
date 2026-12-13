@@ -70,7 +70,7 @@ fn text(field: &Meta, index: usize, joins: &mut Vec<String>) -> Option<String> {
         "RICH_TEXT" => {
             let doc = format!(r#"coalesce(nullif(t."{name}Tiptap", ''), t."{name}Blocknote")"#);
             format!(
-                r#"coalesce((SELECT string_agg(v #>> '{{}}', ' ') FROM jsonb_path_query(CASE WHEN pg_input_is_valid({doc}, 'jsonb') THEN {doc}::jsonb END, 'strict $.** ? (exists(@.text)).text', '{{}}', true) v), t."{name}Markdown")"#
+                r#"coalesce(nullif(t."{name}Markdown", ''), (SELECT string_agg(v #>> '{{}}', ' ') FROM jsonb_path_query(CASE WHEN pg_input_is_valid({doc}, 'jsonb') THEN {doc}::jsonb END, 'strict $.** ? (exists(@.text)).text', '{{}}', true) v))"#
             )
         }
         "RELATION"

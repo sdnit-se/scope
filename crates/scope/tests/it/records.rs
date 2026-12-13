@@ -739,8 +739,7 @@ async fn search_can_only_match_and_quote_readable_values() {
     sqlx::raw_sql(r#"SET search_path = workspace_snapshot;
         UPDATE company SET name = 'Ljusvik' WHERE "deletedAt" IS NULL;
         UPDATE person SET "jobTitle" = 'BlåbärÖ 15%_pro', "emailsAdditionalEmails" = '["extra@fjell.example"]'
-          WHERE "companyId" IS NOT NULL AND "deletedAt" IS NULL;
-        INSERT INTO note (title, "bodyV2Tiptap") VALUES ('Deep', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Beginning"}]},{"type":"paragraph","content":[{"type":"text","text":"Final passage"}]}]}');"#)
+          WHERE "companyId" IS NOT NULL AND "deletedAt" IS NULL;"#)
         .execute(&scope.admin).await.unwrap();
     let search = |who, object, search| {
         scope.call(who, "records.search", json!({ "object": object, "search": search }))
@@ -761,7 +760,28 @@ async fn search_can_only_match_and_quote_readable_values() {
     for needle in ["15_pro", "15%pro", "Nedlagd", "bo@nordkraft"] {
         assert_eq!(search("admin", "person", needle).await.unwrap()["matches"], json!([]));
     }
-    let body = search("admin", "note", "passage").await.unwrap();
-    assert_eq!(body["matches"][0]["field"], "bodyV2");
-    assert!(body["matches"][0]["snippet"].as_str().unwrap().ends_with("Final passage"));
+}
+
+#[tokio::test]
+async fn rich_text_search_uses_markdown_and_falls_back_to_json_only_when_missing() {
+    let scope = scope().await;
+    sqlx::raw_sql(r#"INSERT INTO workspace_snapshot.note (title, "bodyV2Markdown", "bodyV2Tiptap", "bodyV2Blocknote") VALUES
+        ('Both', 'See [brief](https://fenqua.example)', '{"type":"doc","content":[{"type":"text","text":"Earlier draft"}]}', NULL),
+        ('Tiptap', NULL, '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Beginning"}]},{"type":"paragraph","content":[{"type":"text","text":"Final passage"}]}]}', NULL),
+        ('Blocknote', '', NULL, '[{"type":"paragraph","content":[{"type":"text","text":"Third chapter"}]}]');"#)
+        .execute(&scope.admin).await.unwrap();
+    let search =
+        |needle| scope.call("admin", "records.search", json!({"object": "note", "search": needle}));
+    for (needle, snippet) in [
+        ("fenqua", "See [brief](https://fenqua.example)"),
+        ("passage", "Beginning Final passage"),
+        ("chapter", "Third chapter"),
+    ] {
+        let found = search(needle).await.unwrap();
+        let hits = found["matches"].as_array().unwrap();
+        assert_eq!(hits.len(), 1, "{needle}");
+        assert_eq!(hits[0]["field"], "bodyV2");
+        assert_eq!(hits[0]["snippet"], snippet);
+    }
+    assert_eq!(search("Earlier draft").await.unwrap()["matches"], json!([]));
 }
