@@ -94,7 +94,9 @@ export const ScopeListChip = ({
       }
     >
       {avatar}
-      <span className={labelClassName}>{getChipLabel(name).content}</span>
+      <span data-scope-label="" className={labelClassName}>
+        {getChipLabel(name).content}
+      </span>
     </Chip>
   );
 };
