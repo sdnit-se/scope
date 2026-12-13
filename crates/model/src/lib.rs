@@ -55,17 +55,30 @@ pub enum Need {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rights {
     pub reads: Vec<String>,
+    pub row_restricted: Vec<String>,
     pub unreadable: Vec<(String, String)>,
     pub updates: Vec<String>,
     pub unwritable: Vec<(String, String)>,
 }
 
 impl Rights {
-    pub fn allows(&self, need: Need) -> bool {
+    pub fn refusal(&self, need: Need) -> Option<Refusal> {
         match need {
-            Need::Read(object) => self.reads_named(object.name(), None),
-            Need::SignedIn => true,
+            Need::Read(object) => self.read_refusal(object.name()),
+            Need::SignedIn => None,
         }
+    }
+
+    pub fn read_refusal(&self, object: &str) -> Option<Refusal> {
+        if self.reads_named(object, None) {
+            return None;
+        }
+        let sentence = if self.row_restricted.iter().any(|name| name == object) {
+            format!("Your role has row-level permissions on {object}. Open it in Twenty.")
+        } else {
+            format!("Your role in Twenty may not read {object}.")
+        };
+        Some(Refusal::new("forbidden", sentence))
     }
 
     pub fn reads_field(&self, object: Object, field: &str) -> bool {

@@ -480,9 +480,7 @@ async fn fields(store: &Store, rights: &Rights, object: &str) -> Result<Vec<Meta
             "input.invalid",
             format!("The workspace has no object {object}."),
         )),
-        Some(_) if !rights.reads_named(object, None) => {
-            Err(Refusal::new("forbidden", format!("Your role in Twenty may not read {object}.")))
-        }
+        Some(_) if let Some(refusal) = rights.read_refusal(object) => Err(refusal),
         Some(_) => fields
             .into_iter()
             .map(|mut field| {

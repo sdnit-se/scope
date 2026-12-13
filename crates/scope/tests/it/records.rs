@@ -101,6 +101,35 @@ async fn a_role_that_may_not_read_an_object_or_a_field_gets_neither() {
 }
 
 #[tokio::test]
+async fn a_role_with_row_rules_leaves_that_object_to_twenty() {
+    let scope = scope().await;
+    let rule = r#"INSERT INTO core."rowLevelPermissionPredicate"
+        ("workspaceId", "roleId", "objectMetadataId", "fieldMetadataId", "universalIdentifier", "applicationId", value)
+        SELECT r."workspaceId", r.id, o.id, f.id, gen_random_uuid(), r."applicationId", '"Manager"'
+        FROM core.role r JOIN core."objectMetadata" o ON o."workspaceId" = r."workspaceId"
+        JOIN core."fieldMetadata" f ON f."objectMetadataId" = o.id
+        WHERE r.label = 'Scope test: no e-mail' AND o."nameSingular" = 'person' AND f.name = 'jobTitle'"#;
+    assert_eq!(sqlx::query(rule).execute(&scope.admin).await.unwrap().rows_affected(), 1);
+    let actor = actor(&scope.store, &captured("masked", "token"), now(), "30d", &[]).await.unwrap();
+    for (operation, input) in
+        [("records.find", json!({"object": "person"})), ("people.update", json!({}))]
+    {
+        let refusal = scope.registry.call(actor.clone(), operation, input).await.unwrap_err();
+        assert_eq!(refusal.code, "forbidden");
+        assert!(refusal.sentence.contains("row-level"));
+    }
+    let companies = json!({"object": "company", "fields": ["people"]});
+    let found = scope.call("masked", "records.find", companies).await.unwrap();
+    assert_eq!(found["withheld"], json!(["people"]));
+    assert!(scope.find("admin", json!({})).await.is_ok());
+    sqlx::query(r#"UPDATE core."rowLevelPermissionPredicate" SET "deletedAt" = now()"#)
+        .execute(&scope.admin)
+        .await
+        .unwrap();
+    assert!(scope.find("masked", json!({})).await.is_ok());
+}
+
+#[tokio::test]
 async fn a_list_asks_for_its_columns_sorts_by_one_and_pages_into_the_whole_list() {
     let scope = scope().await;
     let input = json!({ "fields": ["name", "company"], "sort": { "field": "company", "direction": "desc" }, "limit": 2000 });
