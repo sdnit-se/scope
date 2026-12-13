@@ -16,6 +16,7 @@ import { t } from '@lingui/core/macro';
 import { useTheme, themeCssVariables } from 'twenty-ui/theme';
 import { v4 } from 'uuid';
 
+import { useOpenEmailInAppOrFallback } from '@/activities/emails/hooks/useOpenEmailInAppOrFallback';
 import { AuthContext } from '@/auth/contexts/AuthContext';
 import { PreComputedChipGeneratorsContext } from '@/object-metadata/contexts/PreComputedChipGeneratorsContext';
 import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
@@ -131,6 +132,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   );
   const { isSystemTimezone } = useUserTimezone();
   const theme = useTheme();
+  const { openEmail } = useOpenEmailInAppOrFallback();
   const { openRecordInSidePanel } = useOpenRecordInSidePanel();
   const [editedCell, setEditedCell] = useState<ScopeListCellClick>();
 
@@ -160,6 +162,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       identifierChipGeneratorPerObject,
       isTimeZoneShown: !isSystemTimezone,
       theme,
+      openEmail,
       openRelatedRecord: (objectNameSingular, recordId) => {
         cancelPendingEdit();
         openRecordInSidePanel({ recordId, objectNameSingular });
@@ -175,6 +178,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
       isSystemTimezone,
       theme,
       cancelPendingEdit,
+      openEmail,
       openRecordInSidePanel,
     ],
   );

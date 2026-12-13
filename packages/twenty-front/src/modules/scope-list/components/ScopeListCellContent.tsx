@@ -351,7 +351,18 @@ export const ScopeListCellContent = ({
     case FieldMetadataType.LINKS:
     case FieldMetadataType.EMAILS:
     case FieldMetadataType.PHONES:
-      return <ScopeListLinks type={fieldMetadataItem.type} value={value} />;
+      return (
+        <ScopeListLinks
+          type={fieldMetadataItem.type}
+          value={value}
+          clickAction={fieldMetadataItem.settings?.clickAction}
+          openEmail={
+            fieldMetadataItem.type === FieldMetadataType.EMAILS
+              ? context.openEmail
+              : undefined
+          }
+        />
+      );
     case FieldMetadataType.CURRENCY:
       return (
         <CurrencyDisplay

@@ -12,5 +12,6 @@ export type ScopeListCellContext = {
   isTimeZoneShown: boolean;
   theme: ThemeType;
   photos: ReturnType<typeof useScopeListPhotos>;
+  openEmail: (email: string) => void;
   openRelatedRecord: (objectNameSingular: string, recordId: string) => void;
 };
