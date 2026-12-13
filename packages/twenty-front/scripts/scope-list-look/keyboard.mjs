@@ -1100,6 +1100,39 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.deepEqual(updates, [{ idToUpdate: target, input: { jobTitle: 'a' } }]);
   updates.length = 0;
 
+  // The header can appear before the first answer. Keep a visible body while it is pending.
+  const empty = Promise.withResolvers();
+  await page.route('**/scope/api/records.find', async (route) => {
+    await empty.promise;
+    await route.fulfill({ json: { rows: [], asOf: new Date().toISOString() } });
+  });
+  const projects = views.find((view) => view.key === 'projects-sum');
+  await page.goto(
+    `${origin}/objects/projects?viewId=${projects.viewId}&list=scope`,
+  );
+  const loading = page.locator('[data-scope-list-header] + [aria-busy="true"]');
+  await loading.locator(':scope > div').first().waitFor();
+  assert.ok((await loading.boundingBox()).height > 0);
+  empty.resolve();
+  const emptyView = page.getByText(
+    'No records matching the filter criteria were found.',
+  );
+  await emptyView.waitFor();
+  assert.equal(await loading.count(), 0);
+  assert.equal(await rows.count(), 0);
+
+  await page.route('**/scope/api/records.search', (route) =>
+    route.fulfill({ json: { matches: [] } }),
+  );
+  const query = page.getByPlaceholder('Search', { exact: true });
+  await query.fill('No matches');
+  await query.blur();
+  await page.getByText('No results', { exact: true }).waitFor();
+  assert.equal(await emptyView.count(), 0);
+  assert.equal(await loading.count(), 0);
+  await page.unroute('**/scope/api/records.search');
+  await page.unroute('**/scope/api/records.find');
+
   // A role can acquire a row rule while the list is open.
   await open('companies');
   await page.route('**/scope/api/records.find', (route) =>
