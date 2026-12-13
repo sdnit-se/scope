@@ -6,6 +6,9 @@ import { isDefined } from 'twenty-shared/utils';
 import { useOpenRecordContextMenu } from '@/object-record/record-selection/hooks/useOpenRecordContextMenu';
 import { RECORD_TABLE_COLUMN_CHECKBOX_WIDTH } from '@/object-record/record-table/constants/RecordTableColumnCheckboxWidth';
 import { RECORD_TABLE_ROW_HEIGHT } from '@/object-record/record-table/constants/RecordTableRowHeight';
+import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
+import { recordTableWidthComponentState } from '@/object-record/record-table/states/recordTableWidthComponentState';
+import { useSetAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useSetAtomComponentState';
 import { ScopeListKeyboard } from '@/scope-list/components/ScopeListKeyboard';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
@@ -70,15 +73,21 @@ export const ScopeListBody = ({
   const [firstRowIndex, setFirstRowIndex] = useState(0);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [shown, setShown] = useState({ data, rows });
+  const { recordIndexId } = useRecordIndexContextOrThrow();
+  const setRecordTableWidth = useSetAtomComponentState(
+    recordTableWidthComponentState,
+    recordIndexId,
+  );
   const [viewport, setViewport] = useState<DOMRectReadOnly>();
   useLayoutEffect(() => {
     if (!scroller) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setViewport(entry.contentRect),
-    );
+    const observer = new ResizeObserver(([entry]) => {
+      setViewport(entry.contentRect);
+      setRecordTableWidth(scroller.clientWidth + SCOPE_LIST_GUTTER_WIDTH);
+    });
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [scroller]);
+  }, [scroller, setRecordTableWidth]);
 
   const [restoreTop, setRestoreTop] = useState<number>();
   // Keep the anchor and its editor mounted even when a poll inserts more than the overscan.
