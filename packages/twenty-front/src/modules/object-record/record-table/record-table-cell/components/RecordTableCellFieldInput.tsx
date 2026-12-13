@@ -71,14 +71,6 @@ export const RecordTableCellFieldInput = () => {
     [onCloseTableCell, instanceId, persistFieldFromFieldInputContext, store],
   );
 
-  const handleEscape: FieldInputEvent = ({ newValue, skipPersist }) => {
-    if (skipPersist !== true) {
-      persistFieldFromFieldInputContext(newValue);
-    }
-
-    onCloseTableCell();
-  };
-
   const handleTab: FieldInputEvent = ({ newValue, skipPersist }) => {
     if (skipPersist !== true) {
       persistFieldFromFieldInputContext(newValue);
@@ -102,7 +94,7 @@ export const RecordTableCellFieldInput = () => {
       value={{
         onCancel: handleCancel,
         onEnter: handleEnter,
-        onEscape: handleEscape,
+        onEscape: handleCancel,
         onClickOutside: handleClickOutside,
         onShiftTab: handleShiftTab,
         onSubmit: handleSubmit,

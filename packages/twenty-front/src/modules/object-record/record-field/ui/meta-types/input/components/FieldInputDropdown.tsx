@@ -12,6 +12,7 @@ type FieldInputDropdownProps<TValue> = {
   children: ReactNode;
   value?: TValue;
   onDismiss: () => void;
+  onEscape?: () => void;
   multiple?: boolean;
   width?: number;
   shouldSkipPersist?: boolean;
@@ -22,6 +23,7 @@ export const FieldInputDropdown = <TValue,>({
   children,
   value,
   onDismiss,
+  onEscape,
   multiple,
   width,
   shouldSkipPersist = false,
@@ -60,6 +62,14 @@ export const FieldInputDropdown = <TValue,>({
       multiple={multiple}
       open
       onOpenChange={handleOpenChange}
+      onEscapeKeyDown={
+        isDefined(onEscape)
+          ? (event) => {
+              event.preventDefault();
+              onEscape();
+            }
+          : undefined
+      }
       onInteractOutside={
         shouldDismissOnOutsideInput
           ? undefined
