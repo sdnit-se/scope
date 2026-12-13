@@ -392,6 +392,40 @@ async fn a_list_that_polls_sees_what_changed_and_what_was_deleted_since() {
 }
 
 #[tokio::test]
+async fn a_relation_poll_only_rereads_rows_pointing_at_changed_records() {
+    let scope = scope().await;
+    let since = scope.find("admin", json!({ "fields": [] })).await.unwrap()["asOf"].clone();
+    let invalid = json!({ "fields": ["company"], "relatedSince": "not a time" });
+    assert_eq!(scope.find("admin", invalid).await, Err("input.invalid"));
+    let people = json!({ "fields": ["name", "company"], "relatedSince": since });
+    let notes = json!({ "object": "note", "fields": ["noteTargets"], "relatedSince": since });
+    assert_eq!(scope.find("admin", people.clone()).await.unwrap()["rows"], json!([]));
+    assert_eq!(
+        scope.call("admin", "records.find", notes.clone()).await.unwrap()["rows"],
+        json!([])
+    );
+    sqlx::raw_sql(r#"UPDATE workspace_snapshot.company SET name = 'After', "updatedAt" = clock_timestamp() WHERE name IN ('Nordkraft AB', 'Mål 1 AB');
+        UPDATE workspace_snapshot.person SET "nameFirstName" = 'After', "updatedAt" = clock_timestamp() WHERE "nameFirstName" = 'Anna'"#)
+        .execute(&scope.admin).await.unwrap();
+    let found = scope.find("admin", people.clone()).await.unwrap();
+    assert_eq!(names(&found), ["Berg"]);
+    assert_eq!(found["rows"][0]["company"]["name"], "After");
+    assert_eq!(scope.find("companyless", people).await.unwrap()["rows"], json!([]));
+    let companies = json!({ "object": "company", "fields": ["people"], "relatedSince": since });
+    let found = scope.call("admin", "records.find", companies).await.unwrap();
+    assert_eq!(found["rows"][0]["people"]["first"][0]["name"], "After Berg");
+    let found = scope.call("admin", "records.find", notes.clone()).await.unwrap();
+    assert!(
+        found["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["noteTargets"]["first"][0]["name"] == "After")
+    );
+    assert_eq!(scope.call("companyless", "records.find", notes).await.unwrap()["rows"], json!([]));
+}
+
+#[tokio::test]
 async fn a_one_to_many_relation_shows_ten_names_in_the_order_twentys_table_reads_them_and_a_count()
 {
     let scope = scope().await;

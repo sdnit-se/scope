@@ -140,6 +140,11 @@ pub struct FindRecords {
     pub filters: Option<Vec<Filter>>,
     #[serde(rename = "deletedSince")]
     pub deleted_since: Option<String>,
+    #[serde(rename = "relatedSince")]
+    #[schemars(
+        description = "Only rows whose requested, readable relations point to records updated or deleted since this timestamp, including through a junction."
+    )]
+    pub related_since: Option<String>,
     #[serde(default)]
     #[schemars(
         description = "Long values as a list shows them, in the same shape: a rich text keeps its blocks up to the first with text, and its markdown up to the first line with text."
@@ -454,6 +459,32 @@ impl Meta {
             && (self.ends.is_none() || !self.far.is_empty())
     }
 
+    fn related_change(&self, rights: &Rights, since: &str) -> Option<String> {
+        let changed = format!(r#"("updatedAt" >= {since} OR "deletedAt" >= {since})"#);
+        let table = quoted(self.target_table.as_deref()?)?;
+        if !rights.reads_named(self.target.as_deref()?, Some("updatedAt")) {
+            return None;
+        }
+        if !self.many() {
+            let column = quoted(self.join_column.as_deref()?)?;
+            return Some(format!("t.{column} IN (SELECT id FROM {table} WHERE {changed})"));
+        }
+        let back = quoted(self.back_column.as_deref()?)?;
+        let mut conditions = Vec::new();
+        if self.far.is_empty() {
+            conditions.push(changed.clone());
+        }
+        for far in &self.far {
+            let column = quoted(&far.column)?;
+            conditions.push(format!("({column} IS NOT NULL AND {changed})"));
+            if rights.reads_named(&far.object, Some("updatedAt")) {
+                let target = quoted(&far.table)?;
+                conditions.push(format!(r#"("deletedAt" IS NULL AND {column} IN (SELECT id FROM {target} WHERE {changed}))"#));
+            }
+        }
+        Some(format!("t.id IN (SELECT {back} FROM {table} WHERE {})", conditions.join(" OR ")))
+    }
+
     fn many(&self) -> bool {
         self.relation.as_deref() == Some("ONE_TO_MANY")
     }
@@ -621,6 +652,21 @@ pub async fn find(
     }
     let mut binds = Binds { first: 5, values: Vec::new() };
     let mut filtered = String::new();
+    if let Some(since) = input.related_since {
+        let timestamp = format!("{}::timestamptz", binds.add(Bind::Text(since)));
+        let changes: Vec<_> = wanted
+            .iter()
+            .copied()
+            .filter(|index| readable(index))
+            .filter_map(|index| fields[index].related_change(rights, &timestamp))
+            .collect();
+        if changes.is_empty() {
+            binds.values.pop();
+            filtered.push_str(" AND FALSE");
+        } else {
+            filtered.push_str(&format!(" AND ({})", changes.join(" OR ")));
+        }
+    }
     for filter in input.filters.iter().flatten() {
         let index = named(&filter.field)?;
         if !readable(&index) {
@@ -677,7 +723,14 @@ pub async fn find(
             Bind::Flag(flag) => query.bind(flag),
         };
     }
-    let page = query.fetch_one(&store.pool).await.map_err(failed)?;
+    let page = query.fetch_one(&store.pool).await.map_err(|error| match &error {
+        sqlx::Error::Database(database)
+            if database.code().is_some_and(|code| code.starts_with("22")) =>
+        {
+            Refusal::new("input.invalid", "Invalid filter value or relatedSince timestamp.")
+        }
+        _ => failed(error),
+    })?;
     let next = page.id.filter(|_| page.found > page.shown).map(|id| Cursor { key: page.key, id });
     let rows = RawValue::from_string(page.rows)
         .map_err(|error| failed(sqlx::Error::Decode(Box::new(error))))?;

@@ -27,6 +27,7 @@ import { UserContext } from '@/users/contexts/UserContext';
 import { type Filter, type FoundRecords } from '~/generated/scope';
 
 const POLL_INTERVAL_IN_MS = 5_000;
+const RELATION_POLL_INTERVAL_IN_MS = 60_000;
 // Each poll looks this far back past the last read, for a write whose transaction committed after that read began
 const POLL_OVERLAP_IN_MS = 10_000;
 const ROWS_PER_POLL = 2000;
@@ -177,6 +178,7 @@ export const useScopeListRows = ({
     const knownUpdatedAtById = new Map<string, string>();
     // The database's time of the last read it was caught up to, never the browser's clock; it stamps updatedAt too
     let since = new Date(0).toISOString();
+    let relatedSince = since;
     let timer: number | undefined;
     // Busy until the first load has finished, so nothing polls beside it
     let isPolling = true;
@@ -209,26 +211,32 @@ export const useScopeListRows = ({
       }));
     };
 
-    const load = async () => {
+    const load = async (relatedFrom?: string) => {
       // Short: a long value comes back as the list draws it, a rich text only up to its first line
       const { rows: records, asOf } = await findAllScopeRecords(
-        { object, fields, filters, short: true },
+        { object, fields, filters, short: true, relatedSince: relatedFrom },
         signal,
         MOST_ANSWERS_PER_LIST,
       );
+      relatedSince = asOf;
+      if (isDefined(relatedFrom) && records.length === 0) return;
+
       const heldRowById = new Map(rows.map((row) => [row.id, row]));
+      const refreshed = records.map((record) => {
+        const heldRow = heldRowById.get(record.id);
 
-      show(
-        records.map((record) => {
-          const heldRow = heldRowById.get(record.id);
-
-          return isDefined(heldRow) &&
-            readById.get(record.id) === JSON.stringify(record)
-            ? heldRow
-            : toRow(record);
-        }),
-      );
-      since = asOf;
+        return isDefined(heldRow) &&
+          readById.get(record.id) === JSON.stringify(record)
+          ? heldRow
+          : toRow(record);
+      });
+      if (isDefined(relatedFrom)) {
+        const byId = new Map(refreshed.map((row) => [row.id, row]));
+        show(rows.map((row) => byId.get(row.id) ?? row));
+      } else {
+        show(refreshed);
+        since = asOf;
+      }
     };
 
     const poll = async () => {
@@ -317,6 +325,17 @@ export const useScopeListRows = ({
           isString(change.updatedAt) &&
           knownUpdatedAtById.set(change.id, change.updatedAt),
       );
+
+      // A rename changes the target's updatedAt. Use the same database clock and overlap.
+      if (
+        relatedObjectIds.size > 0 &&
+        Date.parse(since) - Date.parse(relatedSince) >=
+          RELATION_POLL_INTERVAL_IN_MS
+      ) {
+        await load(
+          new Date(Date.parse(relatedSince) - POLL_OVERLAP_IN_MS).toISOString(),
+        );
+      }
     };
 
     // Polls only while the tab is visible; showing it again, or focusing the window, polls at once
@@ -398,6 +417,7 @@ export const useScopeListRows = ({
         },
       );
       since = asOf;
+      relatedSince = asOf;
     };
 
     (isSorted || hasRows ? load() : loadFirst())
