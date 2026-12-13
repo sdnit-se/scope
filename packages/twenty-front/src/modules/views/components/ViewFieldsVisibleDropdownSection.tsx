@@ -54,7 +54,8 @@ export const ViewFieldsVisibleDropdownSection = () => {
       ? handleBoardFieldVisibilityChange
       : changeRecordFieldVisibility;
 
-  const { toggleRecordFieldSum } = useToggleRecordFieldSum(recordIndexId);
+  const { toggleRecordFieldSum, isSaving } =
+    useToggleRecordFieldSum(recordIndexId);
 
   const { getIcon } = useIcons();
 
@@ -148,6 +149,7 @@ export const ViewFieldsVisibleDropdownSection = () => {
                                   }
                                   aria-pressed={isSummed}
                                   color={isSummed ? 'accent' : 'neutral'}
+                                  disabled={isSaving}
                                   onClick={() =>
                                     toggleRecordFieldSum(recordField)
                                   }

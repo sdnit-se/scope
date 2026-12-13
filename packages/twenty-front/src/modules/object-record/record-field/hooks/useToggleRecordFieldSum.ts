@@ -1,5 +1,5 @@
 import { useStore } from 'jotai';
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useUpsertRecordField } from '@/object-record/record-field/hooks/useUpsertRecordField';
 import { type RecordField } from '@/object-record/record-field/types/RecordField';
@@ -14,6 +14,8 @@ export const useToggleRecordFieldSum = (recordIndexId: string) => {
   const store = useStore();
   const { upsertRecordField } = useUpsertRecordField(recordIndexId);
   const { saveViewFields } = useSaveCurrentViewFields();
+  // A save compares against the view as last saved, so a second switch before the first save ends would be lost
+  const [isSaving, setIsSaving] = useState(false);
 
   const toggleRecordFieldSum = useCallback(
     async (recordField: RecordField) => {
@@ -31,10 +33,15 @@ export const useToggleRecordFieldSum = (recordIndexId: string) => {
         }),
         aggregateOperation,
       );
-      await saveViewFields([mapRecordFieldToViewField(toggledRecordField)]);
+      setIsSaving(true);
+      try {
+        await saveViewFields([mapRecordFieldToViewField(toggledRecordField)]);
+      } finally {
+        setIsSaving(false);
+      }
     },
     [store, upsertRecordField, saveViewFields],
   );
 
-  return { toggleRecordFieldSum };
+  return { toggleRecordFieldSum, isSaving };
 };

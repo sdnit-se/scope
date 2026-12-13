@@ -66,4 +66,24 @@ describe('useToggleRecordFieldSum', () => {
       ).toBe(expected);
     },
   );
+
+  it('reports a save in flight, so the switch cannot be flipped back before the first save ends', async () => {
+    let finishSave = () => {};
+    saveViewFields.mockReturnValueOnce(
+      new Promise<void>((resolve) => (finishSave = resolve)),
+    );
+    const { result } = renderHook(() => useToggleRecordFieldSum('index'));
+
+    let toggled: Promise<void> = Promise.resolve();
+    act(() => {
+      toggled = result.current.toggleRecordFieldSum(amount);
+    });
+    expect(result.current.isSaving).toBe(true);
+
+    await act(async () => {
+      finishSave();
+      await toggled;
+    });
+    expect(result.current.isSaving).toBe(false);
+  });
 });
