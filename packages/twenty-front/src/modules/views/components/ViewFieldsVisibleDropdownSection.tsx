@@ -6,7 +6,9 @@ import { useObjectOptionsForBoard } from '@/object-record/object-options-dropdow
 import { useProcessOptionDropdownDragEnd } from '@/object-record/object-options-dropdown/hooks/useProcessOptionDropdownDragEnd';
 import { ObjectOptionsDropdownContext } from '@/object-record/object-options-dropdown/states/contexts/ObjectOptionsDropdownContext';
 import { useChangeRecordFieldVisibility } from '@/object-record/record-field/hooks/useChangeRecordFieldVisibility';
+import { useToggleRecordFieldSum } from '@/object-record/record-field/hooks/useToggleRecordFieldSum';
 import { visibleRecordFieldsComponentSelector } from '@/object-record/record-field/states/visibleRecordFieldsComponentSelector';
+import { AggregateOperations } from '@/object-record/record-table/constants/AggregateOperations';
 import { DraggableItem } from '@/ui/layout/draggable-list/components/DraggableItem';
 import { DraggableList } from '@/ui/layout/draggable-list/components/DraggableList';
 import { type DraggableListDropResult } from '@/ui/layout/draggable-list/types/DraggableListDropResult';
@@ -15,9 +17,10 @@ import { useAtomComponentSelectorValue } from '@/ui/utilities/state/jotai/hooks/
 import { ViewType } from '@/views/types/ViewType';
 import { t } from '@lingui/core/macro';
 import { useContext } from 'react';
+import { FieldMetadataType } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 import { LightIconButton } from 'twenty-ui/components/input';
-import { IconEyeOff, useIcons } from 'twenty-ui/icon';
+import { IconEyeOff, IconSum, useIcons } from 'twenty-ui/icon';
 import { sortByProperty } from '~/utils/array/sortByProperty';
 
 export const ViewFieldsVisibleDropdownSection = () => {
@@ -50,6 +53,8 @@ export const ViewFieldsVisibleDropdownSection = () => {
     viewType === ViewType.KANBAN
       ? handleBoardFieldVisibilityChange
       : changeRecordFieldVisibility;
+
+  const { toggleRecordFieldSum } = useToggleRecordFieldSum(recordIndexId);
 
   const { getIcon } = useIcons();
 
@@ -112,6 +117,13 @@ export const ViewFieldsVisibleDropdownSection = () => {
                   const { fieldMetadataItem } = getFieldMetadataItemByIdOrThrow(
                     recordField.fieldMetadataItemId,
                   );
+                  // Of the table footer's functions, views keep the sum, for numbers and amounts
+                  const canSum =
+                    viewType === ViewType.TABLE &&
+                    (fieldMetadataItem.type === FieldMetadataType.NUMBER ||
+                      fieldMetadataItem.type === FieldMetadataType.CURRENCY);
+                  const isSummed =
+                    recordField.aggregateOperation === AggregateOperations.SUM;
 
                   return (
                     <DraggableItem
@@ -128,18 +140,34 @@ export const ViewFieldsVisibleDropdownSection = () => {
                             />
                           }
                           actions={
-                            <LightIconButton
-                              aria-label={t`Hide field`}
-                              onClick={() => {
-                                handleChangeFieldVisibility({
-                                  fieldMetadataId:
-                                    recordField.fieldMetadataItemId,
-                                  isVisible: false,
-                                });
-                              }}
-                            >
-                              <IconEyeOff />
-                            </LightIconButton>
+                            <>
+                              {canSum && (
+                                <LightIconButton
+                                  aria-label={
+                                    isSummed ? t`Hide sum` : t`Show sum`
+                                  }
+                                  aria-pressed={isSummed}
+                                  color={isSummed ? 'accent' : 'neutral'}
+                                  onClick={() =>
+                                    toggleRecordFieldSum(recordField)
+                                  }
+                                >
+                                  <IconSum />
+                                </LightIconButton>
+                              )}
+                              <LightIconButton
+                                aria-label={t`Hide field`}
+                                onClick={() => {
+                                  handleChangeFieldVisibility({
+                                    fieldMetadataId:
+                                      recordField.fieldMetadataItemId,
+                                    isVisible: false,
+                                  });
+                                }}
+                              >
+                                <IconEyeOff />
+                              </LightIconButton>
+                            </>
                           }
                           dragHandleVisibility="always"
                         >
