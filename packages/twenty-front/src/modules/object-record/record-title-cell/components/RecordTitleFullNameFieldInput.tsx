@@ -5,7 +5,8 @@ import { isDoubleTextFieldEmpty } from '@/object-record/record-field/ui/meta-typ
 import { type FieldDoubleText } from '@/object-record/record-field/ui/types/FieldDoubleText';
 
 import { useLingui } from '@lingui/react/macro';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
+import { isDeeplyEqual } from '~/utils/isDeeplyEqual';
 import { RecordTitleDoubleTextInput } from './RecordTitleDoubleTextInput';
 
 type RecordTitleFullNameFieldInputProps = {
@@ -37,27 +38,40 @@ export const RecordTitleFullNameFieldInput = ({
       : convertToFullName(newDoubleText);
   };
 
+  const [openingName] = useState(() =>
+    draftValue?.startedByTyping
+      ? undefined
+      : {
+          firstValue: draftValue?.firstName ?? '',
+          secondValue: draftValue?.lastName ?? '',
+        },
+  );
+  const getExitArgs = (name: FieldDoubleText) => ({
+    newValue: convertToFullName(name),
+    skipPersist: isDeeplyEqual(name, openingName),
+  });
+
   const handleEnter = (newDoubleText: FieldDoubleText) => {
-    onEnter?.({ newValue: convertToFullName(newDoubleText) });
+    onEnter?.(getExitArgs(newDoubleText));
   };
 
   const handleEscape = (newDoubleText: FieldDoubleText) => {
-    onEscape?.({ newValue: convertToFullName(newDoubleText) });
+    onEscape?.(getExitArgs(newDoubleText));
   };
 
   const handleClickOutside = (
     event: MouseEvent | TouchEvent,
     newDoubleText: FieldDoubleText,
   ) => {
-    onClickOutside?.({ newValue: convertToFullName(newDoubleText), event });
+    onClickOutside?.({ ...getExitArgs(newDoubleText), event });
   };
 
   const handleTab = (newDoubleText: FieldDoubleText) => {
-    onTab?.({ newValue: convertToFullName(newDoubleText) });
+    onTab?.(getExitArgs(newDoubleText));
   };
 
   const handleShiftTab = (newDoubleText: FieldDoubleText) => {
-    onShiftTab?.({ newValue: convertToFullName(newDoubleText) });
+    onShiftTab?.(getExitArgs(newDoubleText));
   };
 
   const handleChange = (newDoubleText: FieldDoubleText) => {

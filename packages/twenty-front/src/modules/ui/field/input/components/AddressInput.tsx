@@ -322,6 +322,7 @@ export const AddressInput = ({
           )}
           {isFieldInputInSubFieldsAddress('addressCountry') && (
             <CountrySelect
+              notifyOnReselect
               label={t`Country`}
               onChange={getChangeHandler('addressCountry')}
               selectedCountryName={internalValue.addressCountry ?? ''}

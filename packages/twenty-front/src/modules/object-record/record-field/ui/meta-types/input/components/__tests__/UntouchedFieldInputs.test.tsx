@@ -12,6 +12,7 @@ import {
   openFieldInputOfRecordWithoutValue as open,
 } from '@/object-record/record-field/ui/meta-types/input/components/__tests__/utils/openFieldInputOfRecordWithoutValue';
 import { computeDraftValueFromString } from '@/object-record/record-field/ui/utils/computeDraftValueFromString';
+import { RecordTitleFullNameFieldInput } from '@/object-record/record-title-cell/components/RecordTitleFullNameFieldInput';
 import { FieldMetadataType } from '~/generated-metadata/graphql';
 
 it.each([
@@ -26,6 +27,25 @@ it.each([
   expect(onClickOutside).toHaveBeenCalledWith(
     expect.objectContaining({ skipPersist: true }),
   );
+});
+
+it('leaves an empty record title alone and saves an edited name', async () => {
+  const show = () =>
+    open(
+      { type: FieldMetadataType.FULL_NAME },
+      <RecordTitleFullNameFieldInput />,
+    );
+  const first = show();
+  await clickElsewhere();
+  expect(first.onClickOutside.mock.calls[0][0].skipPersist).toBe(true);
+  first.unmount();
+  const second = show();
+  await userEvent.type(screen.getAllByRole('textbox')[0], 'Example');
+  await clickElsewhere();
+  expect(second.onClickOutside.mock.calls[0][0]).toMatchObject({
+    skipPersist: false,
+    newValue: { firstName: 'Example', lastName: '' },
+  });
 });
 
 it('preserves a padded name until it is edited, and allows clearing a part', async () => {
@@ -91,9 +111,7 @@ it('keeps an address suggestion until chosen and saves an edited street', async 
   first.unmount();
   const picked = show();
   await userEvent.click(screen.getByText('Sweden'));
-  await userEvent.click(await screen.findByText('Norway'));
-  await userEvent.click(await screen.findByText('Norway'));
-  await userEvent.click(await screen.findByText('Sweden'));
+  await userEvent.click(await screen.findByRole('option', { name: 'Sweden' }));
   await clickElsewhere();
   expect(picked.onClickOutside.mock.calls[0][0]).toMatchObject({
     skipPersist: false,
