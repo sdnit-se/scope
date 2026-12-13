@@ -38,6 +38,7 @@ type ScopeListBodyProps = {
   header: ReactNode;
   footer: ReactNode;
   isSelecting: boolean;
+  canSelectAll: boolean;
   columns: ScopeListColumn[];
   rows: ScopeListRow[];
   // The rows as loaded, before search and sort: a new value means other people changed the data
@@ -56,6 +57,7 @@ export const ScopeListBody = ({
   header,
   footer,
   isSelecting,
+  canSelectAll,
   columns,
   rows,
   data,
@@ -132,6 +134,7 @@ export const ScopeListBody = ({
     >
       {isDefined(scroller) && (
         <ScopeListKeyboard
+          canSelectAll={canSelectAll}
           scroller={scroller}
           firstRowIndex={firstRowIndex}
           rows={rows}

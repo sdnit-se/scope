@@ -3,6 +3,7 @@ import { t } from '@lingui/core/macro';
 import { Checkbox } from 'twenty-ui/primitives/input';
 import { themeCssVariables } from 'twenty-ui/theme';
 
+import { useResetRecordSelection } from '@/object-record/record-selection/hooks/useResetRecordSelection';
 import { useSelectAllRecords } from '@/object-record/record-selection/hooks/useSelectAllRecords';
 import { useToggleRecordSelection } from '@/object-record/record-selection/hooks/useToggleRecordSelection';
 import { isRecordSelectedComponentFamilyState } from '@/object-record/record-selection/states/isRecordSelectedComponentFamilyState';
@@ -37,15 +38,17 @@ export const ScopeListHeaderCheckbox = ({
     allRecordsSelectedStatusComponentSelector,
   );
   const { selectAllRecords } = useSelectAllRecords();
+  const { resetRecordSelection } = useResetRecordSelection();
+  const checked = status !== 'none';
 
   return (
     <StyledCheckboxCell>
       <Checkbox
         hoverable
-        checked={status !== 'none'}
+        checked={checked}
         indeterminate={status === 'some'}
-        disabled={disabled}
-        onCheckedChange={selectAllRecords}
+        disabled={disabled && !checked}
+        onCheckedChange={checked ? resetRecordSelection : selectAllRecords}
         aria-label={t`Select all rows`}
       />
     </StyledCheckboxCell>

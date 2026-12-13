@@ -75,7 +75,7 @@ const StyledLabel = styled.span`
 type ScopeListHeaderProps = {
   columns: ScopeListColumn[];
   isSelecting: boolean;
-  isEmpty: boolean;
+  canSelectAll: boolean;
   sortedFieldName: string | undefined;
   isDescending: boolean;
   onSort: (fieldMetadataItem: FieldMetadataItem) => void;
@@ -84,7 +84,7 @@ type ScopeListHeaderProps = {
 export const ScopeListHeader = ({
   columns,
   isSelecting,
-  isEmpty,
+  canSelectAll,
   sortedFieldName,
   isDescending,
   onSort,
@@ -93,7 +93,7 @@ export const ScopeListHeader = ({
 
   return (
     <StyledHeader data-scope-list-header="">
-      {isSelecting && <ScopeListHeaderCheckbox disabled={isEmpty} />}
+      {isSelecting && <ScopeListHeaderCheckbox disabled={!canSelectAll} />}
       {columns.map(({ fieldMetadataItem, width }, index) => {
         const Cell = index === 0 ? StyledFirstHeaderCell : StyledHeaderCell;
         const FieldIcon = getIcon(fieldMetadataItem.icon);
