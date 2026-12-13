@@ -67,6 +67,26 @@ const screen = async (page, origin, view, mode) => {
   await page
     .waitForLoadState('networkidle', { timeout: 3000 })
     .catch(() => undefined);
+  // Initials in both renderers would also match pixel for pixel.
+  if (view.key === 'people' || view.key === 'companies') {
+    await page.waitForFunction(() => {
+      const photos = document.querySelectorAll(
+        'img[src*="/file/files-field/"]',
+      );
+      return (
+        photos.length >= 3 &&
+        [...photos]
+          .slice(0, 3)
+          .every(
+            (image) =>
+              image.complete &&
+              image.naturalWidth === 32 &&
+              image.getBoundingClientRect().top < innerHeight &&
+              getComputedStyle(image).opacity === '1',
+          )
+      );
+    });
+  }
   if (view.focused) {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');

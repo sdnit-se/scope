@@ -37,6 +37,7 @@ import { SCOPE_LIST_COLUMN_MIN_WIDTH } from '@/scope-list/constants/ScopeListCol
 import { useScopeListFilters } from '@/scope-list/hooks/useScopeListFilters';
 import { type ScopeListCellContext } from '@/scope-list/types/ScopeListCellContext';
 import { type ScopeListRow } from '@/scope-list/types/ScopeListRow';
+import { useScopeListPhotos } from '@/scope-list/hooks/useScopeListPhotos';
 import { useScopeListRowCount } from '@/scope-list/hooks/useScopeListRowCount';
 import { useScopeListRows } from '@/scope-list/hooks/useScopeListRows';
 import { arrangeScopeListRows } from '@/scope-list/utils/arrangeScopeListRows';
@@ -122,6 +123,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
   });
 
   const { objectMetadataItems } = useObjectMetadataItems();
+  const photos = useScopeListPhotos(objectMetadataItems);
   const { currentWorkspaceMembers, currentWorkspaceDeletedMembers } =
     useContext(AuthContext);
   const { identifierChipGeneratorPerObject } = useContext(
@@ -148,6 +150,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     () => ({
       objectMetadataItem,
       objectMetadataItems,
+      photos,
       workspaceMemberById: new Map(
         [
           ...(currentWorkspaceDeletedMembers ?? []),
@@ -165,6 +168,7 @@ export const ScopeList = ({ table }: ScopeListProps) => {
     [
       objectMetadataItem,
       objectMetadataItems,
+      photos,
       currentWorkspaceMembers,
       currentWorkspaceDeletedMembers,
       identifierChipGeneratorPerObject,

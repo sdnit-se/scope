@@ -104,6 +104,7 @@ export const ScopeListBody = ({
 
   // A deferred render on a slow CPU let two wheel steps outrun the overscan.
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
+    context.photos.forEach((images) => images.defer());
     const first = firstRowInWindow(event.currentTarget.scrollTop);
     flushSync(() => setFirstRowIndex(first));
   };

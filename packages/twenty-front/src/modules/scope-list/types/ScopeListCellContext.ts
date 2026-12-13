@@ -1,6 +1,7 @@
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { type IdentifierChipGeneratorPerObject } from '@/object-metadata/contexts/PreComputedChipGeneratorsContext';
 import { type ObjectRecord } from '@/object-record/types/ObjectRecord';
+import { type useScopeListPhotos } from '@/scope-list/hooks/useScopeListPhotos';
 import { type ThemeType } from 'twenty-ui/theme';
 
 export type ScopeListCellContext = {
@@ -10,5 +11,6 @@ export type ScopeListCellContext = {
   identifierChipGeneratorPerObject: IdentifierChipGeneratorPerObject;
   isTimeZoneShown: boolean;
   theme: ThemeType;
+  photos: ReturnType<typeof useScopeListPhotos>;
   openRelatedRecord: (objectNameSingular: string, recordId: string) => void;
 };

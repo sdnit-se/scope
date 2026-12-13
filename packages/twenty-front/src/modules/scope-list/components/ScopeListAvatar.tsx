@@ -1,11 +1,14 @@
 import { css } from '@linaria/core';
 import { isNonEmptyString } from '@sniptt/guards';
-import { type SyntheticEvent } from 'react';
+import { type SyntheticEvent, useSyncExternalStore } from 'react';
 import { type ThemeType, themeCssVariables } from 'twenty-ui/theme';
 import {
   getAvatarInitial,
   stringToThemeColorP3String,
 } from 'twenty-ui/utilities';
+
+import { type ScopeListPhoto } from '@/scope-list/utils/createScopeListPhotos';
+import { getAbsoluteImageUrl } from '~/utils/image/getAbsoluteImageUrl';
 
 const TWENTY_ICONS_URL = 'https://twenty-icons.com/';
 const GOOGLE_ICONS_URL = 'https://www.google.com/s2/favicons?sz=64&domain=';
@@ -98,9 +101,25 @@ type ScopeListAvatarProps = {
   shape: 'square' | 'rounded-square' | 'circle' | undefined;
   src: string | undefined;
   theme: ThemeType;
+  photo?: ScopeListPhoto;
+};
+
+const FileImage = ({ photo }: { photo: ScopeListPhoto }) => {
+  const url = useSyncExternalStore(photo.subscribe, photo.getSnapshot);
+  return isNonEmptyString(url) ? (
+    <img
+      className={imageClassName}
+      data-scope-photo=""
+      src={getAbsoluteImageUrl(url)}
+      alt=""
+      onLoad={handleLoad}
+      onError={photo.onError}
+    />
+  ) : null;
 };
 
 export const ScopeListAvatar = ({
+  photo,
   name,
   colorSeed,
   shape,
@@ -115,6 +134,7 @@ export const ScopeListAvatar = ({
 
   return (
     <span
+      key={src ?? photo?.fileId}
       className={avatarClassName}
       data-shape={shape}
       style={{
@@ -131,15 +151,19 @@ export const ScopeListAvatar = ({
       }}
     >
       <span className={initialClassName}>{initial || '-'}</span>
-      {isNonEmptyString(shownSrc) && (
-        <img
-          className={imageClassName}
-          src={shownSrc}
-          alt=""
-          referrerPolicy={shownSrc === src ? undefined : 'no-referrer'}
-          onLoad={handleLoad}
-          onError={handleError}
-        />
+      {photo ? (
+        <FileImage photo={photo} />
+      ) : (
+        isNonEmptyString(shownSrc) && (
+          <img
+            className={imageClassName}
+            src={shownSrc}
+            alt=""
+            referrerPolicy={shownSrc === src ? undefined : 'no-referrer'}
+            onLoad={handleLoad}
+            onError={handleError}
+          />
+        )
       )}
     </span>
   );

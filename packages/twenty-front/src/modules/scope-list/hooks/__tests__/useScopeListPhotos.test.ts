@@ -1,0 +1,155 @@
+import { renderHook } from '@testing-library/react';
+import { FieldMetadataType } from 'twenty-shared/types';
+
+import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
+import { useScopeListPhotos } from '@/scope-list/hooks/useScopeListPhotos';
+
+const mockQuery = jest.fn();
+let mockMember: object;
+jest.mock('@/object-metadata/hooks/useApolloCoreClient', () => ({
+  useApolloCoreClient: () => ({ query: mockQuery }),
+}));
+jest.mock('@/ui/utilities/state/jotai/hooks/useAtomStateValue', () => ({
+  useAtomStateValue: () => mockMember,
+}));
+jest.mock('@/object-record/hooks/useObjectPermissions', () => ({
+  useObjectPermissions: () => ({ objectPermissionsByObjectMetadataId: {} }),
+}));
+
+const object = (name: string, readable = true) => {
+  const image = {
+    id: name,
+    name: 'portrait',
+    type: FieldMetadataType.FILES,
+    isActive: true,
+  };
+  const id = {
+    id: 'id',
+    name: 'id',
+    type: FieldMetadataType.UUID,
+    isActive: true,
+  };
+  return {
+    id: name,
+    nameSingular: name,
+    namePlural: name + 's',
+    imageIdentifierFieldMetadataId: name,
+    fields: [id, image],
+    readableFields: readable ? [id, image] : [id],
+  } as unknown as EnrichedObjectMetadataItem;
+};
+
+const open = () =>
+  renderHook(() =>
+    useScopeListPhotos([
+      object('artist'),
+      object('team'),
+      object('private', false),
+    ]),
+  ).result.current;
+const record = (id: string, fileId = id) => ({ id, portrait: [{ fileId }] });
+const answer = (fileId: string, url: string) => ({
+  data: {
+    artists: { edges: [{ node: { id: 'one', portrait: [{ fileId, url }] } }] },
+  },
+});
+
+describe('useScopeListPhotos', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockQuery.mockReset().mockResolvedValue({
+      data: { artists: { edges: [] }, teams: { edges: [] } },
+    });
+    mockMember = {};
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('only asks once per object for mounted chips after scrolling stops', async () => {
+    const photos = open();
+    const artists = photos.get('artist')!;
+    expect(photos.has('private')).toBe(false);
+    expect(artists.get({ id: 'empty' })).toBeUndefined();
+    expect(
+      artists.get({
+        id: 'signed',
+        portrait: [{ fileId: 'image', url: 'signed' }],
+      }),
+    ).toBeUndefined();
+    const unmount = artists.get(record('gone'))!.subscribe(jest.fn());
+    artists.get(record('one'))!.subscribe(jest.fn());
+    artists.get(record('one'))!.subscribe(jest.fn());
+    artists.get(record('two'))!.subscribe(jest.fn());
+    for (let i = 0; i < 10; i++) {
+      jest.advanceTimersByTime(60);
+      artists.defer();
+    }
+    expect(mockQuery).not.toHaveBeenCalled();
+    unmount();
+    photos.get('team')!.get(record('three'))!.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    expect(
+      mockQuery.mock.calls.map(([request]) => request.variables.filter.id.in),
+    ).toEqual([['one', 'two'], ['three']]);
+  });
+
+  it('shares answers across views for this member and file only', async () => {
+    mockQuery.mockResolvedValueOnce(answer('one', 'first'));
+    const photo = open().get('artist')!.get(record('one'))!;
+    const unmount = photo.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    unmount();
+    const artists = open().get('artist')!;
+    const same = artists.get(record('one'))!;
+    same.subscribe(jest.fn());
+    expect(same.getSnapshot()).toBe('first');
+    mockQuery.mockResolvedValueOnce(answer('new', 'second'));
+    const changed = artists.get(record('one', 'new'))!;
+    changed.subscribe(jest.fn());
+    expect(changed.getSnapshot()).toBeUndefined();
+    await jest.runAllTimersAsync();
+    expect(changed.getSnapshot()).toBe('second');
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    mockMember = {};
+    expect(
+      open().get('artist')!.get(record('one'))!.getSnapshot(),
+    ).toBeUndefined();
+  });
+
+  it('refreshes a failed image only once, even with two copies of the chip', async () => {
+    mockQuery
+      .mockResolvedValueOnce(answer('one', 'expired'))
+      .mockResolvedValueOnce(answer('one', 'fresh'));
+    const photo = open().get('artist')!.get(record('one'))!;
+    photo.subscribe(jest.fn());
+    photo.subscribe(jest.fn());
+    await jest.runAllTimersAsync();
+    expect(photo.getSnapshot()).toBe('expired');
+    photo.onError();
+    photo.onError();
+    expect(photo.getSnapshot()).toBeUndefined();
+    await jest.runAllTimersAsync();
+    expect(photo.getSnapshot()).toBe('fresh');
+    photo.onError();
+    await jest.runAllTimersAsync();
+    expect(photo.getSnapshot()).toBeUndefined();
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps initials after a refusal or a response for a different file', async () => {
+    mockQuery
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce(answer('other', 'wrong'));
+    for (const file of ['one', 'new']) {
+      const photo = open().get('artist')!.get(record('one', file))!;
+      const unmount = photo.subscribe(jest.fn());
+      await jest.runAllTimersAsync();
+      unmount();
+      photo.subscribe(jest.fn());
+      await jest.runAllTimersAsync();
+      expect(photo.getSnapshot()).toBeUndefined();
+    }
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+  });
+});

@@ -161,6 +161,7 @@ const RecordAvatarChip = ({
         <ScopeListAvatar
           name={chipData?.name}
           colorSeed={record.id}
+          photo={context.photos.get(objectNameSingular)?.get(record)}
           shape={chipData?.avatarShape}
           src={getAbsoluteImageUrl(chipData?.avatarUrl ?? '')}
           theme={context.theme}
