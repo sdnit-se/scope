@@ -83,8 +83,9 @@ COPY ./rust-toolchain.toml /tmp/
 RUN grep -qx "channel = \"$(rustc --version | cut -d ' ' -f 2)\"" /tmp/rust-toolchain.toml
 COPY ./Cargo.toml ./Cargo.lock /scope/
 COPY ./crates /scope/crates
+# Cargo can mistake another revision's newer artifacts for fresh ones.
+# Let BuildKit cache the build by source content and keep target local to this layer.
 RUN --mount=type=cache,id=scope-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,id=scope-target,target=/scope/target,sharing=locked \
     cargo build --release --locked -p scope && cp target/release/scope /usr/local/bin/scope
 
 
