@@ -1,6 +1,43 @@
 // Invented records for every field type the new list draws, and the views the look check compares. Every name is
 // made of syllables: no real company or person.
 
+import { PNG } from 'pngjs';
+
+const uploadPhoto = async ({ context, metadata }, fieldMetadataId, index) => {
+  const image = new PNG({ width: 32, height: 32 });
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const portrait =
+        (x - 16) ** 2 + (y - 11) ** 2 < 36 ||
+        (x - 16) ** 2 + (y - 31) ** 2 < 121;
+      image.data.set(
+        portrait ? [255, 224, 161, 255] : [37, 50 + (index % 160), 170, 255],
+        (y * 32 + x) * 4,
+      );
+    }
+  }
+  const data = PNG.sync.write(image);
+  const label = `portrait-${index}.png`;
+  const { createFileUpload: target } = await metadata(
+    'mutation ($name: String!, $size: Float!, $field: String!) { createFileUpload(filename:$name, size:$size, fileFolder:FilesField, fieldMetadataId:$field) { fileId uploadUrl contentType } }',
+    { name: label, size: data.length, field: fieldMetadataId },
+  );
+  const response = await context.request.put(target.uploadUrl, {
+    headers: {
+      origin: new URL(target.uploadUrl).origin,
+      'Content-Type': target.contentType,
+    },
+    data,
+  });
+  if (!response.ok())
+    throw new Error(`Photo upload failed (${response.status()})`);
+  await metadata(
+    'mutation ($id: String!) { completeFileUpload(fileId:$id) { id } }',
+    { id: target.fileId },
+  );
+  return [{ fileId: target.fileId, label }];
+};
+
 const SYLLABLES = [
   'ka',
   'lo',
@@ -426,6 +463,17 @@ export const seed = async (session, { extraPeople = 0 } = {}) => {
       };
     }),
   ];
+  // The first three also appear as relation chips on the first three companies.
+  const avatarField = object('person').fields.edges.find(
+    ({ node }) => node.name === 'avatarFile',
+  ).node;
+  for (const index of [0, 1, 2, 45, 50, 93, 112]) {
+    peopleData[index].avatarFile = await uploadPhoto(
+      session,
+      avatarField.id,
+      index,
+    );
+  }
   const peopleIds = ascendingIds(peopleData.length);
   peopleData.forEach((person, index) => (person.id = peopleIds[index]));
   const people = [];

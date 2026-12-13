@@ -233,6 +233,8 @@ export const startStack = async ({
       PG_DATABASE_URL: databaseUrl,
       REDIS_URL: `redis://127.0.0.1:${ports.redis}`,
       APP_SECRET: `${NAME}-local-secret-not-for-production`,
+      STORAGE_TYPE: 'LOCAL',
+      STORAGE_LOCAL_PATH: join(work, 'files'),
       SIGN_IN_PREFILLED: 'true',
       IS_WORKSPACE_CREATION_LIMITED_TO_SERVER_ADMINS: 'false',
       FRONTEND_URL: originUrl,

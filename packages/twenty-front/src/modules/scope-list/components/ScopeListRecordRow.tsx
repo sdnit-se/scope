@@ -66,6 +66,7 @@ const cellClassName = css`
   }
 `;
 
+// Chromium clips circular photos on a composited layer in the table's frozen column.
 const firstCellClassName = `${cellClassName} ${css`
   left: 0;
   &:not(:first-child) {
@@ -74,6 +75,10 @@ const firstCellClassName = `${cellClassName} ${css`
 
   position: sticky;
   z-index: 1;
+
+  & [data-scope-photo] {
+    transform: translateZ(0);
+  }
 `}`;
 
 // Grows to the scroller's edge when the columns end before it, as the table's last empty column does
