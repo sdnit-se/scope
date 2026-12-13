@@ -150,7 +150,9 @@ export const ScopeListLinks = ({
             handleClick(linkValue, event);
           }}
         >
-          <span className={labelClassName}>{label}</span>
+          <span data-scope-label="" className={labelClassName}>
+            {label}
+          </span>
         </a>
       ))}
     </div>

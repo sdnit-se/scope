@@ -11,6 +11,7 @@ import { RECORD_TABLE_ROW_HEIGHT } from '@/object-record/record-table/constants/
 import { useRecordIndexContextOrThrow } from '@/object-record/record-index/contexts/RecordIndexContext';
 import { recordTableWidthComponentState } from '@/object-record/record-table/states/recordTableWidthComponentState';
 import { useSetAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useSetAtomComponentState';
+import { ScopeListCellTooltip } from '@/scope-list/components/ScopeListCellTooltip';
 import { ScopeListKeyboard } from '@/scope-list/components/ScopeListKeyboard';
 import { ScopeListRecordRow } from '@/scope-list/components/ScopeListRecordRow';
 import { type ScopeListCellClick } from '@/scope-list/types/ScopeListCellClick';
@@ -159,6 +160,9 @@ export const ScopeListBody = ({
         }
       }}
     >
+      {isDefined(scroller) && !editedCell && (
+        <ScopeListCellTooltip scroller={scroller} />
+      )}
       {isDefined(scroller) && (
         <ScopeListKeyboard
           canSelectAll={canSelectAll}

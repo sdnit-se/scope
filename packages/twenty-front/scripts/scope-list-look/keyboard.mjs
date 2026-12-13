@@ -537,6 +537,22 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   assert.equal(await editor.inputValue(), 'Draft');
   assert.deepEqual(updates, []);
 
+  // The clipped chip reveals its full name without editing or shifting rows.
+  await open('companies-narrow');
+  const name = cell(0).locator('[data-clickable]').first();
+  const nextRow = await rows.nth(1).boundingBox();
+  await name.hover();
+  const tooltip = page.getByRole('tooltip');
+  await tooltip.waitFor();
+  assert.equal(
+    await tooltip.innerText(),
+    'Kvarnberga Profilering och Utveckling Aktiebolag',
+  );
+  assert.deepEqual(await rows.nth(1).boundingBox(), nextRow);
+  await page.mouse.move(0, 0);
+  await tooltip.waitFor({ state: 'hidden' });
+  await checkNoEdit();
+
   // A poll can dismiss a picker without ever invoking its own cancel handler.
   await open('companies');
   const firstCompany = await firstId();
