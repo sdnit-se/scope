@@ -119,9 +119,17 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
     await paint();
   };
   const firstId = () => rows.first().getAttribute('data-scope-list-row');
+  const moveToColumn = (column) =>
+    press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
   const focus = async (column) => {
-    await press('ArrowDown', 'Enter', ...Array(column).fill('ArrowRight'));
+    await moveToColumn(column);
     await at(0, column);
+  };
+  // The table's hover overlay can intercept clicks on the cell underneath it.
+  const edit = async (column) => {
+    await moveToColumn(column);
+    await press('Enter');
+    await editing.waitFor();
   };
   const cell = (column) => rows.first().locator(':scope > div').nth(column);
 
@@ -204,15 +212,7 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
   );
   for (const mode of ['table', 'scope']) {
     await open('projects-a', mode);
-    const field =
-      mode === 'table'
-        ? loadedTableRows
-            .first()
-            .getByTestId('editable-cell-display-mode')
-            .nth(2)
-        : cell(2);
-    await field.click({ position: { x: 3, y: 9 } });
-    await editing.waitFor();
+    await edit(2);
     assert.equal(await page.getByPlaceholder('Currency').inputValue(), '');
     await press('Tab');
     await editing.waitFor({ state: 'detached' });
@@ -252,17 +252,6 @@ export const checkKeyboard = async ({ context, graphql, origin, views }) => {
 
   // Escape cancels the draft, including a multi-select toggle that hasn't been submitted.
   for (const mode of ['table', 'scope']) {
-    const edit = async (column) => {
-      const field =
-        mode === 'table'
-          ? loadedTableRows
-              .first()
-              .getByTestId('editable-cell-display-mode')
-              .nth(column)
-          : cell(column);
-      await field.click({ position: { x: 3, y: 9 } });
-      await editing.waitFor();
-    };
     const cancel = async () => {
       await press('Escape');
       await editing.waitFor({ state: 'detached' });
