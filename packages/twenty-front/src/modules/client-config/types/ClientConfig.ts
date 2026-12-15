@@ -28,6 +28,7 @@ export type ClientConfig = {
   isEmailVerificationRequired: boolean;
   isGoogleCalendarEnabled: boolean;
   isGoogleMessagingEnabled: boolean;
+  isMailSortingConfigured?: boolean;
   isMicrosoftCalendarEnabled: boolean;
   isMicrosoftMessagingEnabled: boolean;
   isMultiWorkspaceEnabled: boolean;

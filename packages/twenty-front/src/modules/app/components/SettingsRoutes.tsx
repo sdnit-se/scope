@@ -382,6 +382,12 @@ const SettingsAppPreferencesApp = lazy(() =>
   ),
 );
 
+const SettingsMailSorting = lazy(() =>
+  import('~/pages/settings/accounts/SettingsMailSorting').then((module) => ({
+    default: module.SettingsMailSorting,
+  })),
+);
+
 const SettingsAccountsEmails = lazy(() =>
   import('~/pages/settings/accounts/SettingsAccountsEmails').then((module) => ({
     default: module.SettingsAccountsEmails,
@@ -630,6 +636,10 @@ const createSettingsRouteElements = ({
         />
       }
     >
+      <Route
+        path={SettingsPath.MailSorting}
+        element={<SettingsMailSorting />}
+      />
       <Route element={<SettingsLegacyAccountsRedirect />}>
         <Route path={SettingsPath.Accounts} element={<SettingsAccounts />} />
         <Route

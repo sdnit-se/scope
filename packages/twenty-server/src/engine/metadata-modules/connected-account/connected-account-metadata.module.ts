@@ -5,6 +5,8 @@ import { ConnectionProviderModule } from 'src/engine/core-modules/application/co
 import { AppOAuthRefreshModule } from 'src/engine/core-modules/application/connection-provider/refresh/app-oauth-refresh.module';
 import { CalendarChannelEntity } from 'src/engine/metadata-modules/calendar-channel/entities/calendar-channel.entity';
 import { ConnectedAccountMetadataService } from 'src/engine/metadata-modules/connected-account/connected-account-metadata.service';
+import { MailSortingController } from 'src/engine/metadata-modules/connected-account/controllers/mail-sorting.controller';
+import { OAuth2ClientManagerModule } from 'src/modules/connected-account/oauth2-client-manager/oauth2-client-manager.module';
 import { ConnectedAccountEntity } from 'src/engine/metadata-modules/connected-account/entities/connected-account.entity';
 import { ConnectedAccountResolver } from 'src/engine/metadata-modules/connected-account/resolvers/connected-account.resolver';
 import { ConnectedAccountOwnershipTransferService } from 'src/engine/metadata-modules/connected-account/services/connected-account-ownership-transfer.service';
@@ -17,7 +19,9 @@ import { ApplicationLookupModule } from 'src/engine/core-modules/application/app
 import { ApplicationRegistrationLookupModule } from 'src/engine/core-modules/application/application-registration/application-registration-lookup/application-registration-lookup.module';
 
 @Module({
+  controllers: [MailSortingController],
   imports: [
+    OAuth2ClientManagerModule,
     ApplicationLookupModule,
     ApplicationRegistrationLookupModule,
     TypeOrmModule.forFeature([
