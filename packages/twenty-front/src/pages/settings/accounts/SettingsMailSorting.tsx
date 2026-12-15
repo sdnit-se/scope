@@ -13,7 +13,7 @@ import { GET_MY_CONNECTED_ACCOUNTS } from '@/settings/accounts/graphql/queries/g
 import { SettingsPageContainer } from '@/settings/components/SettingsPageContainer';
 import { SettingsPageLayout } from '@/settings/components/layout/SettingsPageLayout';
 import { SettingsSectionSkeletonLoader } from '@/settings/components/SettingsSectionSkeletonLoader';
-import { exampleReview } from '@/settings/mail-sorting/exampleReview';
+import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import {
   MailSortingPreview,
   type MailReview,
@@ -102,6 +102,8 @@ const MailSorting = ({ userWorkspaceId }: { userWorkspaceId?: string }) => {
   }
 
   if (loading) return <SettingsSectionSkeletonLoader />;
+
+  const exampleReview = getExampleReview();
 
   return (
     <div className={mailSorting}>
