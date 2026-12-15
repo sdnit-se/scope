@@ -81,9 +81,19 @@ const settled = async (page) => {
 };
 
 const screen = async (page, origin, view, mode) => {
-  await page.goto(
-    `${origin}/objects/${view.plural}?viewId=${view.viewId}&list=${mode}`,
-  );
+  const url = `${origin}/objects/${view.plural}?viewId=${view.viewId}&list=${mode}`;
+  // Only selection and focus need a fresh page for each renderer.
+  if (page.url() === 'about:blank' || view.ticked || view.focused) {
+    await page.goto(url);
+  } else {
+    await page.evaluate((url) => {
+      history.replaceState(history.state, '', url);
+      window.dispatchEvent(
+        new PopStateEvent('popstate', { state: history.state }),
+      );
+    }, url);
+    await page.getByText(`Look: ${view.key}`, { exact: true }).waitFor();
+  }
   await page
     .waitForFunction(
       (isList) =>
