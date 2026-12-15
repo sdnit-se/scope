@@ -18,13 +18,26 @@ import { WebhookSubscriptionModule } from 'src/modules/connected-account/webhook
 import { ApplicationLookupModule } from 'src/engine/core-modules/application/application-lookup/application-lookup.module';
 import { ApplicationRegistrationLookupModule } from 'src/engine/core-modules/application/application-registration/application-registration-lookup/application-registration-lookup.module';
 
+import { CacheLockModule } from 'src/engine/core-modules/cache-lock/cache-lock.module';
+import { WorkspaceDomainsModule } from 'src/engine/core-modules/domain/workspace-domains/workspace-domains.module';
+import { SecretEncryptionModule } from 'src/engine/core-modules/secret-encryption/secret-encryption.module';
+import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
+import { MailSortingService } from './mail-sorting/mail-sorting.service';
+import { MailSortingStore } from './mail-sorting/mail-sorting.store';
+import { MailSortingGoogleService } from './mail-sorting/mail-sorting-google.service';
+
 @Module({
   controllers: [MailSortingController],
   imports: [
+    CacheLockModule,
+    WorkspaceDomainsModule,
+    SecretEncryptionModule,
+
     OAuth2ClientManagerModule,
     ApplicationLookupModule,
     ApplicationRegistrationLookupModule,
     TypeOrmModule.forFeature([
+      UserWorkspaceEntity,
       ConnectedAccountEntity,
       CalendarChannelEntity,
       MessageChannelEntity,
@@ -37,6 +50,10 @@ import { ApplicationRegistrationLookupModule } from 'src/engine/core-modules/app
     WorkspaceManyOrAllFlatEntityMapsCacheModule,
   ],
   providers: [
+    MailSortingService,
+    MailSortingStore,
+    MailSortingGoogleService,
+
     ConnectedAccountMetadataService,
     ConnectedAccountOwnershipTransferService,
     ConnectedAccountResolver,

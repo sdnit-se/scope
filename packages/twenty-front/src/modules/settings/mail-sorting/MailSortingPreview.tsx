@@ -10,6 +10,7 @@ import {
   IconX,
 } from 'twenty-ui/icon';
 
+import { MailSortingStart, type SortingOptions } from './MailSortingStart';
 import { mailSorting } from './mailSortingStyles';
 
 type SortingLabel = {
@@ -25,6 +26,7 @@ type Mail = {
   subject: string;
   date: string;
   inInbox: boolean;
+  alreadySorted?: boolean;
   label: string | null;
   outcome: 'labelled' | 'alone' | 'undecided';
   held:
@@ -47,6 +49,7 @@ type MailSortingPreviewProps = {
   review: MailReview;
   source: string;
   onClose?: () => void;
+  sorting?: SortingOptions;
 };
 
 const reasonToKeep = (mail: Mail) => {
@@ -71,9 +74,20 @@ export const MailSortingPreview = ({
   review,
   source,
   onClose,
+  sorting,
 }: MailSortingPreviewProps) => {
-  const [names, setNames] = useState<Record<string, string>>({});
-  const [actions, setActions] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string>>(
+    sorting?.savedNames ?? {},
+  );
+  const [actions, setActions] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      review.labels
+        .filter(
+          (label) => sorting?.savedNames && !sorting.savedNames[label.key],
+        )
+        .map((label) => [label.key, 'off']),
+    ),
+  );
   const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -99,7 +113,7 @@ export const MailSortingPreview = ({
     };
   });
 
-  if (mails.length === 0) {
+  if (mails.length === 0 && !sorting) {
     return (
       <div className={mailSorting}>
         <h2>{source}</h2>
@@ -178,10 +192,31 @@ export const MailSortingPreview = ({
           {editing ? t`Done` : t`Customise labels`}
         </button>
       </div>
-      <p className="notice">
-        <IconShield size={17} />
-        {t`Nothing changes in Gmail. Your choices only affect this preview.`}
-      </p>
+      {sorting ? (
+        <MailSortingStart
+          automatic={sorting.automatic}
+          canLabel={sorting.canLabel}
+          onStart={sorting.onStart}
+          invalid={labels.some(
+            (label) => label.duplicate || label.name.includes('/'),
+          )}
+          names={Object.fromEntries(
+            labels
+              .filter((label) => actions[label.key] !== 'off')
+              .map((label) => [label.key, label.name]),
+          )}
+          choices={rows.flatMap(({ mail, label }) =>
+            mail.inInbox && !mail.alreadySorted && label
+              ? [{ id: mail.id, label: label.key }]
+              : [],
+          )}
+        />
+      ) : (
+        <p className="notice">
+          <IconShield size={17} />
+          {t`Nothing changes in Gmail. Your choices only affect this preview.`}
+        </p>
+      )}
       {editing && (
         <section aria-label={t`Label settings`} className="preferences">
           <p>{t`Try your own label names and choose what happens to each kind of message. Clear a name to restore the original.`}</p>
@@ -225,7 +260,7 @@ export const MailSortingPreview = ({
                   }}
                 >
                   <option value="label">{t`Label only`}</option>
-                  {label.canArchive && (
+                  {!sorting && label.canArchive && (
                     <option value="archive">
                       {t`Label and archive`} ({count})
                     </option>
@@ -235,7 +270,9 @@ export const MailSortingPreview = ({
               </div>
             );
           })}
-          <p>{t`Archived messages are still in Gmail under their label. Replies and starred messages stay in your inbox.`}</p>
+          {!sorting && (
+            <p>{t`Archived messages are still in Gmail under their label. Replies and starred messages stay in your inbox.`}</p>
+          )}
           <div className="actions">
             <button
               type="button"
@@ -254,63 +291,74 @@ export const MailSortingPreview = ({
           </div>
         </section>
       )}
-      <div className="totals" aria-live="polite">
-        <span>
-          <b>{rows.length - unlabelled}</b> {t`with a label`}
-        </span>
-        <span>
-          <b>{unlabelled}</b> {t`without a label`}
-        </span>
-        <button
-          type="button"
-          aria-pressed={filter === 'archive'}
-          onClick={() => {
-            setQuery('');
-            setFilter(filter === 'archive' ? 'all' : 'archive');
-          }}
-        >
-          <IconArchive size={16} />
-          <b>{archived}</b> {t`would be archived`}
-        </button>
-      </div>
-      <div className="filters">
-        <label className="search">
-          <IconSearch size={16} />
-          <input
-            type="search"
-            aria-label={t`Search sender or subject`}
-            placeholder={t`Search sender or subject`}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <select
-          aria-label={t`Filter messages`}
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        >
-          <option value="all">
-            {t`All messages`} ({rows.length})
-          </option>
-          <option value="archive">
-            {t`Would be archived`} ({archived})
-          </option>
-          {(uncertain > 0 || filter === 'unsure') && (
-            <option value="unsure">
-              {t`Unsure`} ({uncertain})
-            </option>
-          )}
-          {labels.map((label) => (
-            <option key={label.key} value={label.key}>
-              {label.name} ({rows.filter((row) => row.label === label).length})
-            </option>
-          ))}
-          <option value="none">
-            {t`No label`} ({unlabelled})
-          </option>
-        </select>
-      </div>
-      {!shown.length && (
+      {mails.length > 0 ? (
+        <>
+          <div className="totals" aria-live="polite">
+            <span>
+              <b>{rows.length - unlabelled}</b> {t`with a label`}
+            </span>
+            <span>
+              <b>{unlabelled}</b> {t`without a label`}
+            </span>
+            {!sorting && (
+              <button
+                type="button"
+                aria-pressed={filter === 'archive'}
+                onClick={() => {
+                  setQuery('');
+                  setFilter(filter === 'archive' ? 'all' : 'archive');
+                }}
+              >
+                <IconArchive size={16} />
+                <b>{archived}</b> {t`would be archived`}
+              </button>
+            )}
+          </div>
+          <div className="filters">
+            <label className="search">
+              <IconSearch size={16} />
+              <input
+                type="search"
+                aria-label={t`Search sender or subject`}
+                placeholder={t`Search sender or subject`}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <select
+              aria-label={t`Filter messages`}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="all">
+                {t`All messages`} ({rows.length})
+              </option>
+              {!sorting && (
+                <option value="archive">
+                  {t`Would be archived`} ({archived})
+                </option>
+              )}
+              {(uncertain > 0 || filter === 'unsure') && (
+                <option value="unsure">
+                  {t`Unsure`} ({uncertain})
+                </option>
+              )}
+              {labels.map((label) => (
+                <option key={label.key} value={label.key}>
+                  {label.name} (
+                  {rows.filter((row) => row.label === label).length})
+                </option>
+              ))}
+              <option value="none">
+                {t`No label`} ({unlabelled})
+              </option>
+            </select>
+          </div>
+        </>
+      ) : (
+        <p role="status">{t`No recent messages to preview. Nothing has changed in Gmail.`}</p>
+      )}
+      {mails.length > 0 && !shown.length && (
         <div role="status" className="empty">
           {filter === 'archive' && !archived
             ? t`No messages would be archived. You can try archiving newsletters or notifications under Customise labels.`
@@ -359,31 +407,37 @@ export const MailSortingPreview = ({
               <p>
                 {archive
                   ? t`Would leave the inbox and keep its label.`
-                  : corrected && mail.inInbox
-                    ? t`Messages you relabel here stay in your inbox.`
-                    : reasonToKeep(mail)}
+                  : sorting && mail.alreadySorted
+                    ? t`Already sorted. You can change this message’s label in Gmail.`
+                    : sorting && !mail.inInbox
+                      ? t`This message is outside the inbox. Sortera will leave it alone.`
+                      : corrected && mail.inInbox
+                        ? t`Messages you relabel here stay in your inbox.`
+                        : reasonToKeep(mail)}
               </p>
-              <label className="adjust">
-                {t`Try a different label`}
-                <select
-                  value={label?.key ?? ''}
-                  onChange={(event) => {
-                    setCorrections({
-                      ...corrections,
-                      [mail.id]: event.target.value,
-                    });
-                  }}
-                >
-                  <option value="">{t`No label`}</option>
-                  {labels
-                    .filter((item) => actions[item.key] !== 'off')
-                    .map((item) => (
-                      <option key={item.key} value={item.key}>
-                        {item.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              {(!sorting || (mail.inInbox && !mail.alreadySorted)) && (
+                <label className="adjust">
+                  {t`Try a different label`}
+                  <select
+                    value={label?.key ?? ''}
+                    onChange={(event) => {
+                      setCorrections({
+                        ...corrections,
+                        [mail.id]: event.target.value,
+                      });
+                    }}
+                  >
+                    <option value="">{t`No label`}</option>
+                    {labels
+                      .filter((item) => actions[item.key] !== 'off')
+                      .map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
             </div>
           </details>
         );

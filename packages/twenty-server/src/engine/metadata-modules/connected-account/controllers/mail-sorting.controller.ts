@@ -1,10 +1,14 @@
 import {
+  Body,
   Controller,
+  Get,
+  Headers,
+  HttpException,
+  Query,
   ForbiddenException,
   Header,
   HttpCode,
   Param,
-  ParseUUIDPipe,
   Post,
   Res,
   ServiceUnavailableException,
@@ -13,11 +17,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 
-import { execFile } from 'node:child_process';
+import { isUUID } from 'class-validator';
 import { type Response } from 'express';
 import { IsNull, type Repository } from 'typeorm';
-import { PermissionFlagType } from 'twenty-shared/constants';
-import { ApiPath, ConnectedAccountProvider } from 'twenty-shared/types';
+import { getSettingsPath } from 'twenty-shared/utils';
+import { SettingsPath, ConnectedAccountProvider } from 'twenty-shared/types';
 
 import { AuthRestApiExceptionFilter } from 'src/engine/core-modules/auth/filters/auth-rest-api-exception.filter';
 import { WorkspaceEntity } from 'src/engine/core-modules/workspace/workspace.entity';
@@ -26,10 +30,20 @@ import { AuthWorkspace } from 'src/engine/decorators/auth/auth-workspace.decorat
 import { AuthPrincipalGuard } from 'src/engine/guards/auth-principal.guard';
 import { CustomPermissionGuard } from 'src/engine/guards/custom-permission.guard';
 import { ConnectedAccountEntity } from 'src/engine/metadata-modules/connected-account/entities/connected-account.entity';
-import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
+import { WorkspaceDomainsService } from 'src/engine/core-modules/domain/workspace-domains/services/workspace-domains.service';
+import {
+  MailSortingStore,
+  type MailboxOwner,
+} from '../mail-sorting/mail-sorting.store';
+import { MailSortingService } from '../mail-sorting/mail-sorting.service';
+import {
+  MailSortingGoogleService,
+  SORTING_PATH,
+} from '../mail-sorting/mail-sorting-google.service';
+import { reviewSchema, sortera } from '../mail-sorting/sortera';
 import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2-client-manager/drivers/google/google-oauth2-client.provider';
 
-@Controller(`${ApiPath.Rest}/metadata/mail-sorting`)
+@Controller(SORTING_PATH)
 @UseGuards(
   AuthPrincipalGuard({
     userSession: {
@@ -48,36 +62,87 @@ export class MailSortingController {
   constructor(
     @InjectRepository(ConnectedAccountEntity)
     private readonly accounts: Repository<ConnectedAccountEntity>,
-    private readonly permissions: PermissionsService,
-    private readonly google: GoogleOAuth2ClientProvider,
+    private readonly store: MailSortingStore,
+    private readonly sorting: MailSortingService,
+    private readonly google: MailSortingGoogleService,
+    private readonly connected: GoogleOAuth2ClientProvider,
+    private readonly domains: WorkspaceDomainsService,
   ) {}
 
-  @Post(':accountId')
+  @Get('google')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Referrer-Policy', 'no-referrer')
+  @UseGuards(CustomPermissionGuard)
+  async googleCallback(
+    @AuthWorkspace() workspace: WorkspaceEntity,
+    @AuthUserWorkspaceId() userWorkspaceId: string,
+    @Query('state') state: string,
+    @Query('code') code: string,
+    @Res() response: Response,
+  ) {
+    const owner = await this.store.owner(workspace.id, userWorkspaceId);
+    let status: string;
+
+    try {
+      status = await this.sorting.exclusive(owner, () =>
+        this.google.complete(owner, state, code),
+      );
+    } catch {
+      status = 'failed';
+    }
+
+    return response.redirect(
+      this.domains.buildWorkspaceURL({
+        workspace,
+        pathname: getSettingsPath(SettingsPath.MailSorting),
+        searchParams: { sortera: status },
+      }).href,
+    );
+  }
+
+  @Post()
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')
   @UseGuards(CustomPermissionGuard)
-  async preview(
+  async settings(
     @AuthWorkspace() workspace: WorkspaceEntity,
     @AuthUserWorkspaceId() userWorkspaceId: string,
-    @Param('accountId', ParseUUIDPipe) accountId: string,
-    @Res({ passthrough: true }) response: Response,
-  ): Promise<unknown> {
-    const allowed = await this.permissions.userHasWorkspaceSettingPermission({
-      workspaceId: workspace.id,
-      userWorkspaceId,
-      setting: PermissionFlagType.CONNECTED_ACCOUNTS,
-      applicationId: undefined,
-    });
-
-    if (!allowed) {
+    @Headers('content-type') contentType: string,
+    @Body() body: unknown,
+  ) {
+    if (contentType?.split(';')[0] !== 'application/json')
       throw new ForbiddenException();
+    const owner = await this.store.owner(workspace.id, userWorkspaceId);
+
+    try {
+      return await this.sorting.exclusive(owner, () =>
+        this.sorting.command(owner, body),
+      );
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new ServiceUnavailableException();
     }
+  }
+
+  private async mailbox(owner: MailboxOwner, accountId: string) {
+    if (accountId === 'personal') {
+      const connection = await this.store.load(owner);
+
+      if (!connection) throw new ForbiddenException();
+
+      return {
+        handle: connection.account,
+        client: this.google.client(connection),
+      };
+    }
+
+    if (!isUUID(accountId)) throw new ForbiddenException();
 
     const account = await this.accounts.findOne({
       where: {
         id: accountId,
-        workspaceId: workspace.id,
-        userWorkspaceId,
+        workspaceId: owner.workspaceId,
+        userWorkspaceId: owner.userWorkspaceId,
         scope: 'USER',
         provider: ConnectedAccountProvider.GOOGLE,
         archivedAt: IsNull(),
@@ -94,50 +159,57 @@ export class MailSortingController {
       throw new ForbiddenException();
     }
 
-    const { SORTERA_ACCOUNT_ID, SORTERA_TOKEN_FILE } = process.env;
+    return {
+      handle: account.handle,
+      client: await this.connected.getClient(account.id),
+    };
+  }
 
-    if (!SORTERA_ACCOUNT_ID || !SORTERA_TOKEN_FILE) {
-      throw new ServiceUnavailableException();
-    }
+  @Post(':accountId')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(CustomPermissionGuard)
+  async preview(
+    @AuthWorkspace() workspace: WorkspaceEntity,
+    @AuthUserWorkspaceId() userWorkspaceId: string,
+    @Param('accountId') accountId: string,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const owner = await this.store.owner(workspace.id, userWorkspaceId);
 
     try {
-      const client = await this.google.getClient(account.id);
-      const { token } = await client.getAccessToken();
-
-      if (!token || response.destroyed) {
-        throw new ServiceUnavailableException();
-      }
-
+      const { handle, client } = await this.mailbox(owner, accountId);
       const request = new AbortController();
+
+      if (response.destroyed) throw new ServiceUnavailableException();
       response.once('close', () => {
         if (!response.writableFinished) request.abort();
       });
 
-      // Keep the Google token off the command line and pass no other server secrets.
-      const output = await new Promise<string>((resolve, reject) => {
-        const child = execFile(
-          '/usr/local/bin/sortera',
-          ['review'],
-          {
-            env: {
-              CLOUDFLARE_ACCOUNT_ID: SORTERA_ACCOUNT_ID,
-              CLOUDFLARE_API_TOKEN_FILE: SORTERA_TOKEN_FILE,
-            },
-            signal: request.signal,
-            timeout: 90000,
-            maxBuffer: 2 * 1024 * 1024,
-          },
-          (error, stdout) => (error ? reject(error) : resolve(stdout)),
-        );
-
-        child.stdin?.on('error', reject);
-        child.stdin?.end(
-          JSON.stringify({ account: account.handle, accessToken: token }),
-        );
+      const review = reviewSchema.parse(
+        await sortera(client, handle, { signal: request.signal }),
+      );
+      const pending = await this.store.unsorted(
+        owner,
+        review.mails.filter((mail) => mail.inInbox),
+      );
+      const inbox = pending.map(({ id }) => id);
+      const previewId = await this.store.remember(owner, 'preview', {
+        account: handle.toLowerCase(),
+        labels: review.labels.map(({ key }) => key),
+        inbox,
       });
 
-      return JSON.parse(output);
-    } catch {
+      return {
+        labels: review.labels,
+        previewId,
+        mails: review.mails.map((mail) => ({
+          ...mail,
+          alreadySorted: mail.inInbox && !inbox.includes(mail.id),
+        })),
+      };
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw error;
       throw new ServiceUnavailableException();
     }
   }

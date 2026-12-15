@@ -70,6 +70,76 @@ export const mailSorting = css`
   & button.primary:hover {
     background: color-mix(in srgb, var(--accent) 80%, var(--ink));
   }
+  & fieldset {
+    border: 0;
+    margin: 0;
+    min-inline-size: 0;
+    padding: 0;
+  }
+  & button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  & .notice {
+    flex-wrap: wrap;
+  }
+  & .notice span {
+    flex: 1;
+    min-width: 150px;
+  }
+  & .setup {
+    background: var(--wash);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    margin: 18px 0;
+    padding: 16px;
+  }
+  & .address,
+  & .setup .tag {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  & .setup summary {
+    color: var(--accent);
+    display: list-item;
+    font-size: 13px;
+    list-style: disclosure-closed;
+    padding: 0 0 0 3px;
+  }
+  & .setup details[open] summary {
+    list-style: disclosure-open;
+  }
+  & .setup .start {
+    margin: 10px 0;
+  }
+  & :is(.check, .connection) {
+    align-items: center;
+    display: flex;
+    font-size: 13px;
+    gap: 8px;
+    margin: 8px 0;
+  }
+  & .check {
+    cursor: pointer;
+    min-height: 36px;
+  }
+  & .check input {
+    accent-color: var(--accent);
+    cursor: pointer;
+    flex-shrink: 0;
+    height: 17px;
+    margin: 0;
+    min-height: auto;
+    width: 17px;
+  }
+  & [role='alert'] {
+    color: var(--ink);
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  & [role='alert'] button {
+    margin-top: 8px;
+  }
   & .samples,
   & .start {
     display: flex;
