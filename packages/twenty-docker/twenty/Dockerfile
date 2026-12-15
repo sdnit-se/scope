@@ -76,7 +76,16 @@ RUN find /app/packages/twenty-server/dist -name '*.d.ts' -delete \
 RUN yarn workspaces focus --production twenty-emails twenty-shared twenty-client-sdk twenty-server
 
 
-FROM rust:1.99.1-alpine3.23@sha256:51e1b72c7f236093c084f6e3051239f033fba9e4c0c1430cc2ed479d0a3bd14c AS scope-build
+FROM rust:1.99.1-alpine3.23@sha256:51e1b72c7f236093c084f6e3051239f033fba9e4c0c1430cc2ed479d0a3bd14c AS rust-base
+
+FROM rust-base AS sortera-build
+WORKDIR /sortera
+ADD --checksum=sha256:b12be44caee851c50d238647ca8d4cbd446f825e610aa69a226b8bf0bc9fd435 https://codeload.github.com/sdnit-se/sortera/tar.gz/2a2f42ac94931558f55cb5867ebb12e8a4df9515 /tmp/sortera.tar.gz
+RUN --mount=type=cache,id=sortera-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    tar -xzf /tmp/sortera.tar.gz --strip-components=1 && \
+    cargo build --release --locked && cp target/release/sortera /usr/local/bin/sortera && rm -rf target
+
+FROM rust-base AS scope-build
 
 WORKDIR /scope
 COPY ./rust-toolchain.toml /tmp/
@@ -231,6 +240,7 @@ FROM twenty-server AS twenty
 
 COPY --chown=1000 --from=twenty-front-build /app/packages/twenty-front/build /app/packages/twenty-server/dist/front
 COPY --from=scope-build /usr/local/bin/scope /usr/local/bin/scope
+COPY --from=sortera-build /usr/local/bin/sortera /usr/local/bin/sortera
 
 LABEL org.opencontainers.image.description="Twenty image with backend and frontend."
 

@@ -2,6 +2,7 @@ export enum SettingsPath {
   ProfilePage = 'profile',
   TwoFactorAuthenticationStrategyConfig = 'profile/two-factor-authentication/:twoFactorAuthenticationStrategy',
   Experience = 'experience',
+  MailSorting = 'mail-sorting',
   Accounts = 'accounts',
   AccountDetail = 'accounts/detail/:connectedAccountId',
   BuiltInAccountApp = 'accounts/apps/:applicationId',

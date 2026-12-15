@@ -24,6 +24,7 @@ import {
   IconHelpCircle,
   IconHierarchy,
   IconMail,
+  IconMailCog,
   IconMessage,
   IconMessageCircle,
   IconServer,
@@ -85,6 +86,12 @@ const useSettingsNavigationItems = (): SettingsNavigationSection[] => {
           label: t`Experience`,
           path: SettingsPath.Experience,
           Icon: IconColorSwatch,
+        },
+        {
+          label: t`Mail sorting`,
+          path: SettingsPath.MailSorting,
+          Icon: IconMailCog,
+          isHidden: !permissionFlagMap[PermissionFlagType.CONNECTED_ACCOUNTS],
         },
         {
           label: isAppPreferencesEnabled ? t`Apps preferences` : t`Accounts`,

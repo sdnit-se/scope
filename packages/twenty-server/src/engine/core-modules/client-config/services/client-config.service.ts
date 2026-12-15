@@ -95,6 +95,9 @@ export class ClientConfigService {
       isMicrosoftCalendarEnabled: this.twentyConfigService.get(
         'CALENDAR_PROVIDER_MICROSOFT_ENABLED',
       ),
+      isMailSortingConfigured: Boolean(
+        process.env.SORTERA_ACCOUNT_ID && process.env.SORTERA_TOKEN_FILE,
+      ),
       isGoogleMessagingEnabled: this.twentyConfigService.get(
         'MESSAGING_PROVIDER_GMAIL_ENABLED',
       ),

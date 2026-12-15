@@ -127,7 +127,7 @@ describe('useSettingsNavigationItems', () => {
     expect(workspaceSection?.items.some((item) => !item.isHidden)).toBe(true);
   });
 
-  it('should show user section items regardless of permissions', () => {
+  it('keeps personal settings visible except those that require account access', () => {
     setPermissionFlags([]);
 
     const { result } = renderHook(() => useSettingsNavigationItems(), {
@@ -142,9 +142,9 @@ describe('useSettingsNavigationItems', () => {
     ).toBeGreaterThan(0);
     expect(
       userSection?.items
-        .filter((item) => item.path !== SettingsPath.Accounts)
-        .every((item) => !item.isHidden),
-    ).toBe(true);
+        .filter((item) => item.isHidden)
+        .map((item) => item.path),
+    ).toEqual([SettingsPath.MailSorting, SettingsPath.Accounts]);
   });
 
   it('should show Accounts with Emails and Calendars when app preferences are off', () => {
