@@ -5,7 +5,7 @@ import {
   type MailSortingStore,
   type MailboxOwner,
   type LabelChoice,
-  type LabelNames,
+  type SortingPlan,
   type SortingConnection,
 } from './mail-sorting.store';
 
@@ -53,47 +53,53 @@ const change = async (
 
   if ('historyId' in item) {
     // A later edit may have removed and re-added the same label.
-    if (before?.historyId !== item.historyId || !labels.includes(item.labelId))
+    if (
+      before?.historyId !== item.historyId ||
+      !item.added.every((label) => labels.includes(label))
+    )
       return;
-
     await users.messages.modify({
       userId: 'me',
       id,
-      requestBody: { removeLabelIds: [item.labelId] },
+      requestBody: {
+        removeLabelIds: item.added,
+        addLabelIds: item.archived ? ['INBOX'] : [],
+      },
     });
-
     return;
   }
-
   if (!isInbox(labels)) return;
-  const labelId = await labelFor(item.label);
-
-  if (labels.includes(labelId)) return;
-
+  const added = (await Promise.all(item.labels.map(labelFor))).filter(
+    (label) => !labels.includes(label),
+  );
+  const archived = item.skipsInbox;
+  if (!added.length && !archived) return;
   const { data } = await users.messages.modify({
     userId: 'me',
     id,
-    requestBody: { addLabelIds: [labelId] },
+    requestBody: {
+      addLabelIds: added,
+      removeLabelIds: archived ? ['INBOX'] : [],
+    },
   });
   const after =
     data.historyId && data.labelIds ? data : await currentMessage(users, id);
-
   if (
     after?.id !== id ||
     !after.historyId ||
     after.historyId === before?.historyId ||
-    !after.labelIds?.includes(labelId)
-  ) {
+    !after.labelIds ||
+    !added.every((label) => after.labelIds?.includes(label)) ||
+    (archived && after.labelIds.includes('INBOX'))
+  )
     throw new Error('Could not confirm Gmail change');
-  }
-
-  return { id, labelId, historyId: after.historyId };
+  return { id, added, archived, historyId: after.historyId };
 };
 
 export const updateLabels = async (
   client: Auth.OAuth2Client,
   connection: SortingConnection,
-  action: { names: LabelNames; choices: LabelChoice[] } | 'undo',
+  action: Pick<SortingPlan, 'config' | 'choices'> | 'undo',
   store: Pick<MailSortingStore, 'undoBatch' | 'unsorted' | 'record' | 'forget'>,
   owner: MailboxOwner,
 ) => {
@@ -105,7 +111,14 @@ export const updateLabels = async (
       ? await store.undoBatch(owner)
       : await store.unsorted(owner, action.choices);
 
-  if (!items.length) return;
+  const settings = action === 'undo' ? [] : action.config.labels;
+  const previous = new Map(
+    connection.config?.labels.map(({ key, name }) => [key, name]),
+  );
+  const renames = settings.filter(
+    ({ key, name }) => previous.has(key) && previous.get(key) !== name,
+  );
+  if (!items.length && !renames.length) return;
 
   const { users } = google.gmail({
     auth: client,
@@ -116,17 +129,30 @@ export const updateLabels = async (
   if (!data.labels?.length)
     throw new Error('Could not check the existing Gmail labels');
 
+  const findLabel = (name: string) =>
+    data.labels?.find(
+      (label) => label.name && normalise(label.name) === normalise(name),
+    );
+  for (const { key, name } of renames) {
+    const existing = findLabel(previous.get(key) ?? '');
+    if (!existing) continue;
+    await users.labels.patch({
+      userId: 'me',
+      id: onlyUserLabel(existing),
+      requestBody: { name },
+    });
+    existing.name = name;
+  }
+
   const labels = new Map<string, Promise<string>>();
   const labelFor = (key: string) => {
-    const name = action === 'undo' ? undefined : action.names[key];
+    const name = settings.find((label) => label.key === key && label.on)?.name;
 
     if (!name) throw new Error('Unknown label');
     const pending = labels.get(key);
 
     if (pending) return pending;
-    const existing = data.labels?.find(
-      (label) => label.name && normalise(label.name) === normalise(name),
-    );
+    const existing = findLabel(name);
     const creating = existing
       ? Promise.resolve(onlyUserLabel(existing))
       : users.labels
@@ -149,7 +175,8 @@ export const updateLabels = async (
     const results = await Promise.allSettled(
       batch.map(async (item) => {
         if ('historyId' in item) {
-          if (userLabels.has(item.labelId)) await change(users, item, labelFor);
+          if (item.added.every((label) => userLabels.has(label)))
+            await change(users, item, labelFor);
           await store.forget(owner, item);
 
           return;

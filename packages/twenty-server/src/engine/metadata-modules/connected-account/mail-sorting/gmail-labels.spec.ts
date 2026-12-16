@@ -42,7 +42,10 @@ it('undo only removes confirmed additions that the seller has not touched since'
         const path = new URL(String(url)).pathname;
         if (path.endsWith('/labels')) {
           return Response.json({
-            labels: [{ name: 'News', id: 'Label_1', type: 'user' }],
+            labels: [
+              { name: 'News', id: 'Label_1', type: 'user' },
+              { name: 'Project', id: 'Label_2', type: 'user' },
+            ],
           });
         }
         const id = path.split('/messages/')[1].split('/')[0];
@@ -75,8 +78,19 @@ it('undo only removes confirmed additions that the seller has not touched since'
   client.setCredentials({ access_token: 'fixture' });
 
   const plan = {
-    names: { news: 'News' },
-    choices: [...messages.keys()].map((id) => ({ id, label: 'news' })),
+    config: {
+      labels: ['News', 'Project'].map((name) => ({
+        key: name,
+        name,
+        on: true,
+        action: 'label' as const,
+      })),
+    },
+    choices: [...messages.keys()].map((id) => ({
+      id,
+      labels: id === 'new' ? ['News', 'Project'] : ['News'],
+      skipsInbox: id === 'new',
+    })),
   };
   const apply = () => updateLabels(client, connection, plan, store, owner);
 
@@ -84,10 +98,16 @@ it('undo only removes confirmed additions that the seller has not touched since'
   connection.scope = 'modify';
   await expect(apply()).rejects.toThrow('Gmail did not complete the batch');
   expect([...receipts.keys()].sort()).toEqual(['edited', 'new']);
+  expect(messages.get('new')).toEqual([
+    'UNREAD',
+    'STARRED',
+    'Label_1',
+    'Label_2',
+  ]);
   undoing = true;
   await updateLabels(client, connection, 'undo', store, owner);
   expect([...messages.values()]).toEqual([
-    ['INBOX', 'UNREAD', 'STARRED'],
+    ['UNREAD', 'STARRED', 'INBOX'],
     ['INBOX', 'Label_1'],
     ['INBOX', 'Label_1'],
     ['UNREAD'],

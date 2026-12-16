@@ -40,7 +40,7 @@ import {
   MailSortingGoogleService,
   SORTING_PATH,
 } from '../mail-sorting/mail-sorting-google.service';
-import { reviewSchema, sortera } from '../mail-sorting/sortera';
+import { reviewSchema, sortera, skipped } from '../mail-sorting/sortera';
 import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2-client-manager/drivers/google/google-oauth2-client.provider';
 
 @Controller(SORTING_PATH)
@@ -186,8 +186,13 @@ export class MailSortingController {
         if (!response.writableFinished) request.abort();
       });
 
+      const connection = await this.store.load(owner);
+      const config =
+        connection?.account === handle.toLowerCase()
+          ? connection.config
+          : undefined;
       const review = reviewSchema.parse(
-        await sortera(client, handle, { signal: request.signal }),
+        await sortera({ client, account: handle, config }, request.signal),
       );
       const pending = await this.store.unsorted(
         owner,
@@ -196,12 +201,13 @@ export class MailSortingController {
       const inbox = pending.map(({ id }) => id);
       const previewId = await this.store.remember(owner, 'preview', {
         account: handle.toLowerCase(),
-        labels: review.labels.map(({ key }) => key),
+        skips: skipped(review),
         inbox,
       });
 
       return {
-        labels: review.labels,
+        ...review,
+        config,
         previewId,
         mails: review.mails.map((mail) => ({
           ...mail,

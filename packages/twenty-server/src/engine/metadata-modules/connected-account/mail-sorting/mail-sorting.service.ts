@@ -25,24 +25,35 @@ import {
   type SortingConnection,
   type SortingPlan,
 } from './mail-sorting.store';
-import { sortera, updatesSchema } from './sortera';
+import {
+  skipped,
+  configSchema,
+  selection,
+  reviewSchema,
+  sortera,
+  updatesSchema,
+} from './sortera';
 
 const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'connect', 'cancel']) }),
   z.object({
     action: z.literal('start'),
     previewId: z.uuid(),
-    names: z.record(
-      z.string().regex(/^[a-z]+$/),
-      z
-        .string()
-        .trim()
-        .min(1)
-        .max(32)
-        .regex(/^[^/\p{Cc}]+$/u),
-    ),
-    choices: z.array(z.object({ id: z.string(), label: z.string() })).max(200),
+    config: configSchema,
+    choices: z.array(selection).max(200),
     future: z.boolean(),
+  }),
+  z.object({
+    action: z.literal('decide'),
+    previewId: z.uuid(),
+    config: configSchema,
+    mails: z.array(z.looseObject({})).max(200),
+    ask: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('save'),
+    account: z.string(),
+    config: configSchema,
   }),
   z.object({ action: z.literal('confirm'), id: z.uuid() }),
   z.object({
@@ -77,16 +88,16 @@ export class MailSortingService {
       account: connection?.account,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
-      savedNames: connection?.names,
+
       interrupted: connection?.interrupted,
       undoCount: connection ? await this.store.undoCount(owner) : 0,
       plan:
-        plan && plan.account === connection?.account
+        plan?.config && plan.account === connection?.account
           ? {
               id: plan.id,
               count: plan.choices.length,
               future: plan.future,
-              names: Object.values(plan.names),
+              leaving: plan.choices.filter((mail) => mail.skipsInbox).length,
             }
           : undefined,
     };
@@ -112,43 +123,55 @@ export class MailSortingService {
       return this.google.authorize(owner);
     }
 
-    if (command.action === 'start') {
+    if (command.action === 'start' || command.action === 'decide') {
       const preview = await this.store.recall(owner, 'preview');
-      const { names, choices, future } = command;
-      const keys = Object.keys(names);
-      const unique = new Set(
-        Object.values(names).map((name) => name.normalize().toLowerCase()),
-      );
-
       if (
         !preview ||
         preview.id !== command.previewId ||
         (connection && connection.account !== preview.account)
       )
         throw new ConflictException();
+      const { config } = command;
+      if (command.action === 'decide') {
+        const review = reviewSchema.parse(
+          await sortera({ config, mails: command.mails, ask: command.ask }),
+        );
+        await this.store.remember(
+          owner,
+          'preview',
+          { ...preview, skips: skipped(review) },
+          preview.id,
+        );
+        return review;
+      }
+      const { choices, future } = command;
+      const keys = config.labels
+        .filter((item) => item.on)
+        .map((item) => item.key);
       if (
         !keys.length ||
-        keys.length !== unique.size ||
         (!future && !choices.length) ||
-        keys.some((key) => !preview.labels.includes(key)) ||
         new Set(choices.map((choice) => choice.id)).size !== choices.length ||
         choices.some(
-          ({ id, label }) =>
-            !preview.inbox.includes(id) || !keys.includes(label),
+          ({ id, labels, skipsInbox }) =>
+            !preview.inbox.includes(id) ||
+            !labels.length ||
+            labels.some((key) => !keys.includes(key)) ||
+            (skipsInbox &&
+              !preview.skips.some(
+                (mail) =>
+                  mail.id === id &&
+                  JSON.stringify(mail.labels) === JSON.stringify(labels),
+              )),
         )
-      ) {
+      )
         throw new BadRequestException();
-      }
-
-      const plan = { account: preview.account, names, choices, future };
-
+      const plan = { account: preview.account, config, choices, future };
       await this.store.recall(owner, 'preview', true);
       await this.store.recall(owner, 'plan', true);
-
       if (connection?.scope !== 'modify')
         return this.google.authorize(owner, connection, plan);
-      await this.store.remember(owner, 'plan', plan);
-
+      await this.apply(owner, connection, plan);
       return this.status(owner, connection);
     }
 
@@ -161,11 +184,24 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
-    if (command.action === 'confirm') {
+    if (command.action === 'save') {
+      if (!connection.historyId) throw new ConflictException();
+      const client = this.google.client(connection);
+      await gmailProfile(client, connection.account);
+      await updateLabels(
+        client,
+        connection,
+        { config: command.config, choices: [] },
+        this.store,
+        owner,
+      );
+      connection.config = command.config;
+      await this.store.save(owner, connection);
+    } else if (command.action === 'confirm') {
       const plan = await this.store.recall(owner, 'plan');
 
       if (
-        !plan ||
+        !plan?.config ||
         plan.id !== command.id ||
         plan.account !== connection.account ||
         connection.scope !== 'modify'
@@ -199,7 +235,7 @@ export class MailSortingService {
   private async apply(
     owner: MailboxOwner,
     connection: SortingConnection,
-    action: SortingPlan | 'undo',
+    action: Omit<SortingPlan, 'id'> | 'undo',
   ) {
     if (connection.scope !== 'modify') throw new ForbiddenException();
     const client = this.google.client(connection);
@@ -211,7 +247,7 @@ export class MailSortingService {
     const { historyId } = await gmailProfile(client, connection.account);
 
     await updateLabels(client, connection, action, this.store, owner);
-    if (action !== 'undo') connection.names = action.names;
+    if (action !== 'undo') connection.config = action.config;
     if (action !== 'undo' && action.future) {
       if (!historyId) throw new ServiceUnavailableException();
 
@@ -234,7 +270,7 @@ export class MailSortingService {
 
       if (
         !connection?.historyId ||
-        !connection.names ||
+        !connection.config ||
         connection.scope !== 'modify'
       ) {
         await this.queue.removeCron({
@@ -245,22 +281,24 @@ export class MailSortingService {
         return;
       }
 
-      const { names, historyId } = connection;
+      const { config, historyId } = connection;
 
       try {
         await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
         const client = this.google.client(connection);
         const updates = updatesSchema.parse(
-          await sortera(client, connection.account, { since: historyId }),
+          await sortera({
+            client,
+            account: connection.account,
+            config,
+            since: historyId,
+          }),
         );
-        const choices = updates.mails.filter(({ label }) =>
-          Object.keys(names).includes(label),
-        );
-
+        const choices = updates.mails.filter((mail) => mail.labels.length);
         await updateLabels(
           client,
           connection,
-          { names, choices },
+          { config, choices },
           this.store,
           owner,
         );
