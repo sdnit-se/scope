@@ -14,7 +14,7 @@ export const updateLabels = async (
     | 'undo',
   store: Pick<
     MailSortingStore,
-    'undoBatch' | 'unsorted' | 'record' | 'forget' | 'save'
+    'undoBatch' | 'recorded' | 'corrected' | 'record' | 'forget' | 'save'
   >,
   owner: MailboxOwner,
 ) => {
@@ -26,10 +26,12 @@ export const updateLabels = async (
     timeout: 10000,
   });
   const userId = 'me';
+  const done =
+    action === 'undo' ? null : await store.recorded(owner, action.choices);
   const items =
     action === 'undo'
       ? await store.undoBatch(owner)
-      : await store.unsorted(owner, action.choices);
+      : action.choices.filter((item) => !done?.has(item.id));
   const correction = action !== 'undo' && action.correction;
   if (correction && !items.length) throw new Error('Already sorted');
   const ids = new Map(Object.entries(connection.labelIds ?? {}));
@@ -62,12 +64,9 @@ export const updateLabels = async (
           const occupied = new Set(
             data.labels.map((l) => l.name?.normalize().toLowerCase()),
           );
-          for (
-            let n = 2;
-            occupied.has(available.normalize().toLowerCase());
-            n++
-          )
-            available = `${name} (${n})`;
+          let n = 2;
+          while (occupied.has(available.normalize().toLowerCase()))
+            available = `${name} (${n++})`;
           const { data: label } = await users.labels.create({
             userId,
             requestBody: { name: available },
@@ -144,6 +143,7 @@ export const updateLabels = async (
       historyId: data.historyId,
     });
     await modify(added, archived ? ['INBOX'] : []);
+    if (correction) await store.corrected(owner, id, item.labels);
   };
   for (let i = 0; i < items.length; i += 5) {
     const results = await Promise.allSettled(items.slice(i, i + 5).map(change));

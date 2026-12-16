@@ -172,19 +172,30 @@ export class MailSortingStore {
     }));
   }
 
-  async unsorted<Entry extends { id: string }>(
-    { userWorkspaceId }: MailboxOwner,
-    choices: Entry[],
-  ) {
-    if (!choices.length) return [];
-
-    const rows = await this.members.sql<{ id: string }[]>`
-      SELECT message_id AS id FROM scope.sortera_label
+  async recorded({ userWorkspaceId }: MailboxOwner, choices: { id: string }[]) {
+    const done = new Map<string, string[] | undefined>();
+    if (!choices.length) return done;
+    const rows = await this.members.sql<{ id: string; receipt: string }[]>`
+      SELECT message_id AS id, label_id AS receipt FROM scope.sortera_label
       WHERE member = ${userWorkspaceId} AND message_id = ANY(${choices.map(({ id }) => id)}::text[])
     `;
-    const done = new Set(rows.map(({ id }) => id));
+    for (const { id, receipt } of rows)
+      done.set(
+        id,
+        receipt.startsWith('{') ? JSON.parse(receipt).manual : undefined,
+      );
+    return done;
+  }
 
-    return choices.filter(({ id }) => !done.has(id));
+  async corrected(
+    { userWorkspaceId }: MailboxOwner,
+    id: string,
+    keys: string[],
+  ) {
+    await this.members.sql`
+      UPDATE scope.sortera_label SET label_id = (label_id::jsonb || ${JSON.stringify({ manual: keys })}::jsonb)::text
+      WHERE member = ${userWorkspaceId} AND message_id = ${id}
+    `;
   }
 
   async record({ userWorkspaceId }: MailboxOwner, change: LabelChange) {

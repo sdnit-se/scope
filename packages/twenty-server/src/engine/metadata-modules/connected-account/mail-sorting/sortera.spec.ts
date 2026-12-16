@@ -33,7 +33,7 @@ it('passes saved rules to new mail and keeps decisions independent of Gmail', as
     load: async () => connection,
     owner: jest.fn(),
     save: jest.fn(),
-    unsorted: async () => [],
+    recorded: async () => new Map(),
   };
   const service = Object.assign(Object.create(MailSortingService.prototype), {
     store,
@@ -101,7 +101,7 @@ it('asks with the exact settings at start and trusts only decisions or label-onl
     unasked: [],
     mails: mails.map(({ id }) => ({
       id,
-      labels: ['project'],
+      labels: id === 'two' ? ['other'] : ['project'],
       inInbox: true,
       skipsInbox: id === 'two',
       evidence: {},

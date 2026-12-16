@@ -194,11 +194,9 @@ export class MailSortingController {
       const review = reviewSchema.parse(
         await sortera({ client, account: handle, config }, request.signal),
       );
-      const pending = await this.store.unsorted(
-        owner,
-        review.mails.filter((mail) => mail.inInbox),
-      );
-      const inbox = pending.map(({ id }) => id);
+      const recent = review.mails.filter((m) => m.inInbox);
+      const done = await this.store.recorded(owner, recent);
+      const inbox = recent.map((m) => m.id).filter((id) => !done.has(id));
       const previewId = await this.store.remember(owner, 'preview', {
         account: handle.toLowerCase(),
         inbox,
@@ -208,6 +206,7 @@ export class MailSortingController {
         ...review,
         config,
         previewId,
+        manual: Object.fromEntries(done),
         mails: review.mails.map((mail) => ({
           ...mail,
           alreadySorted: mail.inInbox && !inbox.includes(mail.id),

@@ -39,8 +39,9 @@ const fixture = () => {
     forget: async (_: unknown, entry: LabelChange) => {
       receipts.delete(entry.id);
     },
-    unsorted: async <T extends { id: string }>(_: unknown, items: T[]) =>
-      items.filter((i) => !receipts.has(i.id)),
+    recorded: async () =>
+      new Map([...receipts.keys()].map((id) => [id, undefined])),
+    corrected: jest.fn(),
     undoBatch: async () => [...receipts.values()],
   };
   const names = new Map([
@@ -148,16 +149,23 @@ it('renames by id, rolls back a failed save and ignores disabled labels', async 
   expect(connection.labelIds?.news).toBe('new');
   expect(names.get('L2')).toBe('Project');
 });
-it('writes an active correction immediately and can undo it without archiving', async () => {
-  const { service, mail, undo } = fixture();
-  await service.command(owner, {
-    action: 'correct',
-    previewId,
-    id: 'one',
-    labels: ['news'],
-    skipsInbox: true,
-  });
-  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
-  await undo();
-  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
-});
+it.each([false, true])(
+  'can undo a live correction even if the final receipt fails (failure %s)',
+  async (failure) => {
+    const { service, mail, undo, store } = fixture();
+    if (failure) store.corrected.mockRejectedValueOnce(new Error());
+    const write = service.command(owner, {
+      action: 'correct',
+      previewId,
+      id: 'one',
+      labels: ['news'],
+      skipsInbox: true,
+    });
+    if (failure) await expect(write).rejects.toThrow();
+    else await write;
+    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
+    expect(store.corrected).toHaveBeenCalledWith(owner, 'one', ['news']);
+    await undo();
+    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+  },
+);
