@@ -110,7 +110,8 @@ export const MailSortingPreview = ({
     labels.find((item) => item.key === key)?.name ?? key;
 
   const match = (mail: (typeof rows)[number], key: string) => {
-    const unsure = mail.outcome === 'undecided' && !mail.corrected;
+    const unsure =
+      mail.outcome === 'undecided' && !mail.corrected && !mail.alreadySorted;
     if (key === '/needs') return unsure;
     if (key === '/gone') return mail.skipsInbox;
     if (key === '/none') return !mail.labels.length && !unsure;

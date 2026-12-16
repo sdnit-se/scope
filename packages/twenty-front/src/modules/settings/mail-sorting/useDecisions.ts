@@ -21,7 +21,9 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     }),
   );
   const [draft, setDraft] = useState<Label>();
-  const [manual, setManual] = useState(initial.manual ?? {});
+  const [changes, setChanges] = useState(() =>
+    initial.mails.filter((m) => m.alreadySorted),
+  );
   const [offer, setOffer] = useState<{
     label: Label;
     domain?: string;
@@ -131,13 +133,28 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
         : [label.key, ...labels.filter(own)];
     if (automatic && !(await run('correct', { previewId, id, labels: keys })))
       return;
-    setManual({ ...manual, [id]: keys });
+    const row = {
+      ...mail,
+      labels: keys,
+      alreadySorted: automatic,
+      skipsInbox: false,
+    };
+    setChanges([row, ...changes.filter((m) => m.id !== id)]);
     if (removing || !previewId) return setOffer(undefined);
     const message = automatic
       ? t`Applied ${label.name} in Gmail. Kept in inbox.`
       : t`Labelled ${label.name}`;
     setOffer({ label, domain: fromAddress.split('@')[1], message });
   };
+  const rows = review.mails.map((mail) => {
+    const saved = changes.find((m) => m.id === mail.id);
+    if (!saved || saved.alreadySorted)
+      return { ...(saved ?? mail), corrected: false };
+    const labels = saved.labels.filter((key) =>
+      current.some((l) => l.key === key && l.on),
+    );
+    return { ...mail, labels, skipsInbox: false, corrected: true };
+  });
   const teach = async () => {
     if (!offer?.domain) return;
     const { label, domain } = offer;
@@ -149,31 +166,25 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     });
     const data = await decide(next, false, true);
     if (!data) return;
-    const rule = (m: Mail) => m.why.by[label.key] === 'rule';
-    const prior = new Set(review.mails.filter(rule).map((m) => m.id));
-    const matched = data.mails.filter(
-      (m) => m.inInbox && rule(m) && !prior.has(m.id),
+    const after = new Map(data.mails.map((m) => [m.id, m]));
+    const affected = rows.filter(
+      (m) =>
+        m.inInbox &&
+        !m.corrected &&
+        !m.alreadySorted &&
+        after.get(m.id)?.labels.includes(label.key),
     );
-    const leaving = matched.filter((m) => m.skipsInbox && !manual[m.id]).length;
+    const matched = affected.filter((m) => !m.labels.includes(label.key));
+    const leaving = affected.filter(
+      (m) => !m.skipsInbox && after.get(m.id)?.skipsInbox,
+    ).length;
     setOffer({
       label,
-      message: t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
+      message: automatic
+        ? t`New mail from ${domain} gets ${label.name}.`
+        : t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
     });
   };
-  const rows = review.mails.map((mail) => {
-    const keys = manual[mail.id]?.filter((key) =>
-      current.some((l) => l.key === key && l.on),
-    );
-    const alreadySorted =
-      initial.mails.find((m) => m.id === mail.id)?.alreadySorted ||
-      (automatic && !!keys);
-    return {
-      ...mail,
-      alreadySorted,
-      ...(keys ? { labels: keys, skipsInbox: false } : {}),
-      corrected: !!keys,
-    };
-  });
   const corrected = rows
     .filter((m) => m.corrected)
     .map((m) => [m.id, m.labels]);

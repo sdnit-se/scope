@@ -35,11 +35,8 @@ export type Mail = {
 };
 export type Review = {
   previewId?: string;
-  manual?: Partial<Record<string, string[]>>;
   config?: Config;
-  labels: (Label & {
-    canSkipInbox: boolean;
-  })[];
+  labels: (Label & { canSkipInbox: boolean })[];
   mails: Mail[];
   unasked: string[];
 };
