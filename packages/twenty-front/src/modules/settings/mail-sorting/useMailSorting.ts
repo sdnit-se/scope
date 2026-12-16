@@ -35,10 +35,9 @@ export type Mail = {
 };
 export type Review = {
   previewId?: string;
+  manual?: Partial<Record<string, string[]>>;
   config?: Config;
   labels: (Label & {
-    description: string;
-    own: boolean;
     canSkipInbox: boolean;
   })[];
   mails: Mail[];
@@ -54,6 +53,13 @@ export type Status = {
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
+type OtherAction =
+  | 'confirm'
+  | 'cancel'
+  | 'connect'
+  | 'save'
+  | 'status'
+  | 'correct';
 export const send = async <Result>(
   body: object,
   request?: AbortController,
@@ -93,10 +99,7 @@ export const useMailSorting = (initial: Status | null) => {
       return t`Google connection cancelled. Nothing changed in Gmail.`;
     return '';
   });
-  const run = async (
-    action: Operation | 'confirm' | 'cancel' | 'connect' | 'save' | 'status',
-    options: object = {},
-  ) => {
+  const run = async (action: Operation | OtherAction, options: object = {}) => {
     if (busy) return false;
     setBusy(true);
     setNotice('');
@@ -115,12 +118,12 @@ export const useMailSorting = (initial: Status | null) => {
       setStatus(result);
       setDialog(undefined);
       if (action === 'undo')
-        setNotice(t`Sorting paused. Mail you changed later was left alone.`);
+        setNotice(t`Sorting paused. Your label and inbox changes were kept.`);
       if (action === 'start' || action === 'confirm')
-        setNotice(t`Sorting saved. You can undo changes to untouched mail.`);
+        setNotice(t`Sorting saved. You can undo the changes in Gmail.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
-      if (action !== 'save' && action !== 'stop')
+      if (!['save', 'stop', 'correct'].includes(action))
         setPreview(result.account ? read() : undefined);
       return true;
     } catch {

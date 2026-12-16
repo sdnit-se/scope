@@ -7,7 +7,6 @@ import {
   IconArchive,
   IconCircleOff,
   IconCheck,
-  IconChevronDown,
   IconDotsVertical,
   IconExternalLink,
   IconHelpCircle,
@@ -18,12 +17,7 @@ import {
   IconTag,
 } from 'twenty-ui/icon';
 import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
-import {
-  type Mail,
-  type Label,
-  type Review,
-  type Controls,
-} from './useMailSorting';
+import type { Mail, Label, Review, Controls } from './useMailSorting';
 import { Confirmation } from './MailSortingConnection';
 import { LabelPanel } from './LabelPanel';
 import { useDecisions } from './useDecisions';
@@ -39,30 +33,31 @@ const COLORS: Record<string, ThemeColor> = {
   nyhetsbrev: 'orange',
   saljmail: 'red',
 };
-const kind = (mail: Mail) => {
+const whyLabel = ({ why: { who, what, by } }: Mail, key: string) => {
+  if (by[key] === 'rule') return t`it matches your rule.`;
+  if (by[key] === 'ask') return t`it matches your description.`;
+  if (!by[key]) return t`you chose this label.`;
   const facts: Record<string, string> = {
-    customer: t`A customer`,
-    candidate: t`A candidate`,
-    broker: t`A broker`,
-    vendor: t`A supplier`,
-    colleague: t`A colleague`,
-    service: t`An automatic sender`,
-    private: t`A personal contact`,
-    stranger: t`A new sender`,
-    invoice: t`Payment or receipt`,
-    meeting: t`Calendar message`,
-    inquiry: t`Enquiry`,
-    assignment: t`Assignment request`,
-    profile: t`Recruitment`,
-    newsletter: t`Newsletter`,
-    notification: t`Notification`,
-    pitch: t`Sales pitch`,
-    conversation: t`Conversation`,
+    customer: t`a customer wrote to you.`,
+    candidate: t`a candidate wrote to you.`,
+    broker: t`a broker sent a request.`,
+    vendor: t`a supplier wrote to you.`,
+    colleague: t`a colleague wrote to you.`,
+    service: t`an automatic message from a service.`,
+    private: t`a personal contact wrote to you.`,
+    stranger: t`this is a new sender.`,
+    invoice: t`this concerns a payment.`,
+    meeting: t`this concerns a calendar event.`,
+    inquiry: t`someone is asking about your services.`,
+    assignment: t`someone is looking for a consultant.`,
+    profile: t`this concerns a job application.`,
+    newsletter: t`a newsletter sent to many people.`,
+    notification: t`an automatic message from a service.`,
+    pitch: t`someone wants to sell you something.`,
   };
-  return [mail.why.who, mail.why.what]
-    .map((key) => key && facts[key])
-    .filter(Boolean)
-    .join(' · ');
+  return (
+    facts[what ?? ''] ?? facts[who ?? ''] ?? t`the message fits this label.`
+  );
 };
 const reasonToKeep = (mail: Mail) => {
   if (!mail.inInbox) return t`Already outside the inbox.`;
@@ -88,6 +83,14 @@ const dateGroup = (date: Date) => {
   today.setDate(today.getDate() - 1);
   return date >= today ? t`Yesterday` : t`Earlier`;
 };
+const shortDate = (date: Date, group: string) =>
+  Number.isFinite(date.getTime()) &&
+  date.toLocaleString(
+    i18n.locale,
+    group === t`Today`
+      ? { timeStyle: 'short', hour12: false }
+      : { month: 'short', day: 'numeric' },
+  );
 type MailSortingPreviewProps = { review: Review; controls: Controls };
 export const MailSortingPreview = ({
   review: initial,
@@ -95,15 +98,8 @@ export const MailSortingPreview = ({
 }: MailSortingPreviewProps) => {
   const { status, busy, run, dialog, setDialog } = controls;
   const decisions = useDecisions(initial, controls);
-  const {
-    rows,
-    review,
-    draft,
-    offer,
-    current: labels,
-    waiting,
-    error,
-  } = decisions;
+  const { rows, review, draft, offer, waiting, error } = decisions;
+  const labels = decisions.current;
   const example = !initial.previewId;
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
@@ -112,8 +108,7 @@ export const MailSortingPreview = ({
   const search = useRef<HTMLInputElement>(null);
   const name = (key: string) =>
     labels.find((item) => item.key === key)?.name ?? key;
-  const description = (key: string) =>
-    decisions.standard.find((item) => item.key === key)?.description;
+
   const match = (mail: (typeof rows)[number], key: string) => {
     const unsure = mail.outcome === 'undecided' && !mail.corrected;
     if (key === '/needs') return unsure;
@@ -130,11 +125,13 @@ export const MailSortingPreview = ({
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
-  const choices = rows
-    .filter(
-      (mail) => mail.inInbox && !mail.alreadySorted && mail.labels.length > 0,
-    )
-    .map(({ id, labels, skipsInbox }) => ({ id, labels, skipsInbox }));
+  const choices = rows.filter(
+    (m) => m.inInbox && !m.alreadySorted && m.labels.length > 0,
+  );
+  const start = async () => {
+    if (example) return run('connect');
+    if (!review.unasked.length || (await decisions.check())) setDialog('start');
+  };
   const select = (key: string) => {
     setFilter(key);
     setOpen(undefined);
@@ -156,14 +153,8 @@ export const MailSortingPreview = ({
   };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (
-        dialog ||
-        draft ||
-        event.altKey ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.defaultPrevented
-      )
+      const { altKey, metaKey, ctrlKey, defaultPrevented } = event;
+      if (dialog || draft || altKey || metaKey || ctrlKey || defaultPrevented)
         return;
       if (event.target instanceof HTMLInputElement) {
         if (event.key === 'Escape') {
@@ -180,14 +171,8 @@ export const MailSortingPreview = ({
         else setOpen(undefined);
       } else if (key === 'l' && open) setMenu(!menu);
       else if (!menu && ['j', 'k', 'arrowdown', 'arrowup'].includes(key)) {
-        const next = Math.max(
-          0,
-          Math.min(
-            shown.length - 1,
-            at + (['j', 'arrowdown'].includes(key) ? 1 : -1),
-          ),
-        );
-        setOpen(shown[next]?.id);
+        const step = key === 'j' || key === 'arrowdown' ? 1 : -1;
+        setOpen(shown[Math.max(0, Math.min(shown.length - 1, at + step))]?.id);
       } else return;
       event.preventDefault();
     };
@@ -203,7 +188,7 @@ export const MailSortingPreview = ({
     <div className="rail" key={key}>
       <ListItemButton
         active={key === filter}
-        startIcon={icon}
+        startIcon={review.unasked.includes(key) ? <IconHelpCircle /> : icon}
         description={String(count(key))}
         descriptionPlacement="end"
         onClick={() => select(key)}
@@ -254,7 +239,7 @@ export const MailSortingPreview = ({
               !status?.available ||
               !labels.some((label) => label.on)
             }
-            onClick={() => (example ? void run('connect') : setDialog('start'))}
+            onClick={() => void start()}
           >
             {example ? t`Connect Gmail` : t`Turn on sorting`}
           </Button>
@@ -277,9 +262,18 @@ export const MailSortingPreview = ({
             </Button>
           )}
         </section>
-        {labels.map((label) =>
-          rail(label.key, label.name, dot(label.key), label),
-        )}
+        {labels.map((label) => (
+          <Fragment key={label.key}>
+            {rail(label.key, label.name, dot(label.key), label)}
+            {!draft && review.unasked.includes(label.key) && (
+              <Button
+                size="sm"
+                loading={waiting}
+                onClick={() => void decisions.check()}
+              >{t`Check against my mail`}</Button>
+            )}
+          </Fragment>
+        ))}
         {rail('/none', t`No label`, <IconCircleOff />)}
         <small>{t`Sortera and Cloudflare’s Clef read senders, subjects and snippets. Attachments are never read.`}</small>
       </nav>
@@ -306,13 +300,9 @@ export const MailSortingPreview = ({
             </p>
           )}
           {shown.map((mail) => {
-            const {
-              id,
-              labels: keys,
-              fromAddress,
-              skipsInbox,
-              corrected,
-            } = mail;
+            const { id, labels: keys, fromAddress, skipsInbox } = mail;
+            const editable = mail.inInbox && !mail.alreadySorted;
+            const choose = editable && match(mail, '/needs');
             const date = new Date(mail.date);
             const group = dateGroup(date);
             const heading = group !== day;
@@ -326,8 +316,8 @@ export const MailSortingPreview = ({
                   aria-expanded={selected}
                   data-quiet={skipsInbox}
                   onClick={() => {
-                    setOpen(selected ? undefined : id);
-                    setMenu(false);
+                    setOpen(selected && !choose ? undefined : id);
+                    setMenu(choose);
                   }}
                 >
                   <span className="line">
@@ -339,30 +329,23 @@ export const MailSortingPreview = ({
                       {mail.snippet && <em>– {mail.snippet}</em>}
                     </span>
                     <span className="tags">
-                      {keys.length
-                        ? keys.map((key) => (
-                            <Tag key={key} color={COLORS[key] ?? 'sky'}>
-                              {name(key)}
-                            </Tag>
-                          ))
-                        : match(mail, '/needs')
-                          ? t`Choose label`
-                          : t`No label`}
+                      {keys.length ? (
+                        keys.map((key) => (
+                          <Tag key={key} color={COLORS[key] ?? 'sky'}>
+                            {name(key)}
+                          </Tag>
+                        ))
+                      ) : choose ? (
+                        <span className="choose">
+                          <IconTag size={13} />
+                          {t`Choose label`}
+                        </span>
+                      ) : (
+                        t`No label`
+                      )}
                     </span>
                     <span>{skipsInbox && <IconArchive size={14} />}</span>
-                    <time>
-                      {Number.isFinite(date.getTime()) &&
-                        date.toLocaleString(
-                          i18n.locale,
-                          group === t`Today`
-                            ? {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: false,
-                              }
-                            : { month: 'short', day: 'numeric' },
-                        )}
-                    </time>
+                    <time>{shortDate(date, group)}</time>
                   </span>
                 </ListItemButton>
                 {selected && (
@@ -387,14 +370,7 @@ export const MailSortingPreview = ({
                     <p>{mail.snippet}</p>
                     {keys.map((key) => (
                       <div key={key}>
-                        <b>{name(key)}</b> ·{' '}
-                        {corrected && !mail.why.by[key]
-                          ? t`You chose this label.`
-                          : mail.why.by[key] === 'rule'
-                            ? t`Matches your rule.`
-                            : mail.why.by[key] === 'ask'
-                              ? t`Matches your description.`
-                              : kind(mail) || description(key)}
+                        <b>{name(key)}</b>: {whyLabel(mail, key)}
                       </div>
                     ))}
                     {!keys.length && (
@@ -411,7 +387,7 @@ export const MailSortingPreview = ({
                         t`Leaves the inbox and stays under its labels.`
                       ) : !mail.inInbox ? (
                         reasonToKeep(mail)
-                      ) : corrected ? (
+                      ) : mail.corrected ? (
                         t`Messages you relabel here stay in your inbox.`
                       ) : (
                         <>
@@ -424,38 +400,36 @@ export const MailSortingPreview = ({
                         </>
                       )}
                     </p>
-                    {mail.inInbox && !mail.alreadySorted && (
+                    {editable && (
                       <Dropdown.Root
                         type="menu"
                         open={menu}
                         onOpenChange={setMenu}
                       >
                         <Dropdown.Trigger
-                          render={
-                            <Button
-                              size="sm"
-                              startIcon={<IconTag />}
-                              endIcon={<IconChevronDown />}
-                            />
-                          }
+                          render={<Button size="sm" startIcon={<IconTag />} />}
                         >{t`Change label`}</Dropdown.Trigger>
                         <Dropdown.Content align="start" width={220}>
                           {labels
-                            .filter((label) => label.on)
-                            .map((label) => (
-                              <Dropdown.ActionItem
-                                key={label.key}
-                                startIcon={dot(label.key)}
-                                endIcon={
-                                  keys.includes(label.key) ? (
-                                    <IconCheck />
-                                  ) : null
-                                }
-                                onClick={() => decisions.correct(mail, label)}
-                              >
-                                {label.name}
-                              </Dropdown.ActionItem>
-                            ))}
+                            .filter((l) => l.on)
+                            .map((label) => {
+                              const checked = keys.includes(label.key);
+                              return (
+                                <Dropdown.ActionItem
+                                  key={label.key}
+                                  startIcon={dot(label.key)}
+                                  endIcon={checked && <IconCheck />}
+                                  disabled={
+                                    busy || (status?.automatic && checked)
+                                  }
+                                  onClick={() =>
+                                    void decisions.correct(mail, label)
+                                  }
+                                >
+                                  {label.name}
+                                </Dropdown.ActionItem>
+                              );
+                            })}
                           {!example && (
                             <Dropdown.ActionItem
                               startIcon={<IconPlus />}
@@ -472,44 +446,32 @@ export const MailSortingPreview = ({
           })}
         </div>
       </main>
-      {offer && !example && (
+      {offer && (
         <Toast
-          key={offer.id + offer.label.key}
+          key={offer.message}
           status="success"
           closeLabel={t`Close`}
           onClose={() => decisions.setOffer(undefined)}
           duration={10000}
           action={
-            <Button
-              size="sm"
-              onClick={() => void decisions.teach()}
-            >{t`Always for mail from ${offer.domain}`}</Button>
+            offer.domain && (
+              <Button
+                size="sm"
+                onClick={() => void decisions.teach()}
+              >{t`Always for mail from ${offer.domain}`}</Button>
+            )
           }
-        >{t`Labelled ${offer.label.name}`}</Toast>
+        >
+          {offer.message}
+        </Toast>
       )}
       {draft && (
         <LabelPanel
           label={draft}
-          existing={decisions.config.labels.some(
-            ({ key }) => key === draft.key,
-          )}
-          description={description(draft.key)}
+          decisions={decisions}
           hits={count(draft.key)}
-          canSkip={
-            !!review.labels.find((label) => label.key === draft.key)
-              ?.canSkipInbox
-          }
-          unasked={review.unasked.includes(draft.key)}
-          waiting={waiting || busy}
-          invalid={decisions.invalid || error}
-          change={decisions.change}
           close={(save, remove) => {
-            if (
-              remove ||
-              (!save &&
-                !decisions.config.labels.some(({ key }) => key === draft.key))
-            )
-              select('');
+            if (remove || (!save && !decisions.existing)) select('');
             decisions.close(save, remove);
           }}
         />
@@ -517,8 +479,7 @@ export const MailSortingPreview = ({
       {dialog === 'start' && (
         <Confirmation
           controls={controls}
-          previewId={initial.previewId}
-          config={decisions.config}
+          input={decisions.start}
           choices={choices}
         />
       )}

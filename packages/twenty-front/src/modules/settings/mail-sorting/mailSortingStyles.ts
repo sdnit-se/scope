@@ -133,6 +133,14 @@ export const mailSorting = css`
     display: flex;
     gap: 4px;
   }
+  & .choose {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px dashed ${theme.border.color.strong};
+    border-radius: 4px;
+    padding: 2px 6px;
+  }
   & time {
     font-variant-numeric: tabular-nums;
     text-align: right;
@@ -226,5 +234,14 @@ export const feedback = css`
   padding: 12px;
   & button {
     margin-left: 10px;
+  }
+`;
+
+export const confirmation = css`
+  & :is(h2, p) {
+    text-align: left;
+  }
+  & > div > div:last-child {
+    justify-content: flex-start;
   }
 `;

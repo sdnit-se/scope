@@ -12,30 +12,22 @@ import { IconPlus, IconX } from 'twenty-ui/icon';
 import { type Label, type Rule } from './useMailSorting';
 import { panel } from './mailSortingStyles';
 
+import { type useDecisions } from './useDecisions';
 type LabelPanelProps = {
   label: Label;
-  existing: boolean;
-  description?: string;
-  canSkip: boolean;
+  decisions: ReturnType<typeof useDecisions>;
   hits: number;
-  waiting: boolean;
-  invalid: string;
-  unasked: boolean;
-  change: (patch: Partial<Label>, ask?: boolean) => void;
   close: (save: boolean, remove?: boolean) => void;
 };
 export const LabelPanel = ({
   label,
-  existing,
-  description,
-  canSkip,
+  decisions,
   hits,
-  waiting,
-  invalid,
-  unasked,
-  change,
   close,
 }: LabelPanelProps) => {
+  const { description, existing, review, waiting, change } = decisions;
+  const invalid = decisions.invalid || decisions.error;
+  const canSkip = review.labels.find((l) => l.key === label.key)?.canSkipInbox;
   const { when = [] } = label;
   const fields = { from: t`Sender`, to: t`Recipient`, subject: t`Subject` };
   const rule = (index: number, patch?: Partial<Rule>) =>
@@ -91,7 +83,7 @@ export const LabelPanel = ({
                   />
                 </label>
               )}
-              {unasked && (
+              {review.unasked.includes(label.key) && (
                 <Button
                   loading={waiting}
                   onClick={() => change({}, true)}
