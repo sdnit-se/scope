@@ -95,14 +95,12 @@ const shortDate = (date: Date, group: string) =>
       : { month: 'short', day: 'numeric' },
   );
 type MailSortingPreviewProps = { review: Review; controls: Controls };
-export const MailSortingPreview = ({
-  review: initial,
-  controls,
-}: MailSortingPreviewProps) => {
+export const MailSortingPreview = (props: MailSortingPreviewProps) => {
+  const { review: initial, controls } = props;
   const { status, busy, run, dialog, setDialog } = controls;
   const decisions = useDecisions(initial, controls);
   const { rows, review, draft, offer, waiting, error, own } = decisions;
-  const labels = decisions.current;
+  const { current: labels, start: input, teach, setOffer, check } = decisions;
   const sample = !initial.previewId && !!status?.account;
   const example = !initial.previewId && !sample;
   const live = status?.automatic;
@@ -113,6 +111,7 @@ export const MailSortingPreview = ({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string>();
   const [menu, setMenu] = useState<{ mail: Mail; anchor: HTMLElement }>();
+  const closeMenu = () => setMenu(undefined);
   const [term, setTerm] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const options = labels.filter(
@@ -159,7 +158,7 @@ export const MailSortingPreview = ({
   const disabled = busy || waiting || !!draft || !!error || !enabled;
   const start = async () => {
     if (example) return run('connect');
-    if (!review.unasked.length || (await decisions.check())) setDialog('start');
+    if (!review.unasked.length || (await check())) setDialog('start');
   };
   const select = (key: string) => {
     if (!key) setQuery('');
@@ -167,7 +166,7 @@ export const MailSortingPreview = ({
     expand(false);
     setFilter(key);
     setOpen(undefined);
-    setMenu(undefined);
+    closeMenu();
   };
   const edit = (
     label: Label = {
@@ -178,7 +177,7 @@ export const MailSortingPreview = ({
       when: [{ field: 'from', contains: '' }],
     },
   ) => {
-    decisions.setOffer(undefined);
+    setOffer(undefined);
     decisions.setDraft(label);
     setQuery('');
     select(label.key);
@@ -187,7 +186,7 @@ export const MailSortingPreview = ({
     if (!label || !menu || busy) return;
     if (live && menu.mail.labels.includes(label.key)) return;
     const at = shown.findIndex((mail) => mail.id === menu.mail.id);
-    setMenu(undefined);
+    closeMenu();
     if (!(await decisions.correct(menu.mail, label))) return;
     requestAnimationFrame(() => {
       const items = buttons();
@@ -254,6 +253,14 @@ export const MailSortingPreview = ({
       fill="currentColor"
     />
   );
+  const archive = <Icons.IconArchive size={14} aria-label={name('/gone')} />;
+  const sortedIcon = <Icons.IconCheck size={14} aria-label={name('/sorted')} />;
+  const undo = () => setDialog('undo');
+  const startButton = (
+    <Button variant="solid" color="accent" disabled={disabled} onClick={start}>
+      {example ? t`Connect Gmail` : t`Turn on sorting`}
+    </Button>
+  );
   let day = '';
   return (
     <div className={mailSorting}>
@@ -274,22 +281,10 @@ export const MailSortingPreview = ({
           <span>{t`Sorted messages · ${status.undoCount}`}</span>
         )}
         {!!status?.undoCount && (
-          <Button
-            disabled={busy}
-            onClick={() => setDialog('undo')}
-          >{t`Undo sorting`}</Button>
+          <Button disabled={busy} onClick={undo}>{t`Undo sorting`}</Button>
         )}
         {sample && <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>}
-        {!sample && !live && (
-          <Button
-            variant="solid"
-            color="accent"
-            disabled={disabled}
-            onClick={start}
-          >
-            {example ? t`Connect Gmail` : t`Turn on sorting`}
-          </Button>
-        )}
+        {!sample && !live && startButton}
         <Button
           data-folders=""
           ref={toggle}
@@ -315,11 +310,9 @@ export const MailSortingPreview = ({
           <Fragment key={label.key}>
             {rail(label.key, dot(label.key), label)}
             {!sample && !draft && review.unasked.includes(label.key) && (
-              <Button
-                size="sm"
-                loading={waiting}
-                onClick={() => void decisions.check()}
-              >{t`Check against my mail`}</Button>
+              <Button size="sm" loading={waiting} onClick={check}>
+                {t`Check against my mail`}
+              </Button>
             )}
           </Fragment>
         ))}
@@ -421,18 +414,8 @@ export const MailSortingPreview = ({
                     )}
                   </Button>
                   <span>
-                    {skipsInbox && (
-                      <Icons.IconArchive
-                        size={14}
-                        aria-label={t`Leaves the inbox`}
-                      />
-                    )}
-                    {mail.alreadySorted && (
-                      <Icons.IconCheck
-                        size={14}
-                        aria-label={t`Already sorted`}
-                      />
-                    )}
+                    {skipsInbox && archive}
+                    {mail.alreadySorted && sortedIcon}
                   </span>
                   <time>{shortDate(date, group)}</time>
                 </div>
@@ -474,11 +457,7 @@ export const MailSortingPreview = ({
         </div>
       </main>
       {menu && (
-        <Dropdown.Root
-          type="picker"
-          open
-          onOpenChange={() => setMenu(undefined)}
-        >
+        <Dropdown.Root type="picker" open onOpenChange={closeMenu}>
           <Dropdown.Content
             anchor={menu.anchor}
             align="end"
@@ -537,12 +516,10 @@ export const MailSortingPreview = ({
           {offer.sender && (
             <Button
               size="sm"
-              onClick={() => void decisions.teach()}
+              onClick={teach}
             >{t`Always for mail from ${offer.sender}`}</Button>
           )}
-          {tool(t`Close`, <Icons.IconX size={14} />, () =>
-            decisions.setOffer(undefined),
-          )}
+          {tool(t`Close`, <Icons.IconX size={14} />, () => setOffer(undefined))}
         </section>
       )}
       {draft && (
@@ -557,11 +534,7 @@ export const MailSortingPreview = ({
         />
       )}
       {dialog === 'start' && (
-        <Confirmation
-          controls={controls}
-          input={decisions.start}
-          choices={choices}
-        />
+        <Confirmation controls={controls} input={input} choices={choices} />
       )}
     </div>
   );

@@ -160,6 +160,13 @@ export const mailSorting = css`
     & :is(header, section[role='status']) {
       flex-wrap: wrap;
     }
+    & header > [role='status']:has(+ span) {
+      flex-basis: calc(100% - 32px);
+      text-wrap: balance;
+    }
+    & header > span + span {
+      margin-right: auto;
+    }
     & :is(nav, main, section[role='status']):not(:has(~ section)) {
       margin-bottom: 72px;
     }
