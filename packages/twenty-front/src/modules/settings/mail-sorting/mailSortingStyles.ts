@@ -2,144 +2,127 @@ import { css } from '@linaria/core';
 import { themeCssVariables as theme } from 'twenty-ui/theme';
 
 export const mailSorting = css`
-  --line: 1px solid ${theme.border.color.medium};
   --quiet: ${theme.font.color.tertiary};
   color: ${theme.font.color.secondary};
+  container-type: inline-size;
   display: grid;
   flex: 1;
   font-size: ${theme.font.size.md};
   gap: 16px;
-  grid-template-columns: 186px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid: auto minmax(0, 1fr) / 186px minmax(0, 1fr);
   min-height: 0;
-  padding: 16px 24px 0;
+  padding: 16px clamp(8px, 5% - 12px, 24px) 0;
   & :is(header, section, .rail) {
     align-items: center;
     display: flex;
     gap: 8px;
   }
-  & header,
-  & main {
-    border: var(--line);
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  & header {
-    background: ${theme.background.secondary};
+  & :is(header, section[role='status']) {
     grid-column: 1/-1;
     min-height: 32px;
-    padding: 8px 10px;
+    padding: 0 6px;
   }
-  & header span:first-of-type {
+  & :is(header span:first-of-type, main input) {
     flex: 1;
+    min-width: 0;
   }
-  & nav,
-  & main {
+  & :is(nav, main, .list) {
     display: flex;
     flex-direction: column;
     overflow: auto;
   }
-  & nav section,
-  & h4,
-  & small,
-  & em,
-  & time {
+  & :is(nav section, h4, small, em, time, article section) {
     color: var(--quiet);
     font-size: ${theme.font.size.sm};
     font-style: normal;
   }
-  & nav section,
-  & article section {
+  & :is(nav, article) section {
     justify-content: space-between;
   }
   & nav section {
-    font-weight: 600;
+    font-weight: 500;
     margin: 12px 0 4px 5px;
   }
-  & .rail {
-    gap: 0;
-  }
-  & .rail > *:first-child {
-    min-width: 0;
-  }
-  & .rail:not(:hover):not(:focus-within) > :nth-child(2) {
-    opacity: 0;
-    pointer-events: none;
-    position: absolute;
+  @container (width > 720px) {
+    & [data-folders] {
+      display: none;
+    }
+    & .rail:not(:hover):not(:focus-within) > button + button {
+      opacity: 0;
+    }
   }
   & nav small {
     line-height: 1.45;
     margin-top: auto;
     padding: 16px 8px;
   }
-  & main {
-    border-radius: 8px 8px 0 0;
-  }
   & main > section {
-    border-bottom: var(--line);
-    flex: none;
-    padding: 4px 12px;
+    border-bottom: 1px solid ${theme.border.color.medium};
+    padding: 7px 10px;
     white-space: nowrap;
-  }
-  & main > section input {
-    flex: 1;
-    min-width: 0;
   }
   & .list {
-    overflow: auto;
+    flex: 1;
+    outline: none;
   }
   & .list > p {
-    margin: 18px;
+    margin: auto;
   }
   & h4 {
-    border-top: var(--line);
     margin: 0;
-    padding: 10px 12px 6px;
-  }
-  & h4:first-child {
-    border: 0;
-  }
-  & .list > button {
-    border-radius: 0;
-    color: ${theme.font.color.primary};
-    height: 36px;
-    padding: 0 12px;
-  }
-  & .list > button[data-quiet='true'] {
-    color: var(--quiet);
-  }
-  & .list > button[aria-expanded='true'] {
-    box-shadow: inset 2px 0 ${theme.color.blue};
-  }
-  & .list > button > span > span {
-    width: 100%;
-  }
-  & .line {
-    align-items: center;
-    display: grid;
-    gap: 8px;
-    grid-template-columns: 21% minmax(0, 1fr) fit-content(36%) 16px 52px;
-  }
-  & .line > *,
-  & article section {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  & .line strong {
+    padding: 12px 10px 6px;
     font-weight: 500;
   }
-  & .tags {
-    display: flex;
-    gap: 4px;
-  }
-  & .choose {
-    display: flex;
+  & .line {
+    flex: none;
+    display: grid;
     align-items: center;
-    gap: 4px;
-    border: 1px dashed ${theme.border.color.strong};
-    border-radius: 4px;
-    padding: 2px 6px;
+    grid-template-columns: minmax(0, 1fr) fit-content(36%) 16px 52px;
+    padding: 0 10px 0 0;
+    gap: 6px;
+    border-radius: 5px;
+  }
+  & .line:is(:hover, :focus-within, [data-open='true']) {
+    background: ${theme.background.secondary};
+  }
+  & .line:focus-within {
+    box-shadow: inset 2px 0 ${theme.color.blue};
+  }
+  & [data-mail] {
+    color: ${theme.font.color.primary};
+    height: 35px;
+    padding: 0 10px;
+    background: transparent;
+  }
+  & .line[data-quiet='true'] [data-mail] {
+    color: var(--quiet);
+  }
+  & [data-mail] > span > span {
+    width: 100%;
+  }
+  & :is(.tags, .summary) {
+    display: grid;
+  }
+  & .summary {
+    grid-template-columns: min(42%, 132px) minmax(0, 1fr);
+    gap: 8px;
+  }
+  & .tags > span {
+    grid-area: 1 / 1;
+  }
+  & .tags [data-more]::before {
+    content: attr(data-more);
+    float: right;
+    margin-left: 4px;
+  }
+  & .tags[data-short] > :first-child,
+  .tags:not([data-short]) > :last-child {
+    visibility: hidden;
+  }
+  & :is(.summary > *, article section, .tags > span) {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   & time {
     font-variant-numeric: tabular-nums;
@@ -149,31 +132,65 @@ export const mailSorting = css`
     background: ${theme.background.secondary};
     line-height: 1.45;
     overflow-wrap: anywhere;
-    padding: 6px 12px 14px calc(21% + 15px);
+    padding: 6px 12px 10px clamp(10px, 100% - 480px, 150px);
   }
-  & article section {
-    color: var(--quiet);
+  & > section {
+    background: ${theme.background.secondary};
+    justify-content: center;
+    padding: 10px;
   }
-  & article p {
-    margin: 7px 0;
+  @media (prefers-reduced-motion: no-preference) {
+    & .line {
+      transition: background 100ms;
+    }
+    & .line:active {
+      background: ${theme.background.tertiary};
+    }
+    & :is(article, section[role='status'], .rail span:last-child > span) {
+      animation: appear 130ms ease-out;
+    }
+    @keyframes appear {
+      from {
+        opacity: 0;
+        transform: translateY(-3px);
+      }
+    }
   }
-  & > [role='status'] {
-    bottom: 20px;
-    left: 50%;
-    position: fixed;
-    transform: translateX(-50%);
-    z-index: 20;
-  }
-  @media (max-width: 850px) {
-    padding: 8px;
-    gap: 8px;
-    grid-template-columns: 145px minmax(0, 1fr);
-    & main small,
-    & .line em {
+  @container (max-width: 720px) {
+    & :is(header, section[role='status']) {
+      flex-wrap: wrap;
+    }
+    & :is(nav, main, section[role='status']):not(:has(~ section)) {
+      margin-bottom: 72px;
+    }
+    & :is(nav, main) {
+      grid-column: 1/-1;
+    }
+    & :is(main small, .line em, nav:not(.open), nav.open + main) {
       display: none;
     }
-    & article {
-      padding: 10px;
+    & .line {
+      grid-template-columns: minmax(0, 1fr) 46% 16px;
+    }
+    & time {
+      grid-area: 2/2/3/4;
+    }
+    & .line > span {
+      grid-area: 1/3;
+    }
+    & [data-mail] + button {
+      grid-area: 1/2;
+      justify-self: end;
+    }
+    & .summary > :first-child {
+      width: 50%;
+    }
+    & [data-mail] {
+      grid-area: 1/1/3/-1;
+      height: 56px;
+    }
+    & .summary {
+      grid-template-columns: calc(100% - 48px);
     }
   }
 `;
@@ -189,6 +206,15 @@ export const panel = css`
     max-height: 100%;
   }
   z-index: 40;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: slide 160ms ease-out;
+    @keyframes slide {
+      from {
+        transform: translateX(32px);
+        opacity: 0;
+      }
+    }
+  }
   & > div > div:first-child,
   & .rule {
     align-items: center;
@@ -219,13 +245,6 @@ export const panel = css`
   }
 `;
 
-export const swatch = css`
-  border-radius: 2px;
-  display: inline-block;
-  height: 8px;
-  margin: 0 4px;
-  width: 8px;
-`;
 export const feedback = css`
   background: ${theme.background.secondary};
   color: ${theme.font.color.secondary};

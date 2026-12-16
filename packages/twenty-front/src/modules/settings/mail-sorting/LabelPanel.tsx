@@ -1,30 +1,24 @@
+import type { ReactNode } from 'react';
 import { t } from '@lingui/core/macro';
-import {
-  Button,
-  Dialog,
-  Input,
-  Select,
-  Switch,
-  Textarea,
-} from 'twenty-ui/primitives';
+import * as UI from 'twenty-ui/primitives';
 import { SegmentedControl } from 'twenty-ui/components';
 import { IconPlus, IconX } from 'twenty-ui/icon';
 import { type Label, type Rule } from './useMailSorting';
 import { panel } from './mailSortingStyles';
-
 import { type useDecisions } from './useDecisions';
+export const tool = (name: string, icon: ReactNode, click: () => void) => (
+  <UI.Button size="sm" variant="ghost" aria-label={name} onClick={click}>
+    {icon}
+  </UI.Button>
+);
 type LabelPanelProps = {
   label: Label;
   decisions: ReturnType<typeof useDecisions>;
   hits: number;
   close: (save: boolean, remove?: boolean) => void;
 };
-export const LabelPanel = ({
-  label,
-  decisions,
-  hits,
-  close,
-}: LabelPanelProps) => {
+export const LabelPanel = (props: LabelPanelProps) => {
+  const { label, decisions, hits, close } = props;
   const { description, existing, review, waiting, change } = decisions;
   const invalid = decisions.invalid || decisions.error;
   const canSkip = review.labels.find((l) => l.key === label.key)?.canSkipInbox;
@@ -37,33 +31,26 @@ export const LabelPanel = ({
       ),
     });
   return (
-    <Dialog.Root
+    <UI.Dialog.Root
       open
       modal={false}
       onOpenChange={(open) => {
         if (!open) close(false);
       }}
     >
-      <Dialog.Portal>
+      <UI.Dialog.Portal>
         <aside className={panel}>
-          <Dialog.Popup>
-            <Dialog.Header>
-              <Dialog.Title>
+          <UI.Dialog.Popup>
+            <UI.Dialog.Header>
+              <UI.Dialog.Title>
                 {description ? t`Label` : t`Your label`}
-              </Dialog.Title>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t`Cancel`}
-                onClick={() => close(false)}
-              >
-                <IconX size={15} />
-              </Button>
-            </Dialog.Header>
-            <Dialog.Body>
+              </UI.Dialog.Title>
+              {tool(t`Cancel`, <IconX size={15} />, () => close(false))}
+            </UI.Dialog.Header>
+            <UI.Dialog.Body>
               <label>
                 {t`Label name`}
-                <Input
+                <UI.Input
                   value={label.name}
                   maxLength={32}
                   onValueChange={(name) => change({ name })}
@@ -75,7 +62,7 @@ export const LabelPanel = ({
               ) : (
                 <label>
                   {t`What belongs here, in your own words`}
-                  <Textarea
+                  <UI.Textarea
                     rows={3}
                     value={label.ask ?? ''}
                     maxLength={1000}
@@ -84,60 +71,53 @@ export const LabelPanel = ({
                 </label>
               )}
               {review.unasked.includes(label.key) && (
-                <Button
+                <UI.Button
                   loading={waiting}
                   onClick={() => change({}, true)}
-                >{t`Check against my mail`}</Button>
+                >{t`Check against my mail`}</UI.Button>
               )}
               <b>{t`Always label mail when`}</b>
               {when.map(({ field, contains }, index) => (
                 <div className="rule" key={index}>
-                  <Select.Root
+                  <UI.Select.Root
                     value={field}
                     onValueChange={(value) =>
                       value && rule(index, { field: value })
                     }
                   >
-                    <Select.Trigger aria-label={t`Field`}>
+                    <UI.Select.Trigger aria-label={t`Field`}>
                       {fields[field]}
-                      <Select.Icon />
-                    </Select.Trigger>
-                    <Select.Portal>
-                      <Select.Positioner>
-                        <Select.Popup>
+                      <UI.Select.Icon />
+                    </UI.Select.Trigger>
+                    <UI.Select.Portal>
+                      <UI.Select.Positioner>
+                        <UI.Select.Popup>
                           {Object.entries(fields).map(([value, text]) => (
-                            <Select.Item key={value} value={value}>
-                              <Select.ItemText>{text}</Select.ItemText>
-                            </Select.Item>
+                            <UI.Select.Item key={value} value={value}>
+                              <UI.Select.ItemText>{text}</UI.Select.ItemText>
+                            </UI.Select.Item>
                           ))}
-                        </Select.Popup>
-                      </Select.Positioner>
-                    </Select.Portal>
-                  </Select.Root>
-                  <Input
+                        </UI.Select.Popup>
+                      </UI.Select.Positioner>
+                    </UI.Select.Portal>
+                  </UI.Select.Root>
+                  <UI.Input
                     aria-label={t`Contains`}
                     placeholder={t`contains…`}
                     value={contains}
                     maxLength={255}
                     onValueChange={(value) => rule(index, { contains: value })}
                   />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t`Remove rule`}
-                    onClick={() => rule(index)}
-                  >
-                    <IconX size={14} />
-                  </Button>
+                  {tool(t`Remove rule`, <IconX size={14} />, () => rule(index))}
                 </div>
               ))}
-              <Button
+              <UI.Button
                 size="sm"
                 startIcon={<IconPlus />}
                 onClick={() =>
                   change({ when: [...when, { field: 'from', contains: '' }] })
                 }
-              >{t`Add a rule`}</Button>
+              >{t`Add a rule`}</UI.Button>
               <div aria-live="polite">{t`Matching messages: ${hits}`}</div>
               <SegmentedControl<Label['action']>
                 aria-label={t`Inbox`}
@@ -159,7 +139,7 @@ export const LabelPanel = ({
               </small>
               {description ? (
                 <label>
-                  <Switch
+                  <UI.Switch
                     checked={label.on}
                     onCheckedChange={(on) => change({ on })}
                   />{' '}
@@ -171,24 +151,24 @@ export const LabelPanel = ({
                 )
               )}
               {invalid && <div role="alert">{invalid}</div>}
-            </Dialog.Body>
-            <Dialog.Footer>
+            </UI.Dialog.Body>
+            <UI.Dialog.Footer>
               {!description && existing && (
-                <Button
+                <UI.Button
                   color="danger"
                   onClick={() => close(true, true)}
-                >{t`Delete label`}</Button>
+                >{t`Delete label`}</UI.Button>
               )}
-              <Button
+              <UI.Button
                 color="accent"
                 variant="solid"
                 disabled={!!invalid || waiting}
                 onClick={() => close(true)}
-              >{t`Done`}</Button>
-            </Dialog.Footer>
-          </Dialog.Popup>
+              >{t`Done`}</UI.Button>
+            </UI.Dialog.Footer>
+          </UI.Dialog.Popup>
         </aside>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </UI.Dialog.Portal>
+    </UI.Dialog.Root>
   );
 };

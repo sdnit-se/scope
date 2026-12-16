@@ -173,6 +173,7 @@ export class MailSortingController {
     @AuthWorkspace() workspace: WorkspaceEntity,
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Param('accountId') accountId: string,
+    @Body('limit') limit: unknown,
     @Res({ passthrough: true }) response: Response,
   ) {
     const owner = await this.store.owner(workspace.id, userWorkspaceId);
@@ -191,17 +192,29 @@ export class MailSortingController {
         connection?.account === handle.toLowerCase()
           ? connection.config
           : undefined;
+      const sample = limit === 8;
       const review = reviewSchema.parse(
-        await sortera({ client, account: handle, config }, request.signal),
+        await sortera(
+          {
+            client,
+            account: handle,
+            config,
+            limit: sample ? limit : undefined,
+          },
+          request.signal,
+        ),
       );
       const recent = review.mails.filter((m) => m.inInbox);
       const done = await this.store.recorded(owner, review.mails);
       const inbox = recent.map((m) => m.id).filter((id) => !done.has(id));
-      const previewId = await this.store.remember(owner, 'preview', {
-        account: handle.toLowerCase(),
-        inbox,
-        ids: review.mails.map((m) => m.id),
-      });
+      const previewId =
+        sample && review.mails.length <= limit
+          ? undefined
+          : await this.store.remember(owner, 'preview', {
+              account: handle.toLowerCase(),
+              inbox,
+              ids: review.mails.map((m) => m.id),
+            });
 
       return {
         ...review,

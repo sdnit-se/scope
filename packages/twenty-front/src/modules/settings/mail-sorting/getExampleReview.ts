@@ -1,48 +1,28 @@
 import { t } from '@lingui/core/macro';
 import { doNotTranslate } from 'twenty-shared/i18n';
+import type { ThemeColor } from 'twenty-ui/theme';
 import { type Review } from './useMailSorting';
-export const defaults = () => [
-  {
-    key: 'kunder',
-    name: t`Customers`,
-    description: t`Messages written to you by a customer or prospect, whatever the topic.`,
-  },
-  {
-    key: 'uppdrag',
-    name: t`Assignments`,
-    description: t`Requests for consultants and updates from brokers, job portals and procurement teams.`,
-  },
-  {
-    key: 'kandidater',
-    name: t`Candidates`,
-    description: t`Messages from or about job applicants and consultants being proposed for assignments.`,
-  },
-  {
-    key: 'moten',
-    name: t`Meetings`,
-    description: t`Calendar invitations, responses, changes and cancellations.`,
-  },
-  {
-    key: 'ekonomi',
-    name: t`Finance`,
-    description: t`Invoices, receipts, payment reminders, expenses, payroll, taxes and bank notices.`,
-  },
-  {
-    key: 'aviseringar',
-    name: t`Notifications`,
-    description: t`Automatic updates from services and tools.`,
-  },
-  {
-    key: 'nyhetsbrev',
-    name: t`Newsletters`,
-    description: t`Newsletters, ads, offers and event invitations sent to a large audience.`,
-  },
-  {
-    key: 'saljmail',
-    name: t`Sales pitches`,
-    description: t`Someone you don’t know wants to sell you something or book a meeting.`,
-  },
-];
+type BuiltIn = { name: string; color: ThemeColor };
+export const defaults = (): Record<string, BuiltIn> => ({
+  kunder: { name: t`Customers`, color: 'blue' },
+  uppdrag: { name: t`Assignments`, color: 'purple' },
+  kandidater: { name: t`Candidates`, color: 'pink' },
+  moten: { name: t`Meetings`, color: 'turquoise' },
+  ekonomi: { name: t`Finance`, color: 'green' },
+  aviseringar: { name: t`Notifications`, color: 'gray' },
+  nyhetsbrev: { name: t`Newsletters`, color: 'orange' },
+  saljmail: { name: t`Sales pitches`, color: 'red' },
+});
+export const descriptions = (): Record<string, string> => ({
+  kunder: t`Messages written to you by a customer or prospect, whatever the topic.`,
+  uppdrag: t`Requests for consultants and updates from brokers, job portals and procurement teams.`,
+  kandidater: t`Messages from or about job applicants and consultants being proposed for assignments.`,
+  moten: t`Calendar invitations, responses, changes and cancellations.`,
+  ekonomi: t`Invoices, receipts, payment reminders, expenses, payroll, taxes and bank notices.`,
+  aviseringar: t`Automatic updates from services and tools.`,
+  nyhetsbrev: t`Newsletters, ads, offers and event invitations sent to a large audience.`,
+  saljmail: t`Someone you don’t know wants to sell you something or book a meeting.`,
+});
 
 export const getExampleReview = (): Review => {
   const taskboard = 'notifications@taskboard';
@@ -101,9 +81,9 @@ export const getExampleReview = (): Review => {
     t`Invoice for the rollout workshops, due in 30 days.`,
   ];
 
-  const project = { key: 'project', name: t`Halden rollout` };
+  const names = { ...defaults(), project: { name: t`Halden rollout` } };
   return {
-    labels: [...defaults(), project].map(({ name, key }) => ({
+    labels: Object.entries(names).map(([key, { name }]) => ({
       name,
       key,
       canSkipInbox: false,

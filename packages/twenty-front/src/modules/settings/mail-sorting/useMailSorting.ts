@@ -1,5 +1,5 @@
 import { t } from '@lingui/core/macro';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
 
 export type Rule = { field: 'from' | 'to' | 'subject'; contains: string };
@@ -50,42 +50,53 @@ export type Status = {
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
-type OtherAction =
-  | 'confirm'
-  | 'cancel'
-  | 'connect'
-  | 'save'
-  | 'status'
-  | 'correct';
+type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
 export const send = async <Result>(
   body: object,
-  request?: AbortController,
+  signal?: AbortSignal,
 ): Promise<Result> => {
-  const response = await fetch(
-    `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting${request ? '/personal' : ''}`,
-    {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: request?.signal,
-    },
-  );
+  const url = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
+  const response = await fetch('action' in body ? url : url + '/personal', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
   if (!response.ok) throw new Error();
   return response.json();
 };
 
-export const load = () => send<Status>({ action: 'status' }).catch(() => null);
-export const read = () => {
-  const request = new AbortController();
-  return { request, data: send<Review>({}, request).catch(() => null) };
-};
+const load = (signal?: AbortSignal) =>
+  send<Status>({ action: 'status' }, signal).catch(() => null);
 
-export const useMailSorting = (initial: Status | null) => {
-  const [status, setStatus] = useState(initial);
-  const [preview, setPreview] = useState(() =>
-    initial?.account && !initial.plan ? read() : undefined,
-  );
+export const useMailSorting = (initial?: Status) => {
+  const [request, setRequest] = useState<AbortController>();
+  useEffect(() => () => request?.abort(), [request]);
+  const [status, setStatus] = useState<Status | null | undefined>(initial);
+  const [preview, setPreview] = useState<Review | null | 'cancelled'>();
+  const read = async (account?: Status) => {
+    const controller = new AbortController();
+    setRequest(controller);
+    const { signal } = controller;
+    if (!account) setStatus(undefined);
+    const state = account ?? (await load(signal));
+    if (signal.aborted) return;
+    setStatus(state);
+    setPreview(undefined);
+    if (!state?.account || state.plan) return;
+    for (const body of [{ limit: 8 }, {}]) {
+      const data = await send<Review>(body, signal).catch(() => null);
+      if (signal.aborted) return;
+      if (data || !('limit' in body)) setPreview(data);
+      if (data?.previewId) break;
+    }
+  };
+  useEffect(() => {
+    if (initial) return;
+    const timer = setTimeout(read, 0);
+    return () => clearTimeout(timer);
+  }, [initial]);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Operation>();
   const [notice, setNotice] = useState(() => {
@@ -96,35 +107,37 @@ export const useMailSorting = (initial: Status | null) => {
       return t`Google connection cancelled. Nothing changed in Gmail.`;
     return '';
   });
-  const run = async (action: Operation | OtherAction, options: object = {}) => {
+  const run = async (action: Operation | Action, options: object = {}) => {
     if (busy) return false;
     setBusy(true);
     setNotice('');
+    const signal = request?.signal;
     const command = { action, account: status?.account, ...options };
     try {
-      let result = await send<Status & { url?: string }>(command);
+      let result = await send<Status & { url?: string }>(command, signal);
       if (result.url) {
         location.assign(result.url);
         return false;
       }
       while (action === 'undo' && result.undoCount) {
         const previous = result.undoCount;
-        result = await send<Status>(command);
+        result = await send<Status>(command, signal);
         if ((result.undoCount ?? 0) >= previous) throw new Error();
       }
-      setStatus(result);
+      if (signal?.aborted) return false;
       setDialog(undefined);
       if (action === 'undo')
         setNotice(t`Sorting paused. Your label and inbox changes were kept.`);
       if (action === 'start' || action === 'confirm')
-        setNotice(t`Sorting saved. You can undo the changes in Gmail.`);
+        setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
-      if (!['save', 'stop', 'correct'].includes(action))
-        setPreview(result.account ? read() : undefined);
+      if (['save', 'stop', 'correct'].includes(action)) setStatus(result);
+      else void read(result);
       return true;
     } catch {
-      setStatus(await load());
+      if (signal?.aborted) return false;
+      setStatus(await load(signal));
       setDialog(undefined);
       setNotice(
         t`Could not complete the request. Check the latest status and try again.`,
@@ -134,15 +147,13 @@ export const useMailSorting = (initial: Status | null) => {
       setBusy(false);
     }
   };
-  return {
-    status,
-    busy,
-    notice,
-    run,
-    preview,
-    setPreview,
-    dialog,
-    setDialog,
+  const cancelRead = () => {
+    request?.abort();
+    setRequest(new AbortController());
+    setPreview('cancelled');
   };
+  const retry = () => read(status ?? undefined);
+  const actions = { run, retry, cancelRead, setDialog };
+  return { status, busy, notice, preview, dialog, ...actions };
 };
 export type Controls = ReturnType<typeof useMailSorting>;

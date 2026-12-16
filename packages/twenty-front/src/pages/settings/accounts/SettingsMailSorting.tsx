@@ -1,5 +1,4 @@
 import { t } from '@lingui/core/macro';
-import { Suspense, use, useState } from 'react';
 import { SettingsPath } from 'twenty-shared/types';
 import { getSettingsPath } from 'twenty-shared/utils';
 import { Button, Skeleton } from 'twenty-ui/primitives';
@@ -13,42 +12,14 @@ import {
 } from '@/settings/mail-sorting/MailSortingConnection';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
-import {
-  type Controls,
-  load,
-  read,
-  useMailSorting,
-} from '@/settings/mail-sorting/useMailSorting';
-
+import { useMailSorting } from '@/settings/mail-sorting/useMailSorting';
 import { feedback } from '@/settings/mail-sorting/mailSortingStyles';
 
-const Mailbox = ({ controls }: { controls: Controls }) => {
-  const { preview, status, setPreview } = controls;
-  const review = preview
-    ? use(preview.data)
-    : status?.account
-      ? null
-      : getExampleReview();
-  return review ? (
-    <MailSortingPreview
-      key={review.previewId}
-      review={review}
-      controls={controls}
-    />
-  ) : (
-    <div className={feedback} role="alert">
-      {preview
-        ? t`Could not read your mail. Nothing changed in Gmail.`
-        : t`Preview cancelled.`}
-      <Button onClick={() => setPreview(read())}>{t`Try again`}</Button>
-    </div>
-  );
-};
-
-const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
-  const controls = useMailSorting(use(initial));
-  const { status, preview, setPreview, busy, run, notice, setDialog } =
-    controls;
+const Page = ({ enabled }: { enabled: boolean }) => {
+  const controls = useMailSorting(enabled ? undefined : { available: false });
+  const { status, preview, notice, retry, dialog } = controls;
+  if (status === undefined) return <Skeleton height={40} />;
+  const review = status?.account ? preview : getExampleReview();
   return (
     <SettingsPageLayout
       title={t`Mail sorting`}
@@ -60,13 +31,7 @@ const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
     >
       {notice && (
         <div className={feedback} role="status">
-          {notice}{' '}
-          {!!status?.undoCount && (
-            <Button
-              size="sm"
-              onClick={() => setDialog('undo')}
-            >{t`Undo`}</Button>
-          )}
+          {notice}
         </div>
       )}
       {status?.interrupted && (
@@ -75,55 +40,28 @@ const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
           role="alert"
         >{t`Sorting was interrupted and is now paused. Check your labels or undo the changes so far.`}</div>
       )}
-      {!status ? (
+      {!status || review === null || review === 'cancelled' ? (
         <div className={feedback} role="alert">
-          {t`Could not load sorting settings.`}
-          <Button
-            loading={busy}
-            onClick={() => void run('status')}
-          >{t`Try again`}</Button>
+          {!status
+            ? t`Could not load sorting settings.`
+            : review === 'cancelled'
+              ? t`Preview cancelled.`
+              : t`Could not read your mail. Nothing changed in Gmail.`}
+          <Button onClick={retry}>{t`Try again`}</Button>
         </div>
-      ) : status.plan ? (
-        <Confirmation controls={controls} />
+      ) : status.plan ? null : review ? (
+        <MailSortingPreview review={review} controls={controls} />
       ) : (
-        <Suspense
-          fallback={
-            <div className={feedback}>
-              <p>
-                {t`Reading recent mail. This can take a minute. Nothing changes in Gmail.`}{' '}
-                <Button
-                  onClick={() => {
-                    preview?.request.abort();
-                    setPreview(undefined);
-                  }}
-                >{t`Cancel`}</Button>
-              </p>
-              {Array.from({ length: 14 }, (_, index) => (
-                <p key={index}>
-                  <Skeleton layout="block" height={24} />
-                </p>
-              ))}
-            </div>
-          }
-        >
-          <Mailbox controls={controls} />
-        </Suspense>
+        <div className={feedback}>
+          {t`Reading recent mail. This can take a minute. Nothing changes in Gmail.`}
+          <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>
+          <Skeleton layout="block" height={32} />
+        </div>
       )}
-      {controls.dialog && controls.dialog !== 'start' && (
+      {(status?.plan || (dialog && dialog !== 'start')) && (
         <Confirmation controls={controls} />
       )}
     </SettingsPageLayout>
-  );
-};
-
-const Request = ({ enabled }: { enabled: boolean }) => {
-  const [initial] = useState(() =>
-    enabled ? load() : Promise.resolve({ available: false }),
-  );
-  return (
-    <Suspense fallback={<Skeleton height={40} />}>
-      <Page initial={initial} />
-    </Suspense>
   );
 };
 
@@ -133,10 +71,6 @@ export const SettingsMailSorting = () => {
   const enabled =
     !!currentWorkspaceMember?.userWorkspaceId &&
     !!clientConfigApiStatus.data?.clientConfig.isMailSortingConfigured;
-  return (
-    <Request
-      key={String(currentWorkspaceMember?.userWorkspaceId) + enabled}
-      enabled={enabled}
-    />
-  );
+  const key = String(currentWorkspaceMember?.userWorkspaceId) + enabled;
+  return <Page key={key} enabled={enabled} />;
 };

@@ -120,3 +120,29 @@ it('asks with the exact settings at start and uses server decisions or label-onl
     choices,
   });
 });
+
+it('shows the first eight without replacing the preview used for decisions', async () => {
+  const { MailSortingController } =
+    await import('../controllers/mail-sorting.controller');
+  const engine = jest
+    .mocked(sortera)
+    .mockResolvedValue({ mails: [], labels: [], unasked: [] });
+  const remember = jest.fn().mockResolvedValue(previewId);
+  const controller = Object.assign(
+    Object.create(MailSortingController.prototype),
+    {
+      store: { ...service.store, remember },
+      mailbox: () => ({ client, handle: account }),
+    },
+  );
+  const read = (limit?: number) =>
+    controller.preview({}, 'seller', 'personal', limit, { once: jest.fn() });
+  expect((await read(8)).previewId).toBeUndefined();
+  expect(engine).toHaveBeenLastCalledWith(
+    expect.objectContaining({ limit: 8 }),
+    expect.any(AbortSignal),
+  );
+  expect(remember).not.toHaveBeenCalled();
+  expect((await read()).previewId).toBe(previewId);
+  expect(remember).toHaveBeenCalledTimes(1);
+});
