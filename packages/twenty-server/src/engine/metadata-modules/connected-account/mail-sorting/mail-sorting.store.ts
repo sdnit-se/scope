@@ -13,19 +13,26 @@ import { SecretEncryptionService } from 'src/engine/core-modules/secret-encrypti
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
 
+import { BUILT_INS, type Config } from './sortera';
+
 export type MailboxOwner = {
   workspaceId: string;
   userWorkspaceId: string;
 };
 
-export type LabelChoice = { id: string; label: string };
-export type LabelNames = Record<string, string>;
-export type LabelChange = { id: string; labelId: string; historyId: string };
+export type LabelChoice = { id: string; labels: string[]; skipsInbox: boolean };
+export type LabelChange = {
+  id: string;
+  added: string[];
+  manual?: string[];
+  archived: boolean;
+  historyId: string;
+};
 
 export type SortingPlan = {
   id: string;
   account: string;
-  names: LabelNames;
+  config: Config;
   choices: LabelChoice[];
   future: boolean;
 };
@@ -34,13 +41,19 @@ export type SortingConnection = {
   account: string;
   refreshToken: string;
   scope: 'readonly' | 'modify';
-  names?: LabelNames;
+  config?: Config;
+  labelIds?: Record<string, string>;
   historyId?: string;
   interrupted?: boolean;
 };
 
 type Temporary = {
-  preview: { id: string; account: string; labels: string[]; inbox: string[] };
+  preview: {
+    id: string;
+    account: string;
+    inbox: string[];
+    ids: string[];
+  };
   consent: {
     id: string;
     verifier: string;
@@ -106,6 +119,17 @@ export class MailSortingStore {
     if (userWorkspaceId !== owner.userWorkspaceId)
       throw new ForbiddenException();
 
+    if (connection.names) {
+      connection.config = {
+        labels: BUILT_INS.map((key) => ({
+          key,
+          name: connection.names[key] ?? key,
+          on: !!connection.names[key],
+          action: 'label',
+        })),
+      };
+      delete connection.names;
+    }
     return connection;
   }
 
@@ -133,33 +157,45 @@ export class MailSortingStore {
   }
 
   async undoBatch({ userWorkspaceId }: MailboxOwner) {
-    return this.members.sql<LabelChange[]>`
+    const rows = await this.members.sql<
+      { id: string; labelId: string; historyId: string }[]
+    >`
       SELECT message_id AS id, label_id AS "labelId", history_id AS "historyId"
       FROM scope.sortera_label WHERE member = ${userWorkspaceId}
       ORDER BY message_id DESC LIMIT 50
     `;
+    // Older receipts contain a single Gmail label id.
+    return rows.map(({ labelId, id, historyId }): LabelChange => ({
+      id,
+      historyId,
+      ...(labelId.startsWith('{')
+        ? JSON.parse(labelId)
+        : { added: [labelId], archived: false }),
+    }));
   }
 
-  async unsorted<Entry extends { id: string }>(
-    { userWorkspaceId }: MailboxOwner,
-    choices: Entry[],
-  ) {
-    if (!choices.length) return [];
-
-    const rows = await this.members.sql<{ id: string }[]>`
-      SELECT message_id AS id FROM scope.sortera_label
+  async recorded({ userWorkspaceId }: MailboxOwner, choices: { id: string }[]) {
+    const done = new Map<string, string[] | undefined>();
+    if (!choices.length) return done;
+    const rows = await this.members.sql<{ id: string; receipt: string }[]>`
+      SELECT message_id AS id, label_id AS receipt FROM scope.sortera_label
       WHERE member = ${userWorkspaceId} AND message_id = ANY(${choices.map(({ id }) => id)}::text[])
     `;
-    const done = new Set(rows.map(({ id }) => id));
-
-    return choices.filter(({ id }) => !done.has(id));
+    for (const { id, receipt } of rows)
+      done.set(
+        id,
+        receipt.startsWith('{') ? JSON.parse(receipt).manual : undefined,
+      );
+    return done;
   }
 
-  async record({ userWorkspaceId }: MailboxOwner, change: LabelChange) {
+  async record(
+    { userWorkspaceId }: MailboxOwner,
+    { id, historyId, ...change }: LabelChange,
+  ) {
     await this.members.sql`
       INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
-      VALUES (${userWorkspaceId}, ${change.id}, ${change.labelId}, ${change.historyId})
-      ON CONFLICT DO NOTHING
+      VALUES (${userWorkspaceId}, ${id}, ${JSON.stringify(change)}, ${historyId})
     `;
   }
 
@@ -186,9 +222,8 @@ export class MailSortingStore {
     owner: MailboxOwner,
     kind: Kind,
     data: Omit<Temporary[Kind], 'id'>,
+    id: string = randomUUID(),
   ) {
-    const id = randomUUID();
-
     await this.redis
       .getClient()
       .set(

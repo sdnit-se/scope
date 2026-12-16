@@ -1,132 +1,148 @@
 import { t } from '@lingui/core/macro';
-import { useEffect, useState } from 'react';
-
+import { useState } from 'react';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
 
-import { type SortingChoices } from './MailSortingStart';
-
-export type SortingStatus = {
+export type Rule = { field: 'from' | 'to' | 'subject'; contains: string };
+export type Label = {
+  key: string;
+  name: string;
+  on: boolean;
+  action: 'label' | 'skipInbox';
+  when?: Rule[];
+  ask?: string;
+};
+export type Config = { labels: Label[]; model?: string };
+export type Mail = {
+  id: string;
+  threadId: string;
+  fromName: string;
+  fromAddress: string;
+  subject: string;
+  snippet: string;
+  date: string;
+  inInbox: boolean;
+  alreadySorted?: boolean;
+  labels: string[];
+  skipsInbox: boolean;
+  outcome: 'alone' | 'labelled' | 'undecided';
+  held: string | null;
+  why: {
+    who: string | null;
+    what: string | null;
+    by: Record<string, 'kind' | 'rule' | 'ask'>;
+  };
+  evidence: object;
+};
+export type Review = {
+  previewId?: string;
+  config?: Config;
+  labels: (Label & { canSkipInbox: boolean })[];
+  mails: Mail[];
+  unasked: string[];
+};
+export type Status = {
   available: boolean;
   account?: string;
-  canLabel: boolean;
-  automatic: boolean;
-  savedNames?: Record<string, string>;
+  canLabel?: boolean;
+  automatic?: boolean;
   interrupted?: boolean;
-  undoCount: number;
-  plan?: { id: string; count: number; future: boolean; names: string[] };
+  undoCount?: number;
+  plan?: { id: string; count: number; leaving: number; future: boolean };
 };
-
-type Command =
-  | { action: 'connect' | 'cancel' | 'status' }
-  | ({ action: 'start'; previewId: string } & SortingChoices)
-  | { action: 'confirm'; id: string }
-  | { action: 'stop' | 'disconnect' | 'undo' | 'reconnect'; account: string };
-
-export const sortingEndpoint = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
-
-const send = async (
-  command: Command,
-  signal?: AbortSignal,
-): Promise<SortingStatus & { url?: string }> => {
-  const response = await fetch(sortingEndpoint, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(command),
-    signal,
-  });
-
+export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
+type OtherAction =
+  | 'confirm'
+  | 'cancel'
+  | 'connect'
+  | 'save'
+  | 'status'
+  | 'correct';
+export const send = async <Result>(
+  body: object,
+  request?: AbortController,
+): Promise<Result> => {
+  const response = await fetch(
+    `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting${request ? '/personal' : ''}`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: request?.signal,
+    },
+  );
   if (!response.ok) throw new Error();
-
   return response.json();
 };
 
-const returnMessage = () => {
-  const result = new URLSearchParams(window.location.search).get('sortera');
-
-  if (result === 'failed')
-    return t`Could not connect. Choose the same Google account and allow the requested access.`;
-  if (result === 'cancelled')
-    return t`Google connection cancelled. Nothing changed in Gmail.`;
-  if (result === 'connected')
-    return t`Gmail connected. You can now preview your messages.`;
-
-  return '';
+export const load = () => send<Status>({ action: 'status' }).catch(() => null);
+export const read = () => {
+  const request = new AbortController();
+  return { request, data: send<Review>({}, request).catch(() => null) };
 };
 
-export const useMailSorting = (enabled: boolean) => {
-  const [status, setStatus] = useState<SortingStatus>();
+export const useMailSorting = (initial: Status | null) => {
+  const [status, setStatus] = useState(initial);
+  const [preview, setPreview] = useState(() =>
+    initial?.account && !initial.plan ? read() : undefined,
+  );
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(returnMessage);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!enabled) return;
-    const request = new AbortController();
-
-    void send({ action: 'status' }, request.signal)
-      .then((result) => {
-        if (!request.signal.aborted) setStatus(result);
-      })
-      .catch(() => {
-        if (!request.signal.aborted)
-          setError(t`Could not load sorting settings.`);
-      });
-
-    return () => request.abort();
-  }, [enabled]);
-
-  const run = async (command: Command) => {
+  const [dialog, setDialog] = useState<Operation>();
+  const [notice, setNotice] = useState(() => {
+    const result = new URLSearchParams(location.search).get('sortera');
+    if (result === 'failed')
+      return t`Could not connect. Choose the same Google account and allow the requested access.`;
+    if (result === 'cancelled')
+      return t`Google connection cancelled. Nothing changed in Gmail.`;
+    return '';
+  });
+  const run = async (action: Operation | OtherAction, options: object = {}) => {
     if (busy) return false;
     setBusy(true);
-    setError('');
     setNotice('');
+    const command = { action, account: status?.account, ...options };
     try {
-      let result = await send(command);
-
+      let result = await send<Status & { url?: string }>(command);
       if (result.url) {
-        window.location.assign(result.url);
-
+        location.assign(result.url);
         return false;
       }
-
-      setStatus(result);
-      while (command.action === 'undo' && result.undoCount > 0) {
+      while (action === 'undo' && result.undoCount) {
         const previous = result.undoCount;
-        result = await send(command);
-        if (result.undoCount >= previous) throw new Error();
-        setStatus(result);
+        result = await send<Status>(command);
+        if ((result.undoCount ?? 0) >= previous) throw new Error();
       }
-      if (command.action === 'undo')
-        setNotice(
-          t`Sorting stopped. Labels on messages you changed later were left alone.`,
-        );
-      if (command.action === 'confirm')
-        setNotice(
-          t`Sorting saved. Existing labels and messages outside the inbox were left alone.`,
-        );
-      if (command.action === 'disconnect')
-        setNotice(
-          t`Sortera disconnected. Gmail and your other connections are unchanged.`,
-        );
-
+      setStatus(result);
+      setDialog(undefined);
+      if (action === 'undo')
+        setNotice(t`Sorting paused. Your label and inbox changes were kept.`);
+      if (action === 'start' || action === 'confirm')
+        setNotice(t`Sorting saved. You can undo the changes in Gmail.`);
+      if (action === 'disconnect')
+        setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
+      if (!['save', 'stop', 'correct'].includes(action))
+        setPreview(result.account ? read() : undefined);
       return true;
     } catch {
-      if (command.action === 'confirm' || command.action === 'undo') {
-        // A failed batch may have already saved changes the seller can undo.
-        await send({ action: 'status' }).then(setStatus, () => undefined);
-      }
-      setError(
-        command.action === 'start' || command.action === 'confirm'
-          ? t`Could not finish sorting. Check the latest status and try a fresh preview.`
-          : t`Could not complete the request. Check the latest status and try again.`,
+      setStatus(await load());
+      setDialog(undefined);
+      setNotice(
+        t`Could not complete the request. Check the latest status and try again.`,
       );
-
       return false;
     } finally {
       setBusy(false);
     }
   };
-
-  return { status, busy, error, notice, run };
+  return {
+    status,
+    busy,
+    notice,
+    run,
+    preview,
+    setPreview,
+    dialog,
+    setDialog,
+  };
 };
+export type Controls = ReturnType<typeof useMailSorting>;

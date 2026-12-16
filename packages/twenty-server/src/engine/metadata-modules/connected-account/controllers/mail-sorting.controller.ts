@@ -186,26 +186,32 @@ export class MailSortingController {
         if (!response.writableFinished) request.abort();
       });
 
+      const connection = await this.store.load(owner);
+      const config =
+        connection?.account === handle.toLowerCase()
+          ? connection.config
+          : undefined;
       const review = reviewSchema.parse(
-        await sortera(client, handle, { signal: request.signal }),
+        await sortera({ client, account: handle, config }, request.signal),
       );
-      const pending = await this.store.unsorted(
-        owner,
-        review.mails.filter((mail) => mail.inInbox),
-      );
-      const inbox = pending.map(({ id }) => id);
+      const recent = review.mails.filter((m) => m.inInbox);
+      const done = await this.store.recorded(owner, review.mails);
+      const inbox = recent.map((m) => m.id).filter((id) => !done.has(id));
       const previewId = await this.store.remember(owner, 'preview', {
         account: handle.toLowerCase(),
-        labels: review.labels.map(({ key }) => key),
         inbox,
+        ids: review.mails.map((m) => m.id),
       });
 
       return {
-        labels: review.labels,
+        ...review,
+        config,
         previewId,
         mails: review.mails.map((mail) => ({
           ...mail,
-          alreadySorted: mail.inInbox && !inbox.includes(mail.id),
+          alreadySorted: done.has(mail.id),
+          labels: done.get(mail.id) ?? mail.labels,
+          skipsInbox: !done.has(mail.id) && mail.skipsInbox,
         })),
       };
     } catch (error) {

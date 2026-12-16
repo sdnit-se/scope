@@ -1,57 +1,64 @@
 import { t } from '@lingui/core/macro';
-import { useState } from 'react';
+import { i18n } from '@lingui/core';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Button, Input, Tag } from 'twenty-ui/primitives';
+import { Dropdown, ListItemButton, Toast } from 'twenty-ui/components';
 import {
-  IconAdjustments,
   IconArchive,
-  IconChevronDown,
+  IconCircleOff,
+  IconCheck,
+  IconDotsVertical,
+  IconExternalLink,
+  IconHelpCircle,
   IconInbox,
+  IconPlus,
   IconSearch,
   IconShield,
-  IconX,
+  IconTag,
 } from 'twenty-ui/icon';
+import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
+import type { Mail, Label, Review, Controls } from './useMailSorting';
+import { Confirmation } from './MailSortingConnection';
+import { LabelPanel } from './LabelPanel';
+import { useDecisions } from './useDecisions';
+import { mailSorting, swatch } from './mailSortingStyles';
 
-import { MailSortingStart, type SortingOptions } from './MailSortingStart';
-import { mailSorting } from './mailSortingStyles';
-
-type SortingLabel = {
-  key: string;
-  name: string;
-  description: string;
-  canArchive: boolean;
+const COLORS: Record<string, ThemeColor> = {
+  kunder: 'blue',
+  uppdrag: 'purple',
+  kandidater: 'pink',
+  moten: 'turquoise',
+  ekonomi: 'green',
+  aviseringar: 'gray',
+  nyhetsbrev: 'orange',
+  saljmail: 'red',
 };
-
-type Mail = {
-  id: string;
-  from: string;
-  subject: string;
-  date: string;
-  inInbox: boolean;
-  alreadySorted?: boolean;
-  label: string | null;
-  outcome: 'labelled' | 'alone' | 'undecided';
-  held:
-    | 'now'
-    | 'asked'
-    | 'money'
-    | 'known'
-    | 'internal'
-    | 'reply'
-    | 'unproven'
-    | 'starred'
-    | 'outside'
-    | null;
-  canArchive: boolean;
+const whyLabel = ({ why: { who, what, by } }: Mail, key: string) => {
+  if (by[key] === 'rule') return t`it matches your rule.`;
+  if (by[key] === 'ask') return t`it matches your description.`;
+  if (!by[key]) return t`you chose this label.`;
+  const facts: Record<string, string> = {
+    customer: t`a customer wrote to you.`,
+    candidate: t`a candidate wrote to you.`,
+    broker: t`a broker sent a request.`,
+    vendor: t`a supplier wrote to you.`,
+    colleague: t`a colleague wrote to you.`,
+    service: t`an automatic message from a service.`,
+    private: t`a personal contact wrote to you.`,
+    stranger: t`this is a new sender.`,
+    invoice: t`this concerns a payment.`,
+    meeting: t`this concerns a calendar event.`,
+    inquiry: t`someone is asking about your services.`,
+    assignment: t`someone is looking for a consultant.`,
+    profile: t`this concerns a job application.`,
+    newsletter: t`a newsletter sent to many people.`,
+    notification: t`an automatic message from a service.`,
+    pitch: t`someone wants to sell you something.`,
+  };
+  return (
+    facts[what ?? ''] ?? facts[who ?? ''] ?? t`the message fits this label.`
+  );
 };
-
-export type MailReview = { labels: SortingLabel[]; mails: Mail[] };
-
-type MailSortingPreviewProps = {
-  review: MailReview;
-  source: string;
-  onClose?: () => void;
-  sorting?: SortingOptions;
-};
-
 const reasonToKeep = (mail: Mail) => {
   if (!mail.inInbox) return t`Already outside the inbox.`;
   if (mail.held === 'now') return t`You may need to see this right away.`;
@@ -65,383 +72,418 @@ const reasonToKeep = (mail: Mail) => {
   if (mail.held === 'starred') return t`You starred this message.`;
   if (mail.held === 'unproven')
     return t`Not enough evidence to archive this safely.`;
-  if (mail.outcome === 'undecided')
-    return t`No clear match. You can try a label below.`;
-  return t`Stays in the inbox.`;
+
+  return t`Another label keeps this message in the inbox.`;
 };
 
+const dateGroup = (date: Date) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (date >= today) return t`Today`;
+  today.setDate(today.getDate() - 1);
+  return date >= today ? t`Yesterday` : t`Earlier`;
+};
+const shortDate = (date: Date, group: string) =>
+  Number.isFinite(date.getTime()) &&
+  date.toLocaleString(
+    i18n.locale,
+    group === t`Today`
+      ? { timeStyle: 'short', hour12: false }
+      : { month: 'short', day: 'numeric' },
+  );
+type MailSortingPreviewProps = { review: Review; controls: Controls };
 export const MailSortingPreview = ({
-  review,
-  source,
-  onClose,
-  sorting,
+  review: initial,
+  controls,
 }: MailSortingPreviewProps) => {
-  const [names, setNames] = useState<Record<string, string>>(
-    sorting?.savedNames ?? {},
-  );
-  const [actions, setActions] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      review.labels
-        .filter(
-          (label) => sorting?.savedNames && !sorting.savedNames[label.key],
-        )
-        .map((label) => [label.key, 'off']),
-    ),
-  );
-  const [corrections, setCorrections] = useState<Record<string, string>>({});
-  const [filter, setFilter] = useState('all');
+  const { status, busy, run, dialog, setDialog } = controls;
+  const decisions = useDecisions(initial, controls);
+  const { rows, review, draft, offer, waiting, error } = decisions;
+  const labels = decisions.current;
+  const example = !initial.previewId;
+  const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState<string>();
+  const [menu, setMenu] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const name = (key: string) =>
+    labels.find((item) => item.key === key)?.name ?? key;
 
-  const { mails } = review;
-  const labels = review.labels.map((label) => {
-    const name = names[label.key]?.trim() || label.name;
-    const duplicate =
-      name !== label.name &&
-      review.labels.some(
-        (other) =>
-          other.key !== label.key &&
-          [other.name, names[other.key]?.trim()].some(
-            (value) => value?.toLocaleLowerCase() === name.toLocaleLowerCase(),
-          ),
-      );
-    return {
-      ...label,
-      original: label.name,
-      name: duplicate ? label.name : name,
-      duplicate,
-    };
-  });
-
-  if (mails.length === 0 && !sorting) {
-    return (
-      <div className={mailSorting}>
-        <h2>{source}</h2>
-        <p role="status">{t`No recent messages to preview. Nothing has changed in Gmail.`}</p>
-        {onClose && (
-          <button type="button" onClick={onClose}>{t`Close preview`}</button>
-        )}
-      </div>
-    );
-  }
-
-  const rows = mails.map((mail) => {
-    const key = corrections[mail.id] ?? mail.label;
-    const label = labels.find(
-      (item) => item.key === key && actions[key] !== 'off',
-    );
-    const archive =
-      label?.canArchive &&
-      label.key === mail.label &&
-      mail.canArchive &&
-      mail.inInbox &&
-      !mail.held &&
-      actions[label.key] === 'archive';
+  const match = (mail: (typeof rows)[number], key: string) => {
     const unsure =
-      mail.outcome === 'undecided' && corrections[mail.id] === undefined;
-    return { mail, label, archive, unsure };
-  });
-  const archived = rows.filter((row) => row.archive).length;
-  const uncertain = rows.filter((row) => row.unsure).length;
-  const unlabelled = rows.filter((row) => !row.label).length;
-  const search = query.trim().toLocaleLowerCase();
-  const shown = rows.filter(
-    ({ mail, label, archive, unsure }) =>
-      (filter === 'all' ||
-        (filter === 'archive' && archive) ||
-        (filter === 'none' && !label) ||
-        (filter === 'unsure' && unsure) ||
-        label?.key === filter) &&
-      [mail.from, mail.subject].some((value) =>
-        value.toLocaleLowerCase().includes(search),
-      ),
-  );
-  const clearFilter = () => {
-    setFilter('all');
-    setQuery('');
+      mail.outcome === 'undecided' && !mail.corrected && !mail.alreadySorted;
+    if (key === '/needs') return unsure;
+    if (key === '/gone') return mail.skipsInbox;
+    if (key === '/none') return !mail.labels.length && !unsure;
+    return !key || mail.labels.includes(key);
   };
-
+  const count = (key: string) => rows.filter((mail) => match(mail, key)).length;
+  const shown = rows.filter(
+    (mail) =>
+      match(mail, filter) &&
+      [mail.fromName, mail.fromAddress, mail.subject, mail.snippet]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  const choices = rows.filter(
+    (m) => m.inInbox && !m.alreadySorted && m.labels.length > 0,
+  );
+  const start = async () => {
+    if (example) return run('connect');
+    if (!review.unasked.length || (await decisions.check())) setDialog('start');
+  };
+  const select = (key: string) => {
+    setFilter(key);
+    setOpen(undefined);
+    setMenu(false);
+  };
+  const edit = (
+    label: Label = {
+      key: crypto.randomUUID(),
+      name: t`New label`,
+      on: true,
+      action: 'label',
+      when: [{ field: 'from', contains: '' }],
+    },
+  ) => {
+    decisions.setOffer(undefined);
+    decisions.setDraft(label);
+    setQuery('');
+    select(label.key);
+  };
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const { altKey, metaKey, ctrlKey, defaultPrevented } = event;
+      if (dialog || draft || altKey || metaKey || ctrlKey || defaultPrevented)
+        return;
+      if (event.target instanceof HTMLInputElement) {
+        if (event.key === 'Escape') {
+          setQuery('');
+          event.target.blur();
+        }
+        return;
+      }
+      const at = shown.findIndex((mail) => mail.id === open);
+      const key = event.key.toLowerCase();
+      if (key === '/') search.current?.focus();
+      else if (key === 'escape') {
+        if (menu) setMenu(false);
+        else setOpen(undefined);
+      } else if (key === 'l' && open) setMenu(!menu);
+      else if (!menu && ['j', 'k', 'arrowdown', 'arrowup'].includes(key)) {
+        const step = key === 'j' || key === 'arrowdown' ? 1 : -1;
+        setOpen(shown[Math.max(0, Math.min(shown.length - 1, at + step))]?.id);
+      } else return;
+      event.preventDefault();
+    };
+    document.addEventListener('keydown', keydown);
+    return () => document.removeEventListener('keydown', keydown);
+  });
+  const rail = (
+    key: string,
+    text: string,
+    icon: React.ReactNode,
+    label?: Label,
+  ) => (
+    <div className="rail" key={key}>
+      <ListItemButton
+        active={key === filter}
+        startIcon={review.unasked.includes(key) ? <IconHelpCircle /> : icon}
+        description={String(count(key))}
+        descriptionPlacement="end"
+        onClick={() => select(key)}
+      >
+        {text}
+      </ListItemButton>
+      {label && !example && (
+        <Button
+          aria-label={t`Edit ${text}`}
+          size="sm"
+          variant="ghost"
+          onClick={() => edit(label)}
+        >
+          <IconDotsVertical size={14} />
+        </Button>
+      )}
+    </div>
+  );
+  const dot = (key: string) => (
+    <span
+      className={swatch}
+      style={{ background: themeCssVariables.color[COLORS[key] ?? 'sky'] }}
+    />
+  );
+  let day = '';
   return (
     <div className={mailSorting}>
-      <div className="heading">
-        <div className="stamp">
-          <IconInbox size={24} />
-        </div>
-        <div className="title">
-          <h2>{t`Preview`}</h2>
-          <div className="source">{source}</div>
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            className="dismiss"
-            aria-label={t`Close preview`}
-            title={t`Close preview`}
-            onClick={onClose}
+      <header>
+        <IconShield size={16} />
+        <span>
+          {example
+            ? status?.available
+              ? t`Example mail. Connect Gmail for a read-only preview.`
+              : t`Example mail. Gmail is unavailable in this workspace.`
+            : status?.automatic
+              ? t`Sorting is on. Saved changes apply to new mail.`
+              : t`This is a preview. Nothing has changed in Gmail.`}
+        </span>
+        {!status?.automatic && (
+          <Button
+            variant="solid"
+            color="accent"
+            disabled={
+              busy ||
+              waiting ||
+              !!draft ||
+              !!error ||
+              !status?.available ||
+              !labels.some((label) => label.on)
+            }
+            onClick={() => void start()}
           >
-            <IconX size={18} />
-          </button>
+            {example ? t`Connect Gmail` : t`Turn on sorting`}
+          </Button>
         )}
-        <button
-          type="button"
-          className="edit"
-          aria-expanded={editing}
-          onClick={() => setEditing(!editing)}
-        >
-          <IconAdjustments size={17} />
-          {editing ? t`Done` : t`Customise labels`}
-        </button>
-      </div>
-      {sorting ? (
-        <MailSortingStart
-          automatic={sorting.automatic}
-          canLabel={sorting.canLabel}
-          onStart={sorting.onStart}
-          invalid={labels.some(
-            (label) => label.duplicate || label.name.includes('/'),
+      </header>
+      <nav>
+        {rail('', t`Inbox`, <IconInbox />)}
+        {rail('/needs', t`Needs a label`, <IconHelpCircle />)}
+        {rail('/gone', t`Leaves the inbox`, <IconArchive />)}
+        <section>
+          {t`Labels`}
+          {!example && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t`New label`}
+              onClick={() => edit()}
+            >
+              <IconPlus size={15} />
+            </Button>
           )}
-          names={Object.fromEntries(
-            labels
-              .filter((label) => actions[label.key] !== 'off')
-              .map((label) => [label.key, label.name]),
+        </section>
+        {labels.map((label) => (
+          <Fragment key={label.key}>
+            {rail(label.key, label.name, dot(label.key), label)}
+            {!draft && review.unasked.includes(label.key) && (
+              <Button
+                size="sm"
+                loading={waiting}
+                onClick={() => void decisions.check()}
+              >{t`Check against my mail`}</Button>
+            )}
+          </Fragment>
+        ))}
+        {rail('/none', t`No label`, <IconCircleOff />)}
+        <small>{t`Sortera and Cloudflare’s Clef read senders, subjects and snippets. Attachments are never read.`}</small>
+      </nav>
+      <main>
+        <section>
+          <IconSearch size={16} />
+          <Input
+            ref={search}
+            variant="plain"
+            placeholder={t`Search sender, subject or text`}
+            value={query}
+            onValueChange={(value) => {
+              setQuery(value);
+              setOpen(undefined);
+            }}
+          />
+          <small>{t`J K move · L label · / search`}</small>
+        </section>
+        <div className="list">
+          {error && <p role="alert">{error}</p>}
+          {!shown.length && (
+            <p role="status">
+              {waiting ? t`Checking…` : t`No matching messages.`}
+            </p>
           )}
-          choices={rows.flatMap(({ mail, label }) =>
-            mail.inInbox && !mail.alreadySorted && label
-              ? [{ id: mail.id, label: label.key }]
-              : [],
-          )}
-        />
-      ) : (
-        <p className="notice">
-          <IconShield size={17} />
-          {t`Nothing changes in Gmail. Your choices only affect this preview.`}
-        </p>
-      )}
-      {editing && (
-        <section aria-label={t`Label settings`} className="preferences">
-          <p>{t`Try your own label names and choose what happens to each kind of message. Clear a name to restore the original.`}</p>
-          {labels.map((label) => {
-            const count = mails.filter(
-              (mail) =>
-                mail.label === label.key &&
-                mail.canArchive &&
-                (corrections[mail.id] ?? mail.label) === label.key,
-            ).length;
+          {shown.map((mail) => {
+            const { id, labels: keys, fromAddress, skipsInbox } = mail;
+            const editable = mail.inInbox && !mail.alreadySorted;
+            const choose = editable && match(mail, '/needs');
+            const date = new Date(mail.date);
+            const group = dateGroup(date);
+            const heading = group !== day;
+            day = group;
+            const selected = open === id;
             return (
-              <div key={label.key} className="choice">
-                <span>
-                  <input
-                    className="tag"
-                    data-label={label.key}
-                    aria-label={[t`Label name`, label.original].join(' ')}
-                    aria-invalid={label.duplicate}
-                    placeholder={label.original}
-                    maxLength={32}
-                    autoComplete="off"
-                    value={names[label.key] ?? label.original}
-                    onChange={(event) =>
-                      setNames({ ...names, [label.key]: event.target.value })
-                    }
-                  />
-                  {label.duplicate && (
-                    <span
-                      role="alert"
-                      className="description"
-                    >{t`That name is taken. The original name is still in use.`}</span>
-                  )}
-                  <span className="description">{label.description}</span>
-                </span>
-                <select
-                  aria-label={label.name}
-                  value={actions[label.key] ?? 'label'}
-                  onChange={(event) => {
-                    setActions({ ...actions, [label.key]: event.target.value });
-                    clearFilter();
+              <Fragment key={id}>
+                {heading && <h4>{day}</h4>}
+                <ListItemButton
+                  active={selected}
+                  aria-expanded={selected}
+                  data-quiet={skipsInbox}
+                  onClick={() => {
+                    setOpen(selected && !choose ? undefined : id);
+                    setMenu(choose);
                   }}
                 >
-                  <option value="label">{t`Label only`}</option>
-                  {!sorting && label.canArchive && (
-                    <option value="archive">
-                      {t`Label and archive`} ({count})
-                    </option>
-                  )}
-                  <option value="off">{t`No label`}</option>
-                </select>
-              </div>
-            );
-          })}
-          {!sorting && (
-            <p>{t`Archived messages are still in Gmail under their label. Replies and starred messages stay in your inbox.`}</p>
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              onClick={() => {
-                setNames({});
-                setActions({});
-                setCorrections({});
-                clearFilter();
-              }}
-            >{t`Reset preview`}</button>
-            <button
-              type="button"
-              className="primary"
-              onClick={() => setEditing(false)}
-            >{t`Show messages`}</button>
-          </div>
-        </section>
-      )}
-      {mails.length > 0 ? (
-        <>
-          <div className="totals" aria-live="polite">
-            <span>
-              <b>{rows.length - unlabelled}</b> {t`with a label`}
-            </span>
-            <span>
-              <b>{unlabelled}</b> {t`without a label`}
-            </span>
-            {!sorting && (
-              <button
-                type="button"
-                aria-pressed={filter === 'archive'}
-                onClick={() => {
-                  setQuery('');
-                  setFilter(filter === 'archive' ? 'all' : 'archive');
-                }}
-              >
-                <IconArchive size={16} />
-                <b>{archived}</b> {t`would be archived`}
-              </button>
-            )}
-          </div>
-          <div className="filters">
-            <label className="search">
-              <IconSearch size={16} />
-              <input
-                type="search"
-                aria-label={t`Search sender or subject`}
-                placeholder={t`Search sender or subject`}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <select
-              aria-label={t`Filter messages`}
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-            >
-              <option value="all">
-                {t`All messages`} ({rows.length})
-              </option>
-              {!sorting && (
-                <option value="archive">
-                  {t`Would be archived`} ({archived})
-                </option>
-              )}
-              {(uncertain > 0 || filter === 'unsure') && (
-                <option value="unsure">
-                  {t`Unsure`} ({uncertain})
-                </option>
-              )}
-              {labels.map((label) => (
-                <option key={label.key} value={label.key}>
-                  {label.name} (
-                  {rows.filter((row) => row.label === label).length})
-                </option>
-              ))}
-              <option value="none">
-                {t`No label`} ({unlabelled})
-              </option>
-            </select>
-          </div>
-        </>
-      ) : (
-        <p role="status">{t`No recent messages to preview. Nothing has changed in Gmail.`}</p>
-      )}
-      {mails.length > 0 && !shown.length && (
-        <div role="status" className="empty">
-          {filter === 'archive' && !archived
-            ? t`No messages would be archived. You can try archiving newsletters or notifications under Customise labels.`
-            : t`No matching messages.`}
-          <button
-            type="button"
-            onClick={clearFilter}
-          >{t`Show all messages`}</button>
-        </div>
-      )}
-      {shown.map(({ mail, label, archive, unsure }) => {
-        const subject = mail.subject || t`No subject`;
-        const corrected =
-          (corrections[mail.id] ?? mail.label ?? '') !== (mail.label ?? '');
-        return (
-          <details key={mail.id} className="message">
-            <summary>
-              <span className="text">
-                <strong dir="auto">{mail.from || t`Unknown sender`}</strong>
-                <span dir="auto">{subject}</span>
-              </span>
-              {archive && (
-                <span className="archive">
-                  <IconArchive size={15} />
-                  {t`Archive`}
-                </span>
-              )}
-              <span className="tag" data-label={label?.key}>
-                {label?.name ?? (unsure ? t`Unsure` : t`No label`)}
-              </span>
-              <IconChevronDown className="chevron" size={16} />
-            </summary>
-            <div className="detail">
-              <div className="subject" dir="auto">
-                {subject}
-              </div>
-              <div dir="auto">{mail.from}</div>
-              {Number.isFinite(Date.parse(mail.date)) && (
-                <time dateTime={new Date(mail.date).toISOString()}>
-                  {new Date(mail.date).toLocaleString(undefined, {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </time>
-              )}
-              <p>
-                {archive
-                  ? t`Would leave the inbox and keep its label.`
-                  : sorting && mail.alreadySorted
-                    ? t`Already sorted. You can change this message’s label in Gmail.`
-                    : sorting && !mail.inInbox
-                      ? t`This message is outside the inbox. Sortera will leave it alone.`
-                      : corrected && mail.inInbox
-                        ? t`Messages you relabel here stay in your inbox.`
-                        : reasonToKeep(mail)}
-              </p>
-              {(!sorting || (mail.inInbox && !mail.alreadySorted)) && (
-                <label className="adjust">
-                  {t`Try a different label`}
-                  <select
-                    value={label?.key ?? ''}
-                    onChange={(event) => {
-                      setCorrections({
-                        ...corrections,
-                        [mail.id]: event.target.value,
-                      });
+                  <span className="line">
+                    <strong>
+                      {mail.fromName || fromAddress || t`Unknown sender`}
+                    </strong>
+                    <span>
+                      {mail.subject || t`No subject`}{' '}
+                      {mail.snippet && <em>– {mail.snippet}</em>}
+                    </span>
+                    <span className="tags">
+                      {keys.length ? (
+                        keys.map((key) => (
+                          <Tag key={key} color={COLORS[key] ?? 'sky'}>
+                            {name(key)}
+                          </Tag>
+                        ))
+                      ) : choose ? (
+                        <span className="choose">
+                          <IconTag size={13} />
+                          {t`Choose label`}
+                        </span>
+                      ) : (
+                        t`No label`
+                      )}
+                    </span>
+                    <span>{skipsInbox && <IconArchive size={14} />}</span>
+                    <time>{shortDate(date, group)}</time>
+                  </span>
+                </ListItemButton>
+                {selected && (
+                  <article
+                    ref={(node) => {
+                      node?.scrollIntoView?.({ block: 'nearest' });
                     }}
                   >
-                    <option value="">{t`No label`}</option>
-                    {labels
-                      .filter((item) => actions[item.key] !== 'off')
-                      .map((item) => (
-                        <option key={item.key} value={item.key}>
-                          {item.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              )}
-            </div>
-          </details>
-        );
-      })}
+                    <section>
+                      {fromAddress}
+                      {!example && (
+                        <Button
+                          size="sm"
+                          variant="link"
+                          endIcon={<IconExternalLink />}
+                          target="_blank"
+                          rel="noreferrer"
+                          href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(status?.account ?? '')}#all/${encodeURIComponent(mail.threadId)}`}
+                        >{t`Open in Gmail`}</Button>
+                      )}
+                    </section>
+                    <p>{mail.snippet}</p>
+                    {keys.map((key) => (
+                      <div key={key}>
+                        <b>{name(key)}</b>: {whyLabel(mail, key)}
+                      </div>
+                    ))}
+                    {!keys.length && (
+                      <div>
+                        {match(mail, '/needs')
+                          ? t`No clear match. You can try a label below.`
+                          : t`No label matched.`}
+                      </div>
+                    )}
+                    <p>
+                      {mail.alreadySorted ? (
+                        t`Already sorted. You can change this message’s label in Gmail.`
+                      ) : skipsInbox ? (
+                        t`Leaves the inbox and stays under its labels.`
+                      ) : !mail.inInbox ? (
+                        reasonToKeep(mail)
+                      ) : mail.corrected ? (
+                        t`Messages you relabel here stay in your inbox.`
+                      ) : (
+                        <>
+                          <b>{t`Stays in the inbox.`}</b>{' '}
+                          {labels.some(
+                            (label) =>
+                              keys.includes(label.key) &&
+                              label.action === 'skipInbox',
+                          ) && reasonToKeep(mail)}
+                        </>
+                      )}
+                    </p>
+                    {editable && (
+                      <Dropdown.Root
+                        type="menu"
+                        open={menu}
+                        onOpenChange={setMenu}
+                      >
+                        <Dropdown.Trigger
+                          render={<Button size="sm" startIcon={<IconTag />} />}
+                        >{t`Change label`}</Dropdown.Trigger>
+                        <Dropdown.Content align="start" width={220}>
+                          {labels
+                            .filter((l) => l.on)
+                            .map((label) => {
+                              const checked = keys.includes(label.key);
+                              return (
+                                <Dropdown.ActionItem
+                                  key={label.key}
+                                  startIcon={dot(label.key)}
+                                  endIcon={checked && <IconCheck />}
+                                  disabled={
+                                    busy || (status?.automatic && checked)
+                                  }
+                                  onClick={() =>
+                                    void decisions.correct(mail, label)
+                                  }
+                                >
+                                  {label.name}
+                                </Dropdown.ActionItem>
+                              );
+                            })}
+                          {!example && (
+                            <Dropdown.ActionItem
+                              startIcon={<IconPlus />}
+                              onClick={() => edit()}
+                            >{t`New label`}</Dropdown.ActionItem>
+                          )}
+                        </Dropdown.Content>
+                      </Dropdown.Root>
+                    )}
+                  </article>
+                )}
+              </Fragment>
+            );
+          })}
+        </div>
+      </main>
+      {offer && (
+        <Toast
+          key={offer.message}
+          status="success"
+          closeLabel={t`Close`}
+          onClose={() => decisions.setOffer(undefined)}
+          duration={10000}
+          action={
+            offer.domain && (
+              <Button
+                size="sm"
+                onClick={() => void decisions.teach()}
+              >{t`Always for mail from ${offer.domain}`}</Button>
+            )
+          }
+        >
+          {offer.message}
+        </Toast>
+      )}
+      {draft && (
+        <LabelPanel
+          label={draft}
+          decisions={decisions}
+          hits={count(draft.key)}
+          close={(save, remove) => {
+            if (remove || (!save && !decisions.existing)) select('');
+            decisions.close(save, remove);
+          }}
+        />
+      )}
+      {dialog === 'start' && (
+        <Confirmation
+          controls={controls}
+          input={decisions.start}
+          choices={choices}
+        />
+      )}
     </div>
   );
 };

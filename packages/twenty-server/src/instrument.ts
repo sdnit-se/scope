@@ -74,7 +74,9 @@ if (process.env.EXCEPTION_HANDLER_DRIVER === ExceptionHandlerDriver.SENTRY) {
     integrations: [
       Sentry.extraErrorDataIntegration(),
       Sentry.redisIntegration(),
-      Sentry.httpIntegration(),
+      Sentry.httpIntegration({
+        ignoreRequestBody: (url) => /\/mail-sorting\b/i.test(url),
+      }),
       Sentry.expressIntegration(),
       Sentry.graphqlIntegration(),
       Sentry.postgresIntegration(),
