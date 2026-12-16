@@ -2,8 +2,12 @@ import { execFile } from 'node:child_process';
 import { google } from 'googleapis';
 
 import { MailSortingService } from './mail-sorting.service';
-import { sortera } from './sortera';
+import * as engine from './sortera';
 
+jest.mock('./sortera', () => {
+  const actual = jest.requireActual('./sortera');
+  return { ...actual, sortera: jest.fn(actual.sortera) };
+});
 jest.mock('node:child_process', () => ({
   ...jest.requireActual('node:child_process'),
   execFile: jest.fn(),
@@ -70,9 +74,70 @@ it('passes saved rules to new mail and keeps decisions independent of Gmail', as
     });
     expect(connection.historyId).toBe('42');
     await expect(
-      sortera({ config, mails: [{ id: 'one' }], ask: true }),
+      engine.sortera({ config, mails: [{ id: 'one' }], ask: true }),
     ).resolves.toMatchObject({ mails: [] });
   } finally {
     env.restore();
   }
+});
+
+it('asks with the exact settings at start and trusts only decisions or label-only corrections', async () => {
+  const previewId = '180e2555-b0a2-42f3-8797-86411ad56321';
+  const account = 'seller@example.test';
+  const config = {
+    labels: [
+      {
+        key: 'project',
+        name: 'Project',
+        on: true,
+        action: 'label',
+        ask: 'Rollout',
+      },
+    ],
+  };
+  const mails = [{ id: 'one' }, { id: 'two' }];
+  const decide = jest.mocked(engine.sortera).mockResolvedValueOnce({
+    labels: [],
+    unasked: [],
+    mails: mails.map(({ id }) => ({
+      id,
+      labels: ['project'],
+      inInbox: true,
+      skipsInbox: id === 'two',
+      evidence: {},
+    })),
+  });
+  const authorize = jest.fn();
+  const store = {
+    load: () => ({ account, scope: 'readonly' }),
+    recall: () => ({ account, id: previewId, inbox: ['one', 'two'] }),
+  };
+  const service = Object.assign(Object.create(MailSortingService.prototype), {
+    store,
+    google: { authorize },
+  });
+  await service.command(
+    {},
+    {
+      action: 'start',
+      config,
+      previewId,
+      mails,
+      include: true,
+      future: true,
+      manual: { two: ['project'] },
+      choices: [{ id: 'one', labels: ['project'], skipsInbox: true }],
+    },
+  );
+  expect(decide).toHaveBeenLastCalledWith({ config, mails, ask: true });
+  expect(authorize.mock.calls[0][2]).toEqual({
+    account,
+    config,
+    future: true,
+    choices: mails.map(({ id }) => ({
+      id,
+      labels: ['project'],
+      skipsInbox: false,
+    })),
+  });
 });

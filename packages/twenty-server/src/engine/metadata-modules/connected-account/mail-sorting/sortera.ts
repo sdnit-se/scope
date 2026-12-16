@@ -13,7 +13,7 @@ export const BUILT_INS = [
   'nyhetsbrev',
   'saljmail',
 ];
-const key = z.string().regex(/^[a-z0-9-]{1,40}$/);
+export const key = z.string().regex(/^[a-z0-9-]{1,40}$/);
 const label = z.object({
   key,
   name: z
@@ -120,7 +120,3 @@ export const sortera = async (
   });
   return JSON.parse(output);
 };
-export const skipped = (review: z.infer<typeof reviewSchema>) =>
-  review.mails
-    .filter((mail) => mail.skipsInbox)
-    .map((mail) => selection.parse(mail));

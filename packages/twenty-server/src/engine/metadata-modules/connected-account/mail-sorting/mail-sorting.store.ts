@@ -41,6 +41,7 @@ export type SortingConnection = {
   refreshToken: string;
   scope: 'readonly' | 'modify';
   config?: Config;
+  labelIds?: Record<string, string>;
   historyId?: string;
   interrupted?: boolean;
 };
@@ -49,7 +50,6 @@ type Temporary = {
   preview: {
     id: string;
     account: string;
-    skips: LabelChoice[];
     inbox: string[];
   };
   consent: {
@@ -191,7 +191,6 @@ export class MailSortingStore {
     await this.members.sql`
       INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
       VALUES (${userWorkspaceId}, ${change.id}, ${JSON.stringify({ added: change.added, archived: change.archived })}, ${change.historyId})
-      ON CONFLICT DO NOTHING
     `;
   }
 

@@ -1,197 +1,153 @@
-import { google, type Auth, type gmail_v1 } from 'googleapis';
-
+import { google, type Auth } from 'googleapis';
 import {
-  type LabelChange,
   type MailSortingStore,
   type MailboxOwner,
-  type LabelChoice,
   type SortingPlan,
   type SortingConnection,
 } from './mail-sorting.store';
 
-const onlyUserLabel = (label: gmail_v1.Schema$Label) => {
-  if (label.type !== 'user' || !label.id)
-    throw new Error('Expected a personal Gmail label');
-
-  return label.id;
-};
-
-const normalise = (name: string) => name.normalize().toLowerCase();
-
-const isInbox = (labels: string[]) =>
-  labels.includes('INBOX') &&
-  !labels.some((label) => ['SPAM', 'TRASH', 'DRAFT', 'SENT'].includes(label));
-
-const currentMessage = async (users: gmail_v1.Resource$Users, id: string) => {
-  try {
-    const { data } = await users.messages.get({
-      userId: 'me',
-      id,
-      format: 'metadata',
-      fields: 'id,labelIds,historyId',
-    });
-
-    if (data.id !== id || !data.historyId)
-      throw new Error('Could not verify message history');
-
-    return data;
-  } catch (error) {
-    if (error?.response?.status === 404) return;
-
-    throw error;
-  }
-};
-
-const change = async (
-  users: gmail_v1.Resource$Users,
-  item: LabelChange | LabelChoice,
-  labelFor: (key: string) => Promise<string>,
-) => {
-  const { id } = item;
-  const before = await currentMessage(users, id);
-  const labels = before?.labelIds ?? [];
-
-  if ('historyId' in item) {
-    // A later edit may have removed and re-added the same label.
-    if (
-      before?.historyId !== item.historyId ||
-      !item.added.every((label) => labels.includes(label))
-    )
-      return;
-    await users.messages.modify({
-      userId: 'me',
-      id,
-      requestBody: {
-        removeLabelIds: item.added,
-        addLabelIds: item.archived ? ['INBOX'] : [],
-      },
-    });
-    return;
-  }
-  if (!isInbox(labels)) return;
-  const added = (await Promise.all(item.labels.map(labelFor))).filter(
-    (label) => !labels.includes(label),
-  );
-  const archived = item.skipsInbox;
-  if (!added.length && !archived) return;
-  const { data } = await users.messages.modify({
-    userId: 'me',
-    id,
-    requestBody: {
-      addLabelIds: added,
-      removeLabelIds: archived ? ['INBOX'] : [],
-    },
-  });
-  const after =
-    data.historyId && data.labelIds ? data : await currentMessage(users, id);
-  if (
-    after?.id !== id ||
-    !after.historyId ||
-    after.historyId === before?.historyId ||
-    !after.labelIds ||
-    !added.every((label) => after.labelIds?.includes(label)) ||
-    (archived && after.labelIds.includes('INBOX'))
-  )
-    throw new Error('Could not confirm Gmail change');
-  return { id, added, archived, historyId: after.historyId };
-};
-
 export const updateLabels = async (
   client: Auth.OAuth2Client,
   connection: SortingConnection,
-  action: Pick<SortingPlan, 'config' | 'choices'> | 'undo',
-  store: Pick<MailSortingStore, 'undoBatch' | 'unsorted' | 'record' | 'forget'>,
+  action:
+    | (Pick<SortingPlan, 'config' | 'choices'> & { correction?: boolean })
+    | 'undo',
+  store: Pick<
+    MailSortingStore,
+    'undoBatch' | 'unsorted' | 'record' | 'forget' | 'save'
+  >,
   owner: MailboxOwner,
 ) => {
   if (connection.scope !== 'modify')
     throw new Error('Gmail permission required');
-
-  const items =
-    action === 'undo'
-      ? await store.undoBatch(owner)
-      : await store.unsorted(owner, action.choices);
-
-  const settings = action === 'undo' ? [] : action.config.labels;
-  const previous = new Map(
-    connection.config?.labels
-      .filter((label) => label.on || label.name !== label.key)
-      .map(({ key, name }) => [key, name]),
-  );
-  const renames = settings.filter(
-    ({ key, name }) => previous.has(key) && previous.get(key) !== name,
-  );
-  if (!items.length && !renames.length) return;
-
   const { users } = google.gmail({
     auth: client,
     version: 'v1',
     timeout: 10000,
   });
-  const { data } = await users.labels.list({ userId: 'me' });
-  if (!data.labels?.length)
-    throw new Error('Could not check the existing Gmail labels');
-
-  const findLabel = (name: string) =>
-    data.labels?.find(
-      (label) => label.name && normalise(label.name) === normalise(name),
-    );
-  for (const { key, name } of renames) {
-    const existing = findLabel(previous.get(key) ?? '');
-    if (!existing) continue;
-    await users.labels.patch({
-      userId: 'me',
-      id: onlyUserLabel(existing),
-      requestBody: { name },
-    });
-    existing.name = name;
-  }
-
-  const labels = new Map<string, Promise<string>>();
-  const labelFor = (key: string) => {
-    const name = settings.find((label) => label.key === key && label.on)?.name;
-
-    if (!name) throw new Error('Unknown label');
-    const pending = labels.get(key);
-
-    if (pending) return pending;
-    const existing = findLabel(name);
-    const creating = existing
-      ? Promise.resolve(onlyUserLabel(existing))
-      : users.labels
-          .create({ userId: 'me', requestBody: { name } })
-          .then((response) => onlyUserLabel(response.data));
-
-    labels.set(key, creating);
-
-    return creating;
-  };
-
-  const userLabels = new Set(
-    data.labels
-      ?.filter((label) => label.type === 'user')
-      .map((label) => label.id),
-  );
-
-  for (let index = 0; index < items.length; index += 5) {
-    const batch = items.slice(index, index + 5);
-    const results = await Promise.allSettled(
-      batch.map(async (item) => {
-        if ('historyId' in item) {
-          if (item.added.every((label) => userLabels.has(label)))
-            await change(users, item, labelFor);
-          await store.forget(owner, item);
-
-          return;
+  const userId = 'me';
+  const items =
+    action === 'undo'
+      ? await store.undoBatch(owner)
+      : await store.unsorted(owner, action.choices);
+  const correction = action !== 'undo' && action.correction;
+  if (correction && !items.length) throw new Error('Already sorted');
+  const ids = new Map(Object.entries(connection.labelIds ?? {}));
+  if (
+    action !== 'undo' &&
+    (items.length || action.config !== connection.config)
+  ) {
+    const { config, choices } = action;
+    const { data } = await users.labels.list({ userId });
+    if (!data.labels?.length) throw new Error('Cannot read Gmail labels');
+    const used = new Set(choices.flatMap((c) => c.labels));
+    const rollback: { id: string; name: string }[] = [];
+    const rename = (id: string, name: string) =>
+      users.labels.patch({ userId, id, requestBody: { name } });
+    try {
+      for (const { key, name, on } of config.labels) {
+        if (!on) continue;
+        const old = connection.config?.labels.find((l) => l.key === key);
+        const id = ids.get(key);
+        const existing = data.labels.find(
+          (l) => l.type === 'user' && l.id === id,
+        );
+        if (existing?.id && existing.name) {
+          if (old && old.name !== name && existing.name !== name) {
+            await rename(existing.id, name);
+            rollback.push({ id: existing.id, name: existing.name });
+          }
+        } else if (used.has(key) || id) {
+          let available = name;
+          const occupied = new Set(
+            data.labels.map((l) => l.name?.normalize().toLowerCase()),
+          );
+          for (
+            let n = 2;
+            occupied.has(available.normalize().toLowerCase());
+            n++
+          )
+            available = `${name} (${n})`;
+          const { data: label } = await users.labels.create({
+            userId,
+            requestBody: { name: available },
+          });
+          data.labels.push(label);
+          if (!label.id || label.type !== 'user')
+            throw new Error('Invalid Gmail label');
+          ids.set(key, label.id);
         }
-
-        const receipt = await change(users, item, labelFor);
-
-        if (receipt) await store.record(owner, receipt);
-      }),
-    );
-
-    if (results.some((result) => result.status === 'rejected')) {
-      throw new Error('Gmail did not complete the batch');
+      }
+      for (const key of ids.keys())
+        if (!config.labels.some((l) => l.key === key)) ids.delete(key);
+      const next = { ...connection, config, labelIds: Object.fromEntries(ids) };
+      await store.save(owner, next);
+      Object.assign(connection, next);
+    } catch (error) {
+      for (const { id, name } of rollback.reverse()) await rename(id, name);
+      throw error;
     }
+  }
+  const change = async (item: (typeof items)[number]) => {
+    const { id } = item;
+    const { data } = await users.messages
+      .get({ userId, id, format: 'metadata', fields: 'id,labelIds,historyId' })
+      .catch((error) => {
+        if (error?.response?.status !== 404) throw error;
+        return { data: null };
+      });
+    const labels = data?.labelIds ?? [];
+    const modify = (addLabelIds: string[], removeLabelIds: string[]) =>
+      users.messages.modify({
+        userId,
+        id,
+        requestBody: { addLabelIds, removeLabelIds },
+      });
+    if ('added' in item) {
+      if (
+        data &&
+        item.added.every((label) => labels.includes(label)) &&
+        !(item.archived && labels.includes('INBOX'))
+      )
+        await modify(item.archived ? ['INBOX'] : [], item.added);
+      await store.forget(owner, item);
+      return;
+    }
+    if (
+      !labels.includes('INBOX') ||
+      ['SPAM', 'TRASH', 'DRAFT', 'SENT'].some((l) => labels.includes(l))
+    ) {
+      if (correction) throw new Error('Message left the inbox');
+      return;
+    }
+    if (data?.id !== id || !data.historyId)
+      throw new Error('Unknown Gmail message');
+    const added = [
+      ...new Set(
+        item.labels.map((key) => {
+          const labelId = ids.get(key);
+          if (
+            !connection.config?.labels.some((l) => l.key === key && l.on) ||
+            !labelId
+          )
+            throw new Error('Unknown label');
+          return labelId;
+        }),
+      ),
+    ].filter((label) => !labels.includes(label));
+    const archived = item.skipsInbox && !labels.includes('STARRED');
+    if (!added.length && !archived) return;
+    await store.record(owner, {
+      id,
+      added,
+      archived,
+      historyId: data.historyId,
+    });
+    await modify(added, archived ? ['INBOX'] : []);
+  };
+  for (let i = 0; i < items.length; i += 5) {
+    const results = await Promise.allSettled(items.slice(i, i + 5).map(change));
+    if (results.some((r) => r.status === 'rejected'))
+      throw new Error('Gmail did not complete the batch');
   }
 };
