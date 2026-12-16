@@ -1,10 +1,52 @@
 import { t } from '@lingui/core/macro';
 
-import { type MailReview } from './MailSortingPreview';
+import { type Review } from './useMailSorting';
+export const defaults = () => [
+  {
+    key: 'kunder',
+    name: t`Customers`,
+    description: t`Messages written to you by a customer or prospect, whatever the topic.`,
+  },
+  {
+    key: 'uppdrag',
+    name: t`Assignments`,
+    description: t`Requests for consultants and updates from brokers, job portals and procurement teams.`,
+  },
+  {
+    key: 'kandidater',
+    name: t`Candidates`,
+    description: t`Messages from or about job applicants and consultants being proposed for assignments.`,
+  },
+  {
+    key: 'moten',
+    name: t`Meetings`,
+    description: t`Calendar invitations, responses, changes and cancellations.`,
+  },
+  {
+    key: 'ekonomi',
+    name: t`Finance`,
+    description: t`Invoices, receipts, payment reminders, expenses, payroll, taxes and bank notices.`,
+  },
+  {
+    key: 'aviseringar',
+    name: t`Notifications`,
+    description: t`Automatic updates from services and tools.`,
+  },
+  {
+    key: 'nyhetsbrev',
+    name: t`Newsletters`,
+    description: t`Newsletters, ads, offers and event invitations sent to a large audience.`,
+  },
+  {
+    key: 'saljmail',
+    name: t`Sales pitches`,
+    description: t`Someone you don’t know wants to sell you something or book a meeting.`,
+  },
+];
 
-export const getExampleReview = (): MailReview => {
+export const getExampleReview = (): Review => {
   const examples: Array<
-    [string, string, string | null, MailReview['mails'][number]['held']?]
+    [string, string, string | null, Review['mails'][number]['held']?]
   > = [
     ['elin@example.se', t`Can we go over the quote on Thursday?`, 'kunder'],
     [
@@ -24,66 +66,32 @@ export const getExampleReview = (): MailReview => {
   ];
 
   return {
-    labels: [
-      {
-        key: 'kunder',
-        name: t`Customers`,
-        description: t`Messages written to you by a customer or prospect, whatever the topic.`,
-        canArchive: false,
-      },
-      {
-        key: 'uppdrag',
-        name: t`Assignments`,
-        description: t`Requests for consultants and updates from brokers, job portals and procurement teams.`,
-        canArchive: false,
-      },
-      {
-        key: 'kandidater',
-        name: t`Candidates`,
-        description: t`Messages from or about job applicants and consultants being proposed for assignments.`,
-        canArchive: false,
-      },
-      {
-        key: 'moten',
-        name: t`Meetings`,
-        description: t`Calendar invitations, responses, changes and cancellations.`,
-        canArchive: false,
-      },
-      {
-        key: 'ekonomi',
-        name: t`Finance`,
-        description: t`Invoices, receipts, payment reminders, expenses, payroll, taxes and bank notices.`,
-        canArchive: false,
-      },
-      {
-        key: 'aviseringar',
-        name: t`Notifications`,
-        description: t`Automatic updates from services and tools.`,
-        canArchive: true,
-      },
-      {
-        key: 'nyhetsbrev',
-        name: t`Newsletters`,
-        description: t`Newsletters, ads, offers and event invitations sent to a large audience.`,
-        canArchive: true,
-      },
-      {
-        key: 'saljmail',
-        name: t`Sales pitches`,
-        description: t`Someone you don’t know wants to sell you something or book a meeting.`,
-        canArchive: false,
-      },
-    ],
-    mails: examples.map(([from, subject, label, held = null], index) => ({
-      id: String(index),
-      from,
-      subject,
-      date: '',
-      inInbox: true,
-      label,
-      outcome: label === null ? 'undecided' : 'labelled',
-      held,
-      canArchive: !held && (label === 'nyhetsbrev' || label === 'aviseringar'),
+    labels: defaults().map((label) => ({
+      ...label,
+      own: false,
+      canSkipInbox: false,
+      action: 'label',
+      on: true,
     })),
+    unasked: [],
+    mails: examples.map(
+      ([fromAddress, subject, label, held = null], index) => ({
+        id: String(index),
+        threadId: '',
+        fromName:
+          fromAddress[0].toUpperCase() + fromAddress.split('@')[0].slice(1),
+        fromAddress,
+        subject,
+        snippet: '',
+        date: new Date(Date.now() - index * 3600000).toISOString(),
+        inInbox: true,
+        labels: label ? [label] : [],
+        skipsInbox: false,
+        held,
+        outcome: label ? 'labelled' : 'undecided',
+        evidence: {},
+        why: { who: null, what: null, by: label ? { [label]: 'kind' } : {} },
+      }),
+    ),
   };
 };

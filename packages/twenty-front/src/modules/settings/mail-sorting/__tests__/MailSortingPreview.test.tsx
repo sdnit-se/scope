@@ -1,75 +1,87 @@
-import { i18n } from '@lingui/core';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { SOURCE_LOCALE } from 'twenty-shared/translations';
-
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
-import { messages } from '~/locales/generated/en';
+import {
+  useMailSorting,
+  type Review,
+} from '@/settings/mail-sorting/useMailSorting';
 
-it('only previews archiving eligible messages and honours a correction', async () => {
-  i18n.load(SOURCE_LOCALE, messages);
-  i18n.activate(SOURCE_LOCALE);
-  const user = userEvent.setup();
-  render(<MailSortingPreview review={getExampleReview()} source="Example" />);
+const preview = () => {
+  const review: Review = { ...getExampleReview(), previewId: 'fixture' };
+  review.mails[1].skipsInbox = true;
+  review.labels[5].action = 'skipInbox';
+  review.mails[0].evidence = { id: 'one' };
+  const Inbox = () => {
+    const controls = useMailSorting({ available: true, canLabel: true });
+    return <MailSortingPreview review={review} controls={controls} />;
+  };
+  render(<Inbox />);
+  return { review, user: userEvent.setup() };
+};
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const reply = (review: Review) => {
+  const fetch = jest
+    .fn()
+    .mockResolvedValue({ ok: true, json: async () => review });
+  Object.assign(globalThis, { fetch });
+  return fetch;
+};
 
-  const archive = screen.getByRole('button', { name: /would be archived/ });
-  expect(archive).toHaveTextContent('0 would be archived');
-
-  await user.click(screen.getByRole('button', { name: 'Customise labels' }));
-  await user.selectOptions(screen.getByLabelText('Notifications'), 'archive');
-  await user.click(archive);
-
-  expect(screen.queryByText('projekt@example.se')).not.toBeInTheDocument();
-  expect(screen.queryByText('konto@example.se')).not.toBeInTheDocument();
-  await user.click(
-    screen.getByText('aktiviteter@example.se', { selector: 'strong' }),
-  );
-  await user.selectOptions(
-    screen.getByLabelText('Try a different label'),
-    'kunder',
-  );
-  expect(archive).toHaveTextContent('0 would be archived');
+it('filters by label, explains a reply and offers to teach a correction once', async () => {
+  const { user, review } = preview();
+  await user.click(button(/^Notifications/));
+  expect(screen.queryByText(/quote on Thursday/)).not.toBeInTheDocument();
+  await user.click(button(/Proposed timeline/));
+  expect(screen.getByText(/Replies stay/)).toBeVisible();
+  await user.click(button('Change label'));
+  await user.click(await screen.findByRole('menuitem', { name: 'Customers' }));
+  const fetch = reply({
+    ...review,
+    mails: review.mails.map((mail) => ({ ...mail, labels: ['kunder'] })),
+  });
+  await user.click(button('Always for mail from example.se'));
+  await waitFor(() => expect(button(/^Customers/)).toHaveTextContent('11'));
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+    action: 'decide',
+    config: {
+      labels: expect.arrayContaining([
+        expect.objectContaining({
+          key: 'kunder',
+          when: [{ field: 'from', contains: '@example.se' }],
+        }),
+      ]),
+    },
+  });
+  expect(screen.queryByText(/Always for mail/)).not.toBeInTheDocument();
 });
 
-it('starts with the reviewed inbox labels and keeps new mail opt-in', async () => {
-  i18n.load(SOURCE_LOCALE, messages);
-  i18n.activate(SOURCE_LOCALE);
-  const review = getExampleReview();
-  review.mails[0].inInbox = false;
-  const onStart = jest.fn();
-  const user = userEvent.setup();
-
-  render(
-    <MailSortingPreview
-      review={review}
-      source="seller@example.test"
-      sorting={{ canLabel: false, onStart }}
-    />,
-  );
-  await user.click(screen.getByRole('button', { name: 'Customise labels' }));
-  await user.selectOptions(screen.getByLabelText('Notifications'), 'off');
-  expect(screen.queryByText(/Label and archive/)).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Start sorting' }));
+it('waits for permission to skip the inbox and shows the new matches while editing', async () => {
+  const { user, review } = preview();
+  await user.click(button('Edit Customers'));
   expect(
-    screen.getByLabelText('Automatically label new inbox mail'),
-  ).not.toBeChecked();
-  expect(onStart).not.toHaveBeenCalled();
-
-  await user.click(screen.getByRole('button', { name: 'Continue to Google' }));
-
-  expect(onStart).toHaveBeenCalledWith({
-    names: Object.fromEntries(
-      review.labels
-        .filter((label) => label.key !== 'aviseringar')
-        .map((label) => [label.key, label.name]),
-    ),
-    choices: review.mails
-      .filter(
-        (mail) =>
-          mail.inInbox && mail.label !== null && mail.label !== 'aviseringar',
-      )
-      .map(({ id, label }) => ({ id, label })),
-    future: false,
+    screen.getByRole('radio', { name: 'Leave the inbox' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  const fetch = reply({
+    ...review,
+    labels: review.labels.map((label) => ({ ...label, canSkipInbox: true })),
+    mails: review.mails.map((mail) => ({ ...mail, labels: ['kunder'] })),
   });
+  await user.click(button('Add a rule'));
+  await user.type(screen.getByLabelText('Contains'), 'example');
+  expect(await screen.findByText(/Proposed timeline/)).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole('radio', { name: 'Leave the inbox' }),
+  ).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+it('confirms the inbox and leaving counts before applying', async () => {
+  const { user } = preview();
+  await user.click(button('Turn on sorting'));
+  expect(
+    await screen.findByText(/Label inbox messages now \(10\)/),
+  ).toBeVisible();
+  expect(screen.getByText(/1 will leave the inbox/)).toBeVisible();
+  expect(button('Turn on')).toBeEnabled();
 });
