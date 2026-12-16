@@ -4,19 +4,19 @@ import { themeCssVariables } from 'twenty-ui/theme';
 
 const StyledLinksContainer = styled.div`
   align-items: center;
-  color: ${themeCssVariables.font.color.tertiary};
+  color: ${themeCssVariables.font.color.secondary};
   display: flex;
-  flex-wrap: nowrap;
   font-size: ${themeCssVariables.font.size.sm};
   gap: ${themeCssVariables.spacing[2]};
   justify-content: center;
   max-width: 100%;
   text-align: center;
-  white-space: nowrap;
 
   & > a {
-    color: ${themeCssVariables.font.color.tertiary};
+    color: inherit;
+    overflow-wrap: break-word;
     text-decoration: none;
+    text-wrap: balance;
 
     &:hover {
       text-decoration: underline;
