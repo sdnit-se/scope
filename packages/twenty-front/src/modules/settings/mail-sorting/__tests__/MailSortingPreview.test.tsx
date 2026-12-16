@@ -1,11 +1,13 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { useMailSorting } from '@/settings/mail-sorting/useMailSorting';
 
-const preview = (automatic = false, sorted = false) => {
+const preview = (automatic = false, sorted = false, queue = false) => {
   const review = { ...getExampleReview(), previewId: 'fixture' };
+  if (queue)
+    review.mails[0] = { ...review.mails[0], labels: [], outcome: 'undecided' };
   review.mails[2].alreadySorted = sorted;
   review.labels[5].action = 'skipInbox';
   const status = { available: true, canLabel: true, automatic };
@@ -16,6 +18,8 @@ const preview = (automatic = false, sorted = false) => {
   return { review, user: userEvent.setup() };
 };
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const customer = () =>
+  screen.findByRole('button', { name: /^Customers/, pressed: false });
 const reply = (review: object) => {
   const fetch = jest
     .fn()
@@ -28,10 +32,10 @@ it('filters by label, explains a reply and offers to teach a correction once', a
   const { user, review } = preview(false, true);
   await user.click(button(/^Notifications/));
   expect(screen.queryByText(/Plan for March/)).not.toBeInTheDocument();
-  await user.click(button(/Order test devices/));
+  await user.click(button(/^Taskboard.*Order test devices/));
   expect(screen.getByText(/Someone may be asking/)).toBeVisible();
-  await user.click(button('Change label'));
-  await user.click(await screen.findByRole('menuitem', { name: 'Customers' }));
+  await user.click(button(/^Change label for .*Order test devices/));
+  await user.click(await customer());
   const labels = ['kunder'];
   const mails = review.mails.map((m, i) =>
     i < 4 ? { ...m, labels, skipsInbox: i > 0 } : m,
@@ -78,9 +82,9 @@ it('confirms the inbox and leaving counts before applying', async () => {
 it('applies a live correction in Gmail and keeps the project label second', async () => {
   const { user, review } = preview(true);
   const fetch = reply({ available: true, automatic: true });
-  await user.click(button(/Order test devices/));
-  await user.click(button('Change label'));
-  await user.click(await screen.findByRole('menuitem', { name: 'Customers' }));
+  await user.click(button(/^Taskboard.*Order test devices/));
+  await user.click(button(/^Change label for .*Order test devices/));
+  await user.click(await customer());
   expect(await screen.findByText(/Applied Customers in Gmail/)).toBeVisible();
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
     action: 'correct',
@@ -91,4 +95,26 @@ it('applies a live correction in Gmail and keeps the project label second', asyn
   expect(
     await screen.findByText(/New mail from taskboard.example gets Customers/),
   ).toBeVisible();
+});
+
+it('moves without opening, filters labels and advances to the next decision', async () => {
+  const { user } = preview(false, false, true);
+  await user.click(button(/^Needs a label/));
+  await user.keyboard('jj');
+  const next = button(/spring event/);
+  expect(next).toHaveFocus();
+  expect(screen.queryByRole('article')).toBeNull();
+  await user.keyboard('k{Enter}');
+  expect(screen.getByRole('article')).toBeVisible();
+  await user.keyboard('{Escape}l');
+  await user.type(await screen.findByRole('searchbox'), 'finan{Enter}');
+  await waitFor(() => expect(next).toHaveFocus());
+  expect(screen.getByText('Labelled Finance')).toBeVisible();
+  await user.keyboard('l');
+  await user.type(await screen.findByRole('searchbox'), '1');
+  expect(await screen.findByText(/All caught up/)).toBeVisible();
+  expect(screen.getByText('Labelled Customers')).toBeVisible();
+  await user.click(button('Undo'));
+  expect(button(/spring event/)).toBeVisible();
+  expect(button(/^Needs a label/)).toHaveTextContent('1');
 });

@@ -12,22 +12,23 @@ import {
 export const useDecisions = (initial: Review, { status, run }: Controls) => {
   const standard = defaults();
   const builtIn = (key: string) => standard.find((item) => item.key === key);
-  const [review, setReview] = useState(initial);
-  const [labels, setLabels] = useState<Label[]>(() =>
+  const [updated, setReview] = useState<Review>();
+  const review = updated ?? initial;
+  const [savedLabels, setLabels] = useState<Label[]>();
+  const labels =
+    savedLabels ??
     initial.labels.map(({ key, name, on, action }) => {
       const saved = initial.config?.labels.find((label) => label.key === key);
       if (saved && (saved.on || saved.name !== key)) return saved;
       return { key, name: builtIn(key)?.name ?? name, on, action };
-    }),
-  );
+    });
   const [draft, setDraft] = useState<Label>();
-  const [changes, setChanges] = useState(() =>
-    initial.mails.filter((m) => m.alreadySorted),
-  );
+  const [changes, setChanges] = useState<Mail[]>([]);
   const [offer, setOffer] = useState<{
     label: Label;
     domain?: string;
     message: string;
+    undo?: () => void;
   }>();
 
   const [error, setError] = useState('');
@@ -140,14 +141,29 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       skipsInbox: false,
     };
     setChanges([row, ...changes.filter((m) => m.id !== id)]);
-    if (removing || !previewId) return setOffer(undefined);
+
     const message = automatic
       ? t`Applied ${label.name} in Gmail. Kept in inbox.`
-      : t`Labelled ${label.name}`;
-    setOffer({ label, domain: fromAddress.split('@')[1], message });
+      : removing
+        ? t`Removed ${label.name}`
+        : t`Labelled ${label.name}`;
+    setOffer({
+      label,
+      domain: previewId && !removing ? fromAddress.split('@')[1] : undefined,
+      message,
+      undo: automatic
+        ? undefined
+        : () => {
+            setChanges(changes);
+            setOffer(undefined);
+          },
+    });
+    return true;
   };
   const rows = review.mails.map((mail) => {
-    const saved = changes.find((m) => m.id === mail.id);
+    const saved =
+      changes.find((m) => m.id === mail.id) ??
+      initial.mails.find((m) => m.id === mail.id && m.alreadySorted);
     if (!saved || saved.alreadySorted)
       return { ...(saved ?? mail), corrected: false };
     const labels = saved.labels.filter((key) =>

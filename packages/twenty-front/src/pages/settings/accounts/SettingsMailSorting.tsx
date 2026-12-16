@@ -1,5 +1,5 @@
 import { t } from '@lingui/core/macro';
-import { Suspense, use, useState } from 'react';
+import { Suspense, use, useEffect, useState } from 'react';
 import { SettingsPath } from 'twenty-shared/types';
 import { getSettingsPath } from 'twenty-shared/utils';
 import { Button, Skeleton } from 'twenty-ui/primitives';
@@ -15,6 +15,7 @@ import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import {
   type Controls,
+  type Review,
   load,
   read,
   useMailSorting,
@@ -24,17 +25,19 @@ import { feedback } from '@/settings/mail-sorting/mailSortingStyles';
 
 const Mailbox = ({ controls }: { controls: Controls }) => {
   const { preview, status, setPreview } = controls;
+  const [full, setFull] = useState<Review | null>();
+  useEffect(() => {
+    if (preview) void preview.data.then(setFull);
+  }, [preview]);
   const review = preview
-    ? use(preview.data)
+    ? full === undefined
+      ? (use(preview.first) ?? use(preview.data))
+      : full
     : status?.account
       ? null
       : getExampleReview();
   return review ? (
-    <MailSortingPreview
-      key={review.previewId}
-      review={review}
-      controls={controls}
-    />
+    <MailSortingPreview review={review} controls={controls} />
   ) : (
     <div className={feedback} role="alert">
       {preview
@@ -47,8 +50,7 @@ const Mailbox = ({ controls }: { controls: Controls }) => {
 
 const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
   const controls = useMailSorting(use(initial));
-  const { status, preview, setPreview, busy, run, notice, setDialog } =
-    controls;
+  const { status, preview, busy, run, notice } = controls;
   return (
     <SettingsPageLayout
       title={t`Mail sorting`}
@@ -60,13 +62,7 @@ const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
     >
       {notice && (
         <div className={feedback} role="status">
-          {notice}{' '}
-          {!!status?.undoCount && (
-            <Button
-              size="sm"
-              onClick={() => setDialog('undo')}
-            >{t`Undo`}</Button>
-          )}
+          {notice}
         </div>
       )}
       {status?.interrupted && (
@@ -89,24 +85,13 @@ const Page = ({ initial }: { initial: ReturnType<typeof load> }) => {
         <Suspense
           fallback={
             <div className={feedback}>
-              <p>
-                {t`Reading recent mail. This can take a minute. Nothing changes in Gmail.`}{' '}
-                <Button
-                  onClick={() => {
-                    preview?.request.abort();
-                    setPreview(undefined);
-                  }}
-                >{t`Cancel`}</Button>
-              </p>
-              {Array.from({ length: 14 }, (_, index) => (
-                <p key={index}>
-                  <Skeleton layout="block" height={24} />
-                </p>
-              ))}
+              {t`Reading recent mail. This can take a minute. Nothing changes in Gmail.`}
+              <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>
+              <Skeleton layout="block" height={32} />
             </div>
           }
         >
-          <Mailbox controls={controls} />
+          <Mailbox key={preview?.id} controls={controls} />
         </Suspense>
       )}
       {controls.dialog && controls.dialog !== 'start' && (

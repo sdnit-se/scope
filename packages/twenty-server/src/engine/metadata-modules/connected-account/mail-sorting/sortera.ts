@@ -81,6 +81,7 @@ export const sortera = async (
         account: string;
         config?: Config;
         since?: string;
+        limit?: number;
       }
     | { config: Config; mails: object[]; ask?: boolean },
   signal?: AbortSignal,
@@ -94,6 +95,7 @@ export const sortera = async (
         account: request.account,
         config: request.config,
         since: request.since,
+        limit: request.limit,
         accessToken: (await request.client.getAccessToken()).token,
       }
     : request;

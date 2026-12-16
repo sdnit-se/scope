@@ -78,7 +78,11 @@ export const send = async <Result>(
 export const load = () => send<Status>({ action: 'status' }).catch(() => null);
 export const read = () => {
   const request = new AbortController();
-  return { request, data: send<Review>({}, request).catch(() => null) };
+  const first = send<Review>({ limit: 8 }, request).catch(() => null);
+  const data = first
+    .then((sample) => (sample?.previewId ? sample : send<Review>({}, request)))
+    .catch(() => null);
+  return { request, first, data, id: crypto.randomUUID() };
 };
 
 export const useMailSorting = (initial: Status | null) => {
@@ -117,7 +121,7 @@ export const useMailSorting = (initial: Status | null) => {
       if (action === 'undo')
         setNotice(t`Sorting paused. Your label and inbox changes were kept.`);
       if (action === 'start' || action === 'confirm')
-        setNotice(t`Sorting saved. You can undo the changes in Gmail.`);
+        setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
       if (!['save', 'stop', 'correct'].includes(action))
@@ -141,6 +145,10 @@ export const useMailSorting = (initial: Status | null) => {
     run,
     preview,
     setPreview,
+    cancelRead: () => {
+      preview?.request.abort();
+      setPreview(undefined);
+    },
     dialog,
     setDialog,
   };
