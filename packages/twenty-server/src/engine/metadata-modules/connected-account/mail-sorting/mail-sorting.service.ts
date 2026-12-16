@@ -34,10 +34,11 @@ import {
   updatesSchema,
 } from './sortera';
 
+const evidence = z.looseObject({ mail: z.looseObject({ id: z.string() }) });
 const previewFields = {
   previewId: z.uuid(),
   config: configSchema,
-  mails: z.array(z.looseObject({})).max(200),
+  mails: z.array(evidence).max(200),
 };
 const corrections = z.array(key).max(100);
 const commandSchema = z.discriminatedUnion('action', [
@@ -104,7 +105,7 @@ export class MailSortingService {
         plan?.config && plan.account === connection?.account
           ? {
               id: plan.id,
-              count: plan.choices.length,
+              count: plan.choices.filter((m) => m.labels.length > 0).length,
               future: plan.future,
               leaving: plan.choices.filter((mail) => mail.skipsInbox).length,
             }
@@ -141,69 +142,55 @@ export class MailSortingService {
       )
         throw new ConflictException();
       if (command.action === 'correct') {
+        if (!preview.inbox.includes(command.id)) throw new ConflictException();
+      } else {
+        const { config, mails } = command;
+        const ids = mails.map((m) => m.mail.id);
         if (
-          !connection?.historyId ||
-          !connection.config ||
-          !preview.inbox.includes(command.id)
+          new Set(ids).size !== ids.length ||
+          ids.some((id) => !preview.ids?.includes(id))
         )
-          throw new ConflictException();
-        const { id, labels } = command;
-        const client = this.google.client(connection);
-        await gmailProfile(client, connection.account);
-        await updateLabels(
-          client,
-          connection,
-          {
-            config: connection.config,
-            choices: [{ id, labels, skipsInbox: false }],
-            correction: true,
-          },
-          this.store,
-          owner,
+          throw new BadRequestException();
+        const review = reviewSchema.parse(
+          await sortera({
+            config,
+            mails,
+            ask: command.action === 'start' || command.ask,
+          }),
         );
+        if (command.action === 'decide') {
+          await this.store.remember(owner, 'preview', preview, preview.id);
+          return review;
+        }
+        const { future, include, manual } = command;
+        const choices = include
+          ? review.mails.flatMap((mail) => {
+              if (!preview.inbox.includes(mail.id)) return [];
+              const labels = manual[mail.id];
+              if (Array.isArray(labels))
+                return [{ id: mail.id, labels, skipsInbox: false }];
+              return mail.labels.length ? [selection.parse(mail)] : [];
+            })
+          : [];
+        const enabled = new Set(
+          config.labels.filter((l) => l.on).map((l) => l.key),
+        );
+        if (
+          !enabled.size ||
+          review.unasked.length ||
+          (!future && !choices.length) ||
+          new Set(choices.map((c) => c.id)).size !== choices.length ||
+          choices.some((c) => c.labels.some((k) => !enabled.has(k)))
+        )
+          throw new BadRequestException();
+        const plan = { account: preview.account, config, choices, future };
+        await this.store.recall(owner, 'preview', true);
+        await this.store.recall(owner, 'plan', true);
+        if (connection?.scope !== 'modify')
+          return this.google.authorize(owner, connection, plan);
+        await this.apply(owner, connection, plan);
         return this.status(owner, connection);
       }
-      const { config, mails } = command;
-      const review = reviewSchema.parse(
-        await sortera({
-          config,
-          mails,
-          ask: command.action === 'start' || command.ask,
-        }),
-      );
-      if (command.action === 'decide') {
-        await this.store.remember(owner, 'preview', preview, preview.id);
-        return review;
-      }
-      const { future, include, manual } = command;
-      const choices = include
-        ? review.mails.flatMap((mail) => {
-            if (!preview.inbox.includes(mail.id)) return [];
-            const labels = manual[mail.id];
-            const choice = labels
-              ? { id: mail.id, labels, skipsInbox: false }
-              : selection.parse(mail);
-            return choice.labels.length ? [choice] : [];
-          })
-        : [];
-      const enabled = new Set(
-        config.labels.filter((l) => l.on).map((l) => l.key),
-      );
-      if (
-        !enabled.size ||
-        review.unasked.length ||
-        (!future && !choices.length) ||
-        new Set(choices.map((c) => c.id)).size !== choices.length ||
-        choices.some((c) => c.labels.some((k) => !enabled.has(k)))
-      )
-        throw new BadRequestException();
-      const plan = { account: preview.account, config, choices, future };
-      await this.store.recall(owner, 'preview', true);
-      await this.store.recall(owner, 'plan', true);
-      if (connection?.scope !== 'modify')
-        return this.google.authorize(owner, connection, plan);
-      await this.apply(owner, connection, plan);
-      return this.status(owner, connection);
     }
 
     if (
@@ -215,14 +202,19 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
-    if (command.action === 'save') {
-      if (!connection.historyId) throw new ConflictException();
+    if (command.action === 'save' || command.action === 'correct') {
+      const correction = command.action === 'correct';
+      const config = correction ? connection.config : command.config;
+      if (!connection.historyId || !config) throw new ConflictException();
+      const choices = correction
+        ? [{ id: command.id, labels: command.labels, skipsInbox: false }]
+        : [];
       const client = this.google.client(connection);
       await gmailProfile(client, connection.account);
       await updateLabels(
         client,
         connection,
-        { config: command.config, choices: [] },
+        { config, choices, correction },
         this.store,
         owner,
       );
@@ -326,7 +318,7 @@ export class MailSortingService {
         await updateLabels(
           client,
           connection,
-          { config, choices },
+          { config, choices, automatic: true },
           this.store,
           owner,
         );

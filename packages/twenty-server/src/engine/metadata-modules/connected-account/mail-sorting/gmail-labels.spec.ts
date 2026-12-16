@@ -1,7 +1,7 @@
 import { google } from 'googleapis';
 import { updateLabels } from './gmail-labels';
 import { MailSortingService } from './mail-sorting.service';
-import { type LabelChange, type SortingConnection } from './mail-sorting.store';
+import type { LabelChange, SortingConnection } from './mail-sorting.store';
 
 const owner = { userWorkspaceId: 'member', workspaceId: 'workspace' };
 const previewId = '180e2555-b0a2-42f3-8797-86411ad56321';
@@ -11,9 +11,8 @@ const label = {
   on: true,
   action: 'skipInbox' as const,
 };
-const config = {
-  labels: [label, { ...label, key: 'project', name: 'Project' }],
-};
+const project = { ...label, key: 'project', name: 'Project' };
+const config = { labels: [label, project] };
 const fixture = () => {
   const account = 'seller@example.test';
   const connection: SortingConnection = {
@@ -27,12 +26,9 @@ const fixture = () => {
   const receipts = new Map<string, LabelChange>();
   const store = {
     save: jest.fn(),
-    load: async () => connection,
+    load: () => connection,
     undoCount: () => receipts.size,
-    recall: (_: unknown, kind: string) =>
-      kind === 'preview'
-        ? { account, id: previewId, inbox: ['one'] }
-        : undefined,
+    recall: () => ({ account, id: previewId, inbox: ['one'] }),
     record: jest.fn(async (_: unknown, entry: LabelChange) => {
       receipts.set(entry.id, entry);
     }),
@@ -40,16 +36,15 @@ const fixture = () => {
       receipts.delete(entry.id);
     },
     recorded: async () =>
-      new Map([...receipts.keys()].map((id) => [id, undefined])),
-    corrected: jest.fn(),
+      new Map([...receipts].map(([id, e]) => [id, e.manual])),
     undoBatch: async () => [...receipts.values()],
   };
   const names = new Map([
-    ['L1', 'Renamed in Gmail'],
+    ['L1', 'Renamed'],
     ['L2', 'Project'],
-    ['L3', 'News'],
   ]);
   const mail = { id: 'one', historyId: '1', labelIds: ['INBOX', 'UNREAD'] };
+  const reject = jest.fn();
   const client = new google.auth.OAuth2({
     transporterOptions: {
       fetchImplementation: async (url, options) => {
@@ -58,21 +53,23 @@ const fixture = () => {
         if (path.endsWith('/profile'))
           return Response.json({ emailAddress: account });
         if (path.endsWith('/labels')) {
-          if (body.name)
-            return Response.json({ id: 'new', type: 'user', name: body.name });
-          return Response.json({
-            labels: Array.from(names, ([id, name]) => ({
-              id,
-              name,
-              type: 'user',
-            })),
-          });
+          if (body.name) {
+            const id = 'new' + names.size;
+            names.set(id, body.name);
+            return Response.json({ id, type: 'user', name: body.name });
+          }
+          const labels = Array.from(names, ([id, name]) => ({
+            id,
+            name,
+            type: 'user',
+          }));
+          return Response.json({ labels });
         }
-        if (options?.method === 'PATCH') {
+        if (options?.method === 'PATCH')
           names.set(path.split('/').pop()!, body.name);
-          return Response.json({});
-        }
         if (path.endsWith('/modify')) {
+          const status = reject();
+          if (status) return Response.json({}, { status });
           mail.labelIds = mail.labelIds
             .concat(body.addLabelIds)
             .filter((l) => !body.removeLabelIds.includes(l));
@@ -86,11 +83,11 @@ const fixture = () => {
   const choices = [
     { id: 'one', labels: ['news', 'project'], skipsInbox: true },
   ];
-  const apply = (settings = config) =>
+  const apply = (automatic = false) =>
     updateLabels(
       client,
       connection,
-      { config: settings, choices },
+      { config, choices, automatic },
       store,
       owner,
     );
@@ -99,7 +96,25 @@ const fixture = () => {
     store,
     google: { client: () => client },
   });
-  return { apply, undo, mail, store, names, connection, service };
+  const correct = (key = 'news') =>
+    service.command(owner, {
+      action: 'correct',
+      previewId,
+      id: 'one',
+      labels: [key],
+      skipsInbox: true,
+    });
+  return {
+    apply,
+    undo,
+    mail,
+    store,
+    names,
+    connection,
+    correct,
+    reject,
+    receipts,
+  };
 };
 
 it('labels newly starred mail without moving it', async () => {
@@ -114,58 +129,76 @@ it('does not write to Gmail if the journal fails', async () => {
   await expect(apply()).rejects.toThrow();
   expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
 });
-it('restores both labels and inbox after reading, preserving unrelated edits', async () => {
-  const { mail, apply, undo } = fixture();
+it('restores labels and inbox after reading, preserving unrelated edits', async () => {
+  const { mail, apply, undo, receipts } = fixture();
   await apply();
+  expect(receipts.get('one')?.manual).toEqual(['news', 'project']);
   expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
   mail.labelIds = ['L1', 'L2', 'STARRED'];
   mail.historyId = '3';
   await undo();
   expect(mail.labelIds).toEqual(['STARRED', 'INBOX']);
 });
-it.each([['L1'], ['L1', 'L2', 'INBOX']])(
-  'leaves a later label or inbox change alone (%s)',
-  async (...labels) => {
-    const { mail, apply, undo } = fixture();
-    await apply();
-    mail.labelIds = labels;
-    await undo();
-    expect(mail.labelIds).toEqual(labels);
-  },
-);
-it('renames by id, rolls back a failed save and ignores disabled labels', async () => {
-  const { names, store, apply, connection } = fixture();
-  const next = { labels: [{ ...label, name: 'Updates' }, config.labels[1]] };
-  store.save.mockRejectedValueOnce(new Error());
-  await expect(apply(next)).rejects.toThrow();
-  expect(names.get('L1')).toBe('Renamed in Gmail');
-  expect(connection.config).toEqual(config);
-  await apply(next);
-  expect([...names.values()]).toEqual(['Updates', 'Project', 'News']);
-  names.delete('L1');
-  await apply({
-    labels: [label, { ...config.labels[1], name: 'Disabled', on: false }],
-  });
-  expect(connection.labelIds?.news).toBe('new');
-  expect(names.get('L2')).toBe('Project');
+it.each([
+  ['L1'],
+  ['L1', 'L2', 'INBOX'],
+  ['L1', 'L2', 'TRASH'],
+  ['L1', 'L2', 'SPAM'],
+])('leaves protected mail alone: %j', async (...labels) => {
+  const { mail, apply, undo } = fixture();
+  await apply();
+  mail.labelIds = labels;
+  await undo();
+  expect(mail.labelIds).toEqual(labels);
 });
-it.each([false, true])(
-  'can undo a live correction even if the final receipt fails (failure %s)',
-  async (failure) => {
-    const { service, mail, undo, store } = fixture();
-    if (failure) store.corrected.mockRejectedValueOnce(new Error());
-    const write = service.command(owner, {
-      action: 'correct',
-      previewId,
-      id: 'one',
-      labels: ['news'],
-      skipsInbox: true,
-    });
-    if (failure) await expect(write).rejects.toThrow();
-    else await write;
+it.each([403, 503])('forgets only definitive refusals (%i)', async (status) => {
+  const { reject, receipts, correct, mail, undo } = fixture();
+  reject.mockReturnValueOnce(status);
+  await expect(correct()).rejects.toThrow();
+  expect(receipts.size).toBe(status === 403 ? 0 : 1);
+  if (status === 403) await correct();
+  mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
+  await undo();
+  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+});
+it.each([true, false])(
+  'keeps a correction through automatic sorting (already labelled %s)',
+  async (existing) => {
+    const { mail, correct, apply, receipts, undo } = fixture();
+    if (existing) mail.labelIds.push('L1');
+    await correct();
+    await apply(true);
+    expect(receipts.get('one')?.manual).toEqual(['news']);
     expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
-    expect(store.corrected).toHaveBeenCalledWith(owner, 'one', ['news']);
     await undo();
-    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+    expect(mail.labelIds.includes('L1')).toBe(existing);
   },
 );
+it.each(['unknown', 'news'])(
+  'checks the key and mail before creating labels for %s',
+  async (key) => {
+    const { names, correct, mail, store } = fixture();
+    names.delete('L1');
+    if (key === 'news') mail.labelIds = [];
+    await expect(correct(key)).rejects.toThrow();
+    expect(names.size).toBe(1);
+    expect(store.save).not.toHaveBeenCalled();
+  },
+);
+it('adopts by exact name after a failed save without numbering a second label', async () => {
+  const { names, store, apply, connection } = fixture();
+  names.delete('L1');
+  store.save.mockRejectedValueOnce(new Error());
+  await expect(apply()).rejects.toThrow();
+  await apply();
+  expect([...names.values()]).toEqual(['Project', 'News']);
+  expect(connection.labelIds?.news).toBe('new1');
+});
+it('only a settings change restores enabled names by id', async () => {
+  const { apply, names, connection } = fixture();
+  await apply(true);
+  expect(names.get('L1')).toBe('Renamed');
+  connection.config = { labels: [{ ...label, on: false }, project] };
+  await apply();
+  expect(names.get('L1')).toBe('News');
+});

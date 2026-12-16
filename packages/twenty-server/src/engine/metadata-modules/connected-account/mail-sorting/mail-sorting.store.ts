@@ -24,6 +24,7 @@ export type LabelChoice = { id: string; labels: string[]; skipsInbox: boolean };
 export type LabelChange = {
   id: string;
   added: string[];
+  manual?: string[];
   archived: boolean;
   historyId: string;
 };
@@ -51,6 +52,7 @@ type Temporary = {
     id: string;
     account: string;
     inbox: string[];
+    ids: string[];
   };
   consent: {
     id: string;
@@ -187,21 +189,13 @@ export class MailSortingStore {
     return done;
   }
 
-  async corrected(
+  async record(
     { userWorkspaceId }: MailboxOwner,
-    id: string,
-    keys: string[],
+    { id, historyId, ...change }: LabelChange,
   ) {
     await this.members.sql`
-      UPDATE scope.sortera_label SET label_id = (label_id::jsonb || ${JSON.stringify({ manual: keys })}::jsonb)::text
-      WHERE member = ${userWorkspaceId} AND message_id = ${id}
-    `;
-  }
-
-  async record({ userWorkspaceId }: MailboxOwner, change: LabelChange) {
-    await this.members.sql`
       INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
-      VALUES (${userWorkspaceId}, ${change.id}, ${JSON.stringify({ added: change.added, archived: change.archived })}, ${change.historyId})
+      VALUES (${userWorkspaceId}, ${id}, ${JSON.stringify(change)}, ${historyId})
     `;
   }
 
