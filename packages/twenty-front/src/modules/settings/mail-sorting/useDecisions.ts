@@ -1,5 +1,5 @@
 import { t } from '@lingui/core/macro';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { defaults, descriptions } from './getExampleReview';
 import {
   type Review,
@@ -33,9 +33,9 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     message: string;
     undo?: () => void;
   }>();
-
   const [error, setError] = useState('');
   const [pending, setPending] = useState<AbortController>();
+  useEffect(() => () => pending?.abort(), [pending]);
   const { previewId } = initial;
   const input = { previewId, mails: review.mails.map((m) => m.evidence) };
   const replace = (label: Label) =>
@@ -68,7 +68,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
         await new Promise((resolve) => setTimeout(resolve, 240));
       if (request.signal.aborted) return;
       const body = { action: 'decide', ...input, config, ask };
-      const data = await send<Review>(body);
+      const data = await send<Review>(body, request.signal);
       if (request.signal.aborted) return;
       if (
         !save &&
@@ -111,35 +111,24 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
   const close = (save: boolean, remove = false) => {
     if (!draft) return;
     if (!save) setDraft(undefined);
-    void decide(
-      !save
-        ? labels
-        : remove
-          ? labels.filter((item) => item.key !== draft.key)
-          : replace(clean(draft)),
-      false,
-      save,
-    );
+    const next = remove
+      ? labels.filter((l) => l.key !== draft.key)
+      : replace(clean(draft));
+    void decide(save ? next : labels, false, save);
   };
-  const automatic = status?.automatic;
+  const live = status?.automatic;
   const correct = async (mail: Mail, label: Label) => {
-    const { id, labels, fromAddress } = mail;
-    const removing = labels.includes(label.key);
-    const keys = removing
-      ? labels.filter((key) => key !== label.key)
+    const { id, labels: previous, fromAddress } = mail;
+    const removing = previous.includes(label.key);
+    const labels = removing
+      ? previous.filter((key) => key !== label.key)
       : own(label.key)
-        ? [...labels, label.key]
-        : [label.key, ...labels.filter(own)];
-    if (automatic && !(await run('correct', { previewId, id, labels: keys })))
-      return;
-    const row = {
-      ...mail,
-      labels: keys,
-      alreadySorted: automatic,
-      skipsInbox: false,
-    };
+        ? [...previous, label.key]
+        : [label.key, ...previous.filter(own)];
+    if (live && !(await run('correct', { previewId, id, labels }))) return;
+    const row = { ...mail, labels, alreadySorted: live, skipsInbox: false };
     setChanges([row, ...changes.filter((m) => m.id !== id)]);
-    const message = automatic
+    const message = live
       ? t`Applied ${label.name} in Gmail. Kept in inbox.`
       : removing
         ? t`Removed ${label.name}`
@@ -154,7 +143,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       label,
       sender: previewId && !removing ? sender : undefined,
       message,
-      undo: automatic ? undefined : undo,
+      undo: live ? undefined : undo,
     });
     return true;
   };
@@ -195,7 +184,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     ).length;
     setOffer({
       label,
-      message: automatic
+      message: live
         ? t`New mail from ${sender} gets ${label.name}.`
         : t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
     });
@@ -208,26 +197,16 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     config: { model: initial.config?.model, labels },
     manual: Object.fromEntries(corrected),
   };
+  const editor = { draft, setDraft, change, close, current, invalid, error };
+  const inbox = { rows, review, correct, offer, setOffer, teach, own };
   return {
     standard,
-    own,
-    rows,
-    review,
-    draft,
-    setDraft,
-    change,
-    close,
-    correct,
-    offer,
-    setOffer,
-    teach,
+    ...editor,
+    ...inbox,
     start,
     check: () => decide(labels, true),
     existing: labels.some((l) => l.key === draft?.key),
-    current,
-    invalid,
     waiting: !!pending,
-    error,
     description: draft && descriptions()[draft.key],
   };
 };

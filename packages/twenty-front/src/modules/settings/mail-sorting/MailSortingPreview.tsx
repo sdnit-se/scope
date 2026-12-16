@@ -4,21 +4,7 @@ import { doNotTranslate } from 'twenty-shared/i18n';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Input } from 'twenty-ui/primitives';
 import { Dropdown, ListItemButton } from 'twenty-ui/components';
-import {
-  IconArchive,
-  IconCircleOff,
-  IconPoint,
-  IconCheck,
-  IconDotsVertical,
-  IconExternalLink,
-  IconHelpCircle,
-  IconInbox,
-  IconPlus,
-  IconSearch,
-  IconShield,
-  IconTag,
-  IconX,
-} from 'twenty-ui/icon';
+import * as Icons from 'twenty-ui/icon';
 import { themeCssVariables as theme } from 'twenty-ui/theme';
 import type { Mail, Label, Review, Controls } from './useMailSorting';
 import { Confirmation } from './MailSortingConnection';
@@ -121,6 +107,8 @@ export const MailSortingPreview = ({
   const example = !initial.previewId && !sample;
   const live = status?.automatic;
   const queue = '/needs';
+  const [expanded, expand] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string>();
@@ -133,8 +121,15 @@ export const MailSortingPreview = ({
   const buttons = () =>
     list.current?.querySelectorAll<HTMLButtonElement>('[data-mail]');
   const search = useRef<HTMLInputElement>(null);
+  const folders: Record<string, string> = {
+    '': t`Inbox`,
+    [queue]: t`Needs a label`,
+    '/sorted': t`Already sorted`,
+    '/gone': t`Leaves the inbox`,
+    '/none': t`No label`,
+  };
   const name = (key: string) =>
-    labels.find((item) => item.key === key)?.name ?? key;
+    folders[key] ?? labels.find((item) => item.key === key)?.name ?? key;
 
   const match = (mail: (typeof rows)[number], key: string) => {
     const unsure =
@@ -168,6 +163,8 @@ export const MailSortingPreview = ({
   };
   const select = (key: string) => {
     if (!key) setQuery('');
+    if (expanded) toggle.current?.focus();
+    expand(false);
     setFilter(key);
     setOpen(undefined);
     setMenu(undefined);
@@ -186,8 +183,9 @@ export const MailSortingPreview = ({
     setQuery('');
     select(label.key);
   };
-  const apply = async (label: Label) => {
-    if (!menu || busy || (live && menu.mail.labels.includes(label.key))) return;
+  const apply = async (label?: Label) => {
+    if (!label || !menu || busy) return;
+    if (live && menu.mail.labels.includes(label.key)) return;
     const at = shown.findIndex((mail) => mail.id === menu.mail.id);
     setMenu(undefined);
     if (!(await decisions.correct(menu.mail, label))) return;
@@ -207,15 +205,13 @@ export const MailSortingPreview = ({
         search.current?.blur();
         return;
       }
-      if (
-        target.closest(
-          'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]',
-        )
-      )
-        return;
+      const ignore =
+        'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]';
+      if (target.closest(ignore)) return;
       const items = Array.from(buttons() ?? []);
       const row = target.closest('.line');
-      if (key === '/') search.current?.focus();
+      if (expanded && key === 'Escape') select(filter);
+      else if (key === '/') search.current?.focus();
       else if (key === 'Escape') setOpen(undefined);
       else if (key === labelKey.toLowerCase() && row)
         row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.click();
@@ -229,36 +225,31 @@ export const MailSortingPreview = ({
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
   });
-  const badge = (n: number) => (
-    <span className="count" key={n}>
-      {n}
-    </span>
-  );
-  const rail = (
-    key: string,
-    text: string,
-    icon: React.ReactNode,
-    label?: Label,
-  ) => (
-    <div className="rail" key={key}>
-      <ListItemButton
-        active={key === filter}
-        startIcon={review.unasked.includes(key) ? <IconHelpCircle /> : icon}
-        description={badge(count(key))}
-        descriptionPlacement="end"
-        onClick={() => select(key)}
-      >
-        {text}
-      </ListItemButton>
-      {label &&
-        initial.previewId &&
-        tool(t`Edit ${text}`, <IconDotsVertical size={14} />, () =>
-          edit(label),
-        )}
-    </div>
-  );
+  const rail = (key: string, icon: React.ReactNode, label?: Label) => {
+    const text = name(key);
+    const total = count(key);
+    const unasked = review.unasked.includes(key);
+    return (
+      <div className="rail" key={key}>
+        <ListItemButton
+          active={key === filter}
+          startIcon={unasked ? <Icons.IconHelpCircle /> : icon}
+          description={<span key={total}>{total}</span>}
+          descriptionPlacement="end"
+          onClick={() => select(key)}
+        >
+          {text}
+        </ListItemButton>
+        {label &&
+          initial.previewId &&
+          tool(t`Edit ${text}`, <Icons.IconDotsVertical size={14} />, () =>
+            edit(label),
+          )}
+      </div>
+    );
+  };
   const dot = (key: string) => (
-    <IconPoint
+    <Icons.IconPoint
       style={{ color: theme.color[decisions.standard[key]?.color ?? 'sky'] }}
       fill="currentColor"
     />
@@ -267,7 +258,7 @@ export const MailSortingPreview = ({
   return (
     <div className={mailSorting}>
       <header>
-        <IconShield size={16} />
+        <Icons.IconShield size={16} />
         <span role="status">
           {sample
             ? t`Reading more mail. You can already look around.`
@@ -299,20 +290,30 @@ export const MailSortingPreview = ({
             {example ? t`Connect Gmail` : t`Turn on sorting`}
           </Button>
         )}
+        <Button
+          data-folders=""
+          ref={toggle}
+          aria-expanded={expanded}
+          fullWidth
+          endIcon={<Icons.IconChevronDown />}
+          onClick={() => expand(!expanded)}
+        >
+          {name(filter)} · {count(filter)}
+        </Button>
       </header>
-      <nav>
-        {rail('', t`Inbox`, <IconInbox />)}
-        {rail(queue, t`Needs a label`, <IconHelpCircle />)}
-        {live && rail('/sorted', t`Already sorted`, <IconCheck />)}
-        {rail('/gone', t`Leaves the inbox`, <IconArchive />)}
+      <nav className={expanded ? 'open' : undefined}>
+        {rail('', <Icons.IconInbox />)}
+        {rail(queue, <Icons.IconHelpCircle />)}
+        {live && rail('/sorted', <Icons.IconCheck />)}
+        {rail('/gone', <Icons.IconArchive />)}
         <section>
           {t`Labels`}
           {initial.previewId &&
-            tool(t`New label`, <IconPlus size={15} />, () => edit())}
+            tool(t`New label`, <Icons.IconPlus size={15} />, () => edit())}
         </section>
         {labels.map((label) => (
           <Fragment key={label.key}>
-            {rail(label.key, label.name, dot(label.key), label)}
+            {rail(label.key, dot(label.key), label)}
             {!sample && !draft && review.unasked.includes(label.key) && (
               <Button
                 size="sm"
@@ -322,12 +323,12 @@ export const MailSortingPreview = ({
             )}
           </Fragment>
         ))}
-        {rail('/none', t`No label`, <IconCircleOff />)}
+        {rail('/none', <Icons.IconCircleOff />)}
         <small>{t`Sortera and Cloudflare’s Clef read senders, subjects and snippets. Attachments are never read.`}</small>
       </nav>
       <main>
         <section>
-          <IconSearch size={16} />
+          <Icons.IconSearch size={16} />
           <Input
             ref={search}
             variant="plain"
@@ -402,7 +403,7 @@ export const MailSortingPreview = ({
                     shortcut={choose ? [labelKey] : undefined}
                     aria-keyshortcuts={editable ? labelKey : undefined}
                     color={choose ? 'accent' : 'neutral'}
-                    startIcon={choose ? <IconTag /> : icon}
+                    startIcon={choose ? <Icons.IconTag /> : icon}
                     onClick={(event) => {
                       setTerm('');
                       setMenu({ mail, anchor: event.currentTarget });
@@ -421,10 +422,16 @@ export const MailSortingPreview = ({
                   </Button>
                   <span>
                     {skipsInbox && (
-                      <IconArchive size={14} aria-label={t`Leaves the inbox`} />
+                      <Icons.IconArchive
+                        size={14}
+                        aria-label={t`Leaves the inbox`}
+                      />
                     )}
                     {mail.alreadySorted && (
-                      <IconCheck size={14} aria-label={t`Already sorted`} />
+                      <Icons.IconCheck
+                        size={14}
+                        aria-label={t`Already sorted`}
+                      />
                     )}
                   </span>
                   <time>{shortDate(date, group)}</time>
@@ -437,7 +444,7 @@ export const MailSortingPreview = ({
                         <Button
                           size="sm"
                           variant="link"
-                          endIcon={<IconExternalLink />}
+                          endIcon={<Icons.IconExternalLink />}
                           target="_blank"
                           rel="noreferrer"
                           href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(status?.account ?? '')}#all/${encodeURIComponent(mail.threadId)}`}
@@ -482,11 +489,8 @@ export const MailSortingPreview = ({
               const { key, ctrlKey, altKey, metaKey } = event;
               if (term || ctrlKey || altKey || metaKey) return;
               if (!/^[1-9]$/.test(key)) return;
-              const label = options.at(Number(key) - 1);
-              if (label) {
-                event.preventDefault();
-                void apply(label);
-              }
+              event.preventDefault();
+              void apply(options[Number(key) - 1]);
             }}
           >
             <Dropdown.Search
@@ -517,7 +521,7 @@ export const MailSortingPreview = ({
             )}
             {!example && !term && (
               <Dropdown.ActionItem
-                startIcon={<IconPlus />}
+                startIcon={<Icons.IconPlus />}
                 onClick={() => edit()}
               >{t`New label`}</Dropdown.ActionItem>
             )}
@@ -536,7 +540,7 @@ export const MailSortingPreview = ({
               onClick={() => void decisions.teach()}
             >{t`Always for mail from ${offer.sender}`}</Button>
           )}
-          {tool(t`Close`, <IconX size={14} />, () =>
+          {tool(t`Close`, <Icons.IconX size={14} />, () =>
             decisions.setOffer(undefined),
           )}
         </section>

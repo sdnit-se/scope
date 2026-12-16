@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { SettingsMailSorting } from '~/pages/settings/accounts/SettingsMailSorting';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
@@ -122,5 +123,44 @@ it('moves without opening, filters labels and advances to the next decision', as
   ).toBeVisible();
   await user.click(button('Undo'));
   expect(button(/spring event/)).toBeVisible();
-  expect(button(/^Needs a label/)).toHaveTextContent('1');
+  expect(button(/^Needs a label 1$/)).toBeVisible();
+});
+
+jest.mock('@/settings/components/layout/SettingsPageLayout', () => ({
+  SettingsPageLayout: ({ children }: React.PropsWithChildren) => children,
+}));
+jest.mock('@/ui/utilities/state/jotai/hooks/useAtomStateValue', () => ({
+  useAtomStateValue: () => ({
+    userWorkspaceId: 'seller',
+    data: { clientConfig: { isMailSortingConfigured: true } },
+  }),
+}));
+
+it('starts one status and one two-stage preview per mount despite rerenders', async () => {
+  let reply: (data: object) => void;
+  const fetch = jest.fn(async (_url: string, _init: RequestInit) => {
+    const data = await new Promise<object>((resolve) => {
+      reply = resolve;
+    });
+    return { ok: true, json: async () => data };
+  });
+  Object.assign(globalThis, { fetch });
+  for (let i = 0; i < 2; i++) {
+    const page = render(<SettingsMailSorting />, { reactStrictMode: true });
+    const review = getExampleReview();
+    const full = { ...review, previewId: 'full' };
+    const responses = [{ account: 'seller' }, review, full];
+    for (const [index, data] of responses.entries()) {
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(index + 1));
+      page.rerender(<SettingsMailSorting />);
+      if (i === 0 || data !== full) await act(async () => reply(data));
+    }
+    const bodies = fetch.mock.calls.map(([, init]) =>
+      JSON.parse(String(init.body)),
+    );
+    expect(bodies).toEqual([{ action: 'status' }, { limit: 8 }, {}]);
+    page.unmount();
+    expect(fetch.mock.calls[2][1].signal?.aborted).toBe(true);
+    fetch.mockClear();
+  }
 });

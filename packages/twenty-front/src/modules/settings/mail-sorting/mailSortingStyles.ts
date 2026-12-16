@@ -4,14 +4,14 @@ import { themeCssVariables as theme } from 'twenty-ui/theme';
 export const mailSorting = css`
   --quiet: ${theme.font.color.tertiary};
   color: ${theme.font.color.secondary};
+  container-type: inline-size;
   display: grid;
   flex: 1;
   font-size: ${theme.font.size.md};
   gap: 16px;
-  grid-template-columns: 186px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid: auto minmax(0, 1fr) / 186px minmax(0, 1fr);
   min-height: 0;
-  padding: 16px 24px 0;
+  padding: 16px clamp(8px, 5% - 12px, 24px) 0;
   & :is(header, section, .rail) {
     align-items: center;
     display: flex;
@@ -43,8 +43,13 @@ export const mailSorting = css`
     font-weight: 500;
     margin: 12px 0 4px 5px;
   }
-  & .rail:not(:hover):not(:focus-within) > button + button {
-    opacity: 0;
+  @container (width > 720px) {
+    & [data-folders] {
+      display: none;
+    }
+    & .rail:not(:hover):not(:focus-within) > button + button {
+      opacity: 0;
+    }
   }
   & nav small {
     line-height: 1.45;
@@ -95,13 +100,12 @@ export const mailSorting = css`
   & [data-mail] > span > span {
     width: 100%;
   }
-  & .summary {
+  & :is(.tags, .summary) {
     display: grid;
+  }
+  & .summary {
     grid-template-columns: min(42%, 132px) minmax(0, 1fr);
     gap: 8px;
-  }
-  & .tags {
-    display: grid;
   }
   & .tags > span {
     grid-area: 1 / 1;
@@ -128,7 +132,7 @@ export const mailSorting = css`
     background: ${theme.background.secondary};
     line-height: 1.45;
     overflow-wrap: anywhere;
-    padding: 6px 12px 10px min(23%, 150px);
+    padding: 6px 12px 10px clamp(10px, 100% - 480px, 150px);
   }
   & > section {
     background: ${theme.background.secondary};
@@ -142,7 +146,7 @@ export const mailSorting = css`
     & .line:active {
       background: ${theme.background.tertiary};
     }
-    & :is(article, section[role='status'], .count) {
+    & :is(article, section[role='status'], .rail span:last-child > span) {
       animation: appear 130ms ease-out;
     }
     @keyframes appear {
@@ -152,15 +156,41 @@ export const mailSorting = css`
       }
     }
   }
-  @media (max-width: 850px) {
-    padding: 8px;
-    gap: 8px;
-    grid-template-columns: 145px minmax(0, 1fr);
-    & :is(main small, .line em) {
+  @container (max-width: 720px) {
+    & :is(header, section[role='status']) {
+      flex-wrap: wrap;
+    }
+    & :is(nav, main, section[role='status']):not(:has(~ section)) {
+      margin-bottom: 72px;
+    }
+    & :is(nav, main) {
+      grid-column: 1/-1;
+    }
+    & :is(main small, .line em, nav:not(.open), nav.open + main) {
       display: none;
     }
-    & article {
-      padding: 10px;
+    & .line {
+      grid-template-columns: minmax(0, 1fr) 46% 16px;
+    }
+    & time {
+      grid-area: 2/2/3/4;
+    }
+    & .line > span {
+      grid-area: 1/3;
+    }
+    & [data-mail] + button {
+      grid-area: 1/2;
+      justify-self: end;
+    }
+    & .summary > :first-child {
+      width: 50%;
+    }
+    & [data-mail] {
+      grid-area: 1/1/3/-1;
+      height: 56px;
+    }
+    & .summary {
+      grid-template-columns: calc(100% - 48px);
     }
   }
 `;
