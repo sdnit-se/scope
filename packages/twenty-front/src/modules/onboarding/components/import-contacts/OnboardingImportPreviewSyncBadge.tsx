@@ -1,3 +1,4 @@
+import { APP_NAME } from '@/app/constants/AppName';
 import { styled } from '@linaria/react';
 import { IconArrowRight, IconGoogle, IconMicrosoft } from 'twenty-ui/icon';
 import { themeCssVariables, useTheme } from 'twenty-ui/theme';
@@ -49,8 +50,7 @@ const StyledDivider = styled.div`
   width: 1px;
 `;
 
-const StyledTwentyLogo = styled.img`
-  border-radius: ${themeCssVariables.border.radius.xs};
+const StyledScopeLogo = styled.img`
   height: ${SYNC_BADGE_LOGO_SIZE}px;
   width: ${SYNC_BADGE_LOGO_SIZE}px;
 `;
@@ -69,7 +69,7 @@ export const OnboardingImportPreviewSyncBadge = () => {
           color={themeCssVariables.font.color.tertiary}
         />
       </StyledArrow>
-      <StyledTwentyLogo src="/images/integrations/twenty-logo.svg" alt="" />
+      <StyledScopeLogo src="/images/scope/mark.svg" alt={APP_NAME} />
     </StyledBadge>
   );
 };

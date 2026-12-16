@@ -73,7 +73,7 @@ async fn admit(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
     if bearer.is_some_and(|token| token.starts_with("sess_")) {
         return refused(Refusal::new(
             "auth.refused",
-            "A Twenty session is accepted only as its cookie, not as a bearer token.",
+            "A Scope session is accepted only as its cookie, not as a bearer token.",
         ));
     }
     let token = match (bearer, cookie) {
@@ -81,13 +81,13 @@ async fn admit(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
         (None, Some((_, false))) => {
             return refused(Refusal::new(
                 "forbidden",
-                "Twenty's session cookie is accepted only from Scope's own origin.",
+                "The session cookie is accepted only from Scope's own origin.",
             ));
         }
         (None, None) => {
             return refused(Refusal::new(
                 "auth.refused",
-                "Send a Twenty session token or API key as a bearer token.",
+                "Send a Scope session token or API key as a bearer token.",
             ));
         }
     };
@@ -181,7 +181,7 @@ impl ServerHandler for Mcp {
         let input = Value::Object(request.arguments.unwrap_or_default());
         let answer = match actor {
             Some(actor) => self.0.call(actor.clone(), &request.name, input).await,
-            None => Err(Refusal::new("auth.refused", "Send a Twenty session token or API key.")),
+            None => Err(Refusal::new("auth.refused", "Send a Scope session token or API key.")),
         };
         Ok(match answer {
             Ok(answer) => {

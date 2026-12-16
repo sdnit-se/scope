@@ -89,7 +89,7 @@ describe('getSettingsApplicationsTableRowItems', () => {
 
     expect(standardRowItem).toMatchObject({
       name: 'Standard',
-      description: 'The base data model every Twenty workspace runs on.',
+      description: 'The base data model every Scope workspace runs on.',
     });
     expect(customRowItem).toMatchObject({
       name: 'Custom',

@@ -1,3 +1,4 @@
+import { APP_NAME } from '@/app/constants/AppName';
 import { ONBOARDING_CONTENT_BLOCK_WIDTH } from '@/onboarding/constants/OnboardingContentBlockWidth';
 import { styled } from '@linaria/react';
 import { useLingui } from '@lingui/react/macro';
@@ -55,12 +56,8 @@ const StyledRightSide = styled(StyledSide)`
   padding-left: ${themeCssVariables.spacing[1]};
 `;
 
-const StyledLogo = styled.div`
-  background-image: url('/images/integrations/twenty-logo.svg');
-  background-size: cover;
+const StyledLogo = styled.img`
   height: ${themeCssVariables.spacing[6]};
-  opacity: 0.4;
-  width: ${themeCssVariables.spacing[6]};
 `;
 
 type OnboardingHeaderProps = {
@@ -92,7 +89,7 @@ export const OnboardingHeader = ({
         )}
       </StyledLeftSide>
       <StyledCenter>
-        <StyledLogo />
+        <StyledLogo src="/images/scope/scope.svg" alt={APP_NAME} />
       </StyledCenter>
       <StyledRightSide>{rightComponent}</StyledRightSide>
     </StyledHeader>

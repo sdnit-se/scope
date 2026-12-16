@@ -552,6 +552,7 @@ export class TwoFactorAuthenticationRecoveryService {
       subject: msg`A two-factor authentication recovery code was generated for you`,
       buildEmailTemplate: () =>
         TwoFactorAuthenticationRecoveryCodeIssuedEmail({
+          serverUrl: this.twentyConfigService.get('SERVER_URL'),
           actorName:
             `${actor.firstName} ${actor.lastName}`.trim() || actor.email,
           workspaceDisplayName: targetUserWorkspace.workspace.displayName ?? '',
@@ -576,6 +577,7 @@ export class TwoFactorAuthenticationRecoveryService {
       subject: msg`Your two-factor authentication was reset`,
       buildEmailTemplate: () =>
         TwoFactorAuthenticationResetEmail({
+          serverUrl: this.twentyConfigService.get('SERVER_URL'),
           workspaceDisplayName: workspaceDisplayName ?? '',
           locale,
         }),

@@ -184,6 +184,7 @@ export class AdminPanelServerAdminService {
         Array.from(recipientsByLocale.entries()).map(
           async ([locale, recipients]) => {
             const emailTemplate = ServerAdminAccessChangedEmail({
+              serverUrl: this.twentyConfigService.get('SERVER_URL'),
               actorName,
               targetName,
               targetEmail: targetUser.email,

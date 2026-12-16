@@ -74,9 +74,11 @@ impl Rights {
             return None;
         }
         let sentence = if self.row_restricted.iter().any(|name| name == object) {
-            format!("Your role has row-level permissions on {object}. Open it in Twenty.")
+            format!(
+                "Your role has row-level permissions on {object}. Open it in the full workspace."
+            )
         } else {
-            format!("Your role in Twenty may not read {object}.")
+            format!("Your role may not read {object}.")
         };
         Some(Refusal::new("forbidden", sentence))
     }
