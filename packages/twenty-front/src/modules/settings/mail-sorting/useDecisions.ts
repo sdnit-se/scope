@@ -94,6 +94,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
         setDraft(undefined);
       }
       setReview(data);
+      return true;
     } catch {
       if (!request.signal.aborted)
         setError(t`Could not update the preview. Try again.`);
@@ -141,11 +142,12 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     const domain = mail.fromAddress.split('@')[1];
     setOffer(!removing && domain ? { id: mail.id, label, domain } : undefined);
   };
-  const teach = () => {
+  const teach = async () => {
     if (!offer) return;
     const { label, id, domain } = offer;
     const when = label.when ?? [];
-    void decide(
+    setOffer(undefined);
+    const applied = await decide(
       replace({
         ...label,
         when: [...when, { field: 'from', contains: '@' + domain }],
@@ -153,10 +155,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       false,
       true,
     );
-    const remaining = { ...manual };
-    delete remaining[id];
-    setManual(remaining);
-    setOffer(undefined);
+    if (applied) setManual((current) => ({ ...current, [id]: undefined }));
   };
   const rows = review.mails.map((mail) => {
     const keys = manual[mail.id]?.filter((key) =>

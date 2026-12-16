@@ -14,6 +14,7 @@ import { panel } from './mailSortingStyles';
 
 type LabelPanelProps = {
   label: Label;
+  existing: boolean;
   description?: string;
   canSkip: boolean;
   hits: number;
@@ -25,6 +26,7 @@ type LabelPanelProps = {
 };
 export const LabelPanel = ({
   label,
+  existing,
   description,
   canSkip,
   hits,
@@ -172,12 +174,14 @@ export const LabelPanel = ({
                   {t`Use this label`}
                 </label>
               ) : (
-                <small>{t`Deleting this label leaves Gmail unchanged.`}</small>
+                existing && (
+                  <small>{t`Deleting this label leaves Gmail unchanged.`}</small>
+                )
               )}
               {invalid && <div role="alert">{invalid}</div>}
             </Dialog.Body>
             <Dialog.Footer>
-              {!description && (
+              {!description && existing && (
                 <Button
                   color="danger"
                   onClick={() => close(true, true)}

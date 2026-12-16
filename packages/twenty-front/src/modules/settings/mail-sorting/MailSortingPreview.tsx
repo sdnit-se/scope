@@ -78,7 +78,7 @@ const reasonToKeep = (mail: Mail) => {
   if (mail.held === 'unproven')
     return t`Not enough evidence to archive this safely.`;
 
-  return t`Stays in the inbox.`;
+  return t`Another label keeps this message in the inbox.`;
 };
 
 const dateGroup = (date: Date) => {
@@ -388,7 +388,7 @@ export const MailSortingPreview = ({
                     {keys.map((key) => (
                       <div key={key}>
                         <b>{name(key)}</b> ·{' '}
-                        {corrected
+                        {corrected && !mail.why.by[key]
                           ? t`You chose this label.`
                           : mail.why.by[key] === 'rule'
                             ? t`Matches your rule.`
@@ -416,13 +416,11 @@ export const MailSortingPreview = ({
                       ) : (
                         <>
                           <b>{t`Stays in the inbox.`}</b>{' '}
-                          {mail.held &&
-                            labels.some(
-                              (label) =>
-                                keys.includes(label.key) &&
-                                label.action === 'skipInbox',
-                            ) &&
-                            reasonToKeep(mail)}
+                          {labels.some(
+                            (label) =>
+                              keys.includes(label.key) &&
+                              label.action === 'skipInbox',
+                          ) && reasonToKeep(mail)}
                         </>
                       )}
                     </p>
@@ -484,7 +482,7 @@ export const MailSortingPreview = ({
           action={
             <Button
               size="sm"
-              onClick={decisions.teach}
+              onClick={() => void decisions.teach()}
             >{t`Always for mail from ${offer.domain}`}</Button>
           }
         >{t`Labelled ${offer.label.name}`}</Toast>
@@ -492,6 +490,9 @@ export const MailSortingPreview = ({
       {draft && (
         <LabelPanel
           label={draft}
+          existing={decisions.config.labels.some(
+            ({ key }) => key === draft.key,
+          )}
           description={description(draft.key)}
           hits={count(draft.key)}
           canSkip={
@@ -505,7 +506,8 @@ export const MailSortingPreview = ({
           close={(save, remove) => {
             if (
               remove ||
-              (!save && !labels.some((label) => label.key === draft.key))
+              (!save &&
+                !decisions.config.labels.some(({ key }) => key === draft.key))
             )
               select('');
             decisions.close(save, remove);
