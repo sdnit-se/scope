@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { t } from '@lingui/core/macro';
 import {
   Button,
@@ -11,8 +12,12 @@ import { SegmentedControl } from 'twenty-ui/components';
 import { IconPlus, IconX } from 'twenty-ui/icon';
 import { type Label, type Rule } from './useMailSorting';
 import { panel } from './mailSortingStyles';
-
 import { type useDecisions } from './useDecisions';
+export const tool = (name: string, icon: ReactNode, click: () => void) => (
+  <Button size="sm" variant="ghost" aria-label={name} onClick={click}>
+    {icon}
+  </Button>
+);
 type LabelPanelProps = {
   label: Label;
   decisions: ReturnType<typeof useDecisions>;
@@ -51,14 +56,7 @@ export const LabelPanel = ({
               <Dialog.Title>
                 {description ? t`Label` : t`Your label`}
               </Dialog.Title>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={t`Cancel`}
-                onClick={() => close(false)}
-              >
-                <IconX size={15} />
-              </Button>
+              {tool(t`Cancel`, <IconX size={15} />, () => close(false))}
             </Dialog.Header>
             <Dialog.Body>
               <label>
@@ -121,14 +119,7 @@ export const LabelPanel = ({
                     maxLength={255}
                     onValueChange={(value) => rule(index, { contains: value })}
                   />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t`Remove rule`}
-                    onClick={() => rule(index)}
-                  >
-                    <IconX size={14} />
-                  </Button>
+                  {tool(t`Remove rule`, <IconX size={14} />, () => rule(index))}
                 </div>
               ))}
               <Button

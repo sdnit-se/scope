@@ -8,6 +8,7 @@ const preview = (automatic = false, sorted = false, queue = false) => {
   const review = { ...getExampleReview(), previewId: 'fixture' };
   if (queue)
     review.mails[0] = { ...review.mails[0], labels: [], outcome: 'undecided' };
+  if (automatic) review.mails[1].fromAddress = 'test@HOTMAIL.se';
   review.mails[2].alreadySorted = sorted;
   review.labels[5].action = 'skipInbox';
   const status = { available: true, canLabel: true, automatic };
@@ -91,10 +92,13 @@ it('applies a live correction in Gmail and keeps the project label second', asyn
     labels: ['kunder', 'project'],
   });
   fetch.mockResolvedValueOnce({ ok: true, json: async () => review });
-  await user.click(button('Always for mail from taskboard.example'));
+  await user.click(button('Always for mail from test@HOTMAIL.se'));
   expect(
-    await screen.findByText(/New mail from taskboard.example gets Customers/),
+    await screen.findByText(/New mail from test@HOTMAIL.se gets Customers/),
   ).toBeVisible();
+  expect(JSON.parse(fetch.mock.calls[1][1].body).config.labels[0].when).toEqual(
+    [{ field: 'from', contains: 'test@HOTMAIL.se' }],
+  );
 });
 
 it('moves without opening, filters labels and advances to the next decision', async () => {
@@ -113,7 +117,9 @@ it('moves without opening, filters labels and advances to the next decision', as
   await user.keyboard('l');
   await user.type(await screen.findByRole('searchbox'), '1');
   expect(await screen.findByText(/All caught up/)).toBeVisible();
-  expect(screen.getByText('Labelled Customers')).toBeVisible();
+  expect(
+    button('Always for mail from elin.sjo@fastmail.example'),
+  ).toBeVisible();
   await user.click(button('Undo'));
   expect(button(/spring event/)).toBeVisible();
   expect(button(/^Needs a label/)).toHaveTextContent('1');

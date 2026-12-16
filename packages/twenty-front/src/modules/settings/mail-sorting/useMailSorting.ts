@@ -50,13 +50,7 @@ export type Status = {
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
-type OtherAction =
-  | 'confirm'
-  | 'cancel'
-  | 'connect'
-  | 'save'
-  | 'status'
-  | 'correct';
+type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct' | 'status';
 export const send = async <Result>(
   body: object,
   request?: AbortController,
@@ -100,7 +94,7 @@ export const useMailSorting = (initial: Status | null) => {
       return t`Google connection cancelled. Nothing changed in Gmail.`;
     return '';
   });
-  const run = async (action: Operation | OtherAction, options: object = {}) => {
+  const run = async (action: Operation | Action, options: object = {}) => {
     if (busy) return false;
     setBusy(true);
     setNotice('');

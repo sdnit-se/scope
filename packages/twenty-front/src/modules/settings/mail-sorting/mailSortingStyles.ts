@@ -43,8 +43,8 @@ export const mailSorting = css`
     font-weight: 500;
     margin: 12px 0 4px 5px;
   }
-  & .rail > button:last-child:not(:only-child) {
-    opacity: 0.65;
+  & .rail:not(:hover):not(:focus-within) > button + button {
+    opacity: 0;
   }
   & nav small {
     line-height: 1.45;
@@ -56,6 +56,13 @@ export const mailSorting = css`
     padding: 7px 10px;
     white-space: nowrap;
   }
+  & .list {
+    flex: 1;
+    outline: none;
+  }
+  & .list > p {
+    margin: auto;
+  }
   & h4 {
     margin: 0;
     padding: 12px 10px 6px;
@@ -65,7 +72,7 @@ export const mailSorting = css`
     flex: none;
     display: grid;
     align-items: center;
-    grid-template-columns: minmax(0, 1fr) fit-content(26%) 16px 52px;
+    grid-template-columns: minmax(0, 1fr) fit-content(36%) 16px 52px;
     padding: 0 10px 0 0;
     gap: 6px;
     border-radius: 5px;
@@ -93,7 +100,22 @@ export const mailSorting = css`
     grid-template-columns: min(42%, 132px) minmax(0, 1fr);
     gap: 8px;
   }
-  & :is(.summary > *, article section) {
+  & .tags {
+    display: grid;
+  }
+  & .tags > span {
+    grid-area: 1 / 1;
+  }
+  & .tags [data-more]::before {
+    content: attr(data-more);
+    float: right;
+    margin-left: 4px;
+  }
+  & .tags[data-short] > :first-child,
+  .tags:not([data-short]) > :last-child {
+    visibility: hidden;
+  }
+  & :is(.summary > *, article section, .tags > span) {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -193,13 +215,6 @@ export const panel = css`
   }
 `;
 
-export const swatch = css`
-  border-radius: 50%;
-  display: inline-block;
-  height: 7px;
-  margin: 0 4px;
-  width: 7px;
-`;
 export const feedback = css`
   background: ${theme.background.secondary};
   color: ${theme.font.color.secondary};

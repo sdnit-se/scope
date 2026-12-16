@@ -1,11 +1,13 @@
 import { t } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
+import { doNotTranslate } from 'twenty-shared/i18n';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Input } from 'twenty-ui/primitives';
 import { Dropdown, ListItemButton } from 'twenty-ui/components';
 import {
   IconArchive,
   IconCircleOff,
+  IconPoint,
   IconCheck,
   IconDotsVertical,
   IconExternalLink,
@@ -17,23 +19,14 @@ import {
   IconTag,
   IconX,
 } from 'twenty-ui/icon';
-import { type ThemeColor, themeCssVariables } from 'twenty-ui/theme';
+import { themeCssVariables as theme } from 'twenty-ui/theme';
 import type { Mail, Label, Review, Controls } from './useMailSorting';
 import { Confirmation } from './MailSortingConnection';
-import { LabelPanel } from './LabelPanel';
+import { LabelPanel, tool } from './LabelPanel';
 import { useDecisions } from './useDecisions';
-import { mailSorting, swatch } from './mailSortingStyles';
+import { mailSorting } from './mailSortingStyles';
 
-const COLORS: Record<string, ThemeColor> = {
-  kunder: 'blue',
-  uppdrag: 'purple',
-  kandidater: 'pink',
-  moten: 'turquoise',
-  ekonomi: 'green',
-  aviseringar: 'gray',
-  nyhetsbrev: 'orange',
-  saljmail: 'red',
-};
+const labelKey = doNotTranslate('L');
 const whyLabel = ({ why: { who, what, by } }: Mail, key: string) => {
   if (by[key] === 'rule') return t`it matches your rule.`;
   if (by[key] === 'ask') return t`it matches your description.`;
@@ -89,6 +82,15 @@ const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
   );
 };
 
+const fit = (node: HTMLSpanElement | null) => {
+  if (!node || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(() => {
+    const full = node.children[0];
+    node.toggleAttribute('data-short', full.scrollWidth > node.clientWidth);
+  });
+  observer.observe(node);
+  return () => observer.disconnect();
+};
 const showDetails = (node: HTMLElement | null) =>
   node?.scrollIntoView?.({ block: 'nearest' });
 const dateGroup = (date: Date) => {
@@ -113,7 +115,7 @@ export const MailSortingPreview = ({
 }: MailSortingPreviewProps) => {
   const { status, busy, run, dialog, setDialog } = controls;
   const decisions = useDecisions(initial, controls);
-  const { rows, review, draft, offer, waiting, error } = decisions;
+  const { rows, review, draft, offer, waiting, error, own } = decisions;
   const labels = decisions.current;
   const sample = !initial.previewId && !!status?.account;
   const example = !initial.previewId && !sample;
@@ -165,6 +167,7 @@ export const MailSortingPreview = ({
     if (!review.unasked.length || (await decisions.check())) setDialog('start');
   };
   const select = (key: string) => {
+    if (!key) setQuery('');
     setFilter(key);
     setOpen(undefined);
     setMenu(undefined);
@@ -204,14 +207,17 @@ export const MailSortingPreview = ({
         search.current?.blur();
         return;
       }
-      if (target.closest('input,textarea,select,[contenteditable=true]'))
+      if (
+        target.closest(
+          'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]',
+        )
+      )
         return;
-      if (target.closest('[role=menu],[role=dialog]')) return;
       const items = Array.from(buttons() ?? []);
       const row = target.closest('.line');
       if (key === '/') search.current?.focus();
       else if (key === 'Escape') setOpen(undefined);
-      else if (key === 'l' && row)
+      else if (key === labelKey.toLowerCase() && row)
         row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.click();
       else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) {
         const at = items.findIndex((item) => row?.contains(item));
@@ -223,11 +229,6 @@ export const MailSortingPreview = ({
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
   });
-  const tool = (name: string, icon: React.ReactNode, onClick: () => void) => (
-    <Button size="sm" variant="ghost" aria-label={name} onClick={onClick}>
-      {icon}
-    </Button>
-  );
   const badge = (n: number) => (
     <span className="count" key={n}>
       {n}
@@ -257,9 +258,9 @@ export const MailSortingPreview = ({
     </div>
   );
   const dot = (key: string) => (
-    <span
-      className={swatch}
-      style={{ background: themeCssVariables.color[COLORS[key] ?? 'sky'] }}
+    <IconPoint
+      style={{ color: theme.color[decisions.standard[key]?.color ?? 'sky'] }}
+      fill="currentColor"
     />
   );
   let day = '';
@@ -278,6 +279,9 @@ export const MailSortingPreview = ({
                 ? t`Sorting is on. Label choices change Gmail immediately.`
                 : t`This is a preview. Nothing has changed in Gmail.`}
         </span>
+        {!!status?.undoCount && (
+          <span>{t`Sorted messages · ${status.undoCount}`}</span>
+        )}
         {!!status?.undoCount && (
           <Button
             disabled={busy}
@@ -344,7 +348,9 @@ export const MailSortingPreview = ({
               {waiting || sample
                 ? t`Checking…`
                 : filter === queue && !count(queue)
-                  ? t`All caught up. No more messages need a label.`
+                  ? live || example
+                    ? t`All caught up. Return to the inbox.`
+                    : t`All caught up. Return to the inbox or turn on sorting.`
                   : t`No matching messages.`}
             </p>
           )}
@@ -352,9 +358,11 @@ export const MailSortingPreview = ({
             const { id, labels: keys, fromAddress, skipsInbox, subject } = mail;
             const editable = !sample && mail.inInbox && !mail.alreadySorted;
             const choose = editable && match(mail, queue);
-            const tag = keys.length ? name(keys[0]) : t`No label`;
-            const more = keys.length > 1 ? ' +' + (keys.length - 1) : '';
-            const icon = keys.length ? dot(keys[0]) : undefined;
+            const sorted = keys.toSorted((a, b) => +own(b) - +own(a));
+            const tag =
+              sorted.map(name).join(' · ') ||
+              (choose ? t`Choose label` : t`No label`);
+            const icon = sorted.length ? dot(sorted[0]) : undefined;
             const sender = mail.fromName || fromAddress || t`Unknown sender`;
             const date = new Date(mail.date);
             const group = dateGroup(date);
@@ -389,9 +397,10 @@ export const MailSortingPreview = ({
                     disabled={!editable}
                     aria-haspopup={editable ? 'dialog' : undefined}
                     aria-label={editable ? t`Change label for ${subject}` : tag}
-                    title={
-                      editable ? t`Change label · L` : keys.map(name).join(', ')
-                    }
+                    aria-description={editable ? tag : undefined}
+                    title={editable ? tag + ' · ' + t`Change label · L` : tag}
+                    shortcut={choose ? [labelKey] : undefined}
+                    aria-keyshortcuts={editable ? labelKey : undefined}
                     color={choose ? 'accent' : 'neutral'}
                     startIcon={choose ? <IconTag /> : icon}
                     onClick={(event) => {
@@ -399,7 +408,16 @@ export const MailSortingPreview = ({
                       setMenu({ mail, anchor: event.currentTarget });
                     }}
                   >
-                    {choose ? t`Choose label` : tag + more}
+                    {sorted.length > 1 ? (
+                      <span className="tags" ref={fit}>
+                        <span>{tag}</span>
+                        <span data-more={'+' + (sorted.length - 1)}>
+                          {name(sorted[0])}
+                        </span>
+                      </span>
+                    ) : (
+                      tag
+                    )}
                   </Button>
                   <span>
                     {skipsInbox && (
@@ -460,33 +478,33 @@ export const MailSortingPreview = ({
             width={252}
             aria-label={t`Change label`}
             finalFocus={() => menu.anchor}
+            onKeyDown={(event) => {
+              const { key, ctrlKey, altKey, metaKey } = event;
+              if (term || ctrlKey || altKey || metaKey) return;
+              if (!/^[1-9]$/.test(key)) return;
+              const label = options.at(Number(key) - 1);
+              if (label) {
+                event.preventDefault();
+                void apply(label);
+              }
+            }}
           >
             <Dropdown.Search
               value={term}
               onValueChange={setTerm}
               aria-label={t`Find a label`}
               placeholder={t`Find a label`}
-              onKeyDown={(event) => {
-                const { key, ctrlKey, altKey, metaKey } = event;
-                if (term || ctrlKey || altKey || metaKey) return;
-                if (!/^[1-9]$/.test(key)) return;
-                const label = options.at(Number(key) - 1);
-                if (label) {
-                  event.preventDefault();
-                  void apply(label);
-                }
-              }}
             />
             {options.map((label, index) => {
               const checked = menu.mail.labels.includes(label.key);
+              const key = !term && index < 9 ? String(index + 1) : undefined;
               return (
                 <Dropdown.OptionItem
                   key={label.key}
                   startIcon={dot(label.key)}
                   selected={checked}
-                  shortcut={
-                    !term && index < 9 ? [String(index + 1)] : undefined
-                  }
+                  shortcut={key ? [key] : undefined}
+                  aria-keyshortcuts={key}
                   disabled={busy || (live && checked)}
                   onSelect={() => void apply(label)}
                 >
@@ -512,11 +530,11 @@ export const MailSortingPreview = ({
           {offer.undo && (
             <Button size="sm" onClick={offer.undo}>{t`Undo`}</Button>
           )}
-          {offer.domain && (
+          {offer.sender && (
             <Button
               size="sm"
               onClick={() => void decisions.teach()}
-            >{t`Always for mail from ${offer.domain}`}</Button>
+            >{t`Always for mail from ${offer.sender}`}</Button>
           )}
           {tool(t`Close`, <IconX size={14} />, () =>
             decisions.setOffer(undefined),

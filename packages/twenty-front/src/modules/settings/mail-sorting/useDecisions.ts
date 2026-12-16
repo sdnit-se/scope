@@ -1,6 +1,6 @@
 import { t } from '@lingui/core/macro';
 import { useState } from 'react';
-import { defaults } from './getExampleReview';
+import { defaults, descriptions } from './getExampleReview';
 import {
   type Review,
   type Label,
@@ -9,9 +9,12 @@ import {
   send,
 } from './useMailSorting';
 
+const publicMail =
+  /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
+
 export const useDecisions = (initial: Review, { status, run }: Controls) => {
   const standard = defaults();
-  const builtIn = (key: string) => standard.find((item) => item.key === key);
+  const own = (key: string) => !Object.hasOwn(standard, key);
   const [updated, setReview] = useState<Review>();
   const review = updated ?? initial;
   const [savedLabels, setLabels] = useState<Label[]>();
@@ -20,13 +23,13 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     initial.labels.map(({ key, name, on, action }) => {
       const saved = initial.config?.labels.find((label) => label.key === key);
       if (saved && (saved.on || saved.name !== key)) return saved;
-      return { key, name: builtIn(key)?.name ?? name, on, action };
+      return { key, name: standard[key]?.name ?? name, on, action };
     });
   const [draft, setDraft] = useState<Label>();
   const [changes, setChanges] = useState<Mail[]>([]);
   const [offer, setOffer] = useState<{
     label: Label;
-    domain?: string;
+    sender?: string;
     message: string;
     undo?: () => void;
   }>();
@@ -48,7 +51,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       new Set(names).size < names.length)
       ? t`Give each label a different name without slashes.`
       : draft &&
-          !builtIn(draft.key) &&
+          own(draft.key) &&
           !draft.ask?.trim() &&
           !draft.when?.some((item) => item.contains.trim())
         ? t`Add a rule or describe what belongs here.`
@@ -64,12 +67,8 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       if (!ask && !save)
         await new Promise((resolve) => setTimeout(resolve, 240));
       if (request.signal.aborted) return;
-      const data = await send<Review>({
-        action: 'decide',
-        ...input,
-        config,
-        ask,
-      });
+      const body = { action: 'decide', ...input, config, ask };
+      const data = await send<Review>(body);
       if (request.signal.aborted) return;
       if (
         !save &&
@@ -126,7 +125,6 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
   const correct = async (mail: Mail, label: Label) => {
     const { id, labels, fromAddress } = mail;
     const removing = labels.includes(label.key);
-    const own = (key: string) => !builtIn(key);
     const keys = removing
       ? labels.filter((key) => key !== label.key)
       : own(label.key)
@@ -141,22 +139,22 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       skipsInbox: false,
     };
     setChanges([row, ...changes.filter((m) => m.id !== id)]);
-
     const message = automatic
       ? t`Applied ${label.name} in Gmail. Kept in inbox.`
       : removing
         ? t`Removed ${label.name}`
         : t`Labelled ${label.name}`;
+    const host = fromAddress.split('@')[1];
+    const sender = publicMail.test(host) ? fromAddress : host;
+    const undo = () => {
+      setChanges(changes);
+      setOffer(undefined);
+    };
     setOffer({
       label,
-      domain: previewId && !removing ? fromAddress.split('@')[1] : undefined,
+      sender: previewId && !removing ? sender : undefined,
       message,
-      undo: automatic
-        ? undefined
-        : () => {
-            setChanges(changes);
-            setOffer(undefined);
-          },
+      undo: automatic ? undefined : undo,
     });
     return true;
   };
@@ -172,13 +170,14 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     return { ...mail, labels, skipsInbox: false, corrected: true };
   });
   const teach = async () => {
-    if (!offer?.domain) return;
-    const { label, domain } = offer;
+    if (!offer?.sender) return;
+    const { label, sender } = offer;
+    const contains = sender.includes('@') ? sender : '@' + sender;
     setOffer(undefined);
     const when = label.when ?? [];
     const next = replace({
       ...label,
-      when: [...when, { field: 'from', contains: '@' + domain }],
+      when: [...when, { field: 'from', contains }],
     });
     const data = await decide(next, false, true);
     if (!data) return;
@@ -197,7 +196,7 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     setOffer({
       label,
       message: automatic
-        ? t`New mail from ${domain} gets ${label.name}.`
+        ? t`New mail from ${sender} gets ${label.name}.`
         : t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
     });
   };
@@ -210,6 +209,8 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     manual: Object.fromEntries(corrected),
   };
   return {
+    standard,
+    own,
     rows,
     review,
     draft,
@@ -227,6 +228,6 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     invalid,
     waiting: !!pending,
     error,
-    description: draft && builtIn(draft.key)?.description,
+    description: draft && descriptions()[draft.key],
   };
 };
