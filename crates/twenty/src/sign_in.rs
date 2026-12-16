@@ -47,14 +47,14 @@ async fn presented(store: &Store, token: &str, now: u64, idle: &str) -> Result<P
             Some((user, Some(user_workspace), Some(workspace))) => {
                 Ok(Presented::Session { user, user_workspace, workspace })
             }
-            _ => Err(refused("The session has ended. Sign in to Twenty again.")),
+            _ => Err(refused("The session has ended. Sign in to Scope again.")),
         };
     }
     let kid = key_id(token)?;
     let key: Option<String> =
         sqlx::query_scalar(KEY).bind(kid).fetch_optional(&store.pool).await.map_err(failed)?;
     let key =
-        key.ok_or_else(|| refused("The token was signed with a key Twenty no longer holds."))?;
+        key.ok_or_else(|| refused("The token was signed with a key Scope no longer holds."))?;
     verify(token, &key, now)
 }
 
@@ -69,7 +69,7 @@ pub async fn actor(
         Presented::Session { workspace, .. } | Presented::ApiKey { workspace, .. }
             if workspace != store.workspace =>
         {
-            return Err(refused("The token belongs to another Twenty workspace."));
+            return Err(refused("The token belongs to another Scope workspace."));
         }
         Presented::Session { user, user_workspace, workspace } => {
             let member: Option<(Uuid, String)> = sqlx::query_as(MEMBER)
@@ -80,7 +80,7 @@ pub async fn actor(
                 .await
                 .map_err(failed)?;
             let (member, name) =
-                member.ok_or_else(|| refused("You are no longer a member of Twenty."))?;
+                member.ok_or_else(|| refused("You are no longer a member of Scope."))?;
             (Caller::Member(MemberId(member)), name, Some(user_workspace), None)
         }
         Presented::ApiKey { key, workspace } => {
@@ -93,7 +93,7 @@ pub async fn actor(
             let name = match state {
                 Some((false, expires, name)) if expires > now as i64 => name,
                 Some((false, ..)) => return Err(refused("The API key has expired.")),
-                _ => return Err(refused("The API key was revoked in Twenty.")),
+                _ => return Err(refused("The API key was revoked in Scope.")),
             };
             (Caller::ApiKey(ApiKeyId(key)), name, None, Some(key))
         }

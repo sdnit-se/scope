@@ -1,3 +1,4 @@
+import { APP_NAME } from '@/app/constants/AppName';
 import { ApolloClient, ApolloLink, type ErrorLike } from '@apollo/client';
 import {
   CombinedGraphQLErrors,
@@ -33,7 +34,7 @@ import isEmpty from 'lodash.isempty';
 import { SESSION_COOKIE_OPT_IN_HEADER_NAME } from 'twenty-shared/constants';
 import { getGenericOperationName, isDefined } from 'twenty-shared/utils';
 
-const logger = loggerLink(() => 'Twenty');
+const logger = loggerLink(() => APP_NAME);
 
 export interface Options {
   uri: string;

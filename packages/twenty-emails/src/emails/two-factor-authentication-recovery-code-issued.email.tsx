@@ -9,6 +9,7 @@ type TwoFactorAuthenticationRecoveryCodeIssuedEmailProps = {
   actorName: string;
   workspaceDisplayName: string;
   expiresAt: Date;
+  serverUrl: string;
   locale: keyof typeof APP_LOCALES;
 };
 
@@ -16,6 +17,7 @@ export const TwoFactorAuthenticationRecoveryCodeIssuedEmail = ({
   actorName,
   workspaceDisplayName,
   expiresAt,
+  serverUrl,
   locale,
 }: TwoFactorAuthenticationRecoveryCodeIssuedEmailProps) => {
   const i18n = createI18nInstance(locale);
@@ -26,7 +28,7 @@ export const TwoFactorAuthenticationRecoveryCodeIssuedEmail = ({
   });
 
   return (
-    <BaseEmail locale={locale}>
+    <BaseEmail locale={locale} baseUrl={serverUrl}>
       <Title value={i18n._('Two-factor authentication recovery code issued')} />
       <MainText>
         <Trans
@@ -54,6 +56,7 @@ TwoFactorAuthenticationRecoveryCodeIssuedEmail.PreviewProps = {
   actorName: 'John Doe',
   workspaceDisplayName: 'Acme',
   expiresAt: new Date('2026-07-02T10:00:00Z'),
+  serverUrl: 'https://crm.shebang.se',
   locale: 'en',
 } as TwoFactorAuthenticationRecoveryCodeIssuedEmailProps;
 

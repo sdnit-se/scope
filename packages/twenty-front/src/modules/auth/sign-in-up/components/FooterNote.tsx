@@ -1,44 +1,22 @@
 import { styled } from '@linaria/react';
-import { Trans, useLingui } from '@lingui/react/macro';
-
-import { getTwentyWebsiteUrl } from '@/auth/utils/getTwentyWebsiteUrl';
-import { useIsCurrentLocationOnAWorkspace } from '@/domain-manager/hooks/useIsCurrentLocationOnAWorkspace';
-import { ONBOARDING_CONTENT_BLOCK_WIDTH } from '@/onboarding/constants/OnboardingContentBlockWidth';
+import { Trans } from '@lingui/react/macro';
 import { themeCssVariables } from 'twenty-ui/theme';
-
-const StyledCopyContainer = styled.div`
-  align-items: center;
-  color: ${themeCssVariables.font.color.tertiary};
-  font-size: ${themeCssVariables.font.size.sm};
-  line-height: 1.4;
-  max-width: ${ONBOARDING_CONTENT_BLOCK_WIDTH}px;
-  text-align: center;
-
-  & > a {
-    color: ${themeCssVariables.font.color.tertiary};
-    text-decoration: none;
-
-    &:hover {
-      text-decoration: underline;
-    }
-  }
-`;
 
 const StyledLinksContainer = styled.div`
   align-items: center;
-  color: ${themeCssVariables.font.color.tertiary};
+  color: ${themeCssVariables.font.color.secondary};
   display: flex;
-  flex-wrap: nowrap;
   font-size: ${themeCssVariables.font.size.sm};
   gap: ${themeCssVariables.spacing[2]};
   justify-content: center;
   max-width: 100%;
   text-align: center;
-  white-space: nowrap;
 
   & > a {
-    color: ${themeCssVariables.font.color.tertiary};
+    color: inherit;
+    overflow-wrap: break-word;
     text-decoration: none;
+    text-wrap: balance;
 
     &:hover {
       text-decoration: underline;
@@ -46,55 +24,22 @@ const StyledLinksContainer = styled.div`
   }
 `;
 
-const StyledSeparator = styled.span`
-  color: ${themeCssVariables.font.color.tertiary};
-`;
-
-export const FooterNote = () => {
-  const { isOnAWorkspace } = useIsCurrentLocationOnAWorkspace();
-  const { i18n } = useLingui();
-
-  if (!isOnAWorkspace) {
-    return (
-      <StyledCopyContainer>
-        <Trans>By using Twenty, you agree to the</Trans>{' '}
-        <a
-          href={getTwentyWebsiteUrl(i18n.locale, 'terms')}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Trans>Terms of Service</Trans>
-        </a>{' '}
-        <Trans>and</Trans>{' '}
-        <a
-          href={getTwentyWebsiteUrl(i18n.locale, 'privacy-policy')}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Trans>Privacy Policy</Trans>
-        </a>
-        .
-      </StyledCopyContainer>
-    );
-  }
-
-  return (
-    <StyledLinksContainer>
-      <a
-        href={getTwentyWebsiteUrl(i18n.locale, 'privacy-policy')}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <Trans>Privacy Policy</Trans>
-      </a>
-      <StyledSeparator>•</StyledSeparator>
-      <a
-        href={getTwentyWebsiteUrl(i18n.locale, 'terms')}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <Trans>Terms of Service</Trans>
-      </a>
-    </StyledLinksContainer>
-  );
-};
+export const FooterNote = () => (
+  <StyledLinksContainer>
+    <a
+      href="https://shebang.se/integritetspolicy"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <Trans>Privacy Policy</Trans>
+    </a>
+    <span aria-hidden>·</span>
+    <a
+      href="https://github.com/sdnit-se/scope"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <Trans>Source code</Trans>
+    </a>
+  </StyledLinksContainer>
+);

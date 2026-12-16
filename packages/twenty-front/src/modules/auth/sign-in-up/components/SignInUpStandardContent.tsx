@@ -13,7 +13,7 @@ import { type PublicWorkspaceData } from '~/generated-metadata/graphql';
 
 const StyledTitleContainer = styled.div`
   line-height: 1.2;
-  margin-top: ${themeCssVariables.spacing[10]};
+  margin-top: ${themeCssVariables.spacing[2]};
 `;
 
 const StyledFormContainer = styled.div`

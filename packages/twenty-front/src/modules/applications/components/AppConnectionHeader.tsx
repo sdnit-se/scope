@@ -1,3 +1,4 @@
+import { APP_NAME } from '@/app/constants/AppName';
 import { styled } from '@linaria/react';
 import { useState } from 'react';
 import { isNonEmptyString } from '@sniptt/guards';
@@ -66,7 +67,7 @@ export const AppConnectionHeader = ({
   return (
     <StyledContainer>
       <StyledAppLogoTile>
-        <StyledAppLogo src={'/images/integrations/twenty-logo.svg'} alt="" />
+        <StyledAppLogo src="/images/scope/mark.svg" alt={APP_NAME} />
       </StyledAppLogoTile>
       <StyledLinkIconContainer aria-hidden>
         <IconRefresh size={theme.icon.size.md} stroke={theme.icon.stroke.lg} />

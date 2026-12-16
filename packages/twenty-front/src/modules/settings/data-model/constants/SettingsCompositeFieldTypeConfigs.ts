@@ -124,20 +124,20 @@ export const SETTINGS_COMPOSITE_FIELD_TYPE_CONFIGS = {
     ],
     exampleValues: doNotTranslate([
       {
-        primaryEmail: 'tim@twenty.com',
+        primaryEmail: 'tim@example.org',
         additionalEmails: [
-          'tim@twenty.com',
-          'timapple@twenty.com',
-          'johnappletim@twenty.com',
+          'tim@example.org',
+          'timapple@example.org',
+          'johnappletim@example.org',
         ],
       },
       {
-        primaryEmail: 'jane@twenty.com',
-        additionalEmails: ['jane@twenty.com', 'jane.doe@twenty.com'],
+        primaryEmail: 'jane@example.org',
+        additionalEmails: ['jane@example.org', 'jane.doe@example.org'],
       },
       {
-        primaryEmail: 'john@twenty.com',
-        additionalEmails: ['john.doe@twenty.com'],
+        primaryEmail: 'john@example.org',
+        additionalEmails: ['john.doe@example.org'],
       },
     ]),
     category: 'Basic',
@@ -182,14 +182,14 @@ export const SETTINGS_COMPOSITE_FIELD_TYPE_CONFIGS = {
     ],
     exampleValues: doNotTranslate([
       {
-        primaryLinkUrl: 'twenty.com',
+        primaryLinkUrl: 'crm.shebang.se',
         primaryLinkLabel: '',
-        secondaryLinks: [{ url: 'twenty.com', label: 'Twenty' }],
+        secondaryLinks: [{ url: 'crm.shebang.se', label: 'Scope' }],
       },
       {
-        primaryLinkUrl: 'github.com/twentyhq/twenty',
-        primaryLinkLabel: 'Twenty Repo',
-        secondaryLinks: [{ url: 'twenty.com', label: '' }],
+        primaryLinkUrl: 'github.com/sdnit-se/scope',
+        primaryLinkLabel: 'Scope',
+        secondaryLinks: [{ url: 'crm.shebang.se', label: '' }],
       },
       {
         primaryLinkUrl: 'react.dev',

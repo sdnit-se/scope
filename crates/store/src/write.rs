@@ -87,10 +87,7 @@ where
         return Err(Refusal::on("set", "input.invalid", "set must name at least one field."));
     }
     if !actor.rights.updates.iter().any(|name| name == object) {
-        return Err(Refusal::new(
-            "forbidden",
-            format!("Your role in Twenty may not update a {object}."),
-        ));
+        return Err(Refusal::new("forbidden", format!("Your role may not update a {object}.")));
     }
     if let Some(field) =
         change.set.iter().find(|field| !actor.rights.writes_field(change.object, field.name))
@@ -98,7 +95,7 @@ where
         return Err(Refusal::on(
             field.name,
             "forbidden",
-            format!("Your role in Twenty may not change {} on a {object}.", field.name),
+            format!("Your role may not change {} on a {object}.", field.name),
         ));
     }
     let (source, member) = match actor.caller {

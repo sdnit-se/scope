@@ -104,7 +104,7 @@ fn emails(emails: SetEmails) -> Result<Map<String, Value>, Refusal> {
         return Err(Refusal::on(
             "emails",
             "input.invalid",
-            format!("{bad:?} is not an e-mail address Twenty accepts."),
+            format!("{bad:?} is not an e-mail address Scope accepts."),
         ));
     }
     let additional: Vec<Value> =

@@ -254,7 +254,7 @@ export const SettingsClaimApplicationSection = () => {
             instanceId="claim-application-lookup"
             value={lookupValue}
             onChange={setLookupValue}
-            placeholder={t`e.g. my-twenty-app`}
+            placeholder={t`e.g. my-crm-app`}
             fullWidth
             label={t`Package name or universal identifier`}
           />
