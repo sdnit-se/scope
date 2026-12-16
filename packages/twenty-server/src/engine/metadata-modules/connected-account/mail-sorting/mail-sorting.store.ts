@@ -13,7 +13,7 @@ import { SecretEncryptionService } from 'src/engine/core-modules/secret-encrypti
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
 
-import { type Config } from './sortera';
+import { BUILT_INS, type Config } from './sortera';
 
 export type MailboxOwner = {
   workspaceId: string;
@@ -119,10 +119,10 @@ export class MailSortingStore {
 
     if (connection.names) {
       connection.config = {
-        labels: Object.entries(connection.names).map(([key, name]) => ({
+        labels: BUILT_INS.map((key) => ({
           key,
-          name,
-          on: true,
+          name: connection.names[key] ?? key,
+          on: !!connection.names[key],
           action: 'label',
         })),
       };

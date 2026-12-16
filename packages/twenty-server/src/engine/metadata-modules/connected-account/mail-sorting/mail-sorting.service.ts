@@ -88,7 +88,6 @@ export class MailSortingService {
       account: connection?.account,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
-
       interrupted: connection?.interrupted,
       undoCount: connection ? await this.store.undoCount(owner) : 0,
       plan:

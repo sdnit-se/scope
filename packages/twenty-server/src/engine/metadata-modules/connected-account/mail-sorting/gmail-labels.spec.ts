@@ -29,7 +29,7 @@ it('undo only removes confirmed additions that the seller has not touched since'
     undoBatch: async () => [...receipts.values()],
   };
   const messages = new Map([
-    ['new', ['INBOX', 'UNREAD', 'STARRED']],
+    ['new', ['INBOX', 'UNREAD']],
     ['existing', ['INBOX', 'Label_1']],
     ['edited', ['INBOX']],
     ['archived', ['UNREAD']],
@@ -98,16 +98,11 @@ it('undo only removes confirmed additions that the seller has not touched since'
   connection.scope = 'modify';
   await expect(apply()).rejects.toThrow('Gmail did not complete the batch');
   expect([...receipts.keys()].sort()).toEqual(['edited', 'new']);
-  expect(messages.get('new')).toEqual([
-    'UNREAD',
-    'STARRED',
-    'Label_1',
-    'Label_2',
-  ]);
+  expect(messages.get('new')).toEqual(['UNREAD', 'Label_1', 'Label_2']);
   undoing = true;
   await updateLabels(client, connection, 'undo', store, owner);
   expect([...messages.values()]).toEqual([
-    ['UNREAD', 'STARRED', 'INBOX'],
+    ['UNREAD', 'INBOX'],
     ['INBOX', 'Label_1'],
     ['INBOX', 'Label_1'],
     ['UNREAD'],

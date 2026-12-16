@@ -2,7 +2,8 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { type Auth } from 'googleapis';
 import { z } from 'zod';
-const builtins = [
+
+export const BUILT_INS = [
   'kunder',
   'uppdrag',
   'kandidater',
@@ -13,33 +14,30 @@ const builtins = [
   'saljmail',
 ];
 const key = z.string().regex(/^[a-z0-9-]{1,40}$/);
-const label = z
-  .object({
-    key,
-    name: z
-      .string()
-      .trim()
-      .min(1)
-      .max(32)
-      .regex(/^[^/\p{Cc}]+$/u),
-    on: z.boolean(),
-    action: z.enum(['label', 'skipInbox']),
-    when: z
-      .array(
-        z.object({
-          field: z.enum(['from', 'to', 'subject']),
-          contains: z.string().trim().min(1).max(255),
-        }),
-      )
-      .max(50)
-      .optional(),
-    ask: z.string().trim().max(1000).optional(),
-  })
-  .refine(
-    (item) => builtins.includes(item.key) || item.when?.length || item.ask,
-  );
+const label = z.object({
+  key,
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(32)
+    .regex(/^[^/\p{Cc}]+$/u),
+  on: z.boolean(),
+  action: z.enum(['label', 'skipInbox']),
+  when: z
+    .array(
+      z.object({
+        field: z.enum(['from', 'to', 'subject']),
+        contains: z.string().trim().min(1).max(255),
+      }),
+    )
+    .max(50)
+    .optional(),
+  ask: z.string().trim().max(1000).optional(),
+});
+
 export const configSchema = z.object({
-  model: z.string().optional(),
+  model: z.enum(['clef', 'clef-flash']).optional(),
   labels: z
     .array(label)
     .min(1)
@@ -52,6 +50,7 @@ export const configSchema = z.object({
     ),
 });
 export type Config = z.infer<typeof configSchema>;
+
 export const selection = z.object({
   id: z.string().min(1),
   labels: z.array(key),
@@ -74,6 +73,7 @@ export const updatesSchema = z.object({
   historyId: z.string().regex(/^\d+$/),
   mails: z.array(selection),
 });
+
 export const sortera = async (
   request:
     | {

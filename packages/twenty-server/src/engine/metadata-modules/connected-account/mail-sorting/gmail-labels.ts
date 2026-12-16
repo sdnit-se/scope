@@ -113,7 +113,9 @@ export const updateLabels = async (
 
   const settings = action === 'undo' ? [] : action.config.labels;
   const previous = new Map(
-    connection.config?.labels.map(({ key, name }) => [key, name]),
+    connection.config?.labels
+      .filter((label) => label.on || label.name !== label.key)
+      .map(({ key, name }) => [key, name]),
   );
   const renames = settings.filter(
     ({ key, name }) => previous.has(key) && previous.get(key) !== name,

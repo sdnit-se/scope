@@ -10,17 +10,13 @@ jest.mock('node:child_process', () => ({
 }));
 
 it('passes saved rules to new mail and keeps decisions independent of Gmail', async () => {
-  const config = {
-    labels: [
-      {
-        key: 'project',
-        name: 'Project',
-        on: true,
-        action: 'label' as const,
-        ask: 'Rollout',
-      },
-    ],
+  const label = {
+    key: 'project',
+    name: 'Project',
+    on: true,
+    action: 'label' as const,
   };
+  const config = { labels: [{ ...label, ask: 'Rollout' }] };
   const connection = {
     account: 'seller@example.test',
     config,
