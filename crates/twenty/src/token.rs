@@ -45,14 +45,12 @@ pub fn key_id(token: &str) -> Result<Uuid, Refusal> {
     let header = token.split('.').next().and_then(segment::<Header>);
     match header {
         Some(Header { alg, kid: Some(kid) }) if alg == "ES256" => Ok(kid),
-        _ => Err(refused(
-            "Send a Twenty session token or API key signed with Twenty's current keys.",
-        )),
+        _ => Err(refused("Send a session token or API key signed with Scope's current keys.")),
     }
 }
 
 pub fn verify(token: &str, public_key: &str, now: u64) -> Result<Presented, Refusal> {
-    let invalid = || refused("The token's signature does not match Twenty's key.");
+    let invalid = || refused("The token's signature does not match Scope's key.");
     let (signed, signature) = token.rsplit_once('.').ok_or_else(invalid)?;
     let key = VerifyingKey::from_public_key_pem(public_key).map_err(|_| invalid())?;
     let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| invalid())?;
@@ -60,7 +58,7 @@ pub fn verify(token: &str, public_key: &str, now: u64) -> Result<Presented, Refu
     key.verify(signed.as_bytes(), &signature).map_err(|_| invalid())?;
     let claims: Claims = signed.split('.').nth(1).and_then(segment).ok_or_else(invalid)?;
     if claims.exp.is_none_or(|exp| exp <= now) {
-        return Err(refused("The token has expired. Sign in to Twenty again."));
+        return Err(refused("The token has expired. Sign in to Scope again."));
     }
     match claims {
         Claims {
@@ -76,6 +74,6 @@ pub fn verify(token: &str, public_key: &str, now: u64) -> Result<Presented, Refu
         {
             Ok(Presented::ApiKey { key, workspace })
         }
-        _ => Err(refused("Only a Twenty session token or an API key is accepted.")),
+        _ => Err(refused("Only a Scope session token or an API key is accepted.")),
     }
 }

@@ -611,11 +611,7 @@ pub async fn find(
             .unwrap_or_default(),
     };
     if !readable(&by) {
-        return Err(Refusal::on(
-            "sort",
-            "forbidden",
-            "Your role in Twenty may not read that field.",
-        ));
+        return Err(Refusal::on("sort", "forbidden", "Your role may not read that field."));
     }
     let column = |index: usize| fields[index].column(index).ok_or_else(Refusal::internal);
     let sorted = column(by)?;
@@ -670,11 +666,7 @@ pub async fn find(
     for filter in input.filters.iter().flatten() {
         let index = named(&filter.field)?;
         if !readable(&index) {
-            return Err(Refusal::on(
-                "filters",
-                "forbidden",
-                "Your role in Twenty may not read that field.",
-            ));
+            return Err(Refusal::on("filters", "forbidden", "Your role may not read that field."));
         }
         let meta = &fields[index];
         if let Some(condition) = filter::condition(

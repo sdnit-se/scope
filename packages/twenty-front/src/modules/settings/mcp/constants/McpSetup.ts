@@ -1,6 +1,5 @@
+import { APP_NAME } from '@/app/constants/AppName';
 export const MCP_SETUP = {
-  chatGptTwentyAppUrl:
-    'https://chatgpt.com/apps/twenty/asdk_app_6a0ac8d7e28c8191a58ea65bb0ca3d5c',
   tooltipIds: {
     claudeInstallDisabled: 'mcp-claude-install-disabled',
     replitInstallDisabled: 'mcp-replit-install-disabled',
@@ -10,13 +9,14 @@ export const MCP_SETUP = {
     value: 'Bearer <YOUR_API_KEY>',
   },
   server: {
-    name: 'twenty',
-    displayName: 'Twenty',
+    name: 'scope',
+    displayName: APP_NAME,
   },
   clientDocsUrls: {
     augment: 'https://docs.augmentcode.com/setup-augment/mcp',
     amazonQ:
       'https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/qdev-mcp.html',
+    chatGpt: 'https://developers.openai.com/plugins/deploy/connect-chatgpt',
     cline: 'https://docs.cline.bot/mcp/mcp-overview',
     geminiCli: 'https://geminicli.com/docs/tools/mcp-server/',
     jetbrains: 'https://www.jetbrains.com/help/ai-assistant/mcp.html',

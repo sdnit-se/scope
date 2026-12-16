@@ -7,17 +7,19 @@ import { type APP_LOCALES } from 'twenty-shared/translations';
 
 type TwoFactorAuthenticationResetEmailProps = {
   workspaceDisplayName: string;
+  serverUrl: string;
   locale: keyof typeof APP_LOCALES;
 };
 
 export const TwoFactorAuthenticationResetEmail = ({
   workspaceDisplayName,
+  serverUrl,
   locale,
 }: TwoFactorAuthenticationResetEmailProps) => {
   const i18n = createI18nInstance(locale);
 
   return (
-    <BaseEmail locale={locale}>
+    <BaseEmail locale={locale} baseUrl={serverUrl}>
       <Title value={i18n._('Two-factor authentication reset')} />
       <MainText>
         <Trans
@@ -40,6 +42,7 @@ export const TwoFactorAuthenticationResetEmail = ({
 
 TwoFactorAuthenticationResetEmail.PreviewProps = {
   workspaceDisplayName: 'Acme',
+  serverUrl: 'https://crm.shebang.se',
   locale: 'en',
 } as TwoFactorAuthenticationResetEmailProps;
 

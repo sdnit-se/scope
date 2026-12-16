@@ -22,7 +22,7 @@ describe('buildMcpServerCard', () => {
 
   it('carries the registry schema, stable identity and passed version', () => {
     const card = buildMcpServerCard({
-      baseUrl: 'https://api.twenty.com',
+      baseUrl: 'https://crm.example.com',
       version: '0.42.0',
     });
 
@@ -31,7 +31,12 @@ describe('buildMcpServerCard', () => {
     );
     expect(card.name).toBe('com.twenty/twenty');
     expect(card.version).toBe('0.42.0');
-    expect(card.repository.source).toBe('github');
+    expect(card.title).toBe('Scope CRM');
+    expect(card.websiteUrl).toBe('https://crm.example.com');
+    expect(card.repository).toEqual({
+      source: 'github',
+      url: 'https://github.com/sdnit-se/scope',
+    });
   });
 
   it('marks the Authorization header optional and secret (OAuth or API key)', () => {

@@ -1,13 +1,12 @@
+import { APP_NAME } from '@/app/constants/AppName';
+import { useRedirectToDefaultDomain } from '@/domain-manager/hooks/useRedirectToDefaultDomain';
 import { UndecoratedLink } from '@/ui/navigation/link/components/UndecoratedLink/UndecoratedLink';
-import { getWorkspaceAvatarColorSeed } from '@/workspace/utils/getWorkspaceAvatarColorSeed';
 import { styled } from '@linaria/react';
 import { isNonEmptyString } from '@sniptt/guards';
 import { AppPath } from 'twenty-shared/types';
-import { getImageAbsoluteURI, isDefined } from 'twenty-shared/utils';
-import { Avatar } from 'twenty-ui/primitives/data-display';
+import { getImageAbsoluteURI } from 'twenty-shared/utils';
 import { themeCssVariables } from 'twenty-ui/theme';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
-import { useRedirectToDefaultDomain } from '@/domain-manager/hooks/useRedirectToDefaultDomain';
 
 type LogoProps = {
   primaryLogo?: string | null;
@@ -18,38 +17,22 @@ type LogoProps = {
 };
 
 const StyledContainer = styled.div`
-  height: ${themeCssVariables.spacing[12]};
-  margin-bottom: ${themeCssVariables.spacing[4]};
-  margin-top: ${themeCssVariables.spacing[4]};
-
-  position: relative;
-  width: ${themeCssVariables.spacing[12]};
-`;
-
-const StyledSecondaryLogo = styled.img`
-  border-radius: ${themeCssVariables.border.radius.xs};
-  height: ${themeCssVariables.spacing[6]};
-  width: ${themeCssVariables.spacing[6]};
-`;
-
-const StyledSecondaryLogoContainer = styled.div`
   align-items: center;
-  background-color: ${themeCssVariables.background.primary};
-  border-radius: ${themeCssVariables.border.radius.sm};
-  bottom: calc(-1 * ${themeCssVariables.spacing[3]});
   display: flex;
-  height: ${themeCssVariables.spacing[7]};
-  justify-content: center;
-
-  position: absolute;
-  right: calc(-1 * ${themeCssVariables.spacing[3]});
-  width: ${themeCssVariables.spacing[7]};
+  gap: ${themeCssVariables.spacing[3]};
+  margin-block: ${themeCssVariables.spacing[4]};
 `;
 
-const StyledPrimaryLogo = styled.div`
-  background-size: cover;
-  height: 100%;
-  width: 100%;
+const StyledWordmark = styled.img`
+  display: block;
+  height: ${themeCssVariables.spacing[10]};
+`;
+
+const StyledWorkspaceLogo = styled.img`
+  border-radius: ${themeCssVariables.border.radius.sm};
+  height: ${themeCssVariables.spacing[9]};
+  object-fit: contain;
+  width: ${themeCssVariables.spacing[9]};
 `;
 
 export const Logo = ({
@@ -60,50 +43,23 @@ export const Logo = ({
   to = AppPath.SignInUp,
 }: LogoProps) => {
   const { redirectToDefaultDomain } = useRedirectToDefaultDomain();
-  const defaultPrimaryLogoUrl = `${window.location.origin}/images/icons/android/android-launchericon-192-192.png`;
-
-  const primaryLogoUrl = getImageAbsoluteURI({
-    imageUrl: primaryLogo ?? defaultPrimaryLogoUrl,
-    baseUrl: REACT_APP_SERVER_BASE_URL,
-  });
-
-  const secondaryLogoUrl = isNonEmptyString(secondaryLogo)
-    ? getImageAbsoluteURI({
-        imageUrl: secondaryLogo,
-        baseUrl: REACT_APP_SERVER_BASE_URL,
-      })
-    : null;
-
-  const isUsingDefaultLogo = !isDefined(primaryLogo);
+  const workspaceLogo = primaryLogo ?? secondaryLogo;
 
   return (
-    <StyledContainer onClick={() => onClick?.()}>
-      {isUsingDefaultLogo ? (
+    <StyledContainer onClick={onClick}>
+      {!isNonEmptyString(primaryLogo) && (
         <UndecoratedLink to={to} onClick={() => redirectToDefaultDomain()}>
-          <StyledPrimaryLogo
-            style={{ backgroundImage: `url(${primaryLogoUrl})` }}
-          />
+          <StyledWordmark src="/images/scope/scope.svg" alt={APP_NAME} />
         </UndecoratedLink>
-      ) : (
-        <StyledPrimaryLogo
-          style={{ backgroundImage: `url(${primaryLogoUrl})` }}
-        />
       )}
-      {isDefined(secondaryLogoUrl) ? (
-        <StyledSecondaryLogoContainer>
-          <StyledSecondaryLogo src={secondaryLogoUrl} />
-        </StyledSecondaryLogoContainer>
-      ) : (
-        isDefined(placeholder) && (
-          <StyledSecondaryLogoContainer>
-            <Avatar
-              size="lg"
-              name={placeholder}
-              shape="square"
-              colorSeed={getWorkspaceAvatarColorSeed(placeholder)}
-            />
-          </StyledSecondaryLogoContainer>
-        )
+      {isNonEmptyString(workspaceLogo) && (
+        <StyledWorkspaceLogo
+          src={getImageAbsoluteURI({
+            imageUrl: workspaceLogo,
+            baseUrl: REACT_APP_SERVER_BASE_URL,
+          })}
+          alt={placeholder ?? ''}
+        />
       )}
     </StyledContainer>
   );

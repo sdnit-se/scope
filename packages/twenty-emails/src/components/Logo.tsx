@@ -7,15 +7,16 @@ const logoStyle = {
 
 type LogoProps = {
   i18n: I18n;
+  origin: string;
 };
 
-export const Logo = ({ i18n }: LogoProps) => {
+export const Logo = ({ i18n, origin }: LogoProps) => {
   return (
     <Img
-      src="https://app.twenty.com/images/icons/windows11/Square150x150Logo.scale-100.png"
-      alt={i18n._('Twenty logo')}
-      width="40"
-      height="40"
+      src={`${origin}/images/scope/icon-192.png`}
+      alt={i18n._('Scope logo')}
+      width="48"
+      height="48"
       style={logoStyle}
     />
   );
