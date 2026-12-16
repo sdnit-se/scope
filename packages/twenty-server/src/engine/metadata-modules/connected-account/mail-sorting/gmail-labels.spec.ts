@@ -194,6 +194,14 @@ it('adopts by exact name after a failed save without numbering a second label', 
   expect([...names.values()]).toEqual(['Project', 'News']);
   expect(connection.labelIds?.news).toBe('new1');
 });
+it('adopts a label of the same name whatever its capitals', async () => {
+  const { names, apply, connection } = fixture();
+  names.delete('L1');
+  names.set('own', 'NEWS');
+  await apply();
+  expect([...names.keys()]).toEqual(['L2', 'own']);
+  expect(connection.labelIds?.news).toBe('own');
+});
 it('only a settings change restores enabled names by id', async () => {
   const { apply, names, connection } = fixture();
   await apply(true);

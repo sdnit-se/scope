@@ -127,7 +127,9 @@ export const updateLabels = async (
           known.name = name;
         }
         if (known) continue;
-        const existing = personal.find((l) => l.name === name);
+        // Gmail refuses a second label whose name differs only in capitals.
+        const fold = (text?: string | null) => text?.normalize().toLowerCase();
+        const existing = personal.find((l) => fold(l.name) === fold(name));
         if (!existing && !used.has(key)) continue;
         const label =
           existing ??
