@@ -140,6 +140,9 @@ export class MailSortingService {
       if (
         !preview ||
         preview.id !== command.previewId ||
+        (command.action === 'start' &&
+          (preview.historyId !== (connection?.historyId ?? null) ||
+            preview.connectionId !== connection?.connectionId)) ||
         (connection && connection.account !== preview.account)
       )
         throw new ConflictException();

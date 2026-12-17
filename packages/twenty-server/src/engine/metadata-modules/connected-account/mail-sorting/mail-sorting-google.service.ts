@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { randomUUID } from 'node:crypto';
 import { Auth, google } from 'googleapis';
 import { ApiPath } from 'twenty-shared/types';
 
@@ -135,6 +136,7 @@ export class MailSortingGoogleService {
       ...existing,
       account,
       scope: consent.scope,
+      connectionId: randomUUID(),
       refreshToken: tokens.refresh_token,
     });
     if (consent.plan) {

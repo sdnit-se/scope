@@ -134,11 +134,21 @@ export class MailSortingController {
       if (!connection) throw new ForbiddenException();
 
       return {
+        connection,
         handle: connection.account,
         client: this.google.client(connection),
       };
     }
 
+    const handle = await this.linkedHandle(owner, accountId);
+    return {
+      handle,
+      client: await this.connected.getClient(accountId),
+      connection: undefined,
+    };
+  }
+
+  private async linkedHandle(owner: MailboxOwner, accountId: string) {
     if (!isUUID(accountId)) throw new ForbiddenException();
 
     const account = await this.accounts.findOne({
@@ -162,10 +172,7 @@ export class MailSortingController {
       throw new ForbiddenException();
     }
 
-    return {
-      handle: account.handle,
-      client: await this.connected.getClient(account.id),
-    };
+    return account.handle;
   }
 
   @Post(':accountId')
@@ -181,19 +188,16 @@ export class MailSortingController {
     const request = new AbortController();
     try {
       const owner = await this.store.owner(workspace.id, userWorkspaceId);
-      const { handle, client } = await this.mailbox(owner, accountId);
+      const mailbox = await this.mailbox(owner, accountId);
+      const { handle, client, connection } = mailbox;
 
       if (response.destroyed) return;
       response.once('close', () => {
         if (!response.writableFinished) request.abort();
       });
 
-      const connection = await this.store.load(owner);
-      const config =
-        connection?.account === handle.toLowerCase()
-          ? connection.config
-          : undefined;
-      const cache = await this.store.answers(owner, config);
+      const config = connection?.config;
+      const cache = connection && (await this.store.answers(owner, connection));
       const ids: string[] = [];
       const inbox: string[] = [];
       let listed: string[] | undefined;
@@ -202,7 +206,7 @@ export class MailSortingController {
       const write = (value: object) =>
         response.write(JSON.stringify(value) + '\n');
       await sortera(
-        { client, account: handle, config, known: cache.known },
+        { client, account: handle, config, known: cache?.known },
         request.signal,
         async (line) => {
           if (summary) throw new SorteraError('output');
@@ -215,10 +219,11 @@ export class MailSortingController {
             write(line);
           } else if (response.headersSent && !listed && 'ids' in line) {
             listed = line.ids;
-            done = await this.store.recorded(
-              owner,
-              listed.map((id) => ({ id })),
-            );
+            if (connection)
+              done = await this.store.recorded(
+                owner,
+                listed.map((id) => ({ id })),
+              );
             write({ total: listed.length });
           } else if (listed && 'mail' in line) {
             const { mail } = line;
@@ -236,7 +241,7 @@ export class MailSortingController {
                 skipsInbox: !alreadySorted && mail.skipsInbox,
               },
             });
-            await cache.keep(id, evidence);
+            cache?.keep(id, evidence);
           } else if (
             listed &&
             'unread' in line &&
@@ -249,17 +254,35 @@ export class MailSortingController {
       );
       if (!summary || !listed || request.signal.aborted)
         throw new SorteraError('output');
-      await cache.trim(listed);
-      const previewId = await this.store.remember(owner, 'preview', {
-        account: handle.toLowerCase(),
-        inbox,
-        ids,
+      const previewId = await this.sorting.exclusive(owner, async () => {
+        if (connection) {
+          const current = await this.store.load(owner);
+          if (
+            !current ||
+            current.account !== connection.account ||
+            current.connectionId !== connection.connectionId ||
+            current.refreshToken !== connection.refreshToken
+          )
+            throw new SorteraError('connection changed');
+        } else if ((await this.linkedHandle(owner, accountId)) !== handle)
+          throw new SorteraError('connection changed');
+        request.signal.throwIfAborted();
+        const entries = cache?.entries;
+        const data = {
+          account: handle.toLowerCase(),
+          historyId: connection?.historyId ?? null,
+          connectionId: connection?.connectionId,
+          inbox,
+          ids,
+        };
+        return this.store.remember(owner, 'preview', data, undefined, entries);
       });
       write({ previewId, config, ...summary });
       response.end();
     } catch (error) {
       if (request.signal.aborted || response.destroyed) return;
-      if (error instanceof ForbiddenException) throw error;
+      if (!response.headersSent && error instanceof ForbiddenException)
+        throw error;
       warnFailure('preview', error);
       if (response.headersSent) {
         response.end('{"failed":true}\n');

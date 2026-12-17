@@ -1,7 +1,7 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { PermissionFlagType } from 'twenty-shared/constants';
 import { WorkspaceActivationStatus } from 'twenty-shared/workspace';
@@ -40,6 +40,7 @@ export type SortingPlan = {
 
 export type SortingConnection = {
   account: string;
+  connectionId?: string;
   refreshToken: string;
   scope: 'readonly' | 'modify';
   config?: Config;
@@ -53,6 +54,8 @@ type Temporary = {
   preview: {
     id: string;
     account: string;
+    historyId: string | null;
+    connectionId?: string;
     inbox: string[];
     ids: string[];
   };
@@ -244,34 +247,37 @@ export class MailSortingStore {
     `;
   }
 
-  async answers({ userWorkspaceId }: MailboxOwner, config?: Config) {
+  async answers(
+    { userWorkspaceId }: MailboxOwner,
+    connection: SortingConnection,
+  ) {
+    const { account, connectionId, config } = connection;
+    const identity = connectionId ?? connection.refreshToken;
+    const prefix =
+      createHash('sha256')
+        .update(JSON.stringify([account, identity]))
+        .digest('hex') + ':';
     const descriptions = new Set(
       config?.labels
         .filter(({ key }) => !BUILT_INS.includes(key))
         .map(({ ask }) => ask),
     );
-    const key = `sortera:${userWorkspaceId}:seen`;
     const redis = this.redis.getClient();
-    const entries = Object.entries(await redis.hgetall(key));
+    const saved = await redis.hgetall(`sortera:${userWorkspaceId}:seen`);
+    const known: Record<string, object> = Object.create(null);
+    for (const [field, value] of Object.entries(saved))
+      if (field.startsWith(prefix))
+        known[field.slice(prefix.length)] = JSON.parse(value);
+    const entries: Record<string, string> = {};
     return {
-      known: Object.fromEntries(
-        entries.map(([id, value]) => [id, JSON.parse(value)]),
-      ),
-      keep: async (id: string, evidence: object) => {
+      entries,
+      known,
+      keep: (id: string, evidence: object) => {
         const { model, seen, answers, facts } = answer.parse(evidence);
         for (const text of Object.keys(answers))
           if (!descriptions.has(text)) delete answers[text];
-        const wrote = facts.sender === 'correspondent';
-        const value = JSON.stringify({ model, seen, answers, wrote });
-        await redis
-          .multi()
-          .hset(key, id, value)
-          .expire(key, 30 * 86400)
-          .exec();
-      },
-      trim: async (ids: string[]) => {
-        const old = (await redis.hkeys(key)).filter((id) => !ids.includes(id));
-        if (old.length) await redis.hdel(key, ...old);
+        const wrote = facts.sender === 'correspondent' ? true : undefined;
+        entries[prefix + id] = JSON.stringify({ model, seen, answers, wrote });
       },
     };
   }
@@ -293,15 +299,18 @@ export class MailSortingStore {
     kind: Kind,
     data: Omit<Temporary[Kind], 'id'>,
     id: string = randomUUID(),
+    entries?: Record<string, string>,
   ) {
-    await this.redis
-      .getClient()
-      .set(
-        `sortera:${owner.userWorkspaceId}:${kind}`,
-        JSON.stringify({ ...data, id }),
-        'EX',
-        15 * 60,
-      );
+    const prefix = `sortera:${owner.userWorkspaceId}:`;
+    const redis = this.redis.getClient();
+    const value = JSON.stringify({ ...data, id });
+    if (entries) {
+      const key = prefix + 'seen';
+      const batch = redis.multi().del(key);
+      if (Object.keys(entries).length)
+        batch.hset(key, entries).expire(key, 30 * 86400);
+      await batch.set(prefix + kind, value, 'EX', 15 * 60).exec();
+    } else await redis.set(prefix + kind, value, 'EX', 15 * 60);
 
     return id;
   }

@@ -3,6 +3,9 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { CustomPermissionGuard } from 'src/engine/guards/custom-permission.guard';
 import { MailSortingStore } from './mail-sorting.store';
+import { randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
+import RedisMock from 'ioredis-mock';
 import { EventEmitter } from 'node:events';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { google } from 'googleapis';
@@ -54,8 +57,14 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
     owner: jest.fn(),
     save: jest.fn(),
     recorded: () => new Map(),
-    answers: async () => ({ known: {}, keep: jest.fn(), trim: jest.fn() }),
-    recall: () => ({ account, id: previewId, inbox: ids, ids }),
+    answers: async () => ({ known: {}, keep: jest.fn(), entries: {} }),
+    recall: () => ({
+      account,
+      id: previewId,
+      inbox: ids,
+      ids,
+      historyId: connection.historyId,
+    }),
   },
   google: { client: () => client, authorize },
   exclusive: (_: unknown, run: () => Promise<void>) => run(),
@@ -171,36 +180,207 @@ const evidence = {
 };
 const known = { model: 'clef', seen, answers, wrote: true };
 
-it('only remembers answers and correspondence for this member and forgets them on disconnect', async () => {
-  const key = 'sortera:seller:seen';
-  const redis = {
-    hgetall: jest.fn().mockResolvedValue({ one: JSON.stringify(known) }),
-    multi: jest.fn().mockReturnThis(),
-    hset: jest.fn().mockReturnThis(),
-    expire: jest.fn().mockReturnThis(),
-    exec: jest.fn(),
-    hkeys: jest.fn().mockResolvedValue(['one', 'old']),
-    hdel: jest.fn(),
-    del: jest.fn(),
+describe('personal preview isolation', () => {
+  const owner = { userWorkspaceId: randomUUID(), workspaceId: randomUUID() };
+  const key = 'sortera:' + owner.userWorkspaceId + ':seen';
+  const port = process.env.MAIL_SORTING_TEST_REDIS_PORT;
+  let redis: Redis;
+  beforeAll(() => {
+    jest.useRealTimers();
+    redis = port ? new Redis(Number(port), '127.0.0.1') : new RedisMock();
+  });
+  const personal = {
+    ...connection,
+    scope: 'readonly' as const,
+    refreshToken: 'fixture',
+    connectionId: randomUUID(),
   };
+  let current:
+    | (Omit<typeof personal, 'historyId'> & { historyId?: string })
+    | undefined;
   const store: MailSortingStore = Object.assign(
     Object.create(MailSortingStore.prototype),
     {
       redis: { getClient: () => redis },
-      members: { sql: jest.fn() },
+      owner: () => owner,
+      load: async () => current && { ...current },
+      members: { sql: async () => [] },
+      recorded: async () => new Map(),
     },
   );
-  const owner = { userWorkspaceId: 'seller', workspaceId: 'workspace' };
-  const cache = await store.answers(owner, config);
-  expect(redis.hgetall).toHaveBeenCalledWith(key);
-  expect(cache.known).toEqual({ one: known });
-  await cache.keep('one', evidence);
-  expect(redis.hset).toHaveBeenCalledWith(key, 'one', JSON.stringify(known));
-  expect(redis.expire).toHaveBeenCalledWith(key, 30 * 86400);
-  await cache.trim(ids);
-  expect(redis.hdel).toHaveBeenCalledWith(key, 'old');
-  await store.disconnect(owner);
-  expect(redis.del.mock.calls[0]).toContain(key);
+  const other = 'other@example.test';
+  const otherId = randomUUID();
+  let linked = true;
+  const preview = async (
+    accountId = 'personal',
+    during?: () => Promise<void>,
+    closeAtCommit = false,
+  ) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const parts: string[] = [];
+    const response = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      set: jest.fn(),
+      write(line: string) {
+        this.headersSent = true;
+        parts.push(line);
+      },
+      end(line?: string) {
+        if (line) parts.push(line);
+      },
+    });
+    const controller = Object.assign(
+      Object.create(MailSortingController.prototype),
+      {
+        store,
+        google: { client: () => client },
+        connected: { getClient: () => client },
+        accounts: {
+          findOne: () =>
+            linked && {
+              id: otherId,
+              handle: other,
+              scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+            },
+        },
+        sorting: {
+          exclusive: async (_: unknown, run: () => Promise<void>) => {
+            if (closeAtCommit) response.emit('close');
+            return run();
+          },
+        },
+      },
+    );
+    let input: object | undefined;
+    jest.mocked(sortera).mockImplementationOnce(async (request, _, emit) => {
+      input = request;
+      if (!emit) throw new Error('expected stream');
+      await emit({ labels: [] });
+      await emit({ ids });
+      for (const id of ids) {
+        await emit({
+          mail: {
+            id,
+            labels: [],
+            inInbox: true,
+            skipsInbox: false,
+            evidence:
+              id === 'one'
+                ? evidence
+                : { ...evidence, facts: { sender: 'unknown' } },
+          },
+        });
+        if (id === 'one') await during?.();
+      }
+      await emit({ unasked: [], unread: 0 });
+    });
+    await controller.preview({}, owner.userWorkspaceId, accountId, response);
+    return {
+      input,
+      last: parts.length ? JSON.parse(parts[parts.length - 1]) : undefined,
+    };
+  };
+  beforeEach(() => {
+    current = { ...personal };
+    linked = true;
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await store.disconnect(owner);
+  });
+  afterAll(() => {
+    redis.disconnect();
+    jest.useFakeTimers();
+  });
+
+  it('only reuses answers on the original personal connection, even with overlapping mail ids', async () => {
+    await preview();
+    const saved = await redis.hgetall(key);
+    const second = await preview(otherId);
+    expect(second.input).not.toHaveProperty('known', expect.anything());
+    expect(second.input).not.toHaveProperty('config', expect.anything());
+    expect(await redis.hgetall(key)).toEqual(saved);
+    expect((await preview()).input).toMatchObject({ known: { one: known } });
+    current = { ...personal, connectionId: randomUUID() };
+    expect((await preview()).input).toMatchObject({ known: {} });
+    current = { ...current, account: other };
+    expect((await preview()).input).toMatchObject({ known: {} });
+  });
+  it('cannot replace the personal preview if the linked account disappears during a read', async () => {
+    const first = await preview();
+    const saved = await redis.hgetall(key);
+    const result = await preview(otherId, async () => {
+      linked = false;
+    });
+    expect(result.last).toEqual({ failed: true });
+    expect(await redis.hgetall(key)).toEqual(saved);
+    expect((await store.recall(owner, 'preview'))?.id).toBe(
+      first.last.previewId,
+    );
+  });
+  it('stores only scores, label descriptions and positive correspondence at completion', async () => {
+    const result = await preview('personal', async () => {
+      expect(await redis.exists(key)).toBe(0);
+    });
+    expect(result.last.previewId).toBeDefined();
+    const saved = Object.values(await redis.hgetall(key)).map((value) =>
+      JSON.parse(value),
+    );
+    expect(saved).toEqual(
+      expect.arrayContaining([known, { model: 'clef', seen, answers }]),
+    );
+    expect(saved).toHaveLength(2);
+    expect(await redis.ttl(key)).toBeGreaterThan(29 * 86400);
+    await store.disconnect(owner);
+    expect(await redis.exists(key)).toBe(0);
+  });
+  it.each([false, true])(
+    'publishes neither answers nor a preview after disconnect (reconnected %s)',
+    async (reconnect) => {
+      await preview();
+      const result = await preview('personal', async () => {
+        await store.disconnect(owner);
+        current = reconnect
+          ? { ...personal, connectionId: randomUUID() }
+          : undefined;
+      });
+      expect(await redis.hgetall(key)).toEqual({});
+      expect(await store.recall(owner, 'preview')).toBeUndefined();
+      expect(result.last).toEqual({ failed: true });
+    },
+  );
+  it('preserves the prior preview when the browser leaves before commit', async () => {
+    const first = await preview();
+    await preview('personal', undefined, true);
+    expect((await store.recall(owner, 'preview'))?.id).toBe(
+      first.last.previewId,
+    );
+  });
+  it.each([undefined, '42'])(
+    'refuses start if another tab changed the cursor from %s during the read',
+    async (historyId) => {
+      current = { ...personal, historyId };
+      const stale = await preview('personal', async () => {
+        current = { ...personal, historyId: '43' };
+      });
+      const sorting = Object.assign(
+        Object.create(MailSortingService.prototype),
+        { store, google: { authorize } },
+      );
+      const engine = jest.mocked(sortera).mockClear();
+      await expect(
+        sorting.command(owner, {
+          ...request,
+          previewId: stale.last.previewId,
+          future: false,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(engine).not.toHaveBeenCalled();
+      expect(current?.historyId).toBe('43');
+    },
+  );
 });
 
 describe('streaming a mail preview', () => {
@@ -237,7 +417,7 @@ describe('streaming a mail preview', () => {
       .useValue({ canActivate: () => true })
       .useMocker(() => ({}))
       .compile();
-    const cache = { known: { one: known }, keep: jest.fn(), trim: jest.fn() };
+    const cache = { known: { one: known }, keep: jest.fn(), entries: {} };
     const remember = jest.fn().mockResolvedValue(previewId);
     const recorded = jest
       .fn()
@@ -252,7 +432,8 @@ describe('streaming a mail preview', () => {
     };
     Object.assign(module.get(MailSortingController), {
       store,
-      mailbox: () => ({ client, handle: account }),
+      sorting: service,
+      mailbox: () => ({ client, handle: account, connection }),
     });
     const app = module.createNestApplication();
     app.use((req: object, _res: object, next: () => void) => {
@@ -343,12 +524,18 @@ describe('streaming a mail preview', () => {
         { id: 'missing' },
       ]);
       expect(cache.keep).toHaveBeenCalledWith('one', evidence);
-      expect(cache.trim).toHaveBeenCalledWith([...ids, 'missing']);
-      expect(remember).toHaveBeenCalledWith(owner, 'preview', {
-        account,
-        inbox: ['two'],
-        ids,
-      });
+      expect(remember).toHaveBeenCalledWith(
+        owner,
+        'preview',
+        {
+          account,
+          inbox: ['two'],
+          ids,
+          historyId: connection.historyId,
+        },
+        undefined,
+        cache.entries,
+      );
     } finally {
       await app.close();
     }
@@ -361,14 +548,13 @@ describe('streaming a mail preview', () => {
     const warn = jest
       .spyOn(Logger.prototype, 'warn')
       .mockImplementation(() => undefined);
-    const { response, app, remember, cache } = await start(script);
+    const { response, app, remember } = await start(script);
     try {
       expect((await response.text()).trim().split('\n').pop()).toEqual(
         '{"failed":true}',
       );
       expect(warn).toHaveBeenCalled();
       expect(remember).not.toHaveBeenCalled();
-      expect(cache.trim).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -475,7 +661,7 @@ describe('mail sorting diagnostics', () => {
       Object.create(MailSortingController.prototype),
       {
         store: service.store,
-        mailbox: () => ({ client, handle: account }),
+        mailbox: () => ({ client, handle: account, connection }),
       },
     );
     standIn(`console.log('${JSON.stringify({ labels: [{ key: secret }] })}');`);
@@ -534,7 +720,7 @@ describe('mail sorting diagnostics', () => {
       Object.create(MailSortingController.prototype),
       {
         store: service.store,
-        mailbox: () => ({ client, handle: account }),
+        mailbox: () => ({ client, handle: account, connection }),
       },
     );
     const warn = diagnostics();
