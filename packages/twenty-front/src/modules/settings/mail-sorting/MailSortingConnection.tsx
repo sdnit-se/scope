@@ -1,10 +1,10 @@
-import { confirmation } from './mailSortingStyles';
+import { accountName, confirmation } from './mailSortingStyles';
 import { t } from '@lingui/core/macro';
 import { useState } from 'react';
 import { Button, Checkbox, Dialog } from 'twenty-ui/primitives';
 import { Dropdown } from 'twenty-ui/components';
 import { IconChevronDown } from 'twenty-ui/icon';
-import { defaults } from './getExampleReview';
+import { defaultLabels } from './getExampleReview';
 import { type Controls, type Mail, type Review } from './useMailSorting';
 
 const actions = () => ({
@@ -42,7 +42,9 @@ export const AccountMenu = ({
           <Button disabled={busy} size="sm" endIcon={<IconChevronDown />} />
         }
       >
-        {status.account}
+        <span className={accountName} title={status.account}>
+          {status.account}
+        </span>
       </Dropdown.Trigger>
       <Dropdown.Content align="end">
         {(['stop', 'undo', 'reconnect', 'disconnect'] as const).map((action) =>
@@ -59,9 +61,15 @@ export const AccountMenu = ({
 
 export const IncomingMailButton = ({ controls }: { controls: Controls }) => {
   const { status, setDialog, busy } = controls;
-  if (!status?.account || !status.available || status.automatic || status.plan) return null;
+  if (!status?.account || !status.available || status.automatic || status.plan)
+    return null;
   return (
-    <Button variant="solid" color="accent" disabled={busy} onClick={() => setDialog('incoming')}>
+    <Button
+      variant="solid"
+      color="accent"
+      disabled={busy}
+      onClick={() => setDialog('incoming')}
+    >
       {t`Sort new mail`}
     </Button>
   );
@@ -87,12 +95,11 @@ export const Confirmation = ({
   const leaving =
     plan?.leaving ?? choices.filter((item) => item.skipsInbox).length;
   const start = action === 'start';
-  const config = input?.config ?? status?.config ?? {
-    labels: Object.entries(defaults()).map(([key, { name }]) => ({
-      key, name, on: true, action: 'label' as const,
-    })),
-  };
-  const moving = config.labels.filter((l) => l.on && l.action === 'skipInbox').map((l) => l.name).join(', ');
+  const config = input?.config ?? status?.config ?? { labels: defaultLabels() };
+  const moving = config.labels
+    .filter((l) => l.on && l.action === 'skipInbox')
+    .map((l) => l.name)
+    .join(', ');
   const newMail = plan?.future ?? future;
   const inbox = plan ? count > 0 : include;
   const cancel = () => (plan ? void run('cancel') : setDialog(undefined));
@@ -125,7 +132,11 @@ export const Confirmation = ({
                     {count > 0 && !plan && (
                       <p>
                         <label>
-                          <Checkbox checked={future} disabled={busy} onCheckedChange={setFuture} />
+                          <Checkbox
+                            checked={future}
+                            disabled={busy}
+                            onCheckedChange={setFuture}
+                          />
                           {t`Sort new mail`}
                         </label>
                       </p>
@@ -133,19 +144,23 @@ export const Confirmation = ({
                     {newMail && (
                       <>
                         <p>{description}</p>
-                        <p>{moving ? t`Mail labelled ${moving} may leave your inbox. Replies and starred mail stay.` : t`New mail gets labels and stays in your inbox.`}</p>
+                        <p>
+                          {moving
+                            ? t`Mail labelled ${moving} may leave your inbox. Replies and starred mail stay.`
+                            : t`New mail gets labels and stays in your inbox.`}
+                        </p>
                       </>
                     )}
                     {count > 0 && (
                       <p>
-                      <label>
-                        <Checkbox
-                          checked={inbox}
-                          disabled={!!plan || busy}
-                          onCheckedChange={setInclude}
-                        />{' '}
-                        {t`Label inbox messages now (${count})`}
-                      </label>
+                        <label>
+                          <Checkbox
+                            checked={inbox}
+                            disabled={!!plan || busy}
+                            onCheckedChange={setInclude}
+                          />{' '}
+                          {t`Label inbox messages now (${count})`}
+                        </label>
                       </p>
                     )}
                     {inbox ? (
@@ -154,7 +169,9 @@ export const Confirmation = ({
                           ? t`${leaving} will leave the inbox and stay under their labels.`
                           : t`They all stay in the inbox.`}
                       </p>
-                    ) : <p>{t`Existing mail stays as it is.`}</p>}
+                    ) : (
+                      <p>{t`Existing mail stays as it is.`}</p>
+                    )}
                     {!status?.canLabel && (
                       <Dialog.Description>{t`Google asks for permission to manage mail, including sending. Sortera only reads mail and manages labels. You will confirm before anything changes.`}</Dialog.Description>
                     )}

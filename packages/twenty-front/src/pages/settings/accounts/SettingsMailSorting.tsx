@@ -12,6 +12,7 @@ import {
   IncomingMailButton,
 } from '@/settings/mail-sorting/MailSortingConnection';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
+import { MailSortingHistory } from '@/settings/mail-sorting/MailSortingHistory';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { useMailSorting } from '@/settings/mail-sorting/useMailSorting';
 import { feedback } from '@/settings/mail-sorting/mailSortingStyles';
@@ -22,7 +23,9 @@ const Page = ({ enabled }: { enabled: boolean }) => {
   if (status === undefined) return <Skeleton height={40} />;
   const review = status?.account ? preview : getExampleReview();
   const incoming = <IncomingMailButton controls={controls} />;
-  const active = status?.automatic && t`Sorting new mail every five minutes. You can close Scope.`;
+  const active = status?.automatic
+    ? t`Sorting new mail every five minutes. You can close Scope.`
+    : '';
   return (
     <SettingsPageLayout
       title={t`Mail sorting`}
@@ -43,20 +46,35 @@ const Page = ({ enabled }: { enabled: boolean }) => {
           role="alert"
         >{t`Sorting was interrupted and is now paused. Check your labels or undo the changes so far.`}</div>
       )}
+      {status?.account && !status.plan && review !== 'history' && (
+        <div className={feedback}>
+          <Button
+            size="sm"
+            disabled={controls.busy}
+            onClick={controls.showHistory}
+          >
+            {t`Back to sorting history`}
+          </Button>
+        </div>
+      )}
       {!status || review === null || review === 'cancelled' ? (
         <div className={feedback} role="alert">
           {!status
             ? t`Could not load sorting settings.`
             : review === 'cancelled'
               ? t`Preview cancelled.`
-              : status.automatic ? t`Could not load the preview.` : t`Could not read your mail. Nothing changed in Gmail.`}
+              : status.automatic
+                ? t`Could not load the preview.`
+                : t`Could not read your mail. Nothing changed in Gmail.`}
           {active && <p>{active}</p>}
           {incoming}
           <Button onClick={retry}>
             {review === null ? t`Refresh` : t`Try again`}
           </Button>
         </div>
-      ) : status.plan ? null : review === 'refresh' ? (
+      ) : status.plan ? null : review === 'history' ? (
+        <MailSortingHistory controls={controls} />
+      ) : review === 'refresh' ? (
         <div className={feedback}>
           {active}
           {incoming}

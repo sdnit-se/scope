@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
 
 import { CacheLockService } from 'src/engine/core-modules/cache-lock/cache-lock.service';
@@ -14,7 +15,7 @@ import { Processor } from 'src/engine/core-modules/message-queue/decorators/proc
 import { MessageQueue } from 'src/engine/core-modules/message-queue/message-queue.constants';
 import { MessageQueueService } from 'src/engine/core-modules/message-queue/services/message-queue.service';
 
-import { updateLabels } from './gmail-labels';
+import { rateLimited, updateLabels } from './gmail-labels';
 import {
   gmailProfile,
   MailSortingGoogleService,
@@ -47,6 +48,12 @@ const corrections = z.array(key).max(100);
 const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'connect', 'cancel']) }),
   z.strictObject({
+    action: z.literal('history'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+    before: z.string().regex(/^[1-9]\d{0,17}$/),
+  }),
+  z.strictObject({
     action: z.literal('incoming'),
     account: z.string().min(1),
     connectionId: z.uuid().optional(),
@@ -73,6 +80,8 @@ const commandSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('save'),
     account: z.string(),
+    connectionId: z.uuid().optional(),
+    automatic: z.boolean().default(true),
     config: configSchema,
   }),
   z.object({ action: z.literal('confirm'), id: z.uuid() }),
@@ -83,6 +92,17 @@ const commandSchema = z.discriminatedUnion('action', [
 ]);
 
 const JOB = 'SorteraNewMail';
+
+const retryQuotaRefusal = async <T>(attempt: () => Promise<T>) => {
+  for (let delay = 1000; ; delay *= 2) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!rateLimited(error) || delay > 32000) throw error;
+      await wait(delay);
+    }
+  }
+};
 
 @Processor(MessageQueue.messagingQueue)
 export class MailSortingService {
@@ -106,7 +126,8 @@ export class MailSortingService {
   }
 
   private async status(owner: MailboxOwner, connection?: SortingConnection) {
-    const plan = await this.store.recall(owner, 'plan');
+    const pending = await this.store.recall(owner, 'plan');
+    const plan = pending?.account === connection?.account ? pending : undefined;
 
     return {
       available: this.google.available,
@@ -115,17 +136,20 @@ export class MailSortingService {
       config: plan?.config ?? connection?.config,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
+      checkedAt: connection?.checkedAt,
+      retrying: !!connection?.historyId && !!connection.failures,
+      history:
+        connection && !plan ? await this.store.activity(owner) : undefined,
       interrupted: connection?.interrupted,
       undoCount: connection ? await this.store.undoCount(owner) : 0,
-      plan:
-        plan?.config && plan.account === connection?.account
-          ? {
-              id: plan.id,
-              count: plan.choices.filter((m) => m.labels.length > 0).length,
-              future: plan.future,
-              leaving: plan.choices.filter((mail) => mail.skipsInbox).length,
-            }
-          : undefined,
+      plan: plan?.config
+        ? {
+            id: plan.id,
+            count: plan.choices.filter((m) => m.labels.length > 0).length,
+            future: plan.future,
+            leaving: plan.choices.filter((mail) => mail.skipsInbox).length,
+          }
+        : undefined,
     };
   }
 
@@ -149,14 +173,16 @@ export class MailSortingService {
       return this.google.authorize(owner);
     }
 
-    if (command.action === 'incoming') {
+    if (command.action === 'incoming' || command.action === 'history') {
       if (
         !connection ||
-        connection.historyId ||
         connection.account !== command.account ||
         connection.connectionId !== command.connectionId
       )
         throw new ConflictException();
+      if (command.action === 'history')
+        return this.store.activity(owner, command.before);
+      if (connection.historyId) throw new ConflictException();
       return this.start(owner, connection, {
         account: connection.account,
         config: command.config,
@@ -228,7 +254,10 @@ export class MailSortingService {
           : [];
         if (review.unasked.length) throw new BadRequestException();
         return this.start(owner, connection, {
-          account: preview.account, config, choices, future,
+          account: preview.account,
+          config,
+          choices,
+          future,
         });
       }
     }
@@ -242,6 +271,20 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
+    if (command.action === 'save') {
+      if (
+        command.connectionId !== connection.connectionId ||
+        command.automatic !== Boolean(connection.historyId)
+      )
+        throw new ConflictException();
+      if (!command.config.labels.some((label) => label.on))
+        throw new BadRequestException();
+      if (!command.automatic) {
+        await this.store.save(owner, { ...connection, config: command.config });
+        await this.store.forgetPreviews(owner);
+        return this.status(owner, { ...connection, config: command.config });
+      }
+    }
     if (command.action === 'save' || command.action === 'correct') {
       const correction = command.action === 'correct';
       const config = correction ? connection.config : command.config;
@@ -291,7 +334,9 @@ export class MailSortingService {
     plan: Omit<SortingPlan, 'id'>,
   ) {
     const { config, choices, future } = plan;
-    const enabled = new Set(config.labels.filter((l) => l.on).map((l) => l.key));
+    const enabled = new Set(
+      config.labels.filter((l) => l.on).map((l) => l.key),
+    );
     if (
       !enabled.size ||
       (!future && !choices.length) ||
@@ -327,16 +372,23 @@ export class MailSortingService {
     await this.stop(owner, connection);
     connection.interrupted = true;
     await save();
-    const { historyId } = await gmailProfile(client, connection.account);
+    const { historyId } = await retryQuotaRefusal(() =>
+      gmailProfile(client, connection.account),
+    );
 
     if (action !== 'undo' && !action.choices.length) {
       connection.config = action.config;
       delete connection.labelIds;
-    } else await updateLabels(client, connection, action, this.store, owner);
+    } else {
+      await retryQuotaRefusal(() =>
+        updateLabels(client, connection, action, this.store, owner),
+      );
+    }
     if (action !== 'undo' && action.future) {
       if (!historyId) throw new ServiceUnavailableException();
 
       connection.historyId = historyId;
+      delete connection.checkedAt;
       await this.queue.addCron({
         jobName: JOB,
         jobId: owner.userWorkspaceId,
@@ -395,7 +447,6 @@ export class MailSortingService {
         return failed(error, needsPerson(error));
       }
 
-      // A write that failed may or may not have reached Gmail, so the person checks before more is written.
       try {
         const choices = updates.mails.filter((mail) => mail.labels.length);
         await updateLabels(
@@ -406,16 +457,17 @@ export class MailSortingService {
           owner,
         );
       } catch (error) {
-        return failed(error, true);
+        const writeUncertain = !rateLimited(error);
+        return failed(error, writeUncertain);
       }
 
       try {
-        if (historyId !== updates.historyId || connection.failures)
-          await this.store.save(owner, {
-            ...connection,
-            historyId: updates.historyId,
-            failures: 0,
-          });
+        await this.store.save(owner, {
+          ...connection,
+          historyId: updates.historyId,
+          failures: 0,
+          checkedAt: Date.now(),
+        });
       } catch (error) {
         return failed(error, false);
       }

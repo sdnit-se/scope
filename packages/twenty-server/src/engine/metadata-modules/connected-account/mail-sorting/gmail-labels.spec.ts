@@ -1,7 +1,11 @@
 import { google } from 'googleapis';
 import { updateLabels } from './gmail-labels';
 import { MailSortingService } from './mail-sorting.service';
-import type { LabelChange, SortingConnection } from './mail-sorting.store';
+import type {
+  LabelChange,
+  SortingActivity,
+  SortingConnection,
+} from './mail-sorting.store';
 
 const owner = { userWorkspaceId: 'member', workspaceId: 'workspace' };
 const previewId = '180e2555-b0a2-42f3-8797-86411ad56321';
@@ -27,12 +31,21 @@ const fixture = () => {
   const store = {
     save: jest.fn(),
     load: () => connection,
+    activity: async () => ({ entries: [], more: false }),
+    trimActivity: jest.fn(),
     undoCount: () => receipts.size,
     recall: () => ({ account, id: previewId, inbox: ['one'] }),
-    record: jest.fn(async (_: unknown, entry: LabelChange, write: () => Promise<void>) => {
-      await write();
-      receipts.set(entry.id, entry);
-    }),
+    applyWithReceipt: jest.fn(
+      async (
+        _: unknown,
+        entry: LabelChange,
+        _activity: SortingActivity,
+        write: () => Promise<void>,
+      ) => {
+        if (entry.added.length || entry.archived) await write();
+        receipts.set(entry.id, entry);
+      },
+    ),
     forget: async (_: unknown, entry: LabelChange) => {
       receipts.delete(entry.id);
     },
@@ -127,7 +140,7 @@ it('labels newly starred mail without moving it', async () => {
 });
 it('does not write to Gmail if the journal fails', async () => {
   const { mail, store, apply } = fixture();
-  store.record.mockRejectedValueOnce(new Error());
+  store.applyWithReceipt.mockRejectedValueOnce(new Error());
   await expect(apply()).rejects.toThrow();
   expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
 });
@@ -153,17 +166,20 @@ it.each([
   await undo();
   expect(mail.labelIds).toEqual(labels);
 });
-it.each([403, 503])('never undoes a seller’s own label after an unconfirmed correction (%i)', async (status) => {
-  const { reject, receipts, correct, mail, undo } = fixture();
-  reject.mockReturnValueOnce(status);
-  await expect(correct()).rejects.toThrow();
-  expect(receipts.size).toBe(0);
-  mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
-  await undo();
-  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
-  await correct();
-  expect(receipts.get('one')?.added).toEqual([]);
-});
+it.each([403, 503])(
+  'never undoes a seller’s own label after an unconfirmed correction (%i)',
+  async (status) => {
+    const { reject, receipts, correct, mail, undo } = fixture();
+    reject.mockReturnValueOnce(status);
+    await expect(correct()).rejects.toThrow();
+    expect(receipts.size).toBe(0);
+    mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
+    await undo();
+    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
+    await correct();
+    expect(receipts.get('one')?.added).toEqual([]);
+  },
+);
 it.each([true, false])(
   'keeps a correction through automatic sorting (already labelled %s)',
   async (existing) => {

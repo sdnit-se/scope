@@ -1,5 +1,5 @@
 import { t } from '@lingui/core/macro';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { z } from 'zod';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
 
@@ -45,6 +45,7 @@ const savedReview = z.object({
   previewId: text.min(1),
   readAt: z.int().positive(),
   account: text.min(1),
+  connectionId: text.optional(),
   automatic: flag,
   config: config.optional(),
   labels: z.array(label.extend({ canSkipInbox: flag })),
@@ -61,6 +62,20 @@ export type Mail = z.infer<typeof mail>;
 type Saved = z.infer<typeof savedReview>;
 export type Review = Partial<Saved> &
   Pick<Saved, 'labels' | 'mails' | 'unasked'>;
+export type HistoryPage = {
+  entries: {
+    id: string;
+    at: string;
+    sender: string;
+    subject: string;
+    threadId?: string;
+    labels: string[];
+    archived: boolean;
+    source: 'incoming' | 'inbox' | 'correction';
+    undone: boolean | null;
+  }[];
+  more: boolean;
+};
 export type Status = {
   available: boolean;
   account?: string;
@@ -68,12 +83,21 @@ export type Status = {
   config?: Review['config'];
   canLabel?: boolean;
   automatic?: boolean;
+  history?: HistoryPage;
+  checkedAt?: number;
+  retrying?: boolean;
   interrupted?: boolean;
   undoCount?: number;
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
-export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start' | 'incoming';
-type Reset = 'cancelled' | 'refresh';
+export type Operation =
+  | 'stop'
+  | 'undo'
+  | 'disconnect'
+  | 'reconnect'
+  | 'start'
+  | 'incoming';
+type Reset = 'cancelled' | 'refresh' | 'history';
 type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
 export const tabPreview = (review?: Review | null) => {
   const key = 'mail-sorting.preview';
@@ -125,22 +149,27 @@ export const useMailSorting = (initial?: Status) => {
     send<Status>({ action: 'status' }, signal).catch(() => null);
   const matches = (next?: Partial<Status> | null, current = status) =>
     next?.account === current?.account &&
+    next?.connectionId === current?.connectionId &&
     next?.automatic === current?.automatic;
-  const read = async (refresh = false, keep = 0) => {
+  const read = async (view: 'history' | 'preview' | 'refresh', keep = 0) => {
     setPartial(0);
     const controller = new AbortController();
     const { signal } = controller;
     setRequest(controller);
-    if (!keep) setPreview(undefined);
-    const state = await load(signal);
+    if (!keep && view !== 'history') setPreview(undefined);
+    const state = view === 'preview' && status ? status : await load(signal);
     if (signal.aborted) return;
     if (keep && !matches(state)) {
       keep = 0;
       setPreview(undefined);
     }
     setStatus(state);
-    const saved =
-      refresh || !state?.account || state.plan ? null : tabPreview();
+    if (!state?.account || state.plan || view === 'history') {
+      if (state && !state.account) tabPreview(null);
+      setPreview('history');
+      return;
+    }
+    const saved = view === 'refresh' ? null : tabPreview();
     if (
       saved &&
       matches(saved, state) &&
@@ -150,8 +179,7 @@ export const useMailSorting = (initial?: Status) => {
       Date.now() - saved.readAt < 600_000
     )
       return setPreview(saved);
-    if (state) tabPreview(null);
-    if (!state?.account || state.plan) return;
+    tabPreview(null);
     const review: Review = { labels: [], mails: [], unasked: [] };
     const { mails } = review;
     let frame = 0;
@@ -162,7 +190,7 @@ export const useMailSorting = (initial?: Status) => {
         setPreview({ ...review, mails: mails.slice() });
     };
     try {
-      const { account, automatic } = state;
+      const { account, connectionId, automatic } = state;
       const { body } = await post({ account, automatic }, signal);
       const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
       let rest = '';
@@ -185,7 +213,12 @@ export const useMailSorting = (initial?: Status) => {
       if (signal.aborted || rest || !summary) throw new Error();
       Object.assign(review, summary);
       if (!review.unread)
-        Object.assign(review, { account, automatic, readAt: Date.now() });
+        Object.assign(review, {
+          account,
+          connectionId,
+          automatic,
+          readAt: Date.now(),
+        });
       if (!frame) requestAnimationFrame(show);
     } catch {
       if (signal.aborted) return;
@@ -193,9 +226,10 @@ export const useMailSorting = (initial?: Status) => {
       else setPreview(null);
     }
   };
+  const loadHistory = useEffectEvent(() => read('history'));
   useEffect(() => {
     if (initial) return;
-    const timer = setTimeout(read, 0);
+    const timer = setTimeout(loadHistory, 0);
     return () => clearTimeout(timer);
   }, [initial]);
   const [busy, setBusy] = useState(false);
@@ -212,7 +246,14 @@ export const useMailSorting = (initial?: Status) => {
     setBusy(true);
     setNotice('');
     const signal = request?.signal;
-    const command = { action, account: status?.account, ...options };
+    const command = {
+      action,
+      account: status?.account,
+      ...(action === 'save'
+        ? { connectionId: status?.connectionId, automatic: !!status?.automatic }
+        : {}),
+      ...options,
+    };
     try {
       let result = await send<Status & { url?: string }>(command, signal);
       const reset =
@@ -235,7 +276,7 @@ export const useMailSorting = (initial?: Status) => {
         setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
-      if (reset) clear('refresh');
+      if (reset) clear('history');
       setStatus(result);
       return true;
     } catch {
@@ -258,9 +299,55 @@ export const useMailSorting = (initial?: Status) => {
     setRequest(new AbortController());
     setPreview(reason);
   };
-  const retry = () => read(true, partial);
+  const retry = () => read(status ? 'refresh' : 'history', partial);
   const cancelRead = () => clear('cancelled');
-  const actions = { send, run, retry, partial, cancelRead, setDialog };
+  const showHistory = async () => {
+    setBusy(true);
+    setNotice('');
+    try {
+      await read('history');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const older = async () => {
+    const history = status?.history;
+    if (busy || !status || !history?.more) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const next = await send<HistoryPage>(
+        {
+          action: 'history',
+          account: status.account,
+          connectionId: status.connectionId,
+          before: history.entries.at(-1)?.id,
+        },
+        request?.signal,
+      );
+      if (!request?.signal.aborted)
+        setStatus({
+          ...status,
+          history: { ...next, entries: [...history.entries, ...next.entries] },
+        });
+    } catch {
+      setNotice(t`Could not load earlier activity. Try again.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const openPreview = () => read('preview');
+  const actions = {
+    send,
+    run,
+    retry,
+    partial,
+    cancelRead,
+    setDialog,
+    showHistory,
+    openPreview,
+    older,
+  };
   return { status, busy, notice, preview, dialog, ...actions };
 };
 export type Controls = ReturnType<typeof useMailSorting>;

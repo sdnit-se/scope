@@ -14,14 +14,14 @@ export const tool = (name: string, icon: ReactNode, click: () => void) => (
 type LabelPanelProps = {
   label: Label;
   decisions: ReturnType<typeof useDecisions>;
-  hits: number;
+  hits?: number;
   close: (save: boolean, remove?: boolean) => void;
 };
 export const LabelPanel = (props: LabelPanelProps) => {
   const { label, decisions, hits, close } = props;
   const { description, existing, review, waiting, change } = decisions;
   const invalid = decisions.invalid || decisions.error;
-  const canSkip = review.labels.find((l) => l.key === label.key)?.canSkipInbox;
+  const { canSkip } = decisions;
   const { when = [] } = label;
   const fields = { from: t`Sender`, to: t`Recipient`, subject: t`Subject` };
   const rule = (index: number, patch?: Partial<Rule>) =>
@@ -118,7 +118,9 @@ export const LabelPanel = (props: LabelPanelProps) => {
                   change({ when: [...when, { field: 'from', contains: '' }] })
                 }
               >{t`Add a rule`}</UI.Button>
-              <div aria-live="polite">{t`Matching messages: ${hits}`}</div>
+              {hits !== undefined && (
+                <div aria-live="polite">{t`Matching messages: ${hits}`}</div>
+              )}
               <SegmentedControl<Label['action']>
                 aria-label={t`Inbox`}
                 value={label.action}

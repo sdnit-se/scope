@@ -30,6 +30,15 @@ export type LabelChange = {
   historyId: string;
 };
 
+export type SortingActivity = {
+  sender: string;
+  subject: string;
+  threadId?: string;
+  labels: string[];
+  archived: boolean;
+  source: 'incoming' | 'inbox' | 'correction';
+};
+
 export type SortingPlan = {
   id: string;
   account: string;
@@ -46,6 +55,7 @@ export type SortingConnection = {
   config?: Config;
   labelIds?: Record<string, string>;
   historyId?: string;
+  checkedAt?: number;
   interrupted?: boolean;
   failures?: number;
 };
@@ -230,25 +240,82 @@ export class MailSortingStore {
     return done;
   }
 
-  async record(
-    { userWorkspaceId }: MailboxOwner,
+  async activity(owner: MailboxOwner, before?: string) {
+    const rows = await this.members.sql<
+      {
+        id: string;
+        at: Date;
+        detail: EncryptedString;
+        undone: boolean | null;
+      }[]
+    >`
+      SELECT id, sorted_at AS at, detail, undone FROM scope.sortera_activity
+      WHERE member = ${owner.userWorkspaceId} AND (${before ?? null}::bigint IS NULL OR id < ${before ?? null}::bigint)
+      ORDER BY id DESC LIMIT 41
+    `;
+    const entries = rows.slice(0, 40).map(({ id, at, detail, undone }) => {
+      const {
+        userWorkspaceId,
+        activity,
+      }: { userWorkspaceId: string; activity: SortingActivity } = JSON.parse(
+        this.secrets.decryptVersionedOrThrow(detail, owner),
+      );
+      if (userWorkspaceId !== owner.userWorkspaceId)
+        throw new ForbiddenException();
+      return { id, at, undone, ...activity };
+    });
+    return { entries, more: rows.length > entries.length };
+  }
+
+  async applyWithReceipt(
+    owner: MailboxOwner,
     { id, historyId, ...change }: LabelChange,
+    activity: SortingActivity,
     apply: () => Promise<void>,
   ) {
-    // Reserve the message first. Only a confirmed Gmail change belongs in undo.
+    const { userWorkspaceId } = owner;
     await this.members.manager.transaction(async (manager) => {
       await manager.sql`
         INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
         VALUES (${userWorkspaceId}, ${id}, ${JSON.stringify(change)}, ${historyId})
       `;
-      await apply();
+      if (change.added.length || change.archived) {
+        const detail = this.secrets.encryptVersioned(
+          plaintextStringSchema.parse(
+            JSON.stringify({ userWorkspaceId, activity }),
+          ),
+          owner,
+        );
+        await manager.sql`
+          INSERT INTO scope.sortera_activity (member, message_id, detail)
+          VALUES (${userWorkspaceId}, ${id}, ${detail})
+        `;
+        await apply();
+      }
     });
   }
 
-  async forget({ userWorkspaceId }: MailboxOwner, change: LabelChange) {
+  async trimActivity({ userWorkspaceId }: MailboxOwner) {
     await this.members.sql`
-      DELETE FROM scope.sortera_label
-      WHERE member = ${userWorkspaceId} AND message_id = ${change.id} AND history_id = ${change.historyId}
+      DELETE FROM scope.sortera_activity WHERE member = ${userWorkspaceId}
+      AND id <= (SELECT id FROM scope.sortera_activity WHERE member = ${userWorkspaceId}
+                 ORDER BY id DESC OFFSET 500 LIMIT 1)
+    `;
+  }
+
+  async forget(
+    { userWorkspaceId }: MailboxOwner,
+    change: LabelChange,
+    undone: boolean,
+  ) {
+    await this.members.sql`
+      WITH removed AS (
+        DELETE FROM scope.sortera_label
+        WHERE member = ${userWorkspaceId} AND message_id = ${change.id} AND history_id = ${change.historyId}
+        RETURNING member, message_id
+      )
+      UPDATE scope.sortera_activity a SET undone = ${undone} FROM removed r
+      WHERE a.member = r.member AND a.message_id = r.message_id AND a.undone IS NULL
     `;
   }
 

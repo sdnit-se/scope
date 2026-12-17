@@ -1,6 +1,6 @@
 import { t } from '@lingui/core/macro';
 import { useEffect, useEffectEvent, useState } from 'react';
-import { defaults, descriptions } from './getExampleReview';
+import { defaultLabels, defaults, descriptions } from './getExampleReview';
 import {
   type Review,
   type Label,
@@ -9,13 +9,26 @@ import {
   tabPreview,
 } from './useMailSorting';
 
+const canArchive = (label: Label) =>
+  ['nyhetsbrev', 'aviseringar'].includes(label.key) ||
+  !!label.when?.some((rule) => rule.contains.trim());
+
 const publicMail =
   /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
 
 export const useDecisions = (
-  initial: Review,
-  { status, run, send }: Controls,
+  preview: Review | undefined,
+  { status, run, send, busy }: Controls,
 ) => {
+  const initial: Review = preview ?? {
+    config: status?.config,
+    labels: (status?.config?.labels ?? defaultLabels()).map((label) => ({
+      ...label,
+      canSkipInbox: canArchive(label),
+    })),
+    mails: [],
+    unasked: [],
+  };
   const standard = defaults();
   const own = (key: string) => !Object.hasOwn(standard, key);
   const [updated, setReview] = useState<Review>();
@@ -55,6 +68,8 @@ export const useDecisions = (
       invalid = t`Give each label a different name without slashes.`;
     else if (own(key) && !ask?.trim() && !when?.some((r) => r.contains.trim()))
       invalid = t`Add a rule or describe what belongs here.`;
+    else if (!current.some((label) => label.on))
+      invalid = t`Keep at least one label on.`;
   }
   const decide = async (next: Label[], ask = false, save = false) => {
     pending?.abort();
@@ -102,9 +117,11 @@ export const useDecisions = (
     when: label.when?.filter((rule) => rule.contains.trim()),
   });
   const change = (patch: Partial<Label>, ask = false) => {
-    if (!draft) return;
+    if (!draft || busy) return;
     const next = { ...draft, ...patch };
+    if (!preview && !canArchive(next)) next.action = 'label';
     setDraft(next);
+    if (!preview) return;
     const label = clean(next);
     if (!label.name) {
       pending?.abort();
@@ -114,11 +131,23 @@ export const useDecisions = (
     void decide(replace(label), ask);
   };
   const close = (save: boolean, remove = false) => {
-    if (!draft) return;
+    if (!draft || busy) return;
     if (!save) setDraft(undefined);
     const next = remove
       ? labels.filter((l) => l.key !== draft.key)
       : replace(clean(draft));
+    if (!preview) {
+      if (save)
+        void run('save', { config: { ...initial.config, labels: next } }).then(
+          (ok) => {
+            if (ok) {
+              tabPreview(null);
+              setDraft(undefined);
+            }
+          },
+        );
+      return;
+    }
     void decide(save ? next : labels, false, save);
   };
   const live = status?.automatic;
@@ -168,7 +197,7 @@ export const useDecisions = (
     const config = savedLabels ? { ...initial.config, labels } : initial.config;
     tabPreview({ ...initial, ...review, config, mails: rows });
   });
-  useEffect(() => keep(), [initial, updated, changes, savedLabels]);
+  useEffect(() => keep(), [preview, updated, changes, savedLabels]);
   const teach = async () => {
     if (!offer?.sender) return;
     const { label, sender } = offer;
@@ -215,7 +244,12 @@ export const useDecisions = (
     start,
     check: () => decide(labels, true),
     existing: labels.some((l) => l.key === draft?.key),
-    waiting: !!pending,
+    waiting: !!pending || busy,
+    canSkip:
+      draft &&
+      (!preview
+        ? canArchive(draft)
+        : review.labels.find((l) => l.key === draft.key)?.canSkipInbox),
     description: draft && descriptions()[draft.key],
   };
 };

@@ -1,4 +1,5 @@
 import { google, type Auth } from 'googleapis';
+import { z } from 'zod';
 import type {
   MailSortingStore,
   MailboxOwner,
@@ -10,13 +11,39 @@ type Write = Pick<SortingPlan, 'config' | 'choices'> & {
   correction?: boolean;
   automatic?: boolean;
 };
+
+const limit = z.object({
+  response: z.discriminatedUnion('status', [
+    z.object({ status: z.literal(429) }),
+    z.object({
+      status: z.literal(403),
+      data: z.object({
+        error: z.object({
+          errors: z
+            .array(
+              z.object({
+                reason: z.enum(['rateLimitExceeded', 'userRateLimitExceeded']),
+              }),
+            )
+            .min(1),
+        }),
+      }),
+    }),
+  ]),
+});
+export const rateLimited = (error: unknown) => limit.safeParse(error).success;
 export const updateLabels = async (
   client: Auth.OAuth2Client,
   connection: SortingConnection,
   action: Write | 'undo',
   store: Pick<
     MailSortingStore,
-    'undoBatch' | 'recorded' | 'record' | 'forget' | 'save'
+    | 'undoBatch'
+    | 'recorded'
+    | 'applyWithReceipt'
+    | 'forget'
+    | 'save'
+    | 'trimActivity'
   >,
   owner: MailboxOwner,
 ) => {
@@ -52,7 +79,17 @@ export const updateLabels = async (
   const read = async (item: (typeof items)[number]) => {
     const { id } = item;
     const { data } = await users.messages
-      .get({ userId, id, format: 'metadata', fields: 'id,labelIds,historyId' })
+      .get({
+        userId,
+        id,
+        format: 'metadata',
+        ...(plan
+          ? {
+              metadataHeaders: ['From', 'Subject'],
+              fields: 'id,labelIds,historyId,threadId,payload(headers)',
+            }
+          : { fields: 'id,labelIds,historyId' }),
+      })
       .catch((error) => {
         if (error?.response?.status !== 404) throw error;
         return { data: null };
@@ -69,10 +106,10 @@ export const updateLabels = async (
       before.includes('SENT');
     if (plan?.correction && outside) throw new Error('Message left the inbox');
     if (plan && outside) return;
-    return { item, before, blocked, historyId: data?.historyId ?? '' };
+    return { item, before, blocked, data };
   };
   const write = async (row: NonNullable<Awaited<ReturnType<typeof read>>>) => {
-    const { item, before, blocked, historyId } = row;
+    const { item, before, blocked, data } = row;
     const { id } = item;
     const modify = (addLabelIds: string[], removeLabelIds: string[]) =>
       users.messages.modify({
@@ -82,25 +119,47 @@ export const updateLabels = async (
       });
     if ('added' in item) {
       const { added, archived } = item;
-      if (
+      const restore =
         !blocked &&
         (added.length > 0 || archived) &&
         added.every((l) => before.includes(l)) &&
-        !(archived && before.includes('INBOX'))
-      )
-        await modify(archived ? ['INBOX'] : [], added);
-      return store.forget(owner, item);
+        !(archived && before.includes('INBOX'));
+      if (restore) await modify(archived ? ['INBOX'] : [], added);
+      return store.forget(owner, item, restore);
     }
     const manual = item.labels;
     const added = [...new Set(manual.map((key) => ids.get(key)!))].filter(
       (l) => !before.includes(l),
     );
     const archived = item.skipsInbox && !before.includes('STARRED');
-    const entry = { id, added, archived, manual, historyId };
-    await store.record(owner, entry, async () => {
-      if (added.length || archived)
+    const entry = { id, added, archived, manual, historyId: data!.historyId! };
+    const header = (name: string) =>
+      data?.payload?.headers
+        ?.find((h) => h.name?.toLowerCase() === name)
+        ?.value?.trim()
+        .slice(0, 320) ?? '';
+    await store.applyWithReceipt(
+      owner,
+      entry,
+      {
+        sender: header('from'),
+        subject: header('subject'),
+        threadId: data?.threadId ?? undefined,
+        labels: manual.map(
+          (key) =>
+            personal.find((label) => label.id === ids.get(key))?.name ?? key,
+        ),
+        archived,
+        source: plan?.automatic
+          ? 'incoming'
+          : plan?.correction
+            ? 'correction'
+            : 'inbox',
+      },
+      async () => {
         await modify(added, archived ? ['INBOX'] : []);
-    });
+      },
+    );
   };
   for (let i = 0; i < Math.max(items.length, 1); i += 5) {
     const checked = await Promise.all(items.slice(i, i + 5).map(read));
@@ -144,8 +203,12 @@ export const updateLabels = async (
         Object.assign(connection, next);
       }
     }
-    const writes = await Promise.allSettled(valid.map(write));
-    if (writes.some((r) => r.status === 'rejected'))
+    const failed = (await Promise.allSettled(valid.map(write))).filter(
+      (r) => r.status === 'rejected',
+    );
+    if (failed.some((r) => !rateLimited(r.reason)))
       throw new Error('Gmail did not complete the batch');
+    if (failed.length) throw failed[0].reason;
   }
+  if (plan && items.length) await store.trimActivity(owner);
 };
