@@ -91,7 +91,8 @@ export class MailSortingService {
   exclusive<Result>(
     owner: MailboxOwner,
     run: () => Promise<Result>,
-    maxRetries?: number,
+    // A command waits for the person's own earlier one, which may be asking the model, instead of failing after five seconds.
+    maxRetries = 300,
   ) {
     return this.locks.withLock(run, `sortera:${owner.userWorkspaceId}`, {
       ttl: 30000,

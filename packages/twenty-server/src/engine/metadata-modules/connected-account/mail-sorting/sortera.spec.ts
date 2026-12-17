@@ -11,6 +11,8 @@ import { EventEmitter } from 'node:events';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { google } from 'googleapis';
 import { z } from 'zod';
+import { CacheLockException } from 'src/engine/core-modules/cache-lock/exceptions/cache-lock.exception';
+
 import { MailSortingService } from './mail-sorting.service';
 import { updateLabels } from './gmail-labels';
 import { sortera, SorteraError, reviewSchema, warnFailure } from './sortera';
@@ -866,13 +868,19 @@ describe('mail sorting diagnostics', () => {
       .record(z.string(), z.number())
       .safeParse({ [secret]: secret });
     warnFailure('settings', dynamic.error);
-    warnFailure('settings', new Error(secret));
+    warnFailure('settings', new Error(secret), 'decide');
+    warnFailure(
+      'settings',
+      new CacheLockException(secret, 'LOCK_ACQUISITION_TIMEOUT'),
+      secret,
+    );
     warnFailure('settings', { response: { status: 403, body: secret } });
     warnFailure('settings', { response: { status: secret } });
     expect(warn.mock.calls).toEqual([
       ['Mail sorting preview failed: schema'],
       ['Mail sorting settings failed: schema'],
-      ['Mail sorting settings failed: store'],
+      ['Mail sorting settings failed: store Error (decide)'],
+      ['Mail sorting settings failed: busy'],
       ['Mail sorting settings failed: gmail-write 403'],
       ['Mail sorting settings failed: store'],
     ]);
@@ -961,7 +969,9 @@ describe('mail sorting diagnostics', () => {
     expect(saved).toMatchObject({ historyId: '42', failures: 0 });
     expect(save).toHaveBeenCalledTimes(2);
     expect(removeCron).not.toHaveBeenCalled();
-    expect(warn.mock.calls).toEqual([['Mail sorting new mail failed: store']]);
+    expect(warn.mock.calls).toEqual([
+      ['Mail sorting new mail failed: store Error'],
+    ]);
   });
 
   it('saves the old cursor if persisting the new one fails', async () => {
