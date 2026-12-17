@@ -40,7 +40,7 @@ import {
   MailSortingGoogleService,
   SORTING_PATH,
 } from '../mail-sorting/mail-sorting-google.service';
-import { sortera, warnFailure } from '../mail-sorting/sortera';
+import { sortera, SorteraError, warnFailure } from '../mail-sorting/sortera';
 import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2-client-manager/drivers/google/google-oauth2-client.provider';
 
 @Controller(SORTING_PATH)
@@ -193,7 +193,7 @@ export class MailSortingController {
         connection?.account === handle.toLowerCase()
           ? connection.config
           : undefined;
-      const cache = await this.store.answers(owner);
+      const cache = await this.store.answers(owner, config);
       const ids: string[] = [];
       const inbox: string[] = [];
       let listed: string[] | undefined;
@@ -205,7 +205,7 @@ export class MailSortingController {
         { client, account: handle, config, known: cache.known },
         request.signal,
         async (line) => {
-          if (summary) throw new Error();
+          if (summary) throw new SorteraError('output');
           if (!response.headersSent && 'labels' in line) {
             response.set({
               'Content-Type': 'application/x-ndjson',
@@ -223,7 +223,8 @@ export class MailSortingController {
           } else if (listed && 'mail' in line) {
             const { mail } = line;
             const { id, inInbox, evidence } = mail;
-            if (!listed.includes(id) || ids.includes(id)) throw new Error();
+            if (!listed.includes(id) || ids.includes(id))
+              throw new SorteraError('output');
             ids.push(id);
             const alreadySorted = done.has(id);
             if (inInbox && !alreadySorted) inbox.push(id);
@@ -242,10 +243,11 @@ export class MailSortingController {
             line.unread + ids.length === listed.length
           ) {
             summary = line;
-          } else throw new Error();
+          } else throw new SorteraError('output');
         },
       );
-      if (!summary || !listed || request.signal.aborted) throw new Error();
+      if (!summary || !listed || request.signal.aborted)
+        throw new SorteraError('output');
       await cache.trim(listed);
       const previewId = await this.store.remember(owner, 'preview', {
         account: handle.toLowerCase(),

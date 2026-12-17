@@ -106,12 +106,12 @@ export const useMailSorting = (initial?: Status) => {
         if (done) break;
         const lines = (rest + value).split('\n');
         rest = lines.pop() ?? '';
+        if (!frame) frame = requestAnimationFrame(show);
         for (const line of lines) {
           const { mail, ...fields }: { mail?: Mail } = JSON.parse(line);
           if (mail) mails.push(mail);
           else Object.assign(review, fields);
         }
-        if (!frame) frame = requestAnimationFrame(show);
       }
       if (!review.previewId) throw new Error();
     } catch {

@@ -29,7 +29,7 @@ const label = {
   key: 'project',
   name: 'Project',
   on: true,
-  action: 'label',
+  action: 'label' as const,
   ask: 'Rollout',
 };
 const config = { labels: [label] };
@@ -161,7 +161,7 @@ const answers = { Rollout: 0.75 };
 const evidence = {
   model: 'clef',
   seen: { ...seen, subject: 'private subject' },
-  answers,
+  answers: { ...answers, 'private@example.test': 0.1 },
   facts: { sender: 'correspondent', company: 'private company' },
   mail: {
     snippet: 'private text',
@@ -191,7 +191,7 @@ it('only remembers answers and correspondence for this member and forgets them o
     },
   );
   const owner = { userWorkspaceId: 'seller', workspaceId: 'workspace' };
-  const cache = await store.answers(owner);
+  const cache = await store.answers(owner, config);
   expect(redis.hgetall).toHaveBeenCalledWith(key);
   expect(cache.known).toEqual({ one: known });
   await cache.keep('one', evidence);

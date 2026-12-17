@@ -244,7 +244,12 @@ export class MailSortingStore {
     `;
   }
 
-  async answers({ userWorkspaceId }: MailboxOwner) {
+  async answers({ userWorkspaceId }: MailboxOwner, config?: Config) {
+    const descriptions = new Set(
+      config?.labels
+        .filter(({ key }) => !BUILT_INS.includes(key))
+        .map(({ ask }) => ask),
+    );
     const key = `sortera:${userWorkspaceId}:seen`;
     const redis = this.redis.getClient();
     const entries = Object.entries(await redis.hgetall(key));
@@ -254,6 +259,8 @@ export class MailSortingStore {
       ),
       keep: async (id: string, evidence: object) => {
         const { model, seen, answers, facts } = answer.parse(evidence);
+        for (const text of Object.keys(answers))
+          if (!descriptions.has(text)) delete answers[text];
         const wrote = facts.sender === 'correspondent';
         const value = JSON.stringify({ model, seen, answers, wrote });
         await redis

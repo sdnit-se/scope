@@ -185,7 +185,7 @@ export const sortera = async (
         config: request.config,
         since: request.since,
         known: request.known,
-        stream: receive && true,
+        stream: receive ? true : undefined,
         accessToken: await request.client.getAccessToken().then(
           ({ token }) => token,
           (error) => {
