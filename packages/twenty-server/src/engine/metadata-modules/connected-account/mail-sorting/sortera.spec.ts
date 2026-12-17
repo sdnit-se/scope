@@ -7,10 +7,14 @@ import { CacheLockService } from 'src/engine/core-modules/cache-lock/cache-lock.
 import { createHash, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import RedisMock from 'ioredis-mock';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { google } from 'googleapis';
 import { z } from 'zod';
+import { CacheLockException } from 'src/engine/core-modules/cache-lock/exceptions/cache-lock.exception';
+
 import { MailSortingService } from './mail-sorting.service';
 import { updateLabels } from './gmail-labels';
 import { sortera, SorteraError, reviewSchema, warnFailure } from './sortera';
@@ -49,6 +53,7 @@ const request = {
   future: true,
   manual: { two: ['project'] },
 };
+const facts = { 'anna@customer.test': { sender: 'customer' } };
 const authorize = jest.fn();
 const connection = { account, config, scope: 'readonly', historyId: '41' };
 const client = new google.auth.OAuth2();
@@ -61,6 +66,7 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
     forgetPreviews: jest.fn(),
     recorded: () => new Map(),
     answers: async () => ({ known: {}, keep: jest.fn(), entries: {} }),
+    senderFacts: jest.fn(async () => facts),
     recall: () => ({
       account,
       id: previewId,
@@ -98,8 +104,14 @@ const standIn = (script: string, timeout?: number, command = 'review') => {
   }) as typeof execFile);
   return env;
 };
-it('passes saved rules to the new mail command', async () => {
-  const input = { config, account, accessToken: 'fixture', since: '41' };
+it('passes saved rules and who the senders are to the new mail command', async () => {
+  const input = {
+    config,
+    account,
+    accessToken: 'fixture',
+    since: '41',
+    facts,
+  };
   const script = `
  const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
  require('node:assert/strict').deepEqual(input,${JSON.stringify(input)});
@@ -107,9 +119,11 @@ it('passes saved rules to the new mail command', async () => {
   const env = standIn(script);
   try {
     connection.scope = 'modify';
-    await service.newMail({});
+    const owner = { workspaceId: randomUUID(), userWorkspaceId: randomUUID() };
+    await service.newMail(owner);
+    expect(service.store.senderFacts).toHaveBeenCalledWith(owner);
     expect(service.store.save).toHaveBeenCalledWith(
-      {},
+      owner,
       expect.objectContaining({ historyId: '42' }),
     );
   } finally {
@@ -149,12 +163,14 @@ it('asks with the exact settings at start and uses server decisions or label-onl
     {},
     { ...request, choices: [{ ...choices[0], skipsInbox: true }] },
   );
+  expect(service.store.senderFacts).toHaveBeenLastCalledWith({}, true);
   expect(sortera).toHaveBeenLastCalledWith({
     config,
     mails,
     ask: true,
     client,
     account,
+    facts,
   });
   jest.mocked(sortera).mockResolvedValueOnce({
     labels: [],
@@ -217,7 +233,12 @@ it.each([false, true])(
       })),
     });
     await service.command({}, { ...request, include, manual });
-    expect(engine).toHaveBeenLastCalledWith({ config, mails, ask: true });
+    expect(engine).toHaveBeenLastCalledWith({
+      config,
+      mails,
+      ask: true,
+      ...(include ? { facts } : {}),
+    });
     expect(authorize.mock.lastCall?.[2].choices).toHaveLength(include ? 2 : 0);
   },
 );
@@ -272,6 +293,7 @@ describe('personal preview isolation', () => {
       load: async () => current && { ...current },
       members: { sql: async () => [] },
       recorded: async () => new Map(),
+      senderFacts: async () => facts,
     },
   );
   const other = 'other@example.test';
@@ -424,6 +446,128 @@ describe('personal preview isolation', () => {
       (await store.recall(owner, 'preview', first.last.previewId))?.id,
     ).toBe(first.last.previewId);
   });
+  it('does not let a cached identity decide mail after a contact changes or disappears', async () => {
+    const first = await store.answers(owner, personal);
+    for (const sender of [
+      'customer',
+      'colleague',
+      'candidate',
+      'contact',
+      'prospect',
+      'partner',
+    ])
+      first.keep(sender, {
+        ...evidence,
+        seen: { ...seen, who: 'customer' },
+        facts: { sender },
+      });
+    await store.remember(
+      owner,
+      'preview',
+      { account, inbox: ids, ids, historyId: null },
+      undefined,
+      first.entries,
+    );
+    expect(await redis.hlen(key)).toBe(0);
+    const second = await store.answers(owner, personal);
+    expect(second.known).toEqual({});
+  });
+  const binary = process.env.MAIL_SORTING_TEST_BINARY;
+  (binary ? it : it.skip)(
+    'drops the customer label when the CRM contact is deleted or reclassified',
+    async () => {
+      const sender = 'contact@invented.test';
+      const headers = [
+        { name: 'From', value: sender },
+        { name: 'To', value: account },
+        { name: 'Subject', value: 'Workshop' },
+      ];
+      const low = { noul: 0.01 };
+      const answers = {
+        who: { choice: 'stranger', probabilities: { stranger: 0.99 } },
+        what: { choice: 'conversation', probabilities: { conversation: 0.99 } },
+        money: low,
+        needs_me: low,
+        many: low,
+        now: low,
+        recruiting: low,
+      };
+      const responses: Record<string, object> = {
+        '/profile': { emailAddress: account },
+        '/messages': { messages: [{ id: 'one' }] },
+        '/messages/one': {
+          id: 'one',
+          threadId: 'topic',
+          internalDate: '1700000000000',
+          labelIds: ['INBOX'],
+          payload: { headers },
+        },
+      };
+      const server = createServer((request, response) => {
+        const path = request.url?.split('?')[0] ?? '';
+        response.end(
+          JSON.stringify(
+            responses[path] ?? {
+              success: true,
+              result: {
+                usage: { input_tokens: 42, output_tokens: 0 },
+                answers,
+              },
+            },
+          ),
+        );
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      try {
+        const address = server.address();
+        if (!binary || !address || typeof address === 'string')
+          throw new Error('test server');
+        const url = 'http://127.0.0.1:' + address.port;
+        const run = promisify(
+          jest.requireActual<typeof import('node:child_process')>(
+            'node:child_process',
+          ).execFile,
+        );
+        const review = async (kind?: string) => {
+          const cache = await store.answers(owner, personal);
+          const child = run(binary, ['review'], {
+            env: {
+              GMAIL_API_URL: url,
+              CLOUDFLARE_API_URL: url,
+              CLOUDFLARE_ACCOUNT_ID: 'fixture',
+              CLOUDFLARE_API_TOKEN: 'fixture',
+            },
+            timeout: 3000,
+          });
+          child.child.stdin?.end(
+            JSON.stringify({
+              account,
+              accessToken: 'fixture',
+              facts: kind ? { [sender]: { sender: kind } } : {},
+              known: cache.known,
+            }),
+          );
+          const row = reviewSchema.parse(JSON.parse((await child).stdout))
+            .mails[0];
+          cache.keep(row.id, row.evidence);
+          await store.remember(
+            owner,
+            'preview',
+            { account, inbox: ids, ids, historyId: null },
+            undefined,
+            cache.entries,
+          );
+          return row.labels;
+        };
+        expect(await review('customer')).toEqual(['kunder']);
+        expect(await review()).toEqual([]);
+        expect(await review('candidate')).toEqual(['kandidater']);
+      } finally {
+        server.close();
+      }
+    },
+  );
   it('stores scores with hashed descriptions and positive correspondence at completion', async () => {
     const result = await preview('personal', async () => {
       expect(await redis.exists(key)).toBe(0);
@@ -614,6 +758,7 @@ describe('streaming a mail preview', () => {
       config,
       accessToken: 'fixture',
       known: cache.known,
+      facts,
     };
     standIn(
       `
@@ -736,9 +881,16 @@ it('hands the mailbox to a decision that will change Gmail, and only then', asyn
     'config',
     'mails',
   ]);
-  await expect(actual.sortera({ ...decide, client, account })).resolves.toEqual(
-    ['accessToken', 'account', 'ask', 'config', 'mails'],
-  );
+  await expect(
+    actual.sortera({ ...decide, client, account, facts }),
+  ).resolves.toEqual([
+    'accessToken',
+    'account',
+    'ask',
+    'config',
+    'facts',
+    'mails',
+  ]);
   await expect(
     actual.sortera({ ...decide, client: new google.auth.OAuth2(), account }),
   ).rejects.toThrow(/^google-token$/);
@@ -856,18 +1008,63 @@ describe('mail sorting diagnostics', () => {
       .record(z.string(), z.number())
       .safeParse({ [secret]: secret });
     warnFailure('settings', dynamic.error);
-    warnFailure('settings', new Error(secret));
+    warnFailure('settings', new Error(secret), 'decide');
+    warnFailure('settings', new Error(secret), 'private');
+    warnFailure(
+      'settings',
+      new CacheLockException(secret, 'LOCK_ACQUISITION_TIMEOUT'),
+      secret,
+    );
     warnFailure('settings', { response: { status: 403, body: secret } });
     warnFailure('settings', { response: { status: secret } });
     expect(warn.mock.calls).toEqual([
       ['Mail sorting preview failed: schema'],
       ['Mail sorting settings failed: schema'],
-      ['Mail sorting settings failed: store'],
+      ['Mail sorting settings failed: store Error (decide)'],
+      ['Mail sorting settings failed: store Error'],
+      ['Mail sorting settings failed: busy'],
       ['Mail sorting settings failed: gmail-write 403'],
       ['Mail sorting settings failed: store'],
     ]);
   });
 
+  it('drops abandoned commands after waiting for the member lock', async () => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const command = jest.fn().mockResolvedValue({});
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const controller = Object.assign(
+      Object.create(MailSortingController.prototype),
+      {
+        store: service.store,
+        sorting: {
+          command,
+          exclusive: async (_: unknown, run: () => Promise<void>) => {
+            await gate;
+            return run();
+          },
+        },
+      },
+    );
+    const responses = Array.from({ length: 5 }, () => ({ destroyed: false }));
+    const pending = responses.map((response) =>
+      controller.settings(
+        {},
+        'seller',
+        'application/json',
+        { action: 'decide' },
+        response,
+      ),
+    );
+    await Promise.resolve();
+    for (const response of responses.slice(0, 4)) response.destroyed = true;
+    release();
+    await Promise.all(pending);
+    expect(command).toHaveBeenCalledTimes(1);
+  });
   it('keeps the settings failure private and returns 503', async () => {
     const { MailSortingController } =
       await import('../controllers/mail-sorting.controller');
@@ -951,7 +1148,9 @@ describe('mail sorting diagnostics', () => {
     expect(saved).toMatchObject({ historyId: '42', failures: 0 });
     expect(save).toHaveBeenCalledTimes(2);
     expect(removeCron).not.toHaveBeenCalled();
-    expect(warn.mock.calls).toEqual([['Mail sorting new mail failed: store']]);
+    expect(warn.mock.calls).toEqual([
+      ['Mail sorting new mail failed: store Error'],
+    ]);
   });
 
   it('saves the old cursor if persisting the new one fails', async () => {

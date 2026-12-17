@@ -116,14 +116,19 @@ export class MailSortingController {
       throw new ForbiddenException();
     try {
       const owner = await this.store.owner(workspace.id, userWorkspaceId);
-      return await this.sorting.exclusive(owner, () =>
-        this.sorting.command(owner, body),
-      );
+      return await this.sorting.exclusive(owner, async () => {
+        if (response.destroyed || response.closed) return;
+        return this.sorting.command(owner, body);
+      });
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof HttpException && error.getStatus() < 500)
         throw error;
-      warnFailure('settings', error);
+      warnFailure(
+        'settings',
+        error,
+        typeof body === 'object' && body && 'action' in body && body.action,
+      );
       throw new ServiceUnavailableException();
     }
   }
@@ -215,7 +220,13 @@ export class MailSortingController {
       const write = (value: object) =>
         response.write(JSON.stringify(value) + '\n');
       await sortera(
-        { client, account: handle, config, known: cache?.known },
+        {
+          client,
+          account: handle,
+          config,
+          known: cache?.known,
+          facts: await this.store.senderFacts(owner),
+        },
         request.signal,
         async (line) => {
           if (summary) throw new SorteraError('output');

@@ -13,7 +13,9 @@ import { plaintextStringSchema } from 'src/engine/core-modules/secret-encryption
 import { SecretEncryptionService } from 'src/engine/core-modules/secret-encryption/secret-encryption.service';
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
+import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
 
+import { senderFacts, senderQuery } from './sender-facts';
 import { BUILT_INS, type Config, configSchema } from './sortera';
 
 export type MailboxOwner = {
@@ -113,6 +115,7 @@ export class MailSortingStore {
     private readonly permissions: PermissionsService,
     private readonly secrets: SecretEncryptionService,
     private readonly redis: RedisClientService,
+    private readonly metadata: WorkspaceManyOrAllFlatEntityMapsCacheService,
   ) {}
 
   async owner(
@@ -144,6 +147,21 @@ export class MailSortingStore {
       throw new ForbiddenException();
 
     return { userWorkspaceId, workspaceId };
+  }
+
+  async senderScope(owner: MailboxOwner) {
+    const statement = await senderQuery(owner, this.permissions, this.metadata);
+    return createHash('sha256')
+      .update(JSON.stringify([owner.userWorkspaceId, statement]))
+      .digest('hex');
+  }
+
+  async senderFacts(owner: MailboxOwner, fresh = false) {
+    return senderFacts(
+      (sql) => this.members.manager.query(sql),
+      await senderQuery(owner, this.permissions, this.metadata),
+      fresh,
+    );
   }
 
   async load(owner: MailboxOwner): Promise<SortingConnection | undefined> {
@@ -291,6 +309,8 @@ export class MailSortingStore {
       known,
       keep: (id: string, evidence: object) => {
         const { model, seen, answers: scores, facts } = answer.parse(evidence);
+        if (facts.sender !== 'unknown' && facts.sender !== 'correspondent')
+          return;
         const answers = translate(scores, descriptions);
         const wrote = facts.sender === 'correspondent' ? true : undefined;
         entries[prefix + id] = JSON.stringify({ model, seen, answers, wrote });

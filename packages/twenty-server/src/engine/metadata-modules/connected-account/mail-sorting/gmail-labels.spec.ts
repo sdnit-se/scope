@@ -28,6 +28,7 @@ const fixture = () => {
     save: jest.fn(),
     load: () => connection,
     undoCount: () => receipts.size,
+    senderScope: () => 'fixture',
     recall: () => ({ account, id: previewId, inbox: ['one'] }),
     record: jest.fn(async (_: unknown, entry: LabelChange) => {
       receipts.set(entry.id, entry);

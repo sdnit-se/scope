@@ -2,6 +2,8 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { type Auth } from 'googleapis';
+
+import { CacheLockException } from 'src/engine/core-modules/cache-lock/exceptions/cache-lock.exception';
 import { z } from 'zod';
 
 export const BUILT_INS = [
@@ -99,15 +101,34 @@ export const needsPerson = (error: unknown) =>
       error.message,
     ));
 
+const COMMANDS = new Set([
+  'status',
+  'connect',
+  'cancel',
+  'start',
+  'decide',
+  'correct',
+  'save',
+  'confirm',
+  'stop',
+  'undo',
+  'disconnect',
+  'reconnect',
+]);
+
 export const warnFailure = (
   stage: 'settings' | 'preview' | 'new mail',
   error: unknown,
+  action?: unknown,
 ) => {
   const http = z
     .object({ response: z.object({ status: z.int().min(100).max(599) }) })
     .safeParse(error);
-  let reason = 'store';
-  if (error instanceof SorteraError) reason = error.message;
+  // A class name comes from our code or a library, never from a mail.
+  const kind = error instanceof Error ? error.constructor.name : '';
+  let reason = /^[A-Za-z]{1,40}$/.test(kind) ? 'store ' + kind : 'store';
+  if (error instanceof CacheLockException) reason = 'busy';
+  else if (error instanceof SorteraError) reason = error.message;
   else if (error instanceof z.ZodError) {
     const field =
       /^(mails|labels|historyId|unasked|unread|key|name|canSkipInbox|id|skipsInbox|inInbox|evidence)$/;
@@ -121,7 +142,9 @@ export const warnFailure = (
     error.message === 'Gmail did not complete the batch'
   )
     reason = 'gmail-write';
-  logger.warn(`Mail sorting ${stage} failed: ${reason}`);
+  const command =
+    typeof action === 'string' && COMMANDS.has(action) ? ` (${action})` : '';
+  logger.warn(`Mail sorting ${stage} failed: ${reason}${command}`);
 };
 
 const CODES = [
@@ -168,10 +191,12 @@ export const sortera = async (
         config?: Config;
         since?: string;
         known?: object;
+        facts?: object;
       }
     | {
         config: Config;
         mails: object[];
+        facts?: object;
         ask?: boolean;
         client?: Auth.OAuth2Client;
         account?: string;
@@ -195,15 +220,23 @@ export const sortera = async (
         },
       )
     : undefined;
-  const { account, config } = request;
+  const { account, config, facts } = request;
   const input =
     'mails' in request
-      ? { config, mails: request.mails, ask: request.ask, account, accessToken }
+      ? {
+          config,
+          mails: request.mails,
+          ask: request.ask,
+          account,
+          accessToken,
+          facts,
+        }
       : {
           account,
           config,
           since: request.since,
           known: request.known,
+          facts,
           stream: receive ? true : undefined,
           accessToken,
         };
