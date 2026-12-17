@@ -101,6 +101,8 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const decisions = useDecisions(initial, controls);
   const { rows, review, draft, offer, waiting, error, own } = decisions;
   const { current: labels, start: input, teach, setOffer, check } = decisions;
+  const { partial, retry, cancelRead } = controls;
+  const { unread = 0 } = initial;
   const sample = !initial.previewId && !!status?.account;
   const example = !initial.previewId && !sample;
   const live = status?.automatic;
@@ -268,7 +270,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         <Icons.IconShield size={16} />
         <span role="status">
           {sample
-            ? t`Reading more mail. You can already look around.`
+            ? partial
+              ? t`Could not read the rest of your mail. Nothing changed in Gmail.`
+              : t`Reading more mail. You can already look around.`
             : example
               ? status?.available
                 ? t`Example mail. Connect Gmail for a read-only preview.`
@@ -276,6 +280,13 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
               : live
                 ? t`Sorting is on. Label choices change Gmail immediately.`
                 : t`This is a preview. Nothing has changed in Gmail.`}
+          {unread > 0 && (
+            <small>
+              {unread === 1
+                ? t`1 mail could not be read and is not shown.`
+                : t`${unread} mails could not be read and are not shown.`}
+            </small>
+          )}
         </span>
         {!!status?.undoCount && (
           <span>{t`Sorted messages · ${status.undoCount}`}</span>
@@ -283,7 +294,11 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         {!!status?.undoCount && (
           <Button disabled={busy} onClick={undo}>{t`Undo sorting`}</Button>
         )}
-        {sample && <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>}
+        {sample && (
+          <Button onClick={partial ? retry : cancelRead}>
+            {partial ? t`Try again` : t`Cancel`}
+          </Button>
+        )}
         {!sample && !live && startButton}
         <Button
           data-folders=""
@@ -339,9 +354,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           {error && <p role="alert">{error}</p>}
           {!shown.length && (
             <p role="status">
-              {waiting || sample
+              {waiting || (sample && !partial)
                 ? t`Checking…`
-                : filter === queue && !count(queue)
+                : filter === queue && !count(queue) && !partial && !unread
                   ? live || example
                     ? t`All caught up. Return to the inbox.`
                     : t`All caught up. Return to the inbox or turn on sorting.`

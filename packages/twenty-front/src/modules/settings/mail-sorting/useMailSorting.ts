@@ -39,6 +39,7 @@ export type Review = {
   labels: (Label & { canSkipInbox: boolean })[];
   mails: Mail[];
   unasked: string[];
+  unread?: number;
 };
 export type Status = {
   available: boolean;
@@ -75,7 +76,9 @@ export const useMailSorting = (initial?: Status) => {
   useEffect(() => () => request?.abort(), [request]);
   const [status, setStatus] = useState<Status | null | undefined>(initial);
   const [preview, setPreview] = useState<Review | null | 'cancelled'>();
-  const read = async (account?: Status) => {
+  const [partial, setPartial] = useState(false);
+  const read = async (account?: Status, keep = false) => {
+    setPartial(false);
     const controller = new AbortController();
     setRequest(controller);
     const { signal } = controller;
@@ -83,14 +86,21 @@ export const useMailSorting = (initial?: Status) => {
     const state = account ?? (await load(signal));
     if (signal.aborted) return;
     setStatus(state);
-    setPreview(undefined);
+    if (!keep) setPreview(undefined);
     if (!state?.account || state.plan) return;
-    for (const body of [{ limit: 8 }, {}]) {
-      const data = await send<Review>(body, signal).catch(() => null);
+    const fetchReview = (body: object) =>
+      send<Review>(body, signal).catch(() => null);
+    if (!keep) {
+      const sample = await fetchReview({ limit: 8 });
       if (signal.aborted) return;
-      if (data || !('limit' in body)) setPreview(data);
-      if (data?.previewId) break;
+      if (sample?.mails.length || sample?.previewId) setPreview(sample);
+      if (sample?.previewId) return;
+      keep = !!sample?.mails.length;
     }
+    const full = await fetchReview({});
+    if (signal.aborted) return;
+    if (!full && keep) setPartial(true);
+    else setPreview(full);
   };
   useEffect(() => {
     if (initial) return;
@@ -152,8 +162,8 @@ export const useMailSorting = (initial?: Status) => {
     setRequest(new AbortController());
     setPreview('cancelled');
   };
-  const retry = () => read(status ?? undefined);
-  const actions = { run, retry, cancelRead, setDialog };
+  const retry = () => read(status ?? undefined, partial);
+  const actions = { run, retry, partial, cancelRead, setDialog };
   return { status, busy, notice, preview, dialog, ...actions };
 };
 export type Controls = ReturnType<typeof useMailSorting>;

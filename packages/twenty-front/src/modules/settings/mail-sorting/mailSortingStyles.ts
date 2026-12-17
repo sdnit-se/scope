@@ -26,6 +26,9 @@ export const mailSorting = css`
     flex: 1;
     min-width: 0;
   }
+  & header small {
+    display: block;
+  }
   & :is(nav, main, .list) {
     display: flex;
     flex-direction: column;
@@ -160,7 +163,9 @@ export const mailSorting = css`
     & :is(header, section[role='status']) {
       flex-wrap: wrap;
     }
-    & header > [role='status']:has(+ span) {
+    & header > span[role='status'] {
+      min-height: 32px;
+      font-size: ${theme.font.size.sm};
       flex-basis: calc(100% - 32px);
       text-wrap: balance;
     }

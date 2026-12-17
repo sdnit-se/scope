@@ -156,3 +156,95 @@ it('starts one status and one two-stage preview per mount despite rerenders', as
     fetch.mockClear();
   }
 });
+
+const readMail = (
+  sampleOk: boolean,
+  fullOk: boolean,
+  unread = 0,
+  read = 15,
+) => {
+  const review = getExampleReview();
+  const mails = review.mails.slice(0, read);
+  const full = { ...review, mails, previewId: 'full', unread };
+  const sample = { ...review, mails: review.mails.slice(0, 8) };
+  const { fetch, body } = reply(full);
+  const failed = { ok: false };
+  fetch
+    .mockResolvedValueOnce(response({ account: 'seller', available: true }))
+    .mockResolvedValueOnce(sampleOk ? response(sample) : failed)
+    .mockResolvedValueOnce(fullOk ? response(full) : failed);
+  render(<SettingsMailSorting />);
+  return { fetch, body, full };
+};
+
+it('keeps eight messages and the open message while retrying just the full read', async () => {
+  const user = userEvent.setup();
+  const { fetch, body, full } = readMail(true, false);
+  await shows(
+    'Could not read the rest of your mail. Nothing changed in Gmail.',
+  );
+  expect(button(/^Inbox 8$/)).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect([body(0), body(1), body(2)]).toEqual([
+    { action: 'status' },
+    { limit: 8 },
+    {},
+  ]);
+  await user.click(button(/^Taskboard.*Order test devices/));
+  const article = screen.getByRole('article');
+  let finish: (data: object) => void;
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await user.click(button('Try again'));
+  await shows(/Reading more mail/);
+  expect(button(/^Inbox 8$/)).toBeVisible();
+  expect(article).toBeVisible();
+  await act(async () => finish(response(full)));
+  expect(button(/^Inbox 15$/)).toBeVisible();
+  expect(article).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(body(3)).toEqual({});
+});
+
+it.each([
+  [false, 'Could not read the rest of your mail. Nothing changed in Gmail.'],
+  [true, '3 mails could not be read and are not shown.'],
+])(
+  'does not say the person is done while mail is missing from the list',
+  async (fullOk, told) => {
+    const user = userEvent.setup();
+    readMail(true, fullOk, 3, 8);
+    await shows(told);
+    await user.click(button(/^Needs a label/));
+    await shows('No matching messages.');
+    expect(screen.queryByText(/All caught up/)).toBeNull();
+  },
+);
+
+it.each([1, 3])(
+  'shows %i omitted after the sample fails and the full read succeeds',
+  async (unread) => {
+    const { fetch } = readMail(false, true, unread);
+    await shows(
+      unread === 1
+        ? '1 mail could not be read and is not shown.'
+        : '3 mails could not be read and are not shown.',
+    );
+    expect(button(/^Inbox 15$/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  },
+);
+
+it('offers a fresh preview when neither read succeeded', async () => {
+  const { fetch, body } = readMail(false, false);
+  await shows('Could not read your mail. Nothing changed in Gmail.');
+  expect(fetch).toHaveBeenCalledTimes(3);
+  await userEvent.setup().click(button('Try again'));
+  expect(
+    await screen.findByRole('button', { name: /^Inbox 15$/ }),
+  ).toBeVisible();
+  expect(body(3)).toEqual({ limit: 8 });
+});

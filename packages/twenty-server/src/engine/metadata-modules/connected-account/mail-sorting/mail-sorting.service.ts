@@ -26,12 +26,14 @@ import {
   type SortingPlan,
 } from './mail-sorting.store';
 import {
+  needsPerson,
   key,
   configSchema,
   selection,
   reviewSchema,
   sortera,
   updatesSchema,
+  warnFailure,
 } from './sortera';
 
 const evidence = z.looseObject({ mail: z.looseObject({ id: z.string() }) });
@@ -279,13 +281,14 @@ export class MailSortingService {
         options: { repeat: { every: 300000 } },
       });
     }
+    delete connection.failures;
     delete connection.interrupted;
     await save();
   }
 
   @Process(JOB)
   async newMail(owner: MailboxOwner) {
-    await this.exclusive(owner, async () => {
+    const run = this.exclusive(owner, async () => {
       const connection = await this.store.load(owner);
 
       if (
@@ -302,11 +305,22 @@ export class MailSortingService {
       }
 
       const { config, historyId } = connection;
+      const failed = async (error: unknown, pause: boolean) => {
+        warnFailure('new mail', error);
+        connection.failures = (connection.failures ?? 0) + 1;
+        if (!pause && connection.failures < 12)
+          return this.store.save(owner, connection);
+        connection.interrupted = true;
+        await this.stop(owner, connection);
+      };
+      let updates: z.infer<typeof updatesSchema>;
+      let client: ReturnType<MailSortingGoogleService['client']>;
 
+      // Nothing has been written yet, so the next run can start from the same place.
       try {
         await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
-        const client = this.google.client(connection);
-        const updates = updatesSchema.parse(
+        client = this.google.client(connection);
+        updates = updatesSchema.parse(
           await sortera({
             client,
             account: connection.account,
@@ -314,6 +328,12 @@ export class MailSortingService {
             since: historyId,
           }),
         );
+      } catch (error) {
+        return failed(error, needsPerson(error));
+      }
+
+      // A write that failed may or may not have reached Gmail, so the person checks before more is written.
+      try {
         const choices = updates.mails.filter((mail) => mail.labels.length);
         await updateLabels(
           client,
@@ -322,13 +342,21 @@ export class MailSortingService {
           this.store,
           owner,
         );
-        connection.historyId = updates.historyId;
-        if (historyId !== updates.historyId)
-          await this.store.save(owner, connection);
-      } catch {
-        connection.interrupted = true;
-        await this.stop(owner, connection);
+      } catch (error) {
+        return failed(error, true);
+      }
+
+      try {
+        if (historyId !== updates.historyId || connection.failures)
+          await this.store.save(owner, {
+            ...connection,
+            historyId: updates.historyId,
+            failures: 0,
+          });
+      } catch (error) {
+        return failed(error, false);
       }
     });
+    await run.catch((error) => warnFailure('new mail', error));
   }
 }
