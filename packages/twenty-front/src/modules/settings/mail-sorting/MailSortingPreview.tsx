@@ -356,7 +356,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             <p role="status">
               {waiting || (sample && !partial)
                 ? t`Checking…`
-                : filter === queue && !count(queue) && !partial
+                : filter === queue && !count(queue) && !partial && !unread
                   ? live || example
                     ? t`All caught up. Return to the inbox.`
                     : t`All caught up. Return to the inbox or turn on sorting.`

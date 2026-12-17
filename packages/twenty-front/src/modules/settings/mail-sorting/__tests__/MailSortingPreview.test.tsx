@@ -157,9 +157,15 @@ it('starts one status and one two-stage preview per mount despite rerenders', as
   }
 });
 
-const readMail = (sampleOk: boolean, fullOk: boolean, unread = 0) => {
+const readMail = (
+  sampleOk: boolean,
+  fullOk: boolean,
+  unread = 0,
+  read = 15,
+) => {
   const review = getExampleReview();
-  const full = { ...review, previewId: 'full', unread };
+  const mails = review.mails.slice(0, read);
+  const full = { ...review, mails, previewId: 'full', unread };
   const sample = { ...review, mails: review.mails.slice(0, 8) };
   const { fetch, body } = reply(full);
   const failed = { ok: false };
@@ -203,16 +209,20 @@ it('keeps eight messages and the open message while retrying just the full read'
   expect(body(3)).toEqual({});
 });
 
-it('does not say the person is done while only part of the mail was read', async () => {
-  const user = userEvent.setup();
-  readMail(true, false);
-  await shows(
-    'Could not read the rest of your mail. Nothing changed in Gmail.',
-  );
-  await user.click(button(/^Needs a label/));
-  await shows('No matching messages.');
-  expect(screen.queryByText(/All caught up/)).toBeNull();
-});
+it.each([
+  [false, 'Could not read the rest of your mail. Nothing changed in Gmail.'],
+  [true, '3 mails could not be read and are not shown.'],
+])(
+  'does not say the person is done while mail is missing from the list',
+  async (fullOk, told) => {
+    const user = userEvent.setup();
+    readMail(true, fullOk, 3, 8);
+    await shows(told);
+    await user.click(button(/^Needs a label/));
+    await shows('No matching messages.');
+    expect(screen.queryByText(/All caught up/)).toBeNull();
+  },
+);
 
 it.each([1, 3])(
   'shows %i omitted after the sample fails and the full read succeeds',

@@ -191,6 +191,7 @@ describe('mail sorting diagnostics', () => {
       'sortera: gmail.refused 404 history',
     ],
     [errorLine('Invalid history cursor'), 'sortera: Invalid history cursor'],
+    [errorLine('read.slow: The read ran out of time.'), 'sortera: read.slow'],
     [
       errorLine('mail.failed: ' + 'a'.repeat(121)),
       'sortera: unreadable reason',
@@ -418,15 +419,31 @@ describe('mail sorting diagnostics', () => {
     },
   );
 
+  it('counts a failure to set up the Google client like any other failed read', async () => {
+    diagnostics();
+    const { saved, run, removeCron } = automatic();
+    const setup = jest.spyOn(service.google, 'client');
+    setup.mockImplementationOnce(() => {
+      throw new Error(secret);
+    });
+    await run();
+    expect(saved).toMatchObject({ historyId: '41', failures: 1 });
+    expect(removeCron).not.toHaveBeenCalled();
+  });
+
   it('tries again when Gmail or the model is only busy', async () => {
     diagnostics();
     const { saved, run, removeCron } = automatic();
-    for (const cause of ['sortera: gmail.refused 429 history', 'timeout']) {
+    for (const cause of [
+      'sortera: gmail.refused 429 history',
+      'sortera: read.slow',
+      'timeout',
+    ]) {
       jest.mocked(sortera).mockRejectedValueOnce(new SorteraError(cause));
       await run();
     }
     expect(removeCron).not.toHaveBeenCalled();
-    expect(saved).toMatchObject({ historyId: '41', failures: 2 });
+    expect(saved).toMatchObject({ historyId: '41', failures: 3 });
     expect(saved).not.toHaveProperty('interrupted');
   });
 

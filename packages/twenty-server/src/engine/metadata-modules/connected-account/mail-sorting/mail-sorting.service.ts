@@ -305,7 +305,6 @@ export class MailSortingService {
       }
 
       const { config, historyId } = connection;
-      const client = this.google.client(connection);
       const failed = async (error: unknown, pause: boolean) => {
         warnFailure('new mail', error);
         connection.failures = (connection.failures ?? 0) + 1;
@@ -315,10 +314,12 @@ export class MailSortingService {
         await this.stop(owner, connection);
       };
       let updates: z.infer<typeof updatesSchema>;
+      let client: ReturnType<MailSortingGoogleService['client']>;
 
       // Nothing has been written yet, so the next run can start from the same place.
       try {
         await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
+        client = this.google.client(connection);
         updates = updatesSchema.parse(
           await sortera({
             client,

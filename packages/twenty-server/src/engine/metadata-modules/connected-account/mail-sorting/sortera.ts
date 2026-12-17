@@ -122,6 +122,7 @@ const CODES = [
   'model.refused',
   'model.unreadable',
   'crm.unreadable',
+  'read.slow',
 ];
 const PLAIN = [
   'Invalid input',
