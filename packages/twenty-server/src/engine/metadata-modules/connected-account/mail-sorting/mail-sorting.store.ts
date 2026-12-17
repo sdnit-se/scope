@@ -52,6 +52,7 @@ export type SortingPlan = {
   config: Config;
   choices: LabelChoice[];
   future: boolean;
+  recheck?: EncryptedString;
 };
 
 export type SortingConnection = {
@@ -173,6 +174,24 @@ export class MailSortingStore {
     return createHash('sha256')
       .update(JSON.stringify([owner.userWorkspaceId, statement]))
       .digest('hex');
+  }
+
+  sealForConfirmation(owner: MailboxOwner, mails: object[]) {
+    return this.secrets.encryptVersioned(
+      plaintextStringSchema.parse(
+        JSON.stringify({ userWorkspaceId: owner.userWorkspaceId, mails }),
+      ),
+      owner,
+    );
+  }
+
+  confirmationMails(owner: MailboxOwner, sealed: EncryptedString): object[] {
+    const { userWorkspaceId, mails } = JSON.parse(
+      this.secrets.decryptVersionedOrThrow(sealed, owner),
+    );
+    if (userWorkspaceId !== owner.userWorkspaceId)
+      throw new ForbiddenException();
+    return mails;
   }
 
   async senderFacts(owner: MailboxOwner, fresh = false) {

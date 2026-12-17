@@ -1367,3 +1367,66 @@ it('can set up incoming mail with no preview and starts at confirmation, without
     status: 409,
   });
 });
+
+it('rechecks just the proposed moves after consent and keeps mail from a new customer', async () => {
+  const id = randomUUID();
+  const person = { ...connection, scope: 'readonly', historyId: undefined };
+  const approve = jest.fn();
+  const apply = jest.fn();
+  const remember = jest.fn();
+  const seal = jest.fn((_: unknown, rows: object[]) => rows);
+  const job = Object.assign(Object.create(MailSortingService.prototype), {
+    store: {
+      ...service.store,
+      load: () => person,
+      senderScope: () => 'fixture',
+      activity: () => ({ entries: [], more: false }),
+      undoCount: () => 0,
+      recall: remember,
+      sealForConfirmation: seal,
+      confirmationMails: (_: unknown, rows: object[]) => rows,
+    },
+    google: { client: () => client, authorize: approve },
+    apply,
+  });
+  const result = (skipsInbox: boolean) => ({
+    labels: [],
+    unasked: [],
+    mails: ids.map((key) => ({
+      id: key,
+      inInbox: true,
+      labels: ['project'],
+      skipsInbox,
+      evidence: { mail: { id: key, snippet: 'not needed' } },
+    })),
+  });
+  const engine = jest
+    .mocked(sortera)
+    .mockClear()
+    .mockResolvedValueOnce(result(true));
+  remember.mockResolvedValueOnce({
+    account,
+    id: previewId,
+    inbox: ids,
+    ids,
+    historyId: null,
+  });
+  await job.command({}, request);
+  expect(seal).toHaveBeenCalledWith({}, [{ mail: { id: 'one', snippet: '' } }]);
+  const plan = { ...approve.mock.calls[0][2], id };
+  person.scope = 'modify';
+  remember.mockResolvedValueOnce(plan);
+  engine.mockResolvedValueOnce(result(false));
+  await job.command({}, { action: 'confirm', id });
+  expect(engine).toHaveBeenLastCalledWith({
+    config,
+    mails: [{ mail: { id: 'one', snippet: '' } }],
+    client,
+    account,
+    ask: false,
+    facts,
+  });
+  expect(apply.mock.calls[0][2].choices).toEqual(
+    ids.map((id) => ({ id, labels: ['project'], skipsInbox: false })),
+  );
+});

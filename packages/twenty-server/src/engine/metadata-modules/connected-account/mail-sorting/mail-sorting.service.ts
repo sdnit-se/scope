@@ -302,11 +302,23 @@ export class MailSortingService {
             })
           : [];
         if (review.unasked.length) throw new BadRequestException();
+        const moving = new Set(
+          choices
+            .filter((choice) => choice.skipsInbox)
+            .map((choice) => choice.id),
+        );
+        const plan = { account: preview.account, config, choices, future };
+        if (connection.scope === 'modify' || !moving.size)
+          return this.start(owner, connection, plan);
+        const recheck = review.mails
+          .filter((mail) => moving.has(mail.id))
+          .map((item) => {
+            const row = evidence.parse(item.evidence);
+            return { ...row, mail: { ...row.mail, snippet: '' } };
+          });
         return this.start(owner, connection, {
-          account: preview.account,
-          config,
-          choices,
-          future,
+          ...plan,
+          recheck: this.store.sealForConfirmation(owner, recheck),
         });
       }
     }
@@ -379,6 +391,8 @@ export class MailSortingService {
       )
         throw new ConflictException();
 
+      if (command.action === 'confirm')
+        await this.recheckMoves(owner, connection, plan);
       await this.store.recall(owner, 'plan', true);
       if (command.action === 'confirm')
         await this.apply(owner, connection, plan);
@@ -394,6 +408,32 @@ export class MailSortingService {
     }
 
     return this.status(owner, connection);
+  }
+
+  private async recheckMoves(
+    owner: MailboxOwner,
+    connection: SortingConnection,
+    plan: SortingPlan,
+  ) {
+    if (!plan.choices.some((choice) => choice.skipsInbox)) return;
+    if (!plan.recheck) throw new ConflictException();
+    const checked = reviewSchema.parse(
+      await sortera({
+        client: this.google.client(connection),
+        account: connection.account,
+        config: plan.config,
+        mails: this.store.confirmationMails(owner, plan.recheck),
+        facts: await this.store.senderFacts(owner, true),
+        ask: false,
+      }),
+    );
+    const safe = new Set(
+      checked.mails
+        .filter((mail) => mail.skipsInbox && mail.inInbox)
+        .map((mail) => mail.id),
+    );
+    for (const choice of plan.choices)
+      if (!safe.has(choice.id)) choice.skipsInbox = false;
   }
 
   private async start(
