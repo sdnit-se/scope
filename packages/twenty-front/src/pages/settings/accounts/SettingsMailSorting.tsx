@@ -47,7 +47,9 @@ const Page = ({ enabled }: { enabled: boolean }) => {
             : review === 'cancelled'
               ? t`Preview cancelled.`
               : t`Could not read your mail. Nothing changed in Gmail.`}
-          <Button onClick={retry}>{t`Try again`}</Button>
+          <Button onClick={retry}>
+            {review === null ? t`Refresh` : t`Try again`}
+          </Button>
         </div>
       ) : status.plan ? null : review === 'refresh' ? (
         <div className={feedback}>

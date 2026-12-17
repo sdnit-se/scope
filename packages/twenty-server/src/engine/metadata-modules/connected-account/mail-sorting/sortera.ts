@@ -215,11 +215,7 @@ export const sortera = async (
       },
       (error, stdout, stderr) => {
         const fail = (reason: string) =>
-          resolve(
-            pending.then(() => {
-              throw new SorteraError(reason);
-            }),
-          );
+          void pending.then(() => reject(new SorteraError(reason)), reject);
         if (signal?.aborted) return fail('aborted');
         const lines = stderr.trimEnd().split('\n');
         if (error) {

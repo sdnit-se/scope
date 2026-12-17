@@ -291,7 +291,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         )}
         {reading && (
           <Button onClick={partial ? retry : cancelRead}>
-            {partial ? t`Try again` : t`Cancel`}
+            {partial ? t`Refresh` : t`Cancel`}
           </Button>
         )}
         {initial.previewId && (

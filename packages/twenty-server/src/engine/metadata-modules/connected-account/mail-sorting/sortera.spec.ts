@@ -353,25 +353,26 @@ describe('streaming a mail preview', () => {
       await app.close();
     }
   }, 15000);
-  it.each([print(rows), print([...rows, end]) + 'process.exitCode=2;'])(
-    'never grants an incomplete or failed read a preview',
-    async (script) => {
-      const warn = jest
-        .spyOn(Logger.prototype, 'warn')
-        .mockImplementation(() => undefined);
-      const { response, app, remember, cache } = await start(script);
-      try {
-        expect((await response.text()).trim().split('\n').pop()).toEqual(
-          '{"failed":true}',
-        );
-        expect(warn).toHaveBeenCalled();
-        expect(remember).not.toHaveBeenCalled();
-        expect(cache.trim).not.toHaveBeenCalled();
-      } finally {
-        await app.close();
-      }
-    },
-  );
+  it.each([
+    print(rows),
+    print([...rows.slice(0, 2), { unasked: [], unread: 3 }]),
+    print([...rows, end]) + 'process.exitCode=2;',
+  ])('never grants an incomplete or failed read a preview', async (script) => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const { response, app, remember, cache } = await start(script);
+    try {
+      expect((await response.text()).trim().split('\n').pop()).toEqual(
+        '{"failed":true}',
+      );
+      expect(warn).toHaveBeenCalled();
+      expect(remember).not.toHaveBeenCalled();
+      expect(cache.trim).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('mail sorting diagnostics', () => {

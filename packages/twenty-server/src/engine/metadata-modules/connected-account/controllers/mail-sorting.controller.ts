@@ -240,6 +240,7 @@ export class MailSortingController {
           } else if (
             listed &&
             'unread' in line &&
+            (!listed.length || ids.length > 0) &&
             line.unread + ids.length === listed.length
           ) {
             summary = line;

@@ -158,6 +158,7 @@ const stream = () => {
     start: () => write({ labels }, { total: mails.length }),
     rows: (from: number, to: number) =>
       write(...mails.slice(from, to).map((mail) => ({ mail }))),
+    summary: () => write({ previewId: 'full', unasked: [], unread: 0 }),
     finish: (unread = 0) => {
       write({ previewId: 'full', unasked: [], unread });
       input.close();
@@ -237,7 +238,7 @@ it.each([true, false])(
     expect(button(/^Inbox 6$/)).toBeVisible();
     const next = stream();
     fetch.mockResolvedValueOnce(next.response);
-    await user.click(button('Try again'));
+    await user.click(button('Refresh'));
     expect(article).toBeVisible();
     next.start();
     next.rows(0, 1);
@@ -256,7 +257,7 @@ it.each([true, false])(
 it.each([true, false])(
   'does not claim completion with an empty queue and missing mail (failed %s)',
   async (failed) => {
-    const { read } = visit();
+    const { read, fetch } = visit();
     read.start();
     read.rows(0, 2);
     if (failed) read.fail(false);
@@ -267,6 +268,16 @@ it.each([true, false])(
     await userEvent.setup().click(button(/^Needs a label/));
     await shows('No matching messages.');
     expect(screen.queryByText(/All caught up/)).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryAllByText('Turn on sorting')).toHaveLength(
+      failed ? 0 : 1,
+    );
+    expect(screen.queryByText('Turn on')).toBeNull();
+    const next = stream();
+    fetch.mockResolvedValueOnce(next.response);
+    await userEvent.setup().click(button('Refresh'));
+    expect(calls(fetch)).toEqual(['status', 'preview', 'preview']);
+    expect(screen.queryByText('Turn on sorting')).toBeNull();
   },
 );
 
@@ -277,7 +288,7 @@ it('offers one new preview if no messages arrived', async () => {
   await shows('Could not read your mail. Nothing changed in Gmail.');
   const next = stream();
   fetch.mockResolvedValueOnce(next.response);
-  await userEvent.setup().click(button('Try again'));
+  await userEvent.setup().click(button('Refresh'));
   next.start();
   next.rows(0, 12);
   next.finish(3);
@@ -472,3 +483,17 @@ it.each(['Pause sorting', 'Disconnect Gmail'])(
     ]);
   },
 );
+
+it('never enables sorting if the stream fails after a tentative preview id', async () => {
+  const { read } = visit();
+  read.start();
+  read.rows(0, 15);
+  read.summary();
+  await shows('Reading your mail · 15 of 15');
+  expect(screen.queryByText('Turn on sorting')).toBeNull();
+  read.fail(false);
+  await shows(/Could not read the rest/);
+  expect(screen.queryByText('Turn on sorting')).toBeNull();
+  expect(button('Refresh')).toBeVisible();
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});

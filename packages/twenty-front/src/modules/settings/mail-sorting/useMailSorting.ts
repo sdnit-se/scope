@@ -130,6 +130,7 @@ export const useMailSorting = (initial?: Status) => {
       const { body } = await post({}, signal);
       const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
       let rest = '';
+      let summary: Partial<Review> | undefined;
       while (reader && !signal.aborted) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -137,12 +138,16 @@ export const useMailSorting = (initial?: Status) => {
         rest = lines.pop() ?? '';
         if (!frame) frame = requestAnimationFrame(show);
         for (const line of lines) {
-          const { mail, ...fields }: { mail?: Mail } = JSON.parse(line);
+          const { mail, ...fields }: Partial<Review> & { mail?: Mail } =
+            JSON.parse(line);
+          if (summary || 'failed' in fields) throw new Error();
           if (mail) mails.push(mail);
+          else if (fields.previewId) summary = fields;
           else Object.assign(review, fields);
         }
       }
-      if (signal.aborted || rest || !review.previewId) throw new Error();
+      if (signal.aborted || rest || !summary) throw new Error();
+      Object.assign(review, summary);
       const { account, automatic } = state;
       if (!review.unread)
         Object.assign(review, { account, automatic, readAt: Date.now() });
