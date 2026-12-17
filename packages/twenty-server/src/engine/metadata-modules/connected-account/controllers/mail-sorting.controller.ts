@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ConflictException,
   Get,
   Headers,
   HttpException,
@@ -184,12 +185,20 @@ export class MailSortingController {
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Param('accountId') accountId: string,
     @Res() response: Response,
+    @Body() expected?: { account?: string; automatic?: boolean },
   ) {
     const request = new AbortController();
     try {
       const owner = await this.store.owner(workspace.id, userWorkspaceId);
       const mailbox = await this.mailbox(owner, accountId);
       const { handle, client, connection } = mailbox;
+      if (
+        connection &&
+        expected?.account &&
+        (expected.account !== handle ||
+          expected.automatic !== Boolean(connection.historyId))
+      )
+        throw new ConflictException();
 
       if (response.destroyed) return;
       response.once('close', () => {
@@ -254,7 +263,7 @@ export class MailSortingController {
       );
       if (!summary || !listed || request.signal.aborted)
         throw new SorteraError('output');
-      const previewId = await this.sorting.exclusive(owner, async () => {
+      const publish = async () => {
         if (connection) {
           const current = await this.store.load(owner);
           if (
@@ -275,13 +284,27 @@ export class MailSortingController {
           inbox,
           ids,
         };
-        return this.store.remember(owner, 'preview', data, undefined, entries);
-      });
+        const id = await this.store.remember(
+          owner,
+          'preview',
+          data,
+          undefined,
+          entries,
+        );
+        if (request.signal.aborted) await this.store.forgetPreviews(owner, id);
+        return id;
+      };
+      const previewId = await this.sorting.exclusive(owner, publish, 600);
+      request.signal.throwIfAborted();
       write({ previewId, config, ...summary });
       response.end();
     } catch (error) {
       if (request.signal.aborted || response.destroyed) return;
-      if (!response.headersSent && error instanceof ForbiddenException)
+      if (
+        !response.headersSent &&
+        error instanceof HttpException &&
+        error.getStatus() < 500
+      )
         throw error;
       warnFailure('preview', error);
       if (response.headersSent) {

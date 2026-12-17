@@ -37,8 +37,9 @@ import {
 } from './sortera';
 
 const evidence = z.looseObject({ mail: z.looseObject({ id: z.string() }) });
+const previewRef = { previewId: z.uuid(), account: z.string().optional() };
 const previewFields = {
-  previewId: z.uuid(),
+  ...previewRef,
   config: configSchema,
   mails: z.array(evidence).max(200),
 };
@@ -59,7 +60,7 @@ const commandSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('correct'),
-    previewId: z.uuid(),
+    ...previewRef,
     id: z.string(),
     labels: corrections.min(1),
   }),
@@ -87,9 +88,14 @@ export class MailSortingService {
     private readonly queue: MessageQueueService,
   ) {}
 
-  exclusive<Result>(owner: MailboxOwner, run: () => Promise<Result>) {
+  exclusive<Result>(
+    owner: MailboxOwner,
+    run: () => Promise<Result>,
+    maxRetries?: number,
+  ) {
     return this.locks.withLock(run, `sortera:${owner.userWorkspaceId}`, {
       ttl: 30000,
+      maxRetries,
     });
   }
 
@@ -136,14 +142,20 @@ export class MailSortingService {
     }
 
     if ('previewId' in command) {
-      const preview = await this.store.recall(owner, 'preview');
+      const preview = await this.store.recall(
+        owner,
+        'preview',
+        command.previewId,
+      );
       if (
         !preview ||
+        !connection ||
+        command.account !== connection.account ||
+        command.account !== preview.account ||
         preview.id !== command.previewId ||
+        preview.connectionId !== connection.connectionId ||
         (command.action === 'start' &&
-          (preview.historyId !== (connection?.historyId ?? null) ||
-            preview.connectionId !== connection?.connectionId)) ||
-        (connection && connection.account !== preview.account)
+          preview.historyId !== (connection.historyId ?? null))
       )
         throw new ConflictException();
       if (command.action === 'correct') {
@@ -156,12 +168,19 @@ export class MailSortingService {
           ids.some((id) => !preview.ids?.includes(id))
         )
           throw new BadRequestException();
+        const checkSent =
+          command.action === 'start' &&
+          command.include &&
+          ids.some(
+            (id) =>
+              preview.inbox.includes(id) && !Array.isArray(command.manual[id]),
+          );
         const review = reviewSchema.parse(
           await sortera({
             config,
             mails,
             ask: command.action === 'start' || command.ask,
-            ...(command.action === 'start' && connection
+            ...(checkSent
               ? {
                   client: this.google.client(connection),
                   account: connection.account,
@@ -195,7 +214,7 @@ export class MailSortingService {
         )
           throw new BadRequestException();
         const plan = { account: preview.account, config, choices, future };
-        await this.store.recall(owner, 'preview', true);
+        await this.store.forgetPreviews(owner);
         await this.store.recall(owner, 'plan', true);
         if (connection?.scope !== 'modify')
           return this.google.authorize(owner, connection, plan);

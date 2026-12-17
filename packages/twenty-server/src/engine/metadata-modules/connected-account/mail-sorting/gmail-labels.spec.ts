@@ -99,6 +99,7 @@ const fixture = () => {
   const correct = (key = 'news') =>
     service.command(owner, {
       action: 'correct',
+      account,
       previewId,
       id: 'one',
       labels: [key],

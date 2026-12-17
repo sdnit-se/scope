@@ -257,34 +257,67 @@ export class MailSortingStore {
       createHash('sha256')
         .update(JSON.stringify([account, identity]))
         .digest('hex') + ':';
-    const descriptions = new Set(
-      config?.labels
-        .filter(({ key }) => !BUILT_INS.includes(key))
-        .map(({ ask }) => ask),
+    const descriptions = new Map<string, string>();
+    for (const { key, ask } of config?.labels ?? []) {
+      if (ask && !BUILT_INS.includes(key))
+        descriptions.set(ask, createHash('sha256').update(ask).digest('hex'));
+    }
+    const restore = new Map(
+      [...descriptions].map(([text, digest]) => [digest, text]),
     );
+    const translate = (
+      scores: Record<string, number>,
+      names: Map<string, string>,
+    ) =>
+      Object.fromEntries(
+        [...names]
+          .filter(([key]) => typeof scores[key] === 'number')
+          .map(([key, name]) => [name, scores[key]]),
+      );
     const redis = this.redis.getClient();
     const saved = await redis.hgetall(`sortera:${userWorkspaceId}:seen`);
     const known: Record<string, object> = Object.create(null);
-    for (const [field, value] of Object.entries(saved))
-      if (field.startsWith(prefix))
-        known[field.slice(prefix.length)] = JSON.parse(value);
+    for (const [field, value] of Object.entries(saved)) {
+      if (!field.startsWith(prefix)) continue;
+      const cached = JSON.parse(value);
+      known[field.slice(prefix.length)] = {
+        ...cached,
+        answers: translate(cached.answers, restore),
+      };
+    }
     const entries: Record<string, string> = {};
     return {
       entries,
       known,
       keep: (id: string, evidence: object) => {
-        const { model, seen, answers, facts } = answer.parse(evidence);
-        for (const text of Object.keys(answers))
-          if (!descriptions.has(text)) delete answers[text];
+        const { model, seen, answers: scores, facts } = answer.parse(evidence);
+        const answers = translate(scores, descriptions);
         const wrote = facts.sender === 'correspondent' ? true : undefined;
         entries[prefix + id] = JSON.stringify({ model, seen, answers, wrote });
       },
     };
   }
 
+  async forgetPreviews({ userWorkspaceId }: MailboxOwner, id?: string) {
+    const prefix = `sortera:${userWorkspaceId}:preview`;
+    const index = prefix + 's';
+    const redis = this.redis.getClient();
+    if (id)
+      await redis
+        .multi()
+        .srem(index, id)
+        .del(prefix + ':' + id)
+        .exec();
+    else {
+      const ids = await redis.smembers(index);
+      await redis.del(index, ...ids.map((item) => prefix + ':' + item));
+    }
+  }
+
   async disconnect(owner: MailboxOwner) {
     await this.members
       .sql`DELETE FROM scope.sortera WHERE member = ${owner.userWorkspaceId}`;
+    await this.forgetPreviews(owner);
     await this.redis
       .getClient()
       .del(
@@ -304,13 +337,22 @@ export class MailSortingStore {
     const prefix = `sortera:${owner.userWorkspaceId}:`;
     const redis = this.redis.getClient();
     const value = JSON.stringify({ ...data, id });
-    if (entries) {
-      const key = prefix + 'seen';
-      const batch = redis.multi().del(key);
-      if (Object.keys(entries).length)
-        batch.hset(key, entries).expire(key, 30 * 86400);
-      await batch.set(prefix + kind, value, 'EX', 15 * 60).exec();
-    } else await redis.set(prefix + kind, value, 'EX', 15 * 60);
+    const ttl = 15 * 60;
+    if (kind !== 'preview') await redis.set(prefix + kind, value, 'EX', ttl);
+    else {
+      const index = prefix + 'previews';
+      const key = prefix + 'preview:' + id;
+      const batch = redis.multi().sadd(index, id).expire(index, ttl);
+      if (entries) {
+        const seen = prefix + 'seen';
+        batch.del(seen);
+        if (Object.keys(entries).length)
+          batch.hset(seen, entries).expire(seen, 30 * 86400);
+      }
+      const result = await batch.set(key, value, 'EX', ttl).exec();
+      if (!result || result.some(([error]) => error))
+        throw new Error('preview');
+    }
 
     return id;
   }
@@ -318,11 +360,13 @@ export class MailSortingStore {
   async recall<Kind extends keyof Temporary>(
     owner: MailboxOwner,
     kind: Kind,
-    take = false,
+    takeOrId: boolean | string = false,
   ): Promise<Temporary[Kind] | undefined> {
-    const key = `sortera:${owner.userWorkspaceId}:${kind}`;
+    const suffix = typeof takeOrId === 'string' ? ':' + takeOrId : '';
+    const key = `sortera:${owner.userWorkspaceId}:${kind}` + suffix;
     const client = this.redis.getClient();
-    const value = take ? await client.getdel(key) : await client.get(key);
+    const value =
+      takeOrId === true ? await client.getdel(key) : await client.get(key);
 
     return value ? JSON.parse(value) : undefined;
   }
