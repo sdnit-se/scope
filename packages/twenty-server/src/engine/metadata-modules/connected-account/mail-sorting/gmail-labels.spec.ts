@@ -24,18 +24,46 @@ const fixture = () => {
     labelIds: { news: 'L1', project: 'L2' },
   };
   const receipts = new Map<string, LabelChange>();
+  const pending = new Map<string, LabelChange>();
   const store = {
     save: jest.fn(),
     load: () => connection,
+    forgetPreviews: jest.fn(),
+    activity: async () => ({ entries: [], more: false }),
+    trimActivity: jest.fn(),
     undoCount: () => receipts.size,
     senderScope: () => 'fixture',
-    recall: () => ({ account, id: previewId, inbox: ['one'] }),
-    record: jest.fn(async (_: unknown, entry: LabelChange) => {
-      receipts.set(entry.id, entry);
+    recall: (_: unknown, kind: string) =>
+      kind === 'preview'
+        ? { account, id: previewId, inbox: ['one'] }
+        : undefined,
+    prepareChange: jest.fn(async (_: unknown, entry: LabelChange) => {
+      if (!entry.added.length && !entry.archived) {
+        receipts.set(entry.id, entry);
+        return;
+      }
+      pending.set(entry.id, entry);
+      return entry.id;
     }),
-    forget: async (_: unknown, entry: LabelChange) => {
-      receipts.delete(entry.id);
-    },
+    confirmChange: jest.fn(
+      async (_: unknown, id: string, entry: LabelChange) => {
+        pending.delete(id);
+        receipts.set(entry.id, entry);
+      },
+    ),
+    cancelChange: jest.fn(async (_: unknown, id: string) => {
+      pending.delete(id);
+    }),
+    resolveChange: jest.fn(
+      async (_: unknown, id: string, _restored: boolean) => {
+        pending.delete(id);
+      },
+    ),
+    forget: jest.fn(
+      async (_: unknown, entry: LabelChange, _restored: boolean) => {
+        receipts.delete(entry.id);
+      },
+    ),
     recorded: async () =>
       new Map([...receipts].map(([id, e]) => [id, e.manual])),
     undoBatch: async () => [...receipts.values()],
@@ -46,13 +74,14 @@ const fixture = () => {
   ]);
   const mail = { id: 'one', historyId: '1', labelIds: ['INBOX', 'UNREAD'] };
   const reject = jest.fn();
+  const afterModify = jest.fn();
   const client = new google.auth.OAuth2({
     transporterOptions: {
       fetchImplementation: async (url, options) => {
         const path = new URL(String(url)).pathname;
         const body = JSON.parse(String(options?.body ?? '{}'));
         if (path.endsWith('/profile'))
-          return Response.json({ emailAddress: account });
+          return Response.json({ emailAddress: account, historyId: '41' });
         if (path.endsWith('/labels')) {
           if (body.name) {
             const id = 'new' + names.size;
@@ -75,6 +104,7 @@ const fixture = () => {
             .concat(body.addLabelIds)
             .filter((l) => !body.removeLabelIds.includes(l));
           mail.historyId = '2';
+          afterModify();
         }
         return Response.json(mail);
       },
@@ -88,15 +118,30 @@ const fixture = () => {
     updateLabels(
       client,
       connection,
-      { config, choices, automatic },
+      { config: connection.config ?? config, choices, automatic },
       store,
       owner,
     );
   const undo = () => updateLabels(client, connection, 'undo', store, owner);
+  const recover = () =>
+    updateLabels(
+      client,
+      connection,
+      { entry: 'one', change: pending.get('one')! },
+      store,
+      owner,
+    );
   const service = Object.assign(Object.create(MailSortingService.prototype), {
     store,
     google: { client: () => client },
+    queue: { addCron: jest.fn(), removeCron: jest.fn() },
   });
+  const command = (data: object) =>
+    service.command(owner, {
+      account,
+      connectionId: connection.connectionId,
+      ...data,
+    });
   const correct = (key = 'news') =>
     service.command(owner, {
       action: 'correct',
@@ -108,6 +153,7 @@ const fixture = () => {
     });
   return {
     apply,
+    command,
     undo,
     mail,
     store,
@@ -115,6 +161,9 @@ const fixture = () => {
     connection,
     correct,
     reject,
+    pending,
+    afterModify,
+    recover,
     receipts,
   };
 };
@@ -127,9 +176,60 @@ it('labels newly starred mail without moving it', async () => {
 });
 it('does not write to Gmail if the journal fails', async () => {
   const { mail, store, apply } = fixture();
-  store.record.mockRejectedValueOnce(new Error());
+  store.prepareChange.mockRejectedValueOnce(new Error());
   await expect(apply()).rejects.toThrow();
   expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+});
+it('keeps an archive with a lost reply out of bulk undo until the seller chooses', async () => {
+  const { afterModify, apply, undo, mail, receipts, pending, recover } =
+    fixture();
+  afterModify.mockImplementationOnce(() => {
+    throw new Error('lost reply');
+  });
+  await expect(apply()).rejects.toThrow();
+  expect(pending.size).toBe(1);
+  expect(receipts.size).toBe(0);
+  await undo();
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
+  await recover();
+  expect(mail.labelIds).toEqual(['UNREAD', 'INBOX']);
+});
+it('does not claim a matching manual archive after a lost request', async () => {
+  const { mail, reject, apply, undo, pending } = fixture();
+  mail.labelIds.push('L1', 'L2');
+  reject.mockImplementationOnce(() => {
+    mail.historyId = '2';
+    mail.labelIds = ['UNREAD', 'L1', 'L2'];
+    return 503;
+  });
+  await expect(apply()).rejects.toThrow();
+  await undo();
+  expect(pending.size).toBe(1);
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
+});
+it('keeps an unconfirmed archive available to undo individually after a failed receipt write', async () => {
+  const { store, apply, undo, mail, pending, recover } = fixture();
+  store.confirmChange.mockRejectedValueOnce(new Error());
+  await expect(apply()).rejects.toThrow();
+  await undo();
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
+  expect(pending.get('one')?.archived).toBe(true);
+  await recover();
+  expect(mail.labelIds).toEqual(['UNREAD', 'INBOX']);
+  expect(store.resolveChange).toHaveBeenCalledWith(owner, 'one', true);
+});
+it('recognizes an already restored message on the second undo attempt', async () => {
+  const { store, apply, undo, afterModify } = fixture();
+  await apply();
+  store.forget.mockRejectedValueOnce(new Error());
+  await expect(undo()).rejects.toThrow();
+  await undo();
+  expect(store.forget).toHaveBeenLastCalledWith(
+    owner,
+    expect.objectContaining({ id: 'one' }),
+    true,
+  );
+  expect(afterModify).toHaveBeenCalledTimes(2);
 });
 it('restores labels and inbox after reading, preserving unrelated edits', async () => {
   const { mail, apply, undo, receipts } = fixture();
@@ -153,16 +253,22 @@ it.each([
   await undo();
   expect(mail.labelIds).toEqual(labels);
 });
-it.each([403, 503])('forgets only definitive refusals (%i)', async (status) => {
-  const { reject, receipts, correct, mail, undo } = fixture();
-  reject.mockReturnValueOnce(status);
-  await expect(correct()).rejects.toThrow();
-  expect(receipts.size).toBe(status === 403 ? 0 : 1);
-  if (status === 403) await correct();
-  mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
-  await undo();
-  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
-});
+it.each([403, 503])(
+  'never undoes a seller’s own label after an unconfirmed correction (%i)',
+  async (status) => {
+    const { reject, receipts, correct, mail, undo } = fixture();
+    reject.mockReturnValueOnce(status);
+    await expect(correct()).rejects.toThrow();
+    expect(receipts.size).toBe(0);
+    mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
+    await undo();
+    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
+    if (status === 403) {
+      await correct();
+      expect(receipts.get('one')?.added).toEqual([]);
+    }
+  },
+);
 it.each([true, false])(
   'keeps a correction through automatic sorting (already labelled %s)',
   async (existing) => {
@@ -208,7 +314,42 @@ it('only a settings change restores enabled names by id', async () => {
   const { apply, names, connection } = fixture();
   await apply(true);
   expect(names.get('L1')).toBe('Renamed');
-  connection.config = { labels: [{ ...label, on: false }, project] };
+  connection.rename = ['news'];
   await apply();
   expect(names.get('L1')).toBe('News');
+});
+
+it('retains the Gmail id on resume even when a different label has the old name', async () => {
+  const { connection, command, apply, names, mail } = fixture();
+  delete connection.historyId;
+  names.set('other', 'News');
+  await command({ action: 'incoming', config });
+  await apply(true);
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
+  expect(names.get('L1')).toBe('Renamed');
+});
+
+it('rejects stale settings and applies a paused rename to the original label on resume', async () => {
+  const { store, connection, command, names, apply } = fixture();
+  delete connection.historyId;
+  store.save.mockImplementation((_, saved) => Object.assign(connection, saved));
+  const renamed = {
+    labels: [{ ...label, name: 'Bulletins', action: 'label' }, project],
+  };
+  const { revision } = await command({
+    action: 'save',
+    automatic: false,
+    config: renamed,
+  });
+  await expect(command({ action: 'incoming', config })).rejects.toMatchObject({
+    status: 409,
+  });
+  await expect(
+    command({ action: 'save', config, automatic: false }),
+  ).rejects.toMatchObject({ status: 409 });
+  await command({ action: 'incoming', config: renamed, revision });
+  expect(names.get('L1')).toBe('Renamed');
+  await apply(true);
+  expect(names.get('L1')).toBe('Bulletins');
+  expect(names.size).toBe(2);
 });

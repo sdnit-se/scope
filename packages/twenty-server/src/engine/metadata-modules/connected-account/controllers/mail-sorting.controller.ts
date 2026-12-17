@@ -116,10 +116,18 @@ export class MailSortingController {
       throw new ForbiddenException();
     try {
       const owner = await this.store.owner(workspace.id, userWorkspaceId);
-      return await this.sorting.exclusive(owner, async () => {
+      const run = async () => {
         if (response.destroyed || response.closed) return;
         return this.sorting.command(owner, body);
-      });
+      };
+      if (
+        body &&
+        typeof body === 'object' &&
+        'action' in body &&
+        (body.action === 'status' || body.action === 'history')
+      )
+        return await run();
+      return await this.sorting.exclusive(owner, run);
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof HttpException && error.getStatus() < 500)
@@ -190,7 +198,12 @@ export class MailSortingController {
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Param('accountId') accountId: string,
     @Res() response: Response,
-    @Body() expected?: { account?: string; automatic?: boolean },
+    @Body() expected?: {
+      account?: string;
+      connectionId?: string;
+      revision?: string;
+      automatic?: boolean;
+    },
   ) {
     const request = new AbortController();
     try {
@@ -201,6 +214,8 @@ export class MailSortingController {
         connection &&
         expected?.account &&
         (expected.account !== handle ||
+          expected.connectionId !== connection.connectionId ||
+          expected.revision !== connection.revision ||
           expected.automatic !== Boolean(connection.historyId))
       )
         throw new ConflictException();
@@ -281,6 +296,7 @@ export class MailSortingController {
             !current ||
             current.account !== connection.account ||
             current.connectionId !== connection.connectionId ||
+            current.revision !== connection.revision ||
             current.refreshToken !== connection.refreshToken
           )
             throw new SorteraError('connection changed');

@@ -1,7 +1,7 @@
 import { t } from '@lingui/core/macro';
 import { doNotTranslate } from 'twenty-shared/i18n';
 import type { ThemeColor } from 'twenty-ui/theme';
-import { type Review } from './useMailSorting';
+import { type Label, type Review } from './useMailSorting';
 type BuiltIn = { name: string; color: ThemeColor };
 export const defaults = (): Record<string, BuiltIn> => ({
   kunder: { name: t`Customers`, color: 'blue' },
@@ -12,6 +12,20 @@ export const defaults = (): Record<string, BuiltIn> => ({
   aviseringar: { name: t`Notifications`, color: 'gray' },
   nyhetsbrev: { name: t`Newsletters`, color: 'orange' },
   saljmail: { name: t`Sales pitches`, color: 'red' },
+});
+export const defaultLabels = (): Label[] =>
+  Object.entries(defaults()).map(([key, { name }]) => ({
+    key,
+    name,
+    on: true,
+    action: 'label',
+  }));
+export const newLabel = (): Label => ({
+  key: crypto.randomUUID(),
+  name: t`New label`,
+  on: true,
+  action: 'label',
+  when: [{ field: 'from', contains: '' }],
 });
 export const descriptions = (): Record<string, string> => ({
   kunder: t`Messages written to you by a customer or prospect, whatever the topic.`,

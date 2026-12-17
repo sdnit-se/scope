@@ -1217,6 +1217,33 @@ describe('mail sorting diagnostics', () => {
     expect(saved).not.toHaveProperty('interrupted');
   });
 
+  it('retries the same arrivals after a quota refusal without pausing sorting', async () => {
+    diagnostics();
+    const { run, saved, removeCron } = automatic();
+    const update = {
+      historyId: '42',
+      mails: [{ id: 'one', labels: ['project'], skipsInbox: false }],
+    };
+    jest
+      .mocked(sortera)
+      .mockResolvedValueOnce(update)
+      .mockResolvedValueOnce(update);
+    jest
+      .mocked(updateLabels)
+      .mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: { error: { errors: [{ reason: 'userRateLimitExceeded' }] } },
+        },
+      })
+      .mockResolvedValueOnce(undefined);
+    await run();
+    expect(saved).toMatchObject({ historyId: '41', failures: 1 });
+    await run();
+    expect(saved).toMatchObject({ historyId: '42', failures: 0 });
+    expect(removeCron).not.toHaveBeenCalled();
+  });
+
   it('pauses at once when a write may not have reached Gmail, and never moves the cursor past it', async () => {
     diagnostics();
     const { save, run, removeCron } = automatic();
@@ -1255,4 +1282,151 @@ describe('mail sorting diagnostics', () => {
     expect(paused).not.toHaveProperty('historyId');
     expect(warn).toHaveBeenCalledTimes(12);
   });
+});
+
+it('can set up incoming mail with no preview and starts at confirmation, without touching older mail', async () => {
+  const owner = { userWorkspaceId: randomUUID(), workspaceId: randomUUID() };
+  const accountId = randomUUID();
+  const incoming = {
+    action: 'incoming',
+    account,
+    connectionId: accountId,
+    config,
+  };
+  const state = {
+    account,
+    connectionId: accountId,
+    scope: 'readonly',
+    refreshToken: 'unused',
+  };
+  const calls = jest.fn(async (_url: string | URL | Request) =>
+    Response.json({ emailAddress: account, historyId: '301' }),
+  );
+  const gmail = new google.auth.OAuth2({
+    transporterOptions: { fetchImplementation: calls },
+  });
+  gmail.setCredentials({ access_token: 'fixture' });
+  const consent = jest.fn();
+  const planId = randomUUID();
+  const recall = jest.fn();
+  const save = jest.fn();
+  const addCron = jest.fn();
+  const job = Object.assign(Object.create(MailSortingService.prototype), {
+    store: {
+      load: () => state,
+      senderScope: () => 'fixture',
+      save,
+      recall,
+      forgetPreviews: jest.fn(),
+      undoCount: () => 0,
+      activity: () => ({ entries: [], more: false }),
+    },
+    google: { client: () => gmail, authorize: consent },
+    queue: { addCron },
+  });
+  const engine = jest.mocked(sortera).mockClear();
+  await expect(
+    job.command(owner, { ...incoming, account: 'another@example.test' }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    job.command(owner, { ...incoming, connectionId: randomUUID() }),
+  ).rejects.toMatchObject({ status: 409 });
+  await expect(
+    job.command(owner, { ...incoming, mails }),
+  ).rejects.toMatchObject({ status: 400 });
+  expect(consent).not.toHaveBeenCalled();
+  await job.command(owner, { ...incoming, action: 'save', automatic: false });
+  expect(save).toHaveBeenCalledWith(owner, expect.objectContaining({ config }));
+  await job.command(owner, incoming);
+  expect(consent).toHaveBeenCalledWith(owner, state, {
+    account,
+    config,
+    choices: [],
+    future: true,
+  });
+  expect(addCron).not.toHaveBeenCalled();
+  expect(calls).not.toHaveBeenCalled();
+  state.scope = 'modify';
+  recall.mockResolvedValueOnce({ ...consent.mock.calls[0][2], id: planId });
+  const result = await job.command(owner, { action: 'confirm', id: planId });
+  expect(result.automatic).toBe(true);
+  expect(addCron).toHaveBeenCalledWith({
+    jobName: 'SorteraNewMail',
+    jobId: owner.userWorkspaceId,
+    data: owner,
+    options: { repeat: { every: 300000 } },
+  });
+  expect(save).toHaveBeenLastCalledWith(
+    owner,
+    expect.objectContaining({ config, historyId: '301' }),
+  );
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(String(calls.mock.calls[0][0])).toContain('/profile');
+  expect(engine).not.toHaveBeenCalled();
+  await expect(job.command(owner, incoming)).rejects.toMatchObject({
+    status: 409,
+  });
+});
+
+it('rechecks just the proposed moves after consent and keeps mail from a new customer', async () => {
+  const id = randomUUID();
+  const person = { ...connection, scope: 'readonly', historyId: undefined };
+  const approve = jest.fn();
+  const apply = jest.fn();
+  const remember = jest.fn();
+  const seal = jest.fn((_: unknown, rows: object[]) => rows);
+  const job = Object.assign(Object.create(MailSortingService.prototype), {
+    store: {
+      ...service.store,
+      load: () => person,
+      senderScope: () => 'fixture',
+      activity: () => ({ entries: [], more: false }),
+      undoCount: () => 0,
+      recall: remember,
+      sealForConfirmation: seal,
+      confirmationMails: (_: unknown, rows: object[]) => rows,
+    },
+    google: { client: () => client, authorize: approve },
+    apply,
+  });
+  const result = (skipsInbox: boolean) => ({
+    labels: [],
+    unasked: [],
+    mails: ids.map((key) => ({
+      id: key,
+      inInbox: true,
+      labels: ['project'],
+      skipsInbox,
+      evidence: { mail: { id: key, snippet: 'not needed' } },
+    })),
+  });
+  const engine = jest
+    .mocked(sortera)
+    .mockClear()
+    .mockResolvedValueOnce(result(true));
+  remember.mockResolvedValueOnce({
+    account,
+    id: previewId,
+    inbox: ids,
+    ids,
+    historyId: null,
+  });
+  await job.command({}, request);
+  expect(seal).toHaveBeenCalledWith({}, [{ mail: { id: 'one', snippet: '' } }]);
+  const plan = { ...approve.mock.calls[0][2], id };
+  person.scope = 'modify';
+  remember.mockResolvedValueOnce(plan);
+  engine.mockResolvedValueOnce(result(false));
+  await job.command({}, { action: 'confirm', id });
+  expect(engine).toHaveBeenLastCalledWith({
+    config,
+    mails: [{ mail: { id: 'one', snippet: '' } }],
+    client,
+    account,
+    ask: false,
+    facts,
+  });
+  expect(apply.mock.calls[0][2].choices).toEqual(
+    ids.map((id) => ({ id, labels: ['project'], skipsInbox: false })),
+  );
 });

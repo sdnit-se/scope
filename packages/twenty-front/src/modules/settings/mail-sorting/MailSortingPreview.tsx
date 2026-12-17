@@ -7,9 +7,10 @@ import { Dropdown, ListItemButton } from 'twenty-ui/components';
 import * as Icons from 'twenty-ui/icon';
 import { themeCssVariables as theme } from 'twenty-ui/theme';
 import type { Mail, Label, Review, Controls } from './useMailSorting';
-import { Confirmation } from './MailSortingConnection';
+import { Confirmation, IncomingMailButton } from './MailSortingConnection';
 import { LabelPanel, tool } from './LabelPanel';
 import { useDecisions } from './useDecisions';
+import { newLabel } from './getExampleReview';
 import { mailSorting } from './mailSortingStyles';
 
 const labelKey = doNotTranslate('L');
@@ -155,9 +156,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const enabled = status?.available && labels.some((l) => l.on);
   const changing = busy || waiting || !!draft;
   const disabled = changing || !!error || !enabled;
-  const start = async () => {
+  const start = () => {
     if (example) return run('connect');
-    if (!review.unasked.length || (await check())) setDialog('start');
+    setDialog('start');
   };
   const select = (key: string) => {
     if (!key) setQuery('');
@@ -167,15 +168,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
     setOpen(undefined);
     closeMenu();
   };
-  const edit = (
-    label: Label = {
-      key: crypto.randomUUID(),
-      name: t`New label`,
-      on: true,
-      action: 'label',
-      when: [{ field: 'from', contains: '' }],
-    },
-  ) => {
+  const edit = (label = newLabel()) => {
     setOffer(undefined);
     decisions.setDraft(label);
     setQuery('');
@@ -310,7 +303,11 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             {status?.undoCount ? <Icons.IconRefresh size={16} /> : t`Refresh`}
           </Button>
         )}
-        {!reading && !live && startButton}
+        {reading ? (
+          <IncomingMailButton controls={controls} />
+        ) : (
+          !live && startButton
+        )}
         <Button
           data-folders=""
           ref={toggle}
@@ -564,7 +561,11 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         />
       )}
       {dialog === 'start' && (
-        <Confirmation controls={controls} input={input} choices={choices} />
+        <Confirmation
+          controls={controls}
+          input={input}
+          choices={review.unasked.length ? [] : choices}
+        />
       )}
     </div>
   );

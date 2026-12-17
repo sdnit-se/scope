@@ -1,10 +1,11 @@
-import { confirmation } from './mailSortingStyles';
+import { accountName, confirmation } from './mailSortingStyles';
 import { t } from '@lingui/core/macro';
 import { useState } from 'react';
 import { Button, Checkbox, Dialog } from 'twenty-ui/primitives';
 import { Dropdown } from 'twenty-ui/components';
 import { IconChevronDown } from 'twenty-ui/icon';
-import { type Controls, type Mail } from './useMailSorting';
+import { defaultLabels } from './getExampleReview';
+import { type Controls, type Mail, type Review } from './useMailSorting';
 
 const actions = () => ({
   stop: [
@@ -25,7 +26,7 @@ const actions = () => ({
   ],
   start: [
     t`Turn on sorting`,
-    t`Only mail still in your inbox changes. Nothing is sent or deleted.`,
+    t`Scope checks for new mail every five minutes, even when you close it.`,
   ],
 });
 
@@ -41,7 +42,9 @@ export const AccountMenu = ({
           <Button disabled={busy} size="sm" endIcon={<IconChevronDown />} />
         }
       >
-        {status.account}
+        <span className={accountName} title={status.account}>
+          {status.account}
+        </span>
       </Dropdown.Trigger>
       <Dropdown.Content align="end">
         {(['stop', 'undo', 'reconnect', 'disconnect'] as const).map((action) =>
@@ -56,31 +59,57 @@ export const AccountMenu = ({
     </Dropdown.Root>
   );
 
+export const IncomingMailButton = ({ controls }: { controls: Controls }) => {
+  const { status, setDialog, busy } = controls;
+  if (!status?.account || !status.available || status.automatic || status.plan)
+    return null;
+  return (
+    <Button
+      variant="solid"
+      color="accent"
+      disabled={busy}
+      onClick={() => setDialog('incoming')}
+    >
+      {t`Sort new mail`}
+    </Button>
+  );
+};
+
 type ConfirmationProps = {
   controls: Controls;
   choices?: Mail[];
-  input?: object;
+  input?: { config: NonNullable<Review['config']> };
 };
 export const Confirmation = ({
   controls: { status, dialog, setDialog, run, busy },
   choices = [],
   input,
 }: ConfirmationProps) => {
-  const [include, setInclude] = useState(choices.length > 0);
+  const [include, setInclude] = useState(false);
   const [future, setFuture] = useState(true);
   const plan = status?.plan;
-  const action = plan ? 'start' : dialog;
+  const action = plan || dialog === 'incoming' ? 'start' : dialog;
   if (!action) return null;
   const [title, description] = actions()[action];
   const count = plan?.count ?? choices.length;
   const leaving =
     plan?.leaving ?? choices.filter((item) => item.skipsInbox).length;
   const start = action === 'start';
-  const cancel = () => (plan ? void run('cancel') : setDialog(undefined));
-  const confirm = () =>
-    plan
-      ? run('confirm', { id: plan.id })
-      : run(action, start ? { ...input, include, future } : {});
+  const config = input?.config ?? status?.config ?? { labels: defaultLabels() };
+  const moving = config.labels
+    .filter((l) => l.on && l.action === 'skipInbox')
+    .map((l) => l.name)
+    .join(', ');
+  const newMail = plan?.future ?? future;
+  const inbox = plan ? count > 0 : include;
+  const cancel = () =>
+    plan ? void run('cancel', { id: plan.id }) : setDialog(undefined);
+  const confirm = () => {
+    if (plan) return run('confirm', { id: plan.id });
+    if (!start) return run(action);
+    if (include) return run('start', { ...input, include, future });
+    return run('incoming', { config });
+  };
   return (
     <Dialog.Root
       open
@@ -98,36 +127,52 @@ export const Confirmation = ({
                 <Dialog.Description>{status?.account}</Dialog.Description>
               </Dialog.Header>
               <Dialog.Body>
-                {description}
+                {!start && description}
                 {start && (
                   <>
-                    <p>
-                      <label>
-                        <Checkbox
-                          checked={plan ? count > 0 : include}
-                          disabled={!!plan || !count || busy}
-                          onCheckedChange={setInclude}
-                        />{' '}
-                        {t`Label inbox messages now (${count})`}
-                      </label>
-                    </p>
-                    {(plan ? count > 0 : include) && (
+                    {count > 0 && !plan && (
+                      <p>
+                        <label>
+                          <Checkbox
+                            checked={future}
+                            disabled={busy}
+                            onCheckedChange={setFuture}
+                          />
+                          {t`Sort new mail`}
+                        </label>
+                      </p>
+                    )}
+                    {newMail && (
+                      <>
+                        <p>{description}</p>
+                        <p>
+                          {moving
+                            ? t`Mail labelled ${moving} may leave your inbox. Replies and starred mail stay.`
+                            : t`New mail gets labels and stays in your inbox.`}
+                        </p>
+                      </>
+                    )}
+                    {count > 0 && (
+                      <p>
+                        <label>
+                          <Checkbox
+                            checked={inbox}
+                            disabled={!!plan || busy}
+                            onCheckedChange={setInclude}
+                          />{' '}
+                          {t`Label inbox messages now (${count})`}
+                        </label>
+                      </p>
+                    )}
+                    {inbox ? (
                       <p>
                         {leaving
                           ? t`${leaving} will leave the inbox and stay under their labels.`
                           : t`They all stay in the inbox.`}
                       </p>
+                    ) : (
+                      <p>{t`Existing mail stays as it is.`}</p>
                     )}
-                    <p>
-                      <label>
-                        <Checkbox
-                          checked={plan?.future ?? future}
-                          disabled={!!plan || busy}
-                          onCheckedChange={setFuture}
-                        />{' '}
-                        {t`Keep sorting new mail every five minutes`}
-                      </label>
-                    </p>
                     {!status?.canLabel && (
                       <Dialog.Description>{t`Google asks for permission to manage mail, including sending. Sortera only reads mail and manages labels. You will confirm before anything changes.`}</Dialog.Description>
                     )}

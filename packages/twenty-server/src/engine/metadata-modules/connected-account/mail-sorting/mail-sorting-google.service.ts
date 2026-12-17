@@ -85,6 +85,8 @@ export class MailSortingGoogleService {
     const state = await this.store.remember(owner, 'consent', {
       verifier: codeVerifier,
       account,
+      connectionId: connection?.connectionId,
+      revision: connection?.revision,
       plan,
       scope,
     });
@@ -111,6 +113,14 @@ export class MailSortingGoogleService {
     await this.store.recall(owner, 'consent', true);
     if (!code) return 'cancelled';
 
+    const existing = await this.store.load(owner);
+    if (
+      existing?.account !== consent.account ||
+      existing?.connectionId !== consent.connectionId ||
+      existing?.revision !== consent.revision
+    )
+      throw new ForbiddenException();
+
     const client = this.client();
     const { tokens } = await client.getToken({
       code,
@@ -127,20 +137,17 @@ export class MailSortingGoogleService {
 
     client.setCredentials(tokens);
     const { account } = await gmailProfile(client, consent.account);
-    const existing = await this.store.load(owner);
-
-    if (existing && existing.account !== account)
-      throw new ForbiddenException();
-
+    const revision = randomUUID();
     await this.store.save(owner, {
       ...existing,
       account,
       scope: consent.scope,
       connectionId: randomUUID(),
+      revision,
       refreshToken: tokens.refresh_token,
     });
     if (consent.plan) {
-      await this.store.remember(owner, 'plan', consent.plan);
+      await this.store.remember(owner, 'plan', { ...consent.plan, revision });
       return 'ready';
     }
 

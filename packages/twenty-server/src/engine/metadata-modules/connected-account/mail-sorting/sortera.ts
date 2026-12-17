@@ -103,6 +103,9 @@ export const needsPerson = (error: unknown) =>
 
 const COMMANDS = new Set([
   'status',
+  'history',
+  'incoming',
+  'resolve',
   'connect',
   'cancel',
   'start',

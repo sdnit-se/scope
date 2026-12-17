@@ -6,6 +6,11 @@ import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { useMailSorting } from '@/settings/mail-sorting/useMailSorting';
 
+// Base UI forwards checkbox clicks to the input with a PointerEvent.
+Object.assign(globalThis, {
+  PointerEvent: globalThis.PointerEvent ?? MouseEvent,
+});
+
 const preview = (automatic = false, sorted = false, queue = false) => {
   const review = { ...getExampleReview(), previewId: 'fixture' };
   if (queue)
@@ -115,10 +120,17 @@ it('waits for permission to skip the inbox and shows the new matches while editi
   expect(leave()).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-it('confirms the inbox and leaving counts before applying', async () => {
+it('keeps existing mail untouched unless the seller selects it and shows the leaving count', async () => {
   const { user } = preview();
   await user.click(button('Turn on sorting'));
   await shows(/Label inbox messages now \(13\)/);
+  expect(screen.getByText('Existing mail stays as it is.')).toBeVisible();
+  const inbox = screen.getByRole('checkbox', {
+    name: /Label inbox messages now/,
+  });
+  expect(inbox).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Sort new mail' })).toBeChecked();
+  await user.click(inbox);
   expect(screen.getByText(/2 will leave the inbox/)).toBeVisible();
   expect(button('Turn on')).toBeEnabled();
 });
@@ -218,7 +230,7 @@ const stream = () => {
 };
 const statusResponse = (account = 'seller', automatic = false) =>
   response({ account, available: true, automatic, canLabel: true });
-const visit = (account = 'seller', automatic = false) => {
+const visit = async (account = 'seller', automatic = false) => {
   const read = stream();
   const fetch = jest
     .fn()
@@ -227,12 +239,15 @@ const visit = (account = 'seller', automatic = false) => {
   Object.assign(globalThis, { fetch });
   const page = render(<SettingsMailSorting />, { reactStrictMode: true });
   expect(fetch).not.toHaveBeenCalled();
+  await userEvent
+    .setup()
+    .click(await screen.findByRole('button', { name: 'Preview inbox' }));
   return { page, fetch, read };
 };
 
-it('reads status and mail once per visit, keeps focus and the open mail until the last line, and aborts on unmount', async () => {
+it('reads mail once on request, keeps focus and the open mail until the last line, and aborts on unmount', async () => {
   const user = userEvent.setup();
-  const { page, fetch, read } = visit();
+  const { page, fetch, read } = await visit();
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   expect(
     page.container.querySelectorAll('[aria-busy=true] [aria-hidden=true]')
@@ -269,7 +284,7 @@ it.each([true, false])(
   'keeps mail after an interrupted stream (broken %s) and retries once',
   async (broken) => {
     const user = userEvent.setup();
-    const { fetch, read } = visit();
+    const { fetch, read } = await visit();
     read.start();
     read.rows(0, 6);
     await shows('Reading your mail · 6 of 15');
@@ -302,7 +317,7 @@ it.each([true, false])(
 it.each([true, false])(
   'does not claim completion with an empty queue and missing mail (failed %s)',
   async (failed) => {
-    const { read, fetch } = visit();
+    const { read, fetch } = await visit();
     read.start();
     read.rows(0, 2);
     if (failed) read.fail(false);
@@ -329,7 +344,7 @@ it.each([true, false])(
 );
 
 it('offers one new preview if no messages arrived', async () => {
-  const { fetch, read } = visit();
+  const { fetch, read } = await visit();
   read.start();
   read.fail(false);
   await shows('Could not read your mail. Nothing changed in Gmail.');
@@ -346,7 +361,7 @@ it('offers one new preview if no messages arrived', async () => {
 });
 
 it('cancels the current stream when leaving mid-read', async () => {
-  const { page, fetch, read } = visit();
+  const { page, fetch, read } = await visit();
   read.start();
   read.rows(0, 1);
   await shows('Reading your mail · 1 of 15');
@@ -361,7 +376,7 @@ afterEach(() => {
 });
 const cached = 'mail-sorting.preview';
 const complete = async (automatic = false) => {
-  const view = visit('seller', automatic);
+  const view = await visit('seller', automatic);
   view.read.start();
   view.read.rows(0, 15);
   view.read.finish();
@@ -375,7 +390,7 @@ it('uses one status and no preview on reload, ignores focus and makes one new re
   (await complete()).page.unmount();
   const now = Date.now();
   jest.spyOn(Date, 'now').mockReturnValue(now + 180_000);
-  const { fetch, read } = visit();
+  const { fetch, read } = await visit();
   await shows('Read 3 min ago');
   expect(button(/^Inbox 15$/)).toBeVisible();
   expect(button(/^Taskboard.*Order test devices/)).toBeVisible();
@@ -400,7 +415,7 @@ it('discards a saved preview when the member loses access to sender facts', asyn
     cached,
     JSON.stringify({ ...saved, factsScope: 'previous' }),
   );
-  const { fetch } = visit();
+  const { fetch } = await visit();
   await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
   expect(sessionStorage.getItem(cached)).toBeNull();
 });
@@ -411,7 +426,7 @@ it.each(['expired', 'another account', 'malformed', 'sorting changed'])(
     if (reason === 'expired')
       jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
     if (reason === 'malformed') sessionStorage.setItem(cached, '{');
-    const { fetch } = visit(
+    const { fetch } = await visit(
       reason === 'another account' ? 'other' : 'seller',
       reason === 'sorting changed',
     );
@@ -437,7 +452,7 @@ it.each([
   const saved = JSON.parse(sessionStorage.getItem(cached) ?? 'null');
   if ('mails' in damage && damage.mails) saved.total = damage.mails.length;
   sessionStorage.setItem(cached, JSON.stringify({ ...saved, ...damage }));
-  const { fetch } = visit();
+  const { fetch } = await visit();
   await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
   expect(sessionStorage.getItem(cached)).toBeNull();
 });
@@ -450,7 +465,7 @@ it('keeps corrections through reload without another read', async () => {
   const before = button(/^Customers/).textContent;
   page.unmount();
   expect(calls(fetch)).toEqual(['status', 'preview']);
-  const next = visit();
+  const next = await visit();
   await shows('Refresh');
   expect(button(/^Customers/)).toHaveTextContent(before ?? '');
   await user.click(button(/^Customers/));
@@ -460,7 +475,7 @@ it('keeps corrections through reload without another read', async () => {
 it.each([false, true])(
   'does not keep a read with omitted mail or an interrupted stream (failed %s)',
   async (failed) => {
-    const { read, page } = visit();
+    const { read, page } = await visit();
     read.start();
     read.rows(0, 12);
     if (failed) read.fail(false);
@@ -470,7 +485,7 @@ it.each([false, true])(
     );
     page.unmount();
     expect(sessionStorage.getItem(cached)).toBeNull();
-    const { fetch } = visit();
+    const { fetch } = await visit();
     await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
   },
 );
@@ -515,15 +530,20 @@ it.each([
       );
     const user = userEvent.setup();
     await user.click(button('Turn on sorting'));
+    await user.click(
+      screen.getByRole('checkbox', { name: /Label inbox messages now/ }),
+    );
     await user.click(button('Turn on'));
     await shows(/Could not complete the request/);
     expect(screen.queryByText(/Order test devices/)).toBeNull();
     expect(screen.queryByRole('button', { name: /Change label/ })).toBeNull();
-    expect(button('Refresh')).toBeVisible();
+    expect(
+      button(account === 'other' ? 'Refresh history' : 'Refresh'),
+    ).toBeVisible();
     expect(sessionStorage.getItem(cached)).toBeNull();
     expect(calls(fetch)).toEqual(['status', 'preview', 'start', 'status']);
     page.unmount();
-    const next = visit();
+    const next = await visit();
     await waitFor(() =>
       expect(calls(next.fetch)).toEqual(['status', 'preview']),
     );
@@ -556,6 +576,9 @@ it.each([false, true])(
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(JSON.parse(fetch.mock.calls[2][1].body).account).toBe('seller');
     await user.click(button('Refresh'));
+    await shows('Preview inbox');
+    expect(calls(fetch)).toEqual(['status', 'preview', 'decide', 'status']);
+    await user.click(button('Preview inbox'));
     next.start();
     next.rows(0, 15);
     next.finish();
@@ -581,21 +604,18 @@ it.each([false, true])(
   },
 );
 it('clears partial rows when Refresh finds another account', async () => {
-  const { read, fetch } = visit();
+  const { read, fetch } = await visit();
   read.start();
   read.rows(0, 2);
   read.fail(false);
   await shows(/Could not read the rest/);
-  const next = stream();
-  fetch
-    .mockResolvedValueOnce(statusResponse('other'))
-    .mockResolvedValueOnce(next.response);
+  fetch.mockResolvedValueOnce(statusResponse('other'));
   await userEvent.setup().click(button('Refresh'));
   expect(button('other')).toBeVisible();
   expect(screen.queryByText(/Order test devices/)).toBeNull();
-  expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
+  expect(calls(fetch)).toEqual(['status', 'preview', 'status']);
 });
-it('drops the preview after starting sorting and waits for Refresh', async () => {
+it('turns on new mail by default without sending the old messages', async () => {
   const { fetch } = await complete();
   fetch.mockResolvedValueOnce(
     response({ account: 'seller', available: true, automatic: true }),
@@ -603,10 +623,35 @@ it('drops the preview after starting sorting and waits for Refresh', async () =>
   const user = userEvent.setup();
   await user.click(button('Turn on sorting'));
   await user.click(button('Turn on'));
-  await shows(/Sorting saved/);
+  await shows(/Sorting new mail every five minutes/);
   expect(sessionStorage.getItem(cached)).toBeNull();
-  expect(calls(fetch)).toEqual(['status', 'preview', 'start']);
-  expect(button('Refresh')).toBeVisible();
+  expect(calls(fetch)).toEqual(['status', 'preview', 'incoming']);
+  const body = JSON.parse(fetch.mock.calls[2][1].body);
+  expect(body.config.labels.length).toBeGreaterThan(0);
+  expect(body).not.toHaveProperty('mails');
+  expect(button('Refresh history')).toBeVisible();
+});
+
+it('can start with labels only after an unreadable inbox, without another read', async () => {
+  const { fetch, read } = await visit();
+  read.fail(false);
+  await shows('Could not read your mail. Nothing changed in Gmail.');
+  fetch.mockResolvedValueOnce(statusResponse('seller', true));
+  const user = userEvent.setup();
+  await user.click(button('Sort new mail'));
+  expect(screen.getByRole('dialog')).toHaveTextContent(
+    'Existing mail stays as it is.',
+  );
+  expect(screen.queryByText(/Label inbox messages now/)).toBeNull();
+  await user.click(button('Turn on'));
+  await shows(/You can close Scope/);
+  expect(calls(fetch)).toEqual(['status', 'preview', 'incoming']);
+  const body = JSON.parse(fetch.mock.calls[2][1].body);
+  expect(body.account).toBe('seller');
+  expect(body.config.labels).toHaveLength(8);
+  expect(
+    body.config.labels.every((l: { action: string }) => l.action === 'label'),
+  ).toBe(true);
 });
 
 it('re-decides saved settings from evidence and keeps the new list without another read', async () => {
@@ -639,7 +684,7 @@ it('re-decides saved settings from evidence and keeps the new list without anoth
     review.mails.map((m) => m.evidence),
   );
   page.unmount();
-  const next = visit('seller', true);
+  const next = await visit('seller', true);
   await shows('Refresh');
   expect(button(/^Customers 2 15$/)).toBeVisible();
   expect(calls(next.fetch)).toEqual(['status']);
@@ -656,7 +701,7 @@ it.each(['Pause sorting', 'Disconnect Gmail'])(
     await user.click(button('seller'));
     await user.click(await screen.findByText(action));
     await user.click(button(action));
-    await shows(disconnect ? 'Connect Gmail' : 'Refresh');
+    await shows(disconnect ? 'Connect Gmail' : 'Sorting history');
     await waitFor(() => expect(sessionStorage.getItem(cached)).toBeNull());
     expect(calls(fetch)).toEqual([
       'status',
@@ -667,7 +712,7 @@ it.each(['Pause sorting', 'Disconnect Gmail'])(
 );
 
 it('never enables sorting if the stream fails after a tentative preview id', async () => {
-  const { read } = visit();
+  const { read } = await visit();
   read.start();
   read.rows(0, 15);
   read.summary();
@@ -678,4 +723,191 @@ it('never enables sorting if the stream fails after a tentative preview id', asy
   expect(screen.queryByText('Turn on sorting')).toBeNull();
   expect(button('Refresh')).toBeVisible();
   expect(sessionStorage.getItem(cached)).toBeNull();
+});
+
+it('opens and searches the private sorting history without reading Gmail', async () => {
+  const account = 'seller@example.test';
+  const user = userEvent.setup();
+  const entry = {
+    sender: 'Eden <eden@example.test>',
+    subject: 'New brief',
+    threadId: 'aa',
+    labels: ['Customers', 'Juniper'],
+    at: new Date().toISOString(),
+    id: '84',
+    archived: false,
+    undone: null,
+    source: 'incoming',
+  };
+  const earlier = {
+    ...entry,
+    id: '83',
+    subject: 'Friday update',
+    archived: true,
+    undone: true,
+  };
+  const { fetch, body } = reply({
+    available: true,
+    account,
+    automatic: true,
+    history: { entries: [entry], more: true },
+  });
+  const page = render(<SettingsMailSorting />, { reactStrictMode: true });
+  await shows('New brief');
+  expect(screen.getByText('Customers · Juniper')).toBeVisible();
+  expect(screen.getByText('Inbox')).toBeVisible();
+  await user.click(button(/New brief/));
+  expect(screen.getByRole('link', { name: 'Open in Gmail' })).toHaveAttribute(
+    'href',
+    'https://mail.google.com/mail/u/?authuser=seller%40example.test#all/aa',
+  );
+  await user.type(screen.getByRole('searchbox'), 'friday');
+  expect(screen.queryByText('New brief')).toBeNull();
+  expect(calls(fetch)).toEqual(['status']);
+  fetch.mockResolvedValueOnce(response({ entries: [earlier], more: false }));
+  await user.click(button('Show earlier activity'));
+  await shows('Friday update');
+  expect(screen.getByText('Undone')).toBeVisible();
+  expect(body(1)).toEqual({ action: 'history', account, before: '84' });
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  page.unmount();
+  fetch.mockResolvedValueOnce(statusResponse());
+  render(<SettingsMailSorting />);
+  await shows('No mail sorted yet');
+  expect(calls(fetch)).toEqual(['status', 'history', 'status']);
+});
+
+it('sets a rule, starts incoming mail and checks history without opening the inbox', async () => {
+  const account = 'seller@example.test';
+  const user = userEvent.setup();
+  const status = {
+    available: true,
+    account,
+    automatic: false,
+    canLabel: true,
+    connectionId: 'fixture',
+  };
+  const { fetch, body } = reply(status);
+  render(<SettingsMailSorting />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Labels and rules' }),
+  );
+  await user.click(button(/^Customers/));
+  await user.click(button('Add a rule'));
+  await user.type(screen.getByLabelText('Contains'), '@juniper.test');
+  expect(calls(fetch)).toEqual(['status']);
+  fetch.mockImplementationOnce(async (_, init) =>
+    response({ ...status, config: JSON.parse(init.body).config }),
+  );
+  await user.click(button('Done'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await user.click(button('Sorting history'));
+  await user.click(button('Sort new mail'));
+  expect(screen.queryByText(/Label inbox messages now/)).toBeNull();
+  fetch.mockResolvedValueOnce(
+    response({ ...status, automatic: true, config: body(1).config }),
+  );
+  await user.click(button('Turn on'));
+  await shows(/You can close Scope/);
+  expect(body(2)).toMatchObject({
+    account,
+    connectionId: 'fixture',
+    config: body(1).config,
+  });
+  expect(body(2).config.labels[0].when).toEqual([
+    { field: 'from', contains: '@juniper.test' },
+  ]);
+  fetch.mockResolvedValueOnce(
+    response({ ...status, automatic: true, checkedAt: Date.now() }),
+  );
+  await user.click(button('Refresh history'));
+  await shows(/Last checked/);
+  expect(calls(fetch)).toEqual(['status', 'save', 'incoming', 'status']);
+});
+
+it('keeps edits made in a paused preview when starting from history', async () => {
+  const { fetch } = await complete();
+  const user = userEvent.setup();
+  const review = getExampleReview();
+  const state = {
+    account: 'seller',
+    available: true,
+    canLabel: true,
+    automatic: false,
+    revision: 'updated',
+  };
+  const saved = {
+    ...state,
+    config: {
+      labels: review.labels.map((label) =>
+        label.key === 'kunder' ? { ...label, name: 'Clients' } : label,
+      ),
+    },
+  };
+  fetch
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response(saved))
+    .mockResolvedValueOnce(response(saved))
+    .mockResolvedValueOnce(response({ ...saved, automatic: true }));
+  await user.click(button('Edit Customers'));
+  const name = screen.getByLabelText('Label name');
+  await user.clear(name);
+  await user.type(name, 'Clients');
+  await waitFor(() => expect(button('Done')).toBeEnabled());
+  await user.click(button('Done'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await user.click(button('Back to sorting history'));
+  await user.click(button('Sort new mail'));
+  await user.click(button('Turn on'));
+  await shows(/You can close Scope/);
+  expect(calls(fetch)).toEqual([
+    'status',
+    'preview',
+    'decide',
+    'decide',
+    'save',
+    'status',
+    'incoming',
+  ]);
+  const sent = JSON.parse(fetch.mock.calls[6][1].body);
+  expect(sent.revision).toBe('updated');
+  expect(sent.config.labels[0].name).toBe('Clients');
+  expect(JSON.parse(fetch.mock.calls[4][1].body).config.labels[0].name).toBe(
+    'Clients',
+  );
+});
+
+it('stays on history when setup is refused after switching accounts', async () => {
+  const user = userEvent.setup();
+  const { fetch } = reply({
+    account: 'first',
+    available: true,
+    automatic: false,
+    canLabel: true,
+  });
+  render(<SettingsMailSorting />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Sort new mail' }),
+  );
+  let finish!: () => void;
+  const delayed = new Promise((resolve) => {
+    finish = () => resolve(statusResponse('second'));
+  });
+  fetch
+    .mockResolvedValueOnce({ ok: false, status: 409 })
+    .mockReturnValueOnce(delayed)
+    .mockResolvedValueOnce(statusResponse('second'));
+  await user.click(button('Turn on'));
+  await waitFor(() =>
+    expect(calls(fetch)).toEqual(['status', 'incoming', 'status']),
+  );
+  expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+  await user.click(button('Refresh history'));
+  expect(calls(fetch)).toEqual(['status', 'incoming', 'status']);
+  finish();
+  await shows(/Could not complete the request/);
+  await user.click(button('Refresh history'));
+  expect(button('second')).toBeVisible();
+  expect(calls(fetch)).toEqual(['status', 'incoming', 'status', 'status']);
 });
