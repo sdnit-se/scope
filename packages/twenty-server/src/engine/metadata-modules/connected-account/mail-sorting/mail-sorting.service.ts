@@ -26,6 +26,7 @@ import {
   type SortingPlan,
 } from './mail-sorting.store';
 import {
+  needsPerson,
   key,
   configSchema,
   selection,
@@ -304,11 +305,21 @@ export class MailSortingService {
       }
 
       const { config, historyId } = connection;
+      const client = this.google.client(connection);
+      const failed = async (error: unknown, pause: boolean) => {
+        warnFailure('new mail', error);
+        connection.failures = (connection.failures ?? 0) + 1;
+        if (!pause && connection.failures < 12)
+          return this.store.save(owner, connection);
+        connection.interrupted = true;
+        await this.stop(owner, connection);
+      };
+      let updates: z.infer<typeof updatesSchema>;
 
+      // Nothing has been written yet, so the next run can start from the same place.
       try {
         await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
-        const client = this.google.client(connection);
-        const updates = updatesSchema.parse(
+        updates = updatesSchema.parse(
           await sortera({
             client,
             account: connection.account,
@@ -316,6 +327,12 @@ export class MailSortingService {
             since: historyId,
           }),
         );
+      } catch (error) {
+        return failed(error, needsPerson(error));
+      }
+
+      // A write that failed may or may not have reached Gmail, so the person checks before more is written.
+      try {
         const choices = updates.mails.filter((mail) => mail.labels.length);
         await updateLabels(
           client,
@@ -324,6 +341,11 @@ export class MailSortingService {
           this.store,
           owner,
         );
+      } catch (error) {
+        return failed(error, true);
+      }
+
+      try {
         if (historyId !== updates.historyId || connection.failures)
           await this.store.save(owner, {
             ...connection,
@@ -331,11 +353,7 @@ export class MailSortingService {
             failures: 0,
           });
       } catch (error) {
-        warnFailure('new mail', error);
-        connection.failures = (connection.failures ?? 0) + 1;
-        if (connection.failures < 12) return this.store.save(owner, connection);
-        connection.interrupted = true;
-        await this.stop(owner, connection);
+        return failed(error, false);
       }
     });
     await run.catch((error) => warnFailure('new mail', error));

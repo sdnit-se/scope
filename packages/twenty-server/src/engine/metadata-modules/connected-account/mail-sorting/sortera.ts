@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { type Auth } from 'googleapis';
 import { z } from 'zod';
@@ -76,7 +76,18 @@ export const updatesSchema = z.object({
 });
 
 const logger = new Logger('MailSorting');
-class SorteraError extends Error {}
+const invalidGrant = z.object({
+  response: z.object({ data: z.object({ error: z.literal('invalid_grant') }) }),
+});
+export class SorteraError extends Error {}
+
+// What only the person can put right: access taken away, or a cursor Gmail has forgotten.
+export const needsPerson = (error: unknown) =>
+  error instanceof ForbiddenException ||
+  (error instanceof SorteraError &&
+    /^(google-refused|sortera: gmail\.refused (401|403|404)\b)/.test(
+      error.message,
+    ));
 
 export const warnFailure = (
   stage: 'settings' | 'preview' | 'new mail',
@@ -103,15 +114,36 @@ export const warnFailure = (
   logger.warn(`Mail sorting ${stage} failed: ${reason}`);
 };
 
+const CODES = [
+  'gmail.refused',
+  'gmail.unreadable',
+  'model.allowance_used_up',
+  'model.rate_limited',
+  'model.refused',
+  'model.unreadable',
+  'crm.unreadable',
+];
+const PLAIN = [
+  'Invalid input',
+  'Invalid history cursor',
+  'Could not read input',
+  'Could not write decisions',
+];
+
+// Rebuilds the reason from known parts, so nothing the binary printed is logged as it came.
 const reasonFor = (line: string, level: string, message: string) => {
   try {
     const event = JSON.parse(line);
     if (event.level !== level || event.fields?.message !== message) return;
-    const { reason } = event.fields;
-    return typeof reason === 'string' &&
-      /^[a-z_.]+(: [A-Za-z0-9 .,']{1,120})?$/.test(reason)
-      ? reason
-      : 'unreadable reason';
+    const reason = String(event.fields.reason);
+    if (PLAIN.includes(reason)) return reason;
+    const [code, sentence = ''] = reason.split(': ');
+    if (!CODES.includes(code)) return 'unreadable reason';
+    const status = /\b[1-5]\d\d\b/.exec(sentence)?.[0];
+    const op = / to (profile|list|get|sent|history|date)\.$/.exec(
+      sentence,
+    )?.[1];
+    return [code, status, op].filter(Boolean).join(' ');
   } catch {
     return;
   }
@@ -134,6 +166,7 @@ export const sortera = async (
   if (!SORTERA_ACCOUNT_ID || !SORTERA_TOKEN_FILE)
     throw new SorteraError('sortera: unreadable reason');
   const review = 'client' in request;
+  let refused = false;
   const input = review
     ? {
         account: request.account,
@@ -142,13 +175,16 @@ export const sortera = async (
         limit: request.limit,
         accessToken: await request.client.getAccessToken().then(
           ({ token }) => token,
-          () => null,
+          (error) => {
+            refused = invalidGrant.safeParse(error).success;
+            return null;
+          },
         ),
       }
     : request;
   if (signal?.aborted) throw new SorteraError('aborted');
   if ('accessToken' in input && !input.accessToken)
-    throw new SorteraError('google-token');
+    throw new SorteraError(refused ? 'google-refused' : 'google-token');
   // Keep the Google token off the command line and pass no other server secrets.
   return new Promise((resolve, reject) => {
     const child = execFile(

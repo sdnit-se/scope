@@ -4,12 +4,17 @@ import { execFile } from 'node:child_process';
 import { google } from 'googleapis';
 import { z } from 'zod';
 import { MailSortingService } from './mail-sorting.service';
-import { sortera, reviewSchema, warnFailure } from './sortera';
+import { updateLabels } from './gmail-labels';
+import { sortera, SorteraError, reviewSchema, warnFailure } from './sortera';
 
 jest.mock('node:child_process', () => ({
   ...jest.requireActual('node:child_process'),
   execFile: jest.fn(),
 }));
+jest.mock('./gmail-labels', () => {
+  const actual = jest.requireActual('./gmail-labels');
+  return { ...actual, updateLabels: jest.fn(actual.updateLabels) };
+});
 jest.mock('./sortera', () => {
   const actual = jest.requireActual('./sortera');
   return { ...actual, sortera: jest.fn(actual.sortera) };
@@ -178,9 +183,14 @@ describe('mail sorting diagnostics', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each([
-    [errorLine(safe), 'sortera: ' + safe],
+    [errorLine(safe), 'sortera: gmail.refused 403 get'],
     [errorLine('gmail.refused'), 'sortera: gmail.refused'],
-    [errorLine('gmail.refused: ' + secret), 'sortera: unreadable reason'],
+    [errorLine('gmail.refused: ' + secret), 'sortera: gmail.refused'],
+    [
+      errorLine(`gmail.refused: ${secret} answered 404 to history.`),
+      'sortera: gmail.refused 404 history',
+    ],
+    [errorLine('Invalid history cursor'), 'sortera: Invalid history cursor'],
     [
       errorLine('mail.failed: ' + 'a'.repeat(121)),
       'sortera: unreadable reason',
@@ -216,7 +226,7 @@ describe('mail sorting diagnostics', () => {
     ).toBe(4);
     expect(reviewSchema.parse(review).unread).toBe(0);
     expect(warn.mock.calls).toEqual(
-      [safe, 'mail.missing', 'unreadable reason'].map((reason) => [
+      ['gmail.refused 403 get', 'unreadable reason'].map((reason) => [
         'Mail sorting left out mail: sortera: ' + reason,
       ]),
     );
@@ -237,6 +247,15 @@ describe('mail sorting diagnostics', () => {
     await expect(
       actual.sortera({ client: new google.auth.OAuth2(), account }),
     ).rejects.toThrow(/^google-token$/);
+    const refusal = Object.assign(new Error('refused'), {
+      response: { data: { error: 'invalid_grant', error_description: secret } },
+    });
+    const revoked = Object.assign(new google.auth.OAuth2(), {
+      getAccessToken: () => Promise.reject(refusal),
+    });
+    await expect(actual.sortera({ client: revoked, account })).rejects.toThrow(
+      /^google-refused$/,
+    );
   });
 
   it('returns a bare 503 and logs only paths, stages and numeric statuses', async () => {
@@ -378,6 +397,57 @@ describe('mail sorting diagnostics', () => {
     jest.mocked(sortera).mockResolvedValueOnce({ historyId: '41', mails: [] });
     await run();
     expect(saved.failures).toBe(0);
+  });
+
+  it.each([
+    'sortera: gmail.refused 404 history',
+    'sortera: gmail.refused 401 profile',
+    'google-refused',
+  ])(
+    'pauses at once when only the person can put it right: %s',
+    async (cause) => {
+      const warn = diagnostics();
+      const { save, run, removeCron } = automatic();
+      jest.mocked(sortera).mockRejectedValueOnce(new SorteraError(cause));
+      await run();
+      expect(removeCron).toHaveBeenCalledTimes(1);
+      expect(save.mock.lastCall?.[1]).toMatchObject({ interrupted: true });
+      expect(warn.mock.calls).toEqual([
+        ['Mail sorting new mail failed: ' + cause],
+      ]);
+    },
+  );
+
+  it('tries again when Gmail or the model is only busy', async () => {
+    diagnostics();
+    const { saved, run, removeCron } = automatic();
+    for (const cause of ['sortera: gmail.refused 429 history', 'timeout']) {
+      jest.mocked(sortera).mockRejectedValueOnce(new SorteraError(cause));
+      await run();
+    }
+    expect(removeCron).not.toHaveBeenCalled();
+    expect(saved).toMatchObject({ historyId: '41', failures: 2 });
+    expect(saved).not.toHaveProperty('interrupted');
+  });
+
+  it('pauses at once when a write may not have reached Gmail, and never moves the cursor past it', async () => {
+    diagnostics();
+    const { save, run, removeCron } = automatic();
+    const arrived = { id: 'one', labels: ['project'], skipsInbox: false };
+    const engine = jest
+      .mocked(sortera)
+      .mockResolvedValueOnce({ historyId: '42', mails: [arrived] });
+    jest
+      .mocked(updateLabels)
+      .mockRejectedValueOnce(new Error('Gmail did not complete the batch'));
+    await run();
+    expect(engine).toHaveBeenCalledTimes(1);
+    expect(removeCron).toHaveBeenCalledTimes(1);
+    const paused = save.mock.lastCall?.[1];
+    expect(paused).toMatchObject({ interrupted: true });
+    expect(save.mock.calls.map(([, next]) => next.historyId)).not.toContain(
+      '42',
+    );
   });
 
   it('pauses only on the twelfth consecutive failure', async () => {

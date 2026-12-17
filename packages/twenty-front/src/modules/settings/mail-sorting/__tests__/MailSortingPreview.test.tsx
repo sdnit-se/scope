@@ -203,6 +203,17 @@ it('keeps eight messages and the open message while retrying just the full read'
   expect(body(3)).toEqual({});
 });
 
+it('does not say the person is done while only part of the mail was read', async () => {
+  const user = userEvent.setup();
+  readMail(true, false);
+  await shows(
+    'Could not read the rest of your mail. Nothing changed in Gmail.',
+  );
+  await user.click(button(/^Needs a label/));
+  await shows('No matching messages.');
+  expect(screen.queryByText(/All caught up/)).toBeNull();
+});
+
 it.each([1, 3])(
   'shows %i omitted after the sample fails and the full read succeeds',
   async (unread) => {
