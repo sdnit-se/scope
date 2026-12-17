@@ -13,10 +13,13 @@ import { useDecisions } from './useDecisions';
 import { mailSorting } from './mailSortingStyles';
 
 const labelKey = doNotTranslate('L');
-const whyLabel = ({ why: { who, what, by } }: Mail, key: string) => {
+const whyLabel = ({ why: { who, what, by }, evidence }: Mail, key: string) => {
   if (by[key] === 'rule') return t`it matches your rule.`;
   if (by[key] === 'ask') return t`it matches your description.`;
   if (!by[key]) return t`you chose this label.`;
+  const sender = evidence.facts?.sender;
+  if (sender === 'contact' || sender === 'prospect')
+    return t`the sender is a contact in the CRM.`;
   const facts: Record<string, string> = {
     customer: t`a customer wrote to you.`,
     candidate: t`a candidate wrote to you.`,
@@ -52,7 +55,10 @@ const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
     now: t`You may need to see this right away.`,
     asked: t`Someone may be asking you to do something.`,
     money: t`This may concern a payment.`,
-    known: t`You know this sender.`,
+    known:
+      mail.evidence.facts?.sender === 'correspondent'
+        ? t`You have written to this sender.`
+        : t`The sender is in the CRM.`,
     internal: t`This came from your own organisation.`,
     reply: t`Replies stay in the inbox, even when a service delivers them.`,
     starred: t`You starred this message.`,

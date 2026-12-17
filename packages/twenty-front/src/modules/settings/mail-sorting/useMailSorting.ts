@@ -39,13 +39,17 @@ const mail = z.object({
     what: text.nullable(),
     by: z.record(text, z.enum(['kind', 'rule', 'ask'])),
   }),
-  evidence: z.looseObject({ mail: z.looseObject({ id: text }) }),
+  evidence: z.looseObject({
+    mail: z.looseObject({ id: text }),
+    facts: z.looseObject({ sender: text }).optional(),
+  }),
 });
 const savedReview = z.object({
   previewId: text.min(1),
   readAt: z.int().positive(),
   account: text.min(1),
   automatic: flag,
+  factsScope: text.optional(),
   config: config.optional(),
   labels: z.array(label.extend({ canSkipInbox: flag })),
   mails: z
@@ -66,6 +70,7 @@ export type Status = {
   account?: string;
   canLabel?: boolean;
   automatic?: boolean;
+  factsScope?: string;
   interrupted?: boolean;
   undoCount?: number;
   plan?: { id: string; count: number; leaving: number; future: boolean };
@@ -123,7 +128,8 @@ export const useMailSorting = (initial?: Status) => {
     send<Status>({ action: 'status' }, signal).catch(() => null);
   const matches = (next?: Partial<Status> | null, current = status) =>
     next?.account === current?.account &&
-    next?.automatic === current?.automatic;
+    next?.automatic === current?.automatic &&
+    next?.factsScope === current?.factsScope;
   const read = async (refresh = false, keep = 0) => {
     setPartial(0);
     const controller = new AbortController();
@@ -183,7 +189,12 @@ export const useMailSorting = (initial?: Status) => {
       if (signal.aborted || rest || !summary) throw new Error();
       Object.assign(review, summary);
       if (!review.unread)
-        Object.assign(review, { account, automatic, readAt: Date.now() });
+        Object.assign(review, {
+          account,
+          automatic,
+          factsScope: state.factsScope,
+          readAt: Date.now(),
+        });
       if (!frame) requestAnimationFrame(show);
     } catch {
       if (signal.aborted) return;
