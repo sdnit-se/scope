@@ -169,7 +169,13 @@ export const sortera = async (
         since?: string;
         known?: object;
       }
-    | { config: Config; mails: object[]; ask?: boolean },
+    | {
+        config: Config;
+        mails: object[];
+        ask?: boolean;
+        client?: Auth.OAuth2Client;
+        account?: string;
+      },
   signal?: AbortSignal,
   receive?: (line: z.infer<typeof previewLine>) => Promise<void>,
 ): Promise<unknown> => {
@@ -177,26 +183,32 @@ export const sortera = async (
   const { SORTERA_ACCOUNT_ID, SORTERA_TOKEN_FILE } = process.env;
   if (!SORTERA_ACCOUNT_ID || !SORTERA_TOKEN_FILE)
     throw new SorteraError('sortera: unreadable reason');
-  const review = 'client' in request;
+  const review = !('mails' in request);
   let refused = false;
-  const input = review
-    ? {
-        account: request.account,
-        config: request.config,
-        since: request.since,
-        known: request.known,
-        stream: receive ? true : undefined,
-        accessToken: await request.client.getAccessToken().then(
-          ({ token }) => token,
-          (error) => {
-            refused = invalidGrant.safeParse(error).success;
-            return null;
-          },
-        ),
-      }
-    : request;
+  // A decision that is about to change Gmail brings the mailbox along, so sent mail is checked again.
+  const accessToken = request.client
+    ? await request.client.getAccessToken().then(
+        ({ token }) => token,
+        (error) => {
+          refused = invalidGrant.safeParse(error).success;
+          return null;
+        },
+      )
+    : undefined;
+  const { account, config } = request;
+  const input =
+    'mails' in request
+      ? { config, mails: request.mails, ask: request.ask, account, accessToken }
+      : {
+          account,
+          config,
+          since: request.since,
+          known: request.known,
+          stream: receive ? true : undefined,
+          accessToken,
+        };
   if (signal?.aborted) throw new SorteraError('aborted');
-  if ('accessToken' in input && !input.accessToken)
+  if (request.client && !accessToken)
     throw new SorteraError(refused ? 'google-refused' : 'google-token');
   // Keep the Google token off the command line and pass no other server secrets.
   return new Promise((resolve, reject) => {

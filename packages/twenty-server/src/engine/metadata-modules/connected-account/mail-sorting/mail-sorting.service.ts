@@ -161,6 +161,12 @@ export class MailSortingService {
             config,
             mails,
             ask: command.action === 'start' || command.ask,
+            ...(command.action === 'start' && connection
+              ? {
+                  client: this.google.client(connection),
+                  account: connection.account,
+                }
+              : {}),
           }),
         );
         if (command.action === 'decide') {

@@ -69,7 +69,7 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
   google: { client: () => client, authorize },
   exclusive: (_: unknown, run: () => Promise<void>) => run(),
 });
-const standIn = (script: string, timeout?: number) => {
+const standIn = (script: string, timeout?: number, command = 'review') => {
   const binary =
     jest.requireActual<typeof import('node:child_process')>(
       'node:child_process',
@@ -85,7 +85,7 @@ const standIn = (script: string, timeout?: number) => {
     options: object,
     cb: () => void,
   ) => {
-    expect(args).toEqual(['review']);
+    expect(args).toEqual([command]);
     return binary.execFile(
       process.execPath,
       ['-e', script],
@@ -146,7 +146,21 @@ it('asks with the exact settings at start and uses server decisions or label-onl
     {},
     { ...request, choices: [{ ...choices[0], skipsInbox: true }] },
   );
-  expect(sortera).toHaveBeenLastCalledWith({ config, mails, ask: true });
+  expect(sortera).toHaveBeenLastCalledWith({
+    config,
+    mails,
+    ask: true,
+    client,
+    account,
+  });
+  jest.mocked(sortera).mockResolvedValueOnce({
+    labels: [],
+    unasked: [],
+    mails: [],
+  });
+  Object.assign(service.store, { remember: jest.fn() });
+  await service.command({}, { ...request, action: 'decide', ask: false });
+  expect(sortera).toHaveBeenLastCalledWith({ config, mails, ask: false });
   expect(authorize.mock.calls[0][2]).toEqual({
     account,
     config,
@@ -559,6 +573,26 @@ describe('streaming a mail preview', () => {
       await app.close();
     }
   });
+});
+
+it('hands the mailbox to a decision that will change Gmail, and only then', async () => {
+  const actual = jest.requireActual<typeof import('./sortera')>('./sortera');
+  const echo =
+    "process.stdin.once('data',d=>console.log(JSON.stringify(Object.keys(JSON.parse(d)).sort())))";
+  standIn(echo, undefined, 'decide');
+  const decide = { config, mails, ask: true };
+  await expect(actual.sortera(decide)).resolves.toEqual([
+    'ask',
+    'config',
+    'mails',
+  ]);
+  await expect(actual.sortera({ ...decide, client, account })).resolves.toEqual(
+    ['accessToken', 'account', 'ask', 'config', 'mails'],
+  );
+  await expect(
+    actual.sortera({ ...decide, client: new google.auth.OAuth2(), account }),
+  ).rejects.toThrow(/^google-token$/);
+  jest.restoreAllMocks();
 });
 
 describe('mail sorting diagnostics', () => {
