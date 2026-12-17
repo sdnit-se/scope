@@ -283,11 +283,14 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             </small>
           )}
         </span>
-        {!!status?.undoCount && (
+        {!!status?.undoCount && live && (
           <span>{t`Sorted messages · ${status.undoCount}`}</span>
         )}
         {!!status?.undoCount && (
-          <Button disabled={busy} onClick={undo}>{t`Undo sorting`}</Button>
+          <Button disabled={busy} onClick={undo}>
+            {t`Undo sorting`}
+            {!live && ` (${status.undoCount})`}
+          </Button>
         )}
         {reading && (
           <Button onClick={partial ? retry : cancelRead}>

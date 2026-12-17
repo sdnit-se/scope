@@ -39,7 +39,7 @@ const mail = z.object({
     what: text.nullable(),
     by: z.record(text, z.enum(['kind', 'rule', 'ask'])),
   }),
-  evidence: z.looseObject({}),
+  evidence: z.looseObject({ mail: z.looseObject({ id: text }) }),
 });
 const savedReview = z.object({
   previewId: text.min(1),
@@ -48,7 +48,9 @@ const savedReview = z.object({
   automatic: flag,
   config: config.optional(),
   labels: z.array(label.extend({ canSkipInbox: flag })),
-  mails: z.array(mail).max(200),
+  mails: z
+    .array(mail.refine((row) => row.id === row.evidence.mail.id))
+    .max(200),
   unasked: keys,
   unread: z.int().nonnegative(),
   total: z.int().nonnegative(),
@@ -106,7 +108,11 @@ export const useMailSorting = (initial?: Status) => {
       signal,
     });
 
-    if (!signal?.aborted && response.status === 409 && 'previewId' in body)
+    if (
+      !signal?.aborted &&
+      [400, 409].includes(response.status) &&
+      'previewId' in body
+    )
       discard();
     if (!response.ok) throw new Error();
     return response;
@@ -118,17 +124,21 @@ export const useMailSorting = (initial?: Status) => {
   const matches = (next?: Partial<Status> | null, current = status) =>
     next?.account === current?.account &&
     next?.automatic === current?.automatic;
-  const read = async (account?: Status, keep = 0) => {
+  const read = async (refresh = false, keep = 0) => {
     setPartial(0);
     const controller = new AbortController();
     const { signal } = controller;
     setRequest(controller);
-    if (!account) setStatus(undefined);
-    const state = account ?? (await load(signal));
+    if (!keep) setPreview(undefined);
+    const state = await load(signal);
     if (signal.aborted) return;
+    if (keep && !matches(state)) {
+      keep = 0;
+      setPreview(undefined);
+    }
     setStatus(state);
     const saved =
-      account || !state?.account || state.plan ? null : tabPreview();
+      refresh || !state?.account || state.plan ? null : tabPreview();
     if (
       saved &&
       matches(saved, state) &&
@@ -139,7 +149,6 @@ export const useMailSorting = (initial?: Status) => {
     )
       return setPreview(saved);
     if (state) tabPreview(null);
-    if (!keep) setPreview(undefined);
     if (!state?.account || state.plan) return;
     const review: Review = { labels: [], mails: [], unasked: [] };
     const { mails } = review;
@@ -151,7 +160,8 @@ export const useMailSorting = (initial?: Status) => {
         setPreview({ ...review, mails: mails.slice() });
     };
     try {
-      const { body } = await post({}, signal);
+      const { account, automatic } = state;
+      const { body } = await post({ account, automatic }, signal);
       const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
       let rest = '';
       let summary: Partial<Review> | undefined;
@@ -172,7 +182,6 @@ export const useMailSorting = (initial?: Status) => {
       }
       if (signal.aborted || rest || !summary) throw new Error();
       Object.assign(review, summary);
-      const { account, automatic } = state;
       if (!review.unread)
         Object.assign(review, { account, automatic, readAt: Date.now() });
       if (!frame) requestAnimationFrame(show);
@@ -247,7 +256,7 @@ export const useMailSorting = (initial?: Status) => {
     setRequest(new AbortController());
     setPreview(reason);
   };
-  const retry = () => read(status ?? undefined, partial);
+  const retry = () => read(true, partial);
   const cancelRead = () => clear('cancelled');
   const actions = { send, run, retry, partial, cancelRead, setDialog };
   return { status, busy, notice, preview, dialog, ...actions };

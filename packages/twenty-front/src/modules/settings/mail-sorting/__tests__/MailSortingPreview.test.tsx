@@ -172,13 +172,13 @@ const stream = () => {
     },
   };
 };
+const statusResponse = (account = 'seller', automatic = false) =>
+  response({ account, available: true, automatic, canLabel: true });
 const visit = (account = 'seller', automatic = false) => {
   const read = stream();
   const fetch = jest
     .fn()
-    .mockResolvedValueOnce(
-      response({ account, available: true, automatic, canLabel: true }),
-    )
+    .mockResolvedValueOnce(statusResponse(account, automatic))
     .mockResolvedValueOnce(read.response);
   Object.assign(globalThis, { fetch });
   const page = render(<SettingsMailSorting />, { reactStrictMode: true });
@@ -215,7 +215,7 @@ it('reads status and mail once per visit, keeps focus and the open mail until th
   expect(message).toHaveFocus();
   expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: 'status' },
-    {},
+    { account: 'seller', automatic: false },
   ]);
   page.unmount();
   expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
@@ -237,7 +237,9 @@ it.each([true, false])(
     );
     expect(button(/^Inbox 6$/)).toBeVisible();
     const next = stream();
-    fetch.mockResolvedValueOnce(next.response);
+    fetch
+      .mockResolvedValueOnce(statusResponse())
+      .mockResolvedValueOnce(next.response);
     await user.click(button('Refresh'));
     expect(article).toBeVisible();
     next.start();
@@ -249,8 +251,7 @@ it.each([true, false])(
     await shows('1 mail could not be read and is not shown.');
     expect(button(/^Inbox 14$/)).toBeVisible();
     expect(article).toBeVisible();
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({});
+    expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
   },
 );
 
@@ -274,9 +275,11 @@ it.each([true, false])(
     );
     expect(screen.queryByText('Turn on')).toBeNull();
     const next = stream();
-    fetch.mockResolvedValueOnce(next.response);
+    fetch
+      .mockResolvedValueOnce(statusResponse())
+      .mockResolvedValueOnce(next.response);
     await userEvent.setup().click(button('Refresh'));
-    expect(calls(fetch)).toEqual(['status', 'preview', 'preview']);
+    expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
     expect(screen.queryByText('Turn on sorting')).toBeNull();
   },
 );
@@ -287,13 +290,15 @@ it('offers one new preview if no messages arrived', async () => {
   read.fail(false);
   await shows('Could not read your mail. Nothing changed in Gmail.');
   const next = stream();
-  fetch.mockResolvedValueOnce(next.response);
+  fetch
+    .mockResolvedValueOnce(statusResponse())
+    .mockResolvedValueOnce(next.response);
   await userEvent.setup().click(button('Refresh'));
   next.start();
   next.rows(0, 12);
   next.finish(3);
   await shows('3 mails could not be read and are not shown.');
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
 });
 
 it('cancels the current stream when leaving mid-read', async () => {
@@ -333,6 +338,10 @@ it('uses one status and no preview on reload, ignores focus and makes one new re
   window.dispatchEvent(new Event('focus'));
   document.dispatchEvent(new Event('visibilitychange'));
   expect(calls(fetch)).toEqual(['status']);
+  fetch
+    .mockReset()
+    .mockResolvedValueOnce(statusResponse())
+    .mockResolvedValueOnce(read.response);
   await userEvent.setup().click(button('Refresh'));
   read.start();
   read.rows(0, 2);
@@ -357,6 +366,12 @@ it.each(['expired', 'another account', 'malformed', 'sorting changed'])(
 );
 it.each([
   { mails: [null] },
+  { mails: [{ ...getExampleReview().mails[0], evidence: { mail: null } }] },
+  {
+    mails: [
+      { ...getExampleReview().mails[0], evidence: { mail: { id: 'another' } } },
+    ],
+  },
   { mails: [{ ...getExampleReview().mails[0], why: { by: null } }] },
   { mails: [{ ...getExampleReview().mails[0], evidence: null }] },
   { labels: [null] },
@@ -430,6 +445,7 @@ it('forgets a rejected preview without an automatic retry', async () => {
   expect(calls(fetch)).toEqual(['status', 'preview', 'correct', 'status']);
 });
 it.each([
+  [400, 'seller'],
   [409, 'seller'],
   [409, 'other'],
   [503, 'other'],
@@ -469,6 +485,60 @@ it('discards the open list when a decision is refused', async () => {
   expect(button('Refresh')).toBeVisible();
   expect(sessionStorage.getItem(cached)).toBeNull();
   expect(calls(fetch)).toEqual(['status', 'preview', 'decide']);
+});
+it.each([false, true])(
+  'reloads the account and sorting state before Refresh after a rejected edit (automatic %s)',
+  async (automatic) => {
+    const { fetch } = await complete();
+    const next = stream();
+    fetch
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce(statusResponse('other', automatic))
+      .mockResolvedValueOnce(next.response);
+    const user = userEvent.setup();
+    await user.click(button('Edit Customers'));
+    await user.type(screen.getByLabelText('Label name'), '2');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(JSON.parse(fetch.mock.calls[2][1].body).account).toBe('seller');
+    await user.click(button('Refresh'));
+    next.start();
+    next.rows(0, 15);
+    next.finish();
+    await shows('Read just now');
+    expect(calls(fetch)).toEqual([
+      'status',
+      'preview',
+      'decide',
+      'status',
+      'preview',
+    ]);
+    expect(JSON.parse(fetch.mock.calls[4][1].body)).toEqual({
+      account: 'other',
+      automatic,
+    });
+    expect(button('other')).toBeVisible();
+    expect(screen.queryByText('seller')).toBeNull();
+    if (automatic) expect(screen.queryByText('Turn on sorting')).toBeNull();
+    else {
+      await user.click(button('Turn on sorting'));
+      expect(screen.getByRole('dialog')).toHaveTextContent('other');
+    }
+  },
+);
+it('clears partial rows when Refresh finds another account', async () => {
+  const { read, fetch } = visit();
+  read.start();
+  read.rows(0, 2);
+  read.fail(false);
+  await shows(/Could not read the rest/);
+  const next = stream();
+  fetch
+    .mockResolvedValueOnce(statusResponse('other'))
+    .mockResolvedValueOnce(next.response);
+  await userEvent.setup().click(button('Refresh'));
+  expect(button('other')).toBeVisible();
+  expect(screen.queryByText(/Order test devices/)).toBeNull();
+  expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
 });
 it('drops the preview after starting sorting and waits for Refresh', async () => {
   const { fetch } = await complete();

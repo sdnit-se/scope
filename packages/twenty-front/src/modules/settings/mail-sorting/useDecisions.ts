@@ -66,7 +66,13 @@ export const useDecisions = (
       if (!ask && !save)
         await new Promise((resolve) => setTimeout(resolve, 240));
       if (request.signal.aborted) return;
-      const body = { action: 'decide', ...input, config, ask };
+      const body = {
+        action: 'decide',
+        account: status?.account,
+        ...input,
+        config,
+        ask,
+      };
       const data = await send<Review>(body, request.signal);
       if (request.signal.aborted) return;
       if (

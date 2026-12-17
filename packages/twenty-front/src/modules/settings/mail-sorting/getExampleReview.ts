@@ -107,7 +107,7 @@ export const getExampleReview = (): Review => {
           skipsInbox: labels.includes('nyhetsbrev'),
           held,
           outcome: tags ? 'labelled' : fact ? 'alone' : 'undecided',
-          evidence: {},
+          evidence: { mail: { id: String(index) } },
           why: {
             who: fact === 'customer' ? fact : null,
             what: fact === 'customer' ? null : fact,
