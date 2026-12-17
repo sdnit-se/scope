@@ -355,6 +355,22 @@ it.each(['expired', 'another account', 'malformed', 'sorting changed'])(
     expect(sessionStorage.getItem(cached)).toBeNull();
   },
 );
+it.each([
+  { mails: [null] },
+  { mails: [{ ...getExampleReview().mails[0], why: { by: null } }] },
+  { mails: [{ ...getExampleReview().mails[0], evidence: null }] },
+  { labels: [null] },
+  { config: { labels: [{ ...getExampleReview().labels[0], when: [null] }] } },
+  { unasked: [null] },
+])('drops damaged session data before rendering %#', async (damage) => {
+  (await complete()).page.unmount();
+  const saved = JSON.parse(sessionStorage.getItem(cached) ?? 'null');
+  if ('mails' in damage && damage.mails) saved.total = damage.mails.length;
+  sessionStorage.setItem(cached, JSON.stringify({ ...saved, ...damage }));
+  const { fetch } = visit();
+  await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});
 it('keeps corrections through reload without another read', async () => {
   const user = userEvent.setup();
   const { page, fetch } = await complete();
@@ -412,6 +428,47 @@ it('forgets a rejected preview without an automatic retry', async () => {
   await shows(/Could not complete the request/);
   expect(sessionStorage.getItem(cached)).toBeNull();
   expect(calls(fetch)).toEqual(['status', 'preview', 'correct', 'status']);
+});
+it.each([
+  [409, 'seller'],
+  [409, 'other'],
+  [503, 'other'],
+] as const)(
+  'discards the open list after start fails with %s and status names %s',
+  async (status, account) => {
+    const { fetch, page } = await complete();
+    fetch
+      .mockResolvedValueOnce({ ok: false, status })
+      .mockResolvedValueOnce(
+        response({ account, available: true, automatic: false }),
+      );
+    const user = userEvent.setup();
+    await user.click(button('Turn on sorting'));
+    await user.click(button('Turn on'));
+    await shows(/Could not complete the request/);
+    expect(screen.queryByText(/Order test devices/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Change label/ })).toBeNull();
+    expect(button('Refresh')).toBeVisible();
+    expect(sessionStorage.getItem(cached)).toBeNull();
+    expect(calls(fetch)).toEqual(['status', 'preview', 'start', 'status']);
+    page.unmount();
+    const next = visit();
+    await waitFor(() =>
+      expect(calls(next.fetch)).toEqual(['status', 'preview']),
+    );
+  },
+);
+it('discards the open list when a decision is refused', async () => {
+  const { fetch } = await complete();
+  fetch.mockResolvedValueOnce({ ok: false, status: 409 });
+  const user = userEvent.setup();
+  await user.click(button('Edit Customers'));
+  await user.type(screen.getByLabelText('Label name'), '2');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByText(/Order test devices/)).toBeNull();
+  expect(button('Refresh')).toBeVisible();
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  expect(calls(fetch)).toEqual(['status', 'preview', 'decide']);
 });
 it('drops the preview after starting sorting and waits for Refresh', async () => {
   const { fetch } = await complete();

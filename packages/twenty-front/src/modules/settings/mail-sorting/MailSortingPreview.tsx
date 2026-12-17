@@ -295,7 +295,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           </Button>
         )}
         {initial.previewId && (
-          <Button disabled={changing} onClick={retry}>{t`Refresh`}</Button>
+          <Button aria-label={t`Refresh`} disabled={changing} onClick={retry}>
+            {status?.undoCount ? <Icons.IconRefresh size={16} /> : t`Refresh`}
+          </Button>
         )}
         {!reading && !live && startButton}
         <Button

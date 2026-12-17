@@ -7,13 +7,15 @@ import {
   type Controls,
   type Mail,
   tabPreview,
-  send,
 } from './useMailSorting';
 
 const publicMail =
   /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
 
-export const useDecisions = (initial: Review, { status, run }: Controls) => {
+export const useDecisions = (
+  initial: Review,
+  { status, run, send }: Controls,
+) => {
   const standard = defaults();
   const own = (key: string) => !Object.hasOwn(standard, key);
   const [updated, setReview] = useState<Review>();
