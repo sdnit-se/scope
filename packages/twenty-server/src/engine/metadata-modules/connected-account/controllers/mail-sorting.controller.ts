@@ -116,9 +116,10 @@ export class MailSortingController {
       throw new ForbiddenException();
     try {
       const owner = await this.store.owner(workspace.id, userWorkspaceId);
-      return await this.sorting.exclusive(owner, () =>
-        this.sorting.command(owner, body),
-      );
+      return await this.sorting.exclusive(owner, async () => {
+        if (response.destroyed || response.closed) return;
+        return this.sorting.command(owner, body);
+      });
     } catch (error) {
       if (response.destroyed) return;
       if (error instanceof HttpException && error.getStatus() < 500)

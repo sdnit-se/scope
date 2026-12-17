@@ -101,6 +101,21 @@ export const needsPerson = (error: unknown) =>
       error.message,
     ));
 
+const COMMANDS = new Set([
+  'status',
+  'connect',
+  'cancel',
+  'start',
+  'decide',
+  'correct',
+  'save',
+  'confirm',
+  'stop',
+  'undo',
+  'disconnect',
+  'reconnect',
+]);
+
 export const warnFailure = (
   stage: 'settings' | 'preview' | 'new mail',
   error: unknown,
@@ -128,9 +143,7 @@ export const warnFailure = (
   )
     reason = 'gmail-write';
   const command =
-    typeof action === 'string' && /^[a-z]{1,12}$/.test(action)
-      ? ` (${action})`
-      : '';
+    typeof action === 'string' && COMMANDS.has(action) ? ` (${action})` : '';
   logger.warn(`Mail sorting ${stage} failed: ${reason}${command}`);
 };
 
@@ -183,6 +196,7 @@ export const sortera = async (
     | {
         config: Config;
         mails: object[];
+        facts?: object;
         ask?: boolean;
         client?: Auth.OAuth2Client;
         account?: string;
@@ -206,16 +220,23 @@ export const sortera = async (
         },
       )
     : undefined;
-  const { account, config } = request;
+  const { account, config, facts } = request;
   const input =
     'mails' in request
-      ? { config, mails: request.mails, ask: request.ask, account, accessToken }
+      ? {
+          config,
+          mails: request.mails,
+          ask: request.ask,
+          account,
+          accessToken,
+          facts,
+        }
       : {
           account,
           config,
           since: request.since,
           known: request.known,
-          facts: request.facts,
+          facts,
           stream: receive ? true : undefined,
           accessToken,
         };

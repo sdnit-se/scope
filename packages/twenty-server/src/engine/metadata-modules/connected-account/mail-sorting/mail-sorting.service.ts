@@ -106,6 +106,7 @@ export class MailSortingService {
     return {
       available: this.google.available,
       account: connection?.account,
+      factsScope: connection ? await this.store.senderScope(owner) : undefined,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
       interrupted: connection?.interrupted,
@@ -181,6 +182,9 @@ export class MailSortingService {
             config,
             mails,
             ask: command.action === 'start' || command.ask,
+            ...(command.action === 'start' && command.include
+              ? { facts: await this.store.senderFacts(owner, true) }
+              : {}),
             ...(checkSent
               ? {
                   client: this.google.client(connection),
