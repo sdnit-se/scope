@@ -6,6 +6,9 @@ import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { useMailSorting } from '@/settings/mail-sorting/useMailSorting';
 
+// Base UI forwards checkbox clicks to the input with a PointerEvent.
+Object.assign(globalThis, { PointerEvent: globalThis.PointerEvent ?? MouseEvent });
+
 const preview = (automatic = false, sorted = false, queue = false) => {
   const review = { ...getExampleReview(), previewId: 'fixture' };
   if (queue)
@@ -71,10 +74,15 @@ it('waits for permission to skip the inbox and shows the new matches while editi
   expect(leave()).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-it('confirms the inbox and leaving counts before applying', async () => {
+it('keeps existing mail untouched unless the seller selects it and shows the leaving count', async () => {
   const { user } = preview();
   await user.click(button('Turn on sorting'));
   await shows(/Label inbox messages now \(13\)/);
+  expect(screen.getByText('Existing mail stays as it is.')).toBeVisible();
+  const inbox = screen.getByRole('checkbox', { name: /Label inbox messages now/ });
+  expect(inbox).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Sort new mail' })).toBeChecked();
+  await user.click(inbox);
   expect(screen.getByText(/2 will leave the inbox/)).toBeVisible();
   expect(button('Turn on')).toBeEnabled();
 });
@@ -460,6 +468,7 @@ it.each([
       );
     const user = userEvent.setup();
     await user.click(button('Turn on sorting'));
+    await user.click(screen.getByRole('checkbox', { name: /Label inbox messages now/ }));
     await user.click(button('Turn on'));
     await shows(/Could not complete the request/);
     expect(screen.queryByText(/Order test devices/)).toBeNull();
@@ -540,7 +549,7 @@ it('clears partial rows when Refresh finds another account', async () => {
   expect(screen.queryByText(/Order test devices/)).toBeNull();
   expect(calls(fetch)).toEqual(['status', 'preview', 'status', 'preview']);
 });
-it('drops the preview after starting sorting and waits for Refresh', async () => {
+it('turns on new mail by default without sending the old messages', async () => {
   const { fetch } = await complete();
   fetch.mockResolvedValueOnce(
     response({ account: 'seller', available: true, automatic: true }),
@@ -548,10 +557,31 @@ it('drops the preview after starting sorting and waits for Refresh', async () =>
   const user = userEvent.setup();
   await user.click(button('Turn on sorting'));
   await user.click(button('Turn on'));
-  await shows(/Sorting saved/);
+  await shows(/Sorting new mail every five minutes/);
   expect(sessionStorage.getItem(cached)).toBeNull();
-  expect(calls(fetch)).toEqual(['status', 'preview', 'start']);
+  expect(calls(fetch)).toEqual(['status', 'preview', 'incoming']);
+  const body = JSON.parse(fetch.mock.calls[2][1].body);
+  expect(body.config.labels.length).toBeGreaterThan(0);
+  expect(body).not.toHaveProperty('mails');
   expect(button('Refresh')).toBeVisible();
+});
+
+it('can start with labels only after an unreadable inbox, without another read', async () => {
+  const { fetch, read } = visit();
+  read.fail(false);
+  await shows('Could not read your mail. Nothing changed in Gmail.');
+  fetch.mockResolvedValueOnce(statusResponse('seller', true));
+  const user = userEvent.setup();
+  await user.click(button('Sort new mail'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Existing mail stays as it is.');
+  expect(screen.queryByText(/Label inbox messages now/)).toBeNull();
+  await user.click(button('Turn on'));
+  await shows(/You can close Scope/);
+  expect(calls(fetch)).toEqual(['status', 'preview', 'incoming']);
+  const body = JSON.parse(fetch.mock.calls[2][1].body);
+  expect(body.account).toBe('seller');
+  expect(body.config.labels).toHaveLength(8);
+  expect(body.config.labels.every((l: {action:string}) => l.action === 'label')).toBe(true);
 });
 
 it('re-decides saved settings from evidence and keeps the new list without another read', async () => {
