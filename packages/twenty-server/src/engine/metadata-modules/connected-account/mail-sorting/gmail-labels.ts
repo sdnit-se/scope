@@ -1,6 +1,7 @@
 import { google, type Auth } from 'googleapis';
 import { z } from 'zod';
 import type {
+  LabelChange,
   MailSortingStore,
   MailboxOwner,
   SortingPlan,
@@ -32,15 +33,31 @@ const limit = z.object({
   ]),
 });
 export const rateLimited = (error: unknown) => limit.safeParse(error).success;
+
+const refused = z.object({
+  response: z.object({
+    status: z
+      .number()
+      .min(400)
+      .lt(500)
+      .refine((code) => code !== 408),
+  }),
+});
+
+type Recovery = { entry: string; change: LabelChange };
+
 export const updateLabels = async (
   client: Auth.OAuth2Client,
   connection: SortingConnection,
-  action: Write | 'undo',
+  action: Write | 'undo' | Recovery,
   store: Pick<
     MailSortingStore,
     | 'undoBatch'
     | 'recorded'
-    | 'applyWithReceipt'
+    | 'prepareChange'
+    | 'cancelChange'
+    | 'confirmChange'
+    | 'resolveChange'
     | 'forget'
     | 'save'
     | 'trimActivity'
@@ -55,11 +72,14 @@ export const updateLabels = async (
     version: 'v1',
     timeout: 10000,
   });
-  const plan = action === 'undo' ? undefined : action;
+  const plan = action !== 'undo' && 'config' in action ? action : undefined;
+  const recovery = action !== 'undo' && 'entry' in action ? action : undefined;
   const done = plan && (await store.recorded(owner, plan.choices));
   const items = plan
     ? plan.choices.filter((m) => !done?.has(m.id))
-    : await store.undoBatch(owner);
+    : recovery
+      ? [recovery.change]
+      : await store.undoBatch(owner);
   const settings = plan && !plan.correction && !plan.automatic;
   const labels = plan?.config.labels ?? [];
   const enabled = labels.filter((l) => l.on);
@@ -125,7 +145,13 @@ export const updateLabels = async (
         added.every((l) => before.includes(l)) &&
         !(archived && before.includes('INBOX'));
       if (restore) await modify(archived ? ['INBOX'] : [], added);
-      return store.forget(owner, item, restore);
+      const restored =
+        restore ||
+        (!blocked &&
+          added.every((label) => !before.includes(label)) &&
+          (!archived || before.includes('INBOX')));
+      if (recovery) return store.resolveChange(owner, recovery.entry, restored);
+      return store.forget(owner, item, restored);
     }
     const manual = item.labels;
     const added = [...new Set(manual.map((key) => ids.get(key)!))].filter(
@@ -138,28 +164,46 @@ export const updateLabels = async (
         ?.find((h) => h.name?.toLowerCase() === name)
         ?.value?.trim()
         .slice(0, 320) ?? '';
-    await store.applyWithReceipt(
-      owner,
-      entry,
-      {
-        sender: header('from'),
-        subject: header('subject'),
-        threadId: data?.threadId ?? undefined,
-        labels: manual.map(
-          (key) =>
-            personal.find((label) => label.id === ids.get(key))?.name ?? key,
-        ),
-        archived,
-        source: plan?.automatic
-          ? 'incoming'
-          : plan?.correction
-            ? 'correction'
-            : 'inbox',
-      },
-      async () => {
-        await modify(added, archived ? ['INBOX'] : []);
-      },
-    );
+    const pending = await store.prepareChange(owner, entry, {
+      sender: header('from'),
+      subject: header('subject'),
+      threadId: data?.threadId ?? undefined,
+      labels: manual.map(
+        (key) =>
+          personal.find((label) => label.id === ids.get(key))?.name ?? key,
+      ),
+      archived,
+      source: plan?.automatic
+        ? 'incoming'
+        : plan?.correction
+          ? 'correction'
+          : 'inbox',
+    });
+    if (!pending) return;
+    try {
+      await modify(added, archived ? ['INBOX'] : []);
+    } catch (error) {
+      if (refused.safeParse(error).success) {
+        await store.cancelChange(owner, pending);
+        throw error;
+      }
+      const { data: after } = await users.messages.get({
+        userId,
+        id,
+        format: 'metadata',
+        fields: 'id,labelIds,historyId',
+      });
+      if (
+        after.id !== id ||
+        !after.historyId ||
+        after.historyId === entry.historyId ||
+        !after.labelIds ||
+        !added.every((key) => after.labelIds?.includes(key)) ||
+        (archived && after.labelIds.includes('INBOX'))
+      )
+        throw error;
+    }
+    await store.confirmChange(owner, pending, entry);
   };
   for (let i = 0; i < Math.max(items.length, 1); i += 5) {
     const checked = await Promise.all(items.slice(i, i + 5).map(read));
@@ -171,7 +215,8 @@ export const updateLabels = async (
       let save = settings && i === 0;
       for (const { key, name } of enabled) {
         const known = personal.find((l) => l.id === ids.get(key));
-        if (known && settings && i === 0 && known.name !== name) {
+        const rename = connection.rename?.includes(key);
+        if (known && rename && i === 0 && known.name !== name) {
           await users.labels.patch({
             userId,
             id: known.id!,
@@ -179,6 +224,7 @@ export const updateLabels = async (
           });
           known.name = name;
         }
+        if (rename && i === 0 && known) save = true;
         if (known) continue;
         // Gmail refuses a second label whose name differs only in capitals.
         const fold = (text?: string | null) => text?.normalize().toLowerCase();
@@ -198,6 +244,9 @@ export const updateLabels = async (
           ...connection,
           config: plan.config,
           labelIds: Object.fromEntries(ids),
+          rename: connection.rename?.filter(
+            (key) => !enabled.some((label) => label.key === key),
+          ),
         };
         await store.save(owner, next);
         Object.assign(connection, next);

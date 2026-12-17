@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
 
@@ -38,7 +39,13 @@ import {
 } from './sortera';
 
 const evidence = z.looseObject({ mail: z.looseObject({ id: z.string() }) });
-const previewRef = { previewId: z.uuid(), account: z.string().optional() };
+const revision = z.uuid().optional();
+const entryId = z.string().regex(/^[1-9]\d{0,17}$/);
+const previewRef = {
+  previewId: z.uuid(),
+  account: z.string().optional(),
+  revision,
+};
 const previewFields = {
   ...previewRef,
   config: configSchema,
@@ -51,12 +58,21 @@ const commandSchema = z.discriminatedUnion('action', [
     action: z.literal('history'),
     account: z.string().min(1),
     connectionId: z.uuid().optional(),
-    before: z.string().regex(/^[1-9]\d{0,17}$/),
+    before: entryId,
+  }),
+  z.strictObject({
+    action: z.literal('resolve'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+    revision,
+    entry: entryId,
+    restore: z.boolean(),
   }),
   z.strictObject({
     action: z.literal('incoming'),
     account: z.string().min(1),
     connectionId: z.uuid().optional(),
+    revision,
     config: configSchema,
   }),
   z.object({
@@ -81,6 +97,7 @@ const commandSchema = z.discriminatedUnion('action', [
     action: z.literal('save'),
     account: z.string(),
     connectionId: z.uuid().optional(),
+    revision,
     automatic: z.boolean().default(true),
     config: configSchema,
   }),
@@ -88,10 +105,28 @@ const commandSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.enum(['stop', 'undo', 'disconnect', 'reconnect']),
     account: z.string().min(1),
+    connectionId: z.uuid().optional(),
   }),
 ]);
 
 const JOB = 'SorteraNewMail';
+
+const saveRules = (
+  connection: SortingConnection,
+  config: SortingPlan['config'],
+) => {
+  const rename = config.labels
+    .filter(
+      ({ key, name }) =>
+        connection.labelIds?.[key] &&
+        (connection.rename?.includes(key) ||
+          connection.config?.labels.some(
+            (label) => label.key === key && label.name !== name,
+          )),
+    )
+    .map(({ key }) => key);
+  return { ...connection, config, rename, revision: randomUUID() };
+};
 
 const retryQuotaRefusal = async <T>(attempt: () => Promise<T>) => {
   for (let delay = 1000; ; delay *= 2) {
@@ -127,12 +162,17 @@ export class MailSortingService {
 
   private async status(owner: MailboxOwner, connection?: SortingConnection) {
     const pending = await this.store.recall(owner, 'plan');
-    const plan = pending?.account === connection?.account ? pending : undefined;
+    const plan =
+      pending?.account === connection?.account &&
+      pending?.revision === connection?.revision
+        ? pending
+        : undefined;
 
     return {
       available: this.google.available,
       account: connection?.account,
       connectionId: connection?.connectionId,
+      revision: connection?.revision,
       config: plan?.config ?? connection?.config,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
@@ -173,12 +213,22 @@ export class MailSortingService {
       return this.google.authorize(owner);
     }
 
+    if (
+      'account' in command &&
+      !('previewId' in command) &&
+      command.connectionId !== connection?.connectionId
+    )
+      throw new ConflictException();
+    if (
+      ('previewId' in command ||
+        command.action === 'incoming' ||
+        command.action === 'save') &&
+      command.revision !== connection?.revision
+    )
+      throw new ConflictException();
+
     if (command.action === 'incoming' || command.action === 'history') {
-      if (
-        !connection ||
-        connection.account !== command.account ||
-        connection.connectionId !== command.connectionId
-      )
+      if (!connection || connection.account !== command.account)
         throw new ConflictException();
       if (command.action === 'history')
         return this.store.activity(owner, command.before);
@@ -271,18 +321,34 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
+    if (command.action === 'resolve') {
+      const { entry, restore } = command;
+      const change = await this.store.pendingChange(owner, entry);
+      if (!change) throw new ConflictException();
+      if (restore) {
+        const client = this.google.client(connection);
+        await gmailProfile(client, connection.account);
+        await updateLabels(
+          client,
+          connection,
+          { entry, change },
+          this.store,
+          owner,
+        );
+      } else {
+        await this.store.resolveChange(owner, entry, false);
+      }
+      return this.status(owner, connection);
+    }
     if (command.action === 'save') {
-      if (
-        command.connectionId !== connection.connectionId ||
-        command.automatic !== Boolean(connection.historyId)
-      )
+      if (command.automatic !== Boolean(connection.historyId))
         throw new ConflictException();
       if (!command.config.labels.some((label) => label.on))
         throw new BadRequestException();
       if (!command.automatic) {
-        await this.store.save(owner, { ...connection, config: command.config });
-        await this.store.forgetPreviews(owner);
-        return this.status(owner, { ...connection, config: command.config });
+        const next = saveRules(connection, command.config);
+        await this.store.save(owner, next);
+        return this.status(owner, next);
       }
     }
     if (command.action === 'save' || command.action === 'correct') {
@@ -294,6 +360,7 @@ export class MailSortingService {
         : [];
       const client = this.google.client(connection);
       await gmailProfile(client, connection.account);
+      if (!correction) Object.assign(connection, saveRules(connection, config));
       await updateLabels(
         client,
         connection,
@@ -308,6 +375,7 @@ export class MailSortingService {
         !plan?.config ||
         plan.id !== command.id ||
         plan.account !== connection.account ||
+        plan.revision !== connection.revision ||
         connection.scope !== 'modify'
       )
         throw new ConflictException();
@@ -376,10 +444,9 @@ export class MailSortingService {
       gmailProfile(client, connection.account),
     );
 
-    if (action !== 'undo' && !action.choices.length) {
-      connection.config = action.config;
-      delete connection.labelIds;
-    } else {
+    if (action !== 'undo')
+      Object.assign(connection, saveRules(connection, action.config));
+    if (action === 'undo' || action.choices.length) {
       await retryQuotaRefusal(() =>
         updateLabels(client, connection, action, this.store, owner),
       );

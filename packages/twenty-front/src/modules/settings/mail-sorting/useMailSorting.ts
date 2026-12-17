@@ -46,6 +46,7 @@ const savedReview = z.object({
   readAt: z.int().positive(),
   account: text.min(1),
   connectionId: text.optional(),
+  revision: text.optional(),
   automatic: flag,
   config: config.optional(),
   labels: z.array(label.extend({ canSkipInbox: flag })),
@@ -72,6 +73,7 @@ export type HistoryPage = {
     labels: string[];
     archived: boolean;
     source: 'incoming' | 'inbox' | 'correction';
+    pending?: boolean;
     undone: boolean | null;
   }[];
   more: boolean;
@@ -80,6 +82,7 @@ export type Status = {
   available: boolean;
   account?: string;
   connectionId?: string;
+  revision?: string;
   config?: Review['config'];
   canLabel?: boolean;
   automatic?: boolean;
@@ -98,7 +101,7 @@ export type Operation =
   | 'start'
   | 'incoming';
 type Reset = 'cancelled' | 'refresh' | 'history';
-type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
+type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct' | 'resolve';
 export const tabPreview = (review?: Review | null) => {
   const key = 'mail-sorting.preview';
   try {
@@ -137,7 +140,9 @@ export const useMailSorting = (initial?: Status) => {
     if (
       !signal?.aborted &&
       [400, 409].includes(response.status) &&
-      ('previewId' in body || ('action' in body && body.action === 'incoming'))
+      ('previewId' in body ||
+        ('action' in body &&
+          (body.action === 'incoming' || body.action === 'save')))
     )
       discard();
     if (!response.ok) throw new Error();
@@ -147,9 +152,12 @@ export const useMailSorting = (initial?: Status) => {
     post(body, signal).then((response): Promise<Result> => response.json());
   const load = (signal?: AbortSignal) =>
     send<Status>({ action: 'status' }, signal).catch(() => null);
-  const matches = (next?: Partial<Status> | null, current = status) =>
+  const sameAccount = (next?: Partial<Status> | null, current = status) =>
     next?.account === current?.account &&
-    next?.connectionId === current?.connectionId &&
+    next?.connectionId === current?.connectionId;
+  const matches = (next?: Partial<Status> | null, current = status) =>
+    sameAccount(next, current) &&
+    next?.revision === current?.revision &&
     next?.automatic === current?.automatic;
   const read = async (view: 'history' | 'preview' | 'refresh', keep = 0) => {
     setPartial(0);
@@ -164,8 +172,14 @@ export const useMailSorting = (initial?: Status) => {
       setPreview(undefined);
     }
     setStatus(state);
-    if (!state?.account || state.plan || view === 'history') {
-      if (state && !state.account) tabPreview(null);
+    if (
+      !state?.account ||
+      state.plan ||
+      view === 'history' ||
+      !sameAccount(state)
+    ) {
+      if (state && (!state.account || (status && !sameAccount(state))))
+        tabPreview(null);
       setPreview('history');
       return;
     }
@@ -190,8 +204,11 @@ export const useMailSorting = (initial?: Status) => {
         setPreview({ ...review, mails: mails.slice() });
     };
     try {
-      const { account, connectionId, automatic } = state;
-      const { body } = await post({ account, automatic }, signal);
+      const { account, connectionId, revision, automatic } = state;
+      const { body } = await post(
+        { account, connectionId, revision, automatic },
+        signal,
+      );
       const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
       let rest = '';
       let summary: Partial<Review> | undefined;
@@ -216,6 +233,7 @@ export const useMailSorting = (initial?: Status) => {
         Object.assign(review, {
           account,
           connectionId,
+          revision,
           automatic,
           readAt: Date.now(),
         });
@@ -249,15 +267,15 @@ export const useMailSorting = (initial?: Status) => {
     const command = {
       action,
       account: status?.account,
-      ...(action === 'save'
-        ? { connectionId: status?.connectionId, automatic: !!status?.automatic }
-        : {}),
+      connectionId: status?.connectionId,
+      revision: status?.revision,
+      ...(action === 'save' ? { automatic: !!status?.automatic } : {}),
       ...options,
     };
     try {
       let result = await send<Status & { url?: string }>(command, signal);
       const reset =
-        !matches(result) || (action !== 'correct' && action !== 'save');
+        !sameAccount(result) || (action !== 'correct' && action !== 'save');
       if (reset) tabPreview(null);
       if (result.url) {
         location.assign(result.url);
@@ -283,7 +301,10 @@ export const useMailSorting = (initial?: Status) => {
       if (signal?.aborted) return false;
       const latest = await load(signal);
       if (signal?.aborted) return false;
-      if (!matches(latest)) discard();
+      if (!matches(latest) || preview === 'history') {
+        tabPreview(null);
+        clear('history');
+      }
       setStatus(latest);
       setDialog(undefined);
       setNotice(

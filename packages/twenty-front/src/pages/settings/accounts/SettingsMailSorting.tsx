@@ -73,7 +73,10 @@ const Page = ({ enabled }: { enabled: boolean }) => {
           </Button>
         </div>
       ) : status.plan ? null : review === 'history' ? (
-        <MailSortingHistory controls={controls} />
+        <MailSortingHistory
+          key={status.connectionId ?? status.account}
+          controls={controls}
+        />
       ) : review === 'refresh' ? (
         <div className={feedback}>
           {active}

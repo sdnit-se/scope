@@ -343,7 +343,7 @@ export const historyLayout = css`
     font-size: ${theme.font.size.lg};
     margin: 0;
   }
-  & section > button:nth-of-type(2) {
+  & > section > button:nth-of-type(2) {
     margin-left: auto;
   }
   & .search {
@@ -424,6 +424,10 @@ export const historyLayout = css`
     line-height: 1.5;
     overflow-wrap: anywhere;
     padding: 12px 16px;
+  }
+  & article section {
+    flex-wrap: wrap;
+    margin-bottom: 8px;
   }
   @container (max-width: 660px) {
     & header > div {

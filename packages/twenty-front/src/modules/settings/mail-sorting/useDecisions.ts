@@ -84,6 +84,7 @@ export const useDecisions = (
       const body = {
         action: 'decide',
         account: status?.account,
+        revision: status?.revision,
         ...input,
         config,
         ask,
@@ -97,7 +98,7 @@ export const useDecisions = (
       )
         setDraft((active) => active && { ...active, action: 'label' });
       if (save) {
-        if (status?.automatic && !(await run('save', { config })))
+        if (status?.account && !(await run('save', { config })))
           throw new Error();
         setLabels(next);
         setDraft(undefined);
@@ -195,7 +196,13 @@ export const useDecisions = (
   const keep = useEffectEvent(() => {
     if (!initial.readAt || draft || error || pending) return;
     const config = savedLabels ? { ...initial.config, labels } : initial.config;
-    tabPreview({ ...initial, ...review, config, mails: rows });
+    tabPreview({
+      ...initial,
+      ...review,
+      revision: status?.revision,
+      config,
+      mails: rows,
+    });
   });
   useEffect(() => keep(), [preview, updated, changes, savedLabels]);
   const teach = async () => {

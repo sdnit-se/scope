@@ -107,7 +107,7 @@ export const Confirmation = ({
     if (plan) return run('confirm', { id: plan.id });
     if (!start) return run(action);
     if (include) return run('start', { ...input, include, future });
-    return run('incoming', { config, connectionId: status?.connectionId });
+    return run('incoming', { config });
   };
   return (
     <Dialog.Root

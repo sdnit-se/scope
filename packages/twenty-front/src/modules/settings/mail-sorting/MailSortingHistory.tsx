@@ -12,6 +12,7 @@ import {
   IconRefresh,
   IconSearch,
   IconPoint,
+  IconHelpCircle,
   IconPlus,
   IconChevronRight,
 } from 'twenty-ui/icon';
@@ -146,7 +147,7 @@ export const MailSortingHistory = ({ controls }: { controls: Controls }) => {
         <IncomingMailButton controls={controls} />
       </header>
       {editing ? (
-        <Labels controls={controls} />
+        <Labels key={status.revision} controls={controls} />
       ) : (
         <>
           <section>
@@ -213,6 +214,7 @@ export const MailSortingHistory = ({ controls }: { controls: Controls }) => {
                 subject,
                 labels,
                 archived,
+                pending,
                 undone,
                 source,
                 threadId,
@@ -226,11 +228,13 @@ export const MailSortingHistory = ({ controls }: { controls: Controls }) => {
                 date = group;
                 const expanded = open === id;
                 const folder = archived ? t`Archived` : t`Inbox`;
-                const Icon = undone
-                  ? IconArrowBackUp
-                  : archived
-                    ? IconArchive
-                    : IconInbox;
+                const Icon = pending
+                  ? IconHelpCircle
+                  : undone
+                    ? IconArrowBackUp
+                    : archived
+                      ? IconArchive
+                      : IconInbox;
                 const from = sender || t`Unknown sender`;
                 const title = subject || t`No subject`;
                 const target = labels.join(' · ');
@@ -263,7 +267,13 @@ export const MailSortingHistory = ({ controls }: { controls: Controls }) => {
                         </bdi>
                         <span>
                           <Icon size={14} />
-                          {undone ? t`Undone` : folder}
+                          {pending
+                            ? t`Review`
+                            : undone
+                              ? t`Undone`
+                              : undone === false
+                                ? t`Left as is`
+                                : folder}
                         </span>
                         <time dateTime={at}>{clock(at)}</time>
                       </span>
@@ -282,12 +292,40 @@ export const MailSortingHistory = ({ controls }: { controls: Controls }) => {
                         </p>
                         {undone === true && <p>{t`Sorting was undone.`}</p>}
                         {undone === false && (
-                          <p>{t`Gmail had changed. Undo left this message alone.`}</p>
+                          <p>{t`Scope left this message as it was in Gmail.`}</p>
+                        )}
+                        {pending && (
+                          <>
+                            <p>{t`Scope couldn’t confirm this change. Check Gmail first. Undo applies only if the message still matches this change.`}</p>
+                            <section>
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  controls.run('resolve', {
+                                    entry: id,
+                                    restore: false,
+                                  })
+                                }
+                              >{t`Leave as is`}</Button>
+                              <Button
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  controls.run('resolve', {
+                                    entry: id,
+                                    restore: true,
+                                  })
+                                }
+                              >{t`Undo this change`}</Button>
+                            </section>
+                          </>
                         )}
                         {threadId && (
                           <Button
                             size="sm"
-                            variant="link"
+                            variant="ghost"
+                            color="accent"
                             endIcon={<IconExternalLink />}
                             target="_blank"
                             rel="noreferrer"

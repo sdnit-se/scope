@@ -191,7 +191,12 @@ export class MailSortingController {
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Param('accountId') accountId: string,
     @Res() response: Response,
-    @Body() expected?: { account?: string; automatic?: boolean },
+    @Body() expected?: {
+      account?: string;
+      connectionId?: string;
+      revision?: string;
+      automatic?: boolean;
+    },
   ) {
     const request = new AbortController();
     try {
@@ -202,6 +207,8 @@ export class MailSortingController {
         connection &&
         expected?.account &&
         (expected.account !== handle ||
+          expected.connectionId !== connection.connectionId ||
+          expected.revision !== connection.revision ||
           expected.automatic !== Boolean(connection.historyId))
       )
         throw new ConflictException();
@@ -276,6 +283,7 @@ export class MailSortingController {
             !current ||
             current.account !== connection.account ||
             current.connectionId !== connection.connectionId ||
+            current.revision !== connection.revision ||
             current.refreshToken !== connection.refreshToken
           )
             throw new SorteraError('connection changed');
