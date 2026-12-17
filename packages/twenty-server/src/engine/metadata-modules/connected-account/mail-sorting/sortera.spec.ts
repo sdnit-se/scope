@@ -1,6 +1,10 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Test } from '@nestjs/testing';
+import { CustomPermissionGuard } from 'src/engine/guards/custom-permission.guard';
+import { MailSortingStore } from './mail-sorting.store';
 import { EventEmitter } from 'node:events';
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { google } from 'googleapis';
 import { z } from 'zod';
 import { MailSortingService } from './mail-sorting.service';
@@ -50,6 +54,7 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
     owner: jest.fn(),
     save: jest.fn(),
     recorded: () => new Map(),
+    answers: async () => ({ known: {}, keep: jest.fn(), trim: jest.fn() }),
     recall: () => ({ account, id: previewId, inbox: ids, ids }),
   },
   google: { client: () => client, authorize },
@@ -141,30 +146,232 @@ it('asks with the exact settings at start and uses server decisions or label-onl
   });
 });
 
-it('shows the first eight without replacing the preview used for decisions', async () => {
-  const { MailSortingController } =
-    await import('../controllers/mail-sorting.controller');
-  const engine = jest
-    .mocked(sortera)
-    .mockResolvedValue({ mails: [], labels: [], unasked: [] });
-  const remember = jest.fn().mockResolvedValue(previewId);
-  const controller = Object.assign(
-    Object.create(MailSortingController.prototype),
+const seen = {
+  who: 'vendor',
+  what: 'newsletter',
+  p_who: 0.9,
+  p_what: 0.8,
+  needs_me: 0.2,
+  now: 0.1,
+  money: 0.1,
+  recruiting: 0.2,
+  many: 0.95,
+};
+const answers = { Rollout: 0.75 };
+const evidence = {
+  model: 'clef',
+  seen: { ...seen, subject: 'private subject' },
+  answers,
+  facts: { sender: 'correspondent', company: 'private company' },
+  mail: {
+    snippet: 'private text',
+    from_address: 'private@example.test',
+    from_name: 'private name',
+  },
+};
+const known = { model: 'clef', seen, answers, wrote: true };
+
+it('only remembers answers and correspondence for this member and forgets them on disconnect', async () => {
+  const key = 'sortera:seller:seen';
+  const redis = {
+    hgetall: jest.fn().mockResolvedValue({ one: JSON.stringify(known) }),
+    multi: jest.fn().mockReturnThis(),
+    hset: jest.fn().mockReturnThis(),
+    expire: jest.fn().mockReturnThis(),
+    exec: jest.fn(),
+    hkeys: jest.fn().mockResolvedValue(['one', 'old']),
+    hdel: jest.fn(),
+    del: jest.fn(),
+  };
+  const store: MailSortingStore = Object.assign(
+    Object.create(MailSortingStore.prototype),
     {
-      store: { ...service.store, remember },
-      mailbox: () => ({ client, handle: account }),
+      redis: { getClient: () => redis },
+      members: { sql: jest.fn() },
     },
   );
-  const read = (limit?: number) =>
-    controller.preview({}, 'seller', 'personal', limit, { once: jest.fn() });
-  expect((await read(8)).previewId).toBeUndefined();
-  expect(engine).toHaveBeenLastCalledWith(
-    expect.objectContaining({ limit: 8 }),
-    expect.any(AbortSignal),
+  const owner = { userWorkspaceId: 'seller', workspaceId: 'workspace' };
+  const cache = await store.answers(owner);
+  expect(redis.hgetall).toHaveBeenCalledWith(key);
+  expect(cache.known).toEqual({ one: known });
+  await cache.keep('one', evidence);
+  expect(redis.hset).toHaveBeenCalledWith(key, 'one', JSON.stringify(known));
+  expect(redis.expire).toHaveBeenCalledWith(key, 30 * 86400);
+  await cache.trim(ids);
+  expect(redis.hdel).toHaveBeenCalledWith(key, 'old');
+  await store.disconnect(owner);
+  expect(redis.del.mock.calls[0]).toContain(key);
+});
+
+describe('streaming a mail preview', () => {
+  const mail = {
+    id: 'one',
+    labels: [],
+    inInbox: true,
+    skipsInbox: true,
+    evidence,
+  };
+  const rows = [
+    { labels: [] },
+    { ids: [...ids, 'missing'] },
+    { mail },
+    { mail: { ...mail, id: 'two' } },
+  ];
+  const end = { unasked: [], unread: 1 };
+  const print = (parts: object[]) =>
+    parts
+      .map(
+        (part) => 'console.log(' + JSON.stringify(JSON.stringify(part)) + ');',
+      )
+      .join('\n');
+  const start = async (script: string) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const [guard] = Reflect.getMetadata(GUARDS_METADATA, MailSortingController);
+    const module = await Test.createTestingModule({
+      controllers: [MailSortingController],
+    })
+      .overrideGuard(guard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(CustomPermissionGuard)
+      .useValue({ canActivate: () => true })
+      .useMocker(() => ({}))
+      .compile();
+    const cache = { known: { one: known }, keep: jest.fn(), trim: jest.fn() };
+    const remember = jest.fn().mockResolvedValue(previewId);
+    const recorded = jest
+      .fn()
+      .mockResolvedValue(new Map([['one', ['project']]]));
+    const owner = { userWorkspaceId: 'seller', workspaceId: 'workspace' };
+    const store = {
+      ...service.store,
+      owner: () => owner,
+      answers: () => cache,
+      recorded,
+      remember,
+    };
+    Object.assign(module.get(MailSortingController), {
+      store,
+      mailbox: () => ({ client, handle: account }),
+    });
+    const app = module.createNestApplication();
+    app.use((req: object, _res: object, next: () => void) => {
+      Object.assign(req, {
+        workspace: { id: 'workspace' },
+        userWorkspaceId: 'seller',
+      });
+      next();
+    });
+    await app.listen(0, '127.0.0.1');
+    const expected = {
+      stream: true,
+      account,
+      config,
+      accessToken: 'fixture',
+      known: cache.known,
+    };
+    standIn(
+      `
+      const data=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+      require('node:assert/strict').deepEqual(data,${JSON.stringify(expected)});
+      ${script}`,
+      4000,
+    );
+    const response = await fetch(
+      (await app.getUrl()) + '/rest/metadata/mail-sorting/personal',
+      { method: 'POST' },
+    );
+    return { response, app, cache, remember, recorded, owner };
+  };
+  afterEach(() => jest.restoreAllMocks());
+  it('delivers lines over HTTP while the binary still waits and grants a preview only after exit', async () => {
+    const script = `
+      const timeout=setTimeout(()=>process.exit(2),3000);
+      process.once('SIGUSR2',()=>{clearTimeout(timeout);${print([end])}});
+      ${print(rows)}`;
+    const { response, app, cache, remember, recorded, owner } =
+      await start(script);
+    try {
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain(
+        'application/x-ndjson',
+      );
+      expect(response.headers.get('cache-control')).toContain('no-transform');
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let text = '';
+      while (text.split('\n').length < 5) {
+        const { value, done } = await reader.read();
+        expect(done).toBe(false);
+        text += value;
+      }
+      const child: ChildProcess = jest
+        .mocked(execFile)
+        .mock.results.slice(-1)[0].value;
+      expect(child.exitCode).toBeNull();
+      expect(remember).not.toHaveBeenCalled();
+      expect(child.kill('SIGUSR2')).toBe(true);
+      const lines = text
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        { labels: [] },
+        { total: 3 },
+        {
+          mail: {
+            ...mail,
+            alreadySorted: true,
+            labels: ['project'],
+            skipsInbox: false,
+          },
+        },
+        { mail: { ...mail, id: 'two', alreadySorted: false } },
+      ]);
+      let last = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        last += value;
+      }
+      expect(JSON.parse(last)).toEqual({ ...end, previewId, config });
+      expect(recorded).toHaveBeenCalledTimes(1);
+      expect(recorded).toHaveBeenCalledWith(owner, [
+        { id: 'one' },
+        { id: 'two' },
+        { id: 'missing' },
+      ]);
+      expect(cache.keep).toHaveBeenCalledWith('one', evidence);
+      expect(cache.trim).toHaveBeenCalledWith([...ids, 'missing']);
+      expect(remember).toHaveBeenCalledWith(owner, 'preview', {
+        account,
+        inbox: ['two'],
+        ids,
+      });
+    } finally {
+      await app.close();
+    }
+  }, 15000);
+  it.each([print(rows), print([...rows, end]) + 'process.exitCode=2;'])(
+    'never grants an incomplete or failed read a preview',
+    async (script) => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      const { response, app, remember, cache } = await start(script);
+      try {
+        expect((await response.text()).trim().split('\n').pop()).toEqual(
+          '{"failed":true}',
+        );
+        expect(warn).toHaveBeenCalled();
+        expect(remember).not.toHaveBeenCalled();
+        expect(cache.trim).not.toHaveBeenCalled();
+      } finally {
+        await app.close();
+      }
+    },
   );
-  expect(remember).not.toHaveBeenCalled();
-  expect((await read()).previewId).toBe(previewId);
-  expect(remember).toHaveBeenCalledTimes(1);
 });
 
 describe('mail sorting diagnostics', () => {
@@ -270,16 +477,9 @@ describe('mail sorting diagnostics', () => {
         mailbox: () => ({ client, handle: account }),
       },
     );
-    const mail = {
-      id: 'sample',
-      labels: [secret],
-      skipsInbox: false,
-      inInbox: true,
-      evidence: {},
-    };
-    jest.mocked(sortera).mockResolvedValueOnce({ ...review, mails: [mail] });
+    standIn(`console.log('${JSON.stringify({ labels: [{ key: secret }] })}');`);
     const read = () =>
-      controller.preview({}, 'seller', 'personal', 8, new EventEmitter());
+      controller.preview({}, 'seller', 'personal', new EventEmitter());
     await expect(read()).rejects.toEqual(new ServiceUnavailableException());
     const dynamic = z
       .record(z.string(), z.number())
@@ -289,7 +489,7 @@ describe('mail sorting diagnostics', () => {
     warnFailure('settings', { response: { status: 403, body: secret } });
     warnFailure('settings', { response: { status: secret } });
     expect(warn.mock.calls).toEqual([
-      ['Mail sorting preview failed: schema mails.0.labels.0'],
+      ['Mail sorting preview failed: schema'],
       ['Mail sorting settings failed: schema'],
       ['Mail sorting settings failed: store'],
       ['Mail sorting settings failed: gmail-write 403'],
@@ -344,7 +544,7 @@ describe('mail sorting diagnostics', () => {
       throw new Error('abandoned');
     });
     await expect(
-      controller.preview({}, 'seller', 'personal', 8, response),
+      controller.preview({}, 'seller', 'personal', response),
     ).resolves.toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
   });

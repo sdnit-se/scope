@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { PermissionFlagType } from 'twenty-shared/constants';
 import { WorkspaceActivationStatus } from 'twenty-shared/workspace';
 import { IsNull, Repository } from 'typeorm';
@@ -13,7 +14,7 @@ import { SecretEncryptionService } from 'src/engine/core-modules/secret-encrypti
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
 
-import { BUILT_INS, type Config } from './sortera';
+import { BUILT_INS, type Config, configSchema } from './sortera';
 
 export type MailboxOwner = {
   workspaceId: string;
@@ -64,6 +65,42 @@ type Temporary = {
   };
   plan: SortingPlan;
 };
+
+const answer = z.object({
+  model: configSchema.shape.model.unwrap(),
+  seen: z.object({
+    who: z.enum([
+      'customer',
+      'candidate',
+      'broker',
+      'vendor',
+      'colleague',
+      'service',
+      'private',
+      'stranger',
+    ]),
+    what: z.enum([
+      'invoice',
+      'meeting',
+      'inquiry',
+      'assignment',
+      'profile',
+      'newsletter',
+      'notification',
+      'pitch',
+      'conversation',
+    ]),
+    p_who: z.number(),
+    p_what: z.number(),
+    needs_me: z.number(),
+    now: z.number(),
+    money: z.number(),
+    recruiting: z.number(),
+    many: z.number(),
+  }),
+  answers: z.record(z.string(), z.number()),
+  facts: z.object({ sender: z.string() }),
+});
 
 @Injectable()
 export class MailSortingStore {
@@ -207,13 +244,38 @@ export class MailSortingStore {
     `;
   }
 
+  async answers({ userWorkspaceId }: MailboxOwner) {
+    const key = `sortera:${userWorkspaceId}:seen`;
+    const redis = this.redis.getClient();
+    const entries = Object.entries(await redis.hgetall(key));
+    return {
+      known: Object.fromEntries(
+        entries.map(([id, value]) => [id, JSON.parse(value)]),
+      ),
+      keep: async (id: string, evidence: object) => {
+        const { model, seen, answers, facts } = answer.parse(evidence);
+        const wrote = facts.sender === 'correspondent';
+        const value = JSON.stringify({ model, seen, answers, wrote });
+        await redis
+          .multi()
+          .hset(key, id, value)
+          .expire(key, 30 * 86400)
+          .exec();
+      },
+      trim: async (ids: string[]) => {
+        const old = (await redis.hkeys(key)).filter((id) => !ids.includes(id));
+        if (old.length) await redis.hdel(key, ...old);
+      },
+    };
+  }
+
   async disconnect(owner: MailboxOwner) {
     await this.members
       .sql`DELETE FROM scope.sortera WHERE member = ${owner.userWorkspaceId}`;
     await this.redis
       .getClient()
       .del(
-        ...['preview', 'consent', 'plan'].map(
+        ...['preview', 'consent', 'plan', 'seen'].map(
           (kind) => `sortera:${owner.userWorkspaceId}:${kind}`,
         ),
       );

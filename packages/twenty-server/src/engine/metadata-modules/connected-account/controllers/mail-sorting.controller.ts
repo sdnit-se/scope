@@ -40,7 +40,7 @@ import {
   MailSortingGoogleService,
   SORTING_PATH,
 } from '../mail-sorting/mail-sorting-google.service';
-import { reviewSchema, sortera, warnFailure } from '../mail-sorting/sortera';
+import { sortera, warnFailure } from '../mail-sorting/sortera';
 import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2-client-manager/drivers/google/google-oauth2-client.provider';
 
 @Controller(SORTING_PATH)
@@ -176,8 +176,7 @@ export class MailSortingController {
     @AuthWorkspace() workspace: WorkspaceEntity,
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Param('accountId') accountId: string,
-    @Body('limit') limit: unknown,
-    @Res({ passthrough: true }) response: Response,
+    @Res() response: Response,
   ) {
     const request = new AbortController();
     try {
@@ -194,45 +193,75 @@ export class MailSortingController {
         connection?.account === handle.toLowerCase()
           ? connection.config
           : undefined;
-      const sample = limit === 8;
-      const review = reviewSchema.parse(
-        await sortera(
-          {
-            client,
-            account: handle,
-            config,
-            limit: sample ? limit : undefined,
-          },
-          request.signal,
-        ),
-      );
-      const recent = review.mails.filter((m) => m.inInbox);
-      const done = await this.store.recorded(owner, review.mails);
-      const inbox = recent.map((m) => m.id).filter((id) => !done.has(id));
-      const previewId =
-        sample && review.mails.length <= limit
-          ? undefined
-          : await this.store.remember(owner, 'preview', {
-              account: handle.toLowerCase(),
-              inbox,
-              ids: review.mails.map((m) => m.id),
+      const cache = await this.store.answers(owner);
+      const ids: string[] = [];
+      const inbox: string[] = [];
+      let listed: string[] | undefined;
+      let done = new Map<string, string[] | undefined>();
+      let summary: { unasked: string[]; unread: number } | undefined;
+      const write = (value: object) =>
+        response.write(JSON.stringify(value) + '\n');
+      await sortera(
+        { client, account: handle, config, known: cache.known },
+        request.signal,
+        async (line) => {
+          if (summary) throw new Error();
+          if (!response.headersSent && 'labels' in line) {
+            response.set({
+              'Content-Type': 'application/x-ndjson',
+              'Cache-Control': 'private, no-store, no-transform',
+              'X-Accel-Buffering': 'no',
             });
-
-      return {
-        ...review,
-        config,
-        previewId,
-        mails: review.mails.map((mail) => ({
-          ...mail,
-          alreadySorted: done.has(mail.id),
-          labels: done.get(mail.id) ?? mail.labels,
-          skipsInbox: !done.has(mail.id) && mail.skipsInbox,
-        })),
-      };
+            write(line);
+          } else if (response.headersSent && !listed && 'ids' in line) {
+            listed = line.ids;
+            done = await this.store.recorded(
+              owner,
+              listed.map((id) => ({ id })),
+            );
+            write({ total: listed.length });
+          } else if (listed && 'mail' in line) {
+            const { mail } = line;
+            const { id, inInbox, evidence } = mail;
+            if (!listed.includes(id) || ids.includes(id)) throw new Error();
+            ids.push(id);
+            const alreadySorted = done.has(id);
+            if (inInbox && !alreadySorted) inbox.push(id);
+            write({
+              mail: {
+                ...mail,
+                alreadySorted,
+                labels: done.get(id) ?? mail.labels,
+                skipsInbox: !alreadySorted && mail.skipsInbox,
+              },
+            });
+            await cache.keep(id, evidence);
+          } else if (
+            listed &&
+            'unread' in line &&
+            line.unread + ids.length === listed.length
+          ) {
+            summary = line;
+          } else throw new Error();
+        },
+      );
+      if (!summary || !listed || request.signal.aborted) throw new Error();
+      await cache.trim(listed);
+      const previewId = await this.store.remember(owner, 'preview', {
+        account: handle.toLowerCase(),
+        inbox,
+        ids,
+      });
+      write({ previewId, config, ...summary });
+      response.end();
     } catch (error) {
       if (request.signal.aborted || response.destroyed) return;
       if (error instanceof ForbiddenException) throw error;
       warnFailure('preview', error);
+      if (response.headersSent) {
+        response.end('{"failed":true}\n');
+        return;
+      }
       throw new ServiceUnavailableException();
     }
   }
