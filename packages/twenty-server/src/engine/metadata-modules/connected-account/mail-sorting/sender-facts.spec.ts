@@ -1,4 +1,3 @@
-import { Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
@@ -252,16 +251,14 @@ it('shares reads for five minutes, evicts idle workspaces and refreshes on start
   expect(query).toHaveBeenCalledTimes(4);
 });
 
-it('sorts without facts and logs no private detail on query failure', async () => {
-  const warn = jest
-    .spyOn(Logger.prototype, 'warn')
-    .mockImplementation(() => undefined);
-  await expect(
-    fixture(jest.fn().mockRejectedValue(new Error('private')))('full'),
-  ).resolves.toEqual({});
-  expect(warn.mock.calls).toEqual([
-    ['Mail sorting has no sender facts for this workspace'],
-  ]);
+it('fails the read when the lookup fails, and asks again the next time', async () => {
+  const query = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('private'))
+    .mockResolvedValue([]);
+  await expect(fixture(query)('full')).rejects.toThrow();
+  await expect(fixture(query)('full')).resolves.toEqual({});
+  expect(query).toHaveBeenCalledTimes(2);
 });
 
 const port = process.env.MAIL_SORTING_TEST_POSTGRES_PORT;

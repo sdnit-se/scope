@@ -34,6 +34,24 @@ const reply = (review: object) => {
   return { fetch, body, rules };
 };
 
+it('explains a label by what the mail is before saying who sent it, for a CRM contact too', async () => {
+  const review = { ...getExampleReview(), previewId: 'fixture' };
+  const first = review.mails[0];
+  first.evidence.facts = { sender: 'contact' };
+  first.why = { ...first.why, what: 'invoice' };
+  const Inbox = () => (
+    <MailSortingPreview
+      review={review}
+      controls={useMailSorting({ available: true })}
+    />
+  );
+  render(<Inbox />);
+  await userEvent.setup().click(button(/^(?!Change label).*Plan for March/));
+  const article = screen.getByRole('article');
+  expect(article).toHaveTextContent('this concerns a payment.');
+  expect(article).not.toHaveTextContent('a contact in the CRM');
+});
+
 it.each(['prospect', 'contact', 'customer', 'correspondent'])(
   'explains a known %s without inventing a relationship',
   async (sender) => {

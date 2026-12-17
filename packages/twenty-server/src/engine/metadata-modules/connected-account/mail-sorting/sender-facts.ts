@@ -1,5 +1,3 @@
-import { Logger } from '@nestjs/common';
-
 import { type WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
 import { findFlatEntityByIdInFlatEntityMaps } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps.util';
 import { type PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
@@ -20,7 +18,6 @@ const KINDS = [
 export type SenderFacts = Record<string, { sender: string }>;
 type Query = (sql: string) => Promise<{ address: string; rank: number }[]>;
 type Read = (entity: string, ...columns: string[]) => boolean;
-const logger = new Logger('MailSorting');
 const kept = new Map<
   string,
   { timer: NodeJS.Timeout; facts: Promise<SenderFacts> }
@@ -141,25 +138,25 @@ export const senderFacts = async (
   const recent = kept.get(statement);
   if (recent && !fresh) return recent.facts;
   if (recent) clearTimeout(recent.timer);
-  const facts = query(statement).then(
-    (rows) => {
-      const ranks = new Map<string, number>();
-      for (const { address, rank } of rows) {
-        const key = address.toLowerCase();
-        if (KINDS[rank - 1] && rank < (ranks.get(key) ?? Infinity))
-          ranks.set(key, rank);
-      }
-      return Object.fromEntries(
-        [...ranks].map(([key, rank]) => [key, { sender: KINDS[rank - 1] }]),
-      );
-    },
-    () => {
-      logger.warn('Mail sorting has no sender facts for this workspace');
-      return {};
-    },
-  );
+  // A lookup that fails is a failed read: sorting without it could move mail these facts would keep.
+  const facts = query(statement).then((rows) => {
+    const ranks = new Map<string, number>();
+    for (const { address, rank } of rows) {
+      const key = address.toLowerCase();
+      if (KINDS[rank - 1] && rank < (ranks.get(key) ?? Infinity))
+        ranks.set(key, rank);
+    }
+    return Object.fromEntries(
+      [...ranks].map(([key, rank]) => [key, { sender: KINDS[rank - 1] }]),
+    );
+  });
   const timer = setTimeout(() => kept.delete(statement), 300000);
   timer.unref();
   kept.set(statement, { timer, facts });
+  facts.catch(() => {
+    if (kept.get(statement)?.facts !== facts) return;
+    clearTimeout(timer);
+    kept.delete(statement);
+  });
   return facts;
 };

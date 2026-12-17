@@ -17,9 +17,6 @@ const whyLabel = ({ why: { who, what, by }, evidence }: Mail, key: string) => {
   if (by[key] === 'rule') return t`it matches your rule.`;
   if (by[key] === 'ask') return t`it matches your description.`;
   if (!by[key]) return t`you chose this label.`;
-  const sender = evidence.facts?.sender;
-  if (sender === 'contact' || sender === 'prospect')
-    return t`the sender is a contact in the CRM.`;
   const facts: Record<string, string> = {
     customer: t`a customer wrote to you.`,
     candidate: t`a candidate wrote to you.`,
@@ -38,8 +35,13 @@ const whyLabel = ({ why: { who, what, by }, evidence }: Mail, key: string) => {
     notification: t`an automatic message from a service.`,
     pitch: t`someone wants to sell you something.`,
   };
+  const sender = evidence.facts?.sender;
+  const contact = sender === 'contact' || sender === 'prospect';
+  // What the mail is explains a label better than who sent it; a contact is never called a customer.
   return (
-    facts[what ?? ''] ?? facts[who ?? ''] ?? t`the message fits this label.`
+    facts[what ?? ''] ??
+    (contact ? t`the sender is a contact in the CRM.` : facts[who ?? '']) ??
+    t`the message fits this label.`
   );
 };
 const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
