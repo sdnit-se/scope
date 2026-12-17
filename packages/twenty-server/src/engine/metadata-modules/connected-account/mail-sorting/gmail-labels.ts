@@ -97,16 +97,10 @@ export const updateLabels = async (
     );
     const archived = item.skipsInbox && !before.includes('STARRED');
     const entry = { id, added, archived, manual, historyId };
-    await store.record(owner, entry);
-    if (!added.length && !archived) return;
-    try {
-      await modify(added, archived ? ['INBOX'] : []);
-    } catch (error) {
-      const status = error?.response?.status;
-      if (status >= 400 && status < 500 && status !== 408)
-        await store.forget(owner, entry);
-      throw error;
-    }
+    await store.record(owner, entry, async () => {
+      if (added.length || archived)
+        await modify(added, archived ? ['INBOX'] : []);
+    });
   };
   for (let i = 0; i < Math.max(items.length, 1); i += 5) {
     const checked = await Promise.all(items.slice(i, i + 5).map(read));

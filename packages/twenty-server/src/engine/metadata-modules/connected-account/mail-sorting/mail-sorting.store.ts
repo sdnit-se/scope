@@ -233,11 +233,16 @@ export class MailSortingStore {
   async record(
     { userWorkspaceId }: MailboxOwner,
     { id, historyId, ...change }: LabelChange,
+    apply: () => Promise<void>,
   ) {
-    await this.members.sql`
-      INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
-      VALUES (${userWorkspaceId}, ${id}, ${JSON.stringify(change)}, ${historyId})
-    `;
+    // Reserve the message first. Only a confirmed Gmail change belongs in undo.
+    await this.members.manager.transaction(async (manager) => {
+      await manager.sql`
+        INSERT INTO scope.sortera_label (member, message_id, label_id, history_id)
+        VALUES (${userWorkspaceId}, ${id}, ${JSON.stringify(change)}, ${historyId})
+      `;
+      await apply();
+    });
   }
 
   async forget({ userWorkspaceId }: MailboxOwner, change: LabelChange) {

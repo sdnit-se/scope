@@ -29,7 +29,8 @@ const fixture = () => {
     load: () => connection,
     undoCount: () => receipts.size,
     recall: () => ({ account, id: previewId, inbox: ['one'] }),
-    record: jest.fn(async (_: unknown, entry: LabelChange) => {
+    record: jest.fn(async (_: unknown, entry: LabelChange, write: () => Promise<void>) => {
+      await write();
       receipts.set(entry.id, entry);
     }),
     forget: async (_: unknown, entry: LabelChange) => {
@@ -152,15 +153,16 @@ it.each([
   await undo();
   expect(mail.labelIds).toEqual(labels);
 });
-it.each([403, 503])('forgets only definitive refusals (%i)', async (status) => {
+it.each([403, 503])('never undoes a seller’s own label after an unconfirmed correction (%i)', async (status) => {
   const { reject, receipts, correct, mail, undo } = fixture();
   reject.mockReturnValueOnce(status);
   await expect(correct()).rejects.toThrow();
-  expect(receipts.size).toBe(status === 403 ? 0 : 1);
-  if (status === 403) await correct();
+  expect(receipts.size).toBe(0);
   mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
   await undo();
-  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+  expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
+  await correct();
+  expect(receipts.get('one')?.added).toEqual([]);
 });
 it.each([true, false])(
   'keeps a correction through automatic sorting (already labelled %s)',
