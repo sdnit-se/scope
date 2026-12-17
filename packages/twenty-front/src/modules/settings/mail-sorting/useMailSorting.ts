@@ -22,6 +22,7 @@ export type Mail = {
   date: string;
   inInbox: boolean;
   alreadySorted?: boolean;
+  corrected?: boolean;
   labels: string[];
   skipsInbox: boolean;
   outcome: 'alone' | 'labelled' | 'undecided';
@@ -35,6 +36,9 @@ export type Mail = {
 };
 export type Review = {
   previewId?: string;
+  readAt?: number;
+  account?: string;
+  automatic?: boolean;
   config?: Config;
   labels: (Label & { canSkipInbox: boolean })[];
   mails: Mail[];
@@ -52,7 +56,19 @@ export type Status = {
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
+type Reset = 'cancelled' | 'refresh';
 type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
+export const tabPreview = (review?: Review | null) => {
+  const key = 'mail-sorting.preview';
+  try {
+    if (review === undefined)
+      return JSON.parse(sessionStorage.getItem(key) ?? 'null') as Review | null;
+    sessionStorage.removeItem(key);
+    if (review) sessionStorage.setItem(key, JSON.stringify(review));
+  } catch {
+    return;
+  }
+};
 const post = async (body: object, signal?: AbortSignal) => {
   const url = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
   const response = await fetch('action' in body ? url : url + '/personal', {
@@ -62,6 +78,7 @@ const post = async (body: object, signal?: AbortSignal) => {
     body: JSON.stringify(body),
     signal,
   });
+  if (response.status === 409 && 'previewId' in body) tabPreview(null);
   if (!response.ok) throw new Error();
   return response;
 };
@@ -75,7 +92,7 @@ export const useMailSorting = (initial?: Status) => {
   const [request, setRequest] = useState<AbortController>();
   useEffect(() => () => request?.abort(), [request]);
   const [status, setStatus] = useState<Status | null | undefined>(initial);
-  const [preview, setPreview] = useState<Review | null | 'cancelled'>();
+  const [preview, setPreview] = useState<Review | null | Reset>();
   const [partial, setPartial] = useState(0);
   const read = async (account?: Status, keep = 0) => {
     setPartial(0);
@@ -86,6 +103,18 @@ export const useMailSorting = (initial?: Status) => {
     const state = account ?? (await load(signal));
     if (signal.aborted) return;
     setStatus(state);
+    const saved =
+      account || !state?.account || state.plan ? null : tabPreview();
+    if (
+      saved?.previewId &&
+      saved.account === state?.account &&
+      saved.automatic === state?.automatic &&
+      saved.readAt &&
+      Date.now() - saved.readAt < 600_000 &&
+      [saved.mails, saved.labels, saved.unasked].every(Array.isArray)
+    )
+      return setPreview(saved);
+    if (state) tabPreview(null);
     if (!keep) setPreview(undefined);
     if (!state?.account || state.plan) return;
     const review: Review = { labels: [], mails: [], unasked: [] };
@@ -113,7 +142,11 @@ export const useMailSorting = (initial?: Status) => {
           else Object.assign(review, fields);
         }
       }
-      if (!review.previewId) throw new Error();
+      if (signal.aborted || rest || !review.previewId) throw new Error();
+      const { account, automatic } = state;
+      if (!review.unread)
+        Object.assign(review, { account, automatic, readAt: Date.now() });
+      if (!frame) requestAnimationFrame(show);
     } catch {
       if (signal.aborted) return;
       if (mails.length || keep) setPartial(Math.max(keep, mails.length));
@@ -143,6 +176,8 @@ export const useMailSorting = (initial?: Status) => {
     const command = { action, account: status?.account, ...options };
     try {
       let result = await send<Status & { url?: string }>(command, signal);
+      const reset = action !== 'correct' && action !== 'save';
+      if (reset) tabPreview(null);
       if (result.url) {
         location.assign(result.url);
         return false;
@@ -160,8 +195,8 @@ export const useMailSorting = (initial?: Status) => {
         setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
-      if (['save', 'stop', 'correct'].includes(action)) setStatus(result);
-      else void read(result);
+      if (reset) clear('refresh');
+      setStatus(result);
       return true;
     } catch {
       if (signal?.aborted) return false;
@@ -175,12 +210,13 @@ export const useMailSorting = (initial?: Status) => {
       setBusy(false);
     }
   };
-  const cancelRead = () => {
+  const clear = (reason: Reset) => {
     request?.abort();
     setRequest(new AbortController());
-    setPreview('cancelled');
+    setPreview(reason);
   };
   const retry = () => read(status ?? undefined, partial);
+  const cancelRead = () => clear('cancelled');
   const actions = { run, retry, partial, cancelRead, setDialog };
   return { status, busy, notice, preview, dialog, ...actions };
 };

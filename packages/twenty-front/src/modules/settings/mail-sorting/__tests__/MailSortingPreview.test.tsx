@@ -120,7 +120,15 @@ it('moves without opening, filters labels and advances to the next decision', as
 });
 
 jest.mock('@/settings/components/layout/SettingsPageLayout', () => ({
-  SettingsPageLayout: ({ children }: React.PropsWithChildren) => children,
+  SettingsPageLayout: ({
+    children,
+    actionButton,
+  }: React.PropsWithChildren<{ actionButton: React.ReactNode }>) => (
+    <>
+      {actionButton}
+      {children}
+    </>
+  ),
 }));
 jest.mock('@/ui/utilities/state/jotai/hooks/useAtomStateValue', () => ({
   useAtomStateValue: () => ({
@@ -163,11 +171,13 @@ const stream = () => {
     },
   };
 };
-const visit = () => {
+const visit = (account = 'seller', automatic = false) => {
   const read = stream();
   const fetch = jest
     .fn()
-    .mockResolvedValueOnce(response({ account: 'seller', available: true }))
+    .mockResolvedValueOnce(
+      response({ account, available: true, automatic, canLabel: true }),
+    )
     .mockResolvedValueOnce(read.response);
   Object.assign(globalThis, { fetch });
   const page = render(<SettingsMailSorting />, { reactStrictMode: true });
@@ -284,3 +294,181 @@ it('cancels the current stream when leaving mid-read', async () => {
   expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
   read.fail(true);
 });
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  sessionStorage.clear();
+});
+const cached = 'mail-sorting.preview';
+const complete = async (automatic = false) => {
+  const view = visit('seller', automatic);
+  view.read.start();
+  view.read.rows(0, 15);
+  view.read.finish();
+  await shows('Refresh');
+  return view;
+};
+const calls = (fetch: jest.Mock) =>
+  fetch.mock.calls.map(([, init]) => JSON.parse(init.body).action ?? 'preview');
+
+it('uses one status and no preview on reload, ignores focus and makes one new read on Refresh', async () => {
+  (await complete()).page.unmount();
+  const now = Date.now();
+  jest.spyOn(Date, 'now').mockReturnValue(now + 180_000);
+  const { fetch, read } = visit();
+  await shows('Read 3 min ago');
+  expect(button(/^Inbox 15$/)).toBeVisible();
+  expect(button(/^Taskboard.*Order test devices/)).toBeVisible();
+  window.dispatchEvent(new Event('focus'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(calls(fetch)).toEqual(['status']);
+  await userEvent.setup().click(button('Refresh'));
+  read.start();
+  read.rows(0, 2);
+  await shows('Reading your mail · 2 of 15');
+  expect(calls(fetch)).toEqual(['status', 'preview']);
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});
+it.each(['expired', 'another account', 'malformed', 'sorting changed'])(
+  'reads once when saved mail is %s',
+  async (reason) => {
+    (await complete()).page.unmount();
+    if (reason === 'expired')
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+    if (reason === 'malformed') sessionStorage.setItem(cached, '{');
+    const { fetch } = visit(
+      reason === 'another account' ? 'other' : 'seller',
+      reason === 'sorting changed',
+    );
+    await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
+    expect(sessionStorage.getItem(cached)).toBeNull();
+  },
+);
+it('keeps corrections through reload without another read', async () => {
+  const user = userEvent.setup();
+  const { page, fetch } = await complete();
+  await user.click(button(/^Change label for .*Order test devices/));
+  await user.click(await customer());
+  await shows('Labelled Customers');
+  const before = button(/^Customers/).textContent;
+  page.unmount();
+  expect(calls(fetch)).toEqual(['status', 'preview']);
+  const next = visit();
+  await shows('Refresh');
+  expect(button(/^Customers/)).toHaveTextContent(before ?? '');
+  await user.click(button(/^Customers/));
+  expect(button(/^Taskboard.*Order test devices/)).toBeVisible();
+  expect(calls(next.fetch)).toEqual(['status']);
+});
+it.each([false, true])(
+  'does not keep a read with omitted mail or an interrupted stream (failed %s)',
+  async (failed) => {
+    const { read, page } = visit();
+    read.start();
+    read.rows(0, 12);
+    if (failed) read.fail(false);
+    else read.finish(3);
+    await shows(
+      failed ? /Could not read the rest/ : /3 mails could not be read/,
+    );
+    page.unmount();
+    expect(sessionStorage.getItem(cached)).toBeNull();
+    const { fetch } = visit();
+    await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
+  },
+);
+it.each(['getItem', 'setItem', 'removeItem'] as const)(
+  'still shows a complete preview if storage throws on %s',
+  async (method) => {
+    jest.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+    const { fetch } = await complete();
+    expect(button(/^Inbox 15$/)).toBeVisible();
+    expect(calls(fetch)).toEqual(['status', 'preview']);
+  },
+);
+it('forgets a rejected preview without an automatic retry', async () => {
+  const { fetch } = await complete(true);
+  fetch
+    .mockResolvedValueOnce({ ok: false, status: 409 })
+    .mockResolvedValueOnce(
+      response({ account: 'seller', available: true, automatic: true }),
+    );
+  const user = userEvent.setup();
+  await user.click(button(/^Change label for .*Order test devices/));
+  await user.click(await customer());
+  await shows(/Could not complete the request/);
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  expect(calls(fetch)).toEqual(['status', 'preview', 'correct', 'status']);
+});
+it('drops the preview after starting sorting and waits for Refresh', async () => {
+  const { fetch } = await complete();
+  fetch.mockResolvedValueOnce(
+    response({ account: 'seller', available: true, automatic: true }),
+  );
+  const user = userEvent.setup();
+  await user.click(button('Turn on sorting'));
+  await user.click(button('Turn on'));
+  await shows(/Sorting saved/);
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  expect(calls(fetch)).toEqual(['status', 'preview', 'start']);
+  expect(button('Refresh')).toBeVisible();
+});
+
+it('re-decides saved settings from evidence and keeps the new list without another read', async () => {
+  const user = userEvent.setup();
+  const { page, fetch } = await complete(true);
+  const review = getExampleReview();
+  const changed = {
+    ...review,
+    mails: review.mails.map((m) => ({ ...m, labels: ['kunder'] })),
+  };
+  fetch
+    .mockResolvedValueOnce(response(changed))
+    .mockResolvedValueOnce(response(changed))
+    .mockResolvedValueOnce(
+      response({ account: 'seller', available: true, automatic: true }),
+    );
+  await user.click(button('Edit Customers'));
+  await user.type(screen.getByLabelText('Label name'), ' 2');
+  await waitFor(() => expect(button('Done')).toBeEnabled());
+  await user.click(button('Done'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(calls(fetch)).toEqual([
+    'status',
+    'preview',
+    'decide',
+    'decide',
+    'save',
+  ]);
+  expect(JSON.parse(fetch.mock.calls[2][1].body).mails).toEqual(
+    review.mails.map((m) => m.evidence),
+  );
+  page.unmount();
+  const next = visit('seller', true);
+  await shows('Refresh');
+  expect(button(/^Customers 2 15$/)).toBeVisible();
+  expect(calls(next.fetch)).toEqual(['status']);
+});
+it.each(['Pause sorting', 'Disconnect Gmail'])(
+  'forgets saved mail on %s and does not re-read',
+  async (action) => {
+    const user = userEvent.setup();
+    const { fetch } = await complete(true);
+    const disconnect = action === 'Disconnect Gmail';
+    fetch.mockResolvedValueOnce(
+      response({ available: true, account: disconnect ? undefined : 'seller' }),
+    );
+    await user.click(button('seller'));
+    await user.click(await screen.findByText(action));
+    await user.click(button(action));
+    await shows(disconnect ? 'Connect Gmail' : 'Refresh');
+    await waitFor(() => expect(sessionStorage.getItem(cached)).toBeNull());
+    expect(calls(fetch)).toEqual([
+      'status',
+      'preview',
+      disconnect ? 'disconnect' : 'stop',
+    ]);
+  },
+);

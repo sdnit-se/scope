@@ -89,6 +89,13 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const { partial, retry, cancelRead } = controls;
   const { unread = 0, total = 0 } = initial;
   const received = rows.length;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.floor((now - (initial.readAt ?? now)) / 60000);
+  const age = minutes > 0 ? t`Read ${minutes} min ago` : t`Read just now`;
   const reading = !initial.previewId && !!status?.account;
   const example = !initial.previewId && !reading;
   const live = status?.automatic;
@@ -138,7 +145,8 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   });
   const choices = rows.filter((m) => available(m) && m.labels.length > 0);
   const enabled = status?.available && labels.some((l) => l.on);
-  const disabled = busy || waiting || !!draft || !!error || !enabled;
+  const changing = busy || waiting || !!draft;
+  const disabled = changing || !!error || !enabled;
   const start = async () => {
     if (example) return run('connect');
     if (!review.unasked.length || (await check())) setDialog('start');
@@ -266,6 +274,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
               : live
                 ? t`Sorting is on. Label choices change Gmail immediately.`
                 : t`This is a preview. Nothing has changed in Gmail.`}
+          {initial.readAt && <small>{age}</small>}
           {unread > 0 && (
             <small>
               {unread === 1
@@ -284,6 +293,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           <Button onClick={partial ? retry : cancelRead}>
             {partial ? t`Try again` : t`Cancel`}
           </Button>
+        )}
+        {initial.previewId && (
+          <Button disabled={changing} onClick={retry}>{t`Refresh`}</Button>
         )}
         {!reading && !live && startButton}
         <Button

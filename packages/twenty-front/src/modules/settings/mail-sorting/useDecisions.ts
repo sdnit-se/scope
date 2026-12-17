@@ -1,11 +1,12 @@
 import { t } from '@lingui/core/macro';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { defaults, descriptions } from './getExampleReview';
 import {
   type Review,
   type Label,
   type Controls,
   type Mail,
+  tabPreview,
   send,
 } from './useMailSorting';
 
@@ -26,7 +27,8 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       return { key, name: standard[key]?.name ?? name, on, action };
     });
   const [draft, setDraft] = useState<Label>();
-  const [changes, setChanges] = useState<Mail[]>([]);
+  const corrections = initial.mails.filter((m) => m.corrected);
+  const [changes, setChanges] = useState(corrections);
   const [offer, setOffer] = useState<{
     label: Label;
     sender?: string;
@@ -153,6 +155,12 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     );
     return { ...mail, labels, skipsInbox: false, corrected: true };
   });
+  const keep = useEffectEvent(() => {
+    if (!initial.readAt || draft || error || pending) return;
+    const config = savedLabels ? { ...initial.config, labels } : initial.config;
+    tabPreview({ ...initial, ...review, config, mails: rows });
+  });
+  useEffect(() => keep(), [initial, updated, changes, savedLabels]);
   const teach = async () => {
     if (!offer?.sender) return;
     const { label, sender } = offer;

@@ -49,7 +49,11 @@ const Page = ({ enabled }: { enabled: boolean }) => {
               : t`Could not read your mail. Nothing changed in Gmail.`}
           <Button onClick={retry}>{t`Try again`}</Button>
         </div>
-      ) : status.plan ? null : review ? (
+      ) : status.plan ? null : review === 'refresh' ? (
+        <div className={feedback}>
+          <Button onClick={retry}>{t`Refresh`}</Button>
+        </div>
+      ) : review ? (
         <MailSortingPreview review={review} controls={controls} />
       ) : (
         <div className={feedback} aria-busy="true">
