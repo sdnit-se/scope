@@ -1,6 +1,14 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Test } from '@nestjs/testing';
+import { CustomPermissionGuard } from 'src/engine/guards/custom-permission.guard';
+import { MailSortingStore } from './mail-sorting.store';
+import { CacheLockService } from 'src/engine/core-modules/cache-lock/cache-lock.service';
+import { createHash, randomUUID } from 'node:crypto';
+import Redis from 'ioredis';
+import RedisMock from 'ioredis-mock';
 import { EventEmitter } from 'node:events';
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { google } from 'googleapis';
 import { z } from 'zod';
 import { MailSortingService } from './mail-sorting.service';
@@ -25,14 +33,15 @@ const label = {
   key: 'project',
   name: 'Project',
   on: true,
-  action: 'label',
-  ask: 'Rollout',
+  action: 'label' as const,
+  ask: 'Project mail for project@example.test',
 };
 const config = { labels: [label] };
 const ids = ['one', 'two'];
 const mails = ids.map((id) => ({ mail: { id } }));
 const request = {
   action: 'start',
+  account,
   config,
   previewId,
   mails,
@@ -49,13 +58,21 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
     load: () => connection,
     owner: jest.fn(),
     save: jest.fn(),
+    forgetPreviews: jest.fn(),
     recorded: () => new Map(),
-    recall: () => ({ account, id: previewId, inbox: ids, ids }),
+    answers: async () => ({ known: {}, keep: jest.fn(), entries: {} }),
+    recall: () => ({
+      account,
+      id: previewId,
+      inbox: ids,
+      ids,
+      historyId: connection.historyId,
+    }),
   },
   google: { client: () => client, authorize },
   exclusive: (_: unknown, run: () => Promise<void>) => run(),
 });
-const standIn = (script: string, timeout?: number) => {
+const standIn = (script: string, timeout?: number, command = 'review') => {
   const binary =
     jest.requireActual<typeof import('node:child_process')>(
       'node:child_process',
@@ -71,7 +88,7 @@ const standIn = (script: string, timeout?: number) => {
     options: object,
     cb: () => void,
   ) => {
-    expect(args).toEqual(['review']);
+    expect(args).toEqual([command]);
     return binary.execFile(
       process.execPath,
       ['-e', script],
@@ -132,7 +149,21 @@ it('asks with the exact settings at start and uses server decisions or label-onl
     {},
     { ...request, choices: [{ ...choices[0], skipsInbox: true }] },
   );
-  expect(sortera).toHaveBeenLastCalledWith({ config, mails, ask: true });
+  expect(sortera).toHaveBeenLastCalledWith({
+    config,
+    mails,
+    ask: true,
+    client,
+    account,
+  });
+  jest.mocked(sortera).mockResolvedValueOnce({
+    labels: [],
+    unasked: [],
+    mails: [],
+  });
+  Object.assign(service.store, { remember: jest.fn() });
+  await service.command({}, { ...request, action: 'decide', ask: false });
+  expect(sortera).toHaveBeenLastCalledWith({ config, mails, ask: false });
   expect(authorize.mock.calls[0][2]).toEqual({
     account,
     config,
@@ -141,30 +172,577 @@ it('asks with the exact settings at start and uses server decisions or label-onl
   });
 });
 
-it('shows the first eight without replacing the preview used for decisions', async () => {
-  const { MailSortingController } =
-    await import('../controllers/mail-sorting.controller');
-  const engine = jest
-    .mocked(sortera)
-    .mockResolvedValue({ mails: [], labels: [], unasked: [] });
-  const remember = jest.fn().mockResolvedValue(previewId);
-  const controller = Object.assign(
-    Object.create(MailSortingController.prototype),
+it.each(['start', 'decide', 'correct'])(
+  'refuses %s made under another account before using the mailbox',
+  async (action) => {
+    const engine = jest.mocked(sortera).mockClear();
+    const client = jest
+      .spyOn(service.google, 'client')
+      .mockImplementation(() => {
+        throw new Error('unexpected mailbox');
+      });
+    try {
+      await expect(
+        service.command(
+          {},
+          {
+            ...request,
+            action,
+            account: 'other@example.test',
+            id: ids[0],
+            labels: ['project'],
+          },
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(engine).not.toHaveBeenCalled();
+      expect(client).not.toHaveBeenCalled();
+    } finally {
+      client.mockRestore();
+    }
+  },
+);
+it.each([false, true])(
+  'keeps decisions offline for a future-only or entirely manual start (include %s)',
+  async (include) => {
+    const manual = include ? { one: ['project'], two: ['project'] } : {};
+    const engine = jest.mocked(sortera).mockResolvedValueOnce({
+      labels: [],
+      unasked: [],
+      mails: ids.map((id) => ({
+        id,
+        labels: [],
+        skipsInbox: true,
+        inInbox: true,
+        evidence: {},
+      })),
+    });
+    await service.command({}, { ...request, include, manual });
+    expect(engine).toHaveBeenLastCalledWith({ config, mails, ask: true });
+    expect(authorize.mock.lastCall?.[2].choices).toHaveLength(include ? 2 : 0);
+  },
+);
+const seen = {
+  who: 'vendor',
+  what: 'newsletter',
+  p_who: 0.9,
+  p_what: 0.8,
+  needs_me: 0.2,
+  now: 0.1,
+  money: 0.1,
+  recruiting: 0.2,
+  many: 0.95,
+};
+const answers = { [label.ask]: 0.75 };
+const evidence = {
+  model: 'clef',
+  seen: { ...seen, subject: 'private subject' },
+  answers: { ...answers, 'private@example.test': 0.1 },
+  facts: { sender: 'correspondent', company: 'private company' },
+  mail: {
+    snippet: 'private text',
+    from_address: 'private@example.test',
+    from_name: 'private name',
+  },
+};
+const known = { model: 'clef', seen, answers, wrote: true };
+
+describe('personal preview isolation', () => {
+  const owner = { userWorkspaceId: randomUUID(), workspaceId: randomUUID() };
+  const key = 'sortera:' + owner.userWorkspaceId + ':seen';
+  const port = process.env.MAIL_SORTING_TEST_REDIS_PORT;
+  let redis: Redis;
+  beforeAll(() => {
+    jest.useRealTimers();
+    redis = port ? new Redis(Number(port), '127.0.0.1') : new RedisMock();
+  });
+  const personal = {
+    ...connection,
+    scope: 'readonly' as const,
+    refreshToken: 'fixture',
+    connectionId: randomUUID(),
+  };
+  let current:
+    | (Omit<typeof personal, 'historyId'> & { historyId?: string })
+    | undefined;
+  const store: MailSortingStore = Object.assign(
+    Object.create(MailSortingStore.prototype),
     {
-      store: { ...service.store, remember },
-      mailbox: () => ({ client, handle: account }),
+      redis: { getClient: () => redis },
+      owner: () => owner,
+      load: async () => current && { ...current },
+      members: { sql: async () => [] },
+      recorded: async () => new Map(),
     },
   );
-  const read = (limit?: number) =>
-    controller.preview({}, 'seller', 'personal', limit, { once: jest.fn() });
-  expect((await read(8)).previewId).toBeUndefined();
-  expect(engine).toHaveBeenLastCalledWith(
-    expect.objectContaining({ limit: 8 }),
-    expect.any(AbortSignal),
+  const other = 'other@example.test';
+  const otherId = randomUUID();
+  let linked = true;
+  const preview = async (
+    accountId = 'personal',
+    during?: () => Promise<void>,
+    closeAtCommit: boolean | 'submitted' = false,
+    locks?: CacheLockService,
+  ) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const parts: string[] = [];
+    const response = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      set: jest.fn(),
+      write(line: string) {
+        this.headersSent = true;
+        parts.push(line);
+      },
+      end(line?: string) {
+        if (line) parts.push(line);
+      },
+    });
+    const controller = Object.assign(
+      Object.create(MailSortingController.prototype),
+      {
+        store,
+        google: { client: () => client },
+        connected: { getClient: () => client },
+        accounts: {
+          findOne: () =>
+            linked && {
+              id: otherId,
+              handle: other,
+              scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+            },
+        },
+        sorting: locks
+          ? Object.assign(Object.create(MailSortingService.prototype), {
+              locks,
+            })
+          : {
+              exclusive: async (_: unknown, run: () => Promise<void>) => {
+                if (closeAtCommit === true) response.emit('close');
+                return run();
+              },
+            },
+      },
+    );
+    if (closeAtCommit === 'submitted') {
+      const remember = store.remember.bind(store);
+      jest.spyOn(store, 'remember').mockImplementationOnce((...args) => {
+        const submitted = remember(...args);
+        response.emit('close');
+        return submitted;
+      });
+    }
+    let input: object | undefined;
+    jest.mocked(sortera).mockImplementationOnce(async (request, _, emit) => {
+      input = request;
+      if (!emit) throw new Error('expected stream');
+      await emit({ labels: [] });
+      await emit({ ids });
+      for (const id of ids) {
+        await emit({
+          mail: {
+            id,
+            labels: [],
+            inInbox: true,
+            skipsInbox: false,
+            evidence:
+              id === 'one'
+                ? evidence
+                : { ...evidence, facts: { sender: 'unknown' } },
+          },
+        });
+        if (id === 'one') await during?.();
+      }
+      await emit({ unasked: [], unread: 0 });
+    });
+    await controller.preview({}, owner.userWorkspaceId, accountId, response);
+    return {
+      input,
+      last: parts.length ? JSON.parse(parts[parts.length - 1]) : undefined,
+    };
+  };
+  beforeEach(() => {
+    current = { ...personal };
+    linked = true;
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await store.disconnect(owner);
+  });
+  afterAll(() => {
+    redis.disconnect();
+    jest.useFakeTimers();
+  });
+
+  it.each([
+    { account: other, automatic: true },
+    { account, automatic: false },
+  ])('refuses a switch between status and preview (%j)', async (expected) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const controller = Object.assign(
+      Object.create(MailSortingController.prototype),
+      {
+        store,
+        mailbox: () => ({ client, handle: account, connection: personal }),
+      },
+    );
+    const engine = jest.mocked(sortera).mockClear();
+    await expect(
+      controller.preview(
+        {},
+        owner.userWorkspaceId,
+        'personal',
+        new EventEmitter(),
+        expected,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(engine).not.toHaveBeenCalled();
+  });
+  it('only reuses answers on the original personal connection, even with overlapping mail ids', async () => {
+    await preview();
+    const saved = await redis.hgetall(key);
+    const second = await preview(otherId);
+    expect(second.input).not.toHaveProperty('known', expect.anything());
+    expect(second.input).not.toHaveProperty('config', expect.anything());
+    expect(await redis.hgetall(key)).toEqual(saved);
+    expect((await preview()).input).toMatchObject({ known: { one: known } });
+    current = { ...personal, connectionId: randomUUID() };
+    expect((await preview()).input).toMatchObject({ known: {} });
+    current = { ...current, account: other };
+    expect((await preview()).input).toMatchObject({ known: {} });
+  });
+  it('cannot replace the personal preview if the linked account disappears during a read', async () => {
+    const first = await preview();
+    const saved = await redis.hgetall(key);
+    const result = await preview(otherId, async () => {
+      linked = false;
+    });
+    expect(result.last).toEqual({ failed: true });
+    expect(await redis.hgetall(key)).toEqual(saved);
+    expect(
+      (await store.recall(owner, 'preview', first.last.previewId))?.id,
+    ).toBe(first.last.previewId);
+  });
+  it('stores scores with hashed descriptions and positive correspondence at completion', async () => {
+    const result = await preview('personal', async () => {
+      expect(await redis.exists(key)).toBe(0);
+    });
+    expect(result.last.previewId).toBeDefined();
+    const saved = Object.values(await redis.hgetall(key)).map((value) =>
+      JSON.parse(value),
+    );
+    const digest = createHash('sha256').update(label.ask).digest('hex');
+    const stored = { model: 'clef', seen, answers: { [digest]: 0.75 } };
+    const keys = await redis.keys('sortera:' + owner.userWorkspaceId + ':*');
+    for (const name of keys) {
+      const raw =
+        (await redis.type(name)) === 'hash'
+          ? await redis.hgetall(name)
+          : (await redis.type(name)) === 'set'
+            ? await redis.smembers(name)
+            : await redis.get(name);
+      expect(JSON.stringify([name, raw])).not.toContain('project@example.test');
+      expect(JSON.stringify([name, raw])).not.toContain(label.ask);
+    }
+    expect(saved).toEqual(
+      expect.arrayContaining([{ ...stored, wrote: true }, stored]),
+    );
+    expect(saved).toHaveLength(2);
+    expect(await redis.ttl(key)).toBeGreaterThan(29 * 86400);
+    await store.disconnect(owner);
+    expect(await redis.keys('sortera:' + owner.userWorkspaceId + ':*')).toEqual(
+      [],
+    );
+  });
+  it('restores scores only through the current label descriptions', async () => {
+    await preview();
+    current = {
+      ...personal,
+      config: { labels: [{ ...label, ask: 'Another description' }] },
+    };
+    const next = await preview();
+    expect(next.input).toMatchObject({
+      known: { one: { ...known, answers: {} } },
+    });
+    expect(JSON.stringify(next.input)).not.toContain(label.ask);
+  });
+  it.each([false, true])(
+    'publishes neither answers nor a preview after disconnect (reconnected %s)',
+    async (reconnect) => {
+      await preview();
+      const result = await preview('personal', async () => {
+        await store.disconnect(owner);
+        current = reconnect
+          ? { ...personal, connectionId: randomUUID() }
+          : undefined;
+      });
+      expect(await redis.hgetall(key)).toEqual({});
+      expect(
+        await redis.keys('sortera:' + owner.userWorkspaceId + ':*'),
+      ).toEqual([]);
+      expect(result.last).toEqual({ failed: true });
+    },
   );
-  expect(remember).not.toHaveBeenCalled();
-  expect((await read()).previewId).toBe(previewId);
-  expect(remember).toHaveBeenCalledTimes(1);
+  it('preserves the prior preview when the browser leaves before commit', async () => {
+    const first = await preview();
+    await preview('personal', undefined, true);
+    expect(
+      (await store.recall(owner, 'preview', first.last.previewId))?.id,
+    ).toBe(first.last.previewId);
+  });
+  it('keeps an issued preview usable when the browser leaves during the final Redis write', async () => {
+    const first = await preview();
+    const id = first.last.previewId;
+    const aborted = await preview('personal', undefined, 'submitted');
+    expect((await store.recall(owner, 'preview', id))?.id).toBe(id);
+    expect(aborted.last).not.toHaveProperty('previewId');
+    const keys = await redis.keys(
+      'sortera:' + owner.userWorkspaceId + ':preview:*',
+    );
+    expect(keys).toHaveLength(1);
+    expect(await redis.ttl(keys[0])).toBeGreaterThan(890);
+  });
+  it('waits out six seconds of member lock contention without another read', async () => {
+    let elapsed = 0;
+    const locks = Object.assign(Object.create(CacheLockService.prototype), {
+      cacheStorageService: {
+        acquireLock: async () => (elapsed < 6000 ? undefined : 'test'),
+        releaseLock: async () => true,
+      },
+      delay: async (ms: number) => {
+        elapsed += ms;
+        if (port) await new Promise((resolve) => setTimeout(resolve, ms));
+      },
+    });
+    const engine = jest.mocked(sortera).mockClear();
+    const result = await preview('personal', undefined, false, locks);
+    expect(result.last.previewId).toBeDefined();
+    expect(elapsed).toBe(6000);
+    expect(engine).toHaveBeenCalledTimes(1);
+    expect(await redis.hlen(key)).toBe(2);
+  }, 15000);
+  it.each([undefined, '42'])(
+    'refuses start if another tab changed the cursor from %s during the read',
+    async (historyId) => {
+      current = { ...personal, historyId };
+      const stale = await preview('personal', async () => {
+        current = { ...personal, historyId: '43' };
+      });
+      const sorting = Object.assign(
+        Object.create(MailSortingService.prototype),
+        { store, google: { authorize } },
+      );
+      const engine = jest.mocked(sortera).mockClear();
+      await expect(
+        sorting.command(owner, {
+          ...request,
+          previewId: stale.last.previewId,
+          future: false,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(engine).not.toHaveBeenCalled();
+      expect(current?.historyId).toBe('43');
+    },
+  );
+});
+
+describe('streaming a mail preview', () => {
+  const mail = {
+    id: 'one',
+    labels: [],
+    inInbox: true,
+    skipsInbox: true,
+    evidence,
+  };
+  const rows = [
+    { labels: [] },
+    { ids: [...ids, 'missing'] },
+    { mail },
+    { mail: { ...mail, id: 'two' } },
+  ];
+  const end = { unasked: [], unread: 1 };
+  const print = (parts: object[]) =>
+    parts
+      .map(
+        (part) => 'console.log(' + JSON.stringify(JSON.stringify(part)) + ');',
+      )
+      .join('\n');
+  const start = async (script: string) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const [guard] = Reflect.getMetadata(GUARDS_METADATA, MailSortingController);
+    const module = await Test.createTestingModule({
+      controllers: [MailSortingController],
+    })
+      .overrideGuard(guard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(CustomPermissionGuard)
+      .useValue({ canActivate: () => true })
+      .useMocker(() => ({}))
+      .compile();
+    const cache = { known: { one: known }, keep: jest.fn(), entries: {} };
+    const remember = jest.fn().mockResolvedValue(previewId);
+    const recorded = jest
+      .fn()
+      .mockResolvedValue(new Map([['one', ['project']]]));
+    const owner = { userWorkspaceId: 'seller', workspaceId: 'workspace' };
+    const store = {
+      ...service.store,
+      owner: () => owner,
+      answers: () => cache,
+      recorded,
+      remember,
+    };
+    Object.assign(module.get(MailSortingController), {
+      store,
+      sorting: service,
+      mailbox: () => ({ client, handle: account, connection }),
+    });
+    const app = module.createNestApplication();
+    app.use((req: object, _res: object, next: () => void) => {
+      Object.assign(req, {
+        workspace: { id: 'workspace' },
+        userWorkspaceId: 'seller',
+      });
+      next();
+    });
+    await app.listen(0, '127.0.0.1');
+    const expected = {
+      stream: true,
+      account,
+      config,
+      accessToken: 'fixture',
+      known: cache.known,
+    };
+    standIn(
+      `
+      const data=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+      require('node:assert/strict').deepEqual(data,${JSON.stringify(expected)});
+      ${script}`,
+      4000,
+    );
+    const response = await fetch(
+      (await app.getUrl()) + '/rest/metadata/mail-sorting/personal',
+      { method: 'POST' },
+    );
+    return { response, app, cache, remember, recorded, owner };
+  };
+  afterEach(() => jest.restoreAllMocks());
+  it('delivers lines over HTTP while the binary still waits and grants a preview only after exit', async () => {
+    const script = `
+      const timeout=setTimeout(()=>process.exit(2),3000);
+      process.once('SIGUSR2',()=>{clearTimeout(timeout);${print([end])}});
+      ${print(rows)}`;
+    const { response, app, cache, remember, recorded, owner } =
+      await start(script);
+    try {
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain(
+        'application/x-ndjson',
+      );
+      expect(response.headers.get('cache-control')).toContain('no-transform');
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let text = '';
+      while (text.split('\n').length < 5) {
+        const { value, done } = await reader.read();
+        expect(done).toBe(false);
+        text += value;
+      }
+      const child: ChildProcess = jest
+        .mocked(execFile)
+        .mock.results.slice(-1)[0].value;
+      expect(child.exitCode).toBeNull();
+      expect(remember).not.toHaveBeenCalled();
+      expect(child.kill('SIGUSR2')).toBe(true);
+      const lines = text
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(lines).toEqual([
+        { labels: [] },
+        { total: 3 },
+        {
+          mail: {
+            ...mail,
+            alreadySorted: true,
+            labels: ['project'],
+            skipsInbox: false,
+          },
+        },
+        { mail: { ...mail, id: 'two', alreadySorted: false } },
+      ]);
+      let last = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        last += value;
+      }
+      expect(JSON.parse(last)).toEqual({ ...end, previewId, config });
+      expect(recorded).toHaveBeenCalledTimes(1);
+      expect(recorded).toHaveBeenCalledWith(owner, [
+        { id: 'one' },
+        { id: 'two' },
+        { id: 'missing' },
+      ]);
+      expect(cache.keep).toHaveBeenCalledWith('one', evidence);
+      expect(remember).toHaveBeenCalledWith(
+        owner,
+        'preview',
+        {
+          account,
+          inbox: ['two'],
+          ids,
+          historyId: connection.historyId,
+        },
+        undefined,
+        cache.entries,
+      );
+    } finally {
+      await app.close();
+    }
+  }, 15000);
+  it.each([
+    print(rows),
+    print([...rows.slice(0, 2), { unasked: [], unread: 3 }]),
+    print([...rows, end]) + 'process.exitCode=2;',
+  ])('never grants an incomplete or failed read a preview', async (script) => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const { response, app, remember } = await start(script);
+    try {
+      expect((await response.text()).trim().split('\n').pop()).toEqual(
+        '{"failed":true}',
+      );
+      expect(warn).toHaveBeenCalled();
+      expect(remember).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+it('hands the mailbox to a decision that will change Gmail, and only then', async () => {
+  const actual = jest.requireActual<typeof import('./sortera')>('./sortera');
+  const echo =
+    "process.stdin.once('data',d=>console.log(JSON.stringify(Object.keys(JSON.parse(d)).sort())))";
+  standIn(echo, undefined, 'decide');
+  const decide = { config, mails, ask: true };
+  await expect(actual.sortera(decide)).resolves.toEqual([
+    'ask',
+    'config',
+    'mails',
+  ]);
+  await expect(actual.sortera({ ...decide, client, account })).resolves.toEqual(
+    ['accessToken', 'account', 'ask', 'config', 'mails'],
+  );
+  await expect(
+    actual.sortera({ ...decide, client: new google.auth.OAuth2(), account }),
+  ).rejects.toThrow(/^google-token$/);
+  jest.restoreAllMocks();
 });
 
 describe('mail sorting diagnostics', () => {
@@ -267,19 +845,12 @@ describe('mail sorting diagnostics', () => {
       Object.create(MailSortingController.prototype),
       {
         store: service.store,
-        mailbox: () => ({ client, handle: account }),
+        mailbox: () => ({ client, handle: account, connection }),
       },
     );
-    const mail = {
-      id: 'sample',
-      labels: [secret],
-      skipsInbox: false,
-      inInbox: true,
-      evidence: {},
-    };
-    jest.mocked(sortera).mockResolvedValueOnce({ ...review, mails: [mail] });
+    standIn(`console.log('${JSON.stringify({ labels: [{ key: secret }] })}');`);
     const read = () =>
-      controller.preview({}, 'seller', 'personal', 8, new EventEmitter());
+      controller.preview({}, 'seller', 'personal', new EventEmitter());
     await expect(read()).rejects.toEqual(new ServiceUnavailableException());
     const dynamic = z
       .record(z.string(), z.number())
@@ -289,7 +860,7 @@ describe('mail sorting diagnostics', () => {
     warnFailure('settings', { response: { status: 403, body: secret } });
     warnFailure('settings', { response: { status: secret } });
     expect(warn.mock.calls).toEqual([
-      ['Mail sorting preview failed: schema mails.0.labels.0'],
+      ['Mail sorting preview failed: schema'],
       ['Mail sorting settings failed: schema'],
       ['Mail sorting settings failed: store'],
       ['Mail sorting settings failed: gmail-write 403'],
@@ -333,7 +904,7 @@ describe('mail sorting diagnostics', () => {
       Object.create(MailSortingController.prototype),
       {
         store: service.store,
-        mailbox: () => ({ client, handle: account }),
+        mailbox: () => ({ client, handle: account, connection }),
       },
     );
     const warn = diagnostics();
@@ -344,7 +915,7 @@ describe('mail sorting diagnostics', () => {
       throw new Error('abandoned');
     });
     await expect(
-      controller.preview({}, 'seller', 'personal', 8, response),
+      controller.preview({}, 'seller', 'personal', response),
     ).resolves.toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
   });

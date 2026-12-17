@@ -1,5 +1,6 @@
 import { ForbiddenException, Logger } from '@nestjs/common';
 import { execFile } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { type Auth } from 'googleapis';
 import { z } from 'zod';
 
@@ -70,6 +71,15 @@ export const reviewSchema = z.object({
     )
     .max(200),
 });
+const previewLine = z.union([
+  reviewSchema.pick({ labels: true }),
+  z.object({ ids: z.array(selection.shape.id).max(200) }),
+  z.object({ mail: reviewSchema.shape.mails.element }),
+  z.object({
+    unasked: reviewSchema.shape.unasked,
+    unread: z.int().nonnegative(),
+  }),
+]);
 export const updatesSchema = z.object({
   historyId: z.string().regex(/^\d+$/),
   mails: z.array(selection),
@@ -157,37 +167,52 @@ export const sortera = async (
         account: string;
         config?: Config;
         since?: string;
-        limit?: number;
+        known?: object;
       }
-    | { config: Config; mails: object[]; ask?: boolean },
+    | {
+        config: Config;
+        mails: object[];
+        ask?: boolean;
+        client?: Auth.OAuth2Client;
+        account?: string;
+      },
   signal?: AbortSignal,
+  receive?: (line: z.infer<typeof previewLine>) => Promise<void>,
 ): Promise<unknown> => {
   if (signal?.aborted) throw new SorteraError('aborted');
   const { SORTERA_ACCOUNT_ID, SORTERA_TOKEN_FILE } = process.env;
   if (!SORTERA_ACCOUNT_ID || !SORTERA_TOKEN_FILE)
     throw new SorteraError('sortera: unreadable reason');
-  const review = 'client' in request;
+  const review = !('mails' in request);
   let refused = false;
-  const input = review
-    ? {
-        account: request.account,
-        config: request.config,
-        since: request.since,
-        limit: request.limit,
-        accessToken: await request.client.getAccessToken().then(
-          ({ token }) => token,
-          (error) => {
-            refused = invalidGrant.safeParse(error).success;
-            return null;
-          },
-        ),
-      }
-    : request;
+  // A decision that is about to change Gmail brings the mailbox along, so sent mail is checked again.
+  const accessToken = request.client
+    ? await request.client.getAccessToken().then(
+        ({ token }) => token,
+        (error) => {
+          refused = invalidGrant.safeParse(error).success;
+          return null;
+        },
+      )
+    : undefined;
+  const { account, config } = request;
+  const input =
+    'mails' in request
+      ? { config, mails: request.mails, ask: request.ask, account, accessToken }
+      : {
+          account,
+          config,
+          since: request.since,
+          known: request.known,
+          stream: receive ? true : undefined,
+          accessToken,
+        };
   if (signal?.aborted) throw new SorteraError('aborted');
-  if ('accessToken' in input && !input.accessToken)
+  if (request.client && !accessToken)
     throw new SorteraError(refused ? 'google-refused' : 'google-token');
   // Keep the Google token off the command line and pass no other server secrets.
   return new Promise((resolve, reject) => {
+    let pending = Promise.resolve();
     const child = execFile(
       '/usr/local/bin/sortera',
       [review ? 'review' : 'decide'],
@@ -201,7 +226,8 @@ export const sortera = async (
         maxBuffer: 8 * 1024 * 1024,
       },
       (error, stdout, stderr) => {
-        const fail = (reason: string) => reject(new SorteraError(reason));
+        const fail = (reason: string) =>
+          void pending.then(() => reject(new SorteraError(reason)), reject);
         if (signal?.aborted) return fail('aborted');
         const lines = stderr.trimEnd().split('\n');
         if (error) {
@@ -220,12 +246,30 @@ export const sortera = async (
           if (reason)
             logger.warn('Mail sorting left out mail: sortera: ' + reason);
         try {
-          resolve(JSON.parse(stdout));
+          resolve(receive ? pending : JSON.parse(stdout));
         } catch {
           fail('output');
         }
       },
     );
+    if (receive && child.stdout) {
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        pending = pending.then(() => {
+          if (signal?.aborted) throw new SorteraError('aborted');
+          let data: unknown;
+          try {
+            data = JSON.parse(line);
+          } catch {
+            throw new SorteraError('output');
+          }
+          return receive(previewLine.parse(data));
+        });
+        void pending.catch((error) => {
+          reject(error);
+          child.kill();
+        });
+      });
+    }
     child.stdin?.on('error', () => undefined);
     child.stdin?.end(JSON.stringify(input));
   });

@@ -47,15 +47,22 @@ const Page = ({ enabled }: { enabled: boolean }) => {
             : review === 'cancelled'
               ? t`Preview cancelled.`
               : t`Could not read your mail. Nothing changed in Gmail.`}
-          <Button onClick={retry}>{t`Try again`}</Button>
+          <Button onClick={retry}>
+            {review === null ? t`Refresh` : t`Try again`}
+          </Button>
         </div>
-      ) : status.plan ? null : review ? (
+      ) : status.plan ? null : review === 'refresh' ? (
+        <div className={feedback}>
+          <Button onClick={retry}>{t`Refresh`}</Button>
+        </div>
+      ) : review ? (
         <MailSortingPreview review={review} controls={controls} />
       ) : (
-        <div className={feedback}>
-          {t`Reading recent mail. This can take a minute. Nothing changes in Gmail.`}
+        <div className={feedback} aria-busy="true">
           <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>
-          <Skeleton layout="block" height={32} />
+          {Array.from({ length: 10 }, (_, index) => (
+            <Skeleton key={index} render={<p />} height={28} />
+          ))}
         </div>
       )}
       {(status?.plan || (dialog && dialog !== 'start')) && (
@@ -67,10 +74,8 @@ const Page = ({ enabled }: { enabled: boolean }) => {
 
 export const SettingsMailSorting = () => {
   const currentWorkspaceMember = useAtomStateValue(currentWorkspaceMemberState);
-  const clientConfigApiStatus = useAtomStateValue(clientConfigApiStatusState);
-  const enabled =
-    !!currentWorkspaceMember?.userWorkspaceId &&
-    !!clientConfigApiStatus.data?.clientConfig.isMailSortingConfigured;
-  const key = String(currentWorkspaceMember?.userWorkspaceId) + enabled;
-  return <Page key={key} enabled={enabled} />;
+  const { data } = useAtomStateValue(clientConfigApiStatusState);
+  const id = currentWorkspaceMember?.userWorkspaceId;
+  const enabled = !!id && !!data?.clientConfig.isMailSortingConfigured;
+  return <Page key={String(id) + enabled} enabled={enabled} />;
 };

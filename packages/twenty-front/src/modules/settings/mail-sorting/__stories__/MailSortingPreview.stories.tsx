@@ -26,3 +26,34 @@ export const Narrow: StoryObj = {
     }
   },
 };
+
+const PausedInbox = () => {
+  const controls = useMailSorting({
+    available: true,
+    account: 'seller@example.test',
+    automatic: false,
+    undoCount: 14,
+  });
+  const review = { ...getExampleReview(), total: 200 };
+  return (
+    <>
+      <MailSortingPreview controls={controls} review={review} />
+      <MailSortingPreview
+        controls={controls}
+        review={{ ...review, previewId: 'done', readAt: Date.now() }}
+      />
+    </>
+  );
+};
+
+export const PausedWithUndo: StoryObj = {
+  render: () => <PausedInbox />,
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready;
+    const [reading, finished] = canvasElement.querySelectorAll('header');
+    for (const width of [362, 390]) {
+      canvasElement.style.width = width + 'px';
+      await expect(finished.offsetHeight).toBe(reading.offsetHeight);
+    }
+  },
+};

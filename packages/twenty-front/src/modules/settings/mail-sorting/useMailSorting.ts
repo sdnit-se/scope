@@ -1,46 +1,66 @@
 import { t } from '@lingui/core/macro';
 import { useEffect, useState } from 'react';
+import { z } from 'zod';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
 
-export type Rule = { field: 'from' | 'to' | 'subject'; contains: string };
-export type Label = {
-  key: string;
-  name: string;
-  on: boolean;
-  action: 'label' | 'skipInbox';
-  when?: Rule[];
-  ask?: string;
-};
-export type Config = { labels: Label[]; model?: string };
-export type Mail = {
-  id: string;
-  threadId: string;
-  fromName: string;
-  fromAddress: string;
-  subject: string;
-  snippet: string;
-  date: string;
-  inInbox: boolean;
-  alreadySorted?: boolean;
-  labels: string[];
-  skipsInbox: boolean;
-  outcome: 'alone' | 'labelled' | 'undecided';
-  held: string | null;
-  why: {
-    who: string | null;
-    what: string | null;
-    by: Record<string, 'kind' | 'rule' | 'ask'>;
-  };
-  evidence: object;
-};
-export type Review = {
-  previewId?: string;
-  config?: Config;
-  labels: (Label & { canSkipInbox: boolean })[];
-  mails: Mail[];
-  unasked: string[];
-  unread?: number;
-};
+const text = z.string();
+const flag = z.boolean();
+const keys = z.array(text);
+const rule = z.object({
+  field: z.enum(['from', 'to', 'subject']),
+  contains: text,
+});
+const label = z.object({
+  key: text.min(1),
+  name: text,
+  on: flag,
+  action: z.enum(['label', 'skipInbox']),
+  when: z.array(rule).optional(),
+  ask: text.optional(),
+});
+const config = z.object({ labels: z.array(label), model: text.optional() });
+const mail = z.object({
+  id: text.min(1),
+  threadId: text,
+  fromName: text,
+  fromAddress: text,
+  subject: text,
+  snippet: text,
+  date: text,
+  inInbox: flag,
+  alreadySorted: flag.optional(),
+  corrected: flag.optional(),
+  labels: keys,
+  skipsInbox: flag,
+  outcome: z.enum(['alone', 'labelled', 'undecided']),
+  held: text.nullable(),
+  why: z.object({
+    who: text.nullable(),
+    what: text.nullable(),
+    by: z.record(text, z.enum(['kind', 'rule', 'ask'])),
+  }),
+  evidence: z.looseObject({ mail: z.looseObject({ id: text }) }),
+});
+const savedReview = z.object({
+  previewId: text.min(1),
+  readAt: z.int().positive(),
+  account: text.min(1),
+  automatic: flag,
+  config: config.optional(),
+  labels: z.array(label.extend({ canSkipInbox: flag })),
+  mails: z
+    .array(mail.refine((row) => row.id === row.evidence.mail.id))
+    .max(200),
+  unasked: keys,
+  unread: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+});
+export type Rule = z.infer<typeof rule>;
+export type Label = z.infer<typeof label>;
+export type Mail = z.infer<typeof mail>;
+type Saved = z.infer<typeof savedReview>;
+export type Review = Partial<Saved> &
+  Pick<Saved, 'labels' | 'mails' | 'unasked'>;
 export type Status = {
   available: boolean;
   account?: string;
@@ -51,56 +71,125 @@ export type Status = {
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
+type Reset = 'cancelled' | 'refresh';
 type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
-export const send = async <Result>(
-  body: object,
-  signal?: AbortSignal,
-): Promise<Result> => {
-  const url = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
-  const response = await fetch('action' in body ? url : url + '/personal', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) throw new Error();
-  return response.json();
+export const tabPreview = (review?: Review | null) => {
+  const key = 'mail-sorting.preview';
+  try {
+    if (review === undefined) {
+      const saved = sessionStorage.getItem(key);
+      return saved ? savedReview.parse(JSON.parse(saved)) : undefined;
+    }
+    sessionStorage.removeItem(key);
+    if (review) sessionStorage.setItem(key, JSON.stringify(review));
+  } catch {
+    return;
+  }
 };
-
-const load = (signal?: AbortSignal) =>
-  send<Status>({ action: 'status' }, signal).catch(() => null);
-
 export const useMailSorting = (initial?: Status) => {
   const [request, setRequest] = useState<AbortController>();
   useEffect(() => () => request?.abort(), [request]);
   const [status, setStatus] = useState<Status | null | undefined>(initial);
-  const [preview, setPreview] = useState<Review | null | 'cancelled'>();
-  const [partial, setPartial] = useState(false);
-  const read = async (account?: Status, keep = false) => {
-    setPartial(false);
+  const [preview, setPreview] = useState<Review | null | Reset>();
+  const [partial, setPartial] = useState(0);
+  const [dialog, setDialog] = useState<Operation>();
+  const discard = () => {
+    tabPreview(null);
+    setPreview('refresh');
+    setDialog(undefined);
+  };
+  const post = async (body: object, signal?: AbortSignal) => {
+    const url = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
+    const response = await fetch('action' in body ? url : url + '/personal', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+
+    if (
+      !signal?.aborted &&
+      [400, 409].includes(response.status) &&
+      'previewId' in body
+    )
+      discard();
+    if (!response.ok) throw new Error();
+    return response;
+  };
+  const send = <Result>(body: object, signal?: AbortSignal) =>
+    post(body, signal).then((response): Promise<Result> => response.json());
+  const load = (signal?: AbortSignal) =>
+    send<Status>({ action: 'status' }, signal).catch(() => null);
+  const matches = (next?: Partial<Status> | null, current = status) =>
+    next?.account === current?.account &&
+    next?.automatic === current?.automatic;
+  const read = async (refresh = false, keep = 0) => {
+    setPartial(0);
     const controller = new AbortController();
-    setRequest(controller);
     const { signal } = controller;
-    if (!account) setStatus(undefined);
-    const state = account ?? (await load(signal));
-    if (signal.aborted) return;
-    setStatus(state);
+    setRequest(controller);
     if (!keep) setPreview(undefined);
-    if (!state?.account || state.plan) return;
-    const fetchReview = (body: object) =>
-      send<Review>(body, signal).catch(() => null);
-    if (!keep) {
-      const sample = await fetchReview({ limit: 8 });
-      if (signal.aborted) return;
-      if (sample?.mails.length || sample?.previewId) setPreview(sample);
-      if (sample?.previewId) return;
-      keep = !!sample?.mails.length;
-    }
-    const full = await fetchReview({});
+    const state = await load(signal);
     if (signal.aborted) return;
-    if (!full && keep) setPartial(true);
-    else setPreview(full);
+    if (keep && !matches(state)) {
+      keep = 0;
+      setPreview(undefined);
+    }
+    setStatus(state);
+    const saved =
+      refresh || !state?.account || state.plan ? null : tabPreview();
+    if (
+      saved &&
+      matches(saved, state) &&
+      !saved.unread &&
+      saved.total === saved.mails.length &&
+      saved.readAt <= Date.now() &&
+      Date.now() - saved.readAt < 600_000
+    )
+      return setPreview(saved);
+    if (state) tabPreview(null);
+    if (!state?.account || state.plan) return;
+    const review: Review = { labels: [], mails: [], unasked: [] };
+    const { mails } = review;
+    let frame = 0;
+    const show = () => {
+      frame = 0;
+      if (signal.aborted) return;
+      if (review.previewId || (mails.length && mails.length >= keep))
+        setPreview({ ...review, mails: mails.slice() });
+    };
+    try {
+      const { account, automatic } = state;
+      const { body } = await post({ account, automatic }, signal);
+      const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = '';
+      let summary: Partial<Review> | undefined;
+      while (reader && !signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split('\n');
+        rest = lines.pop() ?? '';
+        if (!frame) frame = requestAnimationFrame(show);
+        for (const line of lines) {
+          const { mail, ...fields }: Partial<Review> & { mail?: Mail } =
+            JSON.parse(line);
+          if (summary || 'failed' in fields) throw new Error();
+          if (mail) mails.push(mail);
+          else if (fields.previewId) summary = fields;
+          else Object.assign(review, fields);
+        }
+      }
+      if (signal.aborted || rest || !summary) throw new Error();
+      Object.assign(review, summary);
+      if (!review.unread)
+        Object.assign(review, { account, automatic, readAt: Date.now() });
+      if (!frame) requestAnimationFrame(show);
+    } catch {
+      if (signal.aborted) return;
+      if (mails.length || keep) setPartial(Math.max(keep, mails.length));
+      else setPreview(null);
+    }
   };
   useEffect(() => {
     if (initial) return;
@@ -108,7 +197,6 @@ export const useMailSorting = (initial?: Status) => {
     return () => clearTimeout(timer);
   }, [initial]);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<Operation>();
   const [notice, setNotice] = useState(() => {
     const result = new URLSearchParams(location.search).get('sortera');
     if (result === 'failed')
@@ -125,6 +213,9 @@ export const useMailSorting = (initial?: Status) => {
     const command = { action, account: status?.account, ...options };
     try {
       let result = await send<Status & { url?: string }>(command, signal);
+      const reset =
+        !matches(result) || (action !== 'correct' && action !== 'save');
+      if (reset) tabPreview(null);
       if (result.url) {
         location.assign(result.url);
         return false;
@@ -142,12 +233,15 @@ export const useMailSorting = (initial?: Status) => {
         setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
-      if (['save', 'stop', 'correct'].includes(action)) setStatus(result);
-      else void read(result);
+      if (reset) clear('refresh');
+      setStatus(result);
       return true;
     } catch {
       if (signal?.aborted) return false;
-      setStatus(await load(signal));
+      const latest = await load(signal);
+      if (signal?.aborted) return false;
+      if (!matches(latest)) discard();
+      setStatus(latest);
       setDialog(undefined);
       setNotice(
         t`Could not complete the request. Check the latest status and try again.`,
@@ -157,13 +251,14 @@ export const useMailSorting = (initial?: Status) => {
       setBusy(false);
     }
   };
-  const cancelRead = () => {
+  const clear = (reason: Reset) => {
     request?.abort();
     setRequest(new AbortController());
-    setPreview('cancelled');
+    setPreview(reason);
   };
-  const retry = () => read(status ?? undefined, partial);
-  const actions = { run, retry, partial, cancelRead, setDialog };
+  const retry = () => read(true, partial);
+  const cancelRead = () => clear('cancelled');
+  const actions = { send, run, retry, partial, cancelRead, setDialog };
   return { status, busy, notice, preview, dialog, ...actions };
 };
 export type Controls = ReturnType<typeof useMailSorting>;

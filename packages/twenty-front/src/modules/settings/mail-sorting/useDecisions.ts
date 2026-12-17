@@ -1,18 +1,21 @@
 import { t } from '@lingui/core/macro';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { defaults, descriptions } from './getExampleReview';
 import {
   type Review,
   type Label,
   type Controls,
   type Mail,
-  send,
+  tabPreview,
 } from './useMailSorting';
 
 const publicMail =
   /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
 
-export const useDecisions = (initial: Review, { status, run }: Controls) => {
+export const useDecisions = (
+  initial: Review,
+  { status, run, send }: Controls,
+) => {
   const standard = defaults();
   const own = (key: string) => !Object.hasOwn(standard, key);
   const [updated, setReview] = useState<Review>();
@@ -26,7 +29,8 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       return { key, name: standard[key]?.name ?? name, on, action };
     });
   const [draft, setDraft] = useState<Label>();
-  const [changes, setChanges] = useState<Mail[]>([]);
+  const corrections = initial.mails.filter((m) => m.corrected);
+  const [changes, setChanges] = useState(corrections);
   const [offer, setOffer] = useState<{
     label: Label;
     sender?: string;
@@ -43,31 +47,32 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       ? labels.map((item) => (item.key === label.key ? label : item))
       : [...labels, label];
   const current = draft ? replace(draft) : labels;
-  const names = current.map((l) => l.name.trim().toLowerCase());
-  const invalid =
-    draft &&
-    (!draft.name.trim() ||
-      draft.name.includes('/') ||
-      new Set(names).size < names.length)
-      ? t`Give each label a different name without slashes.`
-      : draft &&
-          own(draft.key) &&
-          !draft.ask?.trim() &&
-          !draft.when?.some((item) => item.contains.trim())
-        ? t`Add a rule or describe what belongs here.`
-        : '';
+  let invalid = '';
+  if (draft) {
+    const { name, key, ask, when } = draft;
+    const names = new Set(current.map((l) => l.name.trim().toLowerCase()));
+    if (!name.trim() || name.includes('/') || names.size < current.length)
+      invalid = t`Give each label a different name without slashes.`;
+    else if (own(key) && !ask?.trim() && !when?.some((r) => r.contains.trim()))
+      invalid = t`Add a rule or describe what belongs here.`;
+  }
   const decide = async (next: Label[], ask = false, save = false) => {
     pending?.abort();
     const request = new AbortController();
     setPending(request);
-
     setError('');
     const config = { model: initial.config?.model, labels: next };
     try {
       if (!ask && !save)
         await new Promise((resolve) => setTimeout(resolve, 240));
       if (request.signal.aborted) return;
-      const body = { action: 'decide', ...input, config, ask };
+      const body = {
+        action: 'decide',
+        account: status?.account,
+        ...input,
+        config,
+        ask,
+      };
       const data = await send<Review>(body, request.signal);
       if (request.signal.aborted) return;
       if (
@@ -147,10 +152,10 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     });
     return true;
   };
+  const sorted = updated ? initial.mails.filter((m) => m.alreadySorted) : [];
+  const recorded = new Map([...sorted, ...changes].map((m) => [m.id, m]));
   const rows = review.mails.map((mail) => {
-    const saved =
-      changes.find((m) => m.id === mail.id) ??
-      initial.mails.find((m) => m.id === mail.id && m.alreadySorted);
+    const saved = recorded.get(mail.id);
     if (!saved || saved.alreadySorted)
       return { ...(saved ?? mail), corrected: false };
     const labels = saved.labels.filter((key) =>
@@ -158,6 +163,12 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     );
     return { ...mail, labels, skipsInbox: false, corrected: true };
   });
+  const keep = useEffectEvent(() => {
+    if (!initial.readAt || draft || error || pending) return;
+    const config = savedLabels ? { ...initial.config, labels } : initial.config;
+    tabPreview({ ...initial, ...review, config, mails: rows });
+  });
+  useEffect(() => keep(), [initial, updated, changes, savedLabels]);
   const teach = async () => {
     if (!offer?.sender) return;
     const { label, sender } = offer;
@@ -189,13 +200,11 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
         : t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
     });
   };
-  const corrected = rows
-    .filter((m) => m.corrected)
-    .map((m) => [m.id, m.labels]);
+  const corrected = rows.filter((m) => m.corrected);
   const start = {
     ...input,
     config: { model: initial.config?.model, labels },
-    manual: Object.fromEntries(corrected),
+    manual: Object.fromEntries(corrected.map((m) => [m.id, m.labels])),
   };
   const editor = { draft, setDraft, change, close, current, invalid, error };
   const inbox = { rows, review, correct, offer, setOffer, teach, own };

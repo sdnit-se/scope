@@ -1,7 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { PermissionFlagType } from 'twenty-shared/constants';
 import { WorkspaceActivationStatus } from 'twenty-shared/workspace';
 import { IsNull, Repository } from 'typeorm';
@@ -13,7 +14,7 @@ import { SecretEncryptionService } from 'src/engine/core-modules/secret-encrypti
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
 
-import { BUILT_INS, type Config } from './sortera';
+import { BUILT_INS, type Config, configSchema } from './sortera';
 
 export type MailboxOwner = {
   workspaceId: string;
@@ -39,6 +40,7 @@ export type SortingPlan = {
 
 export type SortingConnection = {
   account: string;
+  connectionId?: string;
   refreshToken: string;
   scope: 'readonly' | 'modify';
   config?: Config;
@@ -52,6 +54,8 @@ type Temporary = {
   preview: {
     id: string;
     account: string;
+    historyId: string | null;
+    connectionId?: string;
     inbox: string[];
     ids: string[];
   };
@@ -64,6 +68,42 @@ type Temporary = {
   };
   plan: SortingPlan;
 };
+
+const answer = z.object({
+  model: configSchema.shape.model.unwrap(),
+  seen: z.object({
+    who: z.enum([
+      'customer',
+      'candidate',
+      'broker',
+      'vendor',
+      'colleague',
+      'service',
+      'private',
+      'stranger',
+    ]),
+    what: z.enum([
+      'invoice',
+      'meeting',
+      'inquiry',
+      'assignment',
+      'profile',
+      'newsletter',
+      'notification',
+      'pitch',
+      'conversation',
+    ]),
+    p_who: z.number(),
+    p_what: z.number(),
+    needs_me: z.number(),
+    now: z.number(),
+    money: z.number(),
+    recruiting: z.number(),
+    many: z.number(),
+  }),
+  answers: z.record(z.string(), z.number()),
+  facts: z.object({ sender: z.string() }),
+});
 
 @Injectable()
 export class MailSortingStore {
@@ -207,13 +247,81 @@ export class MailSortingStore {
     `;
   }
 
+  async answers(
+    { userWorkspaceId }: MailboxOwner,
+    connection: SortingConnection,
+  ) {
+    const { account, connectionId, config } = connection;
+    const identity = connectionId ?? connection.refreshToken;
+    const prefix =
+      createHash('sha256')
+        .update(JSON.stringify([account, identity]))
+        .digest('hex') + ':';
+    const descriptions = new Map<string, string>();
+    for (const { key, ask } of config?.labels ?? []) {
+      if (ask && !BUILT_INS.includes(key))
+        descriptions.set(ask, createHash('sha256').update(ask).digest('hex'));
+    }
+    const restore = new Map(
+      [...descriptions].map(([text, digest]) => [digest, text]),
+    );
+    const translate = (
+      scores: Record<string, number>,
+      names: Map<string, string>,
+    ) =>
+      Object.fromEntries(
+        [...names]
+          .filter(([key]) => typeof scores[key] === 'number')
+          .map(([key, name]) => [name, scores[key]]),
+      );
+    const redis = this.redis.getClient();
+    const saved = await redis.hgetall(`sortera:${userWorkspaceId}:seen`);
+    const known: Record<string, object> = Object.create(null);
+    for (const [field, value] of Object.entries(saved)) {
+      if (!field.startsWith(prefix)) continue;
+      const cached = JSON.parse(value);
+      known[field.slice(prefix.length)] = {
+        ...cached,
+        answers: translate(cached.answers, restore),
+      };
+    }
+    const entries: Record<string, string> = {};
+    return {
+      entries,
+      known,
+      keep: (id: string, evidence: object) => {
+        const { model, seen, answers: scores, facts } = answer.parse(evidence);
+        const answers = translate(scores, descriptions);
+        const wrote = facts.sender === 'correspondent' ? true : undefined;
+        entries[prefix + id] = JSON.stringify({ model, seen, answers, wrote });
+      },
+    };
+  }
+
+  async forgetPreviews({ userWorkspaceId }: MailboxOwner, id?: string) {
+    const prefix = `sortera:${userWorkspaceId}:preview`;
+    const index = prefix + 's';
+    const redis = this.redis.getClient();
+    if (id)
+      await redis
+        .multi()
+        .srem(index, id)
+        .del(prefix + ':' + id)
+        .exec();
+    else {
+      const ids = await redis.smembers(index);
+      await redis.del(index, ...ids.map((item) => prefix + ':' + item));
+    }
+  }
+
   async disconnect(owner: MailboxOwner) {
     await this.members
       .sql`DELETE FROM scope.sortera WHERE member = ${owner.userWorkspaceId}`;
+    await this.forgetPreviews(owner);
     await this.redis
       .getClient()
       .del(
-        ...['preview', 'consent', 'plan'].map(
+        ...['preview', 'consent', 'plan', 'seen'].map(
           (kind) => `sortera:${owner.userWorkspaceId}:${kind}`,
         ),
       );
@@ -224,15 +332,27 @@ export class MailSortingStore {
     kind: Kind,
     data: Omit<Temporary[Kind], 'id'>,
     id: string = randomUUID(),
+    entries?: Record<string, string>,
   ) {
-    await this.redis
-      .getClient()
-      .set(
-        `sortera:${owner.userWorkspaceId}:${kind}`,
-        JSON.stringify({ ...data, id }),
-        'EX',
-        15 * 60,
-      );
+    const prefix = `sortera:${owner.userWorkspaceId}:`;
+    const redis = this.redis.getClient();
+    const value = JSON.stringify({ ...data, id });
+    const ttl = 15 * 60;
+    if (kind !== 'preview') await redis.set(prefix + kind, value, 'EX', ttl);
+    else {
+      const index = prefix + 'previews';
+      const key = prefix + 'preview:' + id;
+      const batch = redis.multi().sadd(index, id).expire(index, ttl);
+      if (entries) {
+        const seen = prefix + 'seen';
+        batch.del(seen);
+        if (Object.keys(entries).length)
+          batch.hset(seen, entries).expire(seen, 30 * 86400);
+      }
+      const result = await batch.set(key, value, 'EX', ttl).exec();
+      if (!result || result.some(([error]) => error))
+        throw new Error('preview');
+    }
 
     return id;
   }
@@ -240,11 +360,13 @@ export class MailSortingStore {
   async recall<Kind extends keyof Temporary>(
     owner: MailboxOwner,
     kind: Kind,
-    take = false,
+    takeOrId: boolean | string = false,
   ): Promise<Temporary[Kind] | undefined> {
-    const key = `sortera:${owner.userWorkspaceId}:${kind}`;
+    const suffix = typeof takeOrId === 'string' ? ':' + takeOrId : '';
+    const key = `sortera:${owner.userWorkspaceId}:${kind}` + suffix;
     const client = this.redis.getClient();
-    const value = take ? await client.getdel(key) : await client.get(key);
+    const value =
+      takeOrId === true ? await client.getdel(key) : await client.get(key);
 
     return value ? JSON.parse(value) : undefined;
   }
