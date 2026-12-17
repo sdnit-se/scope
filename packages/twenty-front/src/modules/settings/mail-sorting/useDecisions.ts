@@ -43,24 +43,19 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
       ? labels.map((item) => (item.key === label.key ? label : item))
       : [...labels, label];
   const current = draft ? replace(draft) : labels;
-  const names = current.map((l) => l.name.trim().toLowerCase());
-  const invalid =
-    draft &&
-    (!draft.name.trim() ||
-      draft.name.includes('/') ||
-      new Set(names).size < names.length)
-      ? t`Give each label a different name without slashes.`
-      : draft &&
-          own(draft.key) &&
-          !draft.ask?.trim() &&
-          !draft.when?.some((item) => item.contains.trim())
-        ? t`Add a rule or describe what belongs here.`
-        : '';
+  let invalid = '';
+  if (draft) {
+    const { name, key, ask, when } = draft;
+    const names = new Set(current.map((l) => l.name.trim().toLowerCase()));
+    if (!name.trim() || name.includes('/') || names.size < current.length)
+      invalid = t`Give each label a different name without slashes.`;
+    else if (own(key) && !ask?.trim() && !when?.some((r) => r.contains.trim()))
+      invalid = t`Add a rule or describe what belongs here.`;
+  }
   const decide = async (next: Label[], ask = false, save = false) => {
     pending?.abort();
     const request = new AbortController();
     setPending(request);
-
     setError('');
     const config = { model: initial.config?.model, labels: next };
     try {
@@ -147,10 +142,10 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
     });
     return true;
   };
+  const sorted = updated ? initial.mails.filter((m) => m.alreadySorted) : [];
+  const recorded = new Map([...sorted, ...changes].map((m) => [m.id, m]));
   const rows = review.mails.map((mail) => {
-    const saved =
-      changes.find((m) => m.id === mail.id) ??
-      initial.mails.find((m) => m.id === mail.id && m.alreadySorted);
+    const saved = recorded.get(mail.id);
     if (!saved || saved.alreadySorted)
       return { ...(saved ?? mail), corrected: false };
     const labels = saved.labels.filter((key) =>
@@ -189,13 +184,11 @@ export const useDecisions = (initial: Review, { status, run }: Controls) => {
         : t`${matched.length} labelled ${label.name} · ${leaving} leaving the inbox`,
     });
   };
-  const corrected = rows
-    .filter((m) => m.corrected)
-    .map((m) => [m.id, m.labels]);
+  const corrected = rows.filter((m) => m.corrected);
   const start = {
     ...input,
     config: { model: initial.config?.model, labels },
-    manual: Object.fromEntries(corrected),
+    manual: Object.fromEntries(corrected.map((m) => [m.id, m.labels])),
   };
   const editor = { draft, setDraft, change, close, current, invalid, error };
   const inbox = { rows, review, correct, offer, setOffer, teach, own };

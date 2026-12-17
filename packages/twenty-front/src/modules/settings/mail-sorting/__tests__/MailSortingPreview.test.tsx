@@ -1,3 +1,4 @@
+import { TextDecoderStream } from 'node:stream/web';
 import { SettingsMailSorting } from '~/pages/settings/accounts/SettingsMailSorting';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -128,123 +129,158 @@ jest.mock('@/ui/utilities/state/jotai/hooks/useAtomStateValue', () => ({
   }),
 }));
 
-it('starts one status and one two-stage preview per mount despite rerenders', async () => {
-  let reply: (data: object) => void;
-  const fetch = jest.fn(async (_url: string, _init: RequestInit) => {
-    const data = await new Promise<object>((resolve) => {
-      reply = resolve;
-    });
-    return response(data);
+const stream = () => {
+  Object.assign(globalThis, { TextDecoderStream });
+  let input: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      input = controller;
+    },
   });
-  Object.assign(globalThis, { fetch });
-  for (let i = 0; i < 2; i++) {
-    const page = render(<SettingsMailSorting />, { reactStrictMode: true });
-    const review = getExampleReview();
-    const full = { ...review, previewId: 'full' };
-    const responses = [{ account: 'seller' }, review, full];
-    for (const [index, data] of responses.entries()) {
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(index + 1));
-      page.rerender(<SettingsMailSorting />);
-      if (i === 0 || data !== full) await act(async () => reply(data));
-    }
-    const bodies = fetch.mock.calls.map(([, init]) =>
-      JSON.parse(String(init.body)),
+  const { labels, mails } = getExampleReview();
+  const write = (...values: object[]) => {
+    const bytes = new TextEncoder().encode(
+      values.map((value) => JSON.stringify(value) + '\n').join(''),
     );
-    expect(bodies).toEqual([{ action: 'status' }, { limit: 8 }, {}]);
-    page.unmount();
-    expect(fetch.mock.calls[2][1].signal?.aborted).toBe(true);
-    fetch.mockClear();
-  }
-});
-
-const readMail = (
-  sampleOk: boolean,
-  fullOk: boolean,
-  unread = 0,
-  read = 15,
-) => {
-  const review = getExampleReview();
-  const mails = review.mails.slice(0, read);
-  const full = { ...review, mails, previewId: 'full', unread };
-  const sample = { ...review, mails: review.mails.slice(0, 8) };
-  const { fetch, body } = reply(full);
-  const failed = { ok: false };
-  fetch
+    input.enqueue(bytes.slice(0, 7));
+    input.enqueue(bytes.slice(7));
+  };
+  return {
+    response: { ok: true, body },
+    start: () => write({ labels }, { total: mails.length }),
+    rows: (from: number, to: number) =>
+      write(...mails.slice(from, to).map((mail) => ({ mail }))),
+    finish: (unread = 0) => {
+      write({ previewId: 'full', unasked: [], unread });
+      input.close();
+    },
+    fail: (broken: boolean) => {
+      if (broken) input.error(new Error('interrupted'));
+      else {
+        write({ failed: true });
+        input.close();
+      }
+    },
+  };
+};
+const visit = () => {
+  const read = stream();
+  const fetch = jest
+    .fn()
     .mockResolvedValueOnce(response({ account: 'seller', available: true }))
-    .mockResolvedValueOnce(sampleOk ? response(sample) : failed)
-    .mockResolvedValueOnce(fullOk ? response(full) : failed);
-  render(<SettingsMailSorting />);
-  return { fetch, body, full };
+    .mockResolvedValueOnce(read.response);
+  Object.assign(globalThis, { fetch });
+  const page = render(<SettingsMailSorting />, { reactStrictMode: true });
+  expect(fetch).not.toHaveBeenCalled();
+  return { page, fetch, read };
 };
 
-it('keeps eight messages and the open message while retrying just the full read', async () => {
+it('reads status and mail once per visit, keeps focus and the open mail until the last line, and aborts on unmount', async () => {
   const user = userEvent.setup();
-  const { fetch, body, full } = readMail(true, false);
-  await shows(
-    'Could not read the rest of your mail. Nothing changed in Gmail.',
-  );
-  expect(button(/^Inbox 8$/)).toBeVisible();
-  expect(fetch).toHaveBeenCalledTimes(3);
-  expect([body(0), body(1), body(2)]).toEqual([
+  const { page, fetch, read } = visit();
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(
+    page.container.querySelectorAll('[aria-busy=true] [aria-hidden=true]')
+      .length,
+  ).toBeGreaterThan(1);
+  expect(screen.queryByText(/minute/)).toBeNull();
+  page.rerender(<SettingsMailSorting />);
+  read.start();
+  read.rows(0, 2);
+  await shows('Reading your mail · 2 of 15');
+  expect(screen.queryByText('Turn on sorting')).toBeNull();
+  const message = button(/^Taskboard.*Order test devices/);
+  await user.keyboard('jj{Enter}');
+  expect(message).toHaveFocus();
+  const article = screen.getByRole('article');
+  read.rows(2, 15);
+  await shows('Reading your mail · 15 of 15');
+  expect(article).toBeVisible();
+  expect(message).toHaveFocus();
+  expect(screen.queryByText('Turn on sorting')).toBeNull();
+  read.finish();
+  await shows('Turn on sorting');
+  expect(article).toBeVisible();
+  expect(message).toHaveFocus();
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: 'status' },
-    { limit: 8 },
     {},
   ]);
-  await user.click(button(/^Taskboard.*Order test devices/));
-  const article = screen.getByRole('article');
-  let finish: (data: object) => void;
-  fetch.mockReturnValueOnce(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  await user.click(button('Try again'));
-  await shows(/Reading more mail/);
-  expect(button(/^Inbox 8$/)).toBeVisible();
-  expect(article).toBeVisible();
-  await act(async () => finish(response(full)));
-  expect(button(/^Inbox 15$/)).toBeVisible();
-  expect(article).toBeVisible();
-  expect(fetch).toHaveBeenCalledTimes(4);
-  expect(body(3)).toEqual({});
+  page.unmount();
+  expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
 });
 
-it.each([
-  [false, 'Could not read the rest of your mail. Nothing changed in Gmail.'],
-  [true, '3 mails could not be read and are not shown.'],
-])(
-  'does not say the person is done while mail is missing from the list',
-  async (fullOk, told) => {
+it.each([true, false])(
+  'keeps mail after an interrupted stream (broken %s) and retries once',
+  async (broken) => {
     const user = userEvent.setup();
-    readMail(true, fullOk, 3, 8);
-    await shows(told);
-    await user.click(button(/^Needs a label/));
+    const { fetch, read } = visit();
+    read.start();
+    read.rows(0, 6);
+    await shows('Reading your mail · 6 of 15');
+    await user.click(button(/^Taskboard.*Order test devices/));
+    const article = screen.getByRole('article');
+    read.fail(broken);
+    await shows(
+      'Could not read the rest of your mail. Nothing changed in Gmail.',
+    );
+    expect(button(/^Inbox 6$/)).toBeVisible();
+    const next = stream();
+    fetch.mockResolvedValueOnce(next.response);
+    await user.click(button('Try again'));
+    expect(article).toBeVisible();
+    next.start();
+    next.rows(0, 1);
+    await act(async () => new Promise(requestAnimationFrame));
+    expect(article).toBeVisible();
+    next.rows(1, 14);
+    next.finish(1);
+    await shows('1 mail could not be read and is not shown.');
+    expect(button(/^Inbox 14$/)).toBeVisible();
+    expect(article).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({});
+  },
+);
+
+it.each([true, false])(
+  'does not claim completion with an empty queue and missing mail (failed %s)',
+  async (failed) => {
+    const { read } = visit();
+    read.start();
+    read.rows(0, 2);
+    if (failed) read.fail(false);
+    else read.finish(13);
+    await shows(
+      failed ? /Could not read the rest/ : /13 mails could not be read/,
+    );
+    await userEvent.setup().click(button(/^Needs a label/));
     await shows('No matching messages.');
     expect(screen.queryByText(/All caught up/)).toBeNull();
   },
 );
 
-it.each([1, 3])(
-  'shows %i omitted after the sample fails and the full read succeeds',
-  async (unread) => {
-    const { fetch } = readMail(false, true, unread);
-    await shows(
-      unread === 1
-        ? '1 mail could not be read and is not shown.'
-        : '3 mails could not be read and are not shown.',
-    );
-    expect(button(/^Inbox 15$/)).toBeVisible();
-    expect(fetch).toHaveBeenCalledTimes(3);
-  },
-);
-
-it('offers a fresh preview when neither read succeeded', async () => {
-  const { fetch, body } = readMail(false, false);
+it('offers one new preview if no messages arrived', async () => {
+  const { fetch, read } = visit();
+  read.start();
+  read.fail(false);
   await shows('Could not read your mail. Nothing changed in Gmail.');
-  expect(fetch).toHaveBeenCalledTimes(3);
+  const next = stream();
+  fetch.mockResolvedValueOnce(next.response);
   await userEvent.setup().click(button('Try again'));
-  expect(
-    await screen.findByRole('button', { name: /^Inbox 15$/ }),
-  ).toBeVisible();
-  expect(body(3)).toEqual({ limit: 8 });
+  next.start();
+  next.rows(0, 12);
+  next.finish(3);
+  await shows('3 mails could not be read and are not shown.');
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it('cancels the current stream when leaving mid-read', async () => {
+  const { page, fetch, read } = visit();
+  read.start();
+  read.rows(0, 1);
+  await shows('Reading your mail · 1 of 15');
+  page.unmount();
+  expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
+  read.fail(true);
 });

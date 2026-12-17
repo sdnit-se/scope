@@ -40,6 +40,7 @@ export type Review = {
   mails: Mail[];
   unasked: string[];
   unread?: number;
+  total?: number;
 };
 export type Status = {
   available: boolean;
@@ -52,10 +53,7 @@ export type Status = {
 };
 export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
 type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
-export const send = async <Result>(
-  body: object,
-  signal?: AbortSignal,
-): Promise<Result> => {
+const post = async (body: object, signal?: AbortSignal) => {
   const url = `${REACT_APP_SERVER_BASE_URL}/rest/metadata/mail-sorting`;
   const response = await fetch('action' in body ? url : url + '/personal', {
     method: 'POST',
@@ -65,8 +63,10 @@ export const send = async <Result>(
     signal,
   });
   if (!response.ok) throw new Error();
-  return response.json();
+  return response;
 };
+export const send = <Result>(body: object, signal?: AbortSignal) =>
+  post(body, signal).then((response): Promise<Result> => response.json());
 
 const load = (signal?: AbortSignal) =>
   send<Status>({ action: 'status' }, signal).catch(() => null);
@@ -76,31 +76,49 @@ export const useMailSorting = (initial?: Status) => {
   useEffect(() => () => request?.abort(), [request]);
   const [status, setStatus] = useState<Status | null | undefined>(initial);
   const [preview, setPreview] = useState<Review | null | 'cancelled'>();
-  const [partial, setPartial] = useState(false);
-  const read = async (account?: Status, keep = false) => {
-    setPartial(false);
+  const [partial, setPartial] = useState(0);
+  const read = async (account?: Status, keep = 0) => {
+    setPartial(0);
     const controller = new AbortController();
-    setRequest(controller);
     const { signal } = controller;
+    setRequest(controller);
     if (!account) setStatus(undefined);
     const state = account ?? (await load(signal));
     if (signal.aborted) return;
     setStatus(state);
     if (!keep) setPreview(undefined);
     if (!state?.account || state.plan) return;
-    const fetchReview = (body: object) =>
-      send<Review>(body, signal).catch(() => null);
-    if (!keep) {
-      const sample = await fetchReview({ limit: 8 });
+    const review: Review = { labels: [], mails: [], unasked: [] };
+    const { mails } = review;
+    let frame = 0;
+    const show = () => {
+      frame = 0;
       if (signal.aborted) return;
-      if (sample?.mails.length || sample?.previewId) setPreview(sample);
-      if (sample?.previewId) return;
-      keep = !!sample?.mails.length;
+      if (review.previewId || (mails.length && mails.length >= keep))
+        setPreview({ ...review, mails: mails.slice() });
+    };
+    try {
+      const { body } = await post({}, signal);
+      const reader = body?.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = '';
+      while (reader && !signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split('\n');
+        rest = lines.pop() ?? '';
+        for (const line of lines) {
+          const { mail, ...fields }: { mail?: Mail } = JSON.parse(line);
+          if (mail) mails.push(mail);
+          else Object.assign(review, fields);
+        }
+        if (!frame) frame = requestAnimationFrame(show);
+      }
+      if (!review.previewId) throw new Error();
+    } catch {
+      if (signal.aborted) return;
+      if (mails.length || keep) setPartial(Math.max(keep, mails.length));
+      else setPreview(null);
     }
-    const full = await fetchReview({});
-    if (signal.aborted) return;
-    if (!full && keep) setPartial(true);
-    else setPreview(full);
   };
   useEffect(() => {
     if (initial) return;

@@ -79,21 +79,6 @@ const fit = (node: HTMLSpanElement | null) => {
 };
 const showDetails = (node: HTMLElement | null) =>
   node?.scrollIntoView?.({ block: 'nearest' });
-const dateGroup = (date: Date) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  if (date >= today) return t`Today`;
-  today.setDate(today.getDate() - 1);
-  return date >= today ? t`Yesterday` : t`Earlier`;
-};
-const shortDate = (date: Date, group: string) =>
-  Number.isFinite(date.getTime()) &&
-  date.toLocaleString(
-    i18n.locale,
-    group === t`Today`
-      ? { timeStyle: 'short', hour12: false }
-      : { month: 'short', day: 'numeric' },
-  );
 type MailSortingPreviewProps = { review: Review; controls: Controls };
 export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const { review: initial, controls } = props;
@@ -102,9 +87,10 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const { rows, review, draft, offer, waiting, error, own } = decisions;
   const { current: labels, start: input, teach, setOffer, check } = decisions;
   const { partial, retry, cancelRead } = controls;
-  const { unread = 0 } = initial;
-  const sample = !initial.previewId && !!status?.account;
-  const example = !initial.previewId && !sample;
+  const { unread = 0, total = 0 } = initial;
+  const received = rows.length;
+  const reading = !initial.previewId && !!status?.account;
+  const example = !initial.previewId && !reading;
   const live = status?.automatic;
   const queue = '/needs';
   const [expanded, expand] = useState(false);
@@ -129,15 +115,12 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
     '/gone': t`Leaves the inbox`,
     '/none': t`No label`,
   };
-  const name = (key: string) =>
-    folders[key] ?? labels.find((item) => item.key === key)?.name ?? key;
-
+  for (const label of labels) folders[label.key] = label.name;
+  const name = (key: string) => folders[key] ?? key;
+  const available = (m: Mail) => m.inInbox && !m.alreadySorted;
   const match = (mail: (typeof rows)[number], key: string) => {
     const unsure =
-      mail.inInbox &&
-      mail.outcome === 'undecided' &&
-      !mail.corrected &&
-      !mail.alreadySorted;
+      available(mail) && !mail.corrected && mail.outcome === 'undecided';
     if (key === queue) return unsure;
     if (key === '/sorted') return !!mail.alreadySorted;
     if (key === '/gone') return mail.skipsInbox;
@@ -145,17 +128,15 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
     return !key || mail.labels.includes(key);
   };
   const count = (key: string) => rows.filter((mail) => match(mail, key)).length;
-  const shown = rows.filter(
-    (mail) =>
-      match(mail, filter) &&
-      [mail.fromName, mail.fromAddress, mail.subject, mail.snippet]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-  );
-  const choices = rows.filter(
-    (m) => m.inInbox && !m.alreadySorted && m.labels.length > 0,
-  );
+  const needle = query.trim().toLowerCase();
+  const shown = rows.filter((mail) => {
+    if (!match(mail, filter)) return false;
+    if (!needle) return true;
+    const { fromName, fromAddress, subject, snippet } = mail;
+    const text = [fromName, fromAddress, subject, snippet].join(' ');
+    return text.toLowerCase().includes(needle);
+  });
+  const choices = rows.filter((m) => available(m) && m.labels.length > 0);
   const enabled = status?.available && labels.some((l) => l.on);
   const disabled = busy || waiting || !!draft || !!error || !enabled;
   const start = async () => {
@@ -209,7 +190,6 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
       const ignore =
         'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]';
       if (target.closest(ignore)) return;
-      const items = Array.from(buttons() ?? []);
       const row = target.closest('.line');
       if (expanded && key === 'Escape') select(filter);
       else if (key === '/') search.current?.focus();
@@ -217,6 +197,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
       else if (key === labelKey.toLowerCase() && row)
         row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.click();
       else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) {
+        const items = Array.from(buttons() ?? []);
         const at = items.findIndex((item) => row?.contains(item));
         const step = key === 'j' || key === 'ArrowDown' ? 1 : -1;
         items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
@@ -263,16 +244,21 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
       {example ? t`Connect Gmail` : t`Turn on sorting`}
     </Button>
   );
+  const midnight = new Date();
+  const today = midnight.setHours(0, 0, 0, 0);
+  const yesterday = midnight.setDate(midnight.getDate() - 1);
+  const time = { timeStyle: 'short', hour12: false } as const;
+  const date = { month: 'short', day: 'numeric' } as const;
   let day = '';
   return (
     <div className={mailSorting}>
       <header>
         <Icons.IconShield size={16} />
         <span role="status">
-          {sample
+          {reading
             ? partial
               ? t`Could not read the rest of your mail. Nothing changed in Gmail.`
-              : t`Reading more mail. You can already look around.`
+              : t`Reading your mail · ${received} of ${total}`
             : example
               ? status?.available
                 ? t`Example mail. Connect Gmail for a read-only preview.`
@@ -294,12 +280,12 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         {!!status?.undoCount && (
           <Button disabled={busy} onClick={undo}>{t`Undo sorting`}</Button>
         )}
-        {sample && (
+        {reading && (
           <Button onClick={partial ? retry : cancelRead}>
             {partial ? t`Try again` : t`Cancel`}
           </Button>
         )}
-        {!sample && !live && startButton}
+        {!reading && !live && startButton}
         <Button
           data-folders=""
           ref={toggle}
@@ -324,7 +310,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         {labels.map((label) => (
           <Fragment key={label.key}>
             {rail(label.key, dot(label.key), label)}
-            {!sample && !draft && review.unasked.includes(label.key) && (
+            {!reading && !draft && review.unasked.includes(label.key) && (
               <Button size="sm" loading={waiting} onClick={check}>
                 {t`Check against my mail`}
               </Button>
@@ -354,9 +340,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           {error && <p role="alert">{error}</p>}
           {!shown.length && (
             <p role="status">
-              {waiting || (sample && !partial)
+              {waiting || (reading && !partial)
                 ? t`Checking…`
-                : filter === queue && !count(queue) && !partial && !unread
+                : !reading && !unread && filter === queue && !count(queue)
                   ? live || example
                     ? t`All caught up. Return to the inbox.`
                     : t`All caught up. Return to the inbox or turn on sorting.`
@@ -365,7 +351,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           )}
           {shown.map((mail) => {
             const { id, labels: keys, fromAddress, skipsInbox, subject } = mail;
-            const editable = !sample && mail.inInbox && !mail.alreadySorted;
+            const editable = !reading && available(mail);
             const choose = editable && match(mail, queue);
             const sorted = keys.toSorted((a, b) => +own(b) - +own(a));
             const tag =
@@ -373,8 +359,10 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
               (choose ? t`Choose label` : t`No label`);
             const icon = sorted.length ? dot(sorted[0]) : undefined;
             const sender = mail.fromName || fromAddress || t`Unknown sender`;
-            const date = new Date(mail.date);
-            const group = dateGroup(date);
+            const stamp = Date.parse(mail.date);
+            let group = stamp >= yesterday ? t`Yesterday` : t`Earlier`;
+            if (stamp >= today) group = t`Today`;
+            const format = stamp >= today ? time : date;
             const heading = group !== day;
             day = group;
             const selected = open === id;
@@ -432,7 +420,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
                     {skipsInbox && archive}
                     {mail.alreadySorted && sortedIcon}
                   </span>
-                  <time>{shortDate(date, group)}</time>
+                  <time>
+                    {Number.isFinite(stamp) && i18n.date(stamp, format)}
+                  </time>
                 </div>
                 {selected && (
                   <article ref={showDetails}>
