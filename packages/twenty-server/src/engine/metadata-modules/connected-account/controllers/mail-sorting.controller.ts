@@ -215,7 +215,13 @@ export class MailSortingController {
       const write = (value: object) =>
         response.write(JSON.stringify(value) + '\n');
       await sortera(
-        { client, account: handle, config, known: cache?.known },
+        {
+          client,
+          account: handle,
+          config,
+          known: cache?.known,
+          facts: await this.store.senderFacts(owner),
+        },
         request.signal,
         async (line) => {
           if (summary) throw new SorteraError('output');

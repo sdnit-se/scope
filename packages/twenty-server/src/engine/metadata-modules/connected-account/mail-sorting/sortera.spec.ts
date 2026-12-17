@@ -49,6 +49,7 @@ const request = {
   future: true,
   manual: { two: ['project'] },
 };
+const facts = { 'anna@customer.test': { sender: 'customer' } };
 const authorize = jest.fn();
 const connection = { account, config, scope: 'readonly', historyId: '41' };
 const client = new google.auth.OAuth2();
@@ -61,6 +62,7 @@ const service = Object.assign(Object.create(MailSortingService.prototype), {
     forgetPreviews: jest.fn(),
     recorded: () => new Map(),
     answers: async () => ({ known: {}, keep: jest.fn(), entries: {} }),
+    senderFacts: async () => facts,
     recall: () => ({
       account,
       id: previewId,
@@ -98,8 +100,14 @@ const standIn = (script: string, timeout?: number, command = 'review') => {
   }) as typeof execFile);
   return env;
 };
-it('passes saved rules to the new mail command', async () => {
-  const input = { config, account, accessToken: 'fixture', since: '41' };
+it('passes saved rules and who the senders are to the new mail command', async () => {
+  const input = {
+    config,
+    account,
+    accessToken: 'fixture',
+    since: '41',
+    facts,
+  };
   const script = `
  const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
  require('node:assert/strict').deepEqual(input,${JSON.stringify(input)});
@@ -272,6 +280,7 @@ describe('personal preview isolation', () => {
       load: async () => current && { ...current },
       members: { sql: async () => [] },
       recorded: async () => new Map(),
+      senderFacts: async () => facts,
     },
   );
   const other = 'other@example.test';
@@ -614,6 +623,7 @@ describe('streaming a mail preview', () => {
       config,
       accessToken: 'fixture',
       known: cache.known,
+      facts,
     };
     standIn(
       `

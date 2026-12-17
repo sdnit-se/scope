@@ -168,6 +168,7 @@ export const sortera = async (
         config?: Config;
         since?: string;
         known?: object;
+        facts?: object;
       }
     | {
         config: Config;
@@ -204,6 +205,7 @@ export const sortera = async (
           config,
           since: request.since,
           known: request.known,
+          facts: request.facts,
           stream: receive ? true : undefined,
           accessToken,
         };

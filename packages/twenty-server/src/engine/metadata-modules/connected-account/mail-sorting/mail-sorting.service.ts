@@ -354,6 +354,7 @@ export class MailSortingService {
             account: connection.account,
             config,
             since: historyId,
+            facts: await this.store.senderFacts(owner),
           }),
         );
       } catch (error) {

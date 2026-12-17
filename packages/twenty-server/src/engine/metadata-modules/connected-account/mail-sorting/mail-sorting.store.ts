@@ -14,6 +14,7 @@ import { SecretEncryptionService } from 'src/engine/core-modules/secret-encrypti
 import { UserWorkspaceEntity } from 'src/engine/core-modules/user-workspace/user-workspace.entity';
 import { PermissionsService } from 'src/engine/metadata-modules/permissions/permissions.service';
 
+import { senderFacts } from './sender-facts';
 import { BUILT_INS, type Config, configSchema } from './sortera';
 
 export type MailboxOwner = {
@@ -144,6 +145,10 @@ export class MailSortingStore {
       throw new ForbiddenException();
 
     return { userWorkspaceId, workspaceId };
+  }
+
+  senderFacts({ workspaceId }: MailboxOwner) {
+    return senderFacts((sql) => this.members.manager.query(sql), workspaceId);
   }
 
   async load(owner: MailboxOwner): Promise<SortingConnection | undefined> {
