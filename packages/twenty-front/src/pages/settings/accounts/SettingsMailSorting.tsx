@@ -68,7 +68,7 @@ const Page = ({ enabled }: { enabled: boolean }) => {
                 : t`Could not read your mail. Nothing changed in Gmail.`}
           {active && <p>{active}</p>}
           {incoming}
-          <Button onClick={retry}>
+          <Button disabled={controls.busy} onClick={retry}>
             {review === null ? t`Refresh` : t`Try again`}
           </Button>
         </div>
@@ -81,7 +81,7 @@ const Page = ({ enabled }: { enabled: boolean }) => {
         <div className={feedback}>
           {active}
           {incoming}
-          <Button onClick={retry}>{t`Refresh`}</Button>
+          <Button disabled={controls.busy} onClick={retry}>{t`Refresh`}</Button>
         </div>
       ) : review ? (
         <MailSortingPreview review={review} controls={controls} />

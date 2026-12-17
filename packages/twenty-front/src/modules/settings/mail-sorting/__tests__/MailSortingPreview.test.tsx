@@ -835,11 +835,22 @@ it('stays on history when setup is refused after switching accounts', async () =
   await user.click(
     await screen.findByRole('button', { name: 'Sort new mail' }),
   );
+  let finish!: () => void;
+  const delayed = new Promise((resolve) => {
+    finish = () => resolve(statusResponse('second'));
+  });
   fetch
     .mockResolvedValueOnce({ ok: false, status: 409 })
-    .mockResolvedValueOnce(statusResponse('second'))
+    .mockReturnValueOnce(delayed)
     .mockResolvedValueOnce(statusResponse('second'));
   await user.click(button('Turn on'));
+  await waitFor(() =>
+    expect(calls(fetch)).toEqual(['status', 'incoming', 'status']),
+  );
+  expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+  await user.click(button('Refresh history'));
+  expect(calls(fetch)).toEqual(['status', 'incoming', 'status']);
+  finish();
   await shows(/Could not complete the request/);
   await user.click(button('Refresh history'));
   expect(button('second')).toBeVisible();

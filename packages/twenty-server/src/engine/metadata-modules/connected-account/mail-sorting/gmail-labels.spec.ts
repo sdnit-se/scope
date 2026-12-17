@@ -179,16 +179,32 @@ it('does not write to Gmail if the journal fails', async () => {
   await expect(apply()).rejects.toThrow();
   expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
 });
-it('confirms an archive after Gmail accepts it but loses its reply', async () => {
-  const { afterModify, apply, undo, mail, receipts, pending } = fixture();
+it('keeps an archive with a lost reply out of bulk undo until the seller chooses', async () => {
+  const { afterModify, apply, undo, mail, receipts, pending, recover } =
+    fixture();
   afterModify.mockImplementationOnce(() => {
     throw new Error('lost reply');
   });
-  await apply();
-  expect(pending.size).toBe(0);
-  expect(receipts.get('one')?.archived).toBe(true);
+  await expect(apply()).rejects.toThrow();
+  expect(pending.size).toBe(1);
+  expect(receipts.size).toBe(0);
   await undo();
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
+  await recover();
   expect(mail.labelIds).toEqual(['UNREAD', 'INBOX']);
+});
+it('does not claim a matching manual archive after a lost request', async () => {
+  const { mail, reject, apply, undo, pending } = fixture();
+  mail.labelIds.push('L1', 'L2');
+  reject.mockImplementationOnce(() => {
+    mail.historyId = '2';
+    mail.labelIds = ['UNREAD', 'L1', 'L2'];
+    return 503;
+  });
+  await expect(apply()).rejects.toThrow();
+  await undo();
+  expect(pending.size).toBe(1);
+  expect(mail.labelIds).toEqual(['UNREAD', 'L1', 'L2']);
 });
 it('keeps an unconfirmed archive available to undo individually after a failed receipt write', async () => {
   const { store, apply, undo, mail, pending, recover } = fixture();
@@ -246,8 +262,10 @@ it.each([403, 503])(
     mail.labelIds = ['INBOX', 'UNREAD', 'L1'];
     await undo();
     expect(mail.labelIds).toEqual(['INBOX', 'UNREAD', 'L1']);
-    await correct();
-    expect(receipts.get('one')?.added).toEqual([]);
+    if (status === 403) {
+      await correct();
+      expect(receipts.get('one')?.added).toEqual([]);
+    }
   },
 );
 it.each([true, false])(

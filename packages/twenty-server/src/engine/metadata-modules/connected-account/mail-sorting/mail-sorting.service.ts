@@ -53,7 +53,7 @@ const previewFields = {
 };
 const corrections = z.array(key).max(100);
 const commandSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['status', 'connect', 'cancel']) }),
+  z.object({ action: z.enum(['status', 'connect']) }),
   z.strictObject({
     action: z.literal('history'),
     account: z.string().min(1),
@@ -101,7 +101,7 @@ const commandSchema = z.discriminatedUnion('action', [
     automatic: z.boolean().default(true),
     config: configSchema,
   }),
-  z.object({ action: z.literal('confirm'), id: z.uuid() }),
+  z.object({ action: z.enum(['confirm', 'cancel']), id: z.uuid() }),
   z.object({
     action: z.enum(['stop', 'undo', 'disconnect', 'reconnect']),
     account: z.string().min(1),
@@ -201,12 +201,6 @@ export class MailSortingService {
     const connection = await this.store.load(owner);
 
     if (command.action === 'status') return this.status(owner, connection);
-    if (command.action === 'cancel') {
-      await this.store.recall(owner, 'plan', true);
-
-      return this.status(owner, connection);
-    }
-
     if (command.action === 'connect') {
       if (connection) throw new ConflictException();
 
@@ -368,7 +362,7 @@ export class MailSortingService {
         this.store,
         owner,
       );
-    } else if (command.action === 'confirm') {
+    } else if (command.action === 'confirm' || command.action === 'cancel') {
       const plan = await this.store.recall(owner, 'plan');
 
       if (
@@ -381,7 +375,8 @@ export class MailSortingService {
         throw new ConflictException();
 
       await this.store.recall(owner, 'plan', true);
-      await this.apply(owner, connection, plan);
+      if (command.action === 'confirm')
+        await this.apply(owner, connection, plan);
     } else {
       await this.stop(owner, connection);
       if (command.action === 'disconnect') {

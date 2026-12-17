@@ -140,9 +140,7 @@ export const useMailSorting = (initial?: Status) => {
     if (
       !signal?.aborted &&
       [400, 409].includes(response.status) &&
-      ('previewId' in body ||
-        ('action' in body &&
-          (body.action === 'incoming' || body.action === 'save')))
+      'previewId' in body
     )
       discard();
     if (!response.ok) throw new Error();
@@ -299,6 +297,11 @@ export const useMailSorting = (initial?: Status) => {
       return true;
     } catch {
       if (signal?.aborted) return false;
+      if (action === 'incoming' || action === 'correct') {
+        setDialog(undefined);
+        setPreview('history');
+        tabPreview(null);
+      }
       const latest = await load(signal);
       if (signal?.aborted) return false;
       if (!matches(latest) || preview === 'history') {
@@ -320,7 +323,13 @@ export const useMailSorting = (initial?: Status) => {
     setRequest(new AbortController());
     setPreview(reason);
   };
-  const retry = () => read(status ? 'refresh' : 'history', partial);
+  const retry = () => {
+    if (!busy)
+      return read(
+        status && preview !== 'history' ? 'refresh' : 'history',
+        partial,
+      );
+  };
   const cancelRead = () => clear('cancelled');
   const showHistory = async () => {
     setBusy(true);

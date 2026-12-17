@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { google, type Auth } from 'googleapis';
 import { z } from 'zod';
 import type {
@@ -86,7 +87,7 @@ export const updateLabels = async (
   const ids = new Map(Object.entries(connection.labelIds ?? {}));
   for (const key of ids.keys())
     if (!labels.some((l) => l.key === key)) ids.delete(key);
-  if (plan?.correction && !items.length) throw new Error('Already sorted');
+  if (plan?.correction && !items.length) throw new ConflictException();
   for (const key of plan?.choices.flatMap((m) => m.labels) ?? [])
     if (!enabled.some((l) => l.key === key)) throw new Error('Invalid label');
   if (!items.length && !settings) return;
@@ -183,25 +184,9 @@ export const updateLabels = async (
     try {
       await modify(added, archived ? ['INBOX'] : []);
     } catch (error) {
-      if (refused.safeParse(error).success) {
+      if (refused.safeParse(error).success)
         await store.cancelChange(owner, pending);
-        throw error;
-      }
-      const { data: after } = await users.messages.get({
-        userId,
-        id,
-        format: 'metadata',
-        fields: 'id,labelIds,historyId',
-      });
-      if (
-        after.id !== id ||
-        !after.historyId ||
-        after.historyId === entry.historyId ||
-        !after.labelIds ||
-        !added.every((key) => after.labelIds?.includes(key)) ||
-        (archived && after.labelIds.includes('INBOX'))
-      )
-        throw error;
+      throw error;
     }
     await store.confirmChange(owner, pending, entry);
   };
@@ -255,6 +240,8 @@ export const updateLabels = async (
     const failed = (await Promise.allSettled(valid.map(write))).filter(
       (r) => r.status === 'rejected',
     );
+    if (failed.some((r) => r.reason instanceof ConflictException))
+      throw new ConflictException();
     if (failed.some((r) => !rateLimited(r.reason)))
       throw new Error('Gmail did not complete the batch');
     if (failed.length) throw failed[0].reason;

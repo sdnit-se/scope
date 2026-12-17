@@ -102,7 +102,8 @@ export const Confirmation = ({
     .join(', ');
   const newMail = plan?.future ?? future;
   const inbox = plan ? count > 0 : include;
-  const cancel = () => (plan ? void run('cancel') : setDialog(undefined));
+  const cancel = () =>
+    plan ? void run('cancel', { id: plan.id }) : setDialog(undefined);
   const confirm = () => {
     if (plan) return run('confirm', { id: plan.id });
     if (!start) return run(action);

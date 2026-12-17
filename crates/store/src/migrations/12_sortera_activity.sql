@@ -4,10 +4,11 @@ CREATE TABLE IF NOT EXISTS scope.sortera_activity (
   message_id text NOT NULL,
   sorted_at timestamptz NOT NULL DEFAULT now(),
   detail text NOT NULL,
-  pending_since text,
   undone boolean,
   PRIMARY KEY (member, id)
 );
+
+ALTER TABLE scope.sortera_activity ADD COLUMN IF NOT EXISTS pending_since text;
 
 CREATE UNIQUE INDEX IF NOT EXISTS sortera_pending_change
   ON scope.sortera_activity (member, message_id) WHERE pending_since IS NOT NULL;

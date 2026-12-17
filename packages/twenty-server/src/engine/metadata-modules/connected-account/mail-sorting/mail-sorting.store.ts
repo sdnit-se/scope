@@ -1,4 +1,8 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -283,12 +287,14 @@ export class MailSortingStore {
     const { userWorkspaceId } = owner;
     const { id, historyId, ...labels } = change;
     if (!labels.added.length && !labels.archived) {
-      await this.members.sql`
+      const saved = await this.members.sql<{ message_id: string }[]>`
         INSERT INTO scope.sortera_label (member, message_id, label_id, history_id, undoable)
         SELECT ${userWorkspaceId}, ${id}, ${JSON.stringify(labels)}, ${historyId}, false
         WHERE NOT EXISTS (SELECT 1 FROM scope.sortera_activity
           WHERE member = ${userWorkspaceId} AND message_id = ${id} AND pending_since IS NOT NULL)
+        RETURNING message_id
       `;
+      if (!saved.length) throw new ConflictException();
       return;
     }
     const detail = this.secrets.encryptVersioned(
@@ -305,7 +311,8 @@ export class MailSortingStore {
       WHERE a.pending_since = EXCLUDED.pending_since
       RETURNING id
     `;
-    return row?.id;
+    if (!row) throw new ConflictException();
+    return row.id;
   }
 
   async confirmChange(
