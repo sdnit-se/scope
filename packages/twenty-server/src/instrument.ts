@@ -58,6 +58,37 @@ const metricTemporality =
     ? AggregationTemporality.CUMULATIVE
     : AggregationTemporality.DELTA;
 
+const mailSorting = (url: unknown): url is string =>
+  typeof url === 'string' && /\/mail-sorting(?:\/|$)/i.test(url.split('?')[0]);
+
+const stripMailQuery = (data?: Record<string, unknown>) => {
+  if (!data) return;
+  for (const key of [
+    'url',
+    'url.full',
+    'url.path',
+    'http.url',
+    'http.target',
+  ]) {
+    const url = data[key];
+    if (!mailSorting(url)) continue;
+    data[key] = url.split('?')[0];
+    delete data['url.query'];
+    delete data.query_string;
+  }
+};
+
+const cleanMailRequest = <Event extends Sentry.Event>(event: Event) => {
+  if (event.request && mailSorting(event.request.url)) {
+    event.request.url = event.request.url.split('?')[0];
+    delete event.request.query_string;
+  }
+  if (mailSorting(event.transaction))
+    event.transaction = event.transaction.split('?')[0];
+  stripMailQuery(event.contexts?.trace?.data);
+  return event;
+};
+
 if (process.env.EXCEPTION_HANDLER_DRIVER === ExceptionHandlerDriver.SENTRY) {
   const tracesSampleRate = parseSampleRate({
     value: process.env.SENTRY_TRACES_SAMPLE_RATE,
@@ -75,7 +106,7 @@ if (process.env.EXCEPTION_HANDLER_DRIVER === ExceptionHandlerDriver.SENTRY) {
       Sentry.extraErrorDataIntegration(),
       Sentry.redisIntegration(),
       Sentry.httpIntegration({
-        ignoreRequestBody: (url) => /\/mail-sorting\b/i.test(url),
+        ignoreRequestBody: mailSorting,
       }),
       Sentry.expressIntegration(),
       Sentry.graphqlIntegration(),
@@ -114,7 +145,15 @@ if (process.env.EXCEPTION_HANDLER_DRIVER === ExceptionHandlerDriver.SENTRY) {
     traceLifecycle: 'static',
     maxValueLength: 8192,
     debug: process.env.NODE_ENV === NodeEnvironment.DEVELOPMENT,
+    beforeSend: cleanMailRequest,
+    beforeBreadcrumb: (crumb) => {
+      stripMailQuery(crumb.data);
+      return crumb;
+    },
     beforeSendSpan: Sentry.withStaticSpan((span) => {
+      stripMailQuery(span.data);
+      if (mailSorting(span.description))
+        span.description = span.description.split('?')[0];
       const twentyContext = Sentry.getIsolationScope().getScopeData().contexts
         ?.twenty as
         | {
@@ -137,10 +176,11 @@ if (process.env.EXCEPTION_HANDLER_DRIVER === ExceptionHandlerDriver.SENTRY) {
 
       return span;
     }),
-    beforeSendTransaction: (event) =>
-      event.contexts?.trace?.op === 'gen_ai.invoke_agent'
-        ? { ...event, spans: event.spans?.filter(({ op }) => op !== 'db') }
-        : event,
+    beforeSendTransaction: (event) => {
+      if (event.contexts?.trace?.op === 'gen_ai.invoke_agent')
+        event.spans = event.spans?.filter(({ op }) => op !== 'db');
+      return cleanMailRequest(event);
+    },
   });
 }
 
