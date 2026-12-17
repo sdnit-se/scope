@@ -32,6 +32,7 @@ import {
   reviewSchema,
   sortera,
   updatesSchema,
+  warnFailure,
 } from './sortera';
 
 const evidence = z.looseObject({ mail: z.looseObject({ id: z.string() }) });
@@ -279,13 +280,14 @@ export class MailSortingService {
         options: { repeat: { every: 300000 } },
       });
     }
+    delete connection.failures;
     delete connection.interrupted;
     await save();
   }
 
   @Process(JOB)
   async newMail(owner: MailboxOwner) {
-    await this.exclusive(owner, async () => {
+    const run = this.exclusive(owner, async () => {
       const connection = await this.store.load(owner);
 
       if (
@@ -322,13 +324,20 @@ export class MailSortingService {
           this.store,
           owner,
         );
-        connection.historyId = updates.historyId;
-        if (historyId !== updates.historyId)
-          await this.store.save(owner, connection);
-      } catch {
+        if (historyId !== updates.historyId || connection.failures)
+          await this.store.save(owner, {
+            ...connection,
+            historyId: updates.historyId,
+            failures: 0,
+          });
+      } catch (error) {
+        warnFailure('new mail', error);
+        connection.failures = (connection.failures ?? 0) + 1;
+        if (connection.failures < 12) return this.store.save(owner, connection);
         connection.interrupted = true;
         await this.stop(owner, connection);
       }
     });
+    await run.catch((error) => warnFailure('new mail', error));
   }
 }

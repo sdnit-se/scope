@@ -45,6 +45,7 @@ export type SortingConnection = {
   labelIds?: Record<string, string>;
   historyId?: string;
   interrupted?: boolean;
+  failures?: number;
 };
 
 type Temporary = {

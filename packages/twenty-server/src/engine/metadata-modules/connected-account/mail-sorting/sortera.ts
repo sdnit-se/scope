@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { execFile } from 'node:child_process';
 import { type Auth } from 'googleapis';
 import { z } from 'zod';
@@ -57,6 +57,7 @@ export const selection = z.object({
   skipsInbox: z.boolean(),
 });
 export const reviewSchema = z.object({
+  unread: z.number().int().nonnegative().default(0),
   labels: z.array(
     z.looseObject({ key, name: z.string(), canSkipInbox: z.boolean() }),
   ),
@@ -74,6 +75,48 @@ export const updatesSchema = z.object({
   mails: z.array(selection),
 });
 
+const logger = new Logger('MailSorting');
+class SorteraError extends Error {}
+
+export const warnFailure = (
+  stage: 'settings' | 'preview' | 'new mail',
+  error: unknown,
+) => {
+  const http = z
+    .object({ response: z.object({ status: z.int().min(100).max(599) }) })
+    .safeParse(error);
+  let reason = 'store';
+  if (error instanceof SorteraError) reason = error.message;
+  else if (error instanceof z.ZodError) {
+    const field =
+      /^(mails|labels|historyId|unasked|unread|key|name|canSkipInbox|id|skipsInbox|inInbox|evidence)$/;
+    const safe = (part: PropertyKey) =>
+      typeof part === 'number' || field.test(String(part));
+    const paths = error.issues.map(({ path }) => path.filter(safe).join('.'));
+    reason = ['schema', paths.filter(Boolean).join(', ')].join(' ').trim();
+  } else if (http.success) reason = 'gmail-write ' + http.data.response.status;
+  else if (
+    error instanceof Error &&
+    error.message === 'Gmail did not complete the batch'
+  )
+    reason = 'gmail-write';
+  logger.warn(`Mail sorting ${stage} failed: ${reason}`);
+};
+
+const reasonFor = (line: string, level: string, message: string) => {
+  try {
+    const event = JSON.parse(line);
+    if (event.level !== level || event.fields?.message !== message) return;
+    const { reason } = event.fields;
+    return typeof reason === 'string' &&
+      /^[a-z_.]+(: [A-Za-z0-9 .,']{1,120})?$/.test(reason)
+      ? reason
+      : 'unreadable reason';
+  } catch {
+    return;
+  }
+};
+
 export const sortera = async (
   request:
     | {
@@ -86,9 +129,10 @@ export const sortera = async (
     | { config: Config; mails: object[]; ask?: boolean },
   signal?: AbortSignal,
 ): Promise<unknown> => {
+  if (signal?.aborted) throw new SorteraError('aborted');
   const { SORTERA_ACCOUNT_ID, SORTERA_TOKEN_FILE } = process.env;
   if (!SORTERA_ACCOUNT_ID || !SORTERA_TOKEN_FILE)
-    throw new ServiceUnavailableException();
+    throw new SorteraError('sortera: unreadable reason');
   const review = 'client' in request;
   const input = review
     ? {
@@ -96,13 +140,17 @@ export const sortera = async (
         config: request.config,
         since: request.since,
         limit: request.limit,
-        accessToken: (await request.client.getAccessToken()).token,
+        accessToken: await request.client.getAccessToken().then(
+          ({ token }) => token,
+          () => null,
+        ),
       }
     : request;
+  if (signal?.aborted) throw new SorteraError('aborted');
   if ('accessToken' in input && !input.accessToken)
-    throw new ServiceUnavailableException();
+    throw new SorteraError('google-token');
   // Keep the Google token off the command line and pass no other server secrets.
-  const output = await new Promise<string>((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const child = execFile(
       '/usr/local/bin/sortera',
       [review ? 'review' : 'decide'],
@@ -115,10 +163,33 @@ export const sortera = async (
         timeout: 90000,
         maxBuffer: 8 * 1024 * 1024,
       },
-      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+      (error, stdout, stderr) => {
+        const fail = (reason: string) => reject(new SorteraError(reason));
+        if (signal?.aborted) return fail('aborted');
+        const lines = stderr.trimEnd().split('\n');
+        if (error) {
+          if (error.killed && error.signal === 'SIGTERM')
+            return fail('timeout');
+          const reason = reasonFor(lines[lines.length - 1], 'ERROR', 'stopped');
+          const code = error.code;
+          const exit =
+            typeof code === 'number' ? `exit ${code}` : 'unreadable reason';
+          return fail('sortera: ' + (reason ?? exit));
+        }
+        const reasons = lines.map((line) =>
+          reasonFor(line, 'WARN', 'mail left out'),
+        );
+        for (const reason of new Set(reasons))
+          if (reason)
+            logger.warn('Mail sorting left out mail: sortera: ' + reason);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          fail('output');
+        }
+      },
     );
-    child.stdin?.on('error', reject);
+    child.stdin?.on('error', () => undefined);
     child.stdin?.end(JSON.stringify(input));
   });
-  return JSON.parse(output);
 };

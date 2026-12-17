@@ -40,7 +40,7 @@ import {
   MailSortingGoogleService,
   SORTING_PATH,
 } from '../mail-sorting/mail-sorting-google.service';
-import { reviewSchema, sortera } from '../mail-sorting/sortera';
+import { reviewSchema, sortera, warnFailure } from '../mail-sorting/sortera';
 import { GoogleOAuth2ClientProvider } from 'src/modules/connected-account/oauth2-client-manager/drivers/google/google-oauth2-client.provider';
 
 @Controller(SORTING_PATH)
@@ -109,17 +109,20 @@ export class MailSortingController {
     @AuthUserWorkspaceId() userWorkspaceId: string,
     @Headers('content-type') contentType: string,
     @Body() body: unknown,
+    @Res({ passthrough: true }) response: Response,
   ) {
     if (contentType?.split(';')[0] !== 'application/json')
       throw new ForbiddenException();
-    const owner = await this.store.owner(workspace.id, userWorkspaceId);
-
     try {
+      const owner = await this.store.owner(workspace.id, userWorkspaceId);
       return await this.sorting.exclusive(owner, () =>
         this.sorting.command(owner, body),
       );
     } catch (error) {
-      if (error instanceof HttpException) throw error;
+      if (response.destroyed) return;
+      if (error instanceof HttpException && error.getStatus() < 500)
+        throw error;
+      warnFailure('settings', error);
       throw new ServiceUnavailableException();
     }
   }
@@ -176,13 +179,12 @@ export class MailSortingController {
     @Body('limit') limit: unknown,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const owner = await this.store.owner(workspace.id, userWorkspaceId);
-
+    const request = new AbortController();
     try {
+      const owner = await this.store.owner(workspace.id, userWorkspaceId);
       const { handle, client } = await this.mailbox(owner, accountId);
-      const request = new AbortController();
 
-      if (response.destroyed) throw new ServiceUnavailableException();
+      if (response.destroyed) return;
       response.once('close', () => {
         if (!response.writableFinished) request.abort();
       });
@@ -228,7 +230,9 @@ export class MailSortingController {
         })),
       };
     } catch (error) {
+      if (request.signal.aborted || response.destroyed) return;
       if (error instanceof ForbiddenException) throw error;
+      warnFailure('preview', error);
       throw new ServiceUnavailableException();
     }
   }
