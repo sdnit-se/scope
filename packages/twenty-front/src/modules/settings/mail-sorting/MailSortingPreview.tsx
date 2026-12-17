@@ -7,7 +7,7 @@ import { Dropdown, ListItemButton } from 'twenty-ui/components';
 import * as Icons from 'twenty-ui/icon';
 import { themeCssVariables as theme } from 'twenty-ui/theme';
 import type { Mail, Label, Review, Controls } from './useMailSorting';
-import { Confirmation } from './MailSortingConnection';
+import { Confirmation, IncomingMailButton } from './MailSortingConnection';
 import { LabelPanel, tool } from './LabelPanel';
 import { useDecisions } from './useDecisions';
 import { mailSorting } from './mailSortingStyles';
@@ -302,7 +302,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             {status?.undoCount ? <Icons.IconRefresh size={16} /> : t`Refresh`}
           </Button>
         )}
-        {!reading && !live && startButton}
+        {reading ? <IncomingMailButton controls={controls} /> : !live && startButton}
         <Button
           data-folders=""
           ref={toggle}

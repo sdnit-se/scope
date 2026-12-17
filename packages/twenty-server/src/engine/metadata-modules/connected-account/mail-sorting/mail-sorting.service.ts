@@ -46,6 +46,12 @@ const previewFields = {
 const corrections = z.array(key).max(100);
 const commandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['status', 'connect', 'cancel']) }),
+  z.strictObject({
+    action: z.literal('incoming'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+    config: configSchema,
+  }),
   z.object({
     action: z.literal('start'),
     ...previewFields,
@@ -105,6 +111,8 @@ export class MailSortingService {
     return {
       available: this.google.available,
       account: connection?.account,
+      connectionId: connection?.connectionId,
+      config: plan?.config ?? connection?.config,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
       interrupted: connection?.interrupted,
@@ -139,6 +147,22 @@ export class MailSortingService {
       if (connection) throw new ConflictException();
 
       return this.google.authorize(owner);
+    }
+
+    if (command.action === 'incoming') {
+      if (
+        !connection ||
+        connection.historyId ||
+        connection.account !== command.account ||
+        connection.connectionId !== command.connectionId
+      )
+        throw new ConflictException();
+      return this.start(owner, connection, {
+        account: connection.account,
+        config: command.config,
+        future: true,
+        choices: [],
+      });
     }
 
     if ('previewId' in command) {
@@ -202,24 +226,10 @@ export class MailSortingService {
               return mail.labels.length ? [selection.parse(mail)] : [];
             })
           : [];
-        const enabled = new Set(
-          config.labels.filter((l) => l.on).map((l) => l.key),
-        );
-        if (
-          !enabled.size ||
-          review.unasked.length ||
-          (!future && !choices.length) ||
-          new Set(choices.map((c) => c.id)).size !== choices.length ||
-          choices.some((c) => c.labels.some((k) => !enabled.has(k)))
-        )
-          throw new BadRequestException();
-        const plan = { account: preview.account, config, choices, future };
-        await this.store.forgetPreviews(owner);
-        await this.store.recall(owner, 'plan', true);
-        if (connection?.scope !== 'modify')
-          return this.google.authorize(owner, connection, plan);
-        await this.apply(owner, connection, plan);
-        return this.status(owner, connection);
+        if (review.unasked.length) throw new BadRequestException();
+        return this.start(owner, connection, {
+          account: preview.account, config, choices, future,
+        });
       }
     }
 
@@ -275,6 +285,28 @@ export class MailSortingService {
     return this.status(owner, connection);
   }
 
+  private async start(
+    owner: MailboxOwner,
+    connection: SortingConnection,
+    plan: Omit<SortingPlan, 'id'>,
+  ) {
+    const { config, choices, future } = plan;
+    const enabled = new Set(config.labels.filter((l) => l.on).map((l) => l.key));
+    if (
+      !enabled.size ||
+      (!future && !choices.length) ||
+      new Set(choices.map((c) => c.id)).size !== choices.length ||
+      choices.some((c) => c.labels.some((k) => !enabled.has(k)))
+    )
+      throw new BadRequestException();
+    await this.store.forgetPreviews(owner);
+    await this.store.recall(owner, 'plan', true);
+    if (connection.scope !== 'modify')
+      return this.google.authorize(owner, connection, plan);
+    await this.apply(owner, connection, plan);
+    return this.status(owner, connection);
+  }
+
   private async stop(owner: MailboxOwner, connection: SortingConnection) {
     if (!connection.historyId) return;
 
@@ -297,7 +329,10 @@ export class MailSortingService {
     await save();
     const { historyId } = await gmailProfile(client, connection.account);
 
-    await updateLabels(client, connection, action, this.store, owner);
+    if (action !== 'undo' && !action.choices.length) {
+      connection.config = action.config;
+      delete connection.labelIds;
+    } else await updateLabels(client, connection, action, this.store, owner);
     if (action !== 'undo' && action.future) {
       if (!historyId) throw new ServiceUnavailableException();
 

@@ -9,6 +9,7 @@ import { SettingsPageLayout } from '@/settings/components/layout/SettingsPageLay
 import {
   AccountMenu,
   Confirmation,
+  IncomingMailButton,
 } from '@/settings/mail-sorting/MailSortingConnection';
 import { MailSortingPreview } from '@/settings/mail-sorting/MailSortingPreview';
 import { getExampleReview } from '@/settings/mail-sorting/getExampleReview';
@@ -20,6 +21,8 @@ const Page = ({ enabled }: { enabled: boolean }) => {
   const { status, preview, notice, retry, dialog } = controls;
   if (status === undefined) return <Skeleton height={40} />;
   const review = status?.account ? preview : getExampleReview();
+  const incoming = <IncomingMailButton controls={controls} />;
+  const active = status?.automatic && t`Sorting new mail every five minutes. You can close Scope.`;
   return (
     <SettingsPageLayout
       title={t`Mail sorting`}
@@ -46,19 +49,25 @@ const Page = ({ enabled }: { enabled: boolean }) => {
             ? t`Could not load sorting settings.`
             : review === 'cancelled'
               ? t`Preview cancelled.`
-              : t`Could not read your mail. Nothing changed in Gmail.`}
+              : status.automatic ? t`Could not load the preview.` : t`Could not read your mail. Nothing changed in Gmail.`}
+          {active && <p>{active}</p>}
+          {incoming}
           <Button onClick={retry}>
             {review === null ? t`Refresh` : t`Try again`}
           </Button>
         </div>
       ) : status.plan ? null : review === 'refresh' ? (
         <div className={feedback}>
+          {active}
+          {incoming}
           <Button onClick={retry}>{t`Refresh`}</Button>
         </div>
       ) : review ? (
         <MailSortingPreview review={review} controls={controls} />
       ) : (
         <div className={feedback} aria-busy="true">
+          {active}
+          {incoming}
           <Button onClick={controls.cancelRead}>{t`Cancel`}</Button>
           {Array.from({ length: 10 }, (_, index) => (
             <Skeleton key={index} render={<p />} height={28} />

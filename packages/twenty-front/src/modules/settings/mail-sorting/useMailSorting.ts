@@ -64,13 +64,15 @@ export type Review = Partial<Saved> &
 export type Status = {
   available: boolean;
   account?: string;
+  connectionId?: string;
+  config?: Review['config'];
   canLabel?: boolean;
   automatic?: boolean;
   interrupted?: boolean;
   undoCount?: number;
   plan?: { id: string; count: number; leaving: number; future: boolean };
 };
-export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start';
+export type Operation = 'stop' | 'undo' | 'disconnect' | 'reconnect' | 'start' | 'incoming';
 type Reset = 'cancelled' | 'refresh';
 type Action = 'confirm' | 'cancel' | 'connect' | 'save' | 'correct';
 export const tabPreview = (review?: Review | null) => {
@@ -111,7 +113,7 @@ export const useMailSorting = (initial?: Status) => {
     if (
       !signal?.aborted &&
       [400, 409].includes(response.status) &&
-      'previewId' in body
+      ('previewId' in body || ('action' in body && body.action === 'incoming'))
     )
       discard();
     if (!response.ok) throw new Error();
@@ -229,7 +231,7 @@ export const useMailSorting = (initial?: Status) => {
       setDialog(undefined);
       if (action === 'undo')
         setNotice(t`Sorting paused. Your label and inbox changes were kept.`);
-      if (action === 'start' || action === 'confirm')
+      if ((action === 'start' || action === 'confirm') && !result.automatic)
         setNotice(t`Sorting saved. You can undo sorting here.`);
       if (action === 'disconnect')
         setNotice(t`Gmail disconnected. Your mail and CRM sync are unchanged.`);
