@@ -32,6 +32,7 @@ const fixture = () => {
     activity: async () => ({ entries: [], more: false }),
     trimActivity: jest.fn(),
     undoCount: () => receipts.size,
+    senderScope: () => 'fixture',
     recall: (_: unknown, kind: string) =>
       kind === 'preview'
         ? { account, id: previewId, inbox: ['one'] }

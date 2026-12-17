@@ -152,7 +152,8 @@ export class MailSortingService {
   exclusive<Result>(
     owner: MailboxOwner,
     run: () => Promise<Result>,
-    maxRetries?: number,
+    // A command waits for the person's own earlier one, which may be asking the model, instead of failing after five seconds.
+    maxRetries = 300,
   ) {
     return this.locks.withLock(run, `sortera:${owner.userWorkspaceId}`, {
       ttl: 30000,
@@ -174,6 +175,7 @@ export class MailSortingService {
       connectionId: connection?.connectionId,
       revision: connection?.revision,
       config: plan?.config ?? connection?.config,
+      factsScope: connection ? await this.store.senderScope(owner) : undefined,
       canLabel: connection?.scope === 'modify',
       automatic: Boolean(connection?.historyId),
       checkedAt: connection?.checkedAt,
@@ -274,6 +276,9 @@ export class MailSortingService {
             config,
             mails,
             ask: command.action === 'start' || command.ask,
+            ...(command.action === 'start' && command.include
+              ? { facts: await this.store.senderFacts(owner, true) }
+              : {}),
             ...(checkSent
               ? {
                   client: this.google.client(connection),
@@ -503,6 +508,7 @@ export class MailSortingService {
             account: connection.account,
             config,
             since: historyId,
+            facts: await this.store.senderFacts(owner),
           }),
         );
       } catch (error) {

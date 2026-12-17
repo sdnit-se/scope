@@ -39,6 +39,50 @@ const reply = (review: object) => {
   return { fetch, body, rules };
 };
 
+it('explains a label by what the mail is before saying who sent it, for a CRM contact too', async () => {
+  const review = { ...getExampleReview(), previewId: 'fixture' };
+  const first = review.mails[0];
+  first.evidence.facts = { sender: 'contact' };
+  first.why = { ...first.why, what: 'invoice' };
+  const Inbox = () => (
+    <MailSortingPreview
+      review={review}
+      controls={useMailSorting({ available: true })}
+    />
+  );
+  render(<Inbox />);
+  await userEvent.setup().click(button(/^(?!Change label).*Plan for March/));
+  const article = screen.getByRole('article');
+  expect(article).toHaveTextContent('this concerns a payment.');
+  expect(article).not.toHaveTextContent('a contact in the CRM');
+});
+
+it.each(['prospect', 'contact', 'customer', 'correspondent'])(
+  'explains a known %s without inventing a relationship',
+  async (sender) => {
+    const review = { ...getExampleReview(), previewId: 'fixture' };
+    const first = review.mails[0];
+    first.held = 'known';
+    first.evidence.facts = { sender };
+    review.labels[0].action = 'skipInbox';
+    const Inbox = () => (
+      <MailSortingPreview
+        review={review}
+        controls={useMailSorting({ available: true })}
+      />
+    );
+    render(<Inbox />);
+    await userEvent.setup().click(button(/^(?!Change label).*Plan for March/));
+    const article = screen.getByRole('article');
+    if (sender === 'prospect' || sender === 'contact') {
+      expect(article).not.toHaveTextContent('a customer wrote to you.');
+      expect(article).toHaveTextContent('a contact in the CRM');
+    }
+    if (sender === 'correspondent')
+      expect(article).toHaveTextContent('You have written to this sender.');
+    else expect(article).toHaveTextContent('The sender is in the CRM.');
+  },
+);
 it('filters by label, explains a reply and offers to teach a correction once', async () => {
   const { user, review } = preview(false, true);
   await user.click(button(/^Notifications/));
@@ -362,6 +406,17 @@ it('uses one status and no preview on reload, ignores focus and makes one new re
   read.rows(0, 2);
   await shows('Reading your mail · 2 of 15');
   expect(calls(fetch)).toEqual(['status', 'preview']);
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});
+it('discards a saved preview when the member loses access to sender facts', async () => {
+  (await complete()).page.unmount();
+  const saved = JSON.parse(sessionStorage.getItem(cached) ?? 'null');
+  sessionStorage.setItem(
+    cached,
+    JSON.stringify({ ...saved, factsScope: 'previous' }),
+  );
+  const { fetch } = await visit();
+  await waitFor(() => expect(calls(fetch)).toEqual(['status', 'preview']));
   expect(sessionStorage.getItem(cached)).toBeNull();
 });
 it.each(['expired', 'another account', 'malformed', 'sorting changed'])(

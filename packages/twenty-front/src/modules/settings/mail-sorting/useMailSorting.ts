@@ -39,7 +39,10 @@ const mail = z.object({
     what: text.nullable(),
     by: z.record(text, z.enum(['kind', 'rule', 'ask'])),
   }),
-  evidence: z.looseObject({ mail: z.looseObject({ id: text }) }),
+  evidence: z.looseObject({
+    mail: z.looseObject({ id: text }),
+    facts: z.looseObject({ sender: text }).optional(),
+  }),
 });
 const savedReview = z.object({
   previewId: text.min(1),
@@ -48,6 +51,7 @@ const savedReview = z.object({
   connectionId: text.optional(),
   revision: text.optional(),
   automatic: flag,
+  factsScope: text.optional(),
   config: config.optional(),
   labels: z.array(label.extend({ canSkipInbox: flag })),
   mails: z
@@ -89,6 +93,7 @@ export type Status = {
   history?: HistoryPage;
   checkedAt?: number;
   retrying?: boolean;
+  factsScope?: string;
   interrupted?: boolean;
   undoCount?: number;
   plan?: { id: string; count: number; leaving: number; future: boolean };
@@ -156,7 +161,8 @@ export const useMailSorting = (initial?: Status) => {
   const matches = (next?: Partial<Status> | null, current = status) =>
     sameAccount(next, current) &&
     next?.revision === current?.revision &&
-    next?.automatic === current?.automatic;
+    next?.automatic === current?.automatic &&
+    next?.factsScope === current?.factsScope;
   const read = async (view: 'history' | 'preview' | 'refresh', keep = 0) => {
     setPartial(0);
     const controller = new AbortController();
@@ -233,6 +239,7 @@ export const useMailSorting = (initial?: Status) => {
           connectionId,
           revision,
           automatic,
+          factsScope: state.factsScope,
           readAt: Date.now(),
         });
       if (!frame) requestAnimationFrame(show);
