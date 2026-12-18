@@ -134,7 +134,10 @@ const Page = ({ enabled }: { enabled: boolean }) => {
                   </Tabs.Tab>
                   <Tabs.Tab
                     value="preview"
-                    disabled={controls.running === 'save'}
+                    disabled={
+                      controls.running === 'save' ||
+                      controls.running === 'status'
+                    }
                   >
                     {t({ message: 'Preview', context: 'Mail sorting tab' })}
                   </Tabs.Tab>

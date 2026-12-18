@@ -6,7 +6,7 @@ import type { Label, Rule, Why } from './useMailSorting';
 
 const publicMail =
   /^(?:(?:gmail|googlemail|icloud|me|mac|protonmail|aol|mail|zoho|yandex|msn|comcast|hey|tutanota|tuta)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|gmx\.(?:com|de|net)|yahoo\.co\.uk|(?:bredband|comhem)\.net|(?:bahnhof|spray)\.se|(?:proton|pm)\.me|fastmail\.(?:com|example))$/i;
-const address = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+const address = /^[^\s@<>",]+@[^\s@<>",]+\.[^\s@<>",]+$/;
 
 export const senderName = (sender: string) =>
   sender

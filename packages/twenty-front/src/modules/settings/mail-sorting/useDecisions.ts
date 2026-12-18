@@ -278,7 +278,17 @@ export const useDecisions = (
     config: { model: initial.config?.model, labels },
     manual: Object.fromEntries(corrected.map((m) => [m.id, m.labels])),
   };
-  const editor = { draft, setDraft, change, close, current, invalid, error };
+  const editor = {
+    draft,
+    setDraft: (next?: Label) => {
+      if (!next || !busy) setDraft(next);
+    },
+    change,
+    close,
+    current,
+    invalid,
+    error,
+  };
   const inbox = { rows, review, correct, offer, setOffer, teach, own };
   return {
     standard,

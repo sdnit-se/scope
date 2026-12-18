@@ -1503,3 +1503,86 @@ it('reports an older undo outside the returned page without claiming Undone, and
     { field: 'from', contains: 'person@aol.com' },
   ]);
 });
+
+it('blocks Preview while Refresh history runs and invalidates cached preview when revision changes', async () => {
+  const user = userEvent.setup();
+  const read = stream();
+  const initial = { ...live([entry]), automatic: false };
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce(response(initial))
+    .mockResolvedValueOnce(read.response);
+  Object.assign(globalThis, { fetch });
+  render(<SettingsMailSorting />);
+  await shows('New brief');
+  await user.click(tab(/Preview/));
+  read.start();
+  read.rows(0, 15);
+  read.finish();
+  await shows('Read just now');
+  await user.click(tab(/Activity/));
+
+  let finishRefresh!: () => void;
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRefresh = () => resolve(response({ ...initial, revision: 'r2' }));
+    }),
+  );
+  await user.click(button('Refresh history'));
+  expect(tab(/Preview/)).toHaveAttribute('aria-disabled', 'true');
+  finishRefresh();
+  await waitFor(() =>
+    expect(tab(/Preview/)).toHaveAttribute('aria-disabled', 'false'),
+  );
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});
+
+it('disables desktop label picker during a pending save and rejects comma-containing senders', async () => {
+  const user = userEvent.setup();
+  const commas = {
+    ...entry,
+    id: '43',
+    sender: 'team,person@office.example',
+    subject: 'Comma bare',
+  };
+  const angleComma = {
+    ...entry,
+    id: '44',
+    sender: 'Team <a,b@office.example>',
+    subject: 'Comma angle',
+  };
+  reply(live([commas, angleComma]));
+  const { unmount } = render(<SettingsMailSorting />);
+  await user.click(await screen.findByRole('button', { name: /Comma bare/ }));
+  expect(
+    screen.queryByRole('button', { name: 'Always label sender…' }),
+  ).toBeNull();
+  await user.click(button(/Comma angle/));
+  expect(
+    screen.queryByRole('button', { name: 'Always label sender…' }),
+  ).toBeNull();
+  unmount();
+
+  const { fetch } = await complete();
+  const review = getExampleReview();
+  let finishSave!: () => void;
+  fetch
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response(review))
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSave = () => resolve(response(state('seller', false, 'r2')));
+      }),
+    );
+  await user.click(button('Edit Newsletters'));
+  await user.click(screen.getByRole('radio', { name: 'Keep in inbox' }));
+  await waitFor(() => expect(calls(fetch)).toContain('decide'));
+  await user.click(button('Save'));
+  await waitFor(() => expect(calls(fetch).at(-1)).toBe('save'));
+  expect(
+    button(/^Change label for .*The week in infrastructure/),
+  ).toBeDisabled();
+  expect(button('New label')).toBeDisabled();
+  finishSave();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});

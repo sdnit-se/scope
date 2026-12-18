@@ -249,8 +249,8 @@ export const useMailSorting = (initial?: Status) => {
         bump();
       }
     } else if (
-      (status && !sameSorting(state)) ||
-      (active && !sameSorting(active, state))
+      (status && !matches(state)) ||
+      (active && !matches(active, state))
     ) {
       if (
         (status && !sameAccount(state)) ||
@@ -278,7 +278,7 @@ export const useMailSorting = (initial?: Status) => {
   }, []);
   const openPreview = async (force = false, keep = 0) => {
     if (!force && !status?.account) return;
-    if (running === 'save') return;
+    if (running === 'save' || running === 'status') return;
     setTab('preview');
     const saved = force ? undefined : tabPreview();
     if (saved && status && !sameSorting(saved)) tabPreview(null);
@@ -533,8 +533,8 @@ export const useMailSorting = (initial?: Status) => {
         !sameSorting(result) ||
         action === 'undoEntry' ||
         action === 'resolve' ||
-        (action === 'checkNow' &&
-          (sorted > 0 || result.revision !== status?.revision))
+        (action === 'checkNow' && sorted > 0) ||
+        (action !== 'save' && result.revision !== status?.revision)
       )
         invalidatePreview();
       else if (action === 'save' && tab !== 'preview') {
@@ -581,7 +581,7 @@ export const useMailSorting = (initial?: Status) => {
   };
   const showTab = (next: Tab) => {
     if (next === 'preview') {
-      if (running === 'save') return;
+      if (running === 'save' || running === 'status') return;
       return void openPreview();
     }
     request?.abort();

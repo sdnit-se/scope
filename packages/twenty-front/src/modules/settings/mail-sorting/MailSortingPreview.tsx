@@ -154,6 +154,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
     closeMenu();
   };
   const edit = (label = newLabel()) => {
+    if (busy) return;
     setOffer(undefined);
     decisions.setDraft(label);
     setQuery('');
@@ -591,7 +592,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
                         <button
                           type="button"
                           className="pick"
-                          disabled={!editable}
+                          disabled={!editable || busy}
                           aria-haspopup={editable ? 'dialog' : undefined}
                           aria-label={
                             editable ? t`Change label for ${subject}` : tag
@@ -602,6 +603,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
                           }
                           aria-keyshortcuts={editable ? labelKey : undefined}
                           onClick={(event) => {
+                            if (busy) return;
                             setTerm('');
                             setMenu({ mail, anchor: event.currentTarget });
                           }}
@@ -707,6 +709,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             {!example && !term && (
               <Dropdown.ActionItem
                 startIcon={<IconPlus />}
+                disabled={busy}
                 onClick={() => edit()}
               >{t`New label`}</Dropdown.ActionItem>
             )}
