@@ -1,20 +1,32 @@
-import { accountName, confirmation } from './mailSortingStyles';
+import { i18n } from '@lingui/core';
 import { t } from '@lingui/core/macro';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button, Checkbox, Dialog } from 'twenty-ui/primitives';
 import { Dropdown } from 'twenty-ui/components';
-import { IconChevronDown } from 'twenty-ui/icon';
+import {
+  IconArchive,
+  IconChevronDown,
+  IconClock,
+  IconInbox,
+  IconLock,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconRefresh,
+  IconTag,
+} from 'twenty-ui/icon';
 import { defaultLabels } from './getExampleReview';
+import { Notice } from './MailSortingParts';
+import { accountName, confirmation, statusBar } from './mailSortingStyles';
 import { type Controls, type Mail, type Review } from './useMailSorting';
 
 const actions = () => ({
   stop: [
     t`Pause sorting`,
-    t`New mail will stay as it arrives. Existing labels stay in Gmail.`,
+    t`New mail will stay as it arrives. Labels already added stay in Gmail.`,
   ],
   undo: [
-    t`Undo sorting`,
-    t`Pause sorting, remove added labels and return mail to your inbox? Messages you moved back or relabelled stay as they are.`,
+    t`Undo all sorting`,
+    t`Pause sorting, remove the labels Scope added and return archived mail to your inbox? Messages you moved or relabelled yourself stay as they are.`,
   ],
   reconnect: [
     t`Reconnect Gmail`,
@@ -22,7 +34,7 @@ const actions = () => ({
   ],
   disconnect: [
     t`Disconnect Gmail`,
-    t`Sorting will stop and you will lose undo history. This does not change Gmail or CRM sync.`,
+    t`Sorting stops and the undo history is removed. Gmail and CRM sync stay as they are.`,
   ],
   start: [
     t`Turn on sorting`,
@@ -47,33 +59,151 @@ export const AccountMenu = ({
         </span>
       </Dropdown.Trigger>
       <Dropdown.Content align="end">
-        {(['stop', 'undo', 'reconnect', 'disconnect'] as const).map((action) =>
-          (action === 'stop' && !status.automatic) ||
-          (action === 'undo' && !status.undoCount) ? null : (
-            <Dropdown.ActionItem key={action} onClick={() => setDialog(action)}>
-              {actions()[action][0]}
-            </Dropdown.ActionItem>
-          ),
+        {!!status.undoCount && (
+          <Dropdown.ActionItem onClick={() => setDialog('undo')}>
+            {t`Undo all sorting`} ({status.undoCount})
+          </Dropdown.ActionItem>
         )}
+        <Dropdown.ActionItem onClick={() => setDialog('reconnect')}>
+          {t`Reconnect Gmail`}
+        </Dropdown.ActionItem>
+        <Dropdown.ActionItem onClick={() => setDialog('disconnect')}>
+          {t`Disconnect Gmail`}
+        </Dropdown.ActionItem>
       </Dropdown.Content>
     </Dropdown.Root>
   );
 
-export const IncomingMailButton = ({ controls }: { controls: Controls }) => {
-  const { status, setDialog, busy } = controls;
-  if (!status?.account || !status.available || status.automatic || status.plan)
-    return null;
+export const StatusBar = ({ controls }: { controls: Controls }) => {
+  const { status, busy, running, tab, preview, run, setDialog } = controls;
+  if (!status?.account) return null;
+  const { automatic, canLabel, retrying, interrupted, checkedAt } = status;
+  const today = new Date().setHours(0, 0, 0, 0);
+  const last = checkedAt
+    ? i18n.date(new Date(checkedAt), {
+        ...(checkedAt < today ? { dateStyle: 'short' } : {}),
+        timeStyle: 'short',
+        hour12: false,
+      })
+    : undefined;
+  const state = interrupted
+    ? 'interrupted'
+    : !canLabel
+      ? 'readonly'
+      : !automatic
+        ? 'paused'
+        : retrying
+          ? 'retrying'
+          : 'active';
+  const [title, detail] = {
+    active: [
+      t`Sorting new mail`,
+      <>
+        <span data-wide="">{t`Every 5 min`} · </span>
+        {last ? t`Checked ${last}` : t`Watching your inbox`}
+      </>,
+    ],
+    retrying: [
+      t`Retrying soon`,
+      t`Couldn’t check Gmail — retrying automatically`,
+    ],
+    interrupted: [t`Sorting paused`, t`Stopped after a problem`],
+    paused: [t`Paused`, t`New mail stays in your inbox untouched`],
+    readonly: [
+      t`Read-only`,
+      t`Nothing changes in Gmail until you turn sorting on`,
+    ],
+  }[state];
+  const ready =
+    tab === 'preview' &&
+    typeof preview === 'object' &&
+    !!preview?.previewId &&
+    !controls.previewBlocked;
+  // The empty Activity card carries the same action, so the bar keeps one.
+  const carded = tab === 'activity' && !status.history?.entries.length;
   return (
-    <Button
-      variant="solid"
-      color="accent"
-      disabled={busy}
-      onClick={() => setDialog('incoming')}
-    >
-      {t`Sort new mail`}
-    </Button>
+    <>
+      <header className={statusBar} data-state={state}>
+        <i aria-hidden="true" />
+        <div role="status">
+          <strong>{title}</strong>
+          <small>{detail}</small>
+        </div>
+        {automatic ? (
+          <>
+            {!carded && (
+              <Button
+                size="sm"
+                aria-label={t`Check now`}
+                startIcon={<IconRefresh />}
+                loading={running === 'checkNow'}
+                disabled={busy}
+                onClick={() => void run('checkNow')}
+              >
+                <span data-narrow="">{t`Check now`}</span>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t`Pause`}
+              startIcon={<IconPlayerPause />}
+              disabled={busy}
+              onClick={() => setDialog('stop')}
+            >
+              <span data-wide="">{t`Pause`}</span>
+            </Button>
+          </>
+        ) : (
+          status.available &&
+          !carded && (
+            <Button
+              size="sm"
+              variant="solid"
+              color="accent"
+              startIcon={<IconPlayerPlay />}
+              disabled={
+                busy ||
+                (tab === 'preview' &&
+                  (preview === undefined || controls.previewBlocked))
+              }
+              onClick={() => setDialog(ready ? 'start' : 'incoming')}
+            >
+              {t`Turn on sorting`}
+            </Button>
+          )
+        )}
+      </header>
+      {interrupted && (
+        <Notice
+          tone="warning"
+          action={
+            !!status.undoCount && (
+              <Button size="sm" onClick={() => setDialog('undo')}>
+                {t`Undo all sorting`}
+              </Button>
+            )
+          }
+        >
+          {t`Scope stopped sorting after a problem, so nothing else changes in Gmail. Check your labels, then turn sorting on again.`}
+        </Notice>
+      )}
+    </>
   );
 };
+
+const Point = ({
+  icon,
+  children,
+}: {
+  icon: ReactNode;
+  children: ReactNode;
+}) => (
+  <li>
+    {icon}
+    <span>{children}</span>
+  </li>
+);
 
 type ConfirmationProps = {
   controls: Controls;
@@ -97,8 +227,8 @@ export const Confirmation = ({
   const start = action === 'start';
   const config = input?.config ?? status?.config ?? { labels: defaultLabels() };
   const moving = config.labels
-    .filter((l) => l.on && l.action === 'skipInbox')
-    .map((l) => l.name)
+    .filter((label) => label.on && label.action === 'skipInbox')
+    .map((label) => label.name)
     .join(', ');
   const newMail = plan?.future ?? future;
   const inbox = plan ? count > 0 : include;
@@ -127,11 +257,11 @@ export const Confirmation = ({
                 <Dialog.Description>{status?.account}</Dialog.Description>
               </Dialog.Header>
               <Dialog.Body>
-                {!start && description}
-                {start && (
-                  <>
-                    {count > 0 && !plan && (
-                      <p>
+                <div className="stack">
+                  {!start && <p>{description}</p>}
+                  {start && (
+                    <>
+                      {count > 0 && !plan && (
                         <label>
                           <Checkbox
                             checked={future}
@@ -140,50 +270,61 @@ export const Confirmation = ({
                           />
                           {t`Sort new mail`}
                         </label>
-                      </p>
-                    )}
-                    {newMail && (
-                      <>
-                        <p>{description}</p>
-                        <p>
-                          {moving
-                            ? t`Mail labelled ${moving} may leave your inbox. Replies and starred mail stay.`
-                            : t`New mail gets labels and stays in your inbox.`}
-                        </p>
-                      </>
-                    )}
-                    {count > 0 && (
-                      <p>
+                      )}
+                      {newMail && (
+                        <ul>
+                          <Point icon={<IconClock size={16} />}>
+                            {description}
+                          </Point>
+                          <Point
+                            icon={
+                              moving ? (
+                                <IconArchive size={16} />
+                              ) : (
+                                <IconTag size={16} />
+                              )
+                            }
+                          >
+                            {moving
+                              ? t`Mail labelled ${moving} may leave your inbox. Replies and starred mail stay.`
+                              : t`New mail gets labels and stays in your inbox.`}
+                          </Point>
+                        </ul>
+                      )}
+                      {count > 0 && (
                         <label>
                           <Checkbox
                             checked={inbox}
                             disabled={!!plan || busy}
                             onCheckedChange={setInclude}
-                          />{' '}
+                          />
                           {t`Label inbox messages now (${count})`}
                         </label>
-                      </p>
-                    )}
-                    {inbox ? (
-                      <p>
-                        {leaving
-                          ? t`${leaving} will leave the inbox and stay under their labels.`
-                          : t`They all stay in the inbox.`}
-                      </p>
-                    ) : (
-                      <p>{t`Existing mail stays as it is.`}</p>
-                    )}
-                    {!status?.canLabel && (
-                      <Dialog.Description>{t`Google asks for permission to manage mail, including sending. Sortera only reads mail and manages labels. You will confirm before anything changes.`}</Dialog.Description>
-                    )}
-                  </>
-                )}
+                      )}
+                      <ul>
+                        <Point icon={<IconInbox size={16} />}>
+                          {!inbox
+                            ? t`Existing mail stays as it is.`
+                            : leaving
+                              ? t`${leaving} will leave the inbox and stay under their labels.`
+                              : t`They all stay in the inbox.`}
+                        </Point>
+                      </ul>
+                      {!status?.canLabel && (
+                        <aside>
+                          <IconLock size={16} />
+                          {t`Google asks for permission to manage mail, including sending. Sortera only reads mail and manages labels. You will confirm before anything changes.`}
+                        </aside>
+                      )}
+                    </>
+                  )}
+                </div>
               </Dialog.Body>
               <Dialog.Footer>
                 <Button disabled={busy} onClick={cancel}>{t`Cancel`}</Button>
                 <Button
                   variant="solid"
-                  color="accent"
+                  color={action === 'disconnect' ? 'danger' : 'accent'}
                   disabled={start && !plan && !include && !future}
                   loading={busy}
                   onClick={() => void confirm()}
