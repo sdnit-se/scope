@@ -31,9 +31,9 @@ export const useDecisions = (
   const own = (key: string) => !Object.hasOwn(standard, key);
   const [updated, setReview] = useState<Review>();
   const review = updated ?? initial;
-  const [savedLabels, setLabels] = useState<Label[]>();
+  const [saved, setSaved] = useState<{ labels: Label[]; revision?: string }>();
   const labels =
-    savedLabels ??
+    saved?.labels ??
     initial.labels.map(({ key, name, on, action }) => {
       const saved = initial.config?.labels.find((label) => label.key === key);
       if (saved && (saved.on || saved.name !== key)) return saved;
@@ -112,9 +112,13 @@ export const useDecisions = (
             : label,
         );
         const safeConfig = { ...config, labels: safeLabels };
-        if (status?.account && !(await run('save', { config: safeConfig })))
-          throw new Error();
-        setLabels(safeLabels);
+        let revision = initial.revision;
+        if (status?.account) {
+          const updatedStatus = await run('save', { config: safeConfig });
+          if (!updatedStatus) throw new Error();
+          revision = updatedStatus.revision;
+        }
+        setSaved({ labels: safeLabels, revision });
         setDraft(undefined);
         setTouched(false);
         setNeedsDecide(false);
@@ -225,23 +229,19 @@ export const useDecisions = (
   });
   const keep = useEffectEvent(() => {
     if (!initial.readAt || draft || error || pending) return;
-    if (status?.account && !sameSorting(initial, status)) return;
-    if (
-      status?.revision &&
-      initial.revision !== status.revision &&
-      !savedLabels
-    )
-      return;
-    const config = savedLabels ? { ...initial.config, labels } : initial.config;
+    if (!status?.account || !sameSorting(initial, status)) return;
+    const revision = saved ? saved.revision : initial.revision;
+    if (status.revision !== revision) return;
+    const config = saved ? { ...initial.config, labels } : initial.config;
     tabPreview({
       ...initial,
       ...review,
-      revision: status?.revision,
+      revision,
       config,
       mails: rows,
     });
   });
-  useEffect(() => keep(), [preview, updated, changes, savedLabels]);
+  useEffect(() => keep(), [preview, updated, changes, saved]);
   const teach = async () => {
     if (!offer?.sender) return;
     const { label, sender } = offer;

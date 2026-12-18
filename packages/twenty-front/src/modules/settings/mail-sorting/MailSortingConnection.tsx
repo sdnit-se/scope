@@ -162,7 +162,11 @@ export const StatusBar = ({ controls }: { controls: Controls }) => {
               variant="solid"
               color="accent"
               startIcon={<IconPlayerPlay />}
-              disabled={busy || (tab === 'preview' && controls.previewBlocked)}
+              disabled={
+                busy ||
+                (tab === 'preview' &&
+                  (preview === undefined || controls.previewBlocked))
+              }
               onClick={() => setDialog(ready ? 'start' : 'incoming')}
             >
               {t`Turn on sorting`}

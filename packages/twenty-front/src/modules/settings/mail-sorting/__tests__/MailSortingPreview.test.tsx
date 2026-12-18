@@ -1380,3 +1380,126 @@ it('reports cooldown, retrying, interrupted, and left-as-is honestly and skips d
   await shows('Already set: mail from sam@aol.com gets Customers.');
   expect(calls(fetch)).not.toContain('save');
 });
+
+it('hides stale preview while re-deciding after leaving a pending preview save, and disables label edits while busy', async () => {
+  const user = userEvent.setup();
+  const read = stream();
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce(response(state('seller', false, 'r1')))
+    .mockResolvedValueOnce(read.response);
+  Object.assign(globalThis, { fetch });
+  render(<SettingsMailSorting />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Preview inbox' }),
+  );
+  read.start();
+  read.rows(0, 15);
+  read.finish();
+  await shows('Read just now');
+
+  const review = getExampleReview();
+  let finishSave!: () => void;
+  fetch
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response(review))
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSave = () => resolve(response(state('seller', false, 'r2')));
+      }),
+    );
+  await user.click(button('Edit Newsletters'));
+  await user.click(screen.getByRole('radio', { name: 'Keep in inbox' }));
+  await waitFor(() => expect(calls(fetch)).toContain('decide'));
+  await user.click(button('Save'));
+  await waitFor(() => expect(calls(fetch).at(-1)).toBe('save'));
+  await user.click(tab(/Labels/));
+  expect(button(/^Customers/)).toBeDisabled();
+  expect(tab(/Preview/)).toHaveAttribute('aria-disabled', 'true');
+  finishSave();
+  await waitFor(() =>
+    expect(tab(/Preview/)).toHaveAttribute('aria-disabled', 'false'),
+  );
+
+  let finishDecide!: () => void;
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishDecide = () => resolve(response(review));
+    }),
+  );
+  await user.click(tab(/Preview/));
+  await waitFor(() => expect(calls(fetch).at(-1)).toBe('decide'));
+  expect(screen.queryByText(/Plan for March/)).toBeNull();
+  expect(button('Turn on sorting')).toBeDisabled();
+  finishDecide();
+  await shows('Read just now');
+});
+
+it.each(['new-mail', 'new-revision'] as const)(
+  'marks Preview out of date instead of infinite loading when Check now returns %s',
+  async (kind) => {
+    const user = userEvent.setup();
+    const { fetch } = await complete(true);
+    fetch.mockResolvedValueOnce(
+      response(
+        kind === 'new-mail'
+          ? {
+              ...state('seller', true),
+              history: { entries: [entry], more: false },
+            }
+          : {
+              ...state('seller', true, 'r3'),
+              history: { entries: [], more: false },
+            },
+      ),
+    );
+    await user.click(button('Check now'));
+    await shows(/This preview is out of date/);
+    expect(button('Refresh')).toBeEnabled();
+    expect(sessionStorage.getItem(cached)).toBeNull();
+  },
+);
+
+it('reports an older undo outside the returned page without claiming Undone, and parses quoted display names safely', async () => {
+  const user = userEvent.setup();
+  const spoofed = {
+    ...entry,
+    id: '41',
+    sender: '"Team <alias@office.example>" <person@aol.com>',
+    subject: 'Quoted',
+  };
+  const ambiguous = {
+    ...entry,
+    id: '42',
+    sender: 'Team <a@office.example> <b@office.example>',
+    subject: 'Ambiguous',
+  };
+  const base = { ...live([spoofed, ambiguous]), undoCount: 4 };
+  const { fetch, body } = reply(base);
+  render(<SettingsMailSorting />);
+  await user.click(await screen.findByRole('button', { name: /Quoted/ }));
+  fetch.mockResolvedValueOnce(response({ ...live([ambiguous]), undoCount: 3 }));
+  await user.click(button('Undo'));
+  await shows('Updated. Load earlier activity to check.');
+  expect(screen.queryByText(/Undone\./)).toBeNull();
+
+  await user.click(button(/Ambiguous/));
+  expect(
+    screen.queryByRole('button', { name: 'Always label sender…' }),
+  ).toBeNull();
+
+  // Re-open with spoofed visible to assert quoted alias is ignored in favour of person@aol.com.
+  fetch.mockResolvedValueOnce(response(base));
+  await user.click(button('Refresh history'));
+  await user.click(await screen.findByRole('button', { name: /Quoted/ }));
+  fetch.mockResolvedValueOnce(response(base));
+  await user.click(button('Always label sender…'));
+  await user.click(await screen.findByRole('button', { name: 'Customers' }));
+  await shows('New mail from person@aol.com gets Customers');
+  const save = fetch.mock.calls.findIndex(
+    (call) => JSON.parse(call[1].body).action === 'save',
+  );
+  expect(body(save).config.labels[0].when).toEqual([
+    { field: 'from', contains: 'person@aol.com' },
+  ]);
+});

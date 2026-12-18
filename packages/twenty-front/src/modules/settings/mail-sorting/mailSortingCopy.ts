@@ -15,14 +15,15 @@ export const senderName = (sender: string) =>
     .trim() || sender;
 
 export const senderAddress = (sender: string) => {
-  const bracketed = sender.match(/<([^<>]*)>/);
-  // Never fall back to a display name when angle brackets are present (empty brackets could spoof).
-  if (bracketed || sender.includes('<') || sender.includes('>')) {
-    const inner = bracketed?.[1].trim() ?? '';
+  const trimmed = sender.trim();
+  if (trimmed.includes('<') || trimmed.includes('>')) {
+    // Strip a leading quoted display name before matching the single trailing <address>.
+    const rest = trimmed.replace(/^"(?:[^"\\]|\\.)*"\s*/, '');
+    const match = rest.match(/^[^<>",]*<([^<>"]+)>$/);
+    const inner = match?.[1].trim() ?? '';
     return address.test(inner) ? inner : undefined;
   }
-  const found = senderName(sender).trim();
-  return address.test(found) ? found : undefined;
+  return address.test(trimmed) ? trimmed : undefined;
 };
 
 // A rule for a whole domain would catch strangers on public mail, so those keep the full address.

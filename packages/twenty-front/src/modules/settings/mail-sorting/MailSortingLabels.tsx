@@ -37,7 +37,11 @@ export const MailSortingLabels = ({ controls }: { controls: Controls }) => {
     return (
       <div className="row" key={label.key} data-off={!label.on || undefined}>
         <i style={{ background: theme.color[labelColor(label.key)] }} />
-        <button type="button" onClick={() => setDraft(label)}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => !busy && setDraft(label)}
+        >
           {label.name} {!label.on && <small>{t`Off`}</small>}
         </button>
         <p>{own(label.key) ? label.ask : about[label.key]}</p>

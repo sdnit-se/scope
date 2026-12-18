@@ -224,9 +224,10 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           <Button
             size="sm"
             variant="ghost"
+            disabled={busy}
             aria-label={t`Edit ${text}`}
             startIcon={<IconPencil />}
-            onClick={() => edit(label)}
+            onClick={() => !busy && edit(label)}
           />
         )}
       </div>
@@ -467,9 +468,10 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={busy}
                   aria-label={t`New label`}
                   startIcon={<IconPlus />}
-                  onClick={() => edit()}
+                  onClick={() => !busy && edit()}
                 />
               )}
             </section>

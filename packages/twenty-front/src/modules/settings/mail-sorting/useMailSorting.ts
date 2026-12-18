@@ -193,6 +193,11 @@ export const useMailSorting = (initial?: Status) => {
     bump();
     setDialog(undefined);
   };
+  const invalidatePreview = () => {
+    request?.abort();
+    setRequest(undefined);
+    discard();
+  };
   const reset = () => {
     clearPreview();
     setTab('activity');
@@ -247,12 +252,12 @@ export const useMailSorting = (initial?: Status) => {
       (status && !sameSorting(state)) ||
       (active && !sameSorting(active, state))
     ) {
-      clearPreview();
       if (
         (status && !sameAccount(state)) ||
         (active && !sameAccount(active, state))
       )
-        setTab('activity');
+        reset();
+      else invalidatePreview();
     } else {
       const saved = tabPreview();
       if (saved && !sameSorting(saved, state)) tabPreview(null);
@@ -312,6 +317,8 @@ export const useMailSorting = (initial?: Status) => {
     }
     let staleDecide = false;
     if (usable) {
+      setPreview(undefined);
+      bump();
       // Rules changed elsewhere: decide again from the mail already read, without Gmail.
       const { account, revision, automatic, factsScope } = status;
       const labels = defaultLabels();
@@ -448,8 +455,11 @@ export const useMailSorting = (initial?: Status) => {
       else setPreview(null);
     }
   };
-  const run = async (action: Operation | Action, options: object = {}) => {
-    if (busy) return false;
+  const run = async (
+    action: Operation | Action,
+    options: object = {},
+  ): Promise<Status | undefined> => {
+    if (busy) return undefined;
     setRunning(action);
     setNotice('');
     const signal = begin();
@@ -469,7 +479,7 @@ export const useMailSorting = (initial?: Status) => {
       if (result.url) {
         if (!stay) tabPreview(null);
         location.assign(result.url);
-        return false;
+        return undefined;
       }
       if (action === 'undo') tabPreview(null);
       while (action === 'undo' && result.undoCount) {
@@ -477,7 +487,7 @@ export const useMailSorting = (initial?: Status) => {
         result = await send<Status>(command, signal);
         if ((result.undoCount ?? 0) >= previous) throw new Error();
       }
-      if (signal.aborted) return false;
+      if (signal.aborted) return undefined;
       setDialog(undefined);
       const sorted =
         result.history?.entries.filter((entry) => !seen.has(entry.id)).length ??
@@ -493,11 +503,13 @@ export const useMailSorting = (initial?: Status) => {
         undo: t`Sorting paused and Scope’s changes were undone. Changes you made yourself in Gmail were kept.`,
         disconnect: t`Gmail disconnected. Your mail and CRM sync are unchanged.`,
         undoEntry:
-          undoneEntry?.undone === false
-            ? t`Scope left this message as it was in Gmail.`
-            : result.automatic
+          undoneEntry?.undone === true
+            ? result.automatic
               ? t`Undone. Sorting keeps running.`
-              : t`Undone in Gmail.`,
+              : t`Undone in Gmail.`
+            : undoneEntry?.undone === false
+              ? t`Scope left this message as it was in Gmail.`
+              : t`Updated. Load earlier activity to check.`,
         checkNow: result.interrupted
           ? undefined
           : result.retrying
@@ -521,9 +533,10 @@ export const useMailSorting = (initial?: Status) => {
         !sameSorting(result) ||
         action === 'undoEntry' ||
         action === 'resolve' ||
-        (action === 'checkNow' && sorted > 0)
+        (action === 'checkNow' &&
+          (sorted > 0 || result.revision !== status?.revision))
       )
-        clearPreview();
+        invalidatePreview();
       else if (action === 'save' && tab !== 'preview') {
         request?.abort();
         setRequest(undefined);
@@ -531,18 +544,18 @@ export const useMailSorting = (initial?: Status) => {
         bump();
       }
       setStatus(result);
-      return true;
+      return result;
     } catch {
-      if (signal.aborted) return false;
+      if (signal.aborted) return undefined;
       setDialog(undefined);
       const latest = await load(signal);
-      if (signal.aborted) return false;
+      if (signal.aborted) return undefined;
       if (action === 'undo' || !matches(latest)) reset();
       setStatus(latest);
       setNotice(
         t`Could not complete the request. Check the latest status and try again.`,
       );
-      return false;
+      return undefined;
     } finally {
       setRunning(undefined);
     }
@@ -573,7 +586,13 @@ export const useMailSorting = (initial?: Status) => {
     }
     request?.abort();
     setRequest(undefined);
-    if (typeof preview === 'object' && preview !== null && !preview.previewId) {
+    if (
+      typeof preview === 'object' &&
+      preview !== null &&
+      (!preview.previewId ||
+        running === 'save' ||
+        preview.revision !== status?.revision)
+    ) {
       setPreview(undefined);
       bump();
     }
