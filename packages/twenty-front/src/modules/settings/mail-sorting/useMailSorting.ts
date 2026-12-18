@@ -1,5 +1,5 @@
 import { plural, t } from '@lingui/core/macro';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { z } from 'zod';
 import { REACT_APP_SERVER_BASE_URL } from '~/config';
 import { defaultLabels } from './getExampleReview';
@@ -174,6 +174,27 @@ export const useMailSorting = (initial?: Status) => {
   const [notice, setNotice] = useState(returning);
   const [toast, setToast] = useState<string>();
   const busy = !!running;
+  // Mirrors in-flight operation and preview AbortController synchronously across same-tick batches.
+  // oxlint-disable-next-line twenty/no-state-useref
+  const live = useRef<{ running?: string; request?: AbortController }>({});
+  const setOp = (next?: string) => {
+    live.current.running = next;
+    setRunning(next);
+  };
+  const abortRequest = () => {
+    live.current.request?.abort();
+    live.current.request = undefined;
+    setRequest(undefined);
+  };
+  const startRequest = () => {
+    live.current.request?.abort();
+    const controller = new AbortController();
+    live.current.request = controller;
+    setRequest(controller);
+    return controller.signal;
+  };
+  const previewLocked = () =>
+    ['save', 'status'].includes(live.current.running ?? running ?? '');
   const begin = () => {
     const controller = new AbortController();
     setMutation(controller);
@@ -182,8 +203,7 @@ export const useMailSorting = (initial?: Status) => {
   const bump = () => setPreviewKey((count) => count + 1);
   const clearPreview = () => {
     tabPreview(null);
-    request?.abort();
-    setRequest(undefined);
+    abortRequest();
     setPreview(undefined);
     bump();
   };
@@ -194,8 +214,7 @@ export const useMailSorting = (initial?: Status) => {
     setDialog(undefined);
   };
   const invalidatePreview = () => {
-    request?.abort();
-    setRequest(undefined);
+    abortRequest();
     discard();
   };
   const reset = () => {
@@ -243,8 +262,7 @@ export const useMailSorting = (initial?: Status) => {
     if (!state?.account) {
       if (state) reset();
       else {
-        request?.abort();
-        setRequest(undefined);
+        abortRequest();
         setPreview(undefined);
         bump();
       }
@@ -278,7 +296,7 @@ export const useMailSorting = (initial?: Status) => {
   }, []);
   const openPreview = async (force = false, keep = 0) => {
     if (!force && !status?.account) return;
-    if (running === 'save' || running === 'status') return;
+    if (previewLocked()) return;
     setTab('preview');
     const saved = force ? undefined : tabPreview();
     if (saved && status && !sameSorting(saved)) tabPreview(null);
@@ -302,10 +320,7 @@ export const useMailSorting = (initial?: Status) => {
     )
       return;
     setPartial(0);
-    request?.abort();
-    const controller = new AbortController();
-    const { signal } = controller;
-    setRequest(controller);
+    const signal = startRequest();
     if (usable && saved.revision === status.revision) {
       if (
         typeof preview !== 'object' ||
@@ -371,8 +386,7 @@ export const useMailSorting = (initial?: Status) => {
     if (!state?.account || state.plan || (status && !sameAccount(state))) {
       if (state) reset();
       if (!state) {
-        request?.abort();
-        setRequest(undefined);
+        abortRequest();
         setPreview(null);
         bump();
       }
@@ -459,8 +473,8 @@ export const useMailSorting = (initial?: Status) => {
     action: Operation | Action,
     options: object = {},
   ): Promise<Status | undefined> => {
-    if (busy) return undefined;
-    setRunning(action);
+    if (busy || live.current.running) return undefined;
+    setOp(action);
     setNotice('');
     const signal = begin();
     const command = {
@@ -538,8 +552,7 @@ export const useMailSorting = (initial?: Status) => {
       )
         invalidatePreview();
       else if (action === 'save' && tab !== 'preview') {
-        request?.abort();
-        setRequest(undefined);
+        abortRequest();
         setPreview(undefined);
         bump();
       }
@@ -557,40 +570,39 @@ export const useMailSorting = (initial?: Status) => {
       );
       return undefined;
     } finally {
-      setRunning(undefined);
+      setOp(undefined);
     }
   };
   const refreshHistory = async () => {
-    if (busy) return;
-    setRunning('status');
+    if (busy || live.current.running) return;
+    setOp('status');
     setNotice('');
     try {
       await refreshStatus();
     } finally {
-      setRunning(undefined);
+      setOp(undefined);
     }
   };
   const retry = () => {
-    if (busy) return;
+    if (busy || live.current.running) return;
     if (!status?.account) return refreshHistory();
     return openPreview(true, partial);
   };
   const cancelRead = () => {
-    request?.abort();
+    abortRequest();
     setPreview('cancelled');
   };
   const showTab = (next: Tab) => {
     if (next === 'preview') {
-      if (running === 'save' || running === 'status') return;
+      if (previewLocked()) return;
       return void openPreview();
     }
-    request?.abort();
-    setRequest(undefined);
+    abortRequest();
     if (
       typeof preview === 'object' &&
       preview !== null &&
       (!preview.previewId ||
-        running === 'save' ||
+        (live.current.running ?? running) === 'save' ||
         preview.revision !== status?.revision)
     ) {
       setPreview(undefined);
@@ -600,8 +612,8 @@ export const useMailSorting = (initial?: Status) => {
   };
   const older = async () => {
     const history = status?.history;
-    if (busy || !status || !history?.more) return;
-    setRunning('history');
+    if (busy || live.current.running || !status || !history?.more) return;
+    setOp('history');
     setNotice('');
     const signal = begin();
     try {
@@ -623,7 +635,7 @@ export const useMailSorting = (initial?: Status) => {
       if (!signal.aborted)
         setNotice(t`Could not load earlier activity. Try again.`);
     } finally {
-      setRunning(undefined);
+      setOp(undefined);
     }
   };
   const actions = {

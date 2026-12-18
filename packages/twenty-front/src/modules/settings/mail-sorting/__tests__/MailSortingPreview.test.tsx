@@ -1586,3 +1586,76 @@ it('disables desktop label picker during a pending save and rejects comma-contai
   finishSave();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+it('blocks openPreview and aborts same-batch preview requests when refreshHistory updates revision', async () => {
+  const initial = {
+    ...state(account, false, 'r1'),
+    connectionId: 'fixture',
+    history: { entries: [], more: false },
+  };
+  const review = getExampleReview();
+  sessionStorage.setItem(
+    cached,
+    JSON.stringify({
+      ...review,
+      previewId: 'full',
+      account: initial.account,
+      connectionId: initial.connectionId,
+      revision: 'r1',
+      automatic: false,
+      total: review.mails.length,
+      unread: 0,
+      readAt: Date.now(),
+    }),
+  );
+  let controls!: ReturnType<typeof useMailSorting>;
+  const HarnessEffect = () => {
+    controls = useMailSorting(initial);
+    return null;
+  };
+  let finishRefresh!: () => void;
+  const fetch = jest.fn().mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRefresh = () => resolve(response({ ...initial, revision: 'r2' }));
+    }),
+  );
+  Object.assign(globalThis, { fetch });
+  const first = render(<HarnessEffect />);
+  act(() => {
+    void controls.refreshHistory();
+    void controls.openPreview();
+  });
+  expect(controls.tab).toBe('activity');
+  await act(async () => {
+    finishRefresh();
+  });
+  expect(controls.status?.revision).toBe('r2');
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  expect(calls(fetch)).toEqual(['status']);
+  first.unmount();
+
+  const read = stream();
+  let finishSecond!: () => void;
+  const signals: AbortSignal[] = [];
+  const fetch2 = jest.fn((_url: string, init: RequestInit) => {
+    if (init.signal) signals.push(init.signal);
+    const body = JSON.parse(String(init.body));
+    if (body.action === 'status')
+      return new Promise((resolve) => {
+        finishSecond = () => resolve(response({ ...initial, revision: 'r2' }));
+      });
+    return Promise.resolve(read.response);
+  });
+  Object.assign(globalThis, { fetch: fetch2 });
+  render(<HarnessEffect />);
+  act(() => {
+    void controls.openPreview();
+    void controls.refreshHistory();
+  });
+  await act(async () => {
+    finishSecond();
+  });
+  expect(signals[0]?.aborted).toBe(true);
+  expect(controls.preview).toBe('refresh');
+  expect(sessionStorage.getItem(cached)).toBeNull();
+});
