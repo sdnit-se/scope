@@ -22,7 +22,7 @@ export const defaultLabels = (): Label[] =>
   }));
 export const newLabel = (): Label => ({
   key: crypto.randomUUID(),
-  name: t`New label`,
+  name: '',
   on: true,
   action: 'label',
   when: [{ field: 'from', contains: '' }],

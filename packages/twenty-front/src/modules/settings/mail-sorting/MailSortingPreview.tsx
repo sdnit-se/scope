@@ -1,50 +1,45 @@
-import { t } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
+import { t } from '@lingui/core/macro';
 import { doNotTranslate } from 'twenty-shared/i18n';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import { Button, Input } from 'twenty-ui/primitives';
 import { Dropdown, ListItemButton } from 'twenty-ui/components';
-import * as Icons from 'twenty-ui/icon';
+import {
+  IconArchive,
+  IconCheck,
+  IconCircleCheck,
+  IconCircleOff,
+  IconExternalLink,
+  IconHelpCircle,
+  IconInbox,
+  IconPencil,
+  IconPlus,
+  IconPoint,
+  IconRefresh,
+  IconSearch,
+  IconShield,
+  IconTag,
+  IconX,
+} from 'twenty-ui/icon';
 import { themeCssVariables as theme } from 'twenty-ui/theme';
 import type { Mail, Label, Review, Controls } from './useMailSorting';
-import { Confirmation, IncomingMailButton } from './MailSortingConnection';
-import { LabelPanel, tool } from './LabelPanel';
+import { Confirmation } from './MailSortingConnection';
+import { LabelPanel } from './LabelPanel';
 import { useDecisions } from './useDecisions';
 import { newLabel } from './getExampleReview';
-import { mailSorting } from './mailSortingStyles';
+import { gmailLink, heldReason, labelColor, whyLabel } from './mailSortingCopy';
+import { LabelBadge, Notice, Sheet, Toast, useWidth } from './MailSortingParts';
+import { chips, detail, mailSorting } from './mailSortingStyles';
 
 const labelKey = doNotTranslate('L');
-const whyLabel = ({ why: { who, what, by }, evidence }: Mail, key: string) => {
-  if (by[key] === 'rule') return t`it matches your rule.`;
-  if (by[key] === 'ask') return t`it matches your description.`;
-  if (!by[key]) return t`you chose this label.`;
-  const facts: Record<string, string> = {
-    customer: t`a customer wrote to you.`,
-    candidate: t`a candidate wrote to you.`,
-    broker: t`a broker sent a request.`,
-    vendor: t`a supplier wrote to you.`,
-    colleague: t`a colleague wrote to you.`,
-    service: t`an automatic message from a service.`,
-    private: t`a personal contact wrote to you.`,
-    stranger: t`this is a new sender.`,
-    invoice: t`this concerns a payment.`,
-    meeting: t`this concerns a calendar event.`,
-    inquiry: t`someone is asking about your services.`,
-    assignment: t`someone is looking for a consultant.`,
-    profile: t`this concerns a job application.`,
-    newsletter: t`a newsletter sent to many people.`,
-    notification: t`an automatic message from a service.`,
-    pitch: t`someone wants to sell you something.`,
-  };
-  const sender = evidence.facts?.sender;
-  const contact = sender === 'contact' || sender === 'prospect';
-  // What the mail is explains a label better than who sent it; a contact is never called a customer.
-  return (
-    facts[what ?? ''] ??
-    (contact ? t`the sender is a contact in the CRM.` : facts[who ?? '']) ??
-    t`the message fits this label.`
-  );
-};
+const QUEUE = '/needs';
 const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
   if (mail.alreadySorted)
     return t`Already sorted. You can change this message’s label in Gmail.`;
@@ -52,23 +47,10 @@ const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
   if (!mail.inInbox) return t`Already outside the inbox.`;
   if (mail.corrected) return t`Messages you relabel here stay in your inbox.`;
   const held = labels.some(
-    (l) => l.action === 'skipInbox' && mail.labels.includes(l.key),
+    (label) => label.action === 'skipInbox' && mail.labels.includes(label.key),
   );
-  const reasons: Record<string, string> = {
-    now: t`You may need to see this right away.`,
-    asked: t`Someone may be asking you to do something.`,
-    money: t`This may concern a payment.`,
-    known:
-      mail.evidence.facts?.sender === 'correspondent'
-        ? t`You have written to this sender.`
-        : t`The sender is in the CRM.`,
-    internal: t`This came from your own organisation.`,
-    reply: t`Replies stay in the inbox, even when a service delivers them.`,
-    starred: t`You starred this message.`,
-    unproven: t`Not enough evidence to archive this safely.`,
-  };
   const why =
-    reasons[mail.held ?? ''] ??
+    heldReason(mail.held, mail.evidence.facts?.sender) ??
     t`Another label keeps this message in the inbox.`;
   return (
     <>
@@ -76,26 +58,22 @@ const outcome = (mail: Mail & { corrected: boolean }, labels: Label[]) => {
     </>
   );
 };
-
-const fit = (node: HTMLSpanElement | null) => {
-  if (!node || typeof ResizeObserver === 'undefined') return;
-  const observer = new ResizeObserver(() => {
-    const full = node.children[0];
-    node.toggleAttribute('data-short', full.scrollWidth > node.clientWidth);
-  });
-  observer.observe(node);
-  return () => observer.disconnect();
-};
 const showDetails = (node: HTMLElement | null) =>
   node?.scrollIntoView?.({ block: 'nearest' });
+const dot = (key: string) => (
+  <IconPoint
+    style={{ color: theme.color[labelColor(key)] }}
+    fill="currentColor"
+  />
+);
+
 type MailSortingPreviewProps = { review: Review; controls: Controls };
 export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const { review: initial, controls } = props;
-  const { status, busy, run, dialog, setDialog } = controls;
+  const { status, busy, dialog, partial, retry, cancelRead } = controls;
   const decisions = useDecisions(initial, controls);
   const { rows, review, draft, offer, waiting, error, own } = decisions;
   const { current: labels, start: input, teach, setOffer, check } = decisions;
-  const { partial, retry, cancelRead } = controls;
   const { unread = 0, total = 0 } = initial;
   const received = rows.length;
   const [now, setNow] = useState(Date.now);
@@ -106,11 +84,11 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const minutes = Math.floor((now - (initial.readAt ?? now)) / 60000);
   const age = minutes > 0 ? t`Read ${minutes} min ago` : t`Read just now`;
   const reading = !initial.previewId && !!status?.account;
+  const streaming = reading && !partial;
   const example = !initial.previewId && !reading;
   const live = status?.automatic;
-  const queue = '/needs';
-  const [expanded, expand] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
+  const [width, measure] = useWidth();
+  const compact = width <= 720;
   const [filter, setFilter] = useState('');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string>();
@@ -118,15 +96,15 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const closeMenu = () => setMenu(undefined);
   const [term, setTerm] = useState('');
   const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const options = labels.filter(
     (l) => l.on && l.name.toLowerCase().includes(term.trim().toLowerCase()),
   );
   const buttons = () =>
     list.current?.querySelectorAll<HTMLButtonElement>('[data-mail]');
-  const search = useRef<HTMLInputElement>(null);
   const folders: Record<string, string> = {
     '': t`Inbox`,
-    [queue]: t`Needs a label`,
+    [QUEUE]: t`Needs a label`,
     '/sorted': t`Already sorted`,
     '/gone': t`Leaves the inbox`,
     '/none': t`No label`,
@@ -134,13 +112,13 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   for (const label of labels) folders[label.key] = label.name;
   const name = (key: string) => folders[key] ?? key;
   const available = (m: Mail) => m.inInbox && !m.alreadySorted;
+  const unsure = (mail: (typeof rows)[number]) =>
+    available(mail) && !mail.corrected && mail.outcome === 'undecided';
   const match = (mail: (typeof rows)[number], key: string) => {
-    const unsure =
-      available(mail) && !mail.corrected && mail.outcome === 'undecided';
-    if (key === queue) return unsure;
+    if (key === QUEUE) return unsure(mail);
     if (key === '/sorted') return !!mail.alreadySorted;
     if (key === '/gone') return mail.skipsInbox;
-    if (key === '/none') return !mail.labels.length && !unsure;
+    if (key === '/none') return !mail.labels.length && !unsure(mail);
     return !key || mail.labels.includes(key);
   };
   const count = (key: string) => rows.filter((mail) => match(mail, key)).length;
@@ -153,17 +131,9 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
     return text.toLowerCase().includes(needle);
   });
   const choices = rows.filter((m) => available(m) && m.labels.length > 0);
-  const enabled = status?.available && labels.some((l) => l.on);
   const changing = busy || waiting || !!draft;
-  const disabled = changing || !!error || !enabled;
-  const start = () => {
-    if (example) return run('connect');
-    setDialog('start');
-  };
   const select = (key: string) => {
     if (!key) setQuery('');
-    if (expanded) toggle.current?.focus();
-    expand(false);
     setFilter(key);
     setOpen(undefined);
     closeMenu();
@@ -185,38 +155,38 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
       (items?.[Math.min(at, items.length - 1)] ?? list.current)?.focus();
     });
   };
-  useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      const { key, target, altKey, metaKey, ctrlKey, defaultPrevented } = event;
-      if (dialog || draft || menu || defaultPrevented) return;
-      if (altKey || ctrlKey || metaKey || !(target instanceof HTMLElement))
-        return;
-      if (target === search.current && key === 'Escape') {
-        setQuery('');
-        search.current?.blur();
-        return;
-      }
-      const ignore =
-        'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]';
-      if (target.closest(ignore)) return;
-      const row = target.closest('.line');
-      if (expanded && key === 'Escape') select(filter);
-      else if (key === '/') search.current?.focus();
-      else if (key === 'Escape') setOpen(undefined);
-      else if (key === labelKey.toLowerCase() && row)
-        row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.click();
-      else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) {
-        const items = Array.from(buttons() ?? []);
-        const at = items.findIndex((item) => row?.contains(item));
-        const step = key === 'j' || key === 'ArrowDown' ? 1 : -1;
-        items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
-      } else return;
-      event.preventDefault();
-    };
-    document.addEventListener('keydown', keydown);
-    return () => document.removeEventListener('keydown', keydown);
+  const keydown = useEffectEvent((event: KeyboardEvent) => {
+    const { key, target, altKey, metaKey, ctrlKey, defaultPrevented } = event;
+    if (dialog || draft || menu || defaultPrevented) return;
+    if (altKey || ctrlKey || metaKey || !(target instanceof HTMLElement))
+      return;
+    if (target === search.current && key === 'Escape') {
+      setQuery('');
+      search.current?.blur();
+      return;
+    }
+    const ignore =
+      'input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]';
+    if (target.closest(ignore)) return;
+    const row = target.closest('.line');
+    if (key === '/') search.current?.focus();
+    else if (key === 'Escape') setOpen(undefined);
+    else if (key === labelKey.toLowerCase() && row)
+      row.querySelector<HTMLButtonElement>('[aria-haspopup]')?.click();
+    else if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(key)) {
+      const items = Array.from(buttons() ?? []);
+      const at = items.findIndex((item) => row?.contains(item));
+      const step = key === 'j' || key === 'ArrowDown' ? 1 : -1;
+      items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
+    } else return;
+    event.preventDefault();
   });
-  const rail = (key: string, icon: React.ReactNode, label?: Label) => {
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keydown(event);
+    document.addEventListener('keydown', listener);
+    return () => document.removeEventListener('keydown', listener);
+  }, []);
+  const rail = (key: string, icon: ReactNode, label?: Label) => {
     const text = name(key);
     const total = count(key);
     const unasked = review.unasked.includes(key);
@@ -224,35 +194,171 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
       <div className="rail" key={key}>
         <ListItemButton
           active={key === filter}
-          startIcon={unasked ? <Icons.IconHelpCircle /> : icon}
-          description={<span key={total}>{total}</span>}
+          startIcon={unasked ? <IconHelpCircle /> : icon}
+          description={
+            <span key={total} data-hot={(key === QUEUE && total) || undefined}>
+              {total}
+            </span>
+          }
           descriptionPlacement="end"
           onClick={() => select(key)}
         >
           {text}
         </ListItemButton>
-        {label &&
-          initial.previewId &&
-          tool(t`Edit ${text}`, <Icons.IconDotsVertical size={14} />, () =>
-            edit(label),
-          )}
+        {label && initial.previewId && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t`Edit ${text}`}
+            startIcon={<IconPencil />}
+            onClick={() => edit(label)}
+          />
+        )}
       </div>
     );
   };
-  const dot = (key: string) => (
-    <Icons.IconPoint
-      style={{ color: theme.color[decisions.standard[key]?.color ?? 'sky'] }}
-      fill="currentColor"
-    />
+  const chip = (key: string, text: string, color?: boolean) => {
+    const total = count(key);
+    return (
+      <button
+        key={key}
+        type="button"
+        aria-pressed={filter === key}
+        data-hot={(key === QUEUE && total) || undefined}
+        onClick={() => select(filter === key ? '' : key)}
+      >
+        {color && <i style={{ background: theme.color[labelColor(key)] }} />}
+        {text}
+        <b>{total}</b>
+      </button>
+    );
+  };
+  const pick = (mail: Mail, label: Label) => {
+    if (busy || (live && mail.labels.includes(label.key))) return;
+    void decisions.correct(mail, label);
+  };
+  const [mode, note] = streaming
+    ? [total ? t`Reading · ${received} of ${total}` : t`Reading your inbox…`]
+    : example
+      ? [
+          t`Example mail`,
+          status?.available
+            ? t`Connect Gmail for a read-only preview`
+            : t`Gmail is unavailable in this workspace`,
+        ]
+      : live
+        ? [t`Sorting is on`, t`Label changes apply in Gmail immediately`]
+        : [t`Preview`, t`Nothing changed in Gmail`];
+  const opened = compact ? rows.find((mail) => mail.id === open) : undefined;
+  const offerActions = offer && (
+    <>
+      {offer.undo && <Button size="sm" onClick={offer.undo}>{t`Undo`}</Button>}
+      {offer.sender && (
+        <Button
+          size="sm"
+          onClick={teach}
+        >{t`Always for mail from ${offer.sender}`}</Button>
+      )}
+    </>
   );
-  const archive = <Icons.IconArchive size={14} aria-label={name('/gone')} />;
-  const sortedIcon = <Icons.IconCheck size={14} aria-label={name('/sorted')} />;
-  const undo = () => setDialog('undo');
-  const startButton = (
-    <Button variant="solid" color="accent" disabled={disabled} onClick={start}>
-      {example ? t`Connect Gmail` : t`Turn on sorting`}
-    </Button>
-  );
+  const details = (mail: (typeof rows)[number]) => {
+    const editable = !reading && available(mail);
+    return (
+      <article className={detail} ref={compact ? undefined : showDetails}>
+        <header>
+          <strong>{mail.subject || t`No subject`}</strong>
+          <span>
+            {mail.fromName && <b>{mail.fromName} </b>}
+            {mail.fromAddress}
+          </span>
+        </header>
+        {mail.snippet && <p>{mail.snippet}</p>}
+        <div className="why">
+          {mail.labels.map((key) => (
+            <p key={key}>
+              <LabelBadge name={name(key)} color={labelColor(key)} />
+              <span>
+                {whyLabel(mail.why, key, mail.evidence.facts?.sender)}
+              </span>
+            </p>
+          ))}
+          {!mail.labels.length && (
+            <p>
+              {match(mail, QUEUE)
+                ? t`No clear match. Choose a label for this message.`
+                : t`No label matched.`}
+            </p>
+          )}
+          <p data-placement="">
+            {mail.skipsInbox ? (
+              <IconArchive size={14} />
+            ) : (
+              <IconInbox size={14} />
+            )}
+            <span>{outcome(mail, labels)}</span>
+          </p>
+        </div>
+        {compact && (
+          <section>
+            <h5>
+              {t`Label`}
+              {live && <small>{t`Changes apply in Gmail immediately.`}</small>}
+            </h5>
+            <div className="choices">
+              {labels
+                .filter((label) => label.on)
+                .map((label) => {
+                  const checked = mail.labels.includes(label.key);
+                  return (
+                    <button
+                      key={label.key}
+                      type="button"
+                      aria-pressed={checked}
+                      disabled={!editable || busy || (live && checked)}
+                      onClick={() => pick(mail, label)}
+                    >
+                      <LabelBadge
+                        name={label.name}
+                        color={labelColor(label.key)}
+                      />
+                    </button>
+                  );
+                })}
+            </div>
+            {offer && (
+              <div className="offer" role="status">
+                <span>{offer.message}</span>
+                {offerActions}
+              </div>
+            )}
+          </section>
+        )}
+        <div className="actions">
+          {!compact && editable && (
+            <Button
+              size="sm"
+              startIcon={<IconTag />}
+              disabled={busy}
+              onClick={(event) => {
+                setTerm('');
+                setMenu({ mail, anchor: event.currentTarget });
+              }}
+            >{t`Change label`}</Button>
+          )}
+          {!example && (
+            <Button
+              size="sm"
+              variant="ghost"
+              endIcon={<IconExternalLink />}
+              target="_blank"
+              rel="noreferrer"
+              href={gmailLink(status?.account ?? '', mail.threadId)}
+            >{t`Open in Gmail`}</Button>
+          )}
+        </div>
+      </article>
+    );
+  };
   const midnight = new Date();
   const today = midnight.setHours(0, 0, 0, 0);
   const yesterday = midnight.setDate(midnight.getDate() - 1);
@@ -260,21 +366,12 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const date = { month: 'short', day: 'numeric' } as const;
   let day = '';
   return (
-    <div className={mailSorting}>
-      <header>
-        <Icons.IconShield size={16} />
+    <div className={mailSorting} ref={measure} data-compact={compact}>
+      <header className="head">
+        <IconShield size={16} />
         <span role="status">
-          {reading
-            ? partial
-              ? t`Could not read the rest of your mail. Nothing changed in Gmail.`
-              : t`Reading your mail · ${received} of ${total}`
-            : example
-              ? status?.available
-                ? t`Example mail. Connect Gmail for a read-only preview.`
-                : t`Example mail. Gmail is unavailable in this workspace.`
-              : live
-                ? t`Sorting is on. Label choices change Gmail immediately.`
-                : t`This is a preview. Nothing has changed in Gmail.`}
+          <b>{mode}</b>
+          {note && !compact && <span> · {note}</span>}
           {initial.readAt && <small>{age}</small>}
           {unread > 0 && (
             <small>
@@ -284,205 +381,264 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             </small>
           )}
         </span>
-        {!!status?.undoCount && live && (
-          <span>{t`Sorted messages · ${status.undoCount}`}</span>
-        )}
-        {!!status?.undoCount && (
-          <Button disabled={busy} onClick={undo}>
-            {t`Undo sorting`}
-            {!live && ` (${status.undoCount})`}
-          </Button>
-        )}
-        {reading && (
-          <Button onClick={partial ? retry : cancelRead}>
-            {partial ? t`Refresh` : t`Cancel`}
-          </Button>
-        )}
-        {initial.previewId && (
-          <Button aria-label={t`Refresh`} disabled={changing} onClick={retry}>
-            {status?.undoCount ? <Icons.IconRefresh size={16} /> : t`Refresh`}
-          </Button>
-        )}
-        {reading ? (
-          <IncomingMailButton controls={controls} />
+        {streaming ? (
+          <Button size="sm" onClick={cancelRead}>{t`Cancel`}</Button>
         ) : (
-          !live && startButton
+          initial.previewId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              startIcon={<IconRefresh />}
+              disabled={changing}
+              onClick={retry}
+            >{t`Refresh`}</Button>
+          )
         )}
-        <Button
-          data-folders=""
-          ref={toggle}
-          aria-expanded={expanded}
-          fullWidth
-          endIcon={<Icons.IconChevronDown />}
-          onClick={() => expand(!expanded)}
-        >
-          {name(filter)} · {count(filter)}
-        </Button>
       </header>
-      <nav className={expanded ? 'open' : undefined}>
-        {rail('', <Icons.IconInbox />)}
-        {rail(queue, <Icons.IconHelpCircle />)}
-        {live && rail('/sorted', <Icons.IconCheck />)}
-        {rail('/gone', <Icons.IconArchive />)}
-        <section>
-          {t`Labels`}
-          {initial.previewId &&
-            tool(t`New label`, <Icons.IconPlus size={15} />, () => edit())}
-        </section>
-        {labels.map((label) => (
-          <Fragment key={label.key}>
-            {rail(label.key, dot(label.key), label)}
-            {!reading && !draft && review.unasked.includes(label.key) && (
-              <Button size="sm" loading={waiting} onClick={check}>
-                {t`Check against my mail`}
-              </Button>
+      {reading && !!partial && (
+        <Notice
+          tone="warning"
+          action={
+            <Button size="sm" onClick={retry}>
+              {t`Try again`}
+            </Button>
+          }
+        >
+          {t`Could not read the rest of your mail. Nothing changed in Gmail.`}
+        </Notice>
+      )}
+      {error && <Notice tone="warning">{error}</Notice>}
+      {!reading && !draft && !!review.unasked.length && (
+        <Notice
+          action={
+            <Button size="sm" loading={waiting} onClick={() => void check()}>
+              {t`Check against inbox`}
+            </Button>
+          }
+        >
+          {t`New description not checked yet.`}
+        </Notice>
+      )}
+      {compact && (
+        <div className={chips} role="group" aria-label={t`Filter mail`}>
+          {chip('', t`Inbox`)}
+          {chip(QUEUE, t`Needs label`)}
+          {live && !!count('/sorted') && chip('/sorted', t`Already sorted`)}
+          {!!count('/gone') && chip('/gone', t`Leaving`)}
+          {labels
+            .filter(
+              (label) =>
+                label.on && (count(label.key) > 0 || filter === label.key),
+            )
+            .map((label) => chip(label.key, label.name, true))}
+          {!!count('/none') && chip('/none', t`No label`)}
+        </div>
+      )}
+      <div className="body">
+        {!compact && (
+          <nav>
+            {rail('', <IconInbox />)}
+            {rail(QUEUE, <IconHelpCircle />)}
+            {live && rail('/sorted', <IconCheck />)}
+            {rail('/gone', <IconArchive />)}
+            <section>
+              {t`Labels`}
+              {initial.previewId && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t`New label`}
+                  startIcon={<IconPlus />}
+                  onClick={() => edit()}
+                />
+              )}
+            </section>
+            {labels.map((label) => rail(label.key, dot(label.key), label))}
+            {rail('/none', <IconCircleOff />)}
+            <small>{t`Senders, subjects and snippets only. Attachments are never read.`}</small>
+          </nav>
+        )}
+        <main>
+          <div className="search">
+            <IconSearch size={16} />
+            <Input
+              ref={search}
+              variant="plain"
+              aria-label={t`Search sender, subject or text`}
+              placeholder={t`Search sender, subject or text`}
+              value={query}
+              onValueChange={(value) => {
+                setQuery(value);
+                setOpen(undefined);
+              }}
+            />
+            {!compact && (
+              <small className="keys">{t`J K move · Enter open · L label · / search`}</small>
             )}
-          </Fragment>
-        ))}
-        {rail('/none', <Icons.IconCircleOff />)}
-        <small>{t`Sortera and Cloudflare’s Clef read senders, subjects and snippets. Attachments are never read.`}</small>
-      </nav>
-      <main>
-        <section>
-          <Icons.IconSearch size={16} />
-          <Input
-            ref={search}
-            variant="plain"
-            aria-label={t`Search sender, subject or text`}
-            placeholder={t`Search sender, subject or text`}
-            value={query}
-            onValueChange={(value) => {
-              setQuery(value);
-              setOpen(undefined);
-            }}
-          />
-          <small>{t`J K move · Enter open · L label · / search`}</small>
-        </section>
-        <div ref={list} className="list" tabIndex={-1}>
-          {error && <p role="alert">{error}</p>}
-          {!shown.length && (
-            <p role="status">
-              {waiting || (reading && !partial)
-                ? t`Checking…`
-                : !reading && !unread && filter === queue && !count(queue)
-                  ? live || example
-                    ? t`All caught up. Return to the inbox.`
-                    : t`All caught up. Return to the inbox or turn on sorting.`
-                  : t`No matching messages.`}
-            </p>
+          </div>
+          {streaming && (
+            <div className="progress" aria-hidden="true">
+              <i
+                style={
+                  total ? { width: `${(received / total) * 100}%` } : undefined
+                }
+              />
+            </div>
           )}
-          {shown.map((mail) => {
-            const { id, labels: keys, fromAddress, skipsInbox, subject } = mail;
-            const editable = !reading && available(mail);
-            const choose = editable && match(mail, queue);
-            const sorted = keys.toSorted((a, b) => +own(b) - +own(a));
-            const tag =
-              sorted.map(name).join(' · ') ||
-              (choose ? t`Choose label` : t`No label`);
-            const icon = sorted.length ? dot(sorted[0]) : undefined;
-            const sender = mail.fromName || fromAddress || t`Unknown sender`;
-            const stamp = Date.parse(mail.date);
-            let group = stamp >= yesterday ? t`Yesterday` : t`Earlier`;
-            if (stamp >= today) group = t`Today`;
-            const format = stamp >= today ? time : date;
-            const heading = group !== day;
-            day = group;
-            const selected = open === id;
-            return (
-              <Fragment key={id}>
-                {heading && <h4>{day}</h4>}
-                <div
-                  className="line"
-                  data-quiet={skipsInbox || !mail.inInbox}
-                  data-open={selected}
-                >
-                  <ListItemButton
-                    data-mail=""
-                    aria-expanded={selected}
-                    title={t`Open message · Enter`}
-                    onClick={() => setOpen(selected ? undefined : id)}
-                  >
-                    <span className="summary">
-                      <span>{sender}</span>
-                      <span>
-                        {subject || t`No subject`}{' '}
-                        {mail.snippet && <em>– {mail.snippet}</em>}
-                      </span>
+          <div
+            ref={list}
+            className="list"
+            tabIndex={-1}
+            aria-busy={streaming || undefined}
+          >
+            {shown.map((mail) => {
+              const { id, labels: keys, fromAddress, skipsInbox } = mail;
+              const subject = mail.subject || t`No subject`;
+              const editable = !reading && available(mail);
+              const choose = unsure(mail) && !keys.length;
+              const sorted = keys.toSorted((a, b) => +own(b) - +own(a));
+              const tag =
+                sorted.map(name).join(' · ') ||
+                (choose ? t`Choose label` : t`No label`);
+              const pills = (
+                <>
+                  {sorted.slice(0, 2).map((key) => (
+                    <LabelBadge
+                      key={key}
+                      name={name(key)}
+                      color={labelColor(key)}
+                    />
+                  ))}
+                  {sorted.length > 2 && <small>+{sorted.length - 2}</small>}
+                  {choose && (
+                    <span className="ask" aria-disabled={!editable}>
+                      <IconTag size={12} />
+                      {t`Choose label`}
                     </span>
-                  </ListItemButton>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={!editable}
-                    aria-haspopup={editable ? 'dialog' : undefined}
-                    aria-label={editable ? t`Change label for ${subject}` : tag}
-                    aria-description={editable ? tag : undefined}
-                    title={editable ? tag + ' · ' + t`Change label · L` : tag}
-                    shortcut={choose ? [labelKey] : undefined}
-                    aria-keyshortcuts={editable ? labelKey : undefined}
-                    color={choose ? 'accent' : 'neutral'}
-                    startIcon={choose ? <Icons.IconTag /> : icon}
-                    onClick={(event) => {
-                      setTerm('');
-                      setMenu({ mail, anchor: event.currentTarget });
-                    }}
+                  )}
+                  {!sorted.length && !choose && (
+                    <span className="none">{t`No label`}</span>
+                  )}
+                </>
+              );
+              const stamp = Date.parse(mail.date);
+              let group = stamp >= yesterday ? t`Yesterday` : t`Earlier`;
+              if (stamp >= today) group = t`Today`;
+              const format = stamp >= today ? time : date;
+              const heading = group !== day;
+              day = group;
+              const selected = open === id;
+              return (
+                <Fragment key={id}>
+                  {heading && <h4>{day}</h4>}
+                  <div
+                    className="line"
+                    data-quiet={skipsInbox || !mail.inInbox}
+                    data-open={selected}
                   >
-                    {sorted.length > 1 ? (
-                      <span className="tags" ref={fit}>
-                        <span>{tag}</span>
-                        <span data-more={'+' + (sorted.length - 1)}>
-                          {name(sorted[0])}
-                        </span>
+                    <button
+                      type="button"
+                      className="open"
+                      data-mail=""
+                      aria-expanded={selected}
+                      title={t`Open message · Enter`}
+                      onClick={() => setOpen(selected ? undefined : id)}
+                    >
+                      <span className="from">
+                        {mail.fromName || fromAddress || t`Unknown sender`}
+                      </span>
+                      <span className="subject">
+                        {subject} {mail.snippet && <em>– {mail.snippet}</em>}
+                      </span>
+                    </button>
+                    {compact ? (
+                      <span className="pick">
+                        {pills}
+                        {skipsInbox && (
+                          <span className="out">{t`Leaves inbox`}</span>
+                        )}
+                        {mail.alreadySorted && (
+                          <span className="out">
+                            <IconCheck size={12} />
+                            {t`Sorted`}
+                          </span>
+                        )}
                       </span>
                     ) : (
-                      tag
+                      <>
+                        <button
+                          type="button"
+                          className="pick"
+                          disabled={!editable}
+                          aria-haspopup={editable ? 'dialog' : undefined}
+                          aria-label={
+                            editable ? t`Change label for ${subject}` : tag
+                          }
+                          aria-description={editable ? tag : undefined}
+                          title={
+                            editable ? tag + ' · ' + t`Change label · L` : tag
+                          }
+                          aria-keyshortcuts={editable ? labelKey : undefined}
+                          onClick={(event) => {
+                            setTerm('');
+                            setMenu({ mail, anchor: event.currentTarget });
+                          }}
+                        >
+                          {pills}
+                        </button>
+                        <span className="marks">
+                          {skipsInbox && (
+                            <IconArchive size={14} aria-label={name('/gone')} />
+                          )}
+                          {mail.alreadySorted && (
+                            <IconCheck size={14} aria-label={name('/sorted')} />
+                          )}
+                        </span>
+                      </>
                     )}
-                  </Button>
-                  <span>
-                    {skipsInbox && archive}
-                    {mail.alreadySorted && sortedIcon}
-                  </span>
-                  <time>
-                    {Number.isFinite(stamp) && i18n.date(stamp, format)}
-                  </time>
+                    <time>
+                      {Number.isFinite(stamp) && i18n.date(stamp, format)}
+                    </time>
+                  </div>
+                  {selected && !compact && details(mail)}
+                </Fragment>
+              );
+            })}
+            {streaming &&
+              Array.from({ length: received ? 2 : 8 }, (_, index) => (
+                <div key={index} className="ghost" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
                 </div>
-                {selected && (
-                  <article ref={showDetails}>
-                    <section>
-                      {fromAddress}
-                      {!example && (
-                        <Button
-                          size="sm"
-                          variant="link"
-                          endIcon={<Icons.IconExternalLink />}
-                          target="_blank"
-                          rel="noreferrer"
-                          href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(status?.account ?? '')}#all/${encodeURIComponent(mail.threadId)}`}
-                        >{t`Open in Gmail`}</Button>
-                      )}
-                    </section>
-                    <b>{mail.subject}</b>
-                    <p>{mail.snippet}</p>
-                    {keys.map((key) => (
-                      <div key={key}>
-                        <b>{name(key)}</b>: {whyLabel(mail, key)}
-                      </div>
-                    ))}
-                    {!keys.length && (
-                      <div>
-                        {match(mail, '/needs')
-                          ? t`No clear match. Choose a label on the message.`
-                          : t`No label matched.`}
-                      </div>
-                    )}
-                    <p>{outcome(mail, labels)}</p>
-                  </article>
-                )}
-              </Fragment>
-            );
-          })}
-        </div>
-      </main>
+              ))}
+            {!shown.length &&
+              !streaming &&
+              (!reading && !unread && filter === QUEUE && !count(QUEUE) ? (
+                <div className="done">
+                  <IconCircleCheck size={24} />
+                  <strong>{t`All caught up`}</strong>
+                  <span>{t`Every message in this preview has a label.`}</span>
+                  <Button size="sm" onClick={() => select('')}>
+                    {t`Back to Inbox`}
+                  </Button>
+                </div>
+              ) : (
+                <p role="status">
+                  {waiting ? t`Checking…` : t`No matching messages.`}
+                </p>
+              ))}
+          </div>
+        </main>
+      </div>
+      {opened !== undefined && (
+        <Sheet
+          label={opened.subject || t`No subject`}
+          onClose={() => setOpen(undefined)}
+        >
+          {details(opened)}
+        </Sheet>
+      )}
       {menu && (
         <Dropdown.Root type="picker" open onOpenChange={closeMenu}>
           <Dropdown.Content
@@ -527,27 +683,25 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             )}
             {!example && !term && (
               <Dropdown.ActionItem
-                startIcon={<Icons.IconPlus />}
+                startIcon={<IconPlus />}
                 onClick={() => edit()}
               >{t`New label`}</Dropdown.ActionItem>
             )}
           </Dropdown.Content>
         </Dropdown.Root>
       )}
-      {offer && (
-        <section role="status">
-          {offer.message}
-          {offer.undo && (
-            <Button size="sm" onClick={offer.undo}>{t`Undo`}</Button>
-          )}
-          {offer.sender && (
-            <Button
-              size="sm"
-              onClick={teach}
-            >{t`Always for mail from ${offer.sender}`}</Button>
-          )}
-          {tool(t`Close`, <Icons.IconX size={14} />, () => setOffer(undefined))}
-        </section>
+      {offer && opened === undefined && (
+        <Toast key={offer.message} onDone={() => setOffer(undefined)}>
+          <span>{offer.message}</span>
+          {offerActions}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t`Close`}
+            startIcon={<IconX />}
+            onClick={() => setOffer(undefined)}
+          />
+        </Toast>
       )}
       {draft && (
         <LabelPanel
@@ -568,5 +722,39 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         />
       )}
     </div>
+  );
+};
+
+export const PreviewTab = ({ controls }: { controls: Controls }) => {
+  const { preview, retry, busy } = controls;
+  if (typeof preview === 'object' && preview !== null)
+    return <MailSortingPreview review={preview} controls={controls} />;
+  if (preview === undefined)
+    return (
+      <div className={mailSorting} aria-busy="true">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div key={index} className="ghost" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+        ))}
+      </div>
+    );
+  return (
+    <Notice
+      tone={preview === null ? 'warning' : 'neutral'}
+      action={
+        <Button size="sm" disabled={busy} onClick={() => void retry()}>
+          {preview === 'refresh' ? t`Refresh` : t`Try again`}
+        </Button>
+      }
+    >
+      {preview === null
+        ? t`Could not read your mail. Nothing changed in Gmail.`
+        : preview === 'cancelled'
+          ? t`Preview cancelled. Nothing changed in Gmail.`
+          : t`This preview is out of date. Refresh to read your inbox again.`}
+    </Notice>
   );
 };

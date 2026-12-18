@@ -1,6 +1,7 @@
 import { t } from '@lingui/core/macro';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { defaultLabels, defaults, descriptions } from './getExampleReview';
+import { fromRule, senderKey } from './mailSortingCopy';
 import {
   type Review,
   type Label,
@@ -13,12 +14,9 @@ const canArchive = (label: Label) =>
   ['nyhetsbrev', 'aviseringar'].includes(label.key) ||
   !!label.when?.some((rule) => rule.contains.trim());
 
-const publicMail =
-  /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
-
 export const useDecisions = (
   preview: Review | undefined,
-  { status, run, send, busy }: Controls,
+  { status, run, send, busy, setToast }: Controls,
 ) => {
   const initial: Review = preview ?? {
     config: status?.config,
@@ -42,6 +40,7 @@ export const useDecisions = (
       return { key, name: standard[key]?.name ?? name, on, action };
     });
   const [draft, setDraft] = useState<Label>();
+  const [touched, setTouched] = useState(false);
   const corrections = initial.mails.filter((m) => m.corrected);
   const [changes, setChanges] = useState(corrections);
   const [offer, setOffer] = useState<{
@@ -102,6 +101,7 @@ export const useDecisions = (
           throw new Error();
         setLabels(next);
         setDraft(undefined);
+        setTouched(false);
       }
       setReview(data);
       return data;
@@ -122,34 +122,42 @@ export const useDecisions = (
     const next = { ...draft, ...patch };
     if (!preview && !canArchive(next)) next.action = 'label';
     setDraft(next);
-    if (!preview) return;
+    // A new name does not change which mail matches.
+    if (!preview || (!ask && Object.keys(patch).every((key) => key === 'name')))
+      return;
     const label = clean(next);
     if (!label.name) {
       pending?.abort();
       setPending(undefined);
       return;
     }
+    setTouched(true);
     void decide(replace(label), ask);
   };
   const close = (save: boolean, remove = false) => {
     if (!draft || busy) return;
-    if (!save) setDraft(undefined);
+    if (!save) {
+      setDraft(undefined);
+      if (preview && touched) void decide(labels);
+      setTouched(false);
+      return;
+    }
+    const name = draft.name.trim();
+    const done = remove ? t`Deleted “${name}”` : t`Saved “${name}”`;
     const next = remove
       ? labels.filter((l) => l.key !== draft.key)
       : replace(clean(draft));
-    if (!preview) {
-      if (save)
-        void run('save', { config: { ...initial.config, labels: next } }).then(
-          (ok) => {
-            if (ok) {
-              tabPreview(null);
-              setDraft(undefined);
-            }
-          },
-        );
-      return;
-    }
-    void decide(save ? next : labels, false, save);
+    if (preview)
+      return void decide(next, false, true).then((data) => {
+        if (data && status?.account) setToast(done);
+      });
+    void run('save', { config: { ...initial.config, labels: next } }).then(
+      (ok) => {
+        if (!ok) return;
+        setDraft(undefined);
+        setToast(done);
+      },
+    );
   };
   const live = status?.automatic;
   const correct = async (mail: Mail, label: Label) => {
@@ -168,15 +176,13 @@ export const useDecisions = (
       : removing
         ? t`Removed ${label.name}`
         : t`Labelled ${label.name}`;
-    const host = fromAddress.split('@')[1];
-    const sender = publicMail.test(host) ? fromAddress : host;
     const undo = () => {
       setChanges(changes);
       setOffer(undefined);
     };
     setOffer({
       label,
-      sender: previewId && !removing ? sender : undefined,
+      sender: previewId && !removing ? senderKey(fromAddress) : undefined,
       message,
       undo: live ? undefined : undo,
     });
@@ -208,12 +214,11 @@ export const useDecisions = (
   const teach = async () => {
     if (!offer?.sender) return;
     const { label, sender } = offer;
-    const contains = sender.includes('@') ? sender : '@' + sender;
     setOffer(undefined);
     const when = label.when ?? [];
     const next = replace({
       ...label,
-      when: [...when, { field: 'from', contains }],
+      when: [...when, { field: 'from', contains: fromRule(sender) }],
     });
     const data = await decide(next, false, true);
     if (!data) return;
