@@ -20,14 +20,27 @@ import { PermissionsService } from 'src/engine/metadata-modules/permissions/perm
 import { WorkspaceManyOrAllFlatEntityMapsCacheService } from 'src/engine/metadata-modules/flat-entity/services/workspace-many-or-all-flat-entity-maps-cache.service';
 
 import { senderFacts, senderQuery } from './sender-facts';
-import { BUILT_INS, type Config, configSchema } from './sortera';
+import {
+  BUILT_INS,
+  type Config,
+  configSchema,
+  held,
+  key,
+  senderFact,
+  what,
+  who,
+  why,
+} from './sortera';
 
 export type MailboxOwner = {
   workspaceId: string;
   userWorkspaceId: string;
 };
 
-export type LabelChoice = { id: string; labels: string[]; skipsInbox: boolean };
+export type LabelChoice = Pick<
+  SortingActivity,
+  'labels' | 'labelKeys' | 'why' | 'held' | 'senderFact'
+> & { id: string; skipsInbox: boolean };
 export type LabelChange = {
   id: string;
   added: string[];
@@ -36,14 +49,30 @@ export type LabelChange = {
   historyId: string;
 };
 
-export type SortingActivity = {
-  sender: string;
-  subject: string;
-  threadId?: string;
-  labels: string[];
-  archived: boolean;
-  source: 'incoming' | 'inbox' | 'correction';
-};
+const activitySchema = z.object({
+  sender: z.string(),
+  subject: z.string(),
+  threadId: z.string().optional(),
+  labels: z.array(z.string()),
+  labelKeys: z.array(key).optional(),
+  why: why.optional(),
+  held: held.optional(),
+  senderFact: senderFact.optional(),
+  archived: z.boolean(),
+  source: z.enum(['incoming', 'inbox', 'correction']),
+});
+export type SortingActivity = z.infer<typeof activitySchema>;
+
+type Receipt = { id: string; labelId: string; historyId: string };
+
+// Older receipts contain a single Gmail label id.
+const labelChange = ({ labelId, id, historyId }: Receipt): LabelChange => ({
+  id,
+  historyId,
+  ...(labelId.startsWith('{')
+    ? JSON.parse(labelId)
+    : { added: [labelId], archived: false }),
+});
 
 export type SortingPlan = {
   id: string;
@@ -94,27 +123,8 @@ type Temporary = {
 const answer = z.object({
   model: configSchema.shape.model.unwrap(),
   seen: z.object({
-    who: z.enum([
-      'customer',
-      'candidate',
-      'broker',
-      'vendor',
-      'colleague',
-      'service',
-      'private',
-      'stranger',
-    ]),
-    what: z.enum([
-      'invoice',
-      'meeting',
-      'inquiry',
-      'assignment',
-      'profile',
-      'newsletter',
-      'notification',
-      'pitch',
-      'conversation',
-    ]),
+    who,
+    what,
     p_who: z.number(),
     p_what: z.number(),
     needs_me: z.number(),
@@ -254,21 +264,23 @@ export class MailSortingStore {
   }
 
   async undoBatch({ userWorkspaceId }: MailboxOwner) {
-    const rows = await this.members.sql<
-      { id: string; labelId: string; historyId: string }[]
-    >`
+    const rows = await this.members.sql<Receipt[]>`
       SELECT message_id AS id, label_id AS "labelId", history_id AS "historyId"
       FROM scope.sortera_label WHERE member = ${userWorkspaceId} AND undoable
       ORDER BY message_id DESC LIMIT 50
     `;
-    // Older receipts contain a single Gmail label id.
-    return rows.map(({ labelId, id, historyId }): LabelChange => ({
-      id,
-      historyId,
-      ...(labelId.startsWith('{')
-        ? JSON.parse(labelId)
-        : { added: [labelId], archived: false }),
-    }));
+    return rows.map(labelChange);
+  }
+
+  async undoableEntry({ userWorkspaceId }: MailboxOwner, entry: string) {
+    const [row] = await this.members.sql<Receipt[]>`
+      SELECT l.message_id AS id, l.label_id AS "labelId", l.history_id AS "historyId"
+      FROM scope.sortera_activity a
+      JOIN scope.sortera_label l ON l.member = a.member AND l.message_id = a.message_id AND l.undoable
+      WHERE a.member = ${userWorkspaceId} AND a.id = ${entry} AND a.pending_since IS NULL AND a.undone IS NULL
+    `;
+    if (!row) throw new ConflictException();
+    return labelChange(row);
   }
 
   async recorded({ userWorkspaceId }: MailboxOwner, choices: { id: string }[]) {
@@ -294,24 +306,35 @@ export class MailSortingStore {
         detail: EncryptedString;
         pending: boolean;
         undone: boolean | null;
+        undoable: boolean;
       }[]
     >`
-      SELECT id, sorted_at AS at, detail, undone, pending_since IS NOT NULL AS pending FROM scope.sortera_activity
-      WHERE member = ${owner.userWorkspaceId} AND (${before ?? null}::bigint IS NULL OR id < ${before ?? null}::bigint)
-      ORDER BY id DESC LIMIT 41
+      SELECT a.id, a.sorted_at AS at, a.detail, a.undone, a.pending_since IS NOT NULL AS pending,
+        a.pending_since IS NULL AND a.undone IS NULL AND l.message_id IS NOT NULL AS undoable
+      FROM scope.sortera_activity a
+      LEFT JOIN scope.sortera_label l ON l.member = a.member AND l.message_id = a.message_id AND l.undoable
+      WHERE a.member = ${owner.userWorkspaceId} AND (${before ?? null}::bigint IS NULL OR a.id < ${before ?? null}::bigint)
+      ORDER BY a.id DESC LIMIT 41
     `;
     const entries = rows
       .slice(0, 40)
-      .map(({ id, at, detail, undone, pending }) => {
+      .map(({ id, at, detail, undone, pending, undoable }) => {
         const {
           userWorkspaceId,
           activity,
-        }: { userWorkspaceId: string; activity: SortingActivity } = JSON.parse(
+        }: { userWorkspaceId: string; activity: unknown } = JSON.parse(
           this.secrets.decryptVersionedOrThrow(detail, owner),
         );
         if (userWorkspaceId !== owner.userWorkspaceId)
           throw new ForbiddenException();
-        return { id, at, undone, pending, ...activity };
+        return {
+          id,
+          at,
+          undone,
+          pending,
+          undoable,
+          ...activitySchema.parse(activity),
+        };
       });
     return { entries, more: rows.length > entries.length };
   }
@@ -336,7 +359,11 @@ export class MailSortingStore {
     }
     const detail = this.secrets.encryptVersioned(
       plaintextStringSchema.parse(
-        JSON.stringify({ userWorkspaceId, activity, change }),
+        JSON.stringify({
+          userWorkspaceId,
+          activity: activitySchema.parse(activity),
+          change,
+        }),
       ),
       owner,
     );
@@ -416,6 +443,7 @@ export class MailSortingStore {
     { userWorkspaceId }: MailboxOwner,
     change: LabelChange,
     undone: boolean,
+    entry?: string,
   ) {
     await this.members.sql`
       WITH removed AS (
@@ -425,6 +453,7 @@ export class MailSortingStore {
       )
       UPDATE scope.sortera_activity a SET undone = ${undone} FROM removed r
       WHERE a.member = r.member AND a.message_id = r.message_id AND a.undone IS NULL AND a.pending_since IS NULL
+        AND (${entry ?? null}::bigint IS NULL OR a.id = ${entry ?? null}::bigint)
     `;
   }
 

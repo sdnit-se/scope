@@ -258,7 +258,7 @@ const evidence = {
   model: 'clef',
   seen: { ...seen, subject: 'private subject' },
   answers: { ...answers, 'private@example.test': 0.1 },
-  facts: { sender: 'correspondent', company: 'private company' },
+  facts: { sender: 'correspondent' as const, company: 'private company' },
   mail: {
     snippet: 'private text',
     from_address: 'private@example.test',
@@ -1009,6 +1009,8 @@ describe('mail sorting diagnostics', () => {
       .safeParse({ [secret]: secret });
     warnFailure('settings', dynamic.error);
     warnFailure('settings', new Error(secret), 'decide');
+    warnFailure('settings', new Error(secret), 'checkNow');
+    warnFailure('settings', new Error(secret), 'undoEntry');
     warnFailure('settings', new Error(secret), 'private');
     warnFailure(
       'settings',
@@ -1021,6 +1023,8 @@ describe('mail sorting diagnostics', () => {
       ['Mail sorting preview failed: schema'],
       ['Mail sorting settings failed: schema'],
       ['Mail sorting settings failed: store Error (decide)'],
+      ['Mail sorting settings failed: store Error (checkNow)'],
+      ['Mail sorting settings failed: store Error (undoEntry)'],
       ['Mail sorting settings failed: store Error'],
       ['Mail sorting settings failed: busy'],
       ['Mail sorting settings failed: gmail-write 403'],

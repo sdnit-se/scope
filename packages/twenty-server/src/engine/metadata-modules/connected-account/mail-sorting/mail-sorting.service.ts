@@ -61,6 +61,17 @@ const commandSchema = z.discriminatedUnion('action', [
     before: entryId,
   }),
   z.strictObject({
+    action: z.literal('undoEntry'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+    entry: entryId,
+  }),
+  z.strictObject({
+    action: z.literal('checkNow'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+  }),
+  z.strictObject({
     action: z.literal('resolve'),
     account: z.string().min(1),
     connectionId: z.uuid().optional(),
@@ -332,6 +343,32 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
+    if (command.action === 'checkNow') {
+      if (
+        connection.scope !== 'modify' ||
+        !connection.historyId ||
+        !connection.config
+      )
+        throw new ConflictException();
+      if (connection.checkedAt && Date.now() - connection.checkedAt < 15_000)
+        return this.status(owner, connection);
+      await this.runNewMail(owner);
+      return this.status(owner, await this.store.load(owner));
+    }
+    if (command.action === 'undoEntry') {
+      if (connection.scope !== 'modify') throw new ConflictException();
+      const change = await this.store.undoableEntry(owner, command.entry);
+      const client = this.google.client(connection);
+      await gmailProfile(client, connection.account);
+      await updateLabels(
+        client,
+        connection,
+        { undoEntry: command.entry, change },
+        this.store,
+        owner,
+      );
+      return this.status(owner, connection);
+    }
     if (command.action === 'resolve') {
       const { entry, restore } = command;
       const change = await this.store.pendingChange(owner, entry);
@@ -510,76 +547,78 @@ export class MailSortingService {
 
   @Process(JOB)
   async newMail(owner: MailboxOwner) {
-    const run = this.exclusive(owner, async () => {
-      const connection = await this.store.load(owner);
-
-      if (
-        !connection?.historyId ||
-        !connection.config ||
-        connection.scope !== 'modify'
-      ) {
-        await this.queue.removeCron({
-          jobName: JOB,
-          jobId: owner.userWorkspaceId,
-        });
-
-        return;
-      }
-
-      const { config, historyId } = connection;
-      const failed = async (error: unknown, pause: boolean) => {
-        warnFailure('new mail', error);
-        connection.failures = (connection.failures ?? 0) + 1;
-        if (!pause && connection.failures < 12)
-          return this.store.save(owner, connection);
-        connection.interrupted = true;
-        await this.stop(owner, connection);
-      };
-      let updates: z.infer<typeof updatesSchema>;
-      let client: ReturnType<MailSortingGoogleService['client']>;
-
-      // Nothing has been written yet, so the next run can start from the same place.
-      try {
-        await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
-        client = this.google.client(connection);
-        updates = updatesSchema.parse(
-          await sortera({
-            client,
-            account: connection.account,
-            config,
-            since: historyId,
-            facts: await this.store.senderFacts(owner),
-          }),
-        );
-      } catch (error) {
-        return failed(error, needsPerson(error));
-      }
-
-      try {
-        const choices = updates.mails.filter((mail) => mail.labels.length);
-        await updateLabels(
-          client,
-          connection,
-          { config, choices, automatic: true },
-          this.store,
-          owner,
-        );
-      } catch (error) {
-        const writeUncertain = !rateLimited(error);
-        return failed(error, writeUncertain);
-      }
-
-      try {
-        await this.store.save(owner, {
-          ...connection,
-          historyId: updates.historyId,
-          failures: 0,
-          checkedAt: Date.now(),
-        });
-      } catch (error) {
-        return failed(error, false);
-      }
-    });
+    const run = this.exclusive(owner, () => this.runNewMail(owner));
     await run.catch((error) => warnFailure('new mail', error));
+  }
+
+  private async runNewMail(owner: MailboxOwner) {
+    const connection = await this.store.load(owner);
+
+    if (
+      !connection?.historyId ||
+      !connection.config ||
+      connection.scope !== 'modify'
+    ) {
+      await this.queue.removeCron({
+        jobName: JOB,
+        jobId: owner.userWorkspaceId,
+      });
+
+      return;
+    }
+
+    const { config, historyId } = connection;
+    const failed = async (error: unknown, pause: boolean) => {
+      warnFailure('new mail', error);
+      connection.failures = (connection.failures ?? 0) + 1;
+      if (!pause && connection.failures < 12)
+        return this.store.save(owner, connection);
+      connection.interrupted = true;
+      await this.stop(owner, connection);
+    };
+    let updates: z.infer<typeof updatesSchema>;
+    let client: ReturnType<MailSortingGoogleService['client']>;
+
+    // Nothing has been written yet, so the next run can start from the same place.
+    try {
+      await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
+      client = this.google.client(connection);
+      updates = updatesSchema.parse(
+        await sortera({
+          client,
+          account: connection.account,
+          config,
+          since: historyId,
+          facts: await this.store.senderFacts(owner),
+        }),
+      );
+    } catch (error) {
+      return failed(error, needsPerson(error));
+    }
+
+    try {
+      const choices = updates.mails.filter((mail) => mail.labels.length);
+      await updateLabels(
+        client,
+        connection,
+        { config, choices, automatic: true },
+        this.store,
+        owner,
+      );
+    } catch (error) {
+      const writeUncertain = !rateLimited(error);
+      return failed(error, writeUncertain);
+    }
+
+    try {
+      await this.store.save(owner, {
+        ...connection,
+        historyId: updates.historyId,
+        failures: 0,
+        checkedAt: Date.now(),
+      });
+    } catch (error) {
+      return failed(error, false);
+    }
   }
 }
