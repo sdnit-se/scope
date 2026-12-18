@@ -70,7 +70,15 @@ const dot = (key: string) => (
 type MailSortingPreviewProps = { review: Review; controls: Controls };
 export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   const { review: initial, controls } = props;
-  const { status, busy, dialog, partial, retry, cancelRead } = controls;
+  const {
+    status,
+    busy,
+    dialog,
+    partial,
+    retry,
+    cancelRead,
+    setPreviewBlocked,
+  } = controls;
   const decisions = useDecisions(initial, controls);
   const { rows, review, draft, offer, waiting, error, own } = decisions;
   const { current: labels, start: input, teach, setOffer, check } = decisions;
@@ -132,6 +140,13 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
   });
   const choices = rows.filter((m) => available(m) && m.labels.length > 0);
   const changing = busy || waiting || !!draft;
+  const blocked = changing || !!error || !labels.some((label) => label.on);
+  useEffect(() => {
+    if (example) return;
+    setPreviewBlocked(blocked);
+    return () => setPreviewBlocked(false);
+  }, [blocked, example, setPreviewBlocked]);
+  const disclosure = t`Sortera and Cloudflare’s Clef read senders, subjects and snippets. Attachments are never read.`;
   const select = (key: string) => {
     if (!key) setQuery('');
     setFilter(key);
@@ -372,7 +387,12 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
         <span role="status">
           <b>{mode}</b>
           {note && !compact && <span> · {note}</span>}
-          {initial.readAt && <small>{age}</small>}
+          {initial.readAt && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <small>{age}</small>
+            </>
+          )}
           {unread > 0 && (
             <small>
               {unread === 1
@@ -455,7 +475,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
             </section>
             {labels.map((label) => rail(label.key, dot(label.key), label))}
             {rail('/none', <IconCircleOff />)}
-            <small>{t`Senders, subjects and snippets only. Attachments are never read.`}</small>
+            <small>{disclosure}</small>
           </nav>
         )}
         <main>
@@ -628,6 +648,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
                   {waiting ? t`Checking…` : t`No matching messages.`}
                 </p>
               ))}
+            {compact && <p className="disclosure">{disclosure}</p>}
           </div>
         </main>
       </div>
@@ -714,7 +735,7 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
           }}
         />
       )}
-      {dialog === 'start' && (
+      {dialog === 'start' && !blocked && (
         <Confirmation
           controls={controls}
           input={input}
@@ -726,9 +747,19 @@ export const MailSortingPreview = (props: MailSortingPreviewProps) => {
 };
 
 export const PreviewTab = ({ controls }: { controls: Controls }) => {
-  const { preview, retry, busy } = controls;
-  if (typeof preview === 'object' && preview !== null)
-    return <MailSortingPreview review={preview} controls={controls} />;
+  const { preview, previewKey, status, sameSorting, retry, busy } = controls;
+  if (
+    typeof preview === 'object' &&
+    preview !== null &&
+    (!status?.account || sameSorting(preview, status))
+  )
+    return (
+      <MailSortingPreview
+        key={previewKey}
+        review={preview}
+        controls={controls}
+      />
+    );
   if (preview === undefined)
     return (
       <div className={mailSorting} aria-busy="true">

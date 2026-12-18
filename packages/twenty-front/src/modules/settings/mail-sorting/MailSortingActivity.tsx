@@ -70,6 +70,10 @@ const EntryDetail = ({
     if (!sender) return;
     const contains = fromRule(sender);
     const next = withRule(labels, label.key, { field: 'from', contains });
+    if (next.every((item, index) => item === labels[index])) {
+      setToast(t`Already set: mail from ${contains} gets ${label.name}.`);
+      return;
+    }
     if (await run('save', { config: { ...status?.config, labels: next } }))
       setToast(t`New mail from ${contains} gets ${label.name}`);
   };
@@ -514,7 +518,10 @@ export const MailSortingActivity = ({ controls }: { controls: Controls }) => {
         )}
       </div>
       {shown && compact && (
-        <Sheet label={shown.subject} onClose={() => setOpen(undefined)}>
+        <Sheet
+          label={shown.subject || t`No subject`}
+          onClose={() => setOpen(undefined)}
+        >
           <EntryDetail
             entry={shown}
             controls={controls}

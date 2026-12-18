@@ -1,7 +1,7 @@
 import { t } from '@lingui/core/macro';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { defaultLabels, defaults, descriptions } from './getExampleReview';
-import { fromRule, senderKey } from './mailSortingCopy';
+import { fromRule, senderKey, withRule } from './mailSortingCopy';
 import {
   type Review,
   type Label,
@@ -16,7 +16,7 @@ const canArchive = (label: Label) =>
 
 export const useDecisions = (
   preview: Review | undefined,
-  { status, run, send, busy, setToast }: Controls,
+  { status, run, send, busy, setToast, sameSorting }: Controls,
 ) => {
   const initial: Review = preview ?? {
     config: status?.config,
@@ -41,6 +41,7 @@ export const useDecisions = (
     });
   const [draft, setDraft] = useState<Label>();
   const [touched, setTouched] = useState(false);
+  const [needsDecide, setNeedsDecide] = useState(false);
   const corrections = initial.mails.filter((m) => m.corrected);
   const [changes, setChanges] = useState(corrections);
   const [offer, setOffer] = useState<{
@@ -70,14 +71,19 @@ export const useDecisions = (
     else if (!current.some((label) => label.on))
       invalid = t`Keep at least one label on.`;
   }
-  const decide = async (next: Label[], ask = false, save = false) => {
+  const decide = async (
+    next: Label[],
+    ask = false,
+    save = false,
+    immediate = false,
+  ) => {
     pending?.abort();
     const request = new AbortController();
     setPending(request);
     setError('');
     const config = { model: initial.config?.model, labels: next };
     try {
-      if (!ask && !save)
+      if (!ask && !save && !immediate)
         await new Promise((resolve) => setTimeout(resolve, 240));
       if (request.signal.aborted) return;
       const body = {
@@ -97,11 +103,21 @@ export const useDecisions = (
       )
         setDraft((active) => active && { ...active, action: 'label' });
       if (save) {
-        if (status?.account && !(await run('save', { config })))
+        const safeLabels = next.map((label) =>
+          label.action === 'skipInbox' &&
+          (!canArchive(label) ||
+            data.labels.find((item) => item.key === label.key)?.canSkipInbox ===
+              false)
+            ? { ...label, action: 'label' as const }
+            : label,
+        );
+        const safeConfig = { ...config, labels: safeLabels };
+        if (status?.account && !(await run('save', { config: safeConfig })))
           throw new Error();
-        setLabels(next);
+        setLabels(safeLabels);
         setDraft(undefined);
         setTouched(false);
+        setNeedsDecide(false);
       }
       setReview(data);
       return data;
@@ -120,17 +136,24 @@ export const useDecisions = (
   const change = (patch: Partial<Label>, ask = false) => {
     if (!draft || busy) return;
     const next = { ...draft, ...patch };
-    if (!preview && !canArchive(next)) next.action = 'label';
+    if (!canArchive(next)) next.action = 'label';
     setDraft(next);
-    // A new name does not change which mail matches.
-    if (!preview || (!ask && Object.keys(patch).every((key) => key === 'name')))
+    // A new name alone does not change matches unless a prior edit was deferred while unnamed.
+    if (
+      !preview ||
+      (!ask &&
+        !needsDecide &&
+        Object.keys(patch).every((key) => key === 'name'))
+    )
       return;
     const label = clean(next);
     if (!label.name) {
+      setNeedsDecide(true);
       pending?.abort();
       setPending(undefined);
       return;
     }
+    setNeedsDecide(false);
     setTouched(true);
     void decide(replace(label), ask);
   };
@@ -138,7 +161,8 @@ export const useDecisions = (
     if (!draft || busy) return;
     if (!save) {
       setDraft(undefined);
-      if (preview && touched) void decide(labels);
+      setNeedsDecide(false);
+      if (preview && touched) void decide(labels, false, false, true);
       setTouched(false);
       return;
     }
@@ -201,6 +225,13 @@ export const useDecisions = (
   });
   const keep = useEffectEvent(() => {
     if (!initial.readAt || draft || error || pending) return;
+    if (status?.account && !sameSorting(initial, status)) return;
+    if (
+      status?.revision &&
+      initial.revision !== status.revision &&
+      !savedLabels
+    )
+      return;
     const config = savedLabels ? { ...initial.config, labels } : initial.config;
     tabPreview({
       ...initial,
@@ -215,11 +246,11 @@ export const useDecisions = (
     if (!offer?.sender) return;
     const { label, sender } = offer;
     setOffer(undefined);
-    const when = label.when ?? [];
-    const next = replace({
-      ...label,
-      when: [...when, { field: 'from', contains: fromRule(sender) }],
+    const next = withRule(labels, label.key, {
+      field: 'from',
+      contains: fromRule(sender),
     });
+    if (next.every((item, index) => item === labels[index])) return;
     const data = await decide(next, false, true);
     if (!data) return;
     const after = new Map(data.mails.map((m) => [m.id, m]));
@@ -259,9 +290,9 @@ export const useDecisions = (
     waiting: !!pending || busy,
     canSkip:
       draft &&
-      (!preview
-        ? canArchive(draft)
-        : review.labels.find((l) => l.key === draft.key)?.canSkipInbox),
+      canArchive(draft) &&
+      (!preview ||
+        !!review.labels.find((l) => l.key === draft.key)?.canSkipInbox),
     description: draft && descriptions()[draft.key],
   };
 };

@@ -132,7 +132,10 @@ const Page = ({ enabled }: { enabled: boolean }) => {
                   <Tabs.Tab value="labels" badge={<b>{active}</b>}>
                     {t`Labels`}
                   </Tabs.Tab>
-                  <Tabs.Tab value="preview">
+                  <Tabs.Tab
+                    value="preview"
+                    disabled={controls.running === 'save'}
+                  >
                     {t({ message: 'Preview', context: 'Mail sorting tab' })}
                   </Tabs.Tab>
                   <Tabs.Indicator />

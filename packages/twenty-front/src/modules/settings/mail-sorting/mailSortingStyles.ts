@@ -58,6 +58,7 @@ export const statusBar = css`
   & > i {
     background: ${tertiary};
     border-radius: 50%;
+    corner-shape: round;
     flex-shrink: 0;
     height: 8px;
     margin: 0 6px 0 2px;
@@ -190,6 +191,7 @@ export const notice = css`
 
 export const dot = css`
   border-radius: 50%;
+  corner-shape: round;
   display: block;
   height: 6px;
   width: 6px;
@@ -247,6 +249,7 @@ export const chips = css`
   }
   & i {
     border-radius: 50%;
+    corner-shape: round;
     height: 8px;
     width: 8px;
   }
@@ -304,6 +307,9 @@ export const detail = css`
   }
   & .why > p > span:first-child {
     align-self: center;
+  }
+  & .why > p:not([data-placement]) > span:last-child::first-letter {
+    text-transform: uppercase;
   }
   & .why > [data-placement] {
     align-items: flex-start;
@@ -737,7 +743,6 @@ export const labelsView = css`
   overflow: auto;
   padding-bottom: 40px;
   & > * {
-    margin-inline: auto;
     max-width: 820px;
   }
   & > header {
@@ -791,6 +796,7 @@ export const labelsView = css`
   }
   & .row > i {
     border-radius: 50%;
+    corner-shape: round;
     grid-area: dot;
     height: 8px;
     width: 8px;
@@ -1163,7 +1169,6 @@ export const mailSorting = css`
   & .head small {
     color: ${tertiary};
     font-size: ${small};
-    margin-left: 8px;
     white-space: nowrap;
   }
   & .body {
@@ -1463,6 +1468,12 @@ export const mailSorting = css`
     color: ${tertiary};
     margin: 48px auto;
     text-align: center;
+  }
+  & .list > p.disclosure {
+    font-size: ${small};
+    line-height: 1.45;
+    margin: 20px 0 4px;
+    text-align: left;
   }
   & .done {
     align-items: center;

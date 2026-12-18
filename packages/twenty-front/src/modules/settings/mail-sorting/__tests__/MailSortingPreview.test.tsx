@@ -776,21 +776,25 @@ it.each([
     if (fallback === 'decide')
       fetch
         .mockResolvedValueOnce({ ok: false, status: 409 })
+        .mockResolvedValueOnce(response(state('seller', false, 'r2')))
         .mockResolvedValueOnce(next.response);
     else fetch.mockResolvedValueOnce(response(decided));
     await user.click(tab(/Preview/));
     if (fallback === 'decide') {
+      await waitFor(() =>
+        expect(calls(fetch)).toEqual([
+          'status',
+          'preview',
+          'save',
+          'decide',
+          'status',
+          'preview',
+        ]),
+      );
       next.start();
       next.rows(0, 15);
       next.finish();
       await shows('Read just now');
-      expect(calls(fetch)).toEqual([
-        'status',
-        'preview',
-        'save',
-        'decide',
-        'preview',
-      ]);
       return;
     }
     await waitFor(() => expect(button(/^Customers 15$/)).toBeVisible());
@@ -918,7 +922,10 @@ it('renders history written before labels were keyed and explained', async () =>
   expect(screen.getAllByText('Gone label').length).toBeGreaterThan(1);
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
   expect(screen.queryByText(/matches your/)).toBeNull();
-  expect(button('Always label sender…')).toBeVisible();
+  // Empty angle brackets carry no address, so a display name looking like one must not become a rule.
+  expect(
+    screen.queryByRole('button', { name: 'Always label sender…' }),
+  ).toBeNull();
 });
 
 it('checks for new mail on request and says what changed', async () => {
@@ -1136,4 +1143,240 @@ it('stays on Activity when setup is refused after switching accounts', async () 
   expect(button('second')).toBeVisible();
   expect(tab(/Activity/)).toHaveAttribute('aria-selected', 'true');
   expect(calls(fetch)).toEqual(['status', 'incoming', 'status']);
+});
+
+it('disables Turn on sorting when reverting a cancelled preview edit fails and shows the Clef disclosure', async () => {
+  const user = userEvent.setup();
+  const { fetch } = await complete();
+  const review = { ...getExampleReview(), previewId: 'full' };
+  expect(screen.getByText(/Cloudflare’s Clef/)).toBeVisible();
+  fetch
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce({ ok: false, status: 503 });
+  await user.click(button('Edit Newsletters'));
+  await user.click(screen.getByRole('radio', { name: 'Keep in inbox' }));
+  await waitFor(() => expect(calls(fetch)).toContain('decide'));
+  await user.click(button('Cancel'));
+  await shows(/Could not update the preview/);
+  expect(button('Turn on sorting')).toBeDisabled();
+});
+
+it('drops in-memory preview across a failed status refresh and account switch, and resets decisions on refresh', async () => {
+  const user = userEvent.setup();
+  const { fetch } = await complete();
+  const review = getExampleReview();
+  // Blocker 2: edit & save in preview, then Refresh with a new preview; fresh mail replaces updated state.
+  fetch
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response(review))
+    .mockResolvedValueOnce(response({ ...state('seller'), revision: 'r2' }));
+  await user.click(button('Edit Newsletters'));
+  await user.click(screen.getByRole('radio', { name: 'Keep in inbox' }));
+  await waitFor(() => expect(calls(fetch)).toContain('decide'));
+  await user.click(button('Save'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const nextRead = stream();
+  fetch
+    .mockResolvedValueOnce(
+      response({
+        ...state('seller', false, 'r2'),
+        history: { entries: [entry], more: false },
+      }),
+    )
+    .mockResolvedValueOnce(nextRead.response);
+  await user.click(button('Refresh'));
+  await waitFor(() => expect(calls(fetch).at(-1)).toBe('preview'));
+  nextRead.start();
+  nextRead.rows(0, 1);
+  nextRead.finish();
+  await shows('Read just now');
+  expect(JSON.parse(sessionStorage.getItem(cached)!).mails).toHaveLength(1);
+
+  // Blocker 1: Activity -> failed status (null) -> Try again returns account B -> cache purged & Preview reads fresh.
+  await user.click(tab(/Activity/));
+  fetch.mockResolvedValueOnce({ ok: false, status: 503 });
+  await user.click(
+    await screen.findByRole('button', { name: 'Refresh history' }),
+  );
+  await shows('Could not load sorting settings.');
+  const second = stream();
+  fetch
+    .mockResolvedValueOnce(statusResponse('other'))
+    .mockResolvedValueOnce(second.response);
+  await user.click(button('Try again'));
+  await user.click(
+    await screen.findByRole('button', { name: 'Preview inbox' }),
+  );
+  expect(sessionStorage.getItem(cached)).toBeNull();
+  expect(calls(fetch).at(-1)).toBe('preview');
+  second.start();
+  second.finish();
+  await shows('Read just now');
+});
+
+it('clamps skipInbox when a rule is deleted while a non-bulk label is unnamed', async () => {
+  const user = userEvent.setup();
+  const initial = getExampleReview();
+  initial.labels[0] = {
+    ...initial.labels[0],
+    when: [{ field: 'from', contains: '@acme.test' }],
+    action: 'skipInbox',
+    canSkipInbox: true,
+  };
+  const { fetch } = reply({
+    ...initial,
+    labels: initial.labels.map((label, i) =>
+      i === 0 ? { ...label, canSkipInbox: false } : label,
+    ),
+  });
+  const Inbox = () => (
+    <MailSortingPreview
+      review={{
+        ...initial,
+        config: { labels: initial.labels },
+        previewId: 'fixture',
+      }}
+      controls={useMailSorting({
+        ...state('seller', false, 'r1'),
+        config: { labels: initial.labels },
+      })}
+    />
+  );
+  render(<Inbox />);
+  await user.click(button('Edit Customers'));
+  const nameInput = screen.getByLabelText('Label name');
+  await user.clear(nameInput);
+  await user.click(button('Remove rule'));
+  await user.type(nameInput, 'Customers');
+  await waitFor(() => expect(calls(fetch)).toContain('decide'));
+  fetch
+    .mockResolvedValueOnce(
+      response({
+        ...initial,
+        labels: initial.labels.map((label, i) =>
+          i === 0 ? { ...label, canSkipInbox: false } : label,
+        ),
+      }),
+    )
+    .mockResolvedValueOnce(response(state('seller', false, 'r2')));
+  await user.click(button('Save'));
+  await waitFor(() => expect(calls(fetch)).toContain('save'));
+  const saveCall = fetch.mock.calls.find(
+    (call) => JSON.parse(call[1].body).action === 'save',
+  );
+  expect(JSON.parse(saveCall![1].body).config.labels[0].action).toBe('label');
+});
+
+it('does not fetch /personal when a delayed decide 409 settles after returning to Activity', async () => {
+  const user = userEvent.setup();
+  const read = stream();
+  const fetch = jest
+    .fn()
+    .mockResolvedValueOnce(response(state('seller', false, 'r1')))
+    .mockResolvedValueOnce(read.response);
+  Object.assign(globalThis, { fetch });
+  render(<SettingsMailSorting />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Preview inbox' }),
+  );
+  read.start();
+  read.rows(0, 15);
+  read.finish();
+  await shows('Read just now');
+  await user.click(tab(/Labels/));
+  await user.click(button(/^Customers/));
+  await user.click(button('Add rule'));
+  await user.type(screen.getByLabelText('Contains'), '@acme.test');
+  fetch.mockImplementationOnce(async (_url, init) =>
+    response({
+      ...state('seller', false, 'r2'),
+      config: JSON.parse(init.body).config,
+    }),
+  );
+  await user.click(button('Save'));
+  await shows('Saved “Customers”');
+  let rejectDecide!: () => void;
+  fetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      rejectDecide = () => resolve({ ok: false, status: 409 });
+    }),
+  );
+  await user.click(tab(/Preview/));
+  await waitFor(() => expect(calls(fetch).at(-1)).toBe('decide'));
+  await user.click(tab(/Activity/));
+  rejectDecide();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(calls(fetch)).toEqual(['status', 'preview', 'save', 'decide']);
+});
+
+it('reports cooldown, retrying, interrupted, and left-as-is honestly and skips duplicate rules', async () => {
+  const user = userEvent.setup();
+  const item = {
+    id: '9',
+    at: new Date().toISOString(),
+    sender: 'Sam <sam@aol.com>',
+    subject: '',
+    labels: ['Customers'],
+    labelKeys: ['kunder'],
+    archived: false,
+    source: 'incoming' as const,
+    pending: false,
+    undone: null as boolean | null,
+    undoable: true,
+  };
+  const checkedAt = 1_700_000_000_000;
+  const base = {
+    ...live([item]),
+    checkedAt,
+    config: { labels: getExampleReview().labels.slice(0, 8) },
+  };
+  base.config.labels[0] = {
+    ...base.config.labels[0],
+    when: [{ field: 'from', contains: 'sam@aol.com' }],
+  };
+  const { fetch } = reply(base);
+  render(<SettingsMailSorting />);
+  await shows('Sam');
+
+  fetch.mockResolvedValueOnce(response(base));
+  await user.click(button('Check now'));
+  await shows('Already checked just now.');
+
+  fetch.mockResolvedValueOnce(response({ ...base, retrying: true }));
+  await user.click(button('Check now'));
+  expect(
+    (await screen.findAllByText(/retrying automatically/)).length,
+  ).toBeGreaterThanOrEqual(1);
+
+  fetch.mockResolvedValueOnce(
+    response({ ...base, automatic: false, interrupted: true }),
+  );
+  await user.click(button('Check now'));
+  await shows('Stopped after a problem');
+  expect(screen.queryByText('No new mail since the last check.')).toBeNull();
+
+  fetch.mockResolvedValueOnce(
+    response({
+      ...base,
+      automatic: false,
+      interrupted: true,
+      history: {
+        entries: [{ ...item, undone: false, undoable: false }],
+        more: false,
+      },
+    }),
+  );
+  await user.click(button(/Sam/));
+  await user.click(button('Undo'));
+  await waitFor(() =>
+    expect(
+      screen.getAllByText(/left this message as it was in Gmail/).length,
+    ).toBeGreaterThan(0),
+  );
+  expect(screen.queryByText('Undone. Sorting keeps running.')).toBeNull();
+
+  await user.click(button('Always label sender…'));
+  await user.click(await screen.findByRole('button', { name: 'Customers' }));
+  await shows('Already set: mail from sam@aol.com gets Customers.');
+  expect(calls(fetch)).not.toContain('save');
 });

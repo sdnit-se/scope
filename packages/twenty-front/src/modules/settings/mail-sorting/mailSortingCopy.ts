@@ -5,7 +5,7 @@ import { defaults } from './getExampleReview';
 import type { Label, Rule, Why } from './useMailSorting';
 
 const publicMail =
-  /^(?:(?:gmail|googlemail|icloud|me|protonmail)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|proton\.me|fastmail\.(?:com|example))$/i;
+  /^(?:(?:gmail|googlemail|icloud|me|mac|protonmail|aol|mail|zoho|yandex|msn|comcast|hey|tutanota|tuta)\.com|(?:outlook|hotmail|live|yahoo|telia)\.(?:com|se)|gmx\.(?:com|de|net)|yahoo\.co\.uk|(?:bredband|comhem)\.net|(?:bahnhof|spray)\.se|(?:proton|pm)\.me|fastmail\.(?:com|example))$/i;
 const address = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 export const senderName = (sender: string) =>
@@ -15,7 +15,13 @@ export const senderName = (sender: string) =>
     .trim() || sender;
 
 export const senderAddress = (sender: string) => {
-  const found = (sender.match(/<([^<>]*)>/)?.[1] || senderName(sender)).trim();
+  const bracketed = sender.match(/<([^<>]*)>/);
+  // Never fall back to a display name when angle brackets are present (empty brackets could spoof).
+  if (bracketed || sender.includes('<') || sender.includes('>')) {
+    const inner = bracketed?.[1].trim() ?? '';
+    return address.test(inner) ? inner : undefined;
+  }
+  const found = senderName(sender).trim();
   return address.test(found) ? found : undefined;
 };
 

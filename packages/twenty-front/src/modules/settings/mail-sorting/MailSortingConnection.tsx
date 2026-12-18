@@ -115,7 +115,10 @@ export const StatusBar = ({ controls }: { controls: Controls }) => {
     ],
   }[state];
   const ready =
-    tab === 'preview' && typeof preview === 'object' && !!preview?.previewId;
+    tab === 'preview' &&
+    typeof preview === 'object' &&
+    !!preview?.previewId &&
+    !controls.previewBlocked;
   // The empty Activity card carries the same action, so the bar keeps one.
   const carded = tab === 'activity' && !status.history?.entries.length;
   return (
@@ -159,7 +162,7 @@ export const StatusBar = ({ controls }: { controls: Controls }) => {
               variant="solid"
               color="accent"
               startIcon={<IconPlayerPlay />}
-              disabled={busy}
+              disabled={busy || (tab === 'preview' && controls.previewBlocked)}
               onClick={() => setDialog(ready ? 'start' : 'incoming')}
             >
               {t`Turn on sorting`}
