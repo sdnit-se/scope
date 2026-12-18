@@ -62,6 +62,13 @@ const activitySchema = z.object({
   source: z.enum(['incoming', 'inbox', 'correction']),
 });
 export type SortingActivity = z.infer<typeof activitySchema>;
+// Tolerate unknown future explanation variants during rolling updates or rollbacks.
+const storedActivitySchema = activitySchema.extend({
+  labelKeys: z.array(key).optional().catch(undefined),
+  why: why.optional().catch(undefined),
+  held: held.optional().catch(undefined),
+  senderFact: senderFact.optional().catch(undefined),
+});
 
 type Receipt = { id: string; labelId: string; historyId: string };
 
@@ -95,6 +102,7 @@ export type SortingConnection = {
   rename?: string[];
   historyId?: string;
   checkedAt?: number;
+  attemptedAt?: number;
   interrupted?: boolean;
   failures?: number;
 };
@@ -333,7 +341,7 @@ export class MailSortingStore {
           undone,
           pending,
           undoable,
-          ...activitySchema.parse(activity),
+          ...storedActivitySchema.parse(activity),
         };
       });
     return { entries, more: rows.length > entries.length };

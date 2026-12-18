@@ -164,6 +164,7 @@ export const updateLabels = async (
       (l) => !before.includes(l),
     );
     const archived = item.skipsInbox && !before.includes('STARRED');
+    const held = item.skipsInbox && !archived ? 'starred' : item.held;
     const entry = { id, added, archived, manual, historyId: data!.historyId! };
     const header = (name: string) =>
       data?.payload?.headers
@@ -176,7 +177,7 @@ export const updateLabels = async (
       threadId: data?.threadId ?? undefined,
       labelKeys: manual,
       ...(item.why && { why: item.why }),
-      ...(item.held !== undefined && { held: item.held }),
+      ...(held !== undefined && { held }),
       ...(item.senderFact && { senderFact: item.senderFact }),
       labels: manual.map(
         (key) =>

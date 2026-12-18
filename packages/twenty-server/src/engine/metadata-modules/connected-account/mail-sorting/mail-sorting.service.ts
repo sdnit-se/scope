@@ -121,6 +121,7 @@ const commandSchema = z.discriminatedUnion('action', [
 ]);
 
 const JOB = 'SorteraNewMail';
+const CHECK_NOW_COOLDOWN_MS = 15_000;
 
 const saveRules = (
   connection: SortingConnection,
@@ -350,9 +351,14 @@ export class MailSortingService {
         !connection.config
       )
         throw new ConflictException();
-      if (connection.checkedAt && Date.now() - connection.checkedAt < 15_000)
+      const lastAttempt = Math.max(
+        connection.checkedAt ?? 0,
+        connection.attemptedAt ?? 0,
+      );
+      const elapsed = Date.now() - lastAttempt;
+      if (lastAttempt && elapsed >= 0 && elapsed < CHECK_NOW_COOLDOWN_MS)
         return this.status(owner, connection);
-      await this.runNewMail(owner);
+      await this.runNewMail(owner, true);
       return this.status(owner, await this.store.load(owner));
     }
     if (command.action === 'undoEntry') {
@@ -464,13 +470,16 @@ export class MailSortingService {
         ask: false,
       }),
     );
-    const safe = new Set(
-      checked.mails
-        .filter((mail) => mail.skipsInbox && mail.inInbox)
-        .map((mail) => mail.id),
-    );
-    for (const choice of plan.choices)
-      if (!safe.has(choice.id)) choice.skipsInbox = false;
+    const byId = new Map(checked.mails.map((mail) => [mail.id, mail]));
+    for (const choice of plan.choices) {
+      if (!choice.skipsInbox) continue;
+      const verified = byId.get(choice.id);
+      if (!verified?.skipsInbox || !verified.inInbox) {
+        choice.skipsInbox = false;
+        if (verified?.held) choice.held = verified.held;
+        else if (!verified || choice.held === null) choice.held = 'unproven';
+      }
+    }
   }
 
   private async start(
@@ -533,6 +542,7 @@ export class MailSortingService {
 
       connection.historyId = historyId;
       delete connection.checkedAt;
+      delete connection.attemptedAt;
       await this.queue.addCron({
         jobName: JOB,
         jobId: owner.userWorkspaceId,
@@ -551,7 +561,7 @@ export class MailSortingService {
     await run.catch((error) => warnFailure('new mail', error));
   }
 
-  private async runNewMail(owner: MailboxOwner) {
+  private async runNewMail(owner: MailboxOwner, manual = false) {
     const connection = await this.store.load(owner);
 
     if (
@@ -570,8 +580,12 @@ export class MailSortingService {
     const { config, historyId } = connection;
     const failed = async (error: unknown, pause: boolean) => {
       warnFailure('new mail', error);
-      connection.failures = (connection.failures ?? 0) + 1;
-      if (!pause && connection.failures < 12)
+      connection.attemptedAt = Date.now();
+      // Manual checks surface retrying without burning the scheduled 12-failure pause budget.
+      connection.failures = manual
+        ? Math.max(connection.failures ?? 0, 1)
+        : (connection.failures ?? 0) + 1;
+      if (!pause && (manual || connection.failures < 12))
         return this.store.save(owner, connection);
       connection.interrupted = true;
       await this.stop(owner, connection);
@@ -611,8 +625,9 @@ export class MailSortingService {
     }
 
     try {
+      const { attemptedAt: _attemptedAt, ...rest } = connection;
       await this.store.save(owner, {
-        ...connection,
+        ...rest,
         historyId: updates.historyId,
         failures: 0,
         checkedAt: Date.now(),

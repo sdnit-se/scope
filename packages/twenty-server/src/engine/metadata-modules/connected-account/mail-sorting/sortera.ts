@@ -104,9 +104,8 @@ export const held = z
   ])
   .nullable();
 
-const evidence = z.looseObject({
-  facts: z.looseObject({ sender: senderFact.optional() }).optional(),
-});
+const facts = z.looseObject({ sender: senderFact.optional() });
+const evidence = z.looseObject({ facts: facts.optional() });
 const decision = z.object({
   id: z.string().min(1),
   labels: z.array(key),
@@ -115,10 +114,10 @@ const decision = z.object({
   held: held.optional(),
 });
 export const selection = decision
-  .extend({ evidence: evidence.optional() })
-  .transform(({ evidence, ...choice }) => {
-    const senderFact = evidence?.facts?.sender;
-    return senderFact ? { ...choice, senderFact } : choice;
+  .extend({ facts: facts.optional(), evidence: evidence.optional() })
+  .transform(({ facts, evidence, ...choice }) => {
+    const sender = facts?.sender ?? evidence?.facts?.sender;
+    return sender ? { ...choice, senderFact: sender } : choice;
   });
 export const reviewSchema = z.object({
   unread: z.number().int().nonnegative().default(0),

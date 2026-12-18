@@ -416,18 +416,30 @@ const decision = {
   evidence: { facts: { sender: 'partner' }, mail: { snippet: 'private' } },
 };
 
+const arrival = {
+  id: decision.id,
+  labels: decision.labels,
+  skipsInbox: decision.skipsInbox,
+  why: decision.why,
+  held: decision.held,
+  facts: { sender: 'partner' },
+};
+
 it.each(['start', 'newMail', 'manual', 'correct'])(
   'records stable keys and only the applicable decision for %s',
   async (action) => {
     const { store, command, correct, newMail } = fixture();
     if (action === 'correct') await correct();
     else {
-      jest.mocked(sortera).mockResolvedValueOnce({
-        historyId: '42',
-        labels: [],
-        unasked: [],
-        mails: [decision],
-      });
+      jest.mocked(sortera).mockResolvedValueOnce(
+        action === 'newMail'
+          ? { historyId: '42', mails: [arrival] }
+          : {
+              labels: [],
+              unasked: [],
+              mails: [decision],
+            },
+      );
       if (action === 'newMail') await newMail();
       else
         await command({
@@ -541,7 +553,7 @@ it('checks under one controller lock, reloads the cursor and observes the 15 sec
   store.save.mockImplementation((_, saved) => Object.assign(connection, saved));
   const engine = jest
     .mocked(sortera)
-    .mockResolvedValueOnce({ historyId: '42', mails: [decision] })
+    .mockResolvedValueOnce({ historyId: '42', mails: [arrival] })
     .mockResolvedValueOnce({ historyId: '43', mails: [] });
   const result = await settings(checkNow);
   expect(result).toMatchObject({
@@ -592,4 +604,38 @@ it('refuses to check paused or unconfigured mail', async () => {
     await expect(command(checkNow)).rejects.toMatchObject({ status: 409 });
   }
   expect(sortera).not.toHaveBeenCalled();
+});
+
+it('throttles manual checks after failure without burning the scheduled pause budget', async () => {
+  const { settings, store, connection, queue } = fixture();
+  store.load.mockImplementation(() => ({ ...connection }));
+  store.save.mockImplementation((_, saved) => Object.assign(connection, saved));
+  const engine = jest.mocked(sortera);
+  for (let i = 0; i < 15; i += 1) {
+    engine.mockRejectedValueOnce(new Error('model.rate_limited'));
+    const res = await settings(checkNow);
+    expect(res).toMatchObject({ automatic: true, retrying: true });
+    jest.advanceTimersByTime(14_999);
+    await settings(checkNow);
+    expect(engine).toHaveBeenCalledTimes(i + 1);
+    jest.advanceTimersByTime(1);
+  }
+  expect(connection.failures).toBe(1);
+  expect(connection.interrupted).toBeUndefined();
+  expect(queue.removeCron).not.toHaveBeenCalled();
+});
+
+it('records held as starred when a star blocks archiving at write time', async () => {
+  const { mail, store, newMail } = fixture();
+  mail.labelIds = ['UNREAD', 'INBOX', 'STARRED'];
+  jest.mocked(sortera).mockResolvedValueOnce({
+    historyId: '42',
+    mails: [{ ...arrival, skipsInbox: true, held: null }],
+  });
+  await newMail();
+  expect(store.prepareChange).toHaveBeenCalledWith(
+    owner,
+    expect.objectContaining({ archived: false }),
+    expect.objectContaining({ archived: false, held: 'starred' }),
+  );
 });

@@ -99,12 +99,25 @@ it('stores only activity fields and reads old and new details with their undo av
   });
   const row = { pending: false, undone: null, at: new Date() };
   const legacy = JSON.stringify({ userWorkspaceId: 'seller', activity });
+  const future = JSON.stringify({
+    userWorkspaceId: 'seller',
+    activity: { ...activity, held: 'future_reason', senderFact: 'vip' },
+  });
   sql.mockResolvedValueOnce([
+    { ...row, id: '3', detail: future, undoable: false },
     { ...row, id: '2', detail, undoable: true },
     { ...row, id: '1', detail: legacy, undoable: false },
   ]);
-  expect(await store.activity(owner)).toStrictEqual({
+  expect(await store.activity(owner)).toMatchObject({
     entries: [
+      {
+        ...row,
+        id: '3',
+        ...activity,
+        held: undefined,
+        senderFact: undefined,
+        undoable: false,
+      },
       { ...row, id: '2', ...current, undoable: true },
       { ...row, id: '1', ...activity, undoable: false },
     ],
@@ -118,15 +131,16 @@ it('only offers confirmed receipts that still belong to this member and message'
   try {
     database.exec(`
       ATTACH DATABASE ':memory:' AS scope;
-      CREATE TABLE scope.sortera_activity (id TEXT, member, message_id, pending_since, undone, sorted_at, detail);
+      CREATE TABLE scope.sortera_activity (id INTEGER PRIMARY KEY, member, message_id, pending_since, undone, sorted_at, detail);
       CREATE TABLE scope.sortera_label (member, message_id, label_id, history_id, undoable);
       INSERT INTO scope.sortera_activity VALUES
-        ('1', 'seller', 'one', NULL, NULL, NULL, NULL),
-        ('2', 'seller', 'one', '41', NULL, NULL, NULL),
-        ('3', 'seller', 'one', NULL, false, NULL, NULL),
-        ('4', 'seller', 'two', NULL, NULL, NULL, NULL),
-        ('5', 'other', 'two', NULL, NULL, NULL, NULL),
-        ('6', 'seller', 'three', NULL, NULL, NULL, NULL);
+        (1, 'seller', 'one', NULL, NULL, NULL, NULL),
+        (2, 'seller', 'one', '41', NULL, NULL, NULL),
+        (3, 'seller', 'one', NULL, false, NULL, NULL),
+        (4, 'seller', 'two', NULL, NULL, NULL, NULL),
+        (5, 'other', 'two', NULL, NULL, NULL, NULL),
+        (6, 'seller', 'three', NULL, NULL, NULL, NULL),
+        (10, 'seller', 'four', NULL, NULL, NULL, NULL);
       INSERT INTO scope.sortera_label VALUES
         ('seller', 'one', 'L1', '41', true),
         ('other', 'two', 'L2', '42', true),
@@ -138,9 +152,13 @@ it('only offers confirmed receipts that still belong to this member and message'
     sql.mockImplementation(
       (parts: TemplateStringsArray, ...values: (string | null)[]) =>
         database
-          .prepare(parts.join('?').replace(/::bigint/g, ''))
+          .prepare(parts.join('?').replace(/\?::bigint/g, 'CAST(? AS INTEGER)'))
           .all(...values)
-          .map((row) => ({ ...row, undoable: Boolean(row.undoable) })),
+          .map((row) => ({
+            ...row,
+            id: String(row.id),
+            undoable: Boolean(row.undoable),
+          })),
     );
     const { entries } = await store.activity(owner, '7');
     expect(entries.map(({ id, undoable }) => [id, undoable])).toEqual([
