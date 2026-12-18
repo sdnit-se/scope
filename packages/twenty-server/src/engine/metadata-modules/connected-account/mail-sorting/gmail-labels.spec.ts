@@ -1,7 +1,14 @@
+import { ConflictException } from '@nestjs/common';
 import { google } from 'googleapis';
 import { updateLabels } from './gmail-labels';
 import { MailSortingService } from './mail-sorting.service';
 import type { LabelChange, SortingConnection } from './mail-sorting.store';
+import { sortera } from './sortera';
+
+jest.mock('./sortera', () => ({
+  ...jest.requireActual('./sortera'),
+  sortera: jest.fn(),
+}));
 
 const owner = { userWorkspaceId: 'member', workspaceId: 'workspace' };
 const previewId = '180e2555-b0a2-42f3-8797-86411ad56321';
@@ -27,15 +34,28 @@ const fixture = () => {
   const pending = new Map<string, LabelChange>();
   const store = {
     save: jest.fn(),
-    load: () => connection,
+    load: jest.fn((): SortingConnection | undefined => connection),
+    owner: () => owner,
+    senderFacts: () => ({}),
+    undoableEntry: jest.fn((_: unknown, entry: string) => {
+      const change = receipts.get('one');
+      if (entry !== '7' || !change) throw new ConflictException();
+      return change;
+    }),
     forgetPreviews: jest.fn(),
-    activity: async () => ({ entries: [], more: false }),
+    activity: async () => ({ entries: [...receipts.keys()], more: false }),
     trimActivity: jest.fn(),
     undoCount: () => receipts.size,
     senderScope: () => 'fixture',
     recall: (_: unknown, kind: string) =>
       kind === 'preview'
-        ? { account, id: previewId, inbox: ['one'] }
+        ? {
+            account,
+            id: previewId,
+            inbox: ['one'],
+            ids: ['one'],
+            historyId: connection.historyId,
+          }
         : undefined,
     prepareChange: jest.fn(async (_: unknown, entry: LabelChange) => {
       if (!entry.added.length && !entry.archived) {
@@ -73,6 +93,9 @@ const fixture = () => {
     ['L2', 'Project'],
   ]);
   const mail = { id: 'one', historyId: '1', labelIds: ['INBOX', 'UNREAD'] };
+  const profile = jest.fn(() =>
+    Response.json({ emailAddress: account, historyId: '41' }),
+  );
   const reject = jest.fn();
   const afterModify = jest.fn();
   const client = new google.auth.OAuth2({
@@ -80,8 +103,7 @@ const fixture = () => {
       fetchImplementation: async (url, options) => {
         const path = new URL(String(url)).pathname;
         const body = JSON.parse(String(options?.body ?? '{}'));
-        if (path.endsWith('/profile'))
-          return Response.json({ emailAddress: account, historyId: '41' });
+        if (path.endsWith('/profile')) return profile();
         if (path.endsWith('/labels')) {
           if (body.name) {
             const id = 'new' + names.size;
@@ -131,10 +153,13 @@ const fixture = () => {
       store,
       owner,
     );
+  const withLock = jest.fn((run: () => Promise<unknown>) => run());
+  const queue = { addCron: jest.fn(), removeCron: jest.fn() };
   const service = Object.assign(Object.create(MailSortingService.prototype), {
     store,
     google: { client: () => client },
-    queue: { addCron: jest.fn(), removeCron: jest.fn() },
+    queue,
+    locks: { withLock },
   });
   const command = (data: object) =>
     service.command(owner, {
@@ -142,6 +167,24 @@ const fixture = () => {
       connectionId: connection.connectionId,
       ...data,
     });
+  const settings = async (data: object) => {
+    const { MailSortingController } =
+      await import('../controllers/mail-sorting.controller');
+    const controller = Object.assign(
+      Object.create(MailSortingController.prototype),
+      {
+        store,
+        sorting: service,
+      },
+    );
+    return controller.settings(
+      { id: owner.workspaceId },
+      owner.userWorkspaceId,
+      'application/json',
+      { account, connectionId: connection.connectionId, ...data },
+      {},
+    );
+  };
   const correct = (key = 'news') =>
     service.command(owner, {
       action: 'correct',
@@ -154,12 +197,17 @@ const fixture = () => {
   return {
     apply,
     command,
+    settings,
+    withLock,
+    queue,
+    newMail: () => service.newMail(owner),
     undo,
     mail,
     store,
     names,
     connection,
     correct,
+    profile,
     reject,
     pending,
     afterModify,
@@ -352,4 +400,242 @@ it('rejects stale settings and applies a paused rename to the original label on 
   await apply(true);
   expect(names.get('L1')).toBe('Bulletins');
   expect(names.size).toBe(2);
+});
+
+const decision = {
+  id: 'one',
+  labels: ['news', 'project'],
+  inInbox: true,
+  skipsInbox: false,
+  why: {
+    who: 'vendor',
+    what: 'newsletter',
+    by: { news: 'kind', project: 'ask' },
+  },
+  held: 'known',
+  evidence: { facts: { sender: 'partner' }, mail: { snippet: 'private' } },
+};
+
+const arrival = {
+  id: decision.id,
+  labels: decision.labels,
+  skipsInbox: decision.skipsInbox,
+  why: decision.why,
+  held: decision.held,
+  facts: { sender: 'partner' },
+};
+
+it.each(['start', 'newMail', 'manual', 'correct'])(
+  'records stable keys and only the applicable decision for %s',
+  async (action) => {
+    const { store, command, correct, newMail } = fixture();
+    if (action === 'correct') await correct();
+    else {
+      jest.mocked(sortera).mockResolvedValueOnce(
+        action === 'newMail'
+          ? { historyId: '42', mails: [arrival] }
+          : {
+              labels: [],
+              unasked: [],
+              mails: [decision],
+            },
+      );
+      if (action === 'newMail') await newMail();
+      else
+        await command({
+          action: 'start',
+          previewId,
+          config,
+          mails: [{ mail: { id: 'one' } }],
+          future: true,
+          include: true,
+          manual: action === 'manual' ? { one: ['news'] } : {},
+        });
+    }
+    const manual = action === 'manual' || action === 'correct';
+    expect(store.prepareChange).toHaveBeenCalledWith(owner, expect.anything(), {
+      sender: '',
+      subject: '',
+      archived: false,
+      labels: manual ? ['Renamed'] : ['Renamed', 'Project'],
+      labelKeys: manual ? ['news'] : ['news', 'project'],
+      source:
+        action === 'newMail'
+          ? 'incoming'
+          : action === 'correct'
+            ? 'correction'
+            : 'inbox',
+      ...(!manual && {
+        why: decision.why,
+        held: 'known',
+        senderFact: 'partner',
+      }),
+    });
+  },
+);
+
+const undoEntry = { action: 'undoEntry', entry: '7' };
+it('restores just one confirmed entry without interrupting automatic sorting', async () => {
+  const { apply, receipts, mail, store, settings, queue, connection } =
+    fixture();
+  await apply(true);
+  const change = receipts.get('one')!;
+  receipts.set('two', { ...change, id: 'two' });
+  await expect(settings(undoEntry)).resolves.toMatchObject({
+    automatic: true,
+    undoCount: 1,
+  });
+  expect(mail.labelIds).toEqual(['UNREAD', 'INBOX']);
+  expect([...receipts.keys()]).toEqual(['two']);
+  expect(store.forget).toHaveBeenCalledWith(owner, change, true, '7');
+  expect(store.resolveChange).not.toHaveBeenCalled();
+  expect(store.save).not.toHaveBeenCalled();
+  expect(queue.removeCron).not.toHaveBeenCalled();
+  expect(connection.historyId).toBe('41');
+  expect(connection.interrupted).toBeUndefined();
+  await expect(settings(undoEntry)).rejects.toMatchObject({ status: 409 });
+});
+
+it.each([
+  ['L1'],
+  ['L1', 'L2', 'INBOX'],
+  ['L1', 'L2', 'TRASH'],
+  ['L1', 'L2', 'SPAM'],
+])(
+  'retires the receipt without changing edited or protected mail %j',
+  async (...labels) => {
+    const { apply, mail, command, store, afterModify } = fixture();
+    await apply(true);
+    mail.labelIds = labels;
+    await command(undoEntry);
+    expect(afterModify).toHaveBeenCalledTimes(1);
+    expect(store.forget).toHaveBeenCalledWith(
+      owner,
+      expect.anything(),
+      false,
+      '7',
+    );
+  },
+);
+
+it('keeps the receipt and cursor when undo fails and allows retry', async () => {
+  const {
+    apply,
+    settings,
+    receipts,
+    profile,
+    reject,
+    store,
+    queue,
+    connection,
+  } = fixture();
+  await apply(true);
+  profile.mockReturnValueOnce(
+    Response.json({ emailAddress: 'other@example.test' }),
+  );
+  await expect(settings(undoEntry)).rejects.toMatchObject({ status: 403 });
+  profile.mockReturnValueOnce(Response.json({}, { status: 403 }));
+  await expect(settings(undoEntry)).rejects.toMatchObject({ status: 503 });
+  reject.mockReturnValueOnce(503);
+  await expect(settings(undoEntry)).rejects.toMatchObject({ status: 503 });
+  expect(receipts.has('one')).toBe(true);
+  expect(store.save).not.toHaveBeenCalled();
+  expect(queue.removeCron).not.toHaveBeenCalled();
+  expect(connection.historyId).toBe('41');
+  await settings(undoEntry);
+  expect(receipts.size).toBe(0);
+});
+
+const checkNow = { action: 'checkNow' };
+it('checks under one controller lock, reloads the cursor and observes the 15 second cooldown', async () => {
+  const { settings, withLock, store, connection } = fixture();
+  store.load.mockImplementation(() => ({ ...connection }));
+  store.save.mockImplementation((_, saved) => Object.assign(connection, saved));
+  const engine = jest
+    .mocked(sortera)
+    .mockResolvedValueOnce({ historyId: '42', mails: [arrival] })
+    .mockResolvedValueOnce({ historyId: '43', mails: [] });
+  const result = await settings(checkNow);
+  expect(result).toMatchObject({
+    checkedAt: Date.now(),
+    history: { entries: ['one'] },
+  });
+  expect(withLock).toHaveBeenCalledTimes(1);
+  expect(connection.historyId).toBe('42');
+  jest.advanceTimersByTime(14_999);
+  await expect(settings(checkNow)).resolves.toEqual(result);
+  expect(engine).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1);
+  await settings(checkNow);
+  expect(engine).toHaveBeenLastCalledWith(
+    expect.objectContaining({ since: '42' }),
+  );
+  expect(connection.historyId).toBe('43');
+});
+
+it.each([undoEntry, checkNow])(
+  'checks mailbox ownership and modify scope before $action',
+  async (action) => {
+    const { connection, store, command } = fixture();
+    connection.connectionId = previewId;
+    for (const data of [
+      { account: 'other@example.test' },
+      { connectionId: undefined },
+    ]) {
+      await expect(command({ ...action, ...data })).rejects.toMatchObject({
+        status: 409,
+      });
+    }
+    connection.scope = 'readonly';
+    await expect(command(action)).rejects.toMatchObject({ status: 409 });
+    store.load.mockReturnValueOnce(undefined);
+    await expect(
+      command({ ...action, connectionId: undefined }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(store.undoableEntry).not.toHaveBeenCalled();
+    expect(sortera).not.toHaveBeenCalled();
+  },
+);
+
+it('refuses to check paused or unconfigured mail', async () => {
+  const { command, connection, store } = fixture();
+  for (const missing of ['historyId', 'config']) {
+    store.load.mockReturnValueOnce({ ...connection, [missing]: undefined });
+    await expect(command(checkNow)).rejects.toMatchObject({ status: 409 });
+  }
+  expect(sortera).not.toHaveBeenCalled();
+});
+
+it('throttles manual checks after failure without burning the scheduled pause budget', async () => {
+  const { settings, store, connection, queue } = fixture();
+  store.load.mockImplementation(() => ({ ...connection }));
+  store.save.mockImplementation((_, saved) => Object.assign(connection, saved));
+  const engine = jest.mocked(sortera);
+  for (let i = 0; i < 15; i += 1) {
+    engine.mockRejectedValueOnce(new Error('model.rate_limited'));
+    const res = await settings(checkNow);
+    expect(res).toMatchObject({ automatic: true, retrying: true });
+    jest.advanceTimersByTime(14_999);
+    await settings(checkNow);
+    expect(engine).toHaveBeenCalledTimes(i + 1);
+    jest.advanceTimersByTime(1);
+  }
+  expect(connection.failures).toBe(1);
+  expect(connection.interrupted).toBeUndefined();
+  expect(queue.removeCron).not.toHaveBeenCalled();
+});
+
+it('records held as starred when a star blocks archiving at write time', async () => {
+  const { mail, store, newMail } = fixture();
+  mail.labelIds = ['UNREAD', 'INBOX', 'STARRED'];
+  jest.mocked(sortera).mockResolvedValueOnce({
+    historyId: '42',
+    mails: [{ ...arrival, skipsInbox: true, held: null }],
+  });
+  await newMail();
+  expect(store.prepareChange).toHaveBeenCalledWith(
+    owner,
+    expect.objectContaining({ archived: false }),
+    expect.objectContaining({ archived: false, held: 'starred' }),
+  );
 });

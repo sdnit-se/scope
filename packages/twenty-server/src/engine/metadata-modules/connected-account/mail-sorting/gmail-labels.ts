@@ -45,12 +45,13 @@ const refused = z.object({
   }),
 });
 
+type UndoEntry = { undoEntry: string; change: LabelChange };
 type Recovery = { entry: string; change: LabelChange };
 
 export const updateLabels = async (
   client: Auth.OAuth2Client,
   connection: SortingConnection,
-  action: Write | 'undo' | Recovery,
+  action: Write | 'undo' | Recovery | UndoEntry,
   store: Pick<
     MailSortingStore,
     | 'undoBatch'
@@ -74,12 +75,12 @@ export const updateLabels = async (
     timeout: 10000,
   });
   const plan = action !== 'undo' && 'config' in action ? action : undefined;
-  const recovery = action !== 'undo' && 'entry' in action ? action : undefined;
+  const single = action !== 'undo' && 'change' in action ? action : undefined;
   const done = plan && (await store.recorded(owner, plan.choices));
   const items = plan
     ? plan.choices.filter((m) => !done?.has(m.id))
-    : recovery
-      ? [recovery.change]
+    : single
+      ? [single.change]
       : await store.undoBatch(owner);
   const settings = plan && !plan.correction && !plan.automatic;
   const labels = plan?.config.labels ?? [];
@@ -151,7 +152,11 @@ export const updateLabels = async (
         (!blocked &&
           added.every((label) => !before.includes(label)) &&
           (!archived || before.includes('INBOX')));
-      if (recovery) return store.resolveChange(owner, recovery.entry, restored);
+      if (single) {
+        return 'entry' in single
+          ? store.resolveChange(owner, single.entry, restored)
+          : store.forget(owner, item, restored, single.undoEntry);
+      }
       return store.forget(owner, item, restored);
     }
     const manual = item.labels;
@@ -159,6 +164,7 @@ export const updateLabels = async (
       (l) => !before.includes(l),
     );
     const archived = item.skipsInbox && !before.includes('STARRED');
+    const held = item.skipsInbox && !archived ? 'starred' : item.held;
     const entry = { id, added, archived, manual, historyId: data!.historyId! };
     const header = (name: string) =>
       data?.payload?.headers
@@ -169,6 +175,10 @@ export const updateLabels = async (
       sender: header('from'),
       subject: header('subject'),
       threadId: data?.threadId ?? undefined,
+      labelKeys: manual,
+      ...(item.why && { why: item.why }),
+      ...(held !== undefined && { held }),
+      ...(item.senderFact && { senderFact: item.senderFact }),
       labels: manual.map(
         (key) =>
           personal.find((label) => label.id === ids.get(key))?.name ?? key,

@@ -54,11 +54,71 @@ export const configSchema = z.object({
 });
 export type Config = z.infer<typeof configSchema>;
 
-export const selection = z.object({
+export const who = z.enum([
+  'customer',
+  'candidate',
+  'broker',
+  'vendor',
+  'colleague',
+  'service',
+  'private',
+  'stranger',
+]);
+export const what = z.enum([
+  'invoice',
+  'meeting',
+  'inquiry',
+  'assignment',
+  'profile',
+  'newsletter',
+  'notification',
+  'pitch',
+  'conversation',
+]);
+export const senderFact = z.enum([
+  'customer',
+  'prospect',
+  'candidate',
+  'partner',
+  'colleague',
+  'contact',
+  'correspondent',
+  'unknown',
+]);
+export const why = z.strictObject({
+  who: who.nullable(),
+  what: what.nullable(),
+  by: z.record(key, z.enum(['kind', 'rule', 'ask'])),
+});
+export const held = z
+  .enum([
+    'outside',
+    'starred',
+    'now',
+    'asked',
+    'money',
+    'known',
+    'internal',
+    'reply',
+    'unproven',
+  ])
+  .nullable();
+
+const facts = z.looseObject({ sender: senderFact.optional() });
+const evidence = z.looseObject({ facts: facts.optional() });
+const decision = z.object({
   id: z.string().min(1),
   labels: z.array(key),
   skipsInbox: z.boolean(),
+  why: why.optional(),
+  held: held.optional(),
 });
+export const selection = decision
+  .extend({ facts: facts.optional(), evidence: evidence.optional() })
+  .transform(({ facts, evidence, ...choice }) => {
+    const sender = facts?.sender ?? evidence?.facts?.sender;
+    return sender ? { ...choice, senderFact: sender } : choice;
+  });
 export const reviewSchema = z.object({
   unread: z.number().int().nonnegative().default(0),
   labels: z.array(
@@ -66,16 +126,12 @@ export const reviewSchema = z.object({
   ),
   unasked: z.array(key),
   mails: z
-    .array(
-      selection
-        .extend({ inInbox: z.boolean(), evidence: z.looseObject({}) })
-        .loose(),
-    )
+    .array(decision.extend({ inInbox: z.boolean(), evidence }).loose())
     .max(200),
 });
 const previewLine = z.union([
   reviewSchema.pick({ labels: true }),
-  z.object({ ids: z.array(selection.shape.id).max(200) }),
+  z.object({ ids: z.array(decision.shape.id).max(200) }),
   z.object({ mail: reviewSchema.shape.mails.element }),
   z.object({
     unasked: reviewSchema.shape.unasked,
@@ -115,6 +171,8 @@ const COMMANDS = new Set([
   'confirm',
   'stop',
   'undo',
+  'undoEntry',
+  'checkNow',
   'disconnect',
   'reconnect',
 ]);
@@ -134,7 +192,7 @@ export const warnFailure = (
   else if (error instanceof SorteraError) reason = error.message;
   else if (error instanceof z.ZodError) {
     const field =
-      /^(mails|labels|historyId|unasked|unread|key|name|canSkipInbox|id|skipsInbox|inInbox|evidence)$/;
+      /^(mails|labels|historyId|unasked|unread|key|name|canSkipInbox|id|skipsInbox|inInbox|evidence|facts|sender|why|who|what|by|held)$/;
     const safe = (part: PropertyKey) =>
       typeof part === 'number' || field.test(String(part));
     const paths = error.issues.map(({ path }) => path.filter(safe).join('.'));

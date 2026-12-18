@@ -61,6 +61,17 @@ const commandSchema = z.discriminatedUnion('action', [
     before: entryId,
   }),
   z.strictObject({
+    action: z.literal('undoEntry'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+    entry: entryId,
+  }),
+  z.strictObject({
+    action: z.literal('checkNow'),
+    account: z.string().min(1),
+    connectionId: z.uuid().optional(),
+  }),
+  z.strictObject({
     action: z.literal('resolve'),
     account: z.string().min(1),
     connectionId: z.uuid().optional(),
@@ -110,6 +121,7 @@ const commandSchema = z.discriminatedUnion('action', [
 ]);
 
 const JOB = 'SorteraNewMail';
+const CHECK_NOW_COOLDOWN_MS = 15_000;
 
 const saveRules = (
   connection: SortingConnection,
@@ -332,6 +344,37 @@ export class MailSortingService {
 
     if (command.action === 'reconnect')
       return this.google.authorize(owner, connection);
+    if (command.action === 'checkNow') {
+      if (
+        connection.scope !== 'modify' ||
+        !connection.historyId ||
+        !connection.config
+      )
+        throw new ConflictException();
+      const lastAttempt = Math.max(
+        connection.checkedAt ?? 0,
+        connection.attemptedAt ?? 0,
+      );
+      const elapsed = Date.now() - lastAttempt;
+      if (lastAttempt && elapsed >= 0 && elapsed < CHECK_NOW_COOLDOWN_MS)
+        return this.status(owner, connection);
+      await this.runNewMail(owner, true);
+      return this.status(owner, await this.store.load(owner));
+    }
+    if (command.action === 'undoEntry') {
+      if (connection.scope !== 'modify') throw new ConflictException();
+      const change = await this.store.undoableEntry(owner, command.entry);
+      const client = this.google.client(connection);
+      await gmailProfile(client, connection.account);
+      await updateLabels(
+        client,
+        connection,
+        { undoEntry: command.entry, change },
+        this.store,
+        owner,
+      );
+      return this.status(owner, connection);
+    }
     if (command.action === 'resolve') {
       const { entry, restore } = command;
       const change = await this.store.pendingChange(owner, entry);
@@ -427,13 +470,16 @@ export class MailSortingService {
         ask: false,
       }),
     );
-    const safe = new Set(
-      checked.mails
-        .filter((mail) => mail.skipsInbox && mail.inInbox)
-        .map((mail) => mail.id),
-    );
-    for (const choice of plan.choices)
-      if (!safe.has(choice.id)) choice.skipsInbox = false;
+    const byId = new Map(checked.mails.map((mail) => [mail.id, mail]));
+    for (const choice of plan.choices) {
+      if (!choice.skipsInbox) continue;
+      const verified = byId.get(choice.id);
+      if (!verified?.skipsInbox || !verified.inInbox) {
+        choice.skipsInbox = false;
+        if (verified?.held) choice.held = verified.held;
+        else if (!verified || choice.held === null) choice.held = 'unproven';
+      }
+    }
   }
 
   private async start(
@@ -496,6 +542,7 @@ export class MailSortingService {
 
       connection.historyId = historyId;
       delete connection.checkedAt;
+      delete connection.attemptedAt;
       await this.queue.addCron({
         jobName: JOB,
         jobId: owner.userWorkspaceId,
@@ -510,76 +557,83 @@ export class MailSortingService {
 
   @Process(JOB)
   async newMail(owner: MailboxOwner) {
-    const run = this.exclusive(owner, async () => {
-      const connection = await this.store.load(owner);
-
-      if (
-        !connection?.historyId ||
-        !connection.config ||
-        connection.scope !== 'modify'
-      ) {
-        await this.queue.removeCron({
-          jobName: JOB,
-          jobId: owner.userWorkspaceId,
-        });
-
-        return;
-      }
-
-      const { config, historyId } = connection;
-      const failed = async (error: unknown, pause: boolean) => {
-        warnFailure('new mail', error);
-        connection.failures = (connection.failures ?? 0) + 1;
-        if (!pause && connection.failures < 12)
-          return this.store.save(owner, connection);
-        connection.interrupted = true;
-        await this.stop(owner, connection);
-      };
-      let updates: z.infer<typeof updatesSchema>;
-      let client: ReturnType<MailSortingGoogleService['client']>;
-
-      // Nothing has been written yet, so the next run can start from the same place.
-      try {
-        await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
-        client = this.google.client(connection);
-        updates = updatesSchema.parse(
-          await sortera({
-            client,
-            account: connection.account,
-            config,
-            since: historyId,
-            facts: await this.store.senderFacts(owner),
-          }),
-        );
-      } catch (error) {
-        return failed(error, needsPerson(error));
-      }
-
-      try {
-        const choices = updates.mails.filter((mail) => mail.labels.length);
-        await updateLabels(
-          client,
-          connection,
-          { config, choices, automatic: true },
-          this.store,
-          owner,
-        );
-      } catch (error) {
-        const writeUncertain = !rateLimited(error);
-        return failed(error, writeUncertain);
-      }
-
-      try {
-        await this.store.save(owner, {
-          ...connection,
-          historyId: updates.historyId,
-          failures: 0,
-          checkedAt: Date.now(),
-        });
-      } catch (error) {
-        return failed(error, false);
-      }
-    });
+    const run = this.exclusive(owner, () => this.runNewMail(owner));
     await run.catch((error) => warnFailure('new mail', error));
+  }
+
+  private async runNewMail(owner: MailboxOwner, manual = false) {
+    const connection = await this.store.load(owner);
+
+    if (
+      !connection?.historyId ||
+      !connection.config ||
+      connection.scope !== 'modify'
+    ) {
+      await this.queue.removeCron({
+        jobName: JOB,
+        jobId: owner.userWorkspaceId,
+      });
+
+      return;
+    }
+
+    const { config, historyId } = connection;
+    const failed = async (error: unknown, pause: boolean) => {
+      warnFailure('new mail', error);
+      connection.attemptedAt = Date.now();
+      // Manual checks surface retrying without burning the scheduled 12-failure pause budget.
+      connection.failures = manual
+        ? Math.max(connection.failures ?? 0, 1)
+        : (connection.failures ?? 0) + 1;
+      if (!pause && (manual || connection.failures < 12))
+        return this.store.save(owner, connection);
+      connection.interrupted = true;
+      await this.stop(owner, connection);
+    };
+    let updates: z.infer<typeof updatesSchema>;
+    let client: ReturnType<MailSortingGoogleService['client']>;
+
+    // Nothing has been written yet, so the next run can start from the same place.
+    try {
+      await this.store.owner(owner.workspaceId, owner.userWorkspaceId);
+      client = this.google.client(connection);
+      updates = updatesSchema.parse(
+        await sortera({
+          client,
+          account: connection.account,
+          config,
+          since: historyId,
+          facts: await this.store.senderFacts(owner),
+        }),
+      );
+    } catch (error) {
+      return failed(error, needsPerson(error));
+    }
+
+    try {
+      const choices = updates.mails.filter((mail) => mail.labels.length);
+      await updateLabels(
+        client,
+        connection,
+        { config, choices, automatic: true },
+        this.store,
+        owner,
+      );
+    } catch (error) {
+      const writeUncertain = !rateLimited(error);
+      return failed(error, writeUncertain);
+    }
+
+    try {
+      const { attemptedAt: _attemptedAt, ...rest } = connection;
+      await this.store.save(owner, {
+        ...rest,
+        historyId: updates.historyId,
+        failures: 0,
+        checkedAt: Date.now(),
+      });
+    } catch (error) {
+      return failed(error, false);
+    }
   }
 }
