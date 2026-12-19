@@ -9,6 +9,9 @@ RUN printf '%s\n' '#!/bin/sh' 'exec node "/app/$(sed -n "s/^yarnPath: //p" /app/
       > /usr/local/bin/yarn && \
     chmod +x /usr/local/bin/yarn
 
+# Forbid npx from silently fetching undeclared packages past yarn.lock and npmMinimalAgeGate.
+ENV npm_config_offline=true
+
 # ===========================================================================
 # Dependency stages
 # ===========================================================================
