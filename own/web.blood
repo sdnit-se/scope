@@ -1,9 +1,14 @@
 /// Other servers, over TLS from the system's OpenSSL.
 namespace own
 
-pub layer Web.Direct: host.Web needs { Ssl, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, host.Settings, std.sys.Clock, std.Log } {
+pub layer Web.Direct: host.Web
+    needs { Ssl, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Fs, std.sys.Process, host.Settings, std.sys.Clock, std.Log }
+{
     // Each question has a seal of its own, since OpenSSL's connections stay on the thread that made them.
-    fn ask(request: host.Request) -> host.Response fails { host.Lost } { provide { OpenSsl } { asked(request)? } }
+    fn ask(request: host.Request) -> host.Response fails { host.Lost } {
+        if !request.url.starts_with("http://") && !request.url.starts_with("https://") { return near(request) }
+        provide { OpenSsl } { asked(request)? }
+    }
     fn rest(milliseconds: u64) { std.sys.Clock.sleep(std.time.millis(milliseconds.to_i64())) }
 }
 

@@ -6,8 +6,14 @@ namespace own
 /// All that is served here. The rest of this program knows nothing else of it, and is tried with another.
 priv shareable service Program { fn answered(errand: host.Errand) -> host.Answer; }
 
-pub layer Program.Scope: Program needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log } {
-    fn answered(errand: host.Errand) -> host.Answer { scope.answered(errand) }
+/// Scope with its nightly copy around it, as an object has it.
+pub layer Program.Scope: Program
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+{
+    fn answered(errand: host.Errand) -> host.Answer {
+        let (address, somewhere) = (host.Settings.setting("SCOPE_ADDRESS") ?? "", host.Settings.setting("SCOPE_COPIES").is_some())
+        provide { copies.Copied.Here(address, somewhere), host.Alarm.WithCopies } { copies.answered(errand, { one => scope.answered(one) }) }
+    }
 }
 
 priv struct Stopped { why: str }
@@ -20,7 +26,7 @@ pub layer Settings.Here(all: Vec<(str, str)>): host.Settings {
     }
 }
 
-priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } { [(name.clone(), std.sys.Env.var(name) ?? "") for name in ["SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE", "SCOPE_OUTSIDE"]] }
+priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } { [(name.clone(), std.sys.Env.var(name) ?? "") for name in ["SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE", "SCOPE_OUTSIDE", "SCOPE_FILES", "SCOPE_COPIES"]] }
 
 /// Nobody may write while an errand is at work, and what it wrote stays or goes as a whole.
 priv shareable service Turn { fn begins(); fn ends(); }

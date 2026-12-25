@@ -20,7 +20,7 @@ priv fn head_of(req: http.Request) -> str {
     "${http.method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}${if query.is_empty() { "" } else { "?" }}$query HTTP/1.1\n$lines"
 }
 
-priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } {
+priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.Log } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/healthz", HEALTHZ, .Discard)?
         b.add_with_plan(.Get, "/readyz", READYZ, .Discard)?
@@ -40,26 +40,59 @@ priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, sqlite.Ar
         for (name, value) in [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.append(name, value) ?? () }
         .Upgrade { head }
     }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { Pours.next(meta.request_id, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Pours.ends(meta.request_id) }
     fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
         Windows.add(meta.request_id, http.DetachedConn.into_raw(move detached).1)
         .None
     }
 }
 
-priv layer Hands(front: str): http.WorkerHandler needs { Program, Turn, Later, Windows, sqlite.Around, std.sys.Fs, std.Log } {
-    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+priv layer Hands(front: str): http.WorkerHandler
+    needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.sys.Fs, host.Settings, std.Log }
+{
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let looks = req.method() is .Get | .Head
         if looks && std.text.from_utf8_lossy(req.path()).starts_with("/assets/") { return .Reply(page(front, req)) }
-        let answer = carried_out(host.Errand { what: .Asked { head: head_of(req), body: std.slice.to_vec(req.body_bytes()) } })
+        let answer = scope_says(req)
+        if pour_of(answer) is .Some(what) {
+            if req.method() is .Head { return .Reply(http.Response { body: .SizedEmpty(what.to - what.at), ..as_response(answer) }) }
+            Pours.begins(meta.request_id, what)
+            let head = http.ResponseHead.new(answer.status)
+            for one in told(answer) { head.headers.append(one.0, one.1) ?? () }
+            return .Pull { head }
+        }
         // Nobody stands behind that address, so it is one of the screens.
         if looks && answer.status == 404 && answer.head.is_empty() { return .Reply(page(front, req)) }
         .Reply(as_response(answer))
     }
 }
 
+/// Has a request answered. A part of a file on its way in is kept in between: first Scope says whether, and where to, and then it hears what came.
+priv fn scope_says(req: http.Request) -> host.Answer needs { Program, Turn, Later, Windows, sqlite.Around, std.sys.Fs, host.Settings, std.Log } {
+    let (head, body) = (head_of(req), std.slice.to_vec(req.body_bytes()))
+    let parts = std.text.from_utf8_lossy(req.path()).split("/")
+    if !(req.method() is .Post) || parts.len() != 4 || parts[1] != "file" { return carried_out(host.Errand { what: .Asked { head, body } }) }
+    let has = "$head\nx-scope-has: ${body.len()}"
+    let may = carried_out(host.Errand { what: .Asked { head: has.clone(), body: [] } })
+    let .Some(key) = line_in(may, "x-scope-takes") else { return may }
+    put(folder_of("FILES") ?? ".", key, body) catch { std.sys.IoError { kind, .. } => {
+        std.Log.error("a file cannot be kept", [.Str("why", kind.message())])
+        return host.Answer { status: 503, body: std.bytes.of_str(LATE) }
+    } }
+    // What a file is shows in how it begins.
+    let begins: Vec<u8> = if key.ends_with("/0") { std.slice.to_vec(body.view_of()[..std.num.min(body.len(), 1_024)]) } else { [] }
+    carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-takes: $key", body: begins } })
+}
+
+priv const LATE: str = r#"{"code":"busy","sentence":"The server could not answer in time. Try again."}"#
+
+/// The lines that a browser gets. Those that are between Scope and this it does not.
+priv fn told(answer: host.Answer) -> Vec<(str, str)> { [one.clone() for one in answer.head if !one.0.starts_with("x-scope-")] }
+
 priv fn as_response(answer: host.Answer) -> http.Response {
     let response = http.Response.bytes(answer.status, answer.body.clone())
-    for one in answer.head { response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) } }
+    for one in told(answer) { response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) } }
     response
 }
 
@@ -154,7 +187,7 @@ priv fn serve() needs { std.sys.Host, std.tasks.Tasks, Program, Turn, Later, Win
         defer workers.release()
         let signals = std.sys.Signals.open([.Term, .Int])?
         defer { let _ = try std.sys.Signals.close(move signals) }
-        provide { http.SseHub.None, Lines, Hands(host.Settings.setting("SCOPE_FRONT") ?? "") } {
+        provide { http.SseHub.None, Pours.FromFolder, Lines, Hands(host.Settings.setting("SCOPE_FRONT") ?? "") } {
             let (server, handle) = http.BoundServer.bind(listening(std.sys.Ipv4Addr.parse(at.before)?.bits(), std.num.parse_u16(at.after)?))?
             defer handle.release()
             std.Log.info("listening", [.Uint("port", server.port().to_u64())])

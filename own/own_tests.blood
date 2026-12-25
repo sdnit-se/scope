@@ -22,6 +22,13 @@ priv fn tried(errand: host.Errand) -> host.Answer needs { host.Database, host.Al
                 "/outside" => { write("two")?; host.Answer { end: .Outside(std.bytes.of_str("job")) } },
                 "/alarm" => { host.Alarm.at(std.sys.Clock.wall().ns / 1_000_000 + 30); said("set") },
                 "/live" => host.Answer { status: 101 },
+                "/file/a/0" | "/file/a/1" => {
+                    let (has, takes) = (after(head, "x-scope-has: "), after(head, "x-scope-takes: "))
+                    if takes.is_empty() { return host.Answer { head: [("x-scope-takes", what[6..].clone())], ..said("") } }
+                    host.Answer { status: 201, ..said("$takes has $has and begins with ${std.text.from_utf8_lossy(body)}") }
+                },
+                "/whole" => host.Answer { head: [("x-scope-pours", "a 0 1048580"), ("x-mine", "yes")] },
+                "/piece" => host.Answer { status: 206, head: [("x-scope-pours", "a 1048574 1048578")] },
                 "/echo" => host.Answer { status: 201, ..said("${head.lines().len()} ${body.len()}") },
                 _ => host.Answer { status: 404 },
             }
@@ -31,6 +38,12 @@ priv fn tried(errand: host.Errand) -> host.Answer needs { host.Database, host.Al
         .Ready | .Commanded { .. } => said(""),
         .Back { job, got } => { write("back")?; said("${std.text.from_utf8_lossy(job)}: ${std.text.from_utf8_lossy(got ?? [])}") },
     }
+}
+
+/// What stands after these words in its line.
+priv fn after(head: str, words: str) -> str {
+    for line in head.lines() { if line.starts_with(words) { return line[words.len()..].trim().clone() } }
+    ""
 }
 
 priv fn got_at(what: str) -> str needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } { std.text.from_utf8_lossy(carried_out(host.Errand { what: .Asked { head: "GET $what HTTP/1.1\n", body: [] } }).body) }
@@ -80,8 +93,9 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
         std.sys.write_text("${front.path()}/index.html", "<p>the page</p>")?
         std.sys.Fs.make_dir_all("${front.path()}/assets")?
         std.sys.write_text("${front.path()}/assets/a.js", "a()")?
-        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial } {
-            provide { Lines, Hands(front.path()) } {
+        let set: Vec<(str, str)> = [("SCOPE_FILES", "${front.path()}/files")]
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here(set) } {
+            provide { Pours.FromFolder, Lines, Hands(front.path()) } {
                 let workers = http.WorkerPool.new(hands())?
                 defer workers.release()
                 let (server, handle) = http.BoundServer.bind(listening(http.LOOPBACK, 0))?
@@ -102,6 +116,13 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
                         assert asked_over(port, "GET /outside HTTP/1.1\r\n$ends\r\n")?.ends_with("job: did job") && asked_over(port, "GET /readyz HTTP/1.1\r\n$ends\r\n")?.ends_with("ready")
                         assert asked_over(port, "GET /deals/5 HTTP/1.1\r\n$ends\r\n")?.ends_with("<p>the page</p>") && asked_over(port, "GET /assets/a.js HTTP/1.1\r\n$ends\r\n")?.contains("immutable")
                         assert asked_over(port, "POST /deals/5 HTTP/1.1\r\n${ends}Content-Length: 0\r\n\r\n")?.starts_with("HTTP/1.1 404")
+                        // A file goes up in parts and comes down whole or in a piece, and what is between Scope and this nobody hears.
+                        let part = "Content-Length: 1048576\r\n\r\n${std.text.join(["12345678" for _ in 0u64..131_072], "")}"
+                        assert asked_over(port, "POST /file/a/0 HTTP/1.1\r\n$ends$part")?.contains("a/0 has 1048576 and begins with 12345678")
+                        assert asked_over(port, "POST /file/a/1 HTTP/1.1\r\n${ends}Content-Length: 4\r\n\r\nabcd")?.ends_with("a/1 has 4 and begins with ")
+                        let whole = asked_over(port, "GET /whole HTTP/1.0\r\nHost: x\r\n\r\n")?
+                        assert whole.ends_with("5678abcd") && whole.len() > 1_048_580 && whole.contains("yes") && !whole.lower().contains("x-scope")
+                        assert asked_over(port, "GET /piece HTTP/1.0\r\nHost: x\r\n\r\n")?.ends_with("\r\n\r\n78ab")
                         let window = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
                         defer std.sys.Net.close_quiet(move window)
                         let let_in = sent_and_read(window, "GET /live HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${std.enc.base64_str("the sample nonce", .Standard)}\r\n\r\n", "\r\n\r\n")?
@@ -118,4 +139,25 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
             }
         }
     }
+}
+
+test "what lies beside the database is reached by the same words as at Cloudflare, and nobody gets out of its folder" {
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.with_prefix("own")? }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move dir) }
+    provide { std.sys.Host, std.Log.Null, Settings.Here([("SCOPE_FILES", "${dir.path()}/files"), ("SCOPE_COPIES", "${dir.path()}/copies")]) } {
+        assert to_it("PUT", "r2://FILES/a/0", "one").0 == 204 && to_it("PUT", "r2://FILES/a/1", "two").0 == 204 && to_it("PUT", "r2://FILES/ab/0", "x").0 == 204
+        assert to_it("GET", "r2://FILES/a/1") == (200, "two") && to_it("GET", "r2://FILES/a/2").0 == 404 && to_it("GET", "r2://NOWHERE/a").0 == 501
+        assert to_it("LIST", "r2://FILES/a/").1 == r#"[{"key":"a/0","size":3},{"key":"a/1","size":3}]"# && to_it("LIST", "r2://COPIES/db/") == (200, "[]")
+        let copy = near(host.Request { method: "COPY", url: "r2://FILES/a/0", head: [("to", "r2://COPIES/files/a/0")], body: [], seconds: 1 })
+        assert copy.status == 204 && to_it("GET", "r2://COPIES/files/a/0") == (200, "one")
+        assert to_it("DELETE", "r2://FILES/a/", r#"["a/0","a/1","../../nothing"]"#).0 == 204 && to_it("LIST", "r2://FILES/").1.contains("ab/0")
+        for key in ["../out", "%2e%2e/out", "a/../../out", "/etc/passwd"] { assert to_it("PUT", "r2://FILES/$key", "x").0 == 501 }
+        assert to_it("POST", "object://company/", "[]").0 == 403
+    }
+}
+
+priv fn to_it(method: str, url: str, body: str = "") -> (u16, str) needs { std.sys.Fs, std.sys.Process, host.Settings, std.Log } {
+    let got = near(host.Request { method: method.clone(), url: url.clone(), head: [], body: std.bytes.of_str(body), seconds: 1 })
+    let text = std.text.from_utf8_lossy(got.body)
+    (got.status, text)
 }

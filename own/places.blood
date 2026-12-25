@@ -1,0 +1,156 @@
+/// What lies beside Scope: files and copies. An object at Cloudflare has buckets for them and asks for them as for another server, and here each bucket
+/// is a folder. The address says which and what: `r2://FILES/KEY`. The same words lead to the same, so nothing above knows the difference.
+namespace own
+
+/// The folder of a bucket, or nothing when there is no such one. Files lie beside the database when nobody says otherwise.
+priv fn folder_of(bucket: str) -> Option<str> needs { host.Settings } {
+    match bucket {
+        "FILES" => .Some(host.Settings.setting("SCOPE_FILES") ?? "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}-files"),
+        "COPIES" => host.Settings.setting("SCOPE_COPIES"),
+        _ => .None,
+    }
+}
+
+priv fn answers(status: u16, body: Vec<u8> = []) -> host.Response { host.Response { status, head: [], body: body.clone() } }
+
+/// Does what `near.js` does at Cloudflare.
+priv fn near(ask: host.Request) -> host.Response needs { std.sys.Fs, std.sys.Process, host.Settings, std.Log } {
+    if ask.url.starts_with("object://") { return in_an_empty_one(ask) }
+    let two = ask.url[5..].split_once("/") catch { NotFound => return answers(404) }
+    let (.Some(folder), .Some(key)) = (folder_of(two.before), key_in(two.after)) else { return answers(501) }
+    try { kept_there(ask, folder, key)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound => answers(404),
+        e => { std.Log.error("a file cannot be reached", [.Str("why", e.kind.message())]); answers(503) },
+    }
+}
+
+/// A key as it was written. One that would lead out of its folder is none.
+priv fn key_in(text: str) -> Option<str> {
+    let key: str = ""
+    if (try std.url.decode_component(text, mut key)).is_err() || key.contains("\0") { return .None }
+    if key.starts_with("/") || key.split("/").any({ part => part is "." | ".." }) { .None } else { .Some(key) }
+}
+
+priv fn kept_there(ask: host.Request, folder: str, key: str) -> host.Response needs { std.sys.Fs, host.Settings } fails { std.sys.IoError } {
+    match ask.method {
+        "PUT" => { put(folder, key, ask.body)?; answers(204) },
+        "DELETE" => {
+            let keys: Vec<str> = if ask.body.is_empty() { [key.clone()] } else { std.json.decode_bytes(ask.body) ?? [] }
+            // What has gone already is gone.
+            for one in keys { if key_in(one) is .Some(good) { std.sys.Fs.remove("$folder/$good") ?? () } }
+            answers(204)
+        },
+        "LIST" => {
+            let all: Vec<Lies> = []
+            // A key begins with the names of folders, and what comes after the last of them may be the beginning of a name.
+            listed(folder, if key.contains("/") { key[..key.len() - key.split("/")[key.split("/").len() - 1].len()] } else { "" }, mut all)?
+            answers(200, std.bytes.of_str(std.json.encode([one.clone() for one in all if one.key.starts_with(key)])))
+        },
+        "COPY" => {
+            let to = [one.1.clone() for one in ask.head if one.0 == "to"]
+            let two = to[0][5..].split_once("/") catch { NotFound => return answers(404) }
+            let (.Some(other), .Some(name)) = (folder_of(two.before), key_in(two.after)) else { return answers(501) }
+            put(other, name, std.sys.Fs.read("$folder/$key")?)?
+            answers(204)
+        },
+        _ => answers(200, std.sys.Fs.read("$folder/$key")?),
+    }
+}
+
+@derive(std.Json)
+priv struct Lies { key: str, size: u64 }
+
+/// All that lies under `at`, which is empty or ends with a slash, by its key.
+priv fn listed(folder: str, at: str, mut all: Vec<Lies>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$folder/$at")? { return }
+    for one in std.sys.Fs.list("$folder/$at")? {
+        let path = "$at${one.name}"
+        let there = std.sys.Fs.stat("$folder/$path")?
+        if there.kind is .Dir { listed(folder, "$path/", mut all)? } else if !one.name.ends_with(COMING) { all.push(Lies { key: path, size: there.len }) }
+    }
+}
+
+priv const COMING: str = ".coming"
+
+/// It has its name when all of it is there, so nobody finds half of one.
+priv fn put(folder: str, key: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$folder/$key"
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? folder)?
+    std.sys.Fs.write("$path$COMING", bytes)?
+    std.sys.Fs.rename("$path$COMING", path)?
+}
+
+/// A copy is tried in a database of its own: by this program, started once more on an empty file.
+priv fn in_an_empty_one(ask: host.Request) -> host.Response needs { std.sys.Fs, std.sys.Process, host.Settings, std.Log } {
+    let name = ask.url.replace("object://", "").replace("/", "")
+    if !name.starts_with("put-back-") || name.contains(".") { return answers(403) }
+    let file = "${host.Settings.setting("SCOPE_COPIES") ?? "."}/$name.db"
+    if ask.method == "DELETE" {
+        for one in ["", "-journal", "-wal", "-shm"] { std.sys.Fs.remove("$file$one") ?? () }
+        return answers(204)
+    }
+    let words: Vec<str> = std.json.decode_bytes(ask.body) ?? []
+    let went = try {
+        let command = std.sys.command(std.sys.Process.self_path()?)
+        command.args = words
+        let set = ["$name=${host.Settings.setting(name) ?? ""}" for name in ["SCOPE_SECRET", "SCOPE_ADDRESS", "SCOPE_COPIES"]]
+        set.append_cloned(["SCOPE_DATABASE=$file", "SCOPE_OUTSIDE=nowhere"])
+        command.env = .Some(set)
+        std.sys.Process.run_status(command)?
+    }
+    match went {
+        .Ok(ended) if ended.status is .Code(0) => answers(200, std.bytes.of_str(ended.stdout.trim())),
+        .Ok(ended) => answers(409, std.bytes.of_str(ended.stderr)),
+        .Err(e) => answers(503, std.bytes.of_str(e.kind.message())),
+    }
+}
+
+// ── To and from a browser ──
+
+/// How many bytes of a file lie together. `records.blood` has the same number.
+priv const PART: u64 = 1_048_576
+
+/// A file on its way out, of which a little is read each time that the line can take more.
+priv struct Pour { request: u64, file: str, at: u64, to: u64 }
+
+priv shareable service Pours {
+    fn begins(request: u64, what: Pour);
+    fn next(request: u64, mut out: std.bytes.Bytes) -> http.PullStep;
+    fn ends(request: u64);
+}
+
+pub layer Pours.FromFolder: Pours needs { std.sys.Fs, host.Settings } {
+    let all: std.sync.Mutex<Vec<Pour>> = std.sync.Mutex.new([])
+
+    fn begins(request: u64, what: Pour) { all.with({ mut p => p.push(Pour { request, ..what.clone() }) }) }
+    fn ends(request: u64) { all.with({ mut p => p.retain({ one => one.request != request }) }) }
+    fn next(request: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+        all.with({ mut p => {
+            let .Some(i) = p.find_index({ one => one.request == request }) else { return .Abort }
+            let went = try poured(p[i], mut out)
+            let .Ok(n) = went else { return .Abort }
+            p[i].at += n
+            if p[i].at >= p[i].to { .Done } else if n == 0 { .Abort } else { .More }
+        } })
+    }
+}
+
+priv fn poured(one: Pour, mut out: std.bytes.Bytes) -> u64 needs { std.sys.Fs, host.Settings } fails { std.sys.IoError } {
+    let from = one.at % PART
+    let fd = std.sys.Fs.open("${folder_of("FILES") ?? "."}/${one.file}/${one.at / PART}", .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.read_at(fd, from, std.num.min(65_536, std.num.min(PART - from, one.to - one.at)), mut out)?
+}
+
+/// `FILE FROM TO`, as Scope says which part of a file goes out.
+priv fn pour_of(answer: host.Answer) -> Option<Pour> {
+    let .Some(line) = line_in(answer, "x-scope-pours") else { return .None }
+    let parts = line.split(" ")
+    if parts.len() != 3 { return .None }
+    .Some(Pour { request: 0, file: parts[0].clone(), at: std.num.parse_u64(parts[1]) ?? 0, to: std.num.parse_u64(parts[2]) ?? 0 })
+}
+
+priv fn line_in(answer: host.Answer, name: str) -> Option<str> {
+    for one in answer.head { if one.0 == name { return .Some(one.1.clone()) } }
+    .None
+}
