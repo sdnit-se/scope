@@ -98,12 +98,11 @@ test "an open window hears which kinds were touched, and is hung up on when some
             let wrong = these_changes([Change.make("company", company, [to("nothing", "Fjäll")])])
             assert has_done(me, "change", wrong).0 == 400 && Window.heard() == ""
             assert has_done(me, "change", fjall).0 == 200 && Window.heard() == "company company.brief"
-            // Somebody new shuts nobody out.
-            let new = these_changes([
-                Change.make("member", bo, [to("given", "Bo"), to("email", "bo@example.test")]),
-                Change.make("holds", role, [to("member", bo), to("role", "seller")]),
-            ])
-            assert has_done(me, "change", new).0 == 200 && Window.heard() == "member member.brief holds holds.brief"
+            // Somebody new is only heard of. What they may see from now on their own window would not hear of otherwise.
+            let new = these_changes([Change.make("member", bo, [to("given", "Bo"), to("email", "bo@example.test")])])
+            assert has_done(me, "change", new).0 == 200 && Window.heard() == "member member.brief"
+            let sells = these_changes([Change.make("holds", role, [to("member", bo), to("role", "seller")])])
+            assert has_done(me, "change", sells).0 == 200 && Window.heard() == "bye"
             // A page that comes back is told what it has missed, or to ask for everything again.
             let missed = comes_to("GET /live?ago=5000", me)
             assert missed.0 == 101 && ["company", "holds", "member"].all({ kind => missed.1.split(" ").contains(kind) })
@@ -132,7 +131,7 @@ test "a window can tell long text that saves itself from all else, and hears not
                 (Change.make("mark", mark, [to("member", mine), to("what", "x")]), "mark mark.brief"),
             ] {
                 assert has_done(me, "change", these_changes([change.clone()])).0 == 200
-                let heard = Window.heard()
+                let heard = host.heard_by("note mark:$mine", Window.heard())
                 std.test.assert_msg(heard == hears, "$hears: $heard")
             }
             let missed = comes_to("GET /live?ago=5000", me).1.split(" ")

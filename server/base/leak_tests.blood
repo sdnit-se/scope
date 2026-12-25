@@ -262,50 +262,142 @@ test "nothing that is closed comes out, whoever asks and whatever for: the fourt
     provide { Trying } { nothing_comes_out(3, false)? }
 }
 
-/// Hears what is said to every open window.
+/// Hears what is said to every open window, a text for each time.
 pub layer Db.Overheard(said: std.sync.Mutex<Vec<str>>): Db needs { Db } {
-    fn touches(kinds: Vec<str>, shuts: bool) {
-        said.with({ mut all => all.append_cloned(kinds) })
-        Db.touches(kinds, shuts)
+    fn touches(words: Vec<str>, asks_again: bool) {
+        said.with({ mut all => all.push(std.text.join(words, " ")) })
+        Db.touches(words, asks_again)
     }
     ..
 }
 
-/// Changes something of every kind, throws one away and erases another, with a window open.
-priv fn all_touched(book: Book, m: Marks, said: view std.sync.Mutex<Vec<str>>) needs { Db, Vault, Outside }
-    fails { Refusal }
+/// What was said when this record was changed and thrown away.
+priv struct News { id: Id, kind: str, said: Vec<str> }
+
+/// Changes something in a record and throws it away, with somebody who listens. Says whether that could be.
+priv fn touched_once(book: Book, kind: str, id: Id, set: Vec<(str, std.json.Value)>, said: view std.sync.Mutex<Vec<str>>)
+    -> bool needs { Db, Vault, Outside }
 {
-    provide { Db.Overheard(said) } {
-        for kind in shapes(Actor.scope())? {
-            for id in m.of(kind.name).slice(0, std.num.min(2, m.of(kind.name).len())) {
-                let some = m.clone()
-                let set = values_marked(mut some, kind, id, true)
-                if set.is_empty() || kind.name == "member" { continue }
-                let ask = these_changes([Change { trash: .Some(true), ..Change.to(kind.name, id, set) }])
-                let _ = answer_to_a_write(book, step("change", ask))
-            }
+    let ask = these_changes([Change { trash: .Some(true), ..Change.to(kind, id, set) }])
+    let call = Call { steps: [step("change", ask)] }
+    provide { Db.Overheard(said) } { goes(book, call) }
+}
+
+priv fn goes(book: Book, call: Call) -> bool needs { Db, Vault, Outside } {
+    (try as_a_call({ => try done(book, call, Actor.scope()) })).is_ok()
+}
+
+/// The same with a record of every kind, one after the other.
+priv fn all_touched(book: Book, m: Marks, said: view std.sync.Mutex<Vec<str>>) -> Vec<News>
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    let out: Vec<News> = []
+    for kind in shapes(Actor.scope())? {
+        if kind.name == "member" { continue }
+        for id in m.of(kind.name) {
+            let some = m.clone()
+            let set = values_marked(mut some, kind, id, true)
+            if set.is_empty() { continue }
+            let went = touched_once(book, kind.name, id, set, said)
+            let words = said.with({ mut all => { let some = all.clone(); all.clear(); some } })
+            if went { out.push(News { id, kind: kind.name.clone(), said: words }) }
         }
-        let _ = answer_to_a_write(book, step("erase", Erase { id: m.of("person")[0] }))
     }
+    out
 }
 
-priv fn answer_to_a_write(book: Book, step: Step) -> str needs { Db, Vault, Outside } {
-    as_a_call({ => try done(book, Call { steps: [step.clone()] }, Actor.scope()) }) catch { e => std.json.encode(e) }
+/// What somebody's window may hear of: the kinds that they see, and what a figure of theirs says that it goes by also for
+/// those who may not see all.
+priv fn may_be_heard(eyes: Eyes) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let _ = out.insert("job")
+    for one in HEARD_BY_ALL { let _ = out.insert(one.clone()) }
+    for sight in eyes.sights {
+        let _ = out.insert(sight.kind.clone())
+        for f in eyes.shape.fields {
+            if f.kind != sight.kind || !sight.sees.contains(f.name) { continue }
+            for one in f.sources() { if one.ends_with(".*") { let _ = out.insert(one.split(".")[0].clone()) } }
+        }
+    }
+    out
 }
 
-test "an open window hears which kinds were touched, and nothing else of it" {
+test "an open window hears only of what whoever sits at it may see, and of nobody else's own" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let book = whole_book()?
-            let (m, kinds) = (marked(book)?, [one.name.clone() for one in shapes(Actor.scope())?])
-            let said = std.sync.Mutex.new(Vec.new<str>())
+            let (m, all, said) = (marked(book)?, askers()?, std.sync.Mutex.new(Vec.new<str>()))
             let went = try all_touched(book, m, said)
-            let heard = said.into_inner()
-            went?
-            // Whether it was more than long text is said too, and never which field, whose it was or who did it.
-            let other = once_each([one.clone() for one in heard if !kinds.contains(one.strip_suffix(".brief") ?? one)])
-            std.test.assert_msg(other.is_empty(), "this is no kind: ${std.text.join(other, ", ")}")
-            assert once_each(heard).len() > 10
+            let _ = said.into_inner()
+            let (news, faults, quiet): (Vec<News>, Vec<str>, u64) = (went?, [], 0)
+            for (who, by) in all {
+                let (eyes, words) = (eyes_of(by)?, hears(by)?)
+                let open = may_be_heard(eyes)
+                for one in news {
+                    let is_private = eyes.shape.kind(one.kind) is .Some(kind) && kind.mine.is_some()
+                    let theirs = !is_private || eyes.opens(one.id)? || is_said_of(eyes, one.kind)
+                    let heard = host.heard_by(words, std.text.join(one.said, " ")).split(" ")
+                    if heard.contains(one.kind) && !theirs { faults.push("$who hears of somebody else's ${one.kind}") }
+                    if !heard.contains(one.kind) { quiet += 1 }
+                    if !heard.contains(one.kind) && theirs && open.contains(one.kind) { faults.push("$who does not hear of ${one.kind}") }
+                    for name in heard {
+                        if !name.is_empty() && !open.contains(name.split(".")[0]) { faults.push("$who hears of $name") }
+                    }
+                }
+            }
+            std.test.assert_msg(faults.is_empty(), std.text.join(once_each(faults), "\n"))
+            assert news.len() > 50 && quiet > 50
+        }
+    }
+}
+
+/// What an answer says that it rests on, wherever that stands in it.
+priv fn rests_in(answer: str) -> Vec<str> {
+    let (out, from): (Vec<str>, u64) = ([], 0)
+    while (try answer.find_from("\"rests\":[", from)).ok() is .Some(at) {
+        let end = answer.find_from("]", at) ?? answer.len()
+        let some: str = answer[at + 9..end].clone()
+        for one in some.split(",") { out.push(std.text.trim_matches(one, "\"").split(".")[0].clone()) }
+        from = end
+    }
+    out
+}
+
+/// What ends in the window being hung up on, so that nobody has to hear of it.
+priv const COMES_AGAIN: Vec<str> = ["holds", "role", "rights", "kind"]
+
+/// What is wrong with what the answers of one operation rest on, for one who hears these words. A page that rests on what
+/// they may hear has to hear it. And a kind that is closed to them stands in every answer or in none, or it would tell
+/// which of them has to do with one.
+priv fn rests_wrongly(all: Vec<Vec<str>>, open: Set<str>, heard: Vec<str>) -> Vec<str> {
+    let (out, names): (Vec<str>, Vec<str>) = ([], [])
+    for some in all { names.append_cloned(some) }
+    for one in once_each(names) {
+        if one is "" | "*" | "job" || one.starts_with("clock") || COMES_AGAIN.contains(one) { continue }
+        if open.contains(one) {
+            if !heard.contains(one) { out.push("rests on $one, and is not told of it") }
+        } else if !all.all({ some => some.contains(one) }) { out.push("tells of $one by what it rests on") }
+    }
+    out
+}
+
+test "whoever is told what an answer rests on hears of it too, and learns nothing by it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let book = whole_book()?
+            let (m, faults): (Marks, Vec<str>) = (marked(book)?, [])
+            for (who, by) in askers()? {
+                let (open, words) = (may_be_heard(eyes_of(by)?), hears(by)?)
+                let me = if by.member is .Some(id) { "$id" } else { "none" }
+                let heard = [one.replace(":$me", "").replace(":any", "") for one in words.split(" ")]
+                for does in book.does {
+                    if does.open is .Inside || !(does.how is .Reads) { continue }
+                    let all = [rests_in(answer_to(book, does.name, input, by)) for (_, input) in calls_of(does, m)]
+                    all.retain { one => !one.is_empty() }
+                    for fault in rests_wrongly(all, open, heard) { faults.push("${does.name} for $who $fault") }
+                }
+            }
+            std.test.assert_msg(faults.is_empty(), std.text.join(faults, "\n"))
         }
     }
 }

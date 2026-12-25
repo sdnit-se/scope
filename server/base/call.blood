@@ -108,34 +108,6 @@ priv fn its_turn(does: Does) needs { Working } {
     if does.open is .Inside || !does.knows.is_empty() { Working.knowing() }
 }
 
-/// What open windows hear of these lines, so that no more of them ask again than have to: each `KIND`, and `KIND.brief` as well when
-/// something else was touched than long text, which saves itself all the while that somebody writes. All of them hear the same, so it
-/// is said to nobody which field it was, whose the record is, or who did it.
-priv fn heard_of(lines: Vec<Done>) -> Vec<str> needs { Db } fails { Refusal } {
-    on_shape({ s => {
-        let out: Vec<str> = []
-        for line in lines {
-            let brief: str = "${line.kind}.brief"
-            if !out.contains(line.kind) { out.push(line.kind.clone()) }
-            if !out.contains(brief) && !only_long(s, line) { out.push(brief) }
-        }
-        out
-    } })?
-}
-
-priv fn only_long(s: Shape, line: Done) -> bool {
-    if line.is_new() { return false }
-    let .Some(kind) = s.kind(line.kind) else { return false }
-    let written: u64 = 0
-    for field in s.of(kind) {
-        if !line.touched(field.name) { continue }
-        if !(field.holds is .Prose) { return false }
-        written += 1
-    }
-    // What is no field of the kind counts too: that it went into the trash, or is erased.
-    written > 0 && !line.touched("trashed_at") && !line.touched("erased")
-}
-
 /// Lets the tables and the rules follow what the call has written after so many lines, until nothing more follows. Says how many lines
 /// that is. What `undo` puts back has already had its consequences, and they are put back with it.
 priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs { Db, Working, Records, Outside, Vault } fails { Refusal } {
@@ -145,7 +117,7 @@ priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs 
         let lines = Working.lines(seen)
         if lines.is_empty() { return seen }
         seen += lines.len()
-        Db.touches(heard_of(lines)?, lines.any({ line => shuts_out(line) }))
+        Db.touches(news_of(lines)?, lines.any({ line => changes_what_is_heard(line) }))
         shape_follows(lines)?
         let any = false
         // What is worked out and what must hold comes first, so that whatever follows from it goes by what is there now.

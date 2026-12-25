@@ -15,13 +15,13 @@ priv fn tried(errand: host.Errand) -> host.Answer needs { host.Database, host.Al
             match what {
                 "/make" => { let _ = host.Database.text("CREATE TABLE said (n INTEGER PRIMARY KEY, what TEXT)", [])?; said("made") },
                 "/said" => said(host.Database.text("SELECT group_concat(what, ' ' ORDER BY n) FROM said", [])? ?? ""),
-                "/stays" => { write("stays")?; host.Windows.tell("stays"); said("yes") },
+                "/stays" => { write("stays")?; host.Windows.tell("sealed stays mark:you mark:me"); said("yes") },
                 "/goes" => { write("goes")?; host.Windows.tell("goes"); host.Answer { end: .Goes, ..said("gone") } },
                 "/again" => { write("again")?; if errand.again is .Some(knows) { said(std.text.from_utf8_lossy(knows)) } else { host.Answer { end: .Again(std.bytes.of_str("knows")) } } },
                 "/on" => { write("one")?; host.Answer { end: .On(std.bytes.of_str("on")) } },
                 "/outside" => { write("two")?; host.Answer { end: .Outside(std.bytes.of_str("job")) } },
                 "/alarm" => { host.Alarm.at(std.sys.Clock.wall().ns / 1_000_000 + 30); said("set") },
-                "/live" => host.Answer { status: 101 },
+                "/live" => host.Answer { status: 101, head: [("x-scope-hears", "stays mark:me")] },
                 "/file/a/0" | "/file/a/1" => {
                     let (has, takes) = (after(head, "x-scope-has: "), after(head, "x-scope-takes: "))
                     if takes.is_empty() { return host.Answer { head: [("x-scope-takes", what[6..].clone())], ..said("") } }
@@ -135,9 +135,10 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
                         let window = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
                         defer std.sys.Net.close_quiet(move window)
                         let let_in = sent_and_read(window, "GET /live HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${std.enc.base64_str("the sample nonce", .Standard)}\r\n\r\n", "\r\n\r\n")?
-                        assert let_in.starts_with("HTTP/1.1 101") && let_in.lower().contains("s3pplmbitxaq9kygzzhzrbk+xoo=")
+                        assert let_in.starts_with("HTTP/1.1 101") && let_in.lower().contains("s3pplmbitxaq9kygzzhzrbk+xoo=") && !let_in.contains("x-scope")
                         let _ = asked_over(port, "GET /stays HTTP/1.1\r\n$ends\r\n")?
-                        assert sent_and_read(window, "", "stays")?.contains("stays")
+                        let heard = sent_and_read(window, "", "mark")?
+                        assert heard.contains("stays mark") && !heard.contains("sealed") && !heard.contains(":")
                     }
                     let ended: str = provide { http.WorkerLane.FromPool(workers), http.Ticker.None, http.PipeLane.None } { try { server.run()?; "well" } catch { std.sys.IoError { kind, .. } => kind.message(), http.RouteConflict.Duplicate { .. } => "two at one address", _ => "an address that is none" } }
                     let went = asking.join()

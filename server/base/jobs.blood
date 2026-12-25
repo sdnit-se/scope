@@ -93,7 +93,7 @@ priv fn whoever_left(job: Due) -> Actor needs { Db } fails { Refusal } {
 /// again, later and later, until it waits for a person.
 priv fn job_over(book: Book, job: Due, trouble: Option<Refusal>) needs { Db, Vault, std.Log } fails { Refusal } {
     // One that has come into trouble or out of it is seen on a screen.
-    if trouble.is_some() || job.tries > 1 { Db.touches(["job"], false) }
+    if trouble.is_some() || job.tries > 1 { Db.touches(["job:${if job.by is .Some(id) { "$id" } else { "none" }}", "job:any"], false) }
     // The sentence can hold somebody's address, so it stands with the job and not in the log.
     let outcome = if trouble is .Some(e) { std.text.show(e.code) } else { "ok" }
     std.Log.info("job", [.Str("does", job.does), .Str("id", job.uid), .Str("outcome", outcome)])
@@ -183,7 +183,8 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let state = Db.ask(sql"SELECT ${sql.frag(JOB_STATE)} FROM job WHERE uid = ${"$id"}")?
     if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
     if state == "under way" { fail Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
-    Db.touches(["job"], false)
+    let whose = Db.ask(sql"SELECT r.uid FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = a.by WHERE j.uid = ${"$id"}")?
+    Db.touches(["job:$whose", "job:any"], false)
     if !again { has_gone_out("$id")? }
     let _ = Db.ask(if again { sql"UPDATE job SET due = :now, tries = 0, began = NULL, trouble = NULL WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
 }

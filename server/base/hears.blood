@@ -1,0 +1,138 @@
+/// What an open window hears of what has happened: the names of kinds, and only of those that whoever sits at it may
+/// see. When it is let in it is given the words that it may hear, and whoever carries this program keeps them with the
+/// window and leaves out all others. So what is told is one text for everybody, and nobody is asked again for each.
+///
+/// Of a kind whose records are somebody's own it is told whose it was, as `mark:UUID`, and what stands behind the colon
+/// is for that comparison alone. `mark:any` is for whoever is shown something of everybody's.
+namespace scope
+
+/// Before the words that a window may hear, in the answer that lets it in. Nobody outside gets to see this line.
+priv const HEARS: str = "x-scope-hears"
+
+/// What everybody is told something of, without seeing the kind: what fields are called and what they hold, the
+/// company's name and its country.
+priv const HEARD_BY_ALL: Vec<str> = ["field", "kind", "setting"]
+
+/// The words that somebody's window may hear, with a space between them.
+priv fn hears(by: Actor) -> str needs { Db } fails { Refusal } {
+    let me = if by.member is .Some(id) { "$id" } else { "none" }
+    let words = on_shape({ s => may_hear(s, sights(s, by), me) })?
+    // A colleague is told of what is their own, such as when they came in, whether or not their role shows the kind.
+    if by.in_person() {
+        for name in on_shape({ s => private_kinds(s) })?.keys() { words.push("$name:$me") }
+    }
+    // What nobody left to be done waits for those who can change how Scope is set up.
+    let runs = shapes(by, "setting")?.any { kind => kind.may.contains("change") }
+    words.push("job:${if runs { "any" } else { me }}")
+    std.text.join(once_each(words), " ")
+}
+
+priv fn may_hear(s: Shape, sights: Vec<Sight>, me: str) -> Vec<str> {
+    let out = HEARD_BY_ALL.clone()
+    for sight in sights {
+        let .Some(kind) = s.kind(sight.kind) else { continue }
+        out.push(kind.name.clone())
+        if kind.mine.is_some() { out.push("${kind.name}:$me") }
+        for f in s.of(kind) {
+            if f.formula.is_some() && sight.sees.contains(f.name) { out.append_move(goes_by(s, f)) }
+        }
+    }
+    out
+}
+
+/// What a figure shows something of beside what whoever sees it may see: a kind that is closed to them, records that are
+/// somebody else's, work that is left to be done, or a table that is worked out. It says so itself.
+priv fn goes_by(s: Shape, f: AFieldHere) -> Vec<str> {
+    let out: Vec<str> = []
+    for read in f.sources() {
+        let pair = read.split_once(".") catch { NotFound => continue }
+        let mine = pair.before == "job" || s.kind(pair.before) is .Some(kind) && kind.mine.is_some()
+        if mine { out.push("${pair.before}:any") } else if pair.after == "*" { out.push(pair.before.clone()) }
+    }
+    out
+}
+
+/// What is told of these lines: each `KIND`, and `KIND.brief` as well when something else was touched than long text,
+/// which saves itself all the while that somebody writes. Of private ones it says whose they were and are.
+priv fn news_of(lines: Vec<Done>) -> Vec<str> needs { Db } fails { Refusal } {
+    let (long, mine) = on_shape({ s => ([only_long(s, line) for line in lines], private_kinds(s)) })?
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let line: view Done = lines[i]
+        let whose: Vec<str> = if mine.lookup(line.kind) is .Some(field) { whose_it_is(line, field)? } else { [""] }
+        for one in whose { out.push("${line.kind}$one") }
+        if !long[i] { for one in whose { out.push("${line.kind}.brief$one") } }
+    }
+    once_each(out)
+}
+
+/// Whose a private record was and is, as it stands behind its kind. One that is nobody's is everybody's.
+priv fn whose_it_is(line: Done, field: str) -> Vec<str> needs { Db } fails { Refusal } {
+    let whose = [":$one" for one in [line.before(field), line.value(field)] if !one.is_empty()]
+    if whose.is_empty() {
+        let there = Db.ask(sql"""
+            SELECT r.uid FROM ${sql.ident("${line.kind}_all")} t JOIN record r ON r.id = t.${sql.ident(field)}
+            WHERE t.id = ${line.record}
+            """)?
+        whose.push(if there.is_empty() { "" } else { ":$there" })
+    }
+    whose.push(":any")
+    whose
+}
+
+priv fn only_long(s: Shape, line: Done) -> bool {
+    if line.is_new() { return false }
+    let .Some(kind) = s.kind(line.kind) else { return false }
+    let written: u64 = 0
+    for field in s.of(kind) {
+        if !line.touched(field.name) { continue }
+        if !(field.holds is .Prose) { return false }
+        written += 1
+    }
+    // What is no field of the kind counts too: that it went into the trash, or is erased.
+    written > 0 && !line.touched("trashed_at") && !line.touched("erased")
+}
+
+/// The kinds whose records are somebody's own, with the field that says whose.
+priv fn private_kinds(s: Shape) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for kind in s.kinds { if kind.mine is .Some(field) { out.insert(kind.name.clone(), field.clone()) } }
+    out
+}
+
+/// Longer ago than this a page had better ask for everything again than be told what was touched since: ten minutes.
+priv const AGO: i64 = 600_000
+
+/// What was touched while a page did not hear, which says how many milliseconds that was: `/live?ago=1500`. It is told
+/// that first.
+priv fn touched_since(head: str, by: Actor, words: str) -> str needs { Db } fails { Refusal } {
+    let query = head.lines()[0].split(" ")[1].split("?")
+    if query.len() < 2 { return "" }
+    let ago = std.num.parse_i64(std.url.query_param(query[1], "ago") ?? "") ?? AGO + 1
+    if ago > AGO || ago < 0 { return "*" }
+    // A line is there a moment after its page began to count.
+    let act: i64 = decoded(Db.ask(sql"SELECT ${acts_until(moment_after(Db.now(), "-${ago / 1000 + 1} seconds"))}")?)?
+    let since = (act + 1) * ROOM
+    let written = written_in(Stretch { after: since.to_u64() })
+    let kinds: Vec<str> = decoded(Db.ask(sql"""
+        SELECT json_group_array(kind) FROM (SELECT r.kind FROM ($written) c JOIN record r ON r.id = c.record
+          UNION SELECT kind FROM erased WHERE id >= $since)
+        """)?)?
+    let (mine, said): (Map<str, str>, Vec<str>) = (on_shape({ s => private_kinds(s) })?, [])
+    for kind in kinds {
+        if mine.lookup(kind) is .Some(field) {
+            let of = sql"t.${sql.ident(field)}"
+            let theirs = Db.ask(sql"""
+                SELECT 1 FROM ($written) c JOIN ${sql.ident("${kind}_all")} t ON t.id = c.record
+                  WHERE $of IS NULL OR $of = ${it(by.member)}
+                UNION ALL SELECT 1 FROM erased e JOIN act a ON a.id = e.act
+                  WHERE e.id >= $since AND e.kind = $kind AND a.by = ${it(by.member)} LIMIT 1
+                """)?
+            if !theirs.is_empty() { said.push(kind.clone()) }
+            said.push("$kind:any")
+        } else { said.push(kind.clone()) }
+    }
+    let heard = host.heard_by(words, std.text.join(said, " "))
+    // All that `news_of` may have said of them.
+    std.text.join(["$kind ${kind}.brief" for kind in worded_list(heard)], " ")
+}

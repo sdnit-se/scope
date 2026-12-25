@@ -90,8 +90,11 @@ test("the alarm wakes the program, and a window hears of it", async () => {
   await text("/goes"); await text("/stays"); assert.equal(await text("/alarm/300"), "set"); window.send("ping")
   await new Promise((r) => setTimeout(r, 1000))
   assert.deepEqual(window.heard.toSorted(), ["first", "pong", "stays", "woken"]); assert.deepEqual(others.heard, ["first", "stays", "woken"]); assert.match(await text("/said"), /woken$/)
+  // Each hears of what it was let in for, and whose a thing is stays here. As many kinds as no company has, since what is kept with a window has a limit.
+  const own = await it.window("/live/300"); await text("/stays"); await text("/echo")
+  assert.deepEqual(own.heard, ["first", "stays mark.brief"]); assert.equal(window.heard.at(-1), "stays")
   await text("/hang-up/1"); await text("/echo"); assert.notEqual(window.heard.at(-1), "bye")
-  await text("/hang-up/2"); await text("/echo"); assert.equal(window.heard.at(-1), "bye"); assert.equal(others.heard.at(-1), "bye"); assert.notEqual(window.readyState, WebSocket.OPEN)
+  await text("/hang-up/2"); await text("/echo"); await new Promise((r) => setTimeout(r, 100)); assert.equal(window.heard.at(-1), "bye"); assert.equal(others.heard.at(-1), "bye"); assert.notEqual(window.readyState, WebSocket.OPEN)
 })
 test("an alarm that stands already is not set again, not after a sleep either, and one that has called is", async () => {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))

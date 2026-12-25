@@ -40,7 +40,8 @@ priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sq
         // Whoever may listen is let in here and now. It is asked in a moment, and there is no other way to keep the line.
         let answer = carried_out(host.Errand { what: .Asked { head: head_of(req), body: [] } })
         if answer.status != 101 { return .Reply(as_response(answer)) }
-        Windows.lets_in(meta.request_id, std.text.from_utf8_lossy(answer.body))
+        let words = for one in answer.head { if one.0 == "x-scope-hears" { break one.1.clone() } } else { "" }
+        Windows.lets_in(meta.request_id, std.text.from_utf8_lossy(answer.body), words)
         let head = http.ResponseHead.new(101)
         for (name, value) in [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.append(name, value) ?? () }
         .Upgrade { head }
@@ -120,8 +121,8 @@ priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs 
 
 /// The lines to the windows that are open. A window that takes nothing more is let go, and it comes again by itself.
 priv shareable service Windows {
-    /// Whoever sent this request is let in, and `first` is the first that they hear, when there is anything.
-    fn lets_in(request: u64, first: str);
+    /// Whoever sent this request is let in, and `first` is the first that they hear, when there is anything. From then on they hear of these `words`.
+    fn lets_in(request: u64, first: str, words: str);
     /// Their line is here.
     fn add(request: u64, line: i32);
     fn say(what: str);
@@ -132,21 +133,27 @@ priv shareable service Windows {
 }
 
 pub layer Windows.Open: Windows needs { std.sys.Net } {
-    let all: std.sync.Mutex<Vec<i32>> = std.sync.Mutex.new([])
-    let firsts: std.sync.Mutex<Vec<(u64, str)>> = std.sync.Mutex.new([])
+    let all: std.sync.Mutex<Vec<(i32, str)>> = std.sync.Mutex.new([])
+    let firsts: std.sync.Mutex<Vec<(u64, str, str)>> = std.sync.Mutex.new([])
 
-    fn lets_in(request: u64, first: str) { if !first.is_empty() { firsts.with({ mut f => f.push((request, first.clone())) }) } }
+    fn lets_in(request: u64, first: str, words: str) { firsts.with({ mut f => f.push((request, first.clone(), words.clone())) }) }
     fn add(request: u64, line: i32) {
-        let words = firsts.with({ mut f => {
-            let mine = [one.1.clone() for one in f if one.0 == request]
+        let (first, words) = firsts.with({ mut f => {
+            let mine = for one in f { if one.0 == request { break (one.1.clone(), one.2.clone()) } } else { ("", "") }
             f.retain({ one => one.0 != request })
             mine
         } })
-        if words.is_empty() || sent(line, a_word(words[0])) { all.with({ mut lines => lines.push(line) }) }
+        if first.is_empty() || sent(line, a_word(first)) { all.with({ mut lines => lines.push((line, words)) }) }
     }
-    fn say(what: str) { let frame = a_word(what); all.with({ mut lines => lines.retain({ line => sent(line, frame) }) }) }
-    fn hang_up() { let frame = a_word("bye"); for line in all.with({ mut lines => std.mem.take(mut lines) }) { if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) } } }
-    fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line, frame) }) }) }
+    fn say(what: str) { all.with({ mut lines => lines.retain({ line => hears_it(line, what) }) }) }
+    fn hang_up() { let frame = a_word("bye"); for (line, _) in all.with({ mut lines => std.mem.take(mut lines) }) { if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) } } }
+    fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line.0, frame) }) }) }
+}
+
+/// Tells a window what it may hear of this, if anything.
+priv fn hears_it(window: (i32, str), what: str) -> bool needs { std.sys.Net } {
+    let heard = host.heard_by(window.1, what)
+    heard.is_empty() || sent(window.0, a_word(heard))
 }
 
 /// As a WebSocket carries it.

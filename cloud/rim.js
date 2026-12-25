@@ -171,6 +171,10 @@ async function whole(got, most) {
 const lined = (headers) => writes.encode([...headers].map(([name, value]) => `${name}: ${value}\n`).join(""))
 const errand = (kind, body, knows) => joined(Uint8Array.of(kind | (knows ? KNOWS : 0)), knows?.length ?? 0, knows ?? none, body)
 
+// The words that a window may hear, in the answer that lets it in, and what it hears of `what`: `heard_by` in host.blood.
+const HEARS = "x-scope-hears"
+const heardBy = (words, what) => { const may = (words ?? "").split(" "); return [...new Set(what.split(" ").filter((one) => may.includes(one.replace(/\.[^:]*/, ""))).map((one) => one.split(":")[0]))].join(" ") }
+
 class Undone extends Error {}
 class BrokeOff extends Error {}
 
@@ -230,7 +234,10 @@ export class Company extends DurableObject {
     }
     if (scope.alarm !== undefined) this.wakes(scope.alarm)
     // A window that has been told `bye` goes by itself. A line that is only closed here it would notice ten seconds later.
-    for (const window of this.ctx.getWebSockets()) { for (const what of scope.hangsUp ? ["bye"] : scope.tells) window.send(what); if (scope.hangsUp) window.close(1012) }
+    for (const window of this.ctx.getWebSockets()) {
+      if (scope.hangsUp) { window.send("bye"); window.close(1012); continue }
+      for (const what of scope.tells) { const heard = heardBy(window.deserializeAttachment(), what); if (heard) window.send(heard) }
+    }
     return answer
   }
 
@@ -246,9 +253,11 @@ export class Company extends DurableObject {
     const headers = reads.decode(answer.subarray(7, end)).split("\n").filter(Boolean).map((line) => line.split(/: (.*)/s, 2))
     if (status !== 101) return new Response([204, 304].includes(status) ? null : answer.subarray(end), { status, headers })
     const [theirs, ours] = Object.values(new WebSocketPair())
+    // What it may hear stays with it, also while the object sleeps.
+    ours.serializeAttachment(headers.find(([name]) => name === HEARS)?.[1] ?? "")
     this.ctx.acceptWebSocket(ours)
     if (answer.length > end) ours.send(reads.decode(answer.subarray(end)))
-    return new Response(null, { status, headers, webSocket: theirs })
+    return new Response(null, { status, headers: headers.filter(([name]) => name !== HEARS), webSocket: theirs })
   }
 
   async alarm() { await this.woken() }
