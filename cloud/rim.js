@@ -22,11 +22,11 @@ const LARGE = 32 * 1024 * 1024
 class Program {
   constructor(sql, settings, from) {
     // What waits to be taken, and what the errand wants done when it has ended well.
-    let left = none
+    const left = []
     const at = (from, length) => new Uint8Array(this.door.memory.buffer, from, length)
     const text = (from, length) => reads.decode(at(from, length))
-    const give = (bytes, to, room) => { if (bytes.length <= room) at(to, room).set(bytes); else left = bytes.slice(); return bytes.length }
-    const refused = (e) => { left = writes.encode(e.message); return REFUSED }
+    const give = (bytes, to, room) => { if (bytes.length <= room) at(to, room).set(bytes); else left.push([bytes.slice()]); return bytes.length }
+    const refused = (e) => { left.push([writes.encode(e.message)]); return REFUSED }
     const asked = (t, tn, v, vn) => {
       if (!sql) throw Error("There is no database outside.")
       return sql.exec(text(t, tn), ...values(at(v, vn)))
@@ -37,14 +37,17 @@ class Program {
           const row = asked(t, tn, v, vn).raw().toArray()[0]
           if (row === undefined || row[0] === null) return NOTHING
           const said = `${row[0]}`, size = Buffer.byteLength(said)
-          if (size <= room) writes.encodeInto(said, at(to, room)); else left = said
+          if (size <= room) writes.encodeInto(said, at(to, room)); else left.push([said])
           return size
         } catch (e) { return refused(e) }
       },
       rim_rows: (t, tn, v, vn, to, room) => { try { return give(packed(asked(t, tn, v, vn)), to, room) } catch (e) { return refused(e) } },
       rim_size: () => sql?.databaseSize ?? 0,
-      rim_left: () => left.length,
-      rim_take: (to, room) => { typeof left === "string" ? writes.encodeInto(left, at(to, room)) : at(to, room).set(left); left = none },
+      rim_left: () => left[0].reduce((sum, part) => sum + Buffer.byteLength(part), 0),
+      rim_take: (to, room) => {
+        let into = at(to, room)
+        for (const part of left.shift()) if (typeof part === "string") writes.encodeInto(part, into); else { into.set(part); into = into.subarray(part.length) }
+      },
       rim_answer: (from, length) => { this.answer = at(from, length).slice() },
       rim_now: () => Date.now(),
       rim_random: (to, length) => { crypto.getRandomValues(at(to, length)) },
@@ -66,12 +69,14 @@ class Program {
       rim_tell: (from, length) => { this.tells.push(text(from, length)) },
       rim_hang_up: () => { this.hangsUp = true },
       rim_web: new WebAssembly.Suspending(async (q, qn, to, room) => {
-        const given = at(q, qn).slice(), look = new DataView(given.buffer), end = 8 + look.getUint32(4, true)
-        const [first, ...lines] = reads.decode(given.subarray(8, end)).trimEnd().split("\n"), [method, url] = first.split(" ")
+        const given = at(q, qn).slice(), look = new DataView(given.buffer), end = 12 + look.getUint32(4, true)
+        const [first, ...lines] = reads.decode(given.subarray(12, end)).trimEnd().split("\n"), [method, url] = first.split(" ")
         try {
           const headers = lines.map((line) => line.split(/: (.*)/s, 2)), body = given.length > end ? given.subarray(end) : undefined
           const got = await (/^https?:/.test(url) ? fetch(url, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(look.getUint32(0, true) * 1000) }) : near(from, method, url, headers, body))
-          return give(answered(got.status, got.headers, new Uint8Array(await got.arrayBuffer())), to, room)
+          const parts = await whole(got, look.getUint32(8, true)), length = give(joined(got.status, parts ? 1 : 0, lined(got.headers)), to, room)
+          left.push(parts ?? [])
+          return length
         } catch (e) { return refused(e) }
       }),
       rim_rest: new WebAssembly.Suspending((milliseconds) => scheduler.wait(milliseconds)),
@@ -154,8 +159,16 @@ function joined(...parts) {
   return out
 }
 
-const lines = (headers) => writes.encode([...headers].map(([name, value]) => `${name}: ${value}\n`).join(""))
-const answered = (status, headers, body) => { const head = lines(headers); return joined(status, head.length, head, body) }
+// The body of an answer in the parts that it came in, or nothing when it is more than was asked for. Then nobody waits for the rest.
+async function whole(got, most) {
+  if (Number(got.headers.get("content-length")) > most) { await got.body?.cancel(); return undefined }
+  const parts = []
+  let size = 0
+  for await (const part of got.body ?? []) { if ((size += part.length) > most) return undefined; parts.push(part) }
+  return parts
+}
+
+const lined = (headers) => writes.encode([...headers].map(([name, value]) => `${name}: ${value}\n`).join(""))
 const errand = (kind, body, knows) => joined(Uint8Array.of(kind | (knows ? KNOWS : 0)), knows?.length ?? 0, knows ?? none, body)
 
 class Undone extends Error {}
@@ -208,7 +221,7 @@ export class Company extends DurableObject {
   }
 
   async fetch(request) {
-    const { pathname, search } = new URL(request.url), head = writes.encode(`${request.method} ${pathname}${search} HTTP/1.1\n${reads.decode(lines(request.headers))}`)
+    const { pathname, search } = new URL(request.url), head = writes.encode(`${request.method} ${pathname}${search} HTTP/1.1\n${reads.decode(lined(request.headers))}`)
     let answer
     try { answer = await this.done(ASKED, joined(head.length, head, new Uint8Array(await request.arrayBuffer()))) } catch (e) {
       // It would break off again, so nobody is to ask again, as the door does when the object itself has gone.

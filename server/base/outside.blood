@@ -13,6 +13,8 @@ pub struct Ask {
     pub seconds: u64,
     /// Whether somebody else has said where to ask, so that the question must not find its way to what only this machine can reach.
     pub stranger: bool = false,
+    /// How many bytes an answer may have that is read. All of it lies in memory, which is 64 MB in an object, with everything that is made of it.
+    pub most: u64 = LARGEST_ANSWER,
 }
 
 pub fn Ask.get(url: str, head: Vec<Header> = []) -> Ask { Ask { method: .Get, url: url.clone(), head: head.clone(), body: [], harmless: true, seconds: 30 } }
@@ -74,7 +76,7 @@ pub fn Reach.mail_of(r: Reach, server: str) -> str fails { Refusal } {
     "${two.before}://${std.text.join([escaped(server_of(server)?.user), "@"], "")}${two.after}"
 }
 
-/// The largest answer that is read.
+/// The largest answer that is read when nobody says otherwise.
 priv const LARGEST_ANSWER: u64 = 33_554_432
 
 priv fn nowhere() -> Refusal { Refusal.new(.Unset, "Nothing leaves this Scope: it was started with SCOPE_OUTSIDE=nowhere.") }
@@ -88,7 +90,7 @@ pub layer Outside.Live(reach: Reach): Outside needs { http.Tls, http.HostLookup,
         for one in ask.head { request.headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Invalid, "The header ${one.name} cannot be sent.") } }
         if !ask.body.is_empty() || ask.method is .Post | .Put | .Patch { request.body = http.ClientBody.Bytes(ask.body.clone()) }
         let stand = reach is .Stand { .. }
-        let config = http.StreamConfig { allow_http: stand || plain_allowed(url), allow_private_ips: stand || !ask.stranger, max_body_bytes: .Some(LARGEST_ANSWER) }
+        let config = http.StreamConfig { allow_http: stand || plain_allowed(url), allow_private_ips: stand || !ask.stranger, max_body_bytes: .Some(ask.most) }
         let stream = http.HttpStream.open(request, config) catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }
         defer http.HttpStream.close(move stream)
         let body = stream.read_all_bytes() catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }

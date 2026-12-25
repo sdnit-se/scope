@@ -11,6 +11,8 @@ before(async () => {
   // Another server, which takes its time and says how many it had at once.
   outside = createServer(async (asks, answers) => {
     most = Math.max(most, ++busy)
+    const [, large, unsaid] = /^\/large\/(\d+)(-unsaid)?/.exec(asks.url) ?? []
+    if (large) { busy--; if (!unsaid) answers.setHeader("content-length", large); for (let left = Number(large); left > 0; left -= 65536) answers.write(Buffer.alloc(Math.min(left, 65536), 120)); return answers.end() }
     if (asks.url === "/drop") { busy--; return asks.socket.destroy() }
     let body = ""; for await (const one of asks) body += one
     await new Promise((r) => setTimeout(r, 200)); busy--
@@ -59,6 +61,12 @@ test("a program that may wait can call as deep as any other", async () => {
 test("a job outside that finds nobody, loses its answer or breaks off comes back and says so", async () => {
   const back = (body) => text("/outside", { method: "POST", body })
   assert.equal(await back("http://nowhere.invalid/a"), "a: Lost.Before"); assert.equal(await back(`${url}/drop`), "drop: Lost.Unsure"); assert.equal(await back(`${url}/trap`), "trap: broke off")
+})
+test("an answer is read as far as somebody has said, and a large one lies in the program once", async () => {
+  const back = async (path) => (await text("/outside", { method: "POST", body: url + path })).split(": ")[1]
+  assert.equal(await back("/large/100000"), "200 true 100000"); assert.equal(await back("/large/100000-unsaid"), "200 true 100000"); assert.equal(await back("/large/0"), "200 true 0")
+  assert.equal(await back("/large/100001"), "200 false 0"); assert.equal(await back("/large/90000000-unsaid"), "200 false 0")
+  assert.equal(await back("/large/30000000"), "200 true 30000000"); assert.doesNotMatch(it.said, /large/)
 })
 test("an errand that wants more memory than there is breaks off alone, and a large one does not stay large", async () => {
   assert.equal((await it.ask("/memory/200")).status, 500)
