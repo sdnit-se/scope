@@ -169,8 +169,10 @@ priv struct Saved { n: i64, record: i64, kind: str, act: i64, call: i64, hand: s
 /// text within a minute is one line, which is not taken back any more. A night that is missed leaves some lines as they are, which does no harm.
 priv fn texts_joined() needs { Db } fails { Refusal } {
     let lines: Vec<Saved> = rows(sql"""
-        SELECT c.id AS n, c.record, r.kind, a.id AS act, coalesce(a.call, a.id) AS call, concat_ws(' ', a.by, a.via, substr(a.at, 1, 16)) AS hand, a.why IS NULL AND a.stays IS NULL AS by_hand, c.was
-        FROM act a JOIN change c ON c.act = a.id JOIN record r ON r.id = c.record WHERE a.at >= ${sooner(Db.now(), 9)} AND a.at < ${sooner(Db.now(), 7)} ORDER BY c.record, c.id
+        SELECT c.id AS n, c.record, r.kind, a.id AS act, coalesce(a.call, a.id) AS call, concat_ws(' ', a.by, a.via, substr(a.at, 1, 16)) AS hand, a.why IS NULL AND a.stays IS NULL
+          AND NOT EXISTS (SELECT 1 FROM record m WHERE m.id > a.id * $ROOM AND m.id < (a.id + 1) * $ROOM) AS by_hand, c.was
+        FROM change c JOIN act a ON a.id = c.id / $ROOM JOIN record r ON r.id = c.record
+        WHERE c.id > (${acts_until(sooner(Db.now(), 9))} + 1) * $ROOM AND c.id < (${acts_until(sooner(Db.now(), 7))} + 1) * $ROOM ORDER BY c.record, c.id
         """)?
     let (long, times): (Set<str>, Map<i64, u64>) = (Set.new(), Map.new())
     for field in whole_shape()?.fields { if field.holds is .Prose | .Data { let _ = long.insert("${field.kind}.${field.name}") } }

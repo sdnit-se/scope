@@ -47,7 +47,7 @@ priv fn acts_of(ids: Vec<Id>) -> Vec<i64> needs { Db } fails { Refusal } {
     for id in ids {
         let own = acts_where(sql"uid = ${"$id"}")?
         all.append_cloned(own)
-        if Db.ask(sql"SELECT 1 FROM change WHERE act IN ${numbers(own)} LIMIT 1")?.is_empty() { all.append_move(acts_where(sql"whole = ${"$id"}")?) }
+        if Db.ask(sql"SELECT 1 FROM (${written_in(Stretch { acts: .Some(own.clone()) }, 1)})")?.is_empty() { all.append_move(acts_where(sql"whole = ${"$id"}")?) }
     }
     match Db.ask(sql"SELECT stays FROM act WHERE id IN ${numbers(all)} AND stays IS NOT NULL ORDER BY id LIMIT 1")? {
         "" => (),
@@ -59,9 +59,9 @@ priv fn acts_of(ids: Vec<Id>) -> Vec<i64> needs { Db } fails { Refusal } {
     all
 }
 
-/// The acts of the calls that fit, with what followed by rule.
+/// The acts of the calls that fit, with what followed by rule. What was written untold, since it can be worked out anew, is no part of them.
 priv fn acts_where(calls: sql.Query) -> Vec<i64> needs { Db } fails { Refusal } {
-    decoded(Db.ask(sql"WITH c AS (SELECT id FROM act WHERE $calls) SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id)")?)?
+    decoded(Db.ask(sql"WITH c AS (SELECT id FROM act WHERE $calls) SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id WHERE a.stays IS NOT 'untold')")?)?
 }
 
 priv fn nothing_there() -> Refusal { Refusal.new(.Unknown, "There is nothing to take back, or it was text that was saved more than a week ago.") }
@@ -72,7 +72,7 @@ priv fn has_left() -> Refusal { Refusal.new(.Moved, "This has left Scope, so it 
 priv fn followed_from(acts: Vec<i64>) -> Vec<i64> needs { Db } fails { Refusal } {
     let all: Vec<i64> = decoded(Db.ask(sql"""
         WITH RECURSIVE l (id, uid) AS (SELECT id, uid FROM act WHERE id IN ${numbers(acts)} UNION SELECT a.id, a.uid FROM l JOIN act a ON a.whole = l.uid
-          UNION SELECT a.id, a.uid FROM l JOIN act a ON a.call = l.id) SELECT json_group_array(id) FROM l
+          UNION SELECT a.id, a.uid FROM l JOIN act a ON a.call = l.id WHERE a.stays IS NOT 'untold') SELECT json_group_array(id) FROM l
         """)?)?
     let later = [one for one in all if !acts.contains(one)]
     if !Db.ask(sql"SELECT 1 FROM act WHERE id IN ${numbers(later)} AND stays IS NOT NULL LIMIT 1")?.is_empty() { fail Refusal.new(.Moved, "Something has been done because of this and cannot be taken back by itself.") }
@@ -85,14 +85,15 @@ priv fn gone_through(w: Work, asked: Vec<i64>, acts: Vec<i64>) -> (Vec<Back>, Ve
     let ours = numbers(acts)
     let me: Option<i64> = if w.by.member is .Some(id) { (try decoded<i64>(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)).ok() } else { .None }
     // What followed, by rule or by a job, needs no rights of its own while something is left of what it followed from.
-    let rooted: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(DISTINCT coalesce(a.call, a.id)) FROM act a WHERE a.id IN ${numbers(asked)} AND (a.why IS NULL OR a.acted) AND EXISTS (SELECT 1 FROM change c WHERE c.act = a.id)")?)?
+    let rooted: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(DISTINCT coalesce(a.call, a.id)) FROM act a WHERE a.id IN ${numbers(asked)} AND (a.why IS NULL OR a.acted) AND a.id IN (SELECT c.id / $ROOM FROM (${written_in(Stretch { acts: .Some(asked.clone()) })}) c)")?)?
     let whole = !rooted.is_empty()
-    let touched: Vec<Reached> = rows(sql"SELECT r.id, r.uid, r.kind, min(c.id) AS first FROM change c JOIN record r ON r.id = c.record WHERE c.act IN $ours GROUP BY r.id ORDER BY max(c.id) DESC")?
+    let touched: Vec<Reached> = rows(sql"SELECT r.id, r.uid, r.kind, min(c.id) AS first FROM (${written_in(Stretch { acts: .Some(acts.clone()) })}) c JOIN record r ON r.id = c.record GROUP BY r.id ORDER BY max(c.id) DESC")?
     let (backs, records, fields): (Vec<Back>, Vec<Returns>, Vec<AFieldHere>) = ([], [], whole_shape()?.fields.clone())
     for one in touched {
         let (kind, filled_in) = (shape_of(one.kind)?, [field.name.clone() for field in fields if field.kind == one.kind && field.program])
         let lines: Vec<Past> = rows(sql"""
-            SELECT c.id AS n, c.was, c.act IN $ours AS ours, a.by, a.why, a.acted, c.act, coalesce(a.call, a.id) AS call FROM change c JOIN act a ON a.id = c.act WHERE c.record = ${one.id} AND c.id >= ${one.first} ORDER BY c.id DESC
+            SELECT c.id AS n, c.was, a.id IN $ours AS ours, a.by, a.why, a.acted, a.id AS act, coalesce(a.call, a.id) AS call
+            FROM (${written_in(Stretch { after: (one.first - 1).to_u64(), on: .Some([sql"SELECT ${one.id}"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC
             """)?
         let now = held_now(kind, one, lines)?
         // Backwards from what stands there now, so what a line has made of a field is always what `state` says when it is its turn.
@@ -250,7 +251,7 @@ priv fn leads_somewhere(kind: Kind, name: str, value: std.json.Value) -> bool ne
 priv fn thrown_by(record: i64, at: std.json.Value) -> i64 needs { Db } fails { Refusal } {
     let .Str(when) = at else { return 0 }
     decoded(Db.ask(sql"""
-        SELECT coalesce((SELECT c.act FROM change c JOIN act a ON a.id = c.act WHERE c.record = $record AND a.at = $when AND (c.was IS NULL OR json_type(c.was, '$$.trashed_at') IS NOT NULL) ORDER BY c.id DESC LIMIT 1), (SELECT min(id) FROM act WHERE at = $when), 0)
+        SELECT coalesce((SELECT a.id FROM (${written_in(Stretch { on: .Some([sql"SELECT $record"]) })}) c JOIN act a ON a.id = c.id / $ROOM WHERE a.at = $when AND (c.was IS NULL OR json_type(c.was, '$$.trashed_at') IS NOT NULL) ORDER BY c.id DESC LIMIT 1), (SELECT min(id) FROM act WHERE at = $when), 0)
         """)?)?
 }
 

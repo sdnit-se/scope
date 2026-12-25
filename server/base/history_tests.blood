@@ -11,7 +11,7 @@ priv fn looker() -> Actor needs { Db, Vault, Outside } fails { Refusal } {
 priv fn undone(by: Actor, call: str) -> str needs { Db, Vault, Outside } fails { Refusal } { refusal(by, "undo", Undo { call: uuid(call)? }) }
 
 /// The call that last wrote about a record.
-priv fn last_call(record: Id) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT coalesce(f.uid, a.uid) FROM change c JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call WHERE c.record = $record ORDER BY c.id DESC LIMIT 1")? }
+priv fn last_call(record: Id) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT coalesce(f.uid, a.uid) FROM (${written_in(Stretch { on: .Some([sql"SELECT $record"]) }, 1, true)}) c JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call")? }
 
 test "whoever may only look takes nothing back: not what followed by rule, and nobody takes back a release" {
     provide { Trying } {
@@ -80,7 +80,7 @@ test "every saving of a text can be taken back for a week, and is then one line 
             as_a_call({ => try texts_joined() })?
             let told = told_as(sven, one)?
             assert told == "->Before|Before>An hour of notes, and one more line|An hour of notes, and one more line>Imported|Imported>Imported"
-            assert undone(sven, saved[0])?.starts_with("unknown: There is nothing to take back") && undone(sven, saved[1])?.starts_with("unknown") && count(sql"SELECT 1 FROM change WHERE record = $two")? == "4"
+            assert undone(sven, saved[0])?.starts_with("unknown: There is nothing to take back") && undone(sven, saved[1])?.starts_with("unknown") && count(sql"SELECT 1 FROM change WHERE record = $two")? == "3"
         }
     }
 }

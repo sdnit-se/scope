@@ -8,7 +8,7 @@ priv fn leaves_a_job(by: Actor, first: Vec<Change>, then: Vec<Change>) -> (str, 
     let w = worked(book, by, .Some(call))
     as_a_call({ => try {
         if !first.is_empty() { provide { Working.Live(w.clone()) } { let _ = written(w, first)? } }
-        left(w, "change", std.json.encode(these_changes(then)), why, .None)?
+        provide { Working.Live(w.clone()) } { left(w, "change", std.json.encode(these_changes(then)), why, .None)? }
     } })?
     ("$call", Call { id: .Some(id_of(why)), steps: [step("change", these_changes(then))] })
 }
@@ -47,7 +47,7 @@ test "what a call left to be done goes with it, before it is done and after, unl
             let (sent, letter) = leaves_a_job(sven, [Change.make("task", new_id(), [to("title", "Seven")])], [])?
             let _ = Db.ask(sql"UPDATE job SET began = :now WHERE every IS NULL")?
             assert undone(sven, sent)? == "moved: This has left Scope, so it cannot be taken back."
-            as_a_call({ => try { stays_done(act_of(worked(working_book()?, sven, letter.id))?, "sent")?; let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")? } })?
+            as_a_call({ => try { stays_done(Act { id: call_noted(worked(working_book()?, sven, letter.id))?.0, scope: false }, "sent")?; let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")? } })?
             assert undone(sven, sent)? == "moved: Something has been done because of this and cannot be taken back by itself." && undone(sven, "${letter.id ?? new_id()}")? == "moved: This has left Scope, so it cannot be taken back."
             // A logo that nobody has looked for yet is looked for at night, so it holds nobody up.
             let made = at(called(sven, "change", these_changes([Change.make("company", new_id(), [to("name", "Acme"), to("domain", "acme.test")])]))?, "id")
@@ -66,7 +66,7 @@ test "what no two may share is given back both ways at once, and what is erased 
             let _ = tried(sven, "change", these_changes([Change.make("company", a, [to("name", "A"), to("domain", "a.test")]), Change.make("company", b, [to("name", "B"), to("domain", "b.test")]), Change.make("company", c, [to("name", "C")]), Change.make("deal", deal, [to("name", "Boats"), to("company", c)])]))?
             let swap = at(called(sven, "change", these_changes([Change.to("company", a, [to("domain", "")]), Change.to("company", b, [to("domain", "a.test")]), Change.to("company", a, [to("domain", "b.test")])]))?, "id")
             let domains = sql"SELECT group_concat(name || domain, ' ' ORDER BY name) FROM company"
-            assert Db.ask(domains)? == "Ab.test Ba.test" && undone(sven, swap)? == "done" && Db.ask(domains)? == "Aa.test Bb.test" && count(sql"SELECT 1 FROM change WHERE record = $a")? == "4"
+            assert Db.ask(domains)? == "Ab.test Ba.test" && undone(sven, swap)? == "done" && Db.ask(domains)? == "Aa.test Bb.test" && count(sql"SELECT 1 FROM change WHERE record = $a")? == "3"
             // Somebody else has it now.
             let free = at(called(sven, "change", these_changes([Change.to("company", a, [to("domain", "")])]))?, "id")
             let _ = tried(sven, "change", these_changes([Change.make("company", d, [to("name", "D"), to("domain", "a.test")])]))?

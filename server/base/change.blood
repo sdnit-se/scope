@@ -47,7 +47,7 @@ priv fn call_noted(w: Work) -> (i64, bool) needs { Db } fails { Refusal } {
 priv fn call_act(w: Work) -> i64 needs { Db, Working } fails { Refusal } {
     if Working.pen() is .Some(pen) { return pen.call }
     let (call, new) = call_noted(w)?
-    if new { Working.takes(Pen { call, act: call, rule: .None, acted: false }) }
+    if new { Working.takes(Pen { call, act: call, rule: .None, acted: false, untold: false }) }
     call
 }
 
@@ -65,9 +65,9 @@ pub fn acts_until(at: str) -> sql.Query {
 /// higher number.
 priv fn act_of(w: Work) -> Act needs { Db, Working } fails { Refusal } {
     let (call, scope) = (call_act(w)?, w.rule.is_some())
-    if Working.pen() is .Some(pen) && pen.rule == w.rule && pen.acted == w.acted { return Act { id: pen.act, scope } }
-    let act: i64 = decoded(Db.ask(sql"INSERT INTO act (at, by, via, why, acted, call) VALUES (:now, ${it(w.by.member)}, ${w.by.via}, ${w.rule}, ${w.acted}, $call) RETURNING id")?)?
-    Working.takes(Pen { call, act, rule: w.rule.clone(), acted: w.acted })
+    if Working.pen() is .Some(pen) && pen.rule == w.rule && pen.acted == w.acted && pen.untold == w.untold { return Act { id: pen.act, scope } }
+    let act: i64 = decoded(Db.ask(sql"INSERT INTO act (at, by, via, why, acted, call, stays) VALUES (:now, ${it(w.by.member)}, ${w.by.via}, ${w.rule}, ${w.acted}, $call, ${if w.untold { sql"'untold'" } else { sql"NULL" }}) RETURNING id")?)?
+    Working.takes(Pen { call, act, rule: w.rule.clone(), acted: w.acted, untold: w.untold })
     Act { id: act, scope }
 }
 
@@ -243,7 +243,7 @@ priv struct Row_of { id: i64, uid: str, trashed: bool }
 priv fn set_down(w: Work, act: Act, kind: Kind, one: Row_of, set: Vec<(str, str)>, trash: Option<i64>, was: std.json.Value, now: std.json.Value) needs { Db, Working } fails { Refusal } {
     if !set.is_empty() { put(kind, one.id, set, false)? }
     if trash is .Some(by) { thrown(kind, one.id, by)? }
-    let n: u64 = if w.untold { 0 } else { decoded(Db.ask(sql"INSERT INTO change (act, record, was) VALUES (${act.id}, ${one.id}, ${std.json.encode(was)}) RETURNING id")?)? }
+    let n: u64 = if w.untold { 0 } else { line_written(act, one.id, was)? }
     if !act.scope { let _ = Db.ask(sql"UPDATE record SET changed = ${act.id} WHERE id = ${one.id}")? }
     kept_beside(kind, one.id, .Some(set.clone()))?
     Working.wrote(Done { n, kind: kind.name.clone(), record: uuid(one.uid)?, was: .Some(was.clone()), now: .Some(now.clone()), rule: w.rule.clone() })
