@@ -541,10 +541,8 @@ if (there.has("mailed")) {
 // Up to here it is what came along. The way back takes what was written after it.
 if (tables.has("self")) insert("self", ["name", "value"]).run("moved", JSON.stringify({ act: now.query<{ n: number }, []>("SELECT max(id) AS n FROM act").get()!.n }))
 
-// The program goes by these two when it asks whether it has brought its book already, and what the company has made of it. Without them it does both when it
-// first starts with the file.
-if (tables.has("self")) now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
-if (tables.has("once")) now.run("DELETE FROM once WHERE name GLOB 'book *'")
+// The program goes by these when it asks whether it has brought its book already, and what the company has made of it. Without them it brings the book and looks for itself.
+now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.
 const folder = flag("files"), PART = 1_048_576, bytes_wrong: string[] = []

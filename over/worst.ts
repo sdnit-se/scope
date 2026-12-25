@@ -84,7 +84,7 @@ const KNOWN: RegExp[] = [...(process.argv.includes("--as-far-as-it-goes") ? [/^ 
 const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
 
 // It takes some minutes to make the company, so it is kept for the next time.
-const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-worst`, company = `${kept}/${new Bun.CryptoHasher("sha1").update([seed, times, flag("areas", ""), flag("steps", ""), book.commit, "3"].join()).digest("hex").slice(0, 12)}.dump`
+const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-worst`, company = `${kept}/${new Bun.CryptoHasher("sha1").update([seed, times, flag("areas", ""), flag("steps", ""), book.commit, "4"].join()).digest("hex").slice(0, 12)}.dump`
 async function made() {
   await pair.begin()
   const one = (await said([t.stand, "company"])).split("\n")
@@ -94,11 +94,21 @@ async function made() {
     if (got.status !== 200) throw new Error(JSON.stringify(got.body))
   }
   const types = new Types(await said([`${built}/scope`, "types"])), chance = new Chance(seed)
-  for (const area of flag("areas", "ground,signin,customers,files,forms,intake,mailbox,mailings,recruitment,many,activity,kleer,designer,gmail,sorting").split(",").filter((one) => book.areas[one])) {
+  for (const area of flag("areas", "ground,shape,signin,customers,files,forms,intake,mailbox,mailings,recruitment,many,activity,kleer,designer,gmail,sorting").split(",").filter((one) => book.areas[one])) {
     const work = new Work(chance, pair.old, book, types, area); await work.looks()
     const take = async (it: Parameters<Pair["does"]>[0]) => { const came = await pair.does(it); if (came.lines?.length) work.learns(came.lines as never, it.who) }
     for (const flow of flows[area] ?? []) for (const it of await flow(work)) await take(it)
     for (let i = 0; i < Number(flag("steps", "40")); i++) { const it = await work.change(work.who()); if (it) await take(it) }
+  }
+  // What a company makes of the book: a field of its own with something in it, a choice more, another word for a field, and a right that somebody has changed.
+  {
+    const own = (n: number) => `0c0d0e0f-0000-4000-8aaa-${String(n).padStart(12, "0")}`, puts = async (who: string, change: object) => { const came = await pair.does({ who, call: { steps: [{ do: "change", with: { changes: [change] } }] } }); if (came.old?.status !== 200) throw new Error(`${JSON.stringify(change)}: ${JSON.stringify(came.old?.body)}`) }
+    const one = async (kind: string, where: object, fields: string[]) => (await pair.old.must<{ rows: any[] }>("scope", "find", { kind, where, fields, limit: 1 })).rows[0]
+    await puts("owner", { kind: "field", id: own(1), make: true, set: { kind: "company", name: "c_boat", words: "Båt", type: "text" } })
+    await puts("owner", { kind: "company", id: (await one("company", { field: "name", empty: false }, [])).id, set: { c_boat: "Vega 27" } })
+    const sort = await one("field", { all: [{ field: "kind", is: ["company"] }, { field: "name", is: ["sort"] }] }, ["choices"]); await puts("owner", { kind: "field", id: sort.id, set: { choices: [...sort.choices, { is: "c_harbour", words: "Hamn" }] } })
+    await puts("owner", { kind: "field", id: (await one("field", { all: [{ field: "kind", is: ["company"] }, { field: "name", is: ["city"] }] }, [])).id, set: { words: "Hemort" } })
+    const right = await one("rights", { all: [{ field: "role", is: ["looks"] }, { field: "kind", is: ["company"] }] }, ["may"]); if (right) await puts("owner", { kind: "rights", id: right.id, set: { may: ["see", "change"] } }); else await puts("owner", { kind: "rights", id: own(2), make: true, set: { role: "looks", kind: "company", may: ["see", "change"] } })
   }
   // Whoever was signed in goes on, and nobody could tell from the database by what.
   mkdirSync(kept, { recursive: true }); writeFileSync(`${company}.heads`, JSON.stringify([...pair.old.heads]))
