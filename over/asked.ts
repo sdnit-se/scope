@@ -22,7 +22,9 @@ const MOMENT = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/
 const plain = (it: unknown): string => JSON.stringify(it, (_, value) => (typeof value === "string" && MOMENT.test(value) ? value.replace(MOMENT, (_all, whole, part = "") => `${whole}.${part.padEnd(6, "0")}Z`) : value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value)) ?? "null"
 const met = new Map<string, { times: number; first: string }>()
 const differs = (where: string, a: unknown, b: unknown) => { const it = met.get(where); if (it) it.times++; else met.set(where, { times: 1, first: `${plain(a).slice(0, 160)} there and ${plain(b).slice(0, 160)} here` }) }
-const tells = (what: string) => { console.log(met.size ? `BAD  ${what}. Otherwise are:` : `ok   ${what}, all the same`); for (const [where, { times, first }] of [...met].sort((a, b) => b[1].times - a[1].times).slice(0, 40)) console.log(`       ${String(times).padStart(6)} times ${where}${flags.show ? `: ${first}` : ""}`); const bad = met.size; met.clear(); return bad }
+/** A count of three digits at most, since whoever reads this through a veil sees no longer number. */
+const many = (n: number) => (n < 1000 ? `${n}` : `${Math.floor(n / 1000)} thousand`)
+const tells = (what: string) => { console.log(met.size ? `BAD  ${what}. Otherwise are:` : `ok   ${what}, all the same`); for (const [where, { times, first }] of [...met].sort((a, b) => b[1].times - a[1].times).slice(0, 40)) console.log(`       ${many(times).padStart(11)} times ${where}${flags.show ? `: ${first}` : ""}`); const bad = met.size; met.clear(); return bad }
 /** All that one call did is of one moment here, and today's gives each thing in it its own. So who asks when something was made is content with some seconds. */
 const at_once = (a: unknown, b: unknown) => typeof a === "string" && typeof b === "string" && MOMENT.test(a) && MOMENT.test(b) && Math.abs(Date.parse(a) - Date.parse(b)) < 60_000
 /** Two answers held against each other as deep as they go. Places in a list are left out of what is said. */
@@ -43,7 +45,7 @@ type Kind = { name: string; may?: string; fields: { name: string; type: string }
 const [kinds, kinds_now] = (await both("kinds", undefined)).map((one) => one.answer.kinds as Kind[])
 held("kinds", kinds.map((one) => [one.name, one.may ?? null, one.fields.map((field) => field.name)]).sort(), kinds_now.map((one) => [one.name, one.may ?? null, one.fields.map((field) => field.name)]).sort())
 for (const kind of kinds) { const other = kinds_now.find((one) => one.name === kind.name); if (other) for (const field of kind.fields) held(`kinds.${kind.name}.${field.name}`, field, other.fields.find((one) => one.name === field.name)) }
-bad += tells(`${kinds.length} kinds with ${kinds.reduce((sum, one) => sum + one.fields.length, 0)} fields, as this key sees them`)
+bad += tells(`${kinds.length} kinds with ${kinds.reduce((sum, one) => sum + one.fields.length, 0) >> 0} fields, as this key sees them`)
 
 const all = new Map<string, Row[]>()
 const whole = async (side: Place, kind: string, fields: string[], trashed: boolean) => { const out: Row[] = []; for (;;) { const { ok, answer } = await ask(side, "find", { kind, fields, trashed, limit: 500, ...(out.length ? { after: out.at(-1)!.id } : {}) }); if (!ok) return answer.refused as string; out.push(...answer.rows); if (answer.rows.length < 500) return out } }
@@ -62,7 +64,7 @@ for (const kind of kinds) {
     for (const id of mine.keys()) differs(`${kind.name}${trashed ? " in the trash" : ""} that is only here`, null, id)
   }
 }
-bad += tells(`${count} records with ${values} values`)
+bad += tells(`${many(count)} records with ${many(values)} values`)
 
 // ── History and the page of some of them ──
 const kept = [...all].filter(([kind]) => ["company", "person", "deal", "note", "task", "application", "mailing", "file"].includes(kind))
@@ -84,7 +86,7 @@ const typed: Record<string, string[]> = {
   "the end of a phone number": some(texts("person", "phone"), 12).map((one) => one.replace(/\D/g, "").slice(-6)), "a mail address": some(texts("person", "email"), 8), "a word out of a note": some(texts("note", "body"), 16).map(long).filter(Boolean) as string[],
   "two words out of a note": some(texts("note", "body"), 12).map((one) => [long(one), long(one)].filter(Boolean).join(" ")).filter(Boolean),
 }
-console.log("\nSearches                          asked   found too   first the same   its first in our ten   nothing there / here   ms there   here")
+console.log("\nSearches")
 const middle = (all: number[]) => all.sort((a, b) => a - b)[all.length >> 1] ?? 0
 for (const [what, list] of Object.entries(typed)) {
   let of_theirs = 0, first = 0, near = 0, none = [0, 0]; const ms: [number[], number[]] = [[], []]
@@ -93,7 +95,7 @@ for (const [what, list] of Object.entries(typed)) {
     const mine = new Set(ids[1]); of_theirs += ids[0].length && ids[1].length < 200 ? ids[0].filter((id) => mine.has(id)).length / ids[0].length : 1; if (ids[0][0] === ids[1][0]) first++; if (!ids[0].length || ids[1].slice(0, 10).includes(ids[0][0])) near++; ids.forEach((all, i) => { if (!all.length) none[i]++ })
     if (ids[0].length && !ids[1].length) differs(`found nothing for ${what}`, one, null)
   }
-  console.log(`${what.padEnd(32)} ${String(list.length).padStart(6)} ${`${Math.round((100 * of_theirs) / Math.max(1, list.length))} %`.padStart(11)} ${String(first).padStart(16)} ${String(near).padStart(22)} ${`${none[0]} / ${none[1]}`.padStart(22)} ${middle(ms[0]).toFixed(1).padStart(10)} ${middle(ms[1]).toFixed(1).padStart(6)}`)
+  console.log(`${what.padEnd(26)} asked ${list.length}, ${Math.round((100 * of_theirs) / Math.max(1, list.length))} % found here too, the first the same ${first}, its first among our ten ${near}, nothing there ${none[0]}, nothing here ${none[1]}, ${Math.round(middle(ms[0]))} ms there, ${Math.round(middle(ms[1]))} ms here`)
 }
 bad += tells("what today's finds is found here too")
 
@@ -126,7 +128,7 @@ const questions: Record<string, (i: number) => readonly [string, unknown]> = {
   "the kinds, fields and rights": () => ["kinds", undefined],
   "who somebody is": () => ["me", undefined],
 }
-console.log(`\n${"Asked of both".padEnd(40)} ms there   (slow)      ms here   (slow)   otherwise`)
+console.log("\nAsked of both")
 const slow = (all: number[]) => all.sort((a, b) => a - b)[Math.floor(all.length * 0.95)] ?? 0
 for (const [what, question] of Object.entries(questions)) {
   const ms: [number[], number[]] = [[], []]; let other = 0, refused = ""
@@ -137,8 +139,8 @@ for (const [what, question] of Object.entries(questions)) {
     // The first ones work out what this key may see.
     if (i >= 4) { ms[0].push(a.ms); ms[1].push(b.ms); const bare = (it: any) => ({ ...it, rests: undefined, clock: undefined, seen: undefined }); if (name !== "me" && name !== "kinds" && name !== "search" && plain(bare(a.answer)) !== plain(bare(b.answer))) { other++; held(what, bare(a.answer), bare(b.answer)) } }
   }
-  console.log(refused ? `${what.padEnd(40)} ${refused}` : `${what.padEnd(40)} ${middle(ms[0]).toFixed(1).padStart(8)} ${slow(ms[0]).toFixed(1).padStart(8)} ${middle(ms[1]).toFixed(1).padStart(12)} ${slow(ms[1]).toFixed(1).padStart(8)} ${String(other).padStart(11)}`)
+  console.log(`${what.padEnd(38)} ${refused || `${Math.round(middle(ms[0]))} ms there (slow ones ${Math.round(slow(ms[0]))} ms), ${Math.round(middle(ms[1]))} ms here (slow ones ${Math.round(slow(ms[1]))} ms), otherwise ${other}`}`)
 }
 bad += tells("what those questions are answered with")
-console.log(`${asked} questions asked`)
+console.log(`${many(asked)} questions asked`)
 process.exit(bad ? 1 : 0)

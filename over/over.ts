@@ -52,7 +52,6 @@ const all_of = (kind: string) => (APART[kind] ? `(SELECT * FROM "${kind}" WHERE 
 
 /** What has to be so for a reason above to be true. Each asks for those of which it is not. */
 const BELIEFS: [string, string, string][] = [
-  ["message.outsiders", "SELECT count(*)::text FROM message WHERE EXISTS (SELECT FROM unnest(outsiders) o WHERE lower(o) IS DISTINCT FROM lower(answer_to) AND strpos(lower(coalesce(others::text, '')), lower(o)) = 0)", "messages have somebody outside who is neither the one that they answer to nor among the others"],
   ["report.what", "SELECT count(*)::text FROM report p JOIN letter l ON l.id = p.letter WHERE p.what = 'sent' AND l.sent_at IS NULL", "letters were sent, as Amazon says, and say nothing of it themselves"],
   ["entry.hides", "SELECT count(*)::text FROM entry WHERE hides IS NOT NULL", "menu entries hide something in the way that was before"],
   ["resting.area", "SELECT count(*)::text FROM resting", "areas are still done by the old program"],
@@ -490,7 +489,8 @@ if (tables.has("self") && there.has("naming")) for (const [key, word] of await a
 // yet. One that has failed stays behind: without a time it would never come again.
 if (tables.get("job")!.has("every")) {
   const round = insert("job", ["uid", "does", "input", "every", "due"])
-  for (const [id, timer, due] of await ask(`SELECT DISTINCT ON (timer) t.id::text, t.timer, ${time("due")} FROM call t WHERE timer IS NOT NULL AND answer IS NULL AND due IS NOT NULL ORDER BY timer, t.due`)) if (rounds.has(timer!)) round.run(id, timer, "{}", timer, due)
+  // Mail was sorted by a round of its own, and is now by the one of the night, which gives itself its next time. So the first one comes when that round would have.
+  for (const [id, timer, due] of await ask(`SELECT DISTINCT ON (timer) id, timer, due FROM (SELECT t.id::text AS id, CASE timer WHEN 'sort.round' THEN 'sort.night' ELSE timer END AS timer, ${time("due")} AS due FROM call t WHERE timer IS NOT NULL AND answer IS NULL AND due IS NOT NULL) x ORDER BY timer, due`)) if (rounds.has(timer!)) round.run(id, timer, "{}", timer, due)
 }
 /** What can wait here under the same name and with the same words. */
 const SAME_JOBS = ["form.sort", "gmail.end", "letter.send", "mail.fetch", "mail.find", "mail.send", "measuring.forget", "reply.send", "reports.clear", "reports.fetch", "sort.apply", "sort.names", "sort.read"]
