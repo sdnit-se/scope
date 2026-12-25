@@ -600,7 +600,7 @@ priv fn guard_of(s: Shape, c: Caller, kind: AKindHere) -> str {
 }
 
 /// How the record `o` that a field leads to is called, and whether the caller may see it: both empty when they see none of its kind. One that leads to any kind can be
-/// asked about these `only`.
+/// asked about these `only`. The `+` keeps SQLite from going by the kind, where it reads every record of a kind to find the few whose numbers it has.
 priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, only: Option<Vec<str>> = .None) -> (str, str) {
     if !(field.holds is .Link | .Any | .Links) {
         let other = shown_word(field.shown, "or")
@@ -610,7 +610,7 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
     if field.links is .Some(to_kind) {
         let (Some(at), Some(there)) = (c.sights.find_index({ one => one.kind == to_kind }), s.kind(to_kind)) else { return ("", "") }
         let guard = if !c.is_scope && there.on().len() == 1 { open_record(s, c, "o") } else { guard_of(s, c, there) }
-        return (called_in_sql(s, there, c.sights[at].sees), "NOT o.trashed AND o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
+        return (called_in_sql(s, there, c.sights[at].sees), "NOT o.trashed AND +o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
     }
     let named: Vec<str> = []
     for sight in c.sights {
@@ -620,7 +620,7 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
         if called != "o.name" { named.push("WHEN '${sight.kind}' THEN $called") }
     }
     let seen = std.text.join(["'${one.kind}'" for one in c.sights if only.is_none() || (only ?? []).contains(one.kind)], ", ")
-    let open = "NOT o.trashed AND o.kind IN ($seen) AND ${open_record(s, c, "o")}"
+    let open = "NOT o.trashed AND +o.kind IN ($seen) AND ${open_record(s, c, "o")}"
     ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", open)
 }
 
