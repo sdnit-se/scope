@@ -677,7 +677,7 @@ pub fn Field.kept_as_json(f: Field) -> sql.Query {
     let at = f.at()
     match f.holds {
         .Flag => sql"CASE $at WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END",
-        .Money => sql"CASE WHEN $at IS NULL THEN 'null' ELSE json_object('amount', iif($at % 100 = 0, $at / 100, $at / 100.0), 'currency', ${f.currency()}) END",
+        .Money => f.sum_as_json(),
         // What somebody has emptied is an empty list, and what nobody has ever filled in is nothing. Whoever filters takes both for empty.
         .Choices | .Emails | .Phones | .Data => sql"coalesce($at, 'null')",
         .Secret => sql"iif($at IS NULL, 'null', 'true')",
@@ -685,6 +685,22 @@ pub fn Field.kept_as_json(f: Field) -> sql.Query {
         .Id => sql"json_quote(r.uid)",
         _ => sql"json_quote(${if f.called.is_empty() { at } else { sql"(${sql.frag(f.called)})" }})",
     }
+}
+
+/// An amount stands in this four times, so it is worked out once beforehand, or a list of a hundred with seven sums would look
+/// up three thousand rows. One that stands in a table of its own is there with its currency.
+priv fn Field.sum_as_json(f: Field) -> sql.Query {
+    let column = "SELECT x.\"${f.name}\" FROM "
+    let both = match f.formula {
+        .Some(text) if text.starts_with(column) => {
+            sql.frag("SELECT x.\"${f.name}\" AS v, x.\"${f.name}_in\" AS c FROM ${text[column.len()..]}")
+        },
+        _ => sql"SELECT ${f.at()} AS v, ${f.currency()} AS c",
+    }
+    sql"""
+        coalesce((SELECT json_object('amount', iif(v % 100 = 0, v / 100, v / 100.0), 'currency', c)
+          FROM ($both) WHERE v IS NOT NULL), 'null')
+        """
 }
 
 /// The formula of a field that holds the records of `kind` whose `link` leads here, such as the people of a company.
