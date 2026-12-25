@@ -52,11 +52,11 @@ const MEMBERS = [0, 1, 2, 3, 4].map((n) => id("001", n)), plain = (text: string)
 if (small !== "small") {
   const places = ["Fjällnäs", "Hamnvik", "Kungsängen", "Långholmen", "Mörkö", "Nybro", "Rödluvan", "Sandhamn", "Trosa", "Utö", "Vassvik", "Ystad", "Ängsö", "Öland", "Brunnsvik", "Dalarö", "Ekerö", "Furuvik", "Gränna", "Holmsund"], trades = ["Kraft", "Fastigheter", "Transport", "System", "Butiker", "Omsorg", "Mekanik", "Förlag", "Försäkring", "Bageri", "Kommun", "Skolor"]
   const names = [...new Set(given.filter((one) => one.kind === "company").map((one) => one.set.name as string)), ...places.flatMap((place) => trades.map((trade) => `${place} ${trade} AB`))].slice(0, 380), had = 140
-  await makes(admin, names.slice(had).map((name, n) => ({ kind: "company", id: id("00c", had + n), make: true, set: { name, domain: `${plain(name.replace(/ AB$/, ""))}.example.test`, city: one_of(["Umeå", "Växjö", "Falun", "Visby", "Kalmar", "Luleå"]), country: "Sweden", owner: one_of([...MEMBERS.slice(1, 3), null]), customer: one_of(of("company", "customer")), sort: one_of([...of("company", "sort"), null]) } })))
+  await makes(admin, names.slice(had).map((name, n) => ({ kind: "company", id: id("00c", had + n), make: true, set: { name, domain: `${plain(name.replace(/ AB$/, ""))}.example.test`, city: one_of(["Umeå", "Växjö", "Falun", "Visby", "Kalmar", "Luleå"]), country: "Sweden", owner: one_of([...MEMBERS.slice(1, 3), MEMBERS[4], null]), customer: one_of(of("company", "customer")), sort: one_of([...of("company", "sort"), null]) } })))
   const first = ["Aina", "Bertil", "Cecilia", "David", "Elsa", "Fredrik", "Gun", "Henrik", "Inga", "Johan", "Klara", "Linus", "Maja", "Noel", "Olivia", "Per", "Rebecka", "Simon", "Tyra", "Viktor"], last = ["Dalgren", "Eklund", "Forsman", "Grahn", "Hallberg", "Isaksson", "Jonsäter", "Källman", "Lundin", "Moberg", "Nyman", "Olin", "Palm", "Rosén", "Sandell", "Törnkvist", "Uhlin", "Viklund", "Wester", "Åhman", "Ödman", "Öberg", "Ström", "Zetterdal"]
   await makes(admin, Array.from({ length: 470 }, (_, n) => { const given = first[n % 20]!, family = last[Math.floor(n / 20)]!, at = had + (n % (names.length - had)); return { kind: "person", id: id("00b", 800 + n), make: true, set: { given, family, email: `${plain(given)}.${plain(family)}@${plain(names[at]!.replace(/ AB$/, ""))}.example.test`, phone: `+4670${3_000_000 + n * 37}`, company: id("00c", at), title: one_of(["IT-chef", "Inköpare", "VD", "Driftansvarig", "Ekonomichef", "Projektledare", "Upphandlare"]), known_as: ["customer"] } } }))
   const jobs = ["Nytt nätverk", "Förlängning", "Migrering", "Drift", "Säkerhetsgranskning", "Förstudie"]
-  await makes(seller, Array.from({ length: 62 }, (_, n) => { const at = dice(names.length); return { kind: "deal", id: id("00d", 90 + n), make: true, set: { name: `${one_of(jobs)} ${names[at]!.replace(/ AB$/, "")}`, amount: { amount: 25_000 * (1 + dice(60)), currency: "SEK" }, company: id("00c", at), stage: one_of(["qualification", "meeting", "proposal", "negotiation", "won", "lost"]), sort: one_of(["consulting", "recruitment"]), owner: one_of(MEMBERS.slice(1, 3)), closes: day(dice(200) - 60).slice(0, 10) } } }))
+  await makes(seller, Array.from({ length: 62 }, (_, n) => { const at = dice(names.length); return { kind: "deal", id: id("00d", 90 + n), make: true, set: { name: `${one_of(jobs)} ${names[at]!.replace(/ AB$/, "")}`, amount: { amount: 25_000 * (1 + dice(60)), currency: "SEK" }, company: id("00c", at), stage: one_of(["qualification", "meeting", "proposal", "negotiation", "won", "lost"]), sort: one_of(["consulting", "recruitment"]), owner: one_of([...MEMBERS.slice(1, 3), MEMBERS[4]]), closes: day(dice(200) - 60).slice(0, 10) } } }))
   const talk = ["Vi gick igenom läget och kom överens om nästa steg.", "De har en upphandling på gång efter sommaren och vill ha två konsulter på plats direkt.", "Budgeten är inte klar än. Hör av dig igen när kvartalet är stängt.", "Nöjda med leveransen hittills, men svarstiderna i ärendesystemet är för långa.", "Fick en rundtur i lokalerna och träffade hela driftgruppen.", "De jämför oss med två andra. Priset avgör inte ensamt, sade de.", "Skicka referenser från något liknande uppdrag senast på fredag.", "Kontraktet löper ut vid årsskiftet och de vill förlänga med ett år.", "Ny på posten sedan i våras och vill gärna ses över en lunch."], sums = ["Samtal", "Möte", "Lunch", "Avstämning", "Uppföljning", "Anteckning"]
   const notes: Change[] = [], links: Change[] = []
   for (let n = 0; n < 6_200; n++) {
@@ -66,8 +66,11 @@ if (small !== "small") {
     links.push({ kind: "about", id: id("016", 100_000 + n * 2), make: true, set: { item, target: id("00c", at) } })
     if (n % 2) links.push({ kind: "about", id: id("016", 100_001 + n * 2), make: true, set: { item, target: id("00b", at < had ? 132 + (at % 600) : 800 + ((at - had) % 470)) } })
   }
-  for (const [n, who] of [seller, colleague, recruiter].entries()) await makes(who, notes.filter((_, i) => i % 3 === n))
+  for (const [n, who] of [seller, colleague, admin].entries()) await makes(who, notes.filter((_, i) => i % 3 === n))
   await makes(seller, links)
+  // The owner has things to do too.
+  await makes(owner, Array.from({ length: 24 }, (_, n) => ({ kind: "task", id: id("00a", 1_000 + n), make: true, set: { title: `${one_of(["Ring", "Skicka offert till", "Boka möte med", "Följ upp", "Förbered besök hos"])} ${names[n * 5]!.replace(/ AB$/, "")}`, body: one_of(talk), state: one_of(["todo", "todo", "doing", "done"]), owner: MEMBERS[4], due: day(n - 5, 7 + (n % 9)) } })))
+  await makes(owner, Array.from({ length: 24 }, (_, n) => ({ kind: "about", id: id("016", 200_000 + n), make: true, set: { item: id("00a", 1_000 + n), target: id("00c", n * 5) } })))
   // Deals go a long way before they are won, and that is what a timeline tells.
   for (const stage of ["qualification", "meeting", "proposal"]) await makes(colleague, given.filter((one) => one.kind === "deal").slice(0, 60).map(({ id }) => ({ kind: "deal", id, set: { stage } })))
   await makes(seller, given.filter((one) => one.kind === "deal").slice(0, 60).map(({ id, set }) => ({ kind: "deal", id, set: { stage: set.stage } })))
@@ -89,7 +92,7 @@ if (small !== "small") {
   for (let n = 0; n < 160; n++) { const at = n % 8 ? dice(names.length) : n % 40, what = one_of(["Offert", "Ramavtal", "Kravlista", "Beställning", "Protokoll"]); send(one_of([seller, colleague]), `${what} ${names[at]!.replace(/ AB$/, "")}.pdf`, id("00c", at), paper(`${what} ${2023 + dice(4)}-${100 + n}`, names[at]!)) }
   for (let n = 0; n < 72; n++) { const { set } = given.find((one) => one.kind === "person" && one.id === id("00b", 60 + n))!, called = `${set.given} ${set.family}`; send(recruiter, `CV ${called}.pdf`, id("00b", 60 + n), pdf(called, [`${set.title ?? ""}`, "", "Erfarenhet", "", ...Array.from({ length: 30 }, (_, i) => (i % 6 === 0 ? `${2024 - i / 6} - ${one_of(names)}` : `   ${one_of(jobs)} och ${one_of(jobs).toLowerCase()}`))], undefined)) }
   // Some that are large, so that a file goes and comes in many parts.
-  for (let n = 0; n < 3; n++) send(seller, `Presentation ${names[n]}.pdf`, id("00c", n), pdf(`Presentation för ${names[n]}`, talk, points(1_800, 1_200)))
+  for (let n = 0; n < 3; n++) send(seller, `Presentation ${names[n]}.pdf`, id("00c", n), pdf(`Presentation för ${names[n]}`, talk, points(n, 1_800, 1_200)))
   for (let n = 0; n < 24; n++) work.push(async () => {
     const note = id("00e", 1_000 + n * 11), picture = await sends(seller, "besök.png", note, view(n))
     await act(seller)("change", { changes: [{ kind: "note", id: note, set: { heading: `Besök hos ${names[n]!.replace(/ AB$/, "")}`, body: `Vi blev visade runt hela förmiddagen.\n\n![](/file/${picture})\n\n${one_of(talk)}`, happened: day(-n - 1, 10) } }, { kind: "about", id: crypto.randomUUID(), make: true, set: { item: note, target: id("00c", n) } }] })
@@ -100,4 +103,17 @@ if (small !== "small") {
 }
 // Pages and lists are arranged by whoever works there, since a key has none of its own.
 await arrange(act(admin))
+// What everybody opens first stands above that, and each kind has a sign of its own.
+const SIGNS = { company: "BuildingSkyscraper", person: "User", deal: "TargetArrow", task: "Checkbox", note: "Notes", opening: "Briefcase", application: "FileText", list: "ListDetails", dashboard: "LayoutDashboard", form: "Forms", file: "Paperclip" }
+const { rows: kinds } = await act(admin)("find", { kind: "kind", fields: ["name"], limit: 200 })
+await act(admin)("change", { changes: kinds.filter((one: any) => one.name in SIGNS).map((one: any) => ({ kind: "kind", id: one.id, set: { icon: `Icon${SIGNS[one.name as keyof typeof SIGNS]}` } })) })
+const ALL: [string, string, string[], object?][] = [
+  ["Alla företag", "company", ["name", "domain", "owner", "customer", "city", "latest"]], ["Alla personer", "person", ["name", "company", "title", "email", "phone"]],
+  ["Alla affärer", "deal", ["name", "company", "owner", "amount", "closes"], { looks: "board", groups: { by: "stage", shown: ["qualification", "meeting", "proposal", "negotiation", "won", "lost"] } }],
+  ["Alla uppgifter", "task", ["title", "about", "due", "state", "owner"]], ["Alla anteckningar", "note", ["title", "about", "sort", "happened", "made_by"]], ["Jobb", "opening", ["name", "state", "company", "owner"]], ["Ansökningar", "application", ["name", "stage", "opening", "person", "owner"]],
+]
+const order: Record<string, string[]> = { task: ["due"], note: ["-happened"], deal: [] }
+await act(admin)("change", { changes: ALL.flatMap(([name, kind, columns, more], place) => { const view = crypto.randomUUID(); return [{ kind: "view", id: view, make: true, set: { name, looks: "table", ask: { kind, order: order[kind] ?? ["name"] }, columns: columns.map((field) => ({ field, width: 180 })), place, ...more } }, { kind: "entry", id: crypto.randomUUID(), make: true, set: { target: view, place } }] }) })
+const { rows: views } = await act(admin)("find", { kind: "view", fields: ["looks"], limit: 200 })
+await act(admin)("change", { changes: views.map((one: any) => ({ kind: "view", id: one.id, set: { icon: one.looks === "board" ? "IconLayoutKanban" : "IconList" } })) })
 console.log("and it is arranged as one that has worked here for years")

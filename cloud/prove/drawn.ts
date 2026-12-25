@@ -13,12 +13,19 @@ const COLOURS: [number, number, number][] = [[62, 99, 221], [18, 165, 148], [214
 const colour = (n: number) => COLOURS[n % COLOURS.length]!, light = ([r, g, b]: number[], by: number): [number, number, number] => [r! + (255 - r!) * by, g! + (255 - g!) * by, b! + (255 - b!) * by]
 /** Somebody's head and shoulders before a wall. */
 export const face = (n: number) => png(192, 192, (x, y) => (Math.hypot(x - 96, y - 76) < 38 ? light(colour(n + 6), 0.75) : Math.hypot((x - 96) / 1.25, y - 190) < 62 ? colour(n) : light(colour(n + 3), 0.7 + y / 1200)))
-/** A view from the water, as one takes on a visit. */
-export const view = (n: number, wide = 1200, high = 800) => png(wide, high, (x, y) => {
-  const hills = high * (0.55 + 0.08 * Math.sin(x / 170 + n) + 0.04 * Math.sin(x / 47 + n * 2)), grain = ((x * 7919 + y * 104729 + n) % 13) - 6
-  const [r, g, b] = Math.hypot(x - wide * (0.2 + (n % 5) * 0.15), y - high * 0.22) < 60 ? [255, 236, 180] : y < hills ? light(colour(n), 0.85 - (y / hills) * 0.4) : y < high * 0.72 ? light([30, 70, 50], (y - hills) / high) : light([40, 90, 140], 0.25 + 0.15 * Math.sin(y / 6 + x / 90))
+const scene = (n: number, wide: number, high: number, grainy: () => number) => (x: number, y: number) => {
+  const by = wide / 1200, hills = high * (0.55 + 0.08 * Math.sin(x / by / 170 + n) + 0.04 * Math.sin(x / by / 47 + n * 2)), grain = grainy()
+  const [r, g, b] = Math.hypot(x - wide * (0.2 + (n % 5) * 0.15), y - high * 0.22) < 60 * by ? [255, 236, 180] : y < hills ? light(colour(n), 0.85 - (y / hills) * 0.4) : y < high * 0.72 ? light([30, 70, 50], (y - hills) / high) : light([40, 90, 140], 0.25 + 0.15 * Math.sin(y / by / 6 + x / by / 90))
   return [r!, g!, b!].map((one) => Math.max(0, Math.min(255, one + grain))) as [number, number, number]
-})
+}
+/** A view from the water, as one takes on a visit. */
+export const view = (n: number, wide = 1200, high = 800) => png(wide, high, scene(n, wide, high, () => 0))
+/** The same as points for a paper, with so much grain that nothing makes it much smaller. */
+export const points = (n: number, wide: number, high: number): [number, number, Uint8Array] => {
+  const all = new Uint8Array(wide * high * 3), at = scene(n, wide, high, () => Math.random() * 24 - 12)
+  for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) all.set(at(x, y), (y * wide + x) * 3)
+  return [wide, high, all]
+}
 
 /** A paper with a heading and lines on as many pages as it takes, and a picture on the first when there is one: `[wide, high, points]`. */
 export const pdf = (title: string, lines: string[], picture?: [number, number, Uint8Array]) => {
@@ -37,5 +44,3 @@ export const pdf = (title: string, lines: string[], picture?: [number, number, U
   out.push(Buffer.from(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((one) => `${`${one}`.padStart(10, "0")} 00000 n \n`).join("")}trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${size}\n%%EOF\n`))
   return Buffer.concat(out)
 }
-/** Points for a large picture in a paper, which nothing makes much smaller. */
-export const points = (wide: number, high: number): [number, number, Uint8Array] => { const all = new Uint8Array(wide * high * 3); for (let i = 0; i < all.length; i++) all[i] = 150 + 60 * Math.sin(i / wide / 40) + Math.random() * 45; return [wide, high, all] }
