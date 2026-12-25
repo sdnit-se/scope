@@ -7,7 +7,7 @@ export const shown = (value: unknown, most = 600) => { const text = typeof value
 
 /** What makes two differences the same one, found by other steps. */
 export const mark = (step: Step | string, one: Difference) => {
-  const does = typeof step === "string" ? step : step.call ? [...new Set(step.call.steps.map((it) => it.do))].join(" ") : step.visit ? `${step.visit.method} ${step.visit.path.replace(/[0-9a-f-]{36}|[A-Za-z0-9_-]{24,}/g, "…").replace(/\?.*/, "")}` : step.signs ? "somebody signs in" : step.world ? `the world: ${step.world.path}` : "time"
+  const does = typeof step === "string" ? step : step.call ? [...new Set(step.call.steps.map((it) => (/^(find|total)$/.test(it.do) ? `${it.do} ${(it.with as { kind?: string } | undefined)?.kind ?? ""}` : it.do)))].join(" ") : step.visit ? `${step.visit.method} ${step.visit.path.replace(/[0-9a-f-]{36}|[A-Za-z0-9_-]{24,}/g, "…").replace(/\?.*/, "")}` : step.signs ? "somebody signs in" : step.world ? `the world: ${step.world.path}` : "time"
   const where = one.at.replace(/\d+/g, "").replace(/\.+/g, "."), said = where === "sentence" || where === "status" ? `${shown(one.old, 60)} ${shown(one.new, 60)}`.replace(/[0-9a-f-]{36}/g, "…") : ""
   return `${does} · ${where} · ${one.why ?? ""}${said}${one.of ? ` [${one.of}]` : ""}`
 }
