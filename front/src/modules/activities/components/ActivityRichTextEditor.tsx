@@ -9,6 +9,7 @@ import { tipTapDocumentToMarkdown } from 'twenty-shared/utils';
 import { useToast } from 'twenty-ui/components/feedback';
 import { useDebouncedCallback } from 'use-debounce';
 
+import { isAllSaid } from '@/activities/isAllSaid';
 import {
   forget,
   plainOf,
@@ -54,7 +55,7 @@ const StyledEditor = styled.div`
 /** How long after a key the words may wait before the browser keeps them. */
 const KEPT_AFTER = 250;
 
-/** The text the way the editor keeps it, or as plain text with marks when nothing but that was written. */
+/** The text the way the editor keeps it, or as plain text with marks when that says all of it. */
 const textOf = (one: { blocks?: string; body?: string } | Row) =>
   String(one.blocks || one.body || '');
 
@@ -125,26 +126,28 @@ const Writing = ({ kind: name, row, onLeave }: WritingProps) => {
 
   const keep = useDebouncedCallback(
     (editor: Editor) => {
-      const blocks = serializeJsonContentAsAdvancedTextEditorDocument(
-        getStorableEditorDocument(editor),
-      );
-      if (blocks === last.current) return;
+      const document = getStorableEditorDocument(editor);
+      const whole = serializeJsonContentAsAdvancedTextEditorDocument(document);
+      const body = tipTapDocumentToMarkdown(whole);
+      const blocks = isAllSaid(editor, document, body) ? '' : whole;
+      const text = textOf({ blocks, body });
+      if (text === last.current) return;
       // The words are safe without this, and a file that stays is only one too many in the list.
-      keepWithText(last.current, blocks, id).catch(() => undefined);
-      ownFiles(last.current, blocks, id)
+      keepWithText(last.current, text, id).catch(() => undefined);
+      ownFiles(last.current, text, id)
         .then((own) => {
           if (own.size > 0 && !editor.isDestroyed) pointTo(editor, own);
         })
         .catch(() => undefined);
-      last.current = blocks;
-      written.current.add(blocks);
+      last.current = text;
+      written.current.add(text);
       const words = wordsOf(id)?.words;
       write({
         from: from.current,
         ...words,
         id: words?.id ?? id,
         kind: name,
-        body: tipTapDocumentToMarkdown(blocks),
+        body,
         blocks,
         made: true,
       });

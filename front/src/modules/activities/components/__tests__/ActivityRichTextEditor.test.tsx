@@ -225,3 +225,69 @@ it('has a picture of its own for one that was copied from another text, and leav
     if (kind === 'file' && trash !== undefined)
       expect(where).toMatchObject({ all: [{}, { field: 'on', is: row.id }] });
 });
+
+describe('what is kept of a text', () => {
+  const saved = async (note: Awaited<ReturnType<typeof open>>) => {
+    // What was typed in the note of another test may be sent only now.
+    const its = () => note.heard.filter(({ id }) => id === note.row.id);
+    await waitFor(() => expect(its()).not.toEqual([]), { timeout: 5_000 });
+
+    return its().at(-1)?.set;
+  };
+
+  it('is its words alone when they say all of it, and it goes on under whoever writes', async () => {
+    const note = await open(null);
+    const editor = note.editor();
+    note.type('Ring Åsa *snart*');
+    expect(await saved(note)).toEqual({
+      body: 'Ring Åsa \\*snart\\*',
+      blocks: null,
+    });
+    // The page hears of its own words, and does not take them for somebody else's.
+    await note.hear();
+    expect(note.editor()).toBe(editor);
+    note.type(', och Bo');
+    expect(note.text()).toMatchObject([line('Ring Åsa *snart*, och Bo')]);
+  });
+
+  it('is its words alone also when somebody has stopped after a space', async () => {
+    const note = await open(null);
+    note.type('Ring Åsa ');
+    expect(await saved(note)).toEqual({ body: 'Ring Åsa', blocks: null });
+    await note.hear();
+    note.type('snart');
+    expect(note.text()).toMatchObject([line('Ring Åsa snart')]);
+  });
+
+  it('is the text as the editor keeps it when the words say less', async () => {
+    const middle = { ...line('I mitten'), attrs: { textAlign: 'center' } };
+    const note = await open(textOf(middle));
+    note.type('Rubrik ');
+    expect(await saved(note)).toMatchObject({
+      body: 'Rubrik I mitten',
+      blocks: expect.stringContaining('center'),
+    });
+  });
+
+  it('opens as it was, whatever has been done in it', async () => {
+    const all = [
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Möte' }] },
+      { type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Viktigt' }, { type: 'text', text: ': 1. inte en lista' }] },
+      { type: 'bulletList', content: ['Ett', 'Två'].map((text) => ({ type: 'listItem', content: [line(text)] })) },
+      { type: 'paragraph' },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Rad' }, { type: 'hardBreak' }, { type: 'text', text: '- streck' }] },
+      line('<i morgon> & #1'),
+    ];
+    for (let n = 1; n <= all.length; n++) {
+      const note = await open(textOf(...all.slice(0, n)));
+      note.type('!');
+      const was = note.text();
+      await saved(note);
+      note.close();
+      await note.openAgain();
+      expect(note.text()).toEqual(was);
+      note.close();
+      jest.restoreAllMocks();
+    }
+  }, 60_000);
+});
