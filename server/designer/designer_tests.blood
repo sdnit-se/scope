@@ -229,7 +229,9 @@ test "what is saved in one mail is no news in another, nor in the design that it
             let look = "{\"footer\":$FOOTER}"
             wrote(sven, [
                 Change.make("design", design, [to("name", "Letter"), to("content", as_json(look)?)]),
-                Change.make("draft", one, [to("name", "A"), to("design", design), to("content", as_json(mail_of(""))?)]),
+                Change.make(
+                    "draft", one, [to("name", "A"), to("design", design), to("content", as_json(mail_of(""))?)]
+                ),
                 Change.make("draft", other, [to("name", "B"), to("content", as_json(mail_of(""))?)]),
             ])?
             let (before, beside) = (version(sven, "design", design)?, version(sven, "draft", other)?)
@@ -239,6 +241,26 @@ test "what is saved in one mail is no news in another, nor in the design that it
             assert version(sven, "design", design)? == before && version(sven, "draft", other)? == beside
             let kept = saves(sven, "design", design, std.num.parse_u64(before)?, new_id(), 1, look)
             assert std.num.parse_u64(kept)? > 0
+        }
+    }
+}
+
+test "whoever may see designs and no mails is not told which mails follow one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, lo, design) = (hired("Sven", ["seller"])?, hired("Lo", ["drawer"])?, new_id())
+            let _ = as_scope(
+                [Change.make("rights", new_id(), [to("role", "drawer"), to("kind", "design"), to("may", words_of("see"))])]
+            )?
+            wrote(sven, [
+                Change.make("design", design, [to("name", "Letter"), to("content", as_json("{\"footer\":$FOOTER}")?)]),
+                Change.make("draft", new_id(), [
+                    to("name", "A secret offer"), to("design", design), to("content", as_json(mail_of(""))?),
+                ]),
+            ])?
+            let ask = as_json("{\"kind\":\"design\",\"id\":\"$design\"}")?
+            assert at(tried(sven, "draft.open", ask)?, "followers.*.name") == "A secret offer"
+            assert at(tried(lo, "draft.open", ask)?, "followers") == "[]"
         }
     }
 }
