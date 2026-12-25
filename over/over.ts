@@ -9,13 +9,16 @@
 // EMPTY is a database that the new program has made and nobody has used. NEW is what comes of it. FOLDER gets the bytes of files, one for each part,
 // by the names that they have in R2. Nothing is written to PostgreSQL, and all of it is read as it stood at one moment.
 //
+// NEW gets its name when all of it is there and has been held against the old. Until then, or when something is otherwise, it is NEW.part, so it can
+// be ended at any moment and begun again.
+//
 // What goes where: a field of a kind goes to the column of its name, in the table of its kind or in one beside it. What goes elsewhere stands in
 // `ELSEWHERE`, and what goes nowhere in `NOWHERE` with the reason. A column in PostgreSQL that is in neither, and one here that must have a value and
 // gets none, stop it before anything is written.
 //
 // What is worked out is not brought: names, search, who was last in touch. The new program makes those anew when it starts with the file.
 import { Database } from "bun:sqlite"
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { asked, hundredths, moment, number, rounded, same, tight, told, type Json } from "./values.ts"
 
 const HOUSE = ["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"]
@@ -28,7 +31,7 @@ const NOWHERE: Record<string, string> = {
   "message.outsiders": "it is the one that a message answers to and the addresses in `others`, and was always filled from those", "entry.hides": "takes_away came in its place, and it was never used",
   "mailed.email": "its letter says to whom it went",
   "delivery.*": "it only said that a mail had come, and the mail is here itself", "resting.*": "no old program stands beside this one any more", "word.*": "search is made anew", "latest.*": "it is worked out anew", "once.*": "what was done once in PostgreSQL says nothing of SQLite",
-  "backup.*": "it is about copies of PostgreSQL", "call.asked": "only whoever sends the same call again within a week needs it, and nobody is at work while this is done", "call.answer": "the same", "change.kind": "the record says it", "change.now": "it is what the next line about the field has, or what stands there now",
+  "backup.*": "it is about copies of PostgreSQL", "change.kind": "the record says it", "change.now": "it is what the next line about the field has, or what stands there now",
 }
 
 /** What has to be so for a reason above to be true. Each asks for those of which it is not. */
@@ -49,9 +52,10 @@ class Stop extends Error {}
 
 const old = new Bun.SQL(from, { max: 1 })
 const ask = async (text: string): Promise<(string | null)[][]> => (await old.unsafe(text).values()) as (string | null)[][]
-if (existsSync(to)) rmSync(to)
-copyFileSync(empty, to)
-const now = new Database(to, { strict: true })
+const making = `${to}.part`
+for (const one of [to, making, `${making}-journal`]) if (existsSync(one)) rmSync(one)
+copyFileSync(empty, making)
+const now = new Database(making, { strict: true })
 now.run("PRAGMA foreign_keys = OFF"); now.run("PRAGMA journal_mode = OFF"); now.run("PRAGMA synchronous = OFF"); now.run("PRAGMA cache_size = -200000")
 
 // ── What there is on both sides ──
@@ -129,7 +133,7 @@ const columns_in = (its: Goes[]) => [...its.flatMap((one) => (one.type === "pric
 
 interface Rec { uid: string; kind: string; madeAt: string; madeBy: string | null; madeVia: string | null; changedAt: string | null; changedBy: string | null; changedVia: string | null; trashedAt: string | null; id: number; made?: Act; changed?: Act; trashed?: Act; lines: Line[] }
 interface Act { at: string; by: string | null; via: string | null; why: string | null; acted: boolean; uid?: string; first?: Act; whole?: string; stays?: string; n: number; id: number; many?: number; given?: number }
-interface Line { n: number; act: Act; was: Record<string, Json> | null; now: Record<string, Json>; rule: boolean }
+interface Line { n: number; acted: boolean; act: Act; was: Record<string, Json> | null; now: Record<string, Json>; rule: boolean }
 const records = new Map<string, Rec>(), acts: Act[] = [], time = (column: string) => asked(column, "timestamptz")[0]
 for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt] of await ask(`SELECT t.id::text, ${time("made_at")}, t.made_by::text, t.made_via, ${time("changed_at")}, t.changed_by::text, t.changed_via, ${time("trashed_at")} FROM "${kind}" t`))
   if (!said(`${kind}.*`)) records.set(uid!, { uid: uid!, kind, madeAt: madeAt!, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt, id: 0, lines: [] })
@@ -153,11 +157,17 @@ const calls = new Map<string, Act>(), erased: [string, string, Act][] = [], left
 /** An act is what one hand writes in one go. When another hand has written in between, or a rule, the next is a new one, and so it is when one has
  * written as much as its numbers have room for. */
 let current: { mark: string; act: Act; many: number } | undefined
+const callers = new Map((await ask("SELECT id::text, by::text, via FROM call WHERE asked IS NOT NULL OR steps IS NOT NULL")).map(([id, by, via]) => [id!, { by, via }]))
 const act_of = (call: string | null, at: string, by: string | null, via: string | null, why: string | null, acted: boolean, n: number): Act => {
   const mark = [call ?? at, by, via, why, acted].join("|")
   if (current?.mark === mark && current.many < room - 1) { current.many++; return current.act }
   let first = call ? calls.get(call) : undefined
-  if (call && !first) { first = { at, by, via, why: null, acted: false, uid: call, n: n - 0.5, id: 0 }; calls.set(call, first); acts.push(first); if (!why) { current = { mark, act: first, many: 1 }; return first } }
+  if (call && !first) {
+    // Whose call it is says the call. Its first line can be another's, such as what was put off and is written when its time comes.
+    const own = callers.get(call) ?? { by, via }
+    first = { at, by: own.by, via: own.via, why: null, acted: false, uid: call, n: n - 0.5, id: 0 }; calls.set(call, first); acts.push(first)
+    if (!why && !acted && own.by === by && own.via === via) { current = { mark, act: first, many: 1 }; return first }
+  }
   const act: Act = { at, by, via, why, acted, first, n, id: 0 }
   acts.push(act); current = { mark, act, many: 1 }
   return act
@@ -173,10 +183,18 @@ for (let after = "0"; ; ) {
     const it = records.get(record!)
     if (!it) { left.gone++; continue }
     if (was === null && letter_of.has(record!)) next.letter = letter_of.get(record!)
-    it.lines.push({ n: Number(n), act, was: was === null ? null : JSON.parse(was), now: next, rule: rule !== null })
+    it.lines.push({ n: Number(n), acted: acted === "true", act, was: was === null ? null : JSON.parse(was), now: next, rule: rule !== null })
   }
   if (lines.length < 20_000) break
   after = lines.at(-1)![0]!
+}
+// A call that is done is never done again, also one that wrote nothing: a job is known by it, and so is whoever sends the same once more. Within a week
+// they get the same answer.
+const answers: [Act, string, string][] = []
+for (const [id, at, by, via, asked, answer] of await ask(`SELECT t.id::text, ${time("at")}, t.by::text, t.via, t.asked, t.answer::text FROM call t WHERE answer IS NOT NULL AND timer IS NULL`)) {
+  let act = calls.get(id!)
+  if (!act) { act = { at: at!, by, via, why: null, acted: false, uid: id!, n: -1, id: 0 }; calls.set(id!, act); acts.push(act) }
+  if (asked !== null && answer!.length > 2) answers.push([act, asked, tight(answer!)])
 }
 // What a call was a part of. Where an act can say why it is never taken back, it also says so of the call that left it to be done.
 const stays = tables.get("act")!.has("stays")
@@ -199,7 +217,7 @@ acts.length = 0
 for (const one of wrote) { while (silent.length && silent[0].at < one.at) acts.push(silent.shift()!); acts.push(one) }
 acts.push(...silent)
 acts.forEach((one, i) => { one.id = i + 1 })
-step(`${records.size} records, ${acts.length} acts and ${erased.length} that were erased`)
+step(`${records.size} records, ${acts.length} acts and ${erased.length} that were erased. ${answers.length} calls get their answer again`)
 
 // ── What each record holds ──
 
@@ -291,6 +309,8 @@ const member = (uid: string | null) => (uid === null ? null : (records.get(uid)?
 const act_has = ["id", "uid", "at", "by", "via", "why", "acted", "call", "whole", "stays"].filter((one) => tables.get("act")!.has(one)), act = insert("act", act_has)
 const act_written = (all: Record<string, unknown>) => act.run(...(act_has.map((name) => all[name] ?? null) as never[]))
 for (const one of acts) act_written({ id: one.id, uid: one.uid, at: one.at, by: member(one.by), via: one.via, why: one.why, acted: one.acted ? 1 : 0, call: one.first?.id, whole: one.whole, stays: one.stays })
+const answered = insert("answer", ["act", "asked", "said"])
+for (const [one, asked, said] of answers) answered.run(one.id, asked, said)
 const record = insert("record", ["id", "uid", "kind", ...(bits ? [] : ["made"]), "changed", "trashed"])
 for (const one of by_making) record.run(one.id, one.uid, one.kind, ...(bits ? [] : [one.made!.id]), one.changed!.id, one.trashed?.id ?? 0)
 const gone = insert("erased", ["uid", "kind", "act"])
@@ -338,7 +358,12 @@ if (special.has("mailing.figures")) {
 if (tables.has("naming")) { now.run("DELETE FROM naming"); for (const [key, word] of await ask("SELECT key, word FROM naming")) insert("naming", ["key", "word"]).run(key, word) }
 if (tables.has("self") && there.has("naming")) for (const [key, word] of await ask("SELECT key, word FROM naming")) { const self = insert("self", ["name", "value"]); now.run("DELETE FROM self WHERE name IN ('key', 'word')"); self.run("key", key); if (word) self.run("word", word) }
 
-// Work that is still to be done. What comes round by itself the new program leaves for itself.
+// Work that is still to be done. What comes round by itself the new program leaves for itself, but it has to know when one was due that nobody has done
+// yet. One that has failed stays behind: without a time it would never come again.
+if (tables.get("job")!.has("every")) {
+  const round = insert("job", ["uid", "does", "input", "every", "due"])
+  for (const [id, timer, due] of await ask(`SELECT DISTINCT ON (timer) t.id::text, t.timer, ${time("due")} FROM call t WHERE timer IS NOT NULL AND answer IS NULL AND due IS NOT NULL ORDER BY timer, t.due`)) round.run(id, timer, "{}", timer, due)
+}
 const jobs = await ask(`SELECT t.id::text, t.via, t.role, t.cause::text, t.steps::text, ${time("due")}, t.tries::text, t.away::int::text, t.began::text, t.trouble, ${time("at")}, t.by::text FROM call t WHERE steps IS NOT NULL AND answer IS NULL AND timer IS NULL ORDER BY at, id`)
 if (jobs.length) {
   const columns = tables.get("job")!, has = ["uid", "does", "input", "record", "act", "role", "due", "tries", "away", "began", "trouble"].filter((one) => columns.has(one)), job = insert("job", has)
@@ -397,8 +422,8 @@ for (const [kind, all] of plan) {
 }
 // History as the new program tells it: what came instead of something is what the next line has, or what stands there now.
 {
-  const lines = new Map<string, { id: number; was: string | null; at: string; by: string | null; via: string | null; why: string | null; call: string | null }[]>()
-  for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${bits ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
+  const lines = new Map<string, { id: number; was: string | null; at: string; by: string | null; via: string | null; why: string | null; acted: number; call: string | null }[]>()
+  for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, a.acted, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${bits ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
   let last = 0
   for (const it of records.values()) {
     const state = { ...(states.get(it.uid) ?? {}) }, tell = telling(it)
@@ -417,16 +442,19 @@ for (const [kind, all] of plan) {
       for (const name of names) if (!same(state[name], tell(name, line.now[name] ?? null))) wrong.push(`${at}: ${name} became ${JSON.stringify(line.now[name])?.slice(0, 80)} there and ${JSON.stringify(state[name])?.slice(0, 80)} here`)
       if (one.was !== null) Object.assign(state, JSON.parse(one.was))
       const hand = line.act, by = hand.by !== null && records.has(hand.by) ? hand.by : null
-      if (one.at !== hand.at || one.by !== by || one.via !== hand.via || one.why !== hand.why || one.call !== ((hand.first ?? hand).uid ?? null)) wrong.push(`${at}: another hand, ${JSON.stringify([hand.at, by, hand.via, hand.why])} there and ${JSON.stringify([one.at, one.by, one.via, one.why])} here`)
+      if (one.at !== hand.at || one.by !== by || one.via !== hand.via || one.why !== hand.why || !!one.acted !== line.acted || one.call !== ((hand.first ?? hand).uid ?? null)) wrong.push(`${at}: another hand, ${JSON.stringify([hand.at, by, hand.via, hand.why])} there and ${JSON.stringify([one.at, one.by, one.via, one.why])} here`)
     }
   }
   step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}`)
 }
 for (const [uid] of erased) if (!records.has(uid) && !now.query("SELECT 1 FROM erased WHERE uid = ?").get(uid)) wrong.push(`${uid} was erased, and nothing says so here`)
 // No ANALYZE: where a column is empty in all rows SQLite would think its index worthless.
+if (folder && existsSync(folder)) { const own = new Set((await ask("SELECT DISTINCT record::text FROM part")).map(([id]) => id)), other = readdirSync(folder).filter((one) => !own.has(one)); if (other.length) wrong.push(`${folder} has ${other.length} more that are no files of this company, such as from the last time, and one of them may have been erased since: ${other.slice(0, 3).join(" ")}`) }
 now.run("VACUUM"); now.close(); await old.close()
-step(`the file has ${(Bun.file(to).size / 1048576).toFixed(1)} MB`)
+{ const all = openSync(making, "r+"); fsyncSync(all); closeSync(all) }
+step(`the file has ${(Bun.file(making).size / 1048576).toFixed(1)} MB`)
 for (const [path, why] of nowhere) if (process.argv.includes("--why")) console.log(`   left there: ${path}, since ${why}`)
 if (rounded.length) console.log(`Not to the last digit, ${rounded.length} times: ${rounded.slice(0, 10).join("; ")}`)
-if (wrong.length) { console.log(`NOT WHOLE. ${wrong.length} things are otherwise:\n   ${wrong.slice(0, 40).join("\n   ")}`); process.exit(1) }
+if (wrong.length) { console.log(`NOT WHOLE. ${wrong.length} things are otherwise:\n   ${wrong.slice(0, 40).join("\n   ")}\nIt stays ${making}`); process.exit(1) }
+renameSync(making, to)
 console.log("Everything that was there is here.")

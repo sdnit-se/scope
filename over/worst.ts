@@ -62,8 +62,12 @@ interface Ran { code: number; out: string }
 const empty = `${folder}/empty.sqlite`
 const mover = (name: string, to: string, more: string[] = []) => Bun.spawn(["bun", "over/over.ts", `${pg.url}/${name}?sslmode=disable`, empty, to, `--files=${to}.files`, ...more], { cwd: root, stdout: "pipe", stderr: "pipe" })
 async function moved(name: string, to: string): Promise<Ran> {
+  rmSync(`${to}.files`, { recursive: true, force: true })
   const child = mover(name, to), [out, sorry] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
-  return { code: await child.exited, out: out + sorry }
+  const code = await child.exited
+  // What is known is somebody else's to settle, and the file is looked at all the same.
+  if (code && existsSync(`${to}.part`) && /^NOT WHOLE/m.test(out)) renameSync(`${to}.part`, to)
+  return { code, out: out + sorry }
 }
 
 const map = JSON.parse(readFileSync(`${layout}/map.json`, "utf8")).old as Record<string, { goes: string | null; columns: Record<string, { to: string | string[] | null; how?: string; why?: string }> }>
@@ -89,6 +93,8 @@ async function held(sql: Sql, file: string): Promise<string[]> {
     for (const id of ids) if (!here.has(id)) wrong.push(`${table} ${id} has not come along`)
     for (const [name, { to }] of Object.entries(columns)) {
       const type = types.get(`${table}.${name}`), path = `${table}.${name}`
+      // By what name the mail server knows it stands with its letter now, and a reply only had it when it had none.
+      if (path === "reply.known_as") continue
       if (typeof to !== "string" || !type) continue
       const [place, at] = to.split(".")
       if (!at || place === "record" || place === "act" || name === "trashed_at" || !tables.get(place)?.has(at) || !tables.get(place)!.has("id")) continue
@@ -123,9 +129,18 @@ async function held(sql: Sql, file: string): Promise<string[]> {
   const jobs = new Map(db.query<{ uid: string; does: string; due: string | null }, []>("SELECT uid, does, due FROM job").all().map((one) => [one.uid, one]))
   for (const [id, timer, steps, due, trouble] of await rows(sql, "SELECT id::text, timer, steps::text, due::text, trouble FROM call WHERE steps IS NOT NULL AND answer IS NULL")) {
     const all = JSON.parse(steps!) as { do: string }[], one = jobs.get(id!)
-    if (timer) { if (trouble !== null || (due !== null && Date.parse(due) < Date.now())) wrong.push(`the round ${timer} that was due at ${due} is forgotten${trouble ? `, which had failed: ${trouble}` : ""}`); continue }
+    if (timer) { const it = db.query<{ due: string | null }, [string]>("SELECT due FROM job WHERE every = ?").get(timer); if (due !== null && !it) wrong.push(`the round ${timer} that is due at ${due} is forgotten`); else if (it && it.due === null) wrong.push(`the round ${timer} had failed (${trouble}), and would never come again`); continue }
     if (!one) wrong.push(`the job ${all[0]?.do} ${id} has not come along`)
     else if (all.length !== 1 || one.does !== all[0].do) wrong.push(`the job ${id} had ${all.map((one) => one.do)} to do, and has ${one.does}`)
+  }
+  // Whoever sends the same call once more gets the same answer, and what is done is never done again.
+  for (const [id, asked, answer, by, via] of await rows(sql, "SELECT id::text, asked, answer::text, by::text, via FROM call WHERE answer IS NOT NULL AND timer IS NULL")) {
+    const act = db.query<{ id: bigint; by: string | null; via: string | null }, [string]>("SELECT a.id, r.uid AS by, a.via FROM act a LEFT JOIN record r ON r.id = a.by WHERE a.uid = ?").get(id!)
+    if (!act) { wrong.push(`nothing says that the call ${id} was done, so it can be done again`); continue }
+    if (answer === "{}" || asked === null) continue
+    const kept = db.query<{ asked: string; said: string }, [bigint]>("SELECT asked, said FROM answer WHERE act = ?").get(act.id)
+    if (!kept || kept.asked !== asked || plainly(kept.said) !== plainly(answer!)) wrong.push(`the call ${id} does not get its answer again: ${kept ? kept.said.slice(0, 80) : "there is none"}`)
+    else if (act.via !== via || act.by !== (db.query("SELECT 1 FROM record WHERE uid = ?").get(by ?? "") ? by : null)) wrong.push(`the call ${id} is another's: ${act.by} ${act.via} here, ${by} ${via} there`)
   }
   db.close()
   return wrong
@@ -169,6 +184,22 @@ try {
   if (existsSync(company)) { await pg.run("CREATE DATABASE old"); await said(["bash", "-c", `docker exec --interactive ${pg.name} pg_restore --username postgres --dbname old < ${company}`]) } else await made()
   step(`a company ${times > 1 ? `${times} times over, ` : ""}with a day behind it`)
   const db = new Database(empty, { create: true }); db.exec(readFileSync(`${layout}/layout.sql`, "utf8")); db.close()
+
+  // What is under way when nobody may write any more, and no day of a trial leaves behind.
+  {
+    const sql = connect("old"), one = (uid: string, more: string) => sql.unsafe(`INSERT INTO call (id, via, ${more.split(" | ")[0]}) VALUES ('0a0b0c0d-0000-4000-8ccc-${uid.padStart(12, "0")}', 'Scope', ${more.split(" | ")[1]})`)
+    await sql.unsafe("SET session_replication_role = replica")
+    await one("1", `steps, due | '[{"do":"logos.fetch","with":{}}]', now() + interval '3 days'`)
+    await one("2", `steps, due, tries, trouble | '[{"do":"letter.send","with":{"letter":"0a0b0c0d-0000-4000-800c-000000000001"}}]', NULL, 8, 'It was refused.'`)
+    // One that is done and wrote nothing, one of a website that has just been answered, and one of more than a week ago.
+    await one("3", `asked, answer | NULL, '{"answers":[null]}'`)
+    await one("4", `asked, answer | encode(sha256('x'), 'hex'), '{"answers":[{"form":1.10}],"seen":"abc"}'`)
+    await one("5", `asked, answer, at | encode(sha256('y'), 'hex'), '{}', now() - interval '30 days'`)
+    // A round that was due while nobody was there, and one that has failed.
+    await sql.unsafe("UPDATE call SET due = now() - interval '2 hours' WHERE timer = (SELECT min(timer) FROM call WHERE timer IS NOT NULL AND answer IS NULL)")
+    await sql.unsafe("UPDATE call SET due = NULL, tries = 8, trouble = 'Nobody answered.' WHERE timer = (SELECT max(timer) FROM call WHERE timer IS NOT NULL AND answer IS NULL)")
+    await sql.close()
+  }
 
   const plain = await moved("old", `${folder}/plain.sqlite`), first = connect("old")
   console.log(plain.out.trimEnd())
