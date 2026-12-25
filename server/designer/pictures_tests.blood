@@ -12,23 +12,51 @@ test "a picture comes in parts, is there once whatever it is called, and is show
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let bytes = picture_bytes(20_000)
-            let sha = Db.ask(sql"SELECT encode(sha256(decode(${std.enc.base64_str(bytes, .Standard)}, 'base64')), 'hex')")?
-            let halves = [std.enc.base64_str(bytes.view_of()[..9_000], .Standard), std.enc.base64_str(bytes.view_of()[9_000..], .Standard)]
-            let ask = scope.designer.AddPicture { sha: sha.clone(), name: .Some("Kusten.png"), part: 1, parts: 2, data: halves[1].clone() }
+            let sha = Db.ask(
+                sql"SELECT encode(sha256(decode(${std.enc.base64_str(bytes, .Standard)}, 'base64')), 'hex')"
+            )?
+            let halves = [
+                std.enc.base64_str(bytes.view_of()[..9_000], .Standard),
+                std.enc.base64_str(bytes.view_of()[9_000..], .Standard),
+            ]
+            let ask = scope.designer.AddPicture {
+                sha: sha.clone(), name: .Some("Kusten.png"), part: 1, parts: 2, data: halves[1].clone(),
+            }
             assert at(tried(sven, "picture.add", ask)?, "whole") == "false" && shown_picture(sha)? == "404"
-            assert at(tried(sven, "picture.add", scope.designer.AddPicture { part: 0, data: halves[0].clone(), ..ask.clone() })?, "whole") == "true" && shown_picture(sha)? == "200 image/png 20000"
+            assert at(
+                tried(
+                    sven, "picture.add", scope.designer.AddPicture { part: 0, data: halves[0].clone(), ..ask.clone() }
+                )?,
+                "whole"
+            ) == "true" && shown_picture(sha)? == "200 image/png 20000"
             // Somebody has it under another name, and it is the one that is there.
-            assert at(tried(hired("Tove", ["seller"])?, "picture.add", scope.designer.AddPicture { name: .Some("Other"), part: 0, data: "", ..ask.clone() })?, "name") == "Kusten.png" && count(sql"SELECT 1 FROM picture")? == "1"
+            assert at(
+                tried(
+                    hired("Tove", ["seller"])?, "picture.add",
+                    scope.designer.AddPicture { name: .Some("Other"), part: 0, data: "", ..ask.clone() }
+                )?,
+                "name"
+            ) == "Kusten.png" && count(sql"SELECT 1 FROM picture")? == "1"
             assert at(tried(sven, "find", asking("picture", "{}"))?, "rows.0.size") == "20000"
             let text = std.enc.base64_str("<svg onload=alert(1)>", .Standard)
             let odd = Db.ask(sql"SELECT encode(sha256(decode($text, 'base64')), 'hex')")?
-            assert refusal(sven, "picture.add", scope.designer.AddPicture { sha: odd, name: .None, part: 0, parts: 1, data: text }).starts_with("invalid: Only PNG and JPEG")
-            assert refusal(sven, "picture.add", scope.designer.AddPicture { sha: "0".repeat(64), name: .None, part: 0, parts: 1, data: std.enc.base64_str(bytes, .Standard) }) == "invalid: The picture did not come whole. Try again." && shown_picture("0".repeat(64))? == "404"
+            assert refusal(
+                sven, "picture.add", scope.designer.AddPicture { sha: odd, name: .None, part: 0, parts: 1, data: text }
+            ).starts_with("invalid: Only PNG and JPEG")
+            assert refusal(
+                sven, "picture.add",
+                scope.designer.AddPicture {
+                    sha: "0".repeat(64), name: .None, part: 0, parts: 1, data: std.enc.base64_str(bytes, .Standard),
+                }
+            ) == "invalid: The picture did not come whole. Try again." && shown_picture("0".repeat(64))? == "404"
         }
     }
 }
 
 priv fn shown_picture(sha: str) -> str needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
-    let reply = run(working_book()?, .Visit { does: "picture.show", method: "GET", names: [sha.clone()], query: "", head: "", body: [] })
+    let reply = run(
+        working_book()?,
+        .Visit { does: "picture.show", method: "GET", names: [sha.clone()], query: "", head: "", body: [] }
+    )
     if reply.status == 200 { "200 ${reply.kind} ${reply.body.len()}" } else { "${reply.status}" }
 }

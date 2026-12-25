@@ -5,13 +5,21 @@ test "what is on legal hold in a backup that is put back stays, and all else tha
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (gone, company, held) = (new_id(), new_id(), new_id())
             let _ = tried(hired("Sven", ["seller"])?, "change", these_changes([
-                Change.make("task", gone, [to("title", "Gone")]), Change.make("company", company, [to("name", "Hull")]), Change.make("person", held, [to("given", "Held"), to("company", company)]),
+                Change.make("task", gone, [to("title", "Gone")]), Change.make(
+                    "company", company, [to("name", "Hull")]
+                ), Change.make(
+                    "person", held, [to("given", "Held"), to("company", company)]
+                ),
             ]))?
             let _ = as_scope([Change.make("hold", new_id(), [to("held", held), to("why", "A dispute")])])?
             let book = working_book()?
             let said = as_a_call({ => try restored(book, "$gone\n$held\n$company\n") })?
-            assert said.starts_with("2 were erased again") && said.contains("\n$held is still there: This is on legal hold")
-            assert Db.ask(sql"SELECT group_concat(kind, ' ') FROM record WHERE kind IN ('task', 'company', 'person')")? == "person"
+            assert said.starts_with("2 were erased again") && said.contains(
+                "\n$held is still there: This is on legal hold"
+            )
+            assert Db.ask(
+                sql"SELECT group_concat(kind, ' ') FROM record WHERE kind IN ('task', 'company', 'person')"
+            )? == "person"
         }
     }
 }
@@ -37,14 +45,21 @@ test "a mailing that may have gone since the backup was made waits for somebody 
             sending("on")?
             let olga = olga()?
             let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..203])?
-            let (begun, later) = (pressed(olga, mail_to(olga, list, "business")?), pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z")))
+            let (begun, later) = (
+                pressed(olga, mail_to(olga, list, "business")?),
+                pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z"))
+            )
             // The backup was made while it was being drawn or written down, whichever went first.
             assert due_one(our_book()?, false)? && later.len() == 36
             let _ = restored("")?
             let _ = all_done()?
-            assert mails_sent() == 0 && Db.ask(sql"SELECT group_concat(DISTINCT does || ' ' || to_char(due, 'YYYY'), ', ') FROM job WHERE state = 'waiting' AND does LIKE 'mailing.%'")? == "mailing.draw 2126"
+            assert mails_sent() == 0 && Db.ask(
+                sql"SELECT group_concat(DISTINCT does || ' ' || to_char(due, 'YYYY'), ', ') FROM job WHERE state = 'waiting' AND does LIKE 'mailing.%'"
+            )? == "mailing.draw 2126"
             // Somebody has seen that it never went.
-            for job in Db.ask(sql"SELECT group_concat(id::text, ' ') FROM job WHERE state = 'stopped'")?.split(" ") { let _ = tried(olga, "job.again", ThisJob { job: uuid(job)? })? }
+            for job in Db.ask(sql"SELECT group_concat(id::text, ' ') FROM job WHERE state = 'stopped'")?.split(" ") {
+                let _ = tried(olga, "job.again", ThisJob { job: uuid(job)? })?
+            }
             while all_done()? > 0 {}
             assert mails_sent() == 203 && begun.len() == 36
         }

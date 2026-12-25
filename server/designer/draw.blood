@@ -19,7 +19,11 @@ pub struct Brand {
 pub struct Colors { pub ink: str, pub paper: str, pub accent: str, pub button: str, pub accent2: str }
 
 /// What the brand is until somebody has said.
-pub const PLAIN_BRAND: str = r##"{"name":"Scope","colors":{"ink":"#222222","paper":"#ffffff","accent":"#555555","button":"#e6e6e6","accent2":"#888888"},"headFont":"helvetica","textFont":"helvetica","logo":null,"sender":"Scope","why":"","unsub":"Avregistrera dig","prefs":"Ändra vad du får","preferencesUrl":"https://example.com","social":{}}"##
+pub const PLAIN_BRAND: str = """
+    {"name":"Scope","colors":{"ink":"#222222","paper":"#ffffff","accent":"#555555","button":"#e6e6e6",
+    "accent2":"#888888"},"headFont":"helvetica","textFont":"helvetica","logo":null,"sender":"Scope","why":"",
+    "unsub":"Avregistrera dig","prefs":"Ändra vad du får","preferencesUrl":"https://example.com","social":{}}
+    """
 
 priv const UNSUB: str = "Avregistrera dig"
 
@@ -43,7 +47,8 @@ pub fn Values.sample() -> Values {
 
 priv fn Values.of(v: Values, field: str, otherwise: str) -> str {
     let held = match field {
-        "firstName" => v.first_name.clone(), "company" => v.company.clone(), "title" => v.title.clone(), "ownerName" => v.owner_name.clone(), "month" => v.month.clone(), _ => v.booking_link.clone()
+        "firstName" => v.first_name.clone(), "company" => v.company.clone(), "title" => v.title.clone(),
+        "ownerName" => v.owner_name.clone(), "month" => v.month.clone(), _ => v.booking_link.clone()
     }
     if held is .Some(text) && !text.trim().is_empty() { text.clone() } else { otherwise.clone() }
 }
@@ -51,7 +56,8 @@ priv fn Values.of(v: Values, field: str, otherwise: str) -> str {
 /// A line with what stands in its fields.
 pub fn Values.filled(v: Values, line: str) -> str {
     let parts = pieces(line) ?? return line.clone()
-    std.text.join([if one.field.is_empty() { one.words.clone() } else { v.of(one.field, one.words) } for one in parts], "")
+    let said = [if one.field.is_empty() { one.words.clone() } else { v.of(one.field, one.words) } for one in parts]
+    std.text.join(said, "")
 }
 
 @derive(Copy, Eq)
@@ -102,7 +108,8 @@ pub fn Brand.to_contacts(b: Brand, company: Option<str>) -> Brand {
 priv fn Sheet.color(s: Sheet, paint: str) -> str {
     let c: view Colors = s.brand.colors
     match paint {
-        "@ink" => c.ink.lower(), "@paper" => c.paper.lower(), "@accent" => c.accent.lower(), "@button" => c.button.lower(), "@accent2" => c.accent2.lower(), own => own.lower()
+        "@ink" => c.ink.lower(), "@paper" => c.paper.lower(), "@accent" => c.accent.lower(),
+        "@button" => c.button.lower(), "@accent2" => c.accent2.lower(), own => own.lower()
     }
 }
 
@@ -168,6 +175,9 @@ pub const PICTURES: str = "/platform/api/mail/assets"
 
 // ── The page ──
 
+/// A page as it stands here, without its line breaks, which some mail programs would show.
+priv fn unbroken(page: str) -> str { page.replace("\n", "") }
+
 priv fn outlook(text: str) -> str { "<!--[if mso | IE]>$text<![endif]-->" }
 
 priv const TABLE: str = "<table border=\"0\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\""
@@ -217,15 +227,46 @@ priv fn Sheet.whole(s: Sheet, design: Design, sections: Vec<Section>, subject: s
     let hidden = if preheader.is_empty() {
         ""
     } else {
-        "<div style=\"display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;\">${html(preheader)}</div>"
+        unbroken("""
+            <div style="display:none;font-size:1px;color:#ffffff;line-height:1px;max-height:0px;max-width:0px;opacity:0;
+            overflow:hidden;">${html(preheader)}</div>
+            """)
     }
     let label = if subject.is_empty() { "" } else { " aria-label=\"$named\"" }
-    "<!doctype html><html lang=\"sv\" dir=\"auto\" xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\"><head>$title$HEAD<style type=\"text/css\">@media only screen and (min-width:480px) { $wide }</style><style media=\"screen and (min-width:480px)\">$thunderbird</style>$NARROW</head><body style=\"word-spacing:normal;background-color:$outer;\">$hidden<div$label aria-roledescription=\"email\" role=\"article\" lang=\"sv\" dir=\"auto\" style=\"background-color:$outer;\">${body.into_str_lossy()}</div></body></html>"
+    unbroken("""
+        <!doctype html><html lang="sv" dir="auto" xmlns="http://www.w3.org/1999/xhtml"
+         xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head>$title$HEAD
+        <style type="text/css">@media only screen and (min-width:480px) { $wide }</style>
+        <style media="screen and (min-width:480px)">$thunderbird</style>$NARROW</head>
+        <body style="word-spacing:normal;background-color:$outer;">$hidden
+        <div$label aria-roledescription="email" role="article" lang="sv" dir="auto" style="background-color:$outer;">
+        ${body.into_str_lossy()}</div></body></html>
+        """)
 }
 
-priv const HEAD: str = "<!--[if !mso]><!--><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><!--<![endif]--><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style type=\"text/css\">#outlook a { padding: 0; } body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; } table, td { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; } img { border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; } p { display: block; margin: 13px 0; }</style><!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]--><!--[if lte mso 11]><style type=\"text/css\">.mj-outlook-group-fix { width:100% !important; }</style><![endif]-->"
+priv const HEAD: str = """
+    <!--[if !mso]><!--><meta http-equiv="X-UA-Compatible" content="IE=edge"><!--<![endif]-->
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1"><style type="text/css">
+    #outlook a { padding: 0; } body { margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%;
+     } table, td { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+     img { border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none;
+     -ms-interpolation-mode: bicubic; } p { display: block; margin: 13px 0; }</style><!--[if mso]><noscript><xml>
+    <o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml>
+    </noscript><![endif]--><!--[if lte mso 11]><style type="text/css">.mj-outlook-group-fix { width:100% !important; }
+    </style><![endif]-->
+    """
 
-priv const NARROW: str = "<style type=\"text/css\">@media only screen and (max-width:479px) { table.mj-full-width-mobile { width: 100% !important; } td.mj-full-width-mobile { width: auto !important; } }</style><style type=\"text/css\">@media only screen and (max-width:480px){.hide-phone{display:none !important;max-height:0 !important;overflow:hidden !important;mso-hide:all}.tight>table>tbody>tr>td,.tight>div>table>tbody>tr>td{padding-left:${PHONE_SIDE}px !important;padding-right:${PHONE_SIDE}px !important}.col>table>tbody>tr>td{padding-left:0 !important;padding-right:0 !important}.col+.col>table>tbody>tr>td{padding-top:16px !important}.edged img{box-sizing:border-box !important}.big{font-size:${PHONE_HEADING}px !important}}</style>"
+priv const NARROW: str = """
+    <style type="text/css">@media only screen and (max-width:479px) { table.mj-full-width-mobile { width: 100%
+     !important; } td.mj-full-width-mobile { width: auto !important; } }</style><style type="text/css">
+    @media only screen and (max-width:480px){.hide-phone{display:none !important;max-height:0 !important;
+    overflow:hidden !important;mso-hide:all}.tight>table>tbody>tr>td,.tight>div>table>tbody>tr>
+    td{padding-left:${PHONE_SIDE}px !important;padding-right:${PHONE_SIDE}px !important}.col>table>tbody>tr>
+    td{padding-left:0 !important;padding-right:0 !important}.col+.col>table>tbody>tr>
+    td{padding-top:16px !important}.edged img{box-sizing:border-box !important}
+    .big{font-size:${PHONE_HEADING}px !important}}</style>
+    """
 
 priv fn gap(height: u64) -> str { "<div style=\"height:${height}px;line-height:${height}px;\">&#8202;</div>" }
 
@@ -256,11 +297,20 @@ priv fn Row.around(r: Row, inner: str) -> str {
     let look = if picture.is_empty() {
         plain
     } else {
-        "background:${if color.is_empty() { "" } else { "$color " }}url('$picture') center center / cover no-repeat;background-position:center center;background-repeat:no-repeat;background-size:cover;"
+        let under = if color.is_empty() { "" } else { "$color " }
+        unbroken("""
+            background:${under}url('$picture') center center / cover no-repeat;background-position:center center;
+            background-repeat:no-repeat;background-size:cover;
+            """)
     }
     let (rect, end_rect) = if picture.is_empty() { ("", "") } else {
         (
-            "<v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" fill=\"true\" stroke=\"false\" style=\"width:${width}px;\"><v:fill position=\"0, 0\" origin=\"0, 0\" src=\"$picture\"${if color.is_empty() { "" } else { " color=\"$color\"" }} size=\"1,1\" type=\"frame\" aspect=\"atleast\" /><v:textbox inset=\"0,0,0,0\" style=\"mso-fit-shape-to-text:true;\">",
+            unbroken("""
+                <v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:${width}px;">
+                <v:fill position="0, 0" origin="0, 0" src="$picture"
+                ${if color.is_empty() { "" } else { " color=\"$color\"" }} size="1,1" type="frame" aspect="atleast" />
+                <v:textbox inset="0,0,0,0" style="mso-fit-shape-to-text:true;">
+                """),
             "</v:textbox></v:rect>"
         )
     }
@@ -272,7 +322,17 @@ priv fn Row.around(r: Row, inner: str) -> str {
     let behind = if picture.is_empty() { "" } else { " background=\"$picture\"" }
     let shade = if color.is_empty() { "" } else { " bgcolor=\"$color\"" }
     let (first, last) = if r.whole { ("", "") } else { (outlook("$TABLE><tr>"), outlook("</tr></table>")) }
-    "${outlook("$TABLE$shade align=\"center\" width=\"$width\"${classed(outer_class(names))} style=\"width:${width}px;\"><tr><td style=\"line-height:0px;font-size:0px;mso-line-height-rule:exactly;\">$rect")}<div${classed(names)} style=\"${look}margin:0px auto;max-width:${width}px;\">$still$TABLE align=\"center\"$behind style=\"${look}width:100%;\"><tbody><tr><td style=\"${border}direction:ltr;font-size:0px;padding:$padding;text-align:center;\">$first$inner$last</td></tr></tbody></table>$end_still</div>${outlook("$end_rect</td></tr></table>")}"
+    let begins = unbroken("""
+        $TABLE$shade align="center" width="$width"${classed(outer_class(names))} style="width:${width}px;"><tr>
+        <td style="line-height:0px;font-size:0px;mso-line-height-rule:exactly;">$rect
+        """)
+    unbroken("""
+        ${outlook(begins)}
+        <div${classed(names)} style="${look}margin:0px auto;max-width:${width}px;">
+        $still$TABLE align="center"$behind style="${look}width:100%;"><tbody><tr>
+        <td style="${border}direction:ltr;font-size:0px;padding:$padding;text-align:center;">$first$inner$last</td></tr>
+        </tbody></table>$end_still</div>${outlook("$end_rect</td></tr></table>")}
+        """)
 }
 
 /// A column. `room` is what Outlook gives it, and `wide` what it takes where columns are never put below each other.
@@ -285,9 +345,17 @@ priv fn Lane.around(l: Lane, rows: str) -> str {
     let inside = if padding.is_empty() {
         "$TABLE width=\"100%\" style=\"vertical-align:top;\"><tbody>$rows</tbody></table>"
     } else {
-        "$TABLE width=\"100%\"><tbody><tr><td style=\"vertical-align:top;padding:$padding;\">$TABLE width=\"100%\"><tbody>$rows</tbody></table></td></tr></tbody></table>"
+        unbroken("""
+            $TABLE width="100%"><tbody><tr><td style="vertical-align:top;padding:$padding;">$TABLE width="100%"><tbody>
+            $rows</tbody></table></td></tr></tbody></table>
+            """)
     }
-    "${outlook("<td${classed(outer_class(names))} style=\"vertical-align:top;width:${room}px;\">")}<div class=\"mj-outlook-group-fix mj-column-per-$per${if names.is_empty() { "" } else { " $names" }}\" style=\"font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:$wide;\">$inside</div>${outlook("</td>")}"
+    unbroken("""
+        ${outlook("<td${classed(outer_class(names))} style=\"vertical-align:top;width:${room}px;\">")}
+        <div class="mj-outlook-group-fix mj-column-per-$per${if names.is_empty() { "" } else { " $names" }}"
+         style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:$wide;">
+        $inside</div>${outlook("</td>")}
+        """)
 }
 
 /// A share in hundredths of a per cent as it is written: `50`, `33.3` or `66.66`.
@@ -314,7 +382,9 @@ priv fn Sheet.section(s: Sheet, section: Section, framed: bool, behind: str, wid
         for part in section.cols[i].parts { rows.push_str(s.part(part, all[i].0, backdrop)) }
         let share = percent(parts[i])
         widths.push(share.clone())
-        let padding = "0 ${if i + 1 < section.cols.len() { between } else { 0 }}px 0 ${if i > 0 { between } else { 0 }}px"
+        let padding = unbroken("""
+            0 ${if i + 1 < section.cols.len() { between } else { 0 }}px 0 ${if i > 0 { between } else { 0 }}px
+            """)
         columns.push_str(
             Lane {
                 room: inner * parts[i] / 10_000, names: if kept { "" } else { "col" },
@@ -325,7 +395,11 @@ priv fn Sheet.section(s: Sheet, section: Section, framed: bool, behind: str, wid
     let side_by_side = columns.into_str_lossy()
     if kept {
         widths.push("100")
-        side_by_side = "${outlook("<td style=\"width:${inner}px;\">")}<div class=\"mj-column-per-100 mj-outlook-group-fix\" style=\"font-size:0;line-height:0;text-align:left;display:inline-block;width:100%;direction:ltr;\">${outlook("$TABLE><tr>")}$side_by_side${outlook("</tr></table>")}</div>${outlook("</td>")}"
+        side_by_side = unbroken("""
+            ${outlook("<td style=\"width:${inner}px;\">")}<div class="mj-column-per-100 mj-outlook-group-fix"
+             style="font-size:0;line-height:0;text-align:left;display:inline-block;width:100%;direction:ltr;">
+            ${outlook("$TABLE><tr>")}$side_by_side${outlook("</tr></table>")}</div>${outlook("</td>")}
+            """)
     }
     Row {
         width, names: classes(s, section), color, picture: if section.img is .Some(id) { s.picture(id) } else { "" },
@@ -346,7 +420,10 @@ priv struct Cell {
 
 priv fn Cell.around(c: Cell, inner: str) -> str {
     let paper = if c.color.is_empty() { "" } else { "background:${c.color};" }
-    "<tr><td align=\"${c.align}\"${c.more} style=\"${paper}font-size:0px;padding:${c.padding};word-break:break-word;\">$inner</td></tr>"
+    unbroken("""
+        <tr><td align="${c.align}"${c.more} style="${paper}font-size:0px;padding:${c.padding};word-break:break-word;">
+        $inner</td></tr>
+        """)
 }
 
 priv fn around(frame: Frame, y: u64) -> str { "${frame.pt ?? y}px ${frame.px}px ${frame.pb ?? y}px" }
@@ -359,14 +436,21 @@ priv fn Sheet.framed(s: Sheet, frame: Frame, align: str, content: str) -> str {
     let paper = if color.is_empty() { "" } else { "background:$color;" }
     s.words(
         Cell { align: align.clone() },
-        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate\"><tr><td align=\"$align\" style=\"padding:$padding;border-radius:${frame.br}px;$edge$paper\">$content</td></tr></table>"
+        unbroken("""
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+             style="border-collapse:separate"><tr><td align="$align" style="padding:$padding;
+            border-radius:${frame.br}px;$edge$paper">$content</td></tr></table>
+            """)
     )
 }
 
 /// A row of words, in the page's typeface when the cell says no other.
 priv fn Sheet.words(s: Sheet, c: Cell, content: str) -> str {
     let look = if c.look.is_empty() {
-        "font-family:${s.face(s.page.text_font)};font-size:${s.page.text}px;line-height:1.55;text-align:${c.align};color:${s.color(s.page.text_color)};"
+        unbroken("""
+            font-family:${s.face(s.page.text_font)};font-size:${s.page.text}px;line-height:1.55;text-align:${c.align};
+            color:${s.color(s.page.text_color)};
+            """)
     } else {
         c.look.clone()
     }
@@ -406,10 +490,17 @@ priv fn Sheet.heading(s: Sheet, part: Part) -> str {
     let upper = (part.case ?? s.page.head_case) == "upper"
     let size = part.sized(usual)
     let spacing = if part.spacing is .Some(own) { hundredths(own) } else if upper { "0.01" } else { "-0.01" }
-    let style = "margin:0;font-family:${s.face(s.page.head_font)};font-size:${size}px;line-height:1.18;font-weight:${s.page.head_weight};color:${s.color(part.color ?? s.page.head_color)};${if upper { "text-transform:uppercase;" } else { "" }}letter-spacing:${spacing}em"
+    let style = unbroken("""
+        margin:0;font-family:${s.face(s.page.head_font)};font-size:${size}px;line-height:1.18;
+        font-weight:${s.page.head_weight};color:${s.color(part.color ?? s.page.head_color)};
+        ${if upper { "text-transform:uppercase;" } else { "" }}letter-spacing:${spacing}em
+        """)
     s.framed(
         part.frame, part.align ?? "left",
-        "<h${part.level}${if size > PHONE_HEADING { " class=\"big\"" } else { "" }} style=\"$style\">$words</h${part.level}>"
+        unbroken("""
+            <h${part.level}${if size > PHONE_HEADING { " class=\"big\"" } else { "" }} style="$style">$words
+            </h${part.level}>
+            """)
     )
 }
 
@@ -424,13 +515,19 @@ priv fn Sheet.text(s: Sheet, part: Part) -> str {
     if none && !(s.way is .Sketch) { return "" }
     let height = match part.lh ?? s.page.lh { "tight" => "1.35", "airy" => "1.8", _ => "1.55" }
     let inner = if none {
-        "<p style=\"margin:0\">Här står mejlets text. Orden skrivs i varje mejl. Det du ser här är bara ett exempel på hur texten ser ut med designens typsnitt, storlek och färg.</p>"
+        unbroken("""
+            <p style="margin:0">Här står mejlets text. Orden skrivs i varje mejl. Det du ser här är bara ett exempel på
+             hur texten ser ut med designens typsnitt, storlek och färg.</p>
+            """)
     } else {
         s.prose(blocks)
     }
     s.framed(
         part.frame, part.align ?? "left",
-        "<div style=\"font-size:${part.sized(s.page.text)}px;line-height:$height;color:${s.color(part.color ?? s.page.text_color)}\">$inner</div>"
+        unbroken("""
+            <div style="font-size:${part.sized(s.page.text)}px;line-height:$height;
+            color:${s.color(part.color ?? s.page.text_color)}">$inner</div>
+            """)
     )
 }
 
@@ -447,7 +544,10 @@ priv fn Sheet.prose(s: Sheet, blocks: Vec<Block>) -> str {
             out.push_str("</ul>")
         } else {
             out.push_str(
-                "<p style=\"$margin\">${if blocks[at].inline.is_empty() { "<br />" } else { s.rich(blocks[at].inline) }}</p>"
+                unbroken("""
+                    <p style="$margin">
+                    ${if blocks[at].inline.is_empty() { "<br />" } else { s.rich(blocks[at].inline) }}</p>
+                    """)
             )
         }
         at = end
@@ -474,7 +574,10 @@ priv fn Sheet.rich(s: Sheet, runs: Vec<Run>) -> str {
         if run.marks.bold { words = "<b>$words</b>" }
         out.push_str(
             if s.href(run.marks.link) is .Some(href) {
-                "<a href=\"${html(href)}\" style=\"color:${s.color(s.page.link_color)};text-decoration:${if s.page.link_underline { "underline" } else { "none" }}\">$words</a>"
+                unbroken("""
+                    <a href="${html(href)}" style="color:${s.color(s.page.link_color)};
+                    text-decoration:${if s.page.link_underline { "underline" } else { "none" }}">$words</a>
+                    """)
             } else {
                 words
             }
@@ -495,16 +598,28 @@ priv fn Sheet.shown(s: Sheet, part: Part, frame: Frame, width: u64, fills: bool,
     if src.is_empty() {
         if s.way is .Leaves { return "" }
         let ink = s.color("@ink")
-        let style = "padding:44px 8px;background:${over(ink, "#ffffff", 8)};color:${over(ink, "#ffffff", 60)};font-family:Helvetica,Arial,sans-serif;font-size:13px;white-space:nowrap;overflow:hidden;border-radius:${radius}px;border:$border"
+        let style = unbroken("""
+            padding:44px 8px;background:${over(ink, "#ffffff", 8)};color:${over(ink, "#ffffff", 60)};
+            font-family:Helvetica,Arial,sans-serif;font-size:13px;white-space:nowrap;overflow:hidden;
+            border-radius:${radius}px;border:$border
+            """)
         return s.words(
             Cell { align: align.clone(), color, padding },
-            "<table role=\"presentation\" align=\"$align\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;max-width:${width}px;table-layout:fixed\"><tr><td align=\"center\" style=\"$style\">$missing</td></tr></table>"
+            unbroken("""
+                <table role="presentation" align="$align" cellpadding="0" cellspacing="0" border="0" style="width:100%;
+                max-width:${width}px;table-layout:fixed"><tr><td align="center" style="$style">$missing</td></tr>
+                </table>
+                """)
         )
     }
     let round = std.num.max(radius, frame.br)
     let fluid = fills || width > 280
     let wide = std.num.max(less(width, 2 * frame.bw), 1)
-    let img = "<img alt=\"${html(part.alt)}\" height=\"auto\" src=\"$src\" width=\"$wide\" style=\"border:$border;${if round > 0 { "border-radius:${round}px;" } else { "" }}display:block;outline:none;text-decoration:none;height:auto;width:100%;font-size:13px;\" />"
+    let img = unbroken("""
+        <img alt="${html(part.alt)}" height="auto" src="$src" width="$wide" style="border:$border;
+        ${if round > 0 { "border-radius:${round}px;" } else { "" }}display:block;outline:none;text-decoration:none;
+        height:auto;width:100%;font-size:13px;" />
+        """)
     let linked = if s.href(part.link) is .Some(href) {
         "<a href=\"${html(href)}\" target=\"_blank\">$img</a>"
     } else {
@@ -514,7 +629,10 @@ priv fn Sheet.shown(s: Sheet, part: Part, frame: Frame, width: u64, fills: bool,
     Cell {
         align: align.clone(), color, padding, more: if fluid && frame.bw > 0 { " class=\"edged\"" } else { "" },
     }.around(
-        "$TABLE$full style=\"border-collapse:collapse;border-spacing:0px;\"><tbody><tr><td$full style=\"width:${wide}px;\">$linked</td></tr></tbody></table>"
+        unbroken("""
+            $TABLE$full style="border-collapse:collapse;border-spacing:0px;"><tbody><tr>
+            <td$full style="width:${wide}px;">$linked</td></tr></tbody></table>
+            """)
     )
 }
 
@@ -523,7 +641,14 @@ priv fn Sheet.landscape(s: Sheet) -> str {
     let out = "data:image/svg+xml,"
     std.url.encode_component(
         mut out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"675\" viewBox=\"0 0 1200 675\"><rect width=\"1200\" height=\"675\" fill=\"${s.color("@paper")}\"/><circle cx=\"880\" cy=\"230\" r=\"86\" fill=\"${s.color("@button")}\"/><path d=\"M0 675 L300 290 L520 540 L760 230 L1200 675 Z\" fill=\"${s.color("@accent")}\"/><path d=\"M0 675 L220 460 L420 610 L640 410 L900 630 L1040 520 L1200 675 Z\" fill=\"${s.color("@ink")}\"/><circle cx=\"250\" cy=\"170\" r=\"34\" fill=\"${s.color("@accent2")}\"/></svg>"
+        unbroken("""
+            <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+            <rect width="1200" height="675" fill="${s.color("@paper")}"/>
+            <circle cx="880" cy="230" r="86" fill="${s.color("@button")}"/>
+            <path d="M0 675 L300 290 L520 540 L760 230 L1200 675 Z" fill="${s.color("@accent")}"/>
+            <path d="M0 675 L220 460 L420 610 L640 410 L900 630 L1040 520 L1200 675 Z" fill="${s.color("@ink")}"/>
+            <circle cx="250" cy="170" r="34" fill="${s.color("@accent2")}"/></svg>
+            """)
     )
     out
 }
@@ -546,8 +671,13 @@ priv fn Sheet.video(s: Sheet, part: Part, room: u64) -> str {
         s.href(part.link), "", "color:${s.color(s.page.link_color)};font-weight:700;text-decoration:none",
         "&#9654; $WATCH"
     )
-    let look = "font-family:${s.face(s.page.text_font)};font-size:14px;line-height:1.55;text-align:center;color:${s.color(s.page.text_color)};"
-    "$picture${s.words(Cell { align: "center", color: if part.frame.bg is .Some(paint) { s.color(paint) } else { "" }, padding: "8px ${part.frame.px}px ${part.frame.pb ?? 0}px", look }, words)}"
+    let look = unbroken("""
+        font-family:${s.face(s.page.text_font)};font-size:14px;line-height:1.55;text-align:center;
+        color:${s.color(s.page.text_color)};
+        """)
+    let color = if part.frame.bg is .Some(paint) { s.color(paint) } else { "" }
+    let padding = "8px ${part.frame.px}px ${part.frame.pb ?? 0}px"
+    "$picture${s.words(Cell { align: "center", color, padding, look }, words)}"
 }
 
 priv const WATCH: str = "Se filmen"
@@ -572,24 +702,43 @@ priv fn Sheet.button(s: Sheet, part: Part, behind: str) -> str {
         let side = "padding:0;font-size:0;line-height:0;background:$edge"
         let words = pressed_on(
             href, "",
-            "display:block;padding:$inner;font-family:$face;font-size:${size}px;font-weight:$weight;line-height:1.2;color:$color;text-decoration:none",
+            unbroken("""
+                display:block;padding:$inner;font-family:$face;font-size:${size}px;font-weight:$weight;line-height:1.2;
+                color:$color;text-decoration:none
+                """),
             label
         )
         return s.words(
             Cell { padding },
-            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td align=\"$align\"><table role=\"presentation\"${if part.full { " width=\"100%\"" } else { "" }} cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border-collapse:separate\"><tr><td align=\"center\" style=\"border:2px solid $edge;background:$fill\">$words</td><td width=\"4\" valign=\"top\" style=\"$side\">${corner(behind, edge)}</td></tr><tr><td colspan=\"2\" height=\"4\" style=\"$side\">${corner(edge, behind)}</td></tr></table></td></tr></table>"
+            unbroken("""
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+                <td align="$align"><table role="presentation"${if part.full { " width=\"100%\"" } else { "" }}
+                 cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate"><tr>
+                <td align="center" style="border:2px solid $edge;background:$fill">$words</td>
+                <td width="4" valign="top" style="$side">${corner(behind, edge)}</td></tr><tr>
+                <td colspan="2" height="4" style="$side">${corner(edge, behind)}</td></tr></table></td></tr></table>
+                """)
         )
     }
     let radius = if look == "boxed" { 0 } else { part.radius ?? s.page.btn_radius }
     let paper = if outline { "transparent" } else { fill }
-    let style = "display:inline-block;background:$paper;color:$color;font-family:$face;font-size:${size}px;font-weight:$weight;line-height:1.2;margin:0;text-decoration:none;text-transform:none;padding:$inner;mso-padding-alt:0px;border-radius:${radius}px;"
+    let style = unbroken("""
+        display:inline-block;background:$paper;color:$color;font-family:$face;font-size:${size}px;font-weight:$weight;
+        line-height:1.2;margin:0;text-decoration:none;text-transform:none;padding:$inner;mso-padding-alt:0px;
+        border-radius:${radius}px;
+        """)
     let press = if href is .Some(to) {
         "<a href=\"${html(to)}\" target=\"_blank\" style=\"$style\">$label</a>"
     } else {
         "<p style=\"$style\">$label</p>"
     }
     Cell { align, padding, more: " vertical-align=\"middle\"" }.around(
-        "$TABLE style=\"border-collapse:separate;${if part.full { "width:100%;" } else { "" }}line-height:100%;\"><tbody><tr><td align=\"center\" bgcolor=\"$paper\" role=\"presentation\" valign=\"middle\" style=\"border:2px solid $edge;border-radius:${radius}px;cursor:auto;mso-padding-alt:$inner;background:$paper;\">$press</td></tr></tbody></table>"
+        unbroken("""
+            $TABLE style="border-collapse:separate;${if part.full { "width:100%;" } else { "" }}line-height:100%;">
+            <tbody><tr><td align="center" bgcolor="$paper" role="presentation" valign="middle" style="border:2px solid
+             $edge;border-radius:${radius}px;cursor:auto;mso-padding-alt:$inner;background:$paper;">$press</td></tr>
+            </tbody></table>
+            """)
     )
 }
 
@@ -604,8 +753,15 @@ priv fn Sheet.divider(s: Sheet, part: Part, room: u64, behind: str) -> str {
     let margin = match align { "left" => "0px", "right" => "0px 0px 0px auto", _ => "0px auto" }
     let line = "border-top:${part.line} ${part.thick}px $color;font-size:1px;margin:$margin;"
     let wide = "${less(room, 2 * part.frame.px) * part.width / 100}px"
+    let same = unbroken("""
+        $TABLE align="$align" width="$wide" style="${line}width:$wide;"><tr>
+        <td style="height:0;line-height:0;">&nbsp;</td></tr></table>
+        """)
     Cell { align: align.clone(), padding: around(part.frame, s.page.part_y) }.around(
-        "<p style=\"${line}width:${part.width}%;\"></p>${outlook("$TABLE align=\"$align\" width=\"$wide\" style=\"${line}width:$wide;\"><tr><td style=\"height:0;line-height:0;\">&nbsp;</td></tr></table>")}"
+        unbroken("""
+            <p style="${line}width:${part.width}%;"></p>
+            ${outlook(same)}
+            """)
     )
 }
 
@@ -619,7 +775,11 @@ priv fn Sheet.social(s: Sheet, part: Part) -> str {
     }
     let (size, round) = (part.sized(20), part.badge != "plain")
     let look = if round {
-        "display:inline-block;width:${size}px;height:${size}px;line-height:${size}px;border-radius:50%;background:$tone;color:${if is_light(tone) { "#1c1c1c" } else { "#ffffff" }};font-size:${size * 2 / 5}px;text-align:center"
+        unbroken("""
+            display:inline-block;width:${size}px;height:${size}px;line-height:${size}px;border-radius:50%;
+            background:$tone;color:${if is_light(tone) { "#1c1c1c" } else { "#ffffff" }};font-size:${size * 2 / 5}px;
+            text-align:center
+            """)
     } else {
         "color:$tone;font-size:${std.num.max(size * 9 / 20, 12)}px"
     }
@@ -634,14 +794,21 @@ priv fn Sheet.social(s: Sheet, part: Part) -> str {
             net_name(net)
         }
         cells.push_str(
-            "<td style=\"${if round { "padding:0 5px;font-size:0;line-height:0" } else { "padding:0 5px;white-space:nowrap" }}\">${pressed_on(href, net_name(net), style, words)}</td>"
+            unbroken("""
+                <td style="
+                ${if round { "padding:0 5px;font-size:0;line-height:0" } else { "padding:0 5px;white-space:nowrap" }}">
+                ${pressed_on(href, net_name(net), style, words)}</td>
+                """)
         )
     }
     if cells.is_empty() { return "" }
     let align = part.align ?? "center"
     s.framed(
         part.frame, align,
-        "<table role=\"presentation\" align=\"$align\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>${cells.into_str_lossy()}</tr></table>"
+        unbroken("""
+            <table role="presentation" align="$align" cellpadding="0" cellspacing="0" border="0"><tr>
+            ${cells.into_str_lossy()}</tr></table>
+            """)
     )
 }
 
@@ -650,7 +817,11 @@ priv const CARD: str = "#fffdf8"
 priv fn Sheet.card(s: Sheet, part: Part, padding: str, content: str) -> str {
     s.framed(
         part.frame, "left",
-        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td align=\"left\" style=\"padding:$padding;border:1px solid ${s.color(part.bc ?? "@ink")};background:$CARD\">$content</td></tr></table>"
+        unbroken("""
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td align="left" style="padding:$padding;border:1px solid ${s.color(part.bc ?? "@ink")};background:$CARD">
+            $content</td></tr></table>
+            """)
     )
 }
 
@@ -666,10 +837,16 @@ priv fn Sheet.consultant(s: Sheet, part: Part) -> str {
     )
     if role.is_empty() && skills.is_empty() && when.is_empty() { return "" }
     let faded = over(s.color(s.page.text_color), CARD, 80)
-    let out = "<div style=\"width:40px;height:40px;border-radius:50%;background:${s.color(part.hue ?? "@accent")};font-size:0;line-height:0;margin-bottom:14px\">&nbsp;</div>"
+    let out = unbroken("""
+        <div style="width:40px;height:40px;border-radius:50%;background:${s.color(part.hue ?? "@accent")};font-size:0;
+        line-height:0;margin-bottom:14px">&nbsp;</div>
+        """)
     if !role.is_empty() {
         out.push(
-            "<div style=\"font-family:${s.face(s.page.head_font)};font-size:16px;font-weight:700;line-height:1.25;color:${s.color(s.page.head_color)}\">$role</div>"
+            unbroken("""
+                <div style="font-family:${s.face(s.page.head_font)};font-size:16px;font-weight:700;line-height:1.25;
+                color:${s.color(s.page.head_color)}">$role</div>
+                """)
         )
     }
     if !skills.is_empty() {
@@ -680,9 +857,9 @@ priv fn Sheet.consultant(s: Sheet, part: Part) -> str {
     }
     let href = s.href(part.link)
     if href.is_some() || s.way is .Sketch {
-        out.push(
-            "<div style=\"margin-top:12px;font-size:14px;font-weight:700\">${pressed_on(href, "", "color:${s.color(s.page.link_color)};text-decoration:none", "${html(or_usual(part.label, BOOK))} &rarr;")}</div>"
-        )
+        let look = "color:${s.color(s.page.link_color)};text-decoration:none"
+        let link = pressed_on(href, "", look, "${html(or_usual(part.label, BOOK))} &rarr;")
+        out.push("<div style=\"margin-top:12px;font-size:14px;font-weight:700\">$link</div>")
     }
     s.card(part, "18px 18px 16px", out)
 }
@@ -701,21 +878,34 @@ priv fn Sheet.event(s: Sheet, part: Part) -> str {
         let words = s.or_sketch(line, stand_in)
         if !words.is_empty() {
             rows.push(
-                "<tr><td width=\"64\" valign=\"top\" style=\"padding:3px 12px 3px 0;font-weight:700\">$name</td><td valign=\"top\" style=\"padding:3px 0\">$words</td></tr>"
+                unbroken("""
+                    <tr><td width="64" valign="top" style="padding:3px 12px 3px 0;font-weight:700">$name</td>
+                    <td valign="top" style="padding:3px 0">$words</td></tr>
+                    """)
             )
         }
     }
     if rows.is_empty() { return "" }
-    let out = "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"font-size:15px;line-height:1.45;color:${s.color(s.page.text_color)}\">$rows</table>"
+    let out = unbroken("""
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:15px;line-height:1.45;
+        color:${s.color(s.page.text_color)}">$rows</table>
+        """)
     let href = s.href(part.link)
     if href.is_some() || s.way is .Sketch {
         let press = pressed_on(
             href, "",
-            "color:${s.color(s.page.btn_color)};font-family:${s.face(s.page.head_font)};font-size:14px;font-weight:700;text-decoration:none",
+            unbroken("""
+                color:${s.color(s.page.btn_color)};font-family:${s.face(s.page.head_font)};font-size:14px;
+                font-weight:700;text-decoration:none
+                """),
             html(or_usual(part.label, SIGN_UP))
         )
         out.push(
-            "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin-top:14px\"><tr><td style=\"padding:10px 18px;border-radius:${s.page.btn_radius}px;background:${s.color(part.btn_bg ?? s.page.btn_bg)}\">$press</td></tr></table>"
+            unbroken("""
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px"><tr>
+                <td style="padding:10px 18px;border-radius:${s.page.btn_radius}px;
+                background:${s.color(part.btn_bg ?? s.page.btn_bg)}">$press</td></tr></table>
+                """)
         )
     }
     s.card(part, "20px 22px", out)
@@ -728,11 +918,19 @@ priv fn Sheet.quote(s: Sheet, part: Part, behind: str) -> str {
     let under = if who.is_empty() {
         ""
     } else {
-        "<div style=\"margin-top:8px;font-size:13px;line-height:1.45;color:${over(s.color(s.page.text_color), behind, 70)}\">$who</div>"
+        unbroken("""
+            <div style="margin-top:8px;font-size:13px;line-height:1.45;
+            color:${over(s.color(s.page.text_color), behind, 70)}">$who</div>
+            """)
     }
     s.framed(
         part.frame, "left",
-        "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td align=\"left\" style=\"padding:4px 0 4px 18px;border-left:4px solid ${s.color(part.accent ?? "@accent2")}\"><div style=\"font-family:${s.face(s.page.head_font)};font-size:19px;font-style:italic;font-weight:500;line-height:1.4;color:${s.color(s.page.head_color)}\">$words</div>$under</td></tr></table>"
+        unbroken("""
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td align="left" style="padding:4px 0 4px 18px;border-left:4px solid ${s.color(part.accent ?? "@accent2")}">
+            <div style="font-family:${s.face(s.page.head_font)};font-size:19px;font-style:italic;font-weight:500;
+            line-height:1.4;color:${s.color(s.page.head_color)}">$words</div>$under</td></tr></table>
+            """)
     )
 }
 
@@ -746,7 +944,10 @@ priv fn Sheet.logo(s: Sheet, part: Part) -> str {
                 align: align.clone(), padding: around(part.frame, 0),
                 look: "${own}line-height:1;text-align:$align;color:${s.color(s.page.text_color)};",
             },
-            "<img src=\"${s.picture(id)}\" alt=\"${html(s.brand.name)}\" height=\"$height\" style=\"height:${height}px;width:auto;max-width:100%;border:0\" />"
+            unbroken("""
+                <img src="${s.picture(id)}" alt="${html(s.brand.name)}" height="$height" style="height:${height}px;
+                width:auto;max-width:100%;border:0" />
+                """)
         )
     }
     let color = if part.tone == "light" { "#ffffff" } else { s.color("@ink") }
@@ -767,7 +968,10 @@ priv fn Sheet.footer(s: Sheet, part: Part, behind: str) -> str {
     s.words(
         Cell {
             align: align.clone(), padding: around(part.frame, 0),
-            look: "font-family:${s.face(s.page.text_font)};font-size:${part.sized(12)}px;line-height:1.6;text-align:$align;color:$color;",
+            look: unbroken("""
+                font-family:${s.face(s.page.text_font)};font-size:${part.sized(12)}px;line-height:1.6;text-align:$align;
+                color:$color;
+                """),
         },
         "${html(s.brand.sender)}<br />$why$link${html(s.brand.unsub)}</a> &middot; $link${html(s.brand.prefs)}</a>"
     )
@@ -840,7 +1044,10 @@ priv fn Sheet.said_plainly(s: Sheet, part: Part) -> str {
             if words.is_empty() { "" } else if part.who.is_empty() { "”$words”" } else { "”$words”\n– ${part.who}" }
         },
         "logo" => s.brand.name.upper(),
-        "footer" => "--\n${s.brand.sender}\n${if s.brand.why.is_empty() { "" } else { "${s.brand.why}\n" }}${s.brand.unsub}: ${s.way_out()}",
+        "footer" => {
+            let why = if s.brand.why.is_empty() { "" } else { "${s.brand.why}\n" }
+            "--\n${s.brand.sender}\n$why${s.brand.unsub}: ${s.way_out()}"
+        },
         _ => "",
     }
 }

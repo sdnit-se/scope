@@ -8,12 +8,17 @@ priv fn backed_up(bytes: str) -> str needs { Db } fails { Refusal } {
     "The backup is written down."
 }
 
-/// After a backup has been put back, and before anybody is let in. Whoever was erased since is erased again, by the ids that are given. What
-/// was due to leave waits until somebody has looked, since it may have left after the backup was made. And everybody signs in anew and lets
-/// their agents in again, since a session or an agent that was ended after it would be good again.
+/// After a backup has been put back, and before anybody is let in. Whoever was erased since is erased again, by the ids
+/// that are given. What was due to leave waits until somebody has looked, since it may have left after the backup was
+/// made. And everybody signs in anew and lets their agents in again, since a session or an agent that was ended after
+/// it would be good again.
 priv fn restored(book: Book, ids: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let (erased, kept): (u64, Vec<str>) = (0, [])
-    provide { Working.Live(Work { unput: Db.knows(), ..worked(book, Actor { via: .Some("by hand"), ..Actor.scope() }, .None) }), Records.Live, Outside.WhenOut } {
+    provide {
+        Working.Live(
+            Work { unput: Db.knows(), ..worked(book, Actor { via: .Some("by hand"), ..Actor.scope() }, .None) }
+        ), Records.Live, Outside.WhenOut
+    } {
         for id in there_again(ids)? {
             if (try gone_again(id)) is .Err(e) { kept.push("$id is still there: ${e.sentence}") } else { erased += 1 }
         }
@@ -24,14 +29,19 @@ priv fn restored(book: Book, ids: str) -> str needs { Db, Vault, Outside } fails
     }
     let said: Vec<str> = [
         "$erased were erased again, and ${held_back(book)?} things that were due to leave wait for somebody to look.",
-        "Everybody signs in again. Who has left and which keys have ended is as it was when the backup was made, so look at both before you let anybody in.",
+        "Everybody signs in again. $AS_IT_WAS, so look at both before you let anybody in.",
     ]
     said.append_move(move kept)
     std.text.join(said, "\n")
 }
 
+priv const AS_IT_WAS: str = "Who has left and which keys have ended is as it was when the backup was made"
+
 /// The ways in of colleagues that have not ended.
-priv const STILL_OPEN: str = r#"{"kind":"pass","where":{"all":[{"field":"member","empty":false},{"any":[{"field":"ends_at","empty":true},{"field":"ends_at","from":"now"}]}]}}"#
+priv const STILL_OPEN: str = """
+    {"kind":"pass","where":{"all":[{"field":"member","empty":false},
+    {"any":[{"field":"ends_at","empty":true},{"field":"ends_at","from":"now"}]}]}}
+    """
 
 priv fn gone_again(id: Id) needs { Db, Records } fails { Refusal } {
     // It may have gone with another.
@@ -42,11 +52,15 @@ priv fn gone_again(id: Id) needs { Db, Records } fails { Refusal } {
     Records.erase(id)?
 }
 
-/// Has all that is due to leave wait for somebody, and says how much that is. What is for later has not gone yet, and goes on.
+/// Has all that is due to leave wait for somebody, and says how much that is. What is for later has not gone yet, and
+/// goes on.
 priv fn held_back(book: Book) -> str needs { Db } fails { Refusal } {
     let leaves = [one.name.clone() for one in book.does if one.how is .Sends && !one.harmless]
     let waits = sql"due <= :now AND began IS NULL AND does IN ${listed(leaves)}"
     let held = Db.ask(sql"SELECT count(*) FROM job WHERE $waits")?
-    let _ = Db.ask(sql"UPDATE job SET due = NULL, trouble = 'A backup was put back, and this may have gone since it was made. Look before it goes again.' WHERE $waits")?
+    let _ = Db.ask(sql"UPDATE job SET due = NULL, trouble = $MAY_HAVE_GONE WHERE $waits")?
     held
 }
+
+priv const MAY_HAVE_GONE: str =
+    "A backup was put back, and this may have gone since it was made. Look before it goes again."
