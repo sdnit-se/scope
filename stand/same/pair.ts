@@ -68,7 +68,7 @@ export class Pair {
   constructor(readonly old: Side, readonly now: Side, readonly clock: string) {}
 
   private places(): [string, string, string][] {
-    const out: [string, string, string][] = [[`http://127.0.0.1:${this.old.place.port}`, `http://127.0.0.1:${this.now.place.port}`, "<here>"]]
+    const out: [string, string, string][] = ["127.0.0.1", "localhost"].map((host) => [`http://${host}:${this.old.place.port}`, `http://${host}:${this.now.place.port}`, "<here>"])
     for (const name of ["http", "https", "smtp", "smtps", "control"]) for (const host of ["127.0.0.1", "localhost"]) out.push([`${host}:${this.old.outside[name]?.split(":")[2]}`, `${host}:${this.now.outside[name]?.split(":")[2]}`, `<${name}>`])
     return out
   }

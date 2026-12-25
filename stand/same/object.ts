@@ -27,7 +27,7 @@ class InAnObject implements Program {
   private async start(at: Place) {
     // It is a process of its own, so that its clock can be moved, and so that it can be stopped at once.
     this.running = Bun.spawn([process.execPath, `${import.meta.dir}/object-runs.ts`, await program(this.folder), `${at.folder}/kept`, String(at.port), at.env.SCOPE_OUTSIDE, HOME], { cwd: root, env: { ...process.env, LD_PRELOAD: at.env.LD_PRELOAD, CLOCK: at.env.CLOCK, SCOPE_SECRET: SECRET }, stdin: "pipe", stdout: "pipe", stderr: Bun.file(`${at.folder}/log`) as never })
-    for (const since = performance.now(); performance.now() - since < 300_000; await wait(20)) if ((await fetch(`http://127.0.0.1:${at.port}/version`).catch(() => undefined))?.ok) return
+    for (const since = performance.now(); performance.now() - since < 300_000; await wait(20)) if ((await fetch(`http://localhost:${at.port}/version`).catch(() => undefined))?.ok) return
     throw new Error(`The object does not answer. See ${at.folder}/log`)
   }
   private async stop() { this.running?.kill("SIGTERM"); await this.running?.exited }
@@ -38,14 +38,14 @@ class InAnObject implements Program {
   async key(at: Place, name: string, role: string) {
     // A question that is answered comes first: what one that is refused has begun is taken back, the laying out of the database too.
     await this.knock(at)
-    const got = await fetch(`http://127.0.0.1:${at.port}/hands`, { method: "POST", headers: { "x-hands": createHmac("sha256", SECRET).update("scope: hands").digest("hex") }, body: JSON.stringify({ words: ["key", name, role] }) }), text = (await got.text()).trim()
+    const got = await fetch(`http://localhost:${at.port}/hands`, { method: "POST", headers: { "x-hands": createHmac("sha256", SECRET).update("scope: hands").digest("hex") }, body: JSON.stringify({ words: ["key", name, role] }) }), text = (await got.text()).trim()
     if (got.ok && text) return text
     return await this.past_the_door(at, name, role)
   }
-  private async knock(at: Place) { const got = await fetch(`http://127.0.0.1:${at.port}/.well-known/oauth-protected-resource`); if (!got.ok) throw new Error(`The first question is answered with ${got.status} ${await got.text()}`) }
+  private async knock(at: Place) { const got = await fetch(`http://localhost:${at.port}/.well-known/oauth-protected-resource`); if (!got.ok) throw new Error(`The first question is answered with ${got.status} ${await got.text()}`) }
   /** For as long as the program cannot make a key by itself: a line in its database, as it would write one. */
   private async past_the_door(at: Place, name: string, role: string, member?: string): Promise<string> {
-    const ask = async (...texts: string[]) => { const got = await fetch(`http://127.0.0.1:${at.port}/bill`, { method: "POST", body: JSON.stringify(texts) }), text = await got.text(); if (!got.ok) throw new Error(`${texts}: ${text.slice(0, 500)}`); return JSON.parse(text) as Record<string, any>[][] }
+    const ask = async (...texts: string[]) => { const got = await fetch(`http://localhost:${at.port}/bill`, { method: "POST", body: JSON.stringify(texts) }), text = await got.text(); if (!got.ok) throw new Error(`${texts}: ${text.slice(0, 500)}`); return JSON.parse(text) as Record<string, any>[][] }
     const key = member ? `sess_${member.replace(/\W/g, "-")}` : `scope_${name.replaceAll(" ", "-")}-${role}`, hash = createHash("sha256").update(key).digest("hex"), now = "strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now')"
     const [[{ sql }]] = await ask("SELECT sql FROM sqlite_master WHERE name = 'record'"), bits = Number(sql.match(/id >> (\d+)/)?.[1] ?? 0)
     const [[{ id: act }]] = await ask(`INSERT INTO act (at, via, why, acted) VALUES (${now}, 'Scope', 'by hand', 1) RETURNING id`), id = bits ? act * 2 ** bits + 1 : undefined

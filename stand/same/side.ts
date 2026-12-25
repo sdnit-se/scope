@@ -91,7 +91,7 @@ export class Side {
   private async world() {
     const setup = JSON.parse(await Bun.file(join(root, "stand/world.json")).text())
     setup.seed = "same"
-    setup.resend.tells = `http://127.0.0.1:${this.place.port}/webhooks/messaging/resend`
+    setup.resend.tells = `http://localhost:${this.place.port}/webhooks/messaging/resend`
     writeFileSync(`${this.folder}/world.json`, JSON.stringify(setup))
     this.stand = Bun.spawn([this.tools.stand, `${this.folder}/world.json`], { env: { ...process.env, STAND_CERT: `${this.folder}/../cert.pem`, LD_PRELOAD: this.tools.mover, CLOCK: this.tools.clock }, stdout: "pipe", stderr: Bun.file(`${this.folder}/stand.log`) })
     const first = await (this.stand.stdout as ReadableStream<Uint8Array>).getReader().read()
@@ -134,7 +134,7 @@ export class Side {
     if (this.program.window) {
       // When somebody may have been let in or shut out it says `bye`, and a page comes back and asks what it has not heard meanwhile.
       const open = (ago: number, tries: number) => {
-        const line = new WebSocket(`ws://127.0.0.1:${this.place.port}/live?ago=${ago}`, { headers: { ...head, origin: HOME } } as never), ends = () => line.close()
+        const line = new WebSocket(`ws://localhost:${this.place.port}/live?ago=${ago}`, { headers: { ...head, origin: HOME } } as never), ends = () => line.close()
         let since = performance.now(), heard = false, left = false
         // It does not wait until the old line has closed, which may take ten seconds.
         const back = () => { if (left) return; left = true; stop.signal.removeEventListener("abort", ends); if (!stop.signal.aborted && tries < 5) setTimeout(() => { if (!stop.signal.aborted) open(Math.round(performance.now() - since), heard ? 0 : tries + 1) }, 10 + tries * 200) }
@@ -146,7 +146,7 @@ export class Side {
       return stop
     }
     void (async () => {
-      const line = await fetch(`http://127.0.0.1:${this.place.port}/live`, { headers: head, signal: stop.signal })
+      const line = await fetch(`http://localhost:${this.place.port}/live`, { headers: head, signal: stop.signal })
       const words = line.body!.pipeThrough(new TextDecoderStream()).getReader()
       for (let rest = ""; ; ) {
         const { value, done } = await words.read()
@@ -162,7 +162,7 @@ export class Side {
   /** Asks at any address. A page that sends somebody elsewhere is an answer, and nobody goes there by themselves. */
   async ask(method: string, path: string, head: Record<string, string> = {}, body?: string | Uint8Array): Promise<Got> {
     const since = performance.now()
-    const got = await fetch(`http://127.0.0.1:${this.place.port}${path}`, { method, headers: head, body: body as BodyInit | undefined, redirect: "manual" })
+    const got = await fetch(`http://localhost:${this.place.port}${path}`, { method, headers: head, body: body as BodyInit | undefined, redirect: "manual" })
     const bytes = new Uint8Array(await got.arrayBuffer()), kept: Record<string, string> = {}
     for (const name of HEADERS) { const value = name === "set-cookie" ? got.headers.getSetCookie().join("\n") : got.headers.get(name); if (value) kept[name] = value }
     let read: unknown
@@ -174,7 +174,8 @@ export class Side {
     const once = () => this.ask("POST", "/do", { "content-type": "application/json", ...this.heads.get(who) }, JSON.stringify(call))
     let got = await once()
     // On a machine that is full a server says that it has too much to do, and whoever is told so asks again.
-    for (let i = 1; got.status === 503 && i <= 8; i++) { await wait(i * 250); got = await once() }
+    // So does a runtime that has only just been started, which answers for the object with nothing at all.
+    for (let i = 1; (got.status === 503 || (got.status >= 500 && !got.body)) && i <= 8; i++) { await wait(i * 250); got = await once() }
     if (got.status !== 500 || (got.body as { code?: string }).code !== "broken") return got
     const again = await once()
     if (again.status !== 500) this.broke++
@@ -184,7 +185,7 @@ export class Side {
   /** One operation as somebody, for whoever arranges a trial. */
   async must<T>(who: string, name: string, input: unknown = {}, more: object = {}): Promise<T> {
     const got = await this.do(who, { steps: [{ do: name, with: input }], ...more })
-    if (got.status !== 200) throw new Error(`${this.name} refused ${name} to ${who}: ${JSON.stringify(got.body)}`)
+    if (got.status !== 200) throw new Error(`${this.name} refused ${name} to ${who}: ${got.status} ${JSON.stringify(got.body)}`)
     return (got.body as { answers: T[] }).answers[0]
   }
 
