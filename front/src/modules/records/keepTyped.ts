@@ -15,6 +15,12 @@ import { bringAccent, letterOf } from '@/records/letterOf';
  */
 const WAITS = 20;
 
+/**
+ * ProseMirror puts its cursor 20 ms after it has taken the keyboard, or as much later as the page is busy, and undoes whatever has moved it
+ * meanwhile. So all keys are kept until then. This is asked for later than that, and comes after it however late both are.
+ */
+const PUTS_ITS_CURSOR = 25;
+
 /** Ctrl and A, by which somebody marks what stands in the field that they have pressed, to write something else. */
 const MARK = 'Mark';
 
@@ -155,8 +161,9 @@ const giveNext = async () => {
 const give = async () => {
   if (isGiving) return;
   isGiving = true;
-  // An editor puts the place to write where it belongs just after it has taken the keyboard, and a box marks what stands in it.
+  // A box marks what stands in it just after it has taken the keyboard.
   await Promise.resolve();
+  if (isEditorHere()) await later(PUTS_ITS_CURSOR);
   while (typed.length > 0 && coming.size === 0) {
     await giveNext();
     // What this has opened is there for the next one.
