@@ -14,7 +14,9 @@ CREATE TABLE self (
 -- (`acted`), is an act beside it with `why`, and `call` leads to the first. One that takes something back is `acted`
 -- too, since Scope says what is written. `whole` is what the call is a part of, such as an import, or the call that
 -- left it as a job. `stays` says why it can never be taken back: something in it has left Scope (`sent`), was `erased`,
--- was to be done and has been `dropped`, or is one of many savings that were `joined`.
+-- was to be done and has been `dropped`, or is one of many savings that were `joined`. `gone` is what it had changed
+-- and somebody has erased since: the number of each in `erased` with the act that had made it, since all else about it
+-- went along.
 CREATE TABLE act (
   id INTEGER PRIMARY KEY,
   uid TEXT UNIQUE,
@@ -25,7 +27,8 @@ CREATE TABLE act (
   acted INTEGER NOT NULL DEFAULT 0,
   call INTEGER REFERENCES act,
   whole TEXT,
-  stays TEXT
+  stays TEXT,
+  gone TEXT
 ) STRICT;
 CREATE INDEX act_call ON act (call) WHERE call IS NOT NULL;
 CREATE INDEX act_whole ON act (whole) WHERE whole IS NOT NULL;
