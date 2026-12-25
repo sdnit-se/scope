@@ -142,9 +142,10 @@ priv fn on_the_account(lines: Vec<scope.Done>) needs { scope.Records } fails { s
     if new.is_empty() { return }
     let account = sql.frag(scope.customers.account("w.company"))
     let links: Vec<Link> = scope.known(sql"""
-        SELECT DISTINCT a.item, $account AS target FROM about a JOIN record i ON i.id = a.item AND i.kind IN ('note', 'task')
-          JOIN (SELECT id, company FROM person UNION ALL SELECT id, company FROM deal UNION ALL SELECT id, id FROM company) w ON w.id = a.target AND w.company IS NOT NULL
-        WHERE a.id IN ${ids(new)} AND a.item NOT IN (SELECT item FROM apart) AND NOT EXISTS (SELECT 1 FROM about o WHERE o.item = a.item AND o.target = $account)
+        SELECT DISTINCT w.item, $account AS target FROM (
+          SELECT a.item, coalesce((SELECT p.company FROM person p WHERE p.id = a.target), (SELECT d.company FROM deal d WHERE d.id = a.target), (SELECT c.id FROM company c WHERE c.id = a.target)) AS company
+          FROM about a WHERE a.id IN ${ids(new)}) w JOIN record i ON i.id = w.item AND +i.kind IN ('note', 'task')
+        WHERE w.company IS NOT NULL AND NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = w.item) AND NOT EXISTS (SELECT 1 FROM about o WHERE o.item = w.item AND o.target = $account)
         """)?
     if links.is_empty() { return }
     let before: Vec<Before> = scope.known(sql"""
@@ -185,7 +186,7 @@ priv fn off_the_accounts(lines: Vec<scope.Done>) needs { scope.Records } fails {
         WITH these AS MATERIALIZED (SELECT id FROM ${ids(lines)}),
           item AS (SELECT item FROM about_all WHERE id IN these UNION SELECT item FROM about_all WHERE target IN (SELECT id FROM these UNION SELECT person FROM application_all WHERE id IN these))
         SELECT a.id FROM about a JOIN company c ON c.id = a.target JOIN record r ON r.id = a.id JOIN act m ON m.id = r.made
-        WHERE a.item IN (SELECT item FROM item) AND m.why = 'on-the-account' AND a.item IN (SELECT item FROM apart)
+        WHERE a.item IN (SELECT item FROM item) AND m.why = 'on-the-account' AND EXISTS (SELECT 1 FROM apart x WHERE x.item = a.item)
         """)?
     let _ = scope.Records.put([scope.Change { kind: "about", id: .Some(link.id), trash: .Some(true) } for link in links])?
 }

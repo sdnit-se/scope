@@ -138,7 +138,7 @@ priv const DEALS: str = """
 /// The latest that has happened with somebody until now, by when it happened. What concerns recruitment dates only the candidates and the recruitment deals it is about, or a
 /// colleague could tell from a customer that it is there.
 priv fn latest_with(one: str) -> str {
-    "(SELECT max(d.at) FROM dated d WHERE d.target = $one AND d.at <= :now AND (d.item NOT IN (SELECT item FROM apart) OR $one IN (SELECT id FROM candidate) OR $one IN (SELECT id FROM deal_all WHERE sort = 'recruitment')))"
+    "(SELECT max(d.at) FROM dated d WHERE d.target = $one AND d.at <= :now AND (NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = d.item) OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = $one) OR EXISTS (SELECT 1 FROM deal_all x WHERE x.id = $one AND x.sort = 'recruitment')))"
 }
 /// A list is sorted by it every morning, so it is kept in `latest`. `again` is when the next thing that is planned happens, and from then on it is worked out as it is read, until
 /// somebody writes about it.
@@ -170,12 +170,13 @@ priv fn latest_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scop
         }
         if line.kind == "about" { items.push(line.record) }
     }
+    // With the plus SQLite looks for the kind only in those few, and not for the few in all of the kind.
     let of = sql"""
-        SELECT id FROM record WHERE kind IN ('person', 'company', 'deal') AND id IN (SELECT id FROM ${scope.these(targets)} UNION SELECT a.target FROM about_all a WHERE a.item IN ${scope.these(items)} OR a.id IN ${scope.these(items)}
+        SELECT id FROM record WHERE +kind IN ('person', 'company', 'deal') AND id IN (SELECT id FROM ${scope.these(targets)} UNION SELECT a.target FROM about_all a WHERE a.item IN ${scope.these(items)} OR a.id IN ${scope.these(items)}
           UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.target IN ${scope.these(targets)})
         """
     let new: Vec<Latest> = scope.known(sql"""
-        SELECT o.id, ${sql.frag(latest_with("o.id"))} AS at, (SELECT min(d.at) FROM dated d WHERE d.target = o.id AND d.at > :now) AS again, o.id IN (SELECT id FROM candidate) AS candidate FROM ($of) o
+        SELECT o.id, ${sql.frag(latest_with("o.id"))} AS at, (SELECT min(d.at) FROM dated d WHERE d.target = o.id AND d.at > :now) AS again, EXISTS (SELECT 1 FROM candidate c WHERE c.id = o.id) AS candidate FROM ($of) o
         """)?
     scope.Records.keep("latest", ["id", "at", "again", "candidate"], [if one.at.is_none() && one.again.is_none() { [sql.int(one.id)] } else { [sql.int(one.id), said(one.at), said(one.again), sql.bool(one.candidate)] } for one in new])?
 }
