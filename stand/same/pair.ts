@@ -5,8 +5,10 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { read } from "./letter.ts"
 import { Matcher, type Difference } from "./match.ts"
 import { filled, Missing, type Kept } from "./refs.ts"
+import { Screens } from "./screens.ts"
 import { HOME, root, said, Side, wait, type Got, type Program } from "./side.ts"
 
+interface Hit { id: string; kind: string; name: string }
 export interface Call { steps: { do: string; with?: unknown }[]; id?: string; part_of?: string; through?: string; preview?: boolean; expect?: string }
 /** One thing that somebody does. */
 export interface Step {
@@ -165,6 +167,7 @@ export class Pair {
 
   /** Both as they were when the company had just been made. */
   async again() {
+    this.screens.close()
     this.morning(1)
     await this.both((side) => side.again())
     this.match = this.known.copy()
@@ -172,12 +175,15 @@ export class Pair {
     await this.forgets()
   }
 
-  async end() { await this.both((side) => side.end()) }
+  /** What stands open on the screens of the new one. */
+  private screens = new Screens(() => this.now)
+
+  async end() { this.screens.close(); await this.both((side) => side.end()) }
 
   async does(step: Step): Promise<Came> {
     const since = performance.now(), by = sorting(step)
     const rules = { sorted: (path: string) => by[path] }
-    if (step.later) return await this.passes(step.later, since)
+    if (step.later) { this.screens.close(); return await this.passes(step.later, since) }
     let theirs: Step
     try {
       theirs = this.match.over(step)
@@ -222,10 +228,28 @@ export class Pair {
     // The answers are parted, so that a list in one of several is known by its place.
     const parted = (got: Got) => { const body = got.body as Record<string, unknown>; return step.call && got.status === 200 && Array.isArray(body?.answers) ? { ...body, answers: undefined, ...Object.fromEntries((body.answers as unknown[]).map((one, i) => [`answers#${i}`, one])) } : got.body }
     if (a.status === b.status) differs.push(...this.match.differs(parted(a), parted(b), "", { sorted: (path) => by[path] }), ...this.match.differs(a.head, b.head, "head"))
+    if (a.status === b.status && a.status === 200) step.call?.steps.forEach((one, i) => {
+      if (one.do !== "search") return
+      const [there, here] = [a, b].map((got) => (got.body as { answers: { hits: Hit[] }[] }).answers[i].hits), its = differs.filter((it) => it.at.startsWith(`answers#${i}.hits`))
+      for (const it of its) differs.splice(differs.indexOf(it), 1)
+      differs.push(...this.missed(String((one.with as { words?: string }).words ?? ""), there, here, `answers#${i}.hits`))
+    })
     // Whatever only looks in Scope itself leaves nothing behind. All else may, also when it was refused.
-    if (this.looks(step)) return { old: a, new: b, differs, lines: [], ms: performance.now() - since }
+    if (this.looks(step)) { this.screens.shows(theirs, b); return { old: a, new: b, differs, lines: [], ms: performance.now() - since } }
     const after = await this.follows()
+    after.differs.push(...(await this.screens.stand()))
     return { old: a, new: b, differs: a.status === b.status ? [...differs, ...after.differs] : differs, lines: after.lines, ms: performance.now() - since }
+  }
+
+  /**
+   * Searching is another one on purpose: it goes by whole words, slips and sound, and puts first what somebody most likely means. So it is not held
+   * against today's hit by hit. What must not be is that something called just so is found there and not here.
+   */
+  private missed(words: string, there: Hit[], here: Hit[], at: string): Difference[] {
+    const parts = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean), sought = parts(words)
+    if (!sought.length || here.length >= 10) return []
+    const lost = there.filter((hit) => { const its = parts(hit.name); return sought.every((one) => its.some((it) => it.startsWith(one))) && !here.some((it) => it.id === this.match.there(hit.id)) })
+    return lost.map((hit) => ({ at, old: hit, new: here.slice(0, 5), why: "It is called so, and is not found.", of: hit.kind }))
   }
 
   private asks(side: Side, one: Step): Promise<Got> {

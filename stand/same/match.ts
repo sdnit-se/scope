@@ -88,7 +88,7 @@ export class Matcher {
     const mark = this.made.length, out: Difference[] = []
     this.walk(a, b, at, rules, out)
     if (out.length) this.back(mark)
-    for (const one of out) { const of = about(one.old === undefined ? b : a, one, at); if (of) one.of = of }
+    for (const one of out) { const of = [about(one.old === undefined ? b : a, one, at), one.of].filter(Boolean).join(" at "); if (of) one.of = of }
     return out
   }
 
@@ -211,13 +211,15 @@ export class Matcher {
     const edge = by && a.length === b.length && alone.length && equal(a.at(-1), b.at(-1)) && alone.every((i) => equal(a[i], a.at(-1))) && others.every((j) => equal(b[j], b.at(-1)))
     if (edge) this.note("which of several equal rows is the last of a list that is cut off", plain)
     else {
-      const byId = (one: unknown) => (isRow(one) ? (one.id ?? one.record ?? one.name) : undefined)
+      const byId = (one: unknown) => (isRow(one) ? (one.id ?? one.record ?? one.name ?? one.kind) : undefined)
       for (const i of [...alone]) {
         const mine = byId(a[i]), j = mine === undefined ? undefined : others.find((j) => { const its = byId(b[j]); return typeof its === "string" && typeof mine === "string" && this.there(mine) === its })
         if (j === undefined) continue
         this.walk(a[i], b[j], `${at}.${i}`, rules, out)
         pairs.push([i, j]); alone.splice(alone.indexOf(i), 1); others.splice(others.indexOf(j), 1)
       }
+      // Several answers to one call have no name, and each stands where it was asked.
+      if (alone.length === others.length && alone.every((i) => isRow(a[i]) && byId(a[i]) === undefined)) for (const i of alone.splice(0)) this.walk(a[i], b[others.shift()!], `${at}.${i}`, rules, out)
       for (const i of alone) out.push({ at: `${at}.${i}`, old: a[i], new: undefined, why: "Only the old one has it." })
       for (const j of others) out.push({ at: `${at}.${j}`, old: undefined, new: b[j], why: "Only the new one has it." })
     }
@@ -228,7 +230,7 @@ export class Matcher {
     pairs.sort((x, y) => x[0] - y[0])
     for (let k = 1, high = pairs[0]; k < pairs.length; k++) {
       if (pairs[k][1] > high[1]) { high = pairs[k]; continue }
-      if (!equal(a[high[0]], a[pairs[k][0]])) { out.push({ at, old: brief(a, by), new: brief(b, by), why: "They stand in another order." }); return }
+      if (!equal(a[high[0]], a[pairs[k][0]])) { out.push({ at, old: brief(a, by), new: brief(b, by), why: "They stand in another order.", of: names(a[pairs[k][0]]) }); return }
     }
     this.note("rows that are equal in what they are sorted by stand in another order", plain)
   }
@@ -260,6 +262,7 @@ export function key(row: unknown, name: string): unknown {
   return typeof value === "string" && !MOMENT.test(value) ? value.trim().toLowerCase() : (value ?? null)
 }
 
+const names = (one: unknown) => (isRow(one) && typeof one.name === "string" && /^[a-z_]+$/.test(one.name) ? one.name : undefined)
 const brief = (list: unknown[], by?: string[]) => list.slice(0, 12).map((one) => (isRow(one) ? Object.fromEntries(Object.entries(one).filter(([name]) => ["id", "name", ...(by ?? []).map((one) => one.replace(/^-/, ""))].includes(name))) : one))
 
 const ANY_ID = /[0-9a-f]{8}-[0-9a-f-]{27}|[A-Za-z0-9_-]{24,}|\d{3,}/g

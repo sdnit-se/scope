@@ -116,19 +116,28 @@ export class Side {
 
   async end() { this.listening?.abort(); this.stand?.kill(); await this.program.end(this.place) }
 
-  /** Has a page open that hears all that is touched. */
+  /** Has a page open that hears all that is touched. A server of ours says apart when more than long text was, as `KIND.brief`. */
   listen() {
     this.listening?.abort()
     const head = this.heads.get("scope")
-    if (!head) return
-    const hears = (kinds: string) => { for (const kind of kinds.trim().split(" ")) if (kind) this.news.add(kind); this.heardAt = performance.now() }
+    if (head) this.listening = this.hears(head, (kinds) => { for (const kind of kinds) if (!kind.endsWith(".brief")) this.news.add(kind); this.heardAt = performance.now() })
+  }
+
+  /** A page that is open at somebody's, until it is ended. */
+  hears(head: Record<string, string>, told: (words: string[]) => void): AbortController {
+    const says = (text: string) => told(text.trim().split(" ").filter(Boolean)), stop = new AbortController()
     if (this.program.window) {
-      const line = new WebSocket(`ws://127.0.0.1:${this.place.port}/live?ago=0`, { headers: { ...head, origin: HOME } } as never)
-      line.onmessage = ({ data }) => { if (data !== "pong") hears(String(data)) }
-      this.listening = { abort: () => line.close() } as AbortController
-      return
+      // When somebody may have been let in or shut out it says `bye`, and a page comes back and asks what it has not heard meanwhile.
+      const open = (ago: number, tries: number) => {
+        const line = new WebSocket(`ws://127.0.0.1:${this.place.port}/live?ago=${ago}`, { headers: { ...head, origin: HOME } } as never), ends = () => line.close()
+        let since = performance.now(), heard = false
+        line.onmessage = ({ data }) => { heard = true; since = performance.now(); if (data === "bye") line.close(); else if (data !== "pong") says(String(data)) }
+        line.onclose = () => { stop.signal.removeEventListener("abort", ends); if (!stop.signal.aborted && tries < 5) setTimeout(() => { if (!stop.signal.aborted) open(Math.round(performance.now() - since), heard ? 0 : tries + 1) }, 10 + tries * 200) }
+        stop.signal.addEventListener("abort", ends)
+      }
+      open(0, 0)
+      return stop
     }
-    const stop = (this.listening = new AbortController())
     void (async () => {
       const line = await fetch(`http://127.0.0.1:${this.place.port}/live`, { headers: head, signal: stop.signal })
       const words = line.body!.pipeThrough(new TextDecoderStream()).getReader()
@@ -137,9 +146,10 @@ export class Side {
         if (done) return
         rest += value
         const all = rest.split("\n\n"); rest = all.pop()!
-        for (const one of all) if (one.startsWith("data: ")) hears(one.slice(6))
+        for (const one of all) if (one.startsWith("data: ")) says(one.slice(6))
       }
     })().catch(() => {})
+    return stop
   }
 
   /** Asks at any address. A page that sends somebody elsewhere is an answer, and nobody goes there by themselves. */

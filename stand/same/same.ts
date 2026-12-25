@@ -30,7 +30,7 @@ import { Work } from "./work.ts"
 const args = process.argv.slice(2), flag = (name: string) => args.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3)
 const book: Book = JSON.parse(readFileSync(`${import.meta.dir}/book.json`, "utf8")), never: Record<string, string> = JSON.parse(readFileSync(`${import.meta.dir}/never.json`, "utf8"))
 const plain = args.filter((one) => !one.startsWith("--")), replay = plain[0] === "again" ? plain[1] : undefined
-const wanted = replay || ["teeth", "over"].includes(plain[0]) ? [] : plain.map((one) => one.replace(/^server\/|\/$/g, "").replace(/^base$/, "ground"))
+const wanted = replay || ["teeth", "over", "table"].includes(plain[0]) ? [] : plain.map((one) => one.replace(/^server\/|\/$/g, "").replace(/^base$/, "ground"))
 for (const one of wanted) if (!book.areas[one]) { console.error(`There is no area ${one}. There are: ${Object.keys(book.areas).join(" ")}`); process.exit(2) }
 const areas = wanted.length ? wanted : Object.keys(book.areas), seed = flag("seed") ?? "1", seconds = Number(flag("seconds") ?? 40), against = flag("with") ?? "today"
 const out = flag("out") ?? `${root}/.look/same`, began = performance.now(), many = replay ? 1 : Number(flag("pairs") ?? 8)
@@ -79,35 +79,39 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
   const own = book.areas[area].does.filter((one) => book.does[one].open !== "Inside" && types.does.has(one) && !["find", "total", "beside", "search", "change", "undo", "erase", "changes", "timeline", "member.leave", "person.erase"].includes(one))
   let before: Step[] = [], count = 0
   await work.looks()
-  const take = async (step: Step, came: Came) => {
+  /** Whether what comes after it can still be done. */
+  const take = async (step: Step, came: Came): Promise<boolean> => {
     count++
     const what = step.call?.steps.map((one) => one.do).join(" ") ?? "a door", spent = times.get(what) ?? { n: 0, all: 0, old: 0, new: 0 }
     times.set(what, { n: spent.n + 1, all: spent.all + came.ms, old: spent.old + (came.old?.ms ?? 0), new: spent.new + (came.new?.ms ?? 0) })
+    came.differs = came.differs.filter((one) => !OWN.test(mark(step, one)) && !meant(mark(step, one)))
     seen.takes(step, came)
     if (came.lines.length) work.learns(came.lines as never, step.who)
-    came.differs = came.differs.filter((one) => !OWN.test(mark(step, one)) && !meant(mark(step, one)))
     // Where the ids of a kind are each server's own, nobody can say what comes after one of them.
     const cut = step.call?.steps.length === 1 && (step.call.steps[0].do === "beside" ? (step.call.steps[0].with as any).list?.kind : step.call.steps[0].do === "find" && ((step.call.steps[0].with as any).after || (step.call.steps[0].with as any).skip || (step.call.steps[0].with as any).limit) ? (step.call.steps[0].with as any).kind : undefined)
-    if (cut && came.differs.length && work.ids(cut).some((id) => pair.match.own(id))) return
-    if (pair.unknown) { pair.unknown = false; if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() } return }
-    if (!came.differs.length) { if (!pair.looks(step) || step.as) before.push(step); return }
+    if (cut && came.differs.length && work.ids(cut).some((id) => pair.match.own(id))) return true
+    if (pair.unknown) { pair.unknown = false; if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() } return true }
+    if (!came.differs.length) { if (!pair.looks(step) || step.as) before.push(step); return true }
     for (const one of came.differs) { const it = mark(step, one), there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, area, step, before: [...before], one, times: 1, came }) }
-    // After something was written in two ways nothing that follows says anything.
-    if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() }
+    // After something was written in two ways nothing that follows says anything. What an open page heard is no part of what is written.
+    if (pair.looks(step) || came.differs.every((one) => one.at === "news" || one.at === "screen")) { if (!pair.looks(step) || step.as) before.push(step); return true }
+    before = []; await pair.again(); await work.looks()
+    return false
   }
   /** Does it, and when even I am refused afterwards, that is a finding like others. */
-  const go = async (step: Step): Promise<void> => {
+  const go = async (step: Step): Promise<boolean> => {
     let came: Came
     try { came = await pair.does(step) } catch (e) {
       const it = `the trial itself broke off: ${String(e).slice(0, 200)}`
       if (!found.has(it)) found.set(it, { mark: it, area, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
       before = []; await pair.again(); await work.looks()
-      return
+      return false
     }
     if (came.missing) found.set(`${area} ${came.missing}`, { area, mark: `A step of ${area} has nothing to go on: ${came.missing}`, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
-    else await take(step, came)
+    else return await take(step, came)
+    return true
   }
-  for (const [i, flow] of (flows[area] ?? []).entries()) if (i % Math.max(1, Math.floor(many / areas.length)) === part) for (const step of await flow(work)) await go(step)
+  for (const [i, flow] of (flows[area] ?? []).entries()) if (i % Math.max(1, Math.floor(many / areas.length)) === part) for (const step of await flow(work)) if (!(await go(step))) break
   while (performance.now() < until && !over) {
     const passed = await pair.minute()
     if (passed) await take({ who: "time", later: 0, about: "a minute passes" }, passed)
