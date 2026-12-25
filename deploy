@@ -68,11 +68,13 @@ const part = async (name: string, mark: string, make: () => Promise<unknown>) =>
   say(`built the ${name} in ${Math.round((performance.now() - start) / 1000)} s`)
 }
 const build = async () => {
-  const [made, types, rim] = await Promise.all([made_of("*.blood", "sqlite", "package.lock"), made_of("server/*.blood"), made_of("cloud/*.js", "cloud/config.ts")])
+  const [made, types, rim] = await Promise.all([made_of("*.blood", "sqlite", "package.lock", "cloud/ready.mjs"), made_of("server/*.blood"), made_of("cloud/*.js", "cloud/config.ts")])
   // The screens are written against what the server says it does, which most changes to it leave as it was.
   const said = `${root}/server/client/scope.ts`, screens = async () => (await made_of("front", "server/client")) + createHash("sha256").update(existsSync(said) ? readFileSync(said) : "").digest("hex").slice(0, 12)
   await Promise.all([
-    part("program", made + program, () => run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "--strip-blame", "-o", `${built}/scope.wasm`], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })),
+    part("program", made + program, () => run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "--strip-blame", "-o", `${built}/scope.wasm`], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })
+      // What it needs whoever will ask is made now, and not by the first who asks after a pause. It does the same without.
+      .then(() => run(["node", `${cloud}/ready.mjs`, `${built}/scope.wasm`]).catch((e) => say(`it will take a little longer to wake: ${e.message.split("\n").pop()}`)))),
     part("types", types, () => run(["./try", "types"])).catch((e) => {
       // While the server comes over to its new ground it cannot always say what it does, and the screens stand as they stood.
       if (!existsSync(said)) throw e
@@ -80,12 +82,16 @@ const build = async () => {
     }).then(async () => part("front", await screens(), async () => {
       await run(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
       await run(["bun", "run", "build", "--outDir", `${built}/front`, "--emptyOutDir"], { cwd: `${root}/front` })
+      writeFileSync(`${built}/front.list`, JSON.stringify(files_in(`${built}/front`)))
     }).catch((e) => {
       // A trial of the program goes on with the screens that there were, and nothing else does.
       if (!tries || !existsSync(`${built}/front/index.html`)) throw e
       say("the screens cannot be built just now, so those of before go along")
     })),
   ])
+  // Where another machine has built it, files of an earlier time may still lie beside the new ones.
+  const list = existsSync(`${built}/front.list`) && new Set<string>(JSON.parse(readFileSync(`${built}/front.list`, "utf8")))
+  if (list) for (const file of files_in(`${built}/front`)) if (!list.has(file)) rmSync(`${built}/front${file}`)
   return createHash("sha256").update(made + program + (await screens()) + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
 }
 
