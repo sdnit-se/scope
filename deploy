@@ -13,7 +13,8 @@
 //                                   what comes from elsewhere stays sealed as it was
 //     ./deploy crm place            chooses where in Europe it will stand, which takes some seconds, for the next time that a company is brought or put back
 //     ./deploy crm look             how it stands. Ends with 1 when somebody should see to something, and says what, so that a timer elsewhere can ask it
-//     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
+//     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now, puts it back once and sends it abroad
+//     ./deploy crm sums             how many rows each table has and what they come to, to hold two of them against each other
 //     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
 //                                   to it, with a profile of the `aws` program that may do that
 //     ./deploy crm restore [COPY]   puts one back, the newest unless told, beside what is there now, and then has everybody go there
@@ -56,7 +57,7 @@ process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRe
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "sums", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -318,7 +319,8 @@ if (what === "look") {
   process.exit(ill.length ? 1 : 0)
 }
 if (what === "copies") { for (const { name, size } of await copies()) console.log(`${name}  ${size}`); process.exit() }
-if (what === "copy") { say(`${await by_hand(["copy"])} is made.`); process.exit() }
+if (what === "copy") { const start = performance.now(), copy = await by_hand(["copy"]); say(`${copy} is made, ${(await copies()).find((one) => one.name === copy)?.size}, has been put back in an object of its own${company.abroad ? ", and lies at Amazon too" : ""}, after ${Math.round((performance.now() - start) / 1000)} s.`); process.exit() }
+if (what === "sums") { for (const { table, rows, sum } of JSON.parse(await by_hand(["sums"], words[0] ? { object: words[0] } : {}))) console.log(`${table}\t${rows}\t${sum}`); process.exit() }
 if (what === "in") {
   const who = words[0] ?? stop("Say who, by the address that they have in Scope."), until = Date.now() + Number(words[1] ?? 1) * 3_600_000
   console.log(`${company.address}/in?${new URLSearchParams({ who, until: `${until}`, proof: signed(`in ${who} ${until} ${company.secrets.GATE ?? ""}`) })}`); process.exit()
@@ -417,7 +419,7 @@ if (what === "bring") {
     for (const end of ["", "-wal", "-shm"]) rmSync(`${one}/kept${lies}${end}`, { force: true })
     const { Database } = await import("bun:sqlite"), it = new Database(file, { readonly: true })
     it.run("VACUUM INTO ?", [`${one}/kept${lies}`]); it.close()
-    here = await begins(); copy = await by_hand(["copy"], { at: here.address })
+    here = await begins(); copy = await by_hand(["copy", "here"], { at: here.address })
     const there = new Map((await listed("FILES")).map((one) => [one.key, one.size])), parts = folder ? files_in(folder).map((one) => one.slice(1)).filter((key) => there.get(key) !== Bun.file(`${folder}/${key}`).size) : []
     const pages = ((await (await at_hands("/COPIES", {}, here.address)).json()) as { key: string }[]).map((one) => one.key).filter((key) => key.startsWith(`db/${copy}/`))
     const sends = [...pages.map((key) => async () => at_hands(`/COPIES/${key}`, { method: "PUT", body: await (await at_hands(`/COPIES/${key}`, {}, here.address)).arrayBuffer() })), ...parts.map((key) => async () => at_hands(`/FILES/${key}`, { method: "PUT", body: await Bun.file(`${folder}/${key}`).arrayBuffer() }))]

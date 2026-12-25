@@ -53,7 +53,7 @@ pub fn to_send(here: Vec<str>, there: Vec<Lies>, today: i64) -> Vec<str> {
     [one.clone() for one in here if today - (since.get(one) ?? 0) > AGAIN + (std.hash.fnv1a(one) % 7).to_i64()]
 }
 
-priv fn asked(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
+priv fn asked_there(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
     let url = "${it.bucket}/$more"
     let head = amazon.signed(method, url, [], body, it.zone, "s3", it.key) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
     asks(method, url, head, body)?
@@ -65,7 +65,7 @@ priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs { host.Web, ho
     loop {
         // The names stand in their order, as the signature wants them.
         let next = if from.is_empty() { "" } else { "continuation-token=${in_address(from)}&" }
-        let (some, more) = listed(std.text.from_utf8_lossy(asked(it, "GET", "?${next}list-type=2&prefix=${in_address(folder)}", [])?.body))
+        let (some, more) = listed(std.text.from_utf8_lossy(asked_there(it, "GET", "?${next}list-type=2&prefix=${in_address(folder)}", [])?.body))
         for one in some { there.push(Lies { key: one.key[folder.len()..].clone(), day: one.day }) }
         if more.is_empty() { break }
         from = more
@@ -73,14 +73,14 @@ priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs { host.Web, ho
     // A copy that is whole says so last, there as here.
     let pages = keys("r2://COPIES/db/$copy/")?
     if !there.any({ one => one.key == "db/$copy/whole" }) {
-        for one in pages { if !one.ends_with("/whole") { let _ = asked(it, "PUT", "$folder$one", asks("GET", "r2://COPIES/$one", [], [])?.body)? } }
-        let _ = asked(it, "PUT", "${folder}db/$copy/whole", asks("GET", "r2://COPIES/db/$copy/whole", [], [])?.body)?
+        for one in pages { if !one.ends_with("/whole") { let _ = asked_there(it, "PUT", "$folder$one", asks("GET", "r2://COPIES/$one", [], [])?.body)? } }
+        let _ = asked_there(it, "PUT", "${folder}db/$copy/whole", asks("GET", "r2://COPIES/db/$copy/whole", [], [])?.body)?
     }
     // Only what is still here: one that was erased is not sent again, though the copies here have it for a month.
     let files = to_send(["files/$one" for one in keys("r2://FILES/")?], there, now / DAY)
     for i in 0..std.num.min(files.len(), AT_ONCE) {
         let bytes = asks("GET", "r2://FILES/${files[i][6..]}", [], [])?.body
-        let _ = asked(it, "PUT", "$folder${files[i]}", sealed_bytes(files[i], bytes))?
+        let _ = asked_there(it, "PUT", "$folder${files[i]}", sealed_bytes(files[i], bytes))?
     }
     files.len() - std.num.min(files.len(), AT_ONCE)
 }

@@ -16,7 +16,7 @@ priv const GROUP: u64 = 30
 
 /// Where the copying is. It is all that has to be known between two pages.
 @derive(Eq, std.Json)
-pub struct Place { pub table: u64 = 0, pub after: i64 = -9_000_000_000_000_000_000, pub rows: u64 = ROWS, pub counted: u64 = 0, pub counts: Vec<u64> = [] }
+pub struct Place { pub table: u64 = 0, pub after: i64 = -9_000_000_000_000_000_000, pub rows: u64 = ROWS, pub counted: u64 = 0, pub counts: Vec<u64> = [], pub sum: u64 = NOTHING_YET, pub sums: Vec<u64> = [] }
 
 @derive(std.Json)
 priv struct Table { name: str, sql: str, by: str = "", columns: Vec<Column> }
@@ -25,14 +25,21 @@ priv struct Table { name: str, sql: str, by: str = "", columns: Vec<Column> }
 @derive(std.Json)
 priv struct Column { name: str, loose: bool }
 
+/// `searches` are those by which SQLite searches. They come back empty, and the program fills them.
 @derive(std.Json)
-priv struct First { scope: u64, tables: Vec<Table>, afterwards: Vec<str> }
+priv struct First { scope: u64, tables: Vec<Table>, afterwards: Vec<str>, searches: Vec<str> = [] }
 
 @derive(std.Json)
 priv struct Last { counts: Vec<Count> }
 
+/// How many rows a table has, and what all of them come to, letter by letter. Copies from before do not say that.
 @derive(Eq, Show, std.Json)
-pub struct Count { pub table: str, pub rows: u64 }
+pub struct Count { pub table: str, pub rows: u64, pub sum: str = "" }
+
+/// FNV-1a. It goes on from what came before, so it does not matter how the rows were cut into pages. It is against what gets lost or changed on the way: that
+/// nobody has changed anything on purpose is what the seal is for.
+priv const NOTHING_YET: u64 = 0xcbf2_9ce4_8422_2325
+priv fn summed(so_far: u64, text: str) -> u64 { std.hash.fnv1a_from(so_far, std.bytes.of_str(text)) }
 
 /// What belongs to somebody else: SQLite's own tables, Cloudflare's, and those by which SQLite searches, which are made again from the others.
 priv const OURS: str = """
@@ -77,7 +84,7 @@ priv fn tables() -> First needs { host.Database } fails { host.Refused } {
         let by = if one.sql.upper().contains("WITHOUT ROWID") { said(KEY, [sql.text(one.name)])? } else { "" }
         all.push(Table { name: one.name.clone(), sql: one.sql.clone(), by, columns: read(said(COLUMNS, [sql.text(one.name)])?)? })
     }
-    First { scope: 1, tables: all, afterwards: read(said(AFTERWARDS, [])?)? }
+    First { scope: 1, tables: all, afterwards: read(said(AFTERWARDS, [])?)?, searches: [one.sql.clone() for one in there if is_virtual(one)] }
 }
 
 priv fn said(text: str, values: Vec<sql.Val>) -> str needs { host.Database } fails { host.Refused } { host.Database.text(text, values)? ?? "" }
@@ -99,7 +106,7 @@ pub fn page(place: Place) -> (str, Option<Place>) needs { host.Database } fails 
     let all = tables()?
     if place.table == 0 { return (std.json.encode(all), .Some(Place { table: 1 })) }
     if place.table > all.tables.len() {
-        let counts = [Count { table: all.tables[i].name.clone(), rows: place.counts[i] } for i in 0..all.tables.len()]
+        let counts = [Count { table: all.tables[i].name.clone(), rows: place.counts[i], sum: "${place.sums[i]}" } for i in 0..all.tables.len()]
         return (std.json.encode(Last { counts }), .None)
     }
     // Small tables share a page, since each page takes a way of its own.
@@ -113,6 +120,20 @@ pub fn page(place: Place) -> (str, Option<Place>) needs { host.Database } fails 
     }
     out.push("]}")
     (out, .Some(at))
+}
+
+/// What all rows of a table come to now.
+priv fn sum_of(table: Table) -> str needs { host.Database } fails { host.Refused } {
+    let at = Place { table: 1 }
+    while at.table == 1 { at = part(table, at)?.1 }
+    "${at.sums[0]}"
+}
+
+/// What all of it comes to, table by table, so that two databases can be held against each other.
+pub fn sums() -> Vec<Count> needs { host.Database } fails { host.Refused } {
+    let out: Vec<Count> = []
+    for one in tables()?.tables { out.push(Count { table: one.name.clone(), rows: std.num.parse_u64(said("SELECT count(*) || '' FROM ${quoted(one.name)}", [])?) ?? 0, sum: sum_of(one)? }) }
+    out
 }
 
 /// Rows of one table, as `[TABLE, ROW, ROW]`, and where it goes on. Nothing when there are no more.
@@ -138,14 +159,16 @@ priv fn part(table: Table, place: Place) -> (str, Place) needs { host.Database }
         let parts = (got.ok() ?? "").splitn(" ", 3)
         let count = std.num.parse_u64(parts[1]) ?? 0
         if parts[2].len() > MOST && rows > 1 { rows = rows / 2; continue }
-        let (counted, counts) = (place.counted + count, place.counts.clone())
+        let (counted, counts, sums) = (place.counted + count, place.counts.clone(), place.sums.clone())
+        let sum = if count == 0 { place.sum } else { summed(if place.counted == 0 { place.sum } else { summed(place.sum, ",") }, parts[2][1..parts[2].len() - 1]) }
         // Fewer than were asked for are the last ones.
         if count < rows {
             counts.push(counted)
-            return (if count == 0 { "" } else { "[${place.table - 1},${parts[2][1..]}" }, Place { table: place.table + 1, counts })
+            sums.push(sum)
+            return (if count == 0 { "" } else { "[${place.table - 1},${parts[2][1..]}" }, Place { table: place.table + 1, counts, sums })
         }
         let next = std.num.clamp(rows * PAGE / std.num.max(parts[2].len(), 1), 1, rows * 8)
-        return ("[${place.table - 1},${parts[2][1..]}", Place { table: place.table, after: std.num.parse_i64(parts[0]) ?? 0, rows: next, counted, counts })
+        return ("[${place.table - 1},${parts[2][1..]}", Place { table: place.table, after: std.num.parse_i64(parts[0]) ?? 0, rows: next, counted, counts, sum, sums })
     }
 }
 
@@ -217,10 +240,15 @@ pub fn put(first: str, page: str) -> Option<Vec<Count>> needs { host.Database } 
     }
     let last: Last = read(page)?
     it.the_rest_laid()?
+    for one in all.searches { let _ = said(one, [])? }
     for one in all.afterwards { let _ = said(one, [])? }
     for one in last.counts {
         let there = said("SELECT count(*) || '' FROM ${quoted(one.table)}", [])?
         if there != "${one.rows}" { fail host.Refused { why: .Wrong, said: "${one.table} has $there rows, and had ${one.rows} when it was copied" } }
+    }
+    for i in 0..all.tables.len() {
+        let had = last.counts[i].sum.clone()
+        if !had.is_empty() && sum_of(all.tables[i])? != had { fail host.Refused { why: .Wrong, said: "${all.tables[i].name} is not what it was when it was copied" } }
     }
     .Some(last.counts)
 }
