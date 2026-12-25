@@ -2,69 +2,136 @@ namespace scope
 
 test "a merge moves everything that was linked, fills what was missing, can be shown first and is taken back by whoever made it" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
-            let (stays, goes, deal, note, shared, person) = (new_id()?, new_id()?, new_id()?, new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([
-                Change.make("company", goes, [to("name", "Acme"), to("domain", "acme.test"), to("city", "Lund")]), Change.make("company", stays, [to("name", "Acme AB"), to("parent", goes)]),
-                Change.make("deal", deal, [to("name", "Deal"), to("company", goes)]), Change.make("person", person, [to("given", "Åsa"), to("company", goes)]), Change.make("note", note, [to("body", "One")]), Change.make("note", shared, [to("body", "Both")]),
-                Change.make("about", new_id()?, [to("item", note), to("target", goes)]), Change.make("about", new_id()?, [to("item", shared), to("target", goes)]), Change.make("about", new_id()?, [to("item", shared), to("target", stays)]),
+            let (stays, goes, deal, note, shared, person) = (new_id(), new_id(), new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make(
+                    "company", goes, [to("name", "Acme"), to("domain", "acme.test"), to("city", "Lund")]
+                ), Change.make("company", stays, [to("name", "Acme AB"), to("parent", goes)]),
+                Change.make("deal", deal, [to("name", "Deal"), to("company", goes)]), Change.make(
+                    "person", person, [to("given", "Åsa"), to("company", goes)]
+                ), Change.make("note", note, [to("body", "One")]), Change.make("note", shared, [to("body", "Both")]),
+                Change.make("about", new_id(), [to("item", note), to("target", goes)]), Change.make(
+                    "about", new_id(), [to("item", shared), to("target", goes)]
+                ), Change.make("about", new_id(), [to("item", shared), to("target", stays)]),
             ]))?
             let ask = scope.many.Merge { kind: "company", into: stays, from: [goes] }
             let look = calls(sven, Call { steps: [step("merge", ask)], preview: true })?
-            assert at(look, "changes.*.kind").contains("about") && Db.ask(sql"SELECT count(*) FROM company WHERE trashed_at IS NULL")? == "2"
+            assert at(look, "changes.*.kind").contains("about") && Db.ask(sql"SELECT count(*) FROM company")? == "2"
             let merged = at(called(sven, "merge", ask)?, "id")
-            assert at(tried(sven, "find", asking("company", r#"{"fields":["name","domain","city","parent"]}"#))?, "rows") == "[{\"id\":\"$stays\",\"name\":\"Acme AB\",\"domain\":\"acme.test\",\"city\":\"Lund\",\"parent\":null}]"
-            assert at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.name") == "Acme AB" && at(tried(sven, "find", asking("person", r#"{"fields":["company"]}"#))?, "rows.0.company.name") == "Acme AB"
-            assert at(tried(sven, "find", asking("about", "{\"fields\":[\"item\"],\"where\":{\"field\":\"target\",\"is\":\"$stays\"}}"))?, "rows.*.item.name").split("|").len() == 2
-            assert at(tried(sven, "find", asking("company", r#"{"fields":["merged_into"],"trashed":true}"#))?, "rows.0.merged_into.name") == "Acme AB"
+            assert at(
+                tried(sven, "find", asking("company", r#"{"fields":["name","domain","city","parent"]}"#))?, "rows"
+            ) == "[{\"id\":\"$stays\",\"name\":\"Acme AB\",\"domain\":\"acme.test\",\"city\":\"Lund\",\"parent\":null}]"
+            assert at(
+                tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.name"
+            ) == "Acme AB"
+                && at(
+                    tried(sven, "find", asking("person", r#"{"fields":["company"]}"#))?, "rows.0.company.name"
+                ) == "Acme AB"
+            assert at(
+                tried(
+                    sven, "find",
+                    asking("about", "{\"fields\":[\"item\"],\"where\":{\"field\":\"target\",\"is\":\"$stays\"}}")
+                )?,
+                "rows.*.item.name"
+            ).split("|").len() == 2
+            assert at(
+                tried(sven, "find", asking("company", r#"{"fields":["merged_into"],"trashed":true}"#))?,
+                "rows.0.merged_into.name"
+            ) == "Acme AB"
             // What only Scope fills in is taken back by the one who had it done.
-            assert refusal(tove, "undo", Undo { call: uuid(merged)? }) == "forbidden: Merged into is filled in by Scope or closed to your role." && refusal(sven, "undo", Undo { call: uuid(merged)? }) == "done"
-            assert at(tried(sven, "find", asking("company", r#"{"fields":["name","domain","parent"],"order":["name"]}"#))?, "rows.*.domain") == "acme.test|null" && at(tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.name") == "Acme"
+            assert refusal(
+                tove, "undo", Undo { call: uuid(merged)? }
+            ) == "forbidden: Merged into is filled in by Scope or closed to your role."
+                && refusal(sven, "undo", Undo { call: uuid(merged)? }) == "done"
+            assert at(
+                tried(sven, "find", asking("company", r#"{"fields":["name","domain","parent"],"order":["name"]}"#))?,
+                "rows.*.domain"
+            ) == "acme.test|null"
+                && at(
+                    tried(sven, "find", asking("deal", r#"{"fields":["company"]}"#))?, "rows.0.company.name"
+                ) == "Acme"
             // And once more, now that one of them is on legal hold.
-            let _ = as_scope([Change.make("hold", new_id()?, [to("held", goes), to("why", "A dispute")])])?
-            assert refusal(sven, "merge", ask) == "done" && refusal(olga, "erase", Erase { id: stays }) == "invalid: This is on legal hold and cannot be erased by anybody."
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", goes), to("why", "A dispute")])])?
+            assert refusal(sven, "merge", ask) == "done"
+                && refusal(
+                    olga, "erase", Erase { id: stays }
+                ) == "invalid: This is on legal hold and cannot be erased by anybody."
         }
     }
 }
 
 test "a seller takes back their own merge, also where it led elsewhere what they may not change" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, stays, goes, mailing, address) = (hired("Sven", ["seller"])?, new_id()?, new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([Change.make("person", stays, [to("given", "Åsa")]), Change.make("person", goes, [to("given", "Asa")]), Change.make("unlike", new_id()?, [to("one", stays), to("other", goes)])]))?
-            let _ = as_scope([Change.make("address", address, [to("key", "asa")]), Change.make("mailing", mailing, [to("name", "News"), to("goes_at", "2026-01-01T00:00:00Z")]), Change.make("mailed", new_id()?, [to("mailing", mailing), to("address", address), to("person", goes), to("email", "asa@example.test")])])?
-            let call = at(called(sven, "merge", scope.many.Merge { kind: "person", into: stays, from: [goes] })?, "id")
-            let led = sql"SELECT (SELECT string_agg(one || ' ' || other, '|') FROM unlike) || '|' || (SELECT person FROM mailed)"
-            assert Db.ask(led)? == "$stays $stays|$stays" && refusal(sven, "undo", Undo { call: uuid(call)? }) == "done" && Db.ask(led)? == "$stays $goes|$goes"
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, stays, goes) = (hired("Sven", ["seller"])?, new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("company", stays, [to("name", "One")]),
+                    Change.make("company", goes, [to("name", "Other")]),
+                    Change.make("unlike", new_id(), [to("one", stays), to("other", goes)]),
+                ])
+            )?
+            let _ = as_scope([Change.make("month", new_id(), [to("company", goes), to("month", "2026-01-01")])])?
+            assert refusal(
+                sven,
+                "change",
+                these_changes([Change { kind: "month", fits: .Some(Where { all: .Some([]) }), set: .Some(objected([to("company", stays)])) }])
+            ).starts_with("forbidden")
+            let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [goes] })?, "id")
+            let led = sql"""
+                SELECT (SELECT a.uid || ' ' || b.uid FROM unlike u JOIN record a ON a.id = u.one
+                  JOIN record b ON b.id = u.other) || ' ' || (SELECT r.uid FROM month m
+                  JOIN record r ON r.id = m.company)
+                """
+            assert Db.ask(led)? == "$stays $stays $stays" && undone(sven, call)? == "done"
+                && Db.ask(led)? == "$stays $goes $goes"
         }
     }
 }
 
-test "an address that went over in a merge goes back, however many people there are" {
+test "an address that went over in a merge goes back" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, stays, goes) = (hired("Sven", ["seller"])?, new_id()?, new_id()?)
-            // So many that PostgreSQL goes through them in the order that they lie in.
-            let _ = as_scope([Change.make("person", new_id()?, [to("given", "P"), to("email", "p$n@example.test")]) for n in 0..3000])?
-            let _ = tried(sven, "change", these([Change.make("person", stays, [to("given", "Eva")]), Change.make("person", goes, [to("given", "Eva"), to("email", "eva@example.test")])]))?
-            Db.say("ANALYZE person")?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, stays, goes) = (hired("Sven", ["seller"])?, new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("person", stays, [to("given", "Eva")]),
+                    Change.make("person", goes, [to("given", "Eva"), to("email", "eva@example.test")]),
+                ])
+            )?
             let call = at(called(sven, "merge", scope.many.Merge { kind: "person", into: stays, from: [goes] })?, "id")
-            assert refusal(sven, "undo", Undo { call: uuid(call)? }) == "done" && Db.ask(sql"SELECT id FROM person WHERE email = 'eva@example.test'")? == "$goes"
+            assert refusal(sven, "undo", Undo { call: uuid(call)? }) == "done" && Db.ask(sql"""
+                SELECT r.uid FROM person p JOIN record r ON r.id = p.id WHERE p.email = 'eva@example.test'
+                """)? == "$goes"
         }
     }
 }
 
 test "a company that takes over the one that it belonged to stays in the group" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, group, above, stays, other) = (hired("Sven", ["seller"])?, new_id()?, new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([
-                Change.make("company", group, [to("name", "Group")]), Change.make("company", above, [to("name", "Acme"), to("parent", group)]), Change.make("company", stays, [to("name", "Acme AB"), to("parent", above)]),
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, group, above, stays, other) = (
+                hired("Sven", ["seller"])?, new_id(), new_id(), new_id(), new_id()
+            )
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", group, [to("name", "Group")]), Change.make(
+                    "company", above, [to("name", "Acme"), to("parent", group)]
+                ), Change.make("company", stays, [to("name", "Acme AB"), to("parent", above)]),
                 Change.make("company", other, [to("name", "Acme Norge"), to("parent", stays)]),
             ]))?
-            assert refusal(sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [other, above] }) == "done"
-            assert Db.ask(sql"SELECT string_agg(name || ' ' || coalesce((SELECT name FROM company o WHERE o.id = c.parent), '-'), ', ' ORDER BY name) FROM company c WHERE trashed_at IS NULL")? == "Acme AB Group, Group -"
+            assert refusal(
+                sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [other, above] }
+            ) == "done"
+            assert Db.ask(sql"""
+                SELECT group_concat(name || ' ' || coalesce((SELECT name FROM company o
+                  WHERE o.id = c.parent), '-'), ', ' ORDER BY name) FROM company c
+                """)? == "Acme AB Group, Group -"
         }
     }
 }
@@ -76,52 +143,78 @@ priv fn such(holds: Holds, n: str) -> std.json.Value fails { Refusal } {
 
 test "a seller merges companies whatever is closed to them, and what the one that stays has otherwise lies in the trash with the others" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let (stays, goes, bare): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, Id) = ([to("name", "A")], [to("name", "B")], new_id()?)
+            let (stays, goes, bare): (
+                Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, Id
+            ) = ([to("name", "A")], [to("name", "B")], new_id())
             // Two companies that differ in every field that is closed to a seller, the bookkeeping's figures and all.
             let closed = shape(Actor.scope(), "company")?.fields
             let open = shape(sven, "company")?
             for field in closed {
-                if open.fields.any({ one => one.name == field.name }) || field.formula.is_some() || field.links.is_some() { continue }
+                if open.fields.any({ one => one.name == field.name }) || field.reads.is_some() || field.links.is_some() {
+                    continue
+                }
                 stays.push((field.name.clone(), such(field.holds, "1")?))
                 goes.push((field.name.clone(), such(field.holds, "2")?))
             }
-            assert stays.len() > 15
-            let (one, other) = (new_id()?, new_id()?)
-            let _ = as_scope([Change.make("company", one, stays), Change.make("company", other, goes), Change.make("company", bare, [to("name", "C")])])?
-            assert refusal(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] }) == "done" && Db.ask(sql"SELECT string_agg((revenue).amount::text || kleer_numbers::text, ' ' ORDER BY name) FROM company WHERE name <> 'C'")? == "1{1,2} 2{2}"
+            assert stays.len() > 3
+            let (one, other) = (new_id(), new_id())
+            let _ = as_scope([
+                Change.make("company", one, stays), Change.make("company", other, goes),
+                Change.make("company", bare, [to("name", "C")]),
+            ])?
+            assert refusal(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] }) == "done"
+                && Db.ask(
+                    sql"SELECT group_concat(m.revenue || m.kleer_numbers, ' ' ORDER BY name) FROM company_all c JOIN company_money m ON m.id = c.id WHERE name <> 'C'"
+                )? == "100[\"1\",\"2\"] 200[\"2\"]"
             // Where the first one has nothing it goes along unseen, and back when the merge is taken back.
             let before = whole("company")?
             let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: bare, from: [one] })?, "id")
-            assert Db.ask(sql"SELECT (revenue).amount FROM company WHERE id = $bare")? == "1" && refusal(sven, "undo", Undo { call: uuid(call)? }) == "done" && whole("company")? == before
+            assert Db.ask(sql"SELECT revenue FROM company_money WHERE id = $bare")? == "100"
+                && refusal(sven, "undo", Undo { call: uuid(call)? }) == "done" && whole("company")? == before
         }
     }
 }
 
 test "the one that stays can be given what no two may share, and one that is taken back is a record of its own" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, stays, goes, one, other) = (hired("Sven", ["seller"])?, new_id()?, new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([
-                Change.make("company", stays, [to("name", "A"), to("domain", "a.test")]), Change.make("company", goes, [to("name", "B"), to("domain", "b.test")]),
-                Change.make("person", one, [to("given", "Eva"), to("email", "eva@a.test")]), Change.make("person", other, [to("given", "Eva"), to("email", "eva@b.test")]),
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, stays, goes, one, other) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make(
+                    "company", stays, [to("name", "A"), to("domain", "a.test")]
+                ), Change.make("company", goes, [to("name", "B"), to("domain", "b.test")]),
+                Change.make("person", one, [to("given", "Eva"), to("email", "eva@a.test")]), Change.make(
+                    "person", other, [to("given", "Eva"), to("email", "eva@b.test")]
+                ),
             ]))?
             let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [goes] })?, "id")
             let _ = tried(sven, "merge", scope.many.Merge { kind: "person", into: one, from: [other] })?
-            assert refusal(sven, "change", these([Change.to("company", stays, [to("domain", "b.test")]), Change.to("person", one, [to("email", "eva@b.test"), to("more_emails", worded_list("eva@a.test"))])])) == "done"
-            assert refusal(sven, "undo", Undo { call: uuid(call)? }) == "taken: Domain name is the same as on another record."
-            assert refusal(sven, "change", these([Change { kind: "company", id: .Some(goes), trash: .Some(false) }])) == "done" && Db.ask(sql"SELECT count(*) FROM company WHERE trashed_at IS NULL AND merged_into IS NULL")? == "2"
+            assert refusal(
+                sven,
+                "change",
+                these_changes([
+                    Change.to("company", stays, [to("domain", "b.test")]),
+                    Change.to("person", one, [to("email", "eva@b.test"), to("more_emails", worded_list("eva@a.test"))]),
+                ])
+            ) == "done"
+            assert refusal(
+                sven, "undo", Undo { call: uuid(call)? }
+            ) == "taken: Domain name is the same as on another record."
+            assert refusal(
+                sven, "change", these_changes([Change { kind: "company", id: .Some(goes), trash: .Some(false) }])
+            ) == "done"
+                && Db.ask(sql"SELECT count(*) FROM company WHERE merged_into IS NULL")? == "2"
         }
     }
 }
 
 test "every link to a record that can be merged can be led to another, or the merge would leave something behind" {
-    provide { Trying } { provide { Db.Session(NO_DATABASE), Vault.Live(WORD), Outside.Nobody } {
-        let book = whole_book()?
-        let merged: Set<str> = Set.new()
-        for one in book.brings { if one.kind == "field" && one.path.ends_with(".merged_into") { let _ = merged.insert(one.path.split(".")[0].clone()) } }
-        let stuck = [one.path.clone() for one in book.brings if one.kind == "field" && one.set.value("fixed") is .Bool { value: true } && (one.set.value("type") == to("", "any").1 || one.set.value("links") is .Str(kind) && merged.contains(kind))]
+    provide { Trying } { provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
+        let fields = whole_book()?.shape.fields
+        let merged = [one.kind.clone() for one in fields if one.name == "merged_into"]
+        let stuck = ["${one.kind}.${one.name}" for one in fields if one.fixed && (one.holds is .Any || one.links is .Some(kind) && merged.contains(kind))]
         // A legal hold is copied.
         assert merged.len() == 8 && stuck == ["hold.held"]
     } }
@@ -129,170 +222,336 @@ test "every link to a record that can be merged can be led to another, or the me
 
 test "a merge keeps every address, number and yes, and the figures that are closed to whoever merges" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let (stays, goes, third) = (new_id()?, new_id()?, new_id()?)
+            let (stays, goes, third) = (new_id(), new_id(), new_id())
             let _ = as_scope([
-                Change.make("person", stays, [to("given", "Åsa"), to("email", "asa@example.test"), to("more_emails", worded_list("a@example.test")), to("not_measured", false), to("known_as", worded_list("customer"))]),
-                Change.make("person", goes, [to("given", "Åsa"), to("email", "asa.berg@example.test"), to("more_emails", worded_list("a@example.test asa@example.test")), to("phone", "+46701234567"), to("known_as", worded_list("broker customer"))]),
-                Change.make("person", third, [to("given", "Åsa"), to("phone", "+4687654321"), to("not_measured", true)]),
+                Change.make(
+                    "person",
+                    stays,
+                    [
+                        to("given", "Åsa"), to("email", "asa@example.test"),
+                        to("more_emails", worded_list("a@example.test")), to("not_measured", false),
+                        to("known_as", worded_list("customer")),
+                    ]
+                ),
+                Change.make(
+                    "person",
+                    goes,
+                    [
+                        to("given", "Åsa"), to("email", "asa.berg@example.test"),
+                        to("more_emails", worded_list("a@example.test asa@example.test")), to("phone", "+46701234567"),
+                        to("known_as", worded_list("broker customer")),
+                    ]
+                ),
+                Change.make(
+                    "person", third, [to("given", "Åsa"), to("phone", "+4687654321"), to("not_measured", true)]
+                ),
             ])?
             let _ = tried(sven, "merge", scope.many.Merge { kind: "person", into: stays, from: [goes, third] })?
-            assert at(tried(sven, "find", asking("person", r#"{"fields":["email","more_emails","phone","more_phones","not_measured","known_as"]}"#))?, "rows.0") == "{\"id\":\"$stays\",\"email\":\"asa@example.test\",\"more_emails\":[\"a@example.test\",\"asa.berg@example.test\"],\"phone\":\"+46701234567\",\"more_phones\":[\"+4687654321\"],\"known_as\":[\"customer\",\"broker\"],\"not_measured\":true}"
-            let (one, other) = (new_id()?, new_id()?)
+            assert at(
+                tried(
+                    sven,
+                    "find",
+                    asking(
+                        "person",
+                        r#"{"fields":["email","more_emails","phone","more_phones","not_measured","known_as"]}"#
+                    )
+                )?,
+                "rows.0"
+            ) == "{\"id\":\"$stays\",\"email\":\"asa@example.test\",\"more_emails\":[\"a@example.test\",\"asa.berg@example.test\"],\"phone\":\"+46701234567\",\"more_phones\":[\"+4687654321\"],\"known_as\":[\"customer\",\"broker\"],\"not_measured\":true}"
+            let (one, other) = (new_id(), new_id())
             let _ = as_scope([
-                Change.make("company", one, [to("name", "A"), to("kleer_numbers", worded_list("7")), to("unpaid_count", 1u64)]), Change.make("company", other, [to("name", "B"), to("kleer_numbers", worded_list("9 7")), to("unpaid_count", 3u64), to("overdue_count", 2u64)]),
+                Change.make("company", one, [to("name", "A"), to("kleer_numbers", worded_list("7"))]), Change.make(
+                    "company", other, [to("name", "B"), to("kleer_numbers", worded_list("9 7"))]
+                ),
             ])?
             assert refusal(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] }) == "done"
-            assert Db.ask(sql"SELECT kleer_numbers::text || unpaid_count || overdue_count FROM company WHERE id = $one")? == "{7,9}12"
+            assert Db.ask(sql"SELECT kleer_numbers FROM company_money WHERE id = $one")? == "[\"7\",\"9\"]"
         }
     }
 }
 
-/// Two companies that have been written about for years: 300 notes each, and 40 of them about both.
-priv const WRITTEN_ABOUT: str = """
-    SET session_replication_role = replica;
-    CREATE TEMP TABLE c AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, 2) i; CREATE TEMP TABLE n AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, 600) i;
-    CREATE TEMP TABLE a AS SELECT gen_random_uuid() AS id, n.id AS item, c.id AS target FROM n JOIN c ON c.i = 1 + n.i % 2 OR n.i <= 40;
-    INSERT INTO record SELECT id, 'company' FROM c UNION ALL SELECT id, 'note' FROM n UNION ALL SELECT id, 'about' FROM a;
-    INSERT INTO company (id, made_at, name) SELECT id, now(), 'Company ' || i FROM c; INSERT INTO about (id, made_at, item, target) SELECT id, now(), item, target FROM a;
-    INSERT INTO note (id, made_at, body, sort, happened) SELECT id, now() - i * interval '1 hour', 'We spoke of ' || i, 'call', now() - i * interval '1 hour' FROM n;
-    SELECT keep_latest('{}', array(SELECT id FROM c)); RESET session_replication_role; ANALYZE
-    """
-
-test "two customers with much written about them become one without all of it being gone through again for each note" {
+test "two customers with much written about them become one, and what was about both is about it once" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
-            Db.say(WRITTEN_ABOUT)?
-            let ids = [uuid(Db.ask(sql"SELECT id FROM company WHERE name = $name")?)? for name in ["Company 1", "Company 2"]]
-            let latest = Db.ask(sql"SELECT max(happened) FROM note")?
-            let notes_read = sql"SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = 'note'"
-            let _ = read_so_far()?
-            let before: u64 = decoded(Db.ask(notes_read)?)?
-            let _ = tried(sven, "merge", scope.many.Merge { kind: "company", into: ids[0], from: [ids[1]] })?
-            let _ = read_so_far()?
-            let read = decoded<u64>(Db.ask(notes_read)?)? - before
-            std.test.assert_msg(read < 6_000, "$read notes were read, of the 600 that there are")
-            assert Db.ask(sql"SELECT count(*) || ' ' || count(DISTINCT item) FROM about WHERE target = ${ids[0]} AND trashed_at IS NULL")? == "600 600" && Db.ask(sql"SELECT count(*) FROM about WHERE target = ${ids[1]} AND trashed_at IS NULL")? == "0"
-            assert Db.ask(sql"SELECT at = $latest::timestamptz FROM lately WHERE id = ${ids[0]}")? == "t"
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, one, other) = (hired("Sven", ["seller"])?, new_id(), new_id())
+            // Three hundred notes each, and forty of them about both.
+            let (written, notes): (Vec<Change>, Vec<Id>) = (
+                [
+                    Change.make("company", one, [to("name", "One")]),
+                    Change.make("company", other, [to("name", "Other")]),
+                ],
+                []
+            )
+            for i in 0..600 {
+                let note = new_id()
+                notes.push(note)
+                written.push(Change.make(
+                    "note", note,
+                    [to("body", "We spoke of $i"), to("happened", moment_after(Db.now(), "-${i + 1} hours"))]
+                ))
+                if i < 40 || i % 2 == 0 {
+                    written.push(Change.make("about", new_id(), [to("item", note), to("target", one)]))
+                }
+                if i < 40 || i % 2 == 1 {
+                    written.push(Change.make("about", new_id(), [to("item", note), to("target", other)]))
+                }
+            }
+            let _ = as_scope(written)?
+            let latest = sql"SELECT l.at = (SELECT max(happened) FROM note) FROM latest l WHERE l.id = $one"
+            let before = all_values()?
+            let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] })?, "id")
+            let about = sql"SELECT count(*) || ' ' || count(DISTINCT item) || ' ' || count(DISTINCT target) FROM about"
+            assert Db.ask(about)? == "600 600 1" && Db.ask(latest)? == "1"
+            assert undone(sven, call)? == "done" && same_as(before, all_values()?)
             // The newest hundred are deleted for good, as the button does it. When one of them cannot be, none is.
-            let some = [uuid(id)? for id in worded_list(Db.ask(sql"SELECT string_agg(id::text, ' ') FROM (SELECT id FROM note ORDER BY happened DESC LIMIT 100) x")?)]
-            assert refusal(sven, "erase", Erase { id: some[0], also: [new_id()?] }) == "unknown: That record is gone, or closed to you."
-            before = decoded(Db.ask(notes_read)?)?
-            assert at(tried(sven, "erase", Erase { id: some[0], also: [one for one in some[1..]] })?, "touched") == "100"
-            let _ = read_so_far()?
-            read = decoded<u64>(Db.ask(notes_read)?)? - before
-            std.test.assert_msg(read < 6_000, "$read notes were read to delete 100")
-            assert Db.ask(sql"SELECT count(*) FROM note")? == "500" && Db.ask(sql"SELECT count(*) FROM about")? == "500" && Db.ask(sql"SELECT at = (SELECT max(happened) FROM note) FROM lately WHERE id = ${ids[0]}")? == "t"
+            let _ = tried(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] })?
+            assert refusal(
+                sven, "erase", Erase { id: notes[0], also: [new_id()] }
+            ) == "unknown: That record is gone, or closed to you."
+            assert at(tried(sven, "erase", Erase { id: notes[0], also: notes.slice(1, 100) })?, "touched") == "100"
+            assert Db.ask(sql"SELECT count(*) FROM note")? == "500" && Db.ask(about)? == "500 500 1"
+                && Db.ask(latest)? == "1"
+        }
+    }
+}
+
+test "links that lie in the trash and become the same by a merge stay as they are" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note, one, other) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            let links: Vec<Id> = [new_id(), new_id()]
+            let _ = tried(sven, "change", these_changes([
+                Change.make("company", one, [to("name", "One")]), Change.make(
+                    "company", other, [to("name", "Other")]
+                ), Change.make("note", note, [to("body", "Met")]),
+                Change.make("about", links[0], [to("item", note), to("target", one)]), Change.make(
+                    "about", links[1], [to("item", note), to("target", other)]
+                ),
+            ]))?
+            // One call threw both away.
+            let _ = tried(
+                sven, "change",
+                these_changes([Change { trash: .Some(true), ..Change.to("about", one, []) } for one in links])
+            )?
+            let before = all_values()?
+            let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: one, from: [other] })?, "id")
+            assert Db.ask(sql"""
+                SELECT r.uid FROM about_all t JOIN record r ON r.id = t.target WHERE t.id = ${links[1]}
+                """)? == "$other"
+            assert undone(sven, call)? == "done" && same_as(before, all_values()?)
         }
     }
 }
 
 test "a record that is more than a link is never thrown away by a merge" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, stays, goes) = (hired("Sven", ["seller"])?, new_id()?, new_id()?)
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, stays, goes) = (hired("Sven", ["seller"])?, new_id(), new_id())
             let _ = as_scope([
-                Change.make("field", new_id()?, [to("kind", "person"), to("name", "c_heads"), to("words", "Heads"), to("type", "link"), to("links", "company"), to("one", true), to("closed", false)]),
+                Change.make(
+                    "field",
+                    new_id(),
+                    [
+                        to("kind", "person"), to("name", "c_heads"), to("words", "Heads"), to("type", "link"),
+                        to("links", "company"), to("one", true), to("closed", false),
+                    ]
+                ),
                 Change.make("company", stays, [to("name", "A")]), Change.make("company", goes, [to("name", "B")]),
             ])?
-            let _ = as_scope([Change.make("person", new_id()?, [to("given", "Bo"), to("c_heads", stays)]), Change.make("person", new_id()?, [to("given", "Eva"), to("c_heads", goes)])])?
-            assert refusal(sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [goes] }) == "taken: Both have a person where only one can stay. Settle which one it is first."
-            assert Db.ask(sql"SELECT count(*) FROM person WHERE trashed_at IS NULL")? == "2"
+            let _ = as_scope([
+                Change.make("person", new_id(), [to("given", "Bo"), to("c_heads", stays)]),
+                Change.make("person", new_id(), [to("given", "Eva"), to("c_heads", goes)]),
+            ])?
+            assert refusal(
+                sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [goes] }
+            ) == "taken: Both have a person where only one can stay. Settle which one it is first."
+            assert Db.ask(sql"SELECT count(*) FROM person")? == "2"
         }
     }
 }
 
 test "people and companies that may be the same are named with the reason, and those that belong together are not" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, acme) = (hired("Sven", ["seller"])?, new_id()?)
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, acme) = (hired("Sven", ["seller"])?, new_id())
             let _ = as_scope([
-                Change.make("person", new_id()?, [to("given", "Åsa"), to("family", "Berg"), to("phone", "+46 70-123 45 67")]), Change.make("person", new_id()?, [to("given", "åsa"), to("family", "berg"), to("more_phones", worded_list("0701234567"))]),
-                Change.make("person", new_id()?, [to("given", "Åsa")]), Change.make("person", new_id()?, [to("given", "Åsa")]),
-                Change.make("company", acme, [to("name", "Acme")]), Change.make("company", new_id()?, [to("name", "ACME"), to("parent", acme)]), Change.make("company", new_id()?, [to("name", "Nord")]), Change.make("company", new_id()?, [to("name", "nord ")]),
+                Change.make(
+                    "person", new_id(), [to("given", "Åsa"), to("family", "Berg"), to("phone", "+46 70-123 45 67")]
+                ), Change.make(
+                    "person", new_id(),
+                    [to("given", "åsa"), to("family", "berg"), to("more_phones", worded_list("0701234567"))]
+                ),
+                Change.make(
+                    "person", new_id(), [to("given", "Åsa")]
+                ), Change.make("person", new_id(), [to("given", "Åsa")]),
+                Change.make("company", acme, [to("name", "Acme")]), Change.make(
+                    "company", new_id(), [to("name", "ACME"), to("parent", acme)]
+                ), Change.make("company", new_id(), [to("name", "Nord")]), Change.make(
+                    "company", new_id(), [to("name", "nord ")]
+                ),
             ])?
-            let _ = as_scope([Change.make("person", new_id()?, [to("given", name), to("phone", "08-765 43 21")]) for name in ["Bo", "Eva", "Ida", "Jan", "Kim"]])?
+            let _ = as_scope([Change.make("person", new_id(), [to("given", name), to("phone", "08-765 43 21")]) for name in ["Bo", "Eva", "Ida", "Jan", "Kim"]])?
             let people = tried(sven, "alike", scope.many.Alike { kind: "person" })?
-            assert at(people, "pairs.*.why") == "[\"name\",\"phone\"]" && at(tried(sven, "alike", scope.many.Alike { kind: "company" })?, "pairs.*.names.0").lower().trim() == "nord"
+            assert at(people, "pairs.*.why") == "[\"name\",\"phone\"]"
+                && at(
+                    tried(sven, "alike", scope.many.Alike { kind: "company" })?, "pairs.*.names.0"
+                ).lower().trim() == "nord"
             assert at(tried(sven, "alike", scope.many.Alike { kind: "company", id: .Some(acme) })?, "pairs") == "[]"
             // Somebody without a name is called by their address, as in every list.
-            let nameless = new_id()?
-            let _ = as_scope([Change.make("person", nameless, [to("email", "kim@example.test"), to("linkedin", "linkedin.com/in/kim")]), Change.make("person", new_id()?, [to("given", "Kim"), to("linkedin", "linkedin.com/in/kim")])])?
-            assert at(tried(sven, "alike", scope.many.Alike { kind: "person", id: .Some(nameless) })?, "pairs.0.names").contains("\"kim@example.test\"")
-            let _ = tried(sven, "change", these([Change { kind: "person", id: .Some(nameless), trash: .Some(true) }]))?
+            let nameless = new_id()
+            let _ = as_scope([
+                Change.make(
+                    "person", nameless, [to("email", "kim@example.test"), to("linkedin", "linkedin.com/in/kim")]
+                ),
+                Change.make("person", new_id(), [to("given", "Kim"), to("linkedin", "linkedin.com/in/kim")]),
+            ])?
+            assert at(
+                tried(sven, "alike", scope.many.Alike { kind: "person", id: .Some(nameless) })?, "pairs.0.names"
+            ).contains("\"kim@example.test\"")
+            let _ = tried(
+                sven, "change", these_changes([Change { kind: "person", id: .Some(nameless), trash: .Some(true) }])
+            )?
             let _ = as_scope([Change.to("field", id_of("field:person.phone"), [to("closed", true)])])?
             assert at(tried(sven, "alike", scope.many.Alike { kind: "person" })?, "pairs.*.why") == "[\"name\"]"
             // Whoever knows that they are two says so once, whichever they name first.
-            let _ = tried(sven, "change", these([Change.make("unlike", new_id()?, [to("one", at(people, "pairs.0.other")), to("other", at(people, "pairs.0.one"))])]))?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([Change.make("unlike", new_id(), [to("one", at(people, "pairs.0.other")), to("other", at(people, "pairs.0.one"))])])
+            )?
             assert at(tried(sven, "alike", scope.many.Alike { kind: "person" })?, "pairs") == "[]"
         }
     }
 }
 
 /// What `fields` of a record hold once another has been merged into it.
-priv fn merged(by: Actor, kind: str, fields: str, stays: Vec<(str, std.json.Value)>, goes: Vec<(str, std.json.Value)>) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let (one, other) = (new_id()?, new_id()?)
-    let _ = tried(by, "change", these([Change.make(kind, one, stays), Change.make(kind, other, goes)]))?
+priv fn merged(
+    by: Actor, kind: str, fields: str, stays: Vec<(str, std.json.Value)>, goes: Vec<(str, std.json.Value)>
+) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (one, other) = (new_id(), new_id())
+    let _ = tried(by, "change", these_changes([Change.make(kind, one, stays), Change.make(kind, other, goes)]))?
     let _ = tried(by, "merge", scope.many.Merge { kind: kind.clone(), into: one, from: [other] })?
-    Db.ask(sql"SELECT string_agg(coalesce(left(to_jsonb(t) ->> f, 16), '-'), '|' ORDER BY nr) FROM ${sql.ident(kind)} t, unnest(${listed(fields.split(" "))}) WITH ORDINALITY x (f, nr) WHERE t.id = $one")?
+    let held: std.json.Value = decoded(json_of_row(shape_of(kind)?, fields.split(" "), one)?)?
+    std.text.join(
+        [if (held.get(name) ?? .Null) is .Str(value) { value[..std.num.min(value.len(), 16)].clone() } else { "-" } for name in fields.split(" ")],
+        "|"
+    )
 }
 
 test "a name, an address and a block with its reason come whole from one record" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let bertil: Vec<(str, std.json.Value)> = [to("given", "Bertil"), to("family", "Lindqvist")]
-            assert merged(sven, "person", "given family", [to("given", "Anna")], bertil)? == "Anna|-" && merged(sven, "person", "given family", [to("title", "Mate")], bertil)? == "Bertil|Lindqvist"
-            let quay: Vec<(str, std.json.Value)> = [to("street", "Kajen 4"), to("postcode", "111 22"), to("city", "Visby")]
-            assert merged(sven, "company", "street postcode city", [to("city", "Lund")], quay)? == "-|-|Lund" && merged(sven, "company", "street postcode city", [to("name", "Nord")], quay)? == "Kajen 4|111 22|Visby"
+            assert merged(sven, "person", "given family", [to("given", "Anna")], bertil)? == "Anna|-"
+                && merged(sven, "person", "given family", [to("title", "Mate")], bertil)? == "Bertil|Lindqvist"
+            let quay: Vec<(str, std.json.Value)> = [
+                to("street", "Kajen 4"), to("postcode", "111 22"), to("city", "Visby"),
+            ]
+            assert merged(sven, "company", "street postcode city", [to("city", "Lund")], quay)? == "-|-|Lund"
+                && merged(
+                    sven, "company", "street postcode city", [to("name", "Nord")], quay
+                )? == "Kajen 4|111 22|Visby"
             let let_in: Vec<(str, std.json.Value)> = [to("blocked_why", "Asked to get mail again")]
-            let no: Vec<(str, std.json.Value)> = [to("blocked_at", "2026-12-01T08:00:00Z"), to("blocked_why", "Wants no more")]
-            assert merged(sven, "person", "blocked_at blocked_why", let_in, no)? == "2026-12-01T08:00|Wants no more" && merged(sven, "person", "blocked_at blocked_why", let_in, [no[0].clone()])? == "2026-12-01T08:00|-"
-            assert merged(sven, "person", "blocked_at blocked_why", no, [to("blocked_at", "2026-12-20T08:00:00Z"), to("blocked_why", "Later")])? == "2026-12-01T08:00|Wants no more"
+            let no: Vec<(str, std.json.Value)> = [
+                to("blocked_at", "2026-12-01T08:00:00Z"), to("blocked_why", "Wants no more"),
+            ]
+            assert merged(sven, "person", "blocked_at blocked_why", let_in, no)? == "2026-12-01T08:00|Wants no more"
+                && merged(sven, "person", "blocked_at blocked_why", let_in, [no[0].clone()])? == "2026-12-01T08:00|-"
+            assert merged(
+                sven, "person", "blocked_at blocked_why", no,
+                [to("blocked_at", "2026-12-20T08:00:00Z"), to("blocked_why", "Later")]
+            )? == "2026-12-01T08:00|Wants no more"
         }
     }
 }
 
 test "a choice that was retired is still found and still merged, and nobody picks it any more" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
-            let (one, other, deal) = (new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([Change.make("company", one, [to("name", "A")]), Change.make("company", other, [to("name", "B"), to("customer", "former")]), Change.make("deal", deal, [to("name", "Won"), to("stage", "won"), to("owner", "me"), to("closes", "2026-01-01")])]))?
+            let (one, other, deal) = (new_id(), new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("company", one, [to("name", "A")]),
+                    Change.make("company", other, [to("name", "B"), to("customer", "former")]),
+                    Change.make(
+                        "deal", deal,
+                        [to("name", "Won"), to("stage", "won"), to("owner", "me"), to("closes", "2026-01-01")]
+                    ),
+                ])
+            )?
             for path in ["deal.stage", "company.customer"] {
-                let _ = Db.ask(sql"SELECT set_config('scope.who', '{\"via\":\"trial\"}', false)")?
-                let _ = Db.ask(sql"UPDATE field SET choices = (SELECT jsonb_agg(CASE WHEN c ->> 'is' IN ('won', 'former') THEN c || '{\"retired\":true}' ELSE c END) FROM jsonb_array_elements(choices) c) WHERE kind || '.' || name = $path")?
+                let id = id_of("field:$path")
+                let choices: Vec<Choice> = decoded(Db.ask(sql"SELECT choices FROM field WHERE id = $id")?)?
+                for one in mut choices { if one.value is "won" | "former" { one.retired = .Some(true) } }
+                as_a_call({ => try {
+                    let _ = Db.ask(sql"UPDATE field_all SET choices = ${std.json.encode(choices)} WHERE id = $id")?
+                    shape_changed()?
+                } })?
             }
             // Saved lists and the inbox ask for it as before.
-            for (ask, found) in [(r#"{"field":"stage","is":"won"}"#, "Won"), (r#"{"field":"stage","is":["won","lost"]}"#, "Won"), (r#"{"field":"stage","not":["won","lost"]}"#, "")] { assert at(tried(sven, "find", asking("deal", "{\"fields\":[\"name\"],\"where\":$ask}"))?, "rows.*.name") == found }
+            for (ask, found) in [
+                (r#"{"field":"stage","is":"won"}"#, "Won"), (r#"{"field":"stage","is":["won","lost"]}"#, "Won"),
+                (r#"{"field":"stage","not":["won","lost"]}"#, ""),
+            ] {
+                assert at(
+                    tried(sven, "find", asking("deal", "{\"fields\":[\"name\"],\"where\":$ask}"))?, "rows.*.name"
+                ) == found
+            }
             assert at(tried(sven, "inbox", Nothing {})?, "items.*.title") == ""
-            assert refusal(sven, "find", asking("deal", r#"{"where":{"field":"stage","is":"wonn"}}"#)) == "invalid: Sales stage cannot hold \"wonn\"."
+            assert refusal(
+                sven, "find", asking("deal", r#"{"where":{"field":"stage","is":"wonn"}}"#)
+            ) == "invalid: Sales stage cannot hold \"wonn\"."
             // Whoever saw it on a record may set another, and nobody sets it.
-            let saw = Change { from: .Some(objected([to("stage", "won")])), ..Change.to("deal", deal, [to("stage", "lost")]) }
-            assert refusal(sven, "change", these([saw])) == "done" && refusal(sven, "change", these([Change.to("deal", deal, [to("stage", "won")])])) == "invalid: Sales stage cannot hold \"won\"."
-            assert refusal(olga, "merge", scope.many.Merge { kind: "company", into: one, from: [other] }) == "done" && Db.ask(sql"SELECT customer FROM company WHERE id = $one")? == "former"
+            let saw = Change {
+                from: .Some(objected([to("stage", "won")])), ..Change.to("deal", deal, [to("stage", "lost")])
+            }
+            assert refusal(sven, "change", these_changes([saw])) == "done"
+                && refusal(
+                    sven, "change", these_changes([Change.to("deal", deal, [to("stage", "won")])])
+                ) == "invalid: Sales stage cannot hold \"won\"."
+            assert refusal(olga, "merge", scope.many.Merge { kind: "company", into: one, from: [other] }) == "done"
+                && Db.ask(sql"SELECT customer FROM company WHERE id = $one")? == "former"
         }
     }
 }
 
 /// Everything that records of a kind hold, but for who changed them last and when.
-priv fn whole(kind: str) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT jsonb_agg(to_jsonb(t) - '{changed_at,changed_by,changed_via}'::text[] ORDER BY id) FROM ${sql.ident(kind)} t")? }
+priv fn whole(kind: str) -> str needs { Db } fails { Refusal } {
+    let (of, out): (Kind, Vec<str>) = (shape_of(kind)?, [])
+    let names = [field.name.clone() for field in of.fields if !field.common && field.reads.is_none()]
+    for one in decoded<Vec<Id>>(Db.ask(
+        sql"SELECT json_group_array(uid) FROM (SELECT uid FROM record WHERE kind = $kind ORDER BY id)"
+    )?)? {
+        out.push("${json_of_row(of, names, one)?} ${Db.ask(sql"SELECT trashed || ' ' || coalesce(name, '-') FROM record WHERE id = $one")?}")
+    }
+    std.text.join(out, "
+")
+}
 
 test "a merge of any kind takes every sort of field along, either way round, and undoing it leaves nothing behind" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let olga = olga()?
+            let _ = working_book()?
             for kind in shapes(Actor.scope())? {
                 if !kind.fields.any({ field => field.name == "merged_into" }) { continue }
-                let (one, other, bare): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>) = ([], [], [])
+                let (one, other, bare): (
+                    Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>
+                ) = ([], [], [])
                 for field in kind.fields {
                     // Where a link leads is tried elsewhere, and a sealed value is bound to its record.
-                    if field.common || field.formula.is_some() || field.holds is .Link | .Any | .Secret { continue }
+                    if field.common || field.reads.is_some() || field.holds is .Link | .Any | .Secret { continue }
                     if field.choices is .Some(all) {
                         for (n, at) in [("1", 0u64), ("2", all.len() - 1)] {
-                            let value = if field.holds is .Choices { to(field.name, worded_list(all[at].value)) } else { to(field.name, all[at].value) }
+                            let value = if field.holds is .Choices {
+                                to(field.name, worded_list(all[at].value))
+                            } else { to(field.name, all[at].value) }
                             if n == "1" { one.push(value) } else { other.push(value) }
                         }
                         continue
@@ -301,15 +560,26 @@ test "a merge of any kind takes every sort of field along, either way round, and
                     one.push((field.name.clone(), such(field.holds, "1")?))
                     other.push((field.name.clone(), such(field.holds, "2")?))
                 }
-                let ids: Vec<Id> = [new_id()?, new_id()?, new_id()?]
-                let _ = as_scope([Change.make(kind.name, ids[0], one), Change.make(kind.name, ids[1], other), Change.make(kind.name, ids[2], bare)])?
+                let ids: Vec<Id> = [new_id(), new_id(), new_id()]
+                let _ = as_scope([
+                    Change.make(kind.name, ids[0], one), Change.make(kind.name, ids[1], other),
+                    Change.make(kind.name, ids[2], bare),
+                ])?
                 let _ = worked_off()?
                 let before = whole(kind.name)?
                 for (into, from) in [(0u64, 1u64), (1, 0), (2, 0), (2, 1)] {
-                    let call = at(called(olga, "merge", scope.many.Merge { kind: kind.name.clone(), into: ids[into], from: [ids[from]] })?, "id")
+                    let call = at(
+                        called(
+                            olga, "merge",
+                            scope.many.Merge { kind: kind.name.clone(), into: ids[into], from: [ids[from]] }
+                        )?,
+                        "id"
+                    )
                     std.test.assert_msg(whole(kind.name)? != before, kind.name)
                     let _ = tried(olga, "undo", Undo { call: uuid(call)? })?
-                    std.test.assert_msg(whole(kind.name)? == before, "${kind.name} ${into} ${from}: ${whole(kind.name)?} was $before")
+                    std.test.assert_msg(
+                        whole(kind.name)? == before, "${kind.name} ${into} ${from}: ${whole(kind.name)?} was $before"
+                    )
                 }
             }
         }

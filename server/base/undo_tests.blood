@@ -84,6 +84,24 @@ test "what no two may share is given back both ways at once, and what is erased 
     }
 }
 
+test "what was changed on many at once goes back on all of them, or on none when somebody has gone on from there" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let ids: Vec<Id> = [new_id() for _ in 0u64..300]
+            let _ = tried(sven, "change", these_changes([Change.make("task", ids[i], [to("title", "Task $i"), to("state", if i % 3 == 0 { "doing" } else { "todo" })]) for i in 0..ids.len()]))?
+            let (before, states) = (all_values()?, sql"SELECT group_concat(n || ' ' || state, ' ' ORDER BY state) FROM (SELECT state, count(*) AS n FROM task GROUP BY state)")
+            let all = Change { kind: "task", fits: .Some(Where { all: .Some([]) }), set: .Some(objected([to("state", "done"), to("owner", tove.member)])) }
+            let went = called(sven, "change", these_changes([all]))?
+            assert at(went, "answers.0.touched") == "300" && Db.ask(states)? == "300 done"
+            let hers = at(called(tove, "change", these_changes([Change.to("task", ids[7], [to("state", "todo")])]))?, "id")
+            assert undone(sven, at(went, "id"))?.starts_with("moved: Somebody has changed") && Db.ask(states)? == "299 done 1 todo"
+            // Nor when she takes that back, since it is hers then too.
+            assert undone(tove, hers)? == "done" && undone(tove, at(went, "id"))? == "done" && Db.ask(states)? == "100 doing 200 todo" && same_as(before, all_values()?)
+        }
+    }
+}
+
 test "what lay in the trash lies there again as it did, and a secret is not made up" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -227,6 +245,15 @@ priv fn some_changes(mut d: Lots, there: Map<str, Vec<str>>, shared: bool) -> Ve
     out
 }
 
+/// Two that turn out to be one.
+priv fn some_merge(mut d: Lots, there: Map<str, Vec<str>>) -> Option<scope.many.Merge> {
+    let kind = d.one(["company", "person", "deal", "note"])
+    let all = there.lookup(kind) ?? []
+    if all.len() < 2 { return .None }
+    let (into, from) = (d.one(all), d.one(all))
+    if into == from { .None } else { .Some(scope.many.Merge { kind, into: uuid_of(into), from: [uuid_of(from)] }) }
+}
+
 priv fn uuid_of(text: str) -> Id { Id.parse(text) ?? Id { uuid: std.Uuid.nil() } }
 
 /// The records there are, those in the trash too, by kind.
@@ -290,6 +317,16 @@ priv fn judged(deeds: Vec<Deed>, these: Vec<u64>, by: str, said: str, before: Ma
         if made.contains(key.split(" ")[0]) { if key.ends_with(" trashed") { must(has != "0", "$what, and what it made is still there: $key") } } else { must(has == (expected.lookup(key) ?? ""), "$what, and $key was $held, is $has and was to be ${expected.lookup(key) ?? "nothing"}") }
         must(held == has || !others.contains(key), "$what, and with it what somebody else has done since: $key")
     }
+    // What each of them left has to stand there still, or to have been there when the next one of them came.
+    let stands = before.clone()
+    for n in 0..these.len() {
+        let one: view Deed = deeds[these[these.len() - 1 - n]]
+        for key in one.now.keys_view() {
+            if !is_written(key) || !before.contains("${key.split(" ")[0]} trashed") { continue }
+            must(stands.lookup(key) == one.now.lookup(key) || (one.now.lookup(key) ?? "").is_empty() && (stands.lookup(key) ?? "").is_empty(), "$what, though $key was ${one.now.lookup(key) ?? ""} then and is ${stands.lookup(key) ?? "nothing"}")
+            stands.insert(key.clone(), one.was.lookup(key) ?? "")
+        }
+    }
     for id in made.items_view() { for key in others.items_view() { must(!key.starts_with(id), "$what, and threw away what somebody else has written on: $key") } }
 }
 
@@ -312,7 +349,8 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     let all = there.lookup(d.one(["company", "person", "deal", "note"])) ?? []
                     let erases = d.often(3) && !all.is_empty()
                     let changes = some_changes(mut d, there, true)
-                    let steps: Vec<Step> = if erases { [step("erase", Erase { id: uuid_of(d.one(all)) })] } else if changes.is_empty() { continue } else { [step("change", these_changes(changes))] }
+                    let merges = some_merge(mut d, there)
+                    let steps: Vec<Step> = if d.often(6) && merges is .Some(merge) { [step("merge", merge)] } else if erases { [step("erase", Erase { id: uuid_of(d.one(all)) })] } else if changes.is_empty() { continue } else { [step("change", these_changes(changes))] }
                     let steps_were = steps.clone()
                     let went = try quietly(by, Call { id: .Some(id), part_of: if part { .Some(imports[at]) } else { .None }, steps })
                     let after = all_values()?
@@ -320,7 +358,7 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     if went is .Err(e) { must(same_as(now, after), "refused with ${said_no(e)} and changed something"); continue }
                     let one = deed("$id", name, now, after)?
                     one.part_of = if part { .Some(imports[at]) } else { .None }
-                    one.erased = erases
+                    one.erased = steps_were[0].name == "erase"
                     deeds.push(one)
                     now = after
                     continue
