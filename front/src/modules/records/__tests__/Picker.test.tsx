@@ -155,22 +155,42 @@ describe('Enter before the answer', () => {
     render(<Shown />, { wrapper: World });
     expect(await screen.findByText('Fjordbyn')).toBeVisible();
     await userEvent.type(screen.getByRole('textbox'), 'are{Enter}');
-    const asked = jest.mocked(scope.call).mock.calls.length;
     await goes();
     expect(screen.queryByRole('textbox')).toBeNull();
 
-    return { picked, asked };
+    return { picked };
   };
   const press = () => userEvent.click(screen.getByText('Elsewhere'));
 
-  it('picks also for whoever presses elsewhere meanwhile', async () => {
+  const told = () => screen.queryByText(/hade inte hittats än/);
+
+  it('says what they typed when it closes before that', async () => {
     const { picked } = await leave(press);
+    expect(await screen.findByText(/hade inte hittats än/)).toBeVisible();
+    expect(screen.getByText('are')).toBeVisible();
+    answer();
+    await new Promise((next) => setTimeout(next, 200));
     expect(picked).not.toHaveBeenCalled();
+  });
+
+  it('leads nowhere for whoever has gone on by themselves', async () => {
+    const { World } = around([kind('company', [field('name')])]);
+    const picked = jest.fn();
+    render(
+      <>
+        {inField(picked)}
+        <button>Elsewhere</button>
+      </>,
+      { wrapper: World },
+    );
+    expect(await screen.findByText('Fjordbyn')).toBeVisible();
+    await userEvent.type(screen.getByRole('textbox'), 'are{Tab}');
+    await press();
     await waitFor(() => {
       answer();
-      expect(picked).toHaveBeenCalledTimes(1);
+      expect(picked).toHaveBeenCalled();
     });
-    expect(picked).toHaveBeenCalledWith(HIT, undefined, true);
+    expect(picked.mock.calls).toEqual([[HIT]]);
   });
 
   it.each([
@@ -178,32 +198,29 @@ describe('Enter before the answer', () => {
     ['a press on a line', () => userEvent.click(screen.getByText('Fjordbyn')), 1],
     ['a new one', () => userEvent.click(screen.getByText('Lägg till ny')), 0],
   ])('is taken back with %s', async (_, goes, times) => {
-    const { picked, asked } = await leave(goes);
+    const { picked } = await leave(goes);
+    answer();
     await new Promise((next) => setTimeout(next, 200));
-    expect(jest.mocked(scope.call)).toHaveBeenCalledTimes(asked);
     expect(picked).toHaveBeenCalledTimes(times);
+    expect(told()).toBeNull();
   });
 
-  it('picks nothing for whoever leaves a list that has stayed', async () => {
-    const { picked, asked } = await leave(press, { stays: true });
-    await new Promise((next) => setTimeout(next, 200));
-    expect(jest.mocked(scope.call)).toHaveBeenCalledTimes(asked);
-    expect(picked).not.toHaveBeenCalled();
+  it('says nothing of a list in a panel', async () => {
+    await leave(press, { stays: true });
+    expect(told()).toBeNull();
   });
 
-  it('says what they typed when nothing goes by it', async () => {
+  it('is taken back with Escape after the search has failed too', async () => {
     const { picked } = await leave(async () => {
-      jest.mocked(scope.call).mockResolvedValue({
-        id: '',
-        changes: [],
-        later: [],
-        answers: [{ hits: [] }, { rows: [] }],
-      });
-      await press();
+      jest.mocked(scope.call).mockRejectedValue(new Error('gone'));
+      await userEvent.type(screen.getByRole('textbox'), 'n{Enter}');
+      await waitFor(() =>
+        expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-busy'),
+      );
+      await userEvent.keyboard('{Escape}');
     });
-    expect(await screen.findByText(/Inget heter så/)).toBeVisible();
-    expect(screen.getByText('are')).toBeVisible();
     expect(picked).not.toHaveBeenCalled();
+    expect(screen.queryByText('aren')).toBeNull();
   });
 });
 

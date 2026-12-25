@@ -95,10 +95,8 @@ export const LinkInput = ({ kind, field, row, typed, isAlone }: LinkInputProps) 
         onLeave={(way) =>
           way ? leaveBy(way)?.({ skipPersist: true }) : onCancel?.()
         }
-        onPick={(one, way, isClosed) =>
+        onPick={(one, way) =>
           leaveBy(way)?.({
-            // Another may be open by then.
-            skipClose: isClosed,
             newValue: {
               [field.name]:
                 one && field.type === 'link'

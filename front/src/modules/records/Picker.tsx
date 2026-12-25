@@ -4,7 +4,6 @@ import { useAtomValue, useStore } from 'jotai';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   type Hit,
-  type Kind,
   type Linked,
   moves,
   scope,
@@ -39,56 +38,7 @@ export type Picked = { id: string; kind: string; name: string };
 
 const MANY = 30;
 
-/** Finds records of these kinds by some words, the best first, or those that somebody touched last when there are none. */
-const find = async (
-  all: Kind[],
-  kinds: string[],
-  words: string,
-): Promise<Picked[]> => {
-  const text = words.trim();
-  const there = kinds
-    .map((name) => kindOf(all, name))
-    .filter((kind) => kind !== undefined);
-  const { answers } = await scope.call([
-    ...(text === ''
-      ? []
-      : [
-          {
-            do: 'search',
-            // Somebody with only one of two names is not who was meant.
-            with: { words: text, kinds, limit: MANY, whole: true },
-          },
-        ]),
-    // The words of a search begin a word. What stands inside one is found here.
-    ...there.map(({ name, label }): Step => ({
-      do: 'find',
-      with: {
-        kind: name,
-        fields: [label],
-        limit: Math.ceil(MANY / there.length),
-        ...(text === ''
-          ? { order: ['-changed_at'] }
-          : { order: [label], where: { field: label, has: text } }),
-      },
-    })),
-  ]);
-  const hits: Hit[] = text === '' ? [] : answers.shift().hits;
-  const more = answers.flatMap(
-    ({ rows }: { rows: Record<string, string>[] }, at: number) =>
-      rows.map((row) => ({
-        id: row.id,
-        kind: there[at].name,
-        name: row[there[at].label] ?? '',
-      })),
-  );
-
-  return [
-    ...hits,
-    ...more.filter(({ id }) => hits.every((hit) => hit.id !== id)),
-  ];
-};
-
-/** Those records as they are typed for, for a list that shows them. */
+/** Records of these kinds by some words, the best first, or those that somebody touched last when there are none. */
 export const useFound = (kinds: string[], words: string) => {
   const all = useAtomValue(kindsState);
   const [found, setFound] = useState<{ for?: string; hits: Picked[] }>({
@@ -99,17 +49,58 @@ export const useFound = (kinds: string[], words: string) => {
 
   useEffect(() => {
     let isOver = false;
+    const text = words.trim();
+    const there = kinds
+      .map((name) => kindOf(all, name))
+      .filter((kind) => kind !== undefined);
     const ask = async () => {
-      const hits = await find(all, kinds, words);
+      const { answers } = await scope.call([
+        ...(text === ''
+          ? []
+          : [
+              {
+                do: 'search',
+                // Somebody with only one of two names is not who was meant.
+                with: { words: text, kinds, limit: MANY, whole: true },
+              },
+            ]),
+        // The words of a search begin a word. What stands inside one is found here.
+        ...there.map(({ name, label }): Step => ({
+          do: 'find',
+          with: {
+            kind: name,
+            fields: [label],
+            limit: Math.ceil(MANY / there.length),
+            ...(text === ''
+              ? { order: ['-changed_at'] }
+              : { order: [label], where: { field: label, has: text } }),
+          },
+        })),
+      ]);
+      const hits: Hit[] = text === '' ? [] : answers.shift().hits;
+      const more = answers.flatMap(
+        ({ rows }: { rows: Record<string, string>[] }, at: number) =>
+          rows.map((row) => ({
+            id: row.id,
+            kind: there[at].name,
+            name: row[there[at].label] ?? '',
+          })),
+      );
       if (isOver) return;
       // Whoever presses at that moment means one of those that stood there.
       moves();
-      setFound({ for: asked, hits });
+      setFound({
+        for: asked,
+        hits: [
+          ...hits,
+          ...more.filter(({ id }) => hits.every((hit) => hit.id !== id)),
+        ],
+      });
       setSorry(undefined);
     };
     const wait = setTimeout(
       () => ask().catch((error) => !isOver && setSorry(sentence(error))),
-      words.trim() === '' ? 0 : 100,
+      text === '' ? 0 : 100,
     );
 
     return () => {
@@ -215,8 +206,8 @@ type PickerProps = {
   typed?: string;
   /** Whether it opens upwards, with the words to look for next to what it opened from. */
   upwards?: boolean;
-  /** `way` says where Tab and Shift+Tab go on to. With `isClosed` this has closed already, before the answer to what somebody pressed Enter on. */
-  onPick: (picked: Picked | null, way?: Way, isClosed?: boolean) => void;
+  /** `way` says where Tab and Shift+Tab go on to. */
+  onPick: (picked: Picked | null, way?: Way) => void;
   /** Makes a new one of what was typed. */
   onMake?: (kind: string, words: string) => void;
   onLeave: (way?: Way) => void;
@@ -278,15 +269,26 @@ export const Picker = ({
       })
     : [];
 
-  /** Picks what Enter or Tab meant also when this closes before the answer, and nobody has taken it back or picked another. */
-  const ifClosed = useRef<() => Promise<void>>(undefined);
+  /** What Enter or Tab was pressed on before the answer, and where that leads. It waits, and nobody has taken it back. */
+  const meant = useRef<{ words: string; way?: Way }>(undefined);
   const onPick: typeof pick = (...one) => {
-    ifClosed.current = undefined;
+    meant.current = undefined;
     pick(...one);
   };
   const onMake: typeof make = (...one) => {
-    ifClosed.current = undefined;
+    meant.current = undefined;
     make?.(...one);
+  };
+  /** Says that nothing has come of it. What is picked in a panel is for that alone, and nobody misses it afterwards. */
+  const lose = () => {
+    if (meant.current && !stays)
+      enqueueToast({
+        status: 'error',
+        children: t`What you typed had not been found yet when you went on, so it is not saved:`,
+        description: meant.current.words,
+        duration: 0,
+      });
+    meant.current = undefined;
   };
 
   useHotkeysOnFocusedElement({
@@ -313,48 +315,38 @@ export const Picker = ({
   useEffect(
     () => () => {
       giveOn.current?.(isPicked.current);
-      void ifClosed.current?.();
+      lose();
     },
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   useEffect(() => {
     if (!isWaiting) return undefined;
-    const hear = ({ key }: KeyboardEvent) => {
-      if (key === Key.Escape) ifClosed.current = undefined;
+    const hear = (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) {
+        // Whoever presses elsewhere has gone on by themselves, and is led nowhere.
+        if (meant.current) meant.current = { words: meant.current.words };
+      } else if (event.key === Key.Escape) meant.current = undefined;
     };
     window.addEventListener('keydown', hear, true);
+    window.addEventListener('pointerdown', hear, true);
 
-    return () => window.removeEventListener('keydown', hear, true);
+    return () => {
+      window.removeEventListener('keydown', hear, true);
+      window.removeEventListener('pointerdown', hear, true);
+      meant.current = undefined;
+    };
   }, [isWaiting]);
   const pickBest = (way?: Way) => {
     if (!many) giveOn.current = keepTyped('', true);
-    const bestOf = (found: Picked[]) =>
-      found.find(({ id }) => !without.includes(id));
+    meant.current = { words, way };
     whenFound((found) => {
-      ifClosed.current = undefined;
-      const best = bestOf(found);
+      const best = found.find(({ id }) => !without.includes(id));
       if (!best) return;
+      const way = meant.current?.way;
       isPicked.current = true;
       onPick(best, ...(way ? [way] : []));
     });
-    // What is picked in a panel is only for that, and is gone with it.
-    if (stays) return;
-    ifClosed.current = async () => {
-      const sorry = (children: string) =>
-        enqueueToast({
-          status: 'error',
-          children,
-          description: words,
-          duration: 0,
-        });
-      try {
-        const best = bestOf(await find(all, kinds, words));
-        if (best) pick(best, undefined, true);
-        else sorry(t`Nothing goes by what you typed, so it is not saved:`);
-      } catch (error) {
-        sorry(sentence(error));
-      }
-    };
   };
 
   const parts = [
@@ -363,8 +355,8 @@ export const Picker = ({
       ref={box}
       value={words}
       onChange={({ target }) => {
+        lose();
         setWords(target.value);
-        ifClosed.current = undefined;
       }}
       onKeyDown={(event) => {
         const { key } = event;
