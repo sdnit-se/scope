@@ -12,10 +12,16 @@ One command brings a company there, and every new version of it: [`./deploy`](..
 
 ## By hand
 
-An account with the paid plan (5 dollars a month for all companies in it) and R2 switched on, one press on "Allow" for `cf auth login`, and a domain that lies in that account, unless `NAME.SOMETHING.workers.dev` will do.
-Then Amazon: a key that may send letters, and their yes to sending to anybody, which a person there gives within a day or so.
+An account with the paid plan (5 dollars a month for all companies in it) and R2 switched on, and one press on "Allow" for `cf auth login`. Without a domain a company is `NAME.SOMETHING.workers.dev`.
 
-`~/.config/scope/NAME.json` has the word that everything is sealed with. Without it neither the sealed fields nor a copy can be opened, by anybody. Keep it somewhere else too.
+- **A domain in that account**: `./deploy home example.org --account "Example AB"`, once. Each new company is `NAME.example.org` from then on, with its certificate, and nobody does anything for it.
+- **A name that lies with somebody else**, such as `crm.example.com`: `./deploy NAME name crm.example.com` says which two records prove that it is yours. When they are there it has its certificate, and still leads where it led. Then `./deploy NAME --address https://crm.example.com`, and at last the CNAME that it names.
+- **A company has one address that is its own**, since sessions, links in letters and Google's way back hang on it. Any other (`--also`) leads there.
+- **Signing in with Google**: a client of the kind "web application" at Google, with `https://ADDRESS/auth/google/redirect` as its way back, and its number and secret in the setting `google.client`. Until then `./deploy NAME in EMAIL` lets somebody in.
+- **Letters**: a key at Amazon that may send them, in the setting `mail` as `https://KEY@email.eu-north-1.amazonaws.com`, and Amazon's yes to sending to anybody, which a person there gives within a day or so.
+- **Copies outside of Cloudflare**: `./deploy NAME abroad BUCKET PROFILE`, once.
+
+`~/.config/scope/NAME.json` has the word that everything is sealed with. Without it neither the sealed fields nor a copy can be opened, by anybody. Keep it somewhere else too, where neither Cloudflare nor Amazon is.
 
 ## When something has gone wrong
 
@@ -24,9 +30,23 @@ Then Amazon: a key that may send letters, and their yes to sending to anybody, w
 | A new version is bad | `./deploy NAME back`. One that does not answer goes back by itself. |
 | Somebody has spoiled much | `./deploy NAME undo 2026-12-25T10:00:00Z`: all of it as it was at any moment of the last 30 days. It says how to take that back. Whoever has left since, or had a role or a key taken from them, stays out. Not to the first two minutes of an object, also not of one that a copy was just put into. |
 | The object itself is lost, or older than that | `./deploy NAME restore`: the newest copy goes into a new object, and then everybody is sent there. The old one stays. |
+| The whole account is lost | In another one, with the word from `NAME.json`: `SCOPE_SECRET=… ./deploy NAME --account "…"`, `aws s3 sync s3://BUCKET/NAME FOLDER`, `./deploy NAME bring FOLDER`. |
+| Is all well? | `./deploy NAME look` says so, and ends with 1 when somebody should see to something. A timer on another machine can ask it. |
 
 The copy of each night is made at one moment, for which whoever writes waits a second or so. Every copy stays for a week, then one a week for a month. Once a week one is put back into an empty object by itself, and `copy.tried` says when.
+At Amazon each of them lies for a month, sealed, and the files with them. The key that is kept here can only add to it, so nobody who breaks in here can read or spoil it. A file that was erased leaves the copies here after 31 days and those at Amazon within 37.
 A company that leaves Cloudflare takes a copy along: a server of one's own reads the same.
+
+## What Traefik did, and who does it now
+
+| | |
+|---|---|
+| The certificate, and HTTPS alone | Cloudflare, by itself. `door.js` leads from `http:` to `https:` and says HSTS. |
+| How much one address may ask for | `EACH` and `STRANGERS` in [`config.ts`](config.ts), counted in each city by itself. |
+| How large a call may be, and that a slow line holds nobody up | `door.js`: 1.25 MB, taken whole before the object hears of it. |
+| Asking again while a new version starts | `door.js`, four times within two seconds, by the name that the call has, so that nothing is done twice. |
+| The addresses of what is no longer there | the program itself (`server/old`). |
+| Whose address it is that asks | Cloudflare says it, `door.js` passes it on, and what a stranger writes in its place is thrown away. |
 
 ## What leaves the EU
 
