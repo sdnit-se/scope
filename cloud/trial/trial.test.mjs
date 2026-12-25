@@ -98,11 +98,11 @@ test("the alarm wakes the program, and a window hears of it", async () => {
 })
 test("an alarm that stands already is not set again, not after a sleep either, and one that has called is", async () => {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))
-  const [alarms, instances, times] = [it.alarms(), it.instances(), await woken()], moment = Date.now() + 14_000
+  const [alarms, instances, times] = [it.alarms(), it.instances(), await woken()], moment = Date.now() + 24_000
   for (let i = 0; i < 5; i++) await text(`/alarm-at/${moment}`)
   assert.equal(it.alarms() - alarms, 1)
-  // An object that nobody has asked for ten seconds has forgotten everything.
-  await wait(12_000); await text(`/alarm-at/${moment}`); assert.ok(it.instances() > instances); assert.equal(it.alarms() - alarms, 1)
+  // An object that nobody has asked for ten seconds has forgotten everything, and on a small machine somewhat later.
+  await wait(22_000); await text(`/alarm-at/${moment}`); assert.ok(it.instances() > instances); assert.equal(it.alarms() - alarms, 1)
   await wait(3_000); assert.equal(await woken(), times + 1)
   // The same moment is over now, so whoever names it once more is to be woken at once.
   await text(`/alarm-at/${moment}`); assert.equal(it.alarms() - alarms, 2); await wait(500); assert.equal(await woken(), times + 2)
