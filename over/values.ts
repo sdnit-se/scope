@@ -1,12 +1,13 @@
 // How PostgreSQL writes a value, and how it stands in SQLite. See LAYOUT: times are 27 characters in UTC, money is hundredths with its currency
-// beside it, yes and no are 1 and 0, several values are a JSON list, and an empty list is nothing.
+// beside it, yes and no are 1 and 0, several values are a JSON list, and a list that somebody has emptied is an empty one.
 
 /** What was not brought over to the last digit, with where it is. */
 export const rounded: string[] = []
 
 /** SQL that gives a column of PostgreSQL as text, in the form that SQLite keeps. */
 export function asked(column: string, type: string, at = "t"): string[] {
-  const it = `${at}."${column}"`
+  // One in brackets is worked out there, and has no column.
+  const it = column[0] === "(" ? column : `${at}."${column}"`
   switch (type) {
     case "timestamptz": return [`to_char(${it} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`]
     case "price": return [`trim_scale((${it}).amount)::text`, `(${it}).currency`]
@@ -46,7 +47,6 @@ export function told(value: Json, type: string): Json {
   if (type === "secret") return value === false ? null : true
   if (type === "time" && typeof value === "string") return moment(value)
   if (type === "money" && typeof value === "object" && !Array.isArray(value)) return value.amount === null || value.amount === undefined ? null : { amount: hundredths(String(plain(String(value.amount))).replace(/\.$/, ""), "history") / 100, currency: value.currency }
-  if (Array.isArray(value) && !value.length) return null
   return value
 }
 /** 27 characters, whatever way it was written. */

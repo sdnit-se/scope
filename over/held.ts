@@ -50,8 +50,8 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
       for (const [id, row] of old) {
         if (released.has(id) && (table !== "setting" || !here.has(id))) continue
         const then = row[1], one = now.get(id), is = one?.it ?? null, say = (why: string) => wrong.push(`${path} of ${id}: ${JSON.stringify(then)?.slice(0, 70)} there, ${typeof is === "bigint" ? is : JSON.stringify(is)?.slice(0, 70)} here${why && `, ${why}`}`)
-        const nothing = then === null || ((/^_|^json/).test(type) && then.replace(/\s/g, "") === "[]")
-        if (nothing || is === null) { if (nothing !== (is === null) && !(then !== null && String(is) === "[]")) say(""); continue }
+        const nothing = then === null
+        if (nothing || is === null) { if (nothing !== (is === null)) say(""); continue }
         if (money) { if (one!.kind !== "integer" || String(is) !== then || one!.currency !== row[2]) say(`${one!.kind} in ${one!.currency}, and ${row[2]} there`) }
         else if (type === "numeric" || /^int/.test(type)) { if (one!.kind === "text") say("as a text"); else if (one!.kind === "integer" ? String(is) !== then : Number(is) !== Number(then)) say(one!.kind) }
         else if (type === "timestamptz") { if (micros(String(is)) !== then) say("") }
@@ -79,6 +79,7 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   const jobs = new Map(db.query<{ uid: string; does: string; due: string | null }, []>("SELECT uid, does, due FROM job").all().map((one) => [one.uid, one]))
   for (const [id, timer, steps, due, trouble] of await rows(sql, "SELECT id::text, timer, steps::text, due::text, trouble FROM call WHERE steps IS NOT NULL AND answer IS NULL")) {
     const all = JSON.parse(steps!) as { do: string }[], one = jobs.get(id!)
+    if (timer && ["sort.round", "sort.forget", "logos.fetch", "reports.fetch"].includes(timer)) continue // these do not come round any more
     if (timer) { const it = db.query<{ due: string | null }, [string]>("SELECT due FROM job WHERE every = ?").get(timer); if (due !== null && !it) wrong.push(`the round ${timer} that is due at ${due} is forgotten`); else if (it && it.due === null) wrong.push(`the round ${timer} had failed (${trouble}), and would never come again`); continue }
     if (/^mailing\./.test(all[0]?.do)) continue // held below, by who has not got it yet
     if (!one) wrong.push(`the job ${all[0]?.do} ${id} has not come along`)

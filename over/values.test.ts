@@ -31,7 +31,7 @@ test("JSON loses its spaces and nothing else", () => {
 test("history tells a value as the new one does", () => {
   expect(told({ amount: 50000, currency: "SEK" }, "money")).toEqual({ amount: 50000, currency: "SEK" })
   expect(told({ amount: 1250.5, currency: "SEK" }, "money")).toEqual({ amount: 1250.5, currency: "SEK" })
-  expect(told([], "choices")).toBeNull()
+  expect(told([], "choices")).toEqual([])
   expect(told("2026-12-25T09:01:07+00:00", "time")).toBe("2026-12-25T09:01:07.000000Z")
   expect(same({ a: 1, b: [2] }, { b: [2], a: 1 })).toBe(true)
 })

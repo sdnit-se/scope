@@ -38,6 +38,12 @@ const NOWHERE: Record<string, string> = {
   "backup.*": "it is about copies of PostgreSQL", "change.kind": "the record says it", "change.now": "it is what the next line about the field has, or what stands there now",
 }
 
+/** What today works out each time that somebody looks, and the new program writes down once, so nobody would work it out again. In SQL there. */
+const FIGURES: Record<string, { type: string; is: string }> = {
+  // Without it nobody knows when the papers of somebody who once applied have to go.
+  "application.closed_at": { type: "timestamptz", is: "(CASE WHEN t.confirmed_at IS NOT NULL THEN case_closed(t.id, t.stage, t.closed_on) END)" },
+}
+
 /** Records of a kind that comes along which do not: what they say is said elsewhere. That a letter arrived is a line beside it. */
 // Those that a mailing still has to go to stand in its jobs, and get their line when it goes. One that has a line and no letter counts as having got it.
 const ALIVE = "SELECT id FROM mailing WHERE stopped_at IS NULL AND figures IS NULL"
@@ -123,10 +129,18 @@ for (const [kind, all] of fields) for (const [name, field] of all) if (name.star
 
 // ── Where each column goes ──
 
-interface Goes { column: string; type: string; table: string; at: string; holds?: Field }
+interface Goes { column: string; type: string; table: string; at: string; holds?: Field; is?: string }
 const plan = new Map<string, Goes[]>(), special = new Set<string>(), nowhere: [string, string][] = [], lost: string[] = []
 const said = (path: string) => NOWHERE[path] ?? NOWHERE[`${path.split(".")[0]}.*`]
-if (lax) for (const kind of kinds) if (!said(`${kind}.*`) && !tables.has(`${kind}_all`)) { NOWHERE[`${kind}.*`] = "the new program has no such kind yet"; behind.push(kind) }
+if (lax) for (const [kind, all] of fields) for (const [name, field] of all) {
+  // A figure there that has a column of its own here.
+  const path = `${kind}.${name}`, place = [`${kind}_all`, ...(beside.get(kind) ?? [])].find((one) => tables.get(one)?.has(name) && !tables.get(one)!.get(name)!.made)
+  if (!field.formula || !place || said(`${kind}.*`) || there.get(kind)?.has(name) || ELSEWHERE[path] || !tables.has(`${kind}_all`)) continue
+  const one = FIGURES[path]
+  if (one) plan.set(kind, [...(plan.get(kind) ?? []), { column: name, type: one.type, table: place, at: name, holds: field, is: one.is }])
+  else if (place === `${kind}_all`) lost.push(`${path}, a figure that the new program writes down`)
+}
+for (const kind of kinds) if (!said(`${kind}.*`) && !tables.has(`${kind}_all`)) { NOWHERE[`${kind}.*`] = "the new program has no such kind yet"; behind.push(kind) }
 const FLOOR = new Set(["record", "change", "call", "part", "naming"])
 for (const [table, columns] of there) for (const { name, type } of columns.values()) {
   const path = `${table}.${name}`, why = kinds.includes(table) && tables.get(`${table}_all`)?.has(name) ? undefined : said(path)
@@ -144,6 +158,13 @@ for (const kind of kinds) if (!said(`${kind}.*`) && !tables.has(`${kind}_all`)) 
 if (lax) for (const path of lost.splice(0)) { NOWHERE[path] = "the new program has no place for it yet"; nowhere.push([path, NOWHERE[path]]); behind.push(path) }
 if (lost.length) throw new Stop(`Nobody has said where these go, so nothing is brought: ${lost.join(", ")}`)
 step(`${there.size} tables with ${[...there.values()].reduce((sum, one) => sum + one.size, 0)} columns there, ${tables.size} here. ${nowhere.length} columns go nowhere, each with a reason`)
+
+// The way back goes by the same.
+if (flag("plan")) {
+  writeFileSync(flag("plan")!, JSON.stringify({ each: Number(now.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'record'").get()!.sql.match(/\(id \/ (\d+)\)/)?.[1] ?? 0), kinds: kinds.filter((kind) => !said(`${kind}.*`) && tables.has(`${kind}_all`)), apart: APART,
+    plan: Object.fromEntries([...plan].map(([kind, all]) => [kind, all.filter((one) => !one.is).map(({ column, type, table, at }) => ({ column, type, table, at, currency: type !== "price" ? undefined : shares({ column, type, table, at }) ? "currency" : `${at}_in` }))])) }))
+  now.close(); await old.close(); rmSync(making); process.exit(0)
+}
 
 // Whoever laid the database out has written down where each column goes. Where that is something else than here, one of us is wrong.
 if (flag("map")) {
@@ -302,7 +323,7 @@ function value(text: string | null, goes: Goes, at: string): unknown {
   if (goes.type === "numeric" || goes.type === "int4" || goes.type === "int8") return number(text, at)
   // How somebody put something aside ends in the moment that it stood at.
   if (goes.column === "dismissed_as") return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*$/, moment)
-  if (goes.type === "jsonb" || goes.type === "json" || goes.type.startsWith("_")) { const json = tight(text); return json === "[]" && !tables.get(goes.table)!.get(goes.at)!.needed ? null : json }
+  if (goes.type === "jsonb" || goes.type === "json" || goes.type.startsWith("_")) { return tight(text) }
   return text
 }
 /** The same as somebody at the door is told it, for history and for the proof. */
@@ -311,14 +332,14 @@ function shown(text: string | null, goes: Goes, currency?: string | null): Json 
   if (text === null) return null
   if (goes.type === "price") return { amount: hundredths(text, "") / 100, currency: currency! }
   if (goes.type === "bool") return text === "1"
-  if (/^_|^json/.test(goes.type)) { const it = JSON.parse(text) as Json; return Array.isArray(it) && !it.length ? null : it }
+  if (/^_|^json/.test(goes.type)) { return JSON.parse(text) as Json }
   if (/numeric|int/.test(goes.type)) return Number(text)
   return goes.column === "dismissed_as" ? text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*$/, moment) : text
 }
 const rows = new Map<string, (string | null)[][]>(), states = new Map<string, Record<string, Json>>()
 for (const kind of kinds) {
   if (said(`${kind}.*`)) continue
-  const all = plan.get(kind) ?? [], picks = all.flatMap((one) => asked(one.column, one.type)), its: (string | null)[][] = []
+  const all = plan.get(kind) ?? [], picks = all.flatMap((one) => asked(one.is ?? one.column, one.type)), its: (string | null)[][] = []
   for (let after = "00000000-0000-0000-0000-000000000000"; ; ) {
     const some = await ask(`SELECT t.id::text${picks.map((one) => `, ${one}`).join("")} FROM ${all_of(kind)} t WHERE t.id > '${after}' ORDER BY t.id LIMIT 5000`)
     for (const row of some) {
@@ -415,7 +436,7 @@ const change = insert("change", ["id", ...(each ? [] : ["act"]), "record", "was"
 for (const one of written) if (!each || one.was !== null) change.run(...([one.id, ...(each ? [] : [one.act.id]), one.record.id, one.was] as never[]))
 step(`${written.length} lines of history. ${left.gaps} of them join what was written past it${gaps.size ? ` (${[...gaps].map(([name, n]) => `${name} ${n}`).join(", ")})` : ""}, ${left.empty} said only what fields had that are gone, and ${left.gone} were about kinds that go nowhere`)
 
-if (bare.length) { const letter = insert("letter_all", ["id", "trashed", "subject", "recipient", "copies", "sender", "sender_name", "goes_by", "sent_at", "held", "known_as"]); for (const one of bare) letter.run(records.get(one.letter)!.id, 0, one.subject ? `Re: ${one.subject}` : "", one.recipient, one.copies === null || one.copies === "[]" ? null : tight(one.copies), one.sender, one.senderName, "reply.send", one.ended === "sent" ? one.at : null, one.ended === "sent" ? null : one.ended === "held" ? "held" : "Nobody knows how it ended.", one.knownAs) }
+if (bare.length) { const letter = insert("letter_all", ["id", "trashed", "subject", "recipient", "copies", "sender", "sender_name", "goes_by", "sent_at", "held", "known_as"]); for (const one of bare) letter.run(records.get(one.letter)!.id, 0, one.subject ? `Re: ${one.subject}` : "", one.recipient, one.copies === null ? null : tight(one.copies), one.sender, one.senderName, "reply.send", one.ended === "sent" ? one.at : null, one.ended === "sent" ? null : one.ended === "held" ? "held" : "Nobody knows how it ended.", one.knownAs) }
 for (const [kind, its] of rows) {
   const all = plan.get(kind) ?? [], own = `${kind}_all`, places = [own, ...new Set(all.map((one) => one.table).filter((one) => one !== own))]
   const writes = new Map(places.map((place) => [place, insert(place, ["id", ...(place === own ? ["trashed"] : []), ...columns_in(all.filter((one) => one.table === place))])]))
@@ -513,8 +534,11 @@ if (there.has("mailed")) {
   }
 }
 
-// The program goes by these when it asks whether it has brought its book already, and what the company has made of it. Without them it brings the book and looks for itself.
-now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
+// Up to here it is what came along. The way back takes what was written after it.
+if (tables.has("self")) insert("self", ["name", "value"]).run("moved", JSON.stringify({ act: now.query<{ n: number }, []>("SELECT max(id) AS n FROM act").get()!.n }))
+
+// The program goes by this line when it asks whether it has brought its book already.
+if (tables.has("once")) now.run("DELETE FROM once WHERE name GLOB 'book *'")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.
 const folder = flag("files"), PART = 1_048_576, bytes_wrong: string[] = []
@@ -553,9 +577,9 @@ for (const one of now.query<{ integrity_check: string }, []>("PRAGMA integrity_c
 for (const [kind, { length: count }] of lax ? [] : rows) { says(`rows of ${kind}`, count + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${kind}_all"`).get()!.n); says(`records of ${kind}`, (known.get(kind) ?? 0) - (outdated.get(kind)?.length ?? 0) + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, [string]>("SELECT count(*) AS n FROM record WHERE kind = ?").get(kind)!.n) }
 // Each column by itself, added up by PostgreSQL there and by SQLite here: how many have something, and a sum over all of what it is.
 for (const [kind, all] of lax ? [] : plan) for (const one of all) {
-  const it = `t."${one.column}"`, at = `x."${one.at}"`, blank = /^_/.test(one.type) ? `NULLIF(cardinality(${it}), 0)` : /^json/.test(one.type) ? `NULLIF(${it}::text, '[]')` : one.type === "price" ? `(${it}).amount` : it
+  const it = one.is ?? `t."${one.column}"`, at = `x."${one.at}"`, blank = one.type === "price" ? `(${it}).amount` : it
   const [[filled, sum]] = await ask(`SELECT count(${blank})::text, ${one.type === "text" ? `coalesce(sum(length(${it})), 0)::text` : one.type === "numeric" ? `coalesce(round(sum(${it}), 3), 0)::text` : one.type === "price" ? `coalesce(sum(round((${it}).amount * 100)), 0)::text` : one.type === "bool" ? `count(*) FILTER (WHERE ${it})::text` : "'0'"} FROM ${all_of(kind)} t${outdated.has(kind) ? ` WHERE t.id <> ALL ('{${outdated.get(kind)!.join()}}')` : ""}`)
-  const here = now.query<{ filled: number; sum: number }, []>(`SELECT count(${/^_|^json/.test(one.type) ? `nullif(${at}, '[]')` : at}) AS filled, ${one.type === "text" ? `coalesce(sum(length(${at})), 0)` : one.type === "numeric" ? `coalesce(round(sum(${at}), 3), 0)` : one.type === "price" || one.type === "bool" ? `coalesce(sum(${at}), 0)` : "0"} AS sum FROM "${one.table}" x`).get()!
+  const here = now.query<{ filled: number; sum: number }, []>(`SELECT count(${at}) AS filled, ${one.type === "text" ? `coalesce(sum(length(${at})), 0)` : one.type === "numeric" ? `coalesce(round(sum(${at}), 3), 0)` : one.type === "price" || one.type === "bool" ? `coalesce(sum(${at}), 0)` : "0"} AS sum FROM "${one.table}" x`).get()!
   if (kind === "letter" && bare.length || kind === "reply" && one.column === "letter") continue // which have more here than there, and are held against each other one by one
   says(`${kind}.${one.column} filled`, filled, here.filled); if (Math.abs(Number(sum) - here.sum) > 0.01) says(`${kind}.${one.column} added up`, sum, here.sum)
 }
