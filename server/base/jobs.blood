@@ -54,6 +54,10 @@ priv struct Due {
 /// Whatever `next_due` names has to be taken here, also what can only be refused. One that was passed over would have the alarm ring again at once,
 /// seven times a second for as long as it waits.
 priv fn due_taken(book: Book) -> Option<Due> needs { Db } fails { Refusal } {
+    if !Db.ask(sql"SELECT 1 FROM job WHERE due <= :now AND trouble = $UNDER_WAY LIMIT 1")?.is_empty() {
+        let _ = Db.ask(sql"UPDATE job SET trouble = $GIVEN_UP WHERE due <= :now AND trouble = $UNDER_WAY")?
+        Db.touches(["job"], false)
+    }
     let found: Option<Due> = first(sql"""
         SELECT j.uid, j.does, j.input, j.every, j.role, j.tries + 1 AS tries, a.by, a.via FROM job j LEFT JOIN act a ON a.id = j.act
         WHERE j.due <= :now AND j.began IS NULL AND j.does NOT IN (${sql.frag(IN_HAND)})
@@ -137,6 +141,7 @@ priv fn job_gone(book: Book, job: Due, next: str) needs { Db, Vault } fails { Re
 }
 
 priv const CUT_OFF: str = "The server stopped while it was at work on this."
+priv const GIVEN_UP: str = "Nothing has been heard of it for so long that it was given up."
 
 @derive(std.Json, Row)
 priv struct InHand { uid: str, tries: u64, marked: bool, every: bool }
@@ -153,6 +158,7 @@ priv fn nothing_in_hand() -> bool needs { Db } fails { Refusal } {
         let due: Option<str> = if ends { .None } else { .Some(moment_after(Db.now(), "$pause seconds")) }
         let _ = Db.ask(sql"UPDATE job SET due = $due, trouble = $CUT_OFF WHERE uid = ${one.uid}")?
     }
+    if !all.is_empty() { Db.touches(["job"], false) }
     !all.is_empty()
 }
 
@@ -167,8 +173,9 @@ priv fn next_due() -> Option<i64> needs { Db } fails { Refusal } {
     if due.is_empty() { .None } else { .Some(micros_of(due) / 1_000 + 1) }
 }
 
-/// How it stands with a job `j`, in SQL.
-pub const JOB_STATE: str = "CASE WHEN trouble = '$UNDER_WAY' AND due > :now THEN 'under way' WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
+/// How it stands with a job `j`, in SQL. It is another one only when somebody has written that down, so what goes by it need not be asked again as time
+/// passes.
+pub const JOB_STATE: str = "CASE WHEN trouble = '$UNDER_WAY' THEN 'under way' WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
 
 priv fn jobs_listed_now() -> Vec<Job> needs { Db } fails { Refusal } {
     let found: Vec<AJob> = rows(sql"SELECT j.uid, j.does, ${sql.frag(JOB_STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500")?
