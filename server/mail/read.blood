@@ -151,6 +151,13 @@ priv fn settings_in(value: str) -> Vec<(str, str)> {
     out
 }
 
+/// Whether a line is the mark, or the one that ends them. Another mark may begin like it.
+priv fn is_mark(line: [u8], mark: str) -> bool {
+    if line.len() < mark.len() || !std.slice.eq(line[..mark.len()], std.bytes.of_str(mark)) { return false }
+    let rest = line[mark.len()..]
+    rest.len() >= 2 && rest[0] == '-' && rest[1] == '-' || rest.all({ c => c is ' ' | '\t' | '\r' })
+}
+
 /// Where that begins and ends which stands between lines that are the mark, up to the one that ends them.
 priv fn between(body: [u8], mark: str) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
@@ -158,13 +165,13 @@ priv fn between(body: [u8], mark: str) -> Vec<(u64, u64)> {
     let at: u64 = 0
     while at < body.len() && out.len() < MOST_PARTS {
         let end = line_end(body, at)
-        if end - at >= mark.len() && std.slice.eq(body[at..at + mark.len()], std.bytes.of_str(mark)) {
+        if is_mark(body[at..end], mark) {
             if from is .Some(start) {
                 let line_ends: u64 = if at > start + 1 && body[at - 2] == '\r' { 2 } else if at > start { 1 } else { 0 }
                 out.push((start, std.num.max(start, at - line_ends)))
             }
-            let rest = words_from(body[at + mark.len()..end], "").trim()
-            if rest.starts_with("--") { return out }
+            let rest = body[at + mark.len()..end]
+            if rest.len() >= 2 && rest[0] == '-' { return out }
             from = .Some(std.num.min(end + 1, body.len()))
         }
         at = end + 1
@@ -208,41 +215,45 @@ priv fn from_quoted(text: [u8], header: bool) -> Vec<u8> {
 /// What two signs such as `C3` stand for.
 priv fn byte_of(high: u8, low: u8) -> Option<u8> { .Some(std.enc.hex_nibble(high)? * 16 + std.enc.hex_nibble(low)?) }
 
-/// Text in the letters it was written with. Whatever says it is something else and can be read as UTF-8 is UTF-8, as
-/// what Gmail gives is. The character that says nothing is left out, since many programs take it for the end of a text.
-priv fn words_from(bytes: [u8], letters: str) -> str {
-    let as_utf8 = std.bytes.is_valid_utf8(bytes) || letters.lower() is "utf-8" | "utf8"
-    let text = if as_utf8 { std.text.from_utf8_lossy(bytes) } else { std.text.from_windows_1252(bytes) }
-    // Two others turn what follows round: a file `x[202E]fdp.exe` would be shown as `xexe.pdf`, and an address after a
-    // name as another.
-    text.replace("\0", "").replace("\u{202d}", "").replace("\u{202e}", "")
-}
-
-/// A header with what is written in other letters made readable: `=?utf-8?B?...?=`. Two of those have nothing between
-/// them.
+/// A header with what is written in other letters made readable: `=?utf-8?B?...?=`. Two such words have nothing between
+/// them, and are put together before they are read, since some programs cut a letter in two.
 pub fn readable(value: str) -> str {
-    let (out, at, from, before): (str, u64, u64, bool) = ("", 0, 0, false)
+    let (out, at, from, bytes, letters): (str, u64, u64, Vec<u8>, str) = ("", 0, 0, [], "")
     loop {
-        let start = value.find_from("=?", from) catch { NotFound => { out.push(value[at..]); return out } }
-        let .Some(word) = word_at(value, start + 2) else { before = false; from = start + 2; continue }
-        if !(before && value[at..start].trim().is_empty()) { out.push(value[at..start]) }
-        out.push(word.0)
-        before = true
-        at = word.1
-        from = at
+        let start = value.find_from("=?", from) ?? value.len()
+        let word = if start < value.len() { word_at(value, start + 2) } else { Option<Word>.None }
+        // Whatever stands before it that is no word like that ends the words before.
+        let goes_on = word is .Some(one) && one.letters == letters && value[at..start].trim().is_empty()
+        if !goes_on && !bytes.is_empty() {
+            out.push(words_from(bytes, letters))
+            bytes = []
+        }
+        if word is .Some(one) {
+            if at == 0 || !value[at..start].trim().is_empty() { out.push(value[at..start]) }
+            bytes.append_cloned(one.bytes)
+            letters = one.letters.clone()
+            at = one.end
+            from = one.end
+            continue
+        }
+        if start == value.len() { out.push(value[at..]); return out }
+        from = start + 2
     }
 }
 
-/// What such a word says and where it ends: the letters, how it is written, the text, and then `=`.
-priv fn word_at(value: str, from: u64) -> Option<(str, u64)> {
+/// What such a word says in which letters, and where it ends.
+priv struct Word { letters: str, bytes: Vec<u8>, end: u64 }
+
+/// It has the letters, how it is written, and the text, and then `=`.
+priv fn word_at(value: str, from: u64) -> Option<Word> {
     let ends: Vec<u64> = [from - 1]
     for _ in 0u64..3 { ends.push((try value.find_from("?", ends[ends.len() - 1] + 1)).ok()?) }
-    let (letters, how, end) = (value[from..ends[1]].clone(), value[ends[1] + 1..ends[2]].lower(), ends[3] + 1)
+    let (letters, how, end) = (value[from..ends[1]].lower(), value[ends[1] + 1..ends[2]].lower(), ends[3] + 1)
     if end >= value.len() || value.byte(end) != '=' { return .None }
     if letters.is_empty() || letters.contains(" ") || !(how is "b" | "q") { return .None }
     let text = std.bytes.of_str(value[ends[2] + 1..ends[3]])
     let bytes = if how == "b" { from_base64(text) } else { from_quoted(text, true) }
-    .Some((words_from(bytes, letters.split("*")[0]), end + 1))
+    .Some(Word { letters: letters.split("*")[0].clone(), bytes, end: end + 1 })
 }
 
 // ── What Gmail makes of it ──
@@ -415,6 +426,9 @@ priv fn text_in(part: Part, mut room: u64) -> str {
     while end > 0 && end < part.body.len() && part.body[end] & 192 == 128 { end -= 1 }
     let letters = asked_of(head_in(part.heads, "content-type"), "charset")
     let text = words_from(part.body.view_of()[..end], letters).replace("\r\n", "\n")
+    if is_foreign(part.body.view_of()[..end], letters.trim().lower()) {
+        text = "[Written in letters that cannot be shown here ($letters). All of it is in the original.]\n\n$text"
+    }
     if part.kind == "text/plain" { text } else if part.kind == "text/html" { said_on(text) } else { "" }
 }
 

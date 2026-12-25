@@ -267,3 +267,78 @@ test "whatever stands in a mail, reading it ends well" {
         let _ = plain(text)
     }
 }
+
+test "a mail from an older program is read in the letters that it was written with" {
+    for (letters, said, reads) in [
+        ("iso-8859-15", "UHJpc2V0IORyIDEwMCCk", "Priset är 100 €"), ("macintosh", "Uoprc22acmeMcw==", "Räksmörgås"),
+        ("CP850", "UoRrc22UcmeGcw==", "Räksmörgås"), ("ISO-8859-2", "WmG/87PmIGfqtmyxIGphvPE=", "Zażółć gęślą jaźń"),
+        ("windows-1250", "WmG/87PmIGfqnGy5IGphn/E=", "Zażółć gęślą jaźń"), ("windows-1251", "z/Do4uXy", "Привет"),
+        ("koi8-r", "8NLJ18XU", "Привет"), ("nobody-knows", "5fY=", "åö"),
+    ] {
+        let one = read("""
+            From: =?$letters?B?$said?= <kim@example.test>
+            Subject: =?$letters?B?$said?=
+            Content-Type: text/plain; charset="$letters"
+            Content-Transfer-Encoding: base64
+
+            $said
+            """)?
+        let from = Person { address: "kim@example.test", name: reads.clone() }
+        std.test.assert_msg(one.text == reads, "$letters: ${one.text}")
+        std.test.assert_msg(one.subject == reads && one.from == .Some(from), "$letters: ${one.subject}")
+    }
+}
+
+test "of a mail in letters that nobody reads here, what is plain is kept, with a word about the rest" {
+    // `見積もり Q3` in the letters that mail from Japan is written with, and `报价 Q3` in those of China.
+    for (letters, said) in [("iso-2022-jp", "GyRCOCtAUSRiJGobKEIgUTM="), ("gb2312", "sai82yBRMw==")] {
+        let one = read("""
+            From: kim@example.test
+            Subject: =?$letters?B?$said?=
+            Content-Type: text/plain; charset=$letters
+            Content-Transfer-Encoding: base64
+
+            $said
+            """)?
+        std.test.assert_msg(one.subject == "… Q3", one.subject)
+        std.test.assert_msg(one.text.starts_with("[Written in letters") && one.text.contains(letters), one.text)
+        assert one.text.ends_with("\n\n… Q3")
+    }
+}
+
+test "a letter that a program has cut in two in a subject is read as one" {
+    for said in [
+        "=?utf-8?B?UsOka3Ntww==?= =?utf-8?B?tnJnw6VzIHDDpSBiw6V0ZW4=?=",
+        "=?UTF-8?Q?R=C3=A4ksm=C3?=\n =?UTF-8?Q?=B6rg=C3=A5s=20p=C3=A5=20b=C3=A5ten?=",
+    ] {
+        let one = read("From: kim@example.test\nSubject: Re: $said (=?utf-8?Q?=C3=B6?=) =?\n\nHi")?
+        std.test.assert_msg(one.subject == "Re: Räksmörgås på båten (ö) =?", one.subject)
+    }
+}
+
+test "parts whose marks begin alike are told apart" {
+    // So does Scope write its own mails with pictures in them, and Apple's program.
+    let one = read("""
+        From: kim@example.test
+        Content-Type: multipart/mixed; boundary=b
+
+        --b
+        Content-Type: multipart/related; boundary=b2
+
+        --b2
+        Content-Type: text/plain
+
+        --bold words
+        --b2
+        Content-Type: application/pdf; name=offer.pdf
+
+        PDF
+        --b2--
+        --b  \nContent-Type: text/plain
+
+        And the end.
+        --b--
+        """)?
+    std.test.assert_msg(one.text == "--bold words\n\nAnd the end.", one.text)
+    assert one.files.len() == 1 && one.files[0].name == "offer.pdf"
+}
