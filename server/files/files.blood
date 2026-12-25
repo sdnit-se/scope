@@ -35,6 +35,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
     // The id of a file on this very setting. Everybody may see the logo, since it stands on the page where one signs
     // in.
     b.setting("logo", "The company's logo", .Text)
+    b.rule("a-logo-is-on-its-setting", ["setting"], ["value"], logo_fits, checks: true)?
 
     b.door("POST", "/file/{file}/{part}", "file.part")
     b.writes("file.part", "Takes a part of a file that somebody is sending.", take_part, open: .Inside)?
@@ -186,14 +187,17 @@ priv struct Of { kind: str }
 /// The kind of a record that the caller may put a file on, or take one from: whoever may change it, and each colleague
 /// on themselves. What is on a record goes into the trash after it when somebody takes back that they made it.
 priv fn on_record(id: scope.Id, trashed: bool = false) -> str needs { scope.Records } fails { scope.Refusal } {
+    let gone = scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")
     let found: Option<Of> = scope.known_one(sql"SELECT kind FROM record WHERE id = $id")?
-    let kind = (found ?? fail scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")).kind
+    let kind = (found ?? fail gone.clone()).kind
     if scope.Records.by().member == .Some(id) { return kind }
-    if !scope.Records.kinds()?.any({ one => one.name == kind && one.may.contains("change") }) {
-        fail scope.Refusal.new(.Forbidden, "Your role may not change what that file is on.")
+    let kinds = scope.Records.kinds()?.filter { one => one.name == kind }
+    // Whether they see it goes first, or the other refusal would say that it is there.
+    if kinds.is_empty() || seen(kind, [id])?.is_empty() && (!trashed || seen(kind, [id], true)?.is_empty()) {
+        fail gone
     }
-    if seen(kind, [id])?.is_empty() && (!trashed || seen(kind, [id], true)?.is_empty()) {
-        fail scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")
+    if !kinds[0].may.contains("change") {
+        fail scope.Refusal.new(.Forbidden, "Your role may not change what that file is on.")
     }
     kind
 }
@@ -433,6 +437,16 @@ priv fn give_logo(visit: scope.Visit) -> scope.Page needs { scope.Records } fail
 }
 
 priv const MARK: str = "/images/scope/mark.svg"
+
+/// Anybody is given the logo, so no file that stands on something else is made one by writing its id there.
+priv fn logo_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let wrong: Vec<Row> = scope.known(sql"""
+        SELECT s.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file_all f ON f.id = r.id
+        WHERE s.id IN ${scope.these([line.record for line in lines])} AND lower(s.name) = 'logo'
+          AND f."on" IS NOT s.id
+        """)?
+    if !wrong.is_empty() { fail scope.Refusal.on("value", "That file stands on something else. Send the logo anew.") }
+}
 
 priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("unfinished-file")?

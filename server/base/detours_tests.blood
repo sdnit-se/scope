@@ -1,0 +1,113 @@
+/// What nobody is told by a detour: by what refuses them, by how much something came to, or by who did it.
+namespace scope
+
+/// Takes a kind away from a role.
+priv fn shut_to(role: str, kind: str) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.to("rights", id_of("rights:$role.$kind"), [to("may", worded_list(""))])])?
+}
+
+/// What somebody is refused with, as it leaves Scope.
+priv fn refused_whole<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, Vault, Outside } {
+    let call = Call { steps: [step(does, input)] }
+    let book = working_book() catch { e => return std.json.encode(e) }
+    as_a_call({ => try done(book, call, by) }) catch { e => std.json.encode(e) }
+}
+
+priv const IN_THE_WAY: str = "Something that is closed to you stands in the way."
+
+test "who has applied for a job is not told by what cannot be done with them" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven, asa, bo, case) = (olga()?, hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            let _ = as_scope([
+                Change.make("person", asa, [to("given", "Åsa"), to("family", "Berg")]),
+                Change.make("person", bo, [to("given", "Bo"), to("family", "Berg")]),
+                Change.make("application", case, [to("person", asa), to("stage", "lost"), to("name", "Kvastskaft")]),
+                Change.make("hold", new_id(), [to("held", case), to("why", "A dispute")]),
+            ])?
+            let forget = scope.many.Forget { person: asa, erase: [], keep: [] }
+            let held = refused_whole(sven, "person.erase", forget)
+            assert held.contains("legal hold") && held.contains("$case")
+            shut_to("seller", "application")?
+            for said in [
+                refused_whole(sven, "person.erase", forget), refused_whole(sven, "erase", Erase { id: asa }),
+            ] {
+                std.test.assert_msg(said.contains(IN_THE_WAY) && !said.contains("$case"), said)
+            }
+            assert refused_whole(olga, "erase", Erase { id: asa }).contains("legal hold")
+        }
+    }
+}
+
+test "whoever cannot take something back is not told what was done to a record that is closed to them" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven, asa, case) = (olga()?, hired("Sven", ["seller"])?, new_id(), new_id())
+            let made = called(olga, "change", these_changes([
+                Change.make("person", asa, [to("given", "Åsa")]),
+                Change.make("application", case, [to("person", asa), to("stage", "interview")]),
+            ]))?
+            wrote(olga, [Change.to("application", case, [to("stage", "offer")])])?
+            let back = Undo { call: uuid(at(made, "id"))? }
+            let greta = hired("Greta", ["recruiter"])?
+            wrote(greta, [Change.to("application", case, [to("stage", "lost")])])?
+            let told = refused_whole(olga, "undo", back)
+            std.test.assert_msg(told.contains("Somebody has changed Stage"), told)
+            shut_to("seller", "application")?
+            let said = refused_whole(sven, "undo", back)
+            std.test.assert_msg(!said.contains("Stage") && !said.contains("stage") && !said.contains("$case"), said)
+        }
+    }
+}
+
+test "how much a merge or an erasing came to says nothing of what stands in a colleague's own menu" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven, asa, bo) = (olga()?, hired("Sven", ["seller"])?, new_id(), new_id())
+            let _ = as_scope([Change.make("person", one, [to("given", "Åsa")]) for one in [asa, bo]])?
+            let forget = scope.many.Forget { person: bo, erase: [], keep: [] }
+            let counted: Vec<str> = []
+            for whose in [Option<Id>.None, olga.member, sven.member] {
+                if whose is .Some(one) {
+                    let pin: Vec<(str, std.json.Value)> = [to("name", "Bo"), to("target", bo), to("member", one)]
+                    let _ = as_scope([Change.make("entry", new_id(), pin)])?
+                }
+                let merge = step("merge", scope.many.Merge { kind: "person", into: asa, from: [bo] })
+                let merged = calls(sven, Call { steps: [merge], preview: true })?
+                let gone = calls(sven, Call { steps: [step("person.erase", forget)], preview: true })?
+                counted.push("${at(merged, "answers.0.touched")} ${at(gone, "answers.0.touched")}")
+            }
+            // What is somebody's own they are told of.
+            std.test.assert_msg(counted[0] == counted[1] && counted[1] != counted[2], std.text.join(counted, ", "))
+        }
+    }
+}
+
+test "who moved an application is said to whoever sees colleagues" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, rut, case) = (olga()?, hired("Rut", ["recruiter"])?, new_id())
+            wrote(olga, [Change.make("application", case, [to("name", "Kim"), to("stage", "interview")])])?
+            assert at(tried(rut, "application.moves", Nothing {})?, "moves.*.who") == "Olga"
+            shut_to("recruiter", "member")?
+            assert at(tried(rut, "application.moves", Nothing {})?, "moves.*.now") == "interview"
+                && at(tried(rut, "application.moves", Nothing {})?, "moves.*.who") is "" | "null"
+        }
+    }
+}
+
+test "a file that stands on something else is not given to anybody as the logo" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, asa, text) = (olga()?, new_id(), std.bytes.of_str("GIF89a hemligt"))
+            wrote(olga, [Change.make("person", asa, [to("given", "Åsa")])])?
+            let paper = sent_in(olga, "cv.gif", text)?
+            let _ = tried(olga, "file.done", scope.files.Finish { id: paper, on: asa, size: text.len() })?
+            let logo = uuid(Db.ask(sql"""
+                SELECT r.uid FROM setting s JOIN record r ON r.id = s.id WHERE s.name = 'logo'
+                """)?)?
+            assert refusal(olga, "change", these_changes([Change.to("setting", logo, [to("value", paper)])]))
+                == "invalid: That file stands on something else. Send the logo anew."
+        }
+    }
+}

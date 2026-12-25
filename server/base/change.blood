@@ -432,7 +432,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         if name.is_empty() { continue }
         if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'hold_all'")?.is_empty() {
             // A hold that was lifted holds nothing.
-            if !Db.ask(sql"SELECT 1 FROM hold WHERE held = $id LIMIT 1")?.is_empty() { fail Refusal.new(.Invalid, "This is on legal hold and cannot be erased by anybody.") }
+            if !Db.ask(sql"SELECT 1 FROM hold WHERE held = $id LIMIT 1")?.is_empty() { fail Refusal { record: .Some(id), ..Refusal.new(.Invalid, "This is on legal hold and cannot be erased by anybody.") } }
         }
         for (field, table) in may_lead_to(name)? {
             for there in leading(field, table, [id])? {
@@ -481,7 +481,8 @@ priv fn leading(field: AFieldHere, table: str, ids: Vec<Id>) -> Vec<Id> needs { 
     [one.id for one in rows<One>(sql"SELECT t.id FROM ${sql.ident(table)} t WHERE t.${sql.ident(field.name)} IN ${these(ids)} ORDER BY t.id")?]
 }
 
-/// Leads everything that led to one of these records to another one, as when they turn out to be the same. Evidence stays where it is. Says how much that was, by kind.
+/// Leads everything that led to one of these records to another one, as when they turn out to be the same. Evidence stays where it is. Says how much that was, by kind,
+/// but for what is a colleague's own.
 priv fn led(w: Work, from: Vec<Id>, into: Id) -> Vec<(str, u64)> needs { Db, Vault, Working } fails { Refusal } {
     let (act, out, ids): (Act, Vec<(str, u64)>, Vec<Id>) = (act_of(w)?, [], [into])
     ids.append_cloned(from)
@@ -492,20 +493,31 @@ priv fn led(w: Work, from: Vec<Id>, into: Id) -> Vec<(str, u64)> needs { Db, Vau
         let there = leading(field, table, from)?
         if there.is_empty() { continue }
         let (kind, count) = (shape_of(field.kind)?, 0u64)
+        let theirs = others_own(w.by, kind, there)?
         let (twice, both) = twins(kind, field, ids)?
         for id in there {
             // Two that lie in the trash and would be one stay as they are.
             if both.contains(id) { continue }
             // The one that stays does not lead to itself.
             let how = if twice.contains(id) { Change { trash: .Some(true), ..Change.to(kind.name, id, []) } } else { Change.to(kind.name, id, [(field.name.clone(), if ids.contains(id) { std.json.Value.Null } else { std.json.Value.Str { value: "$into" } })]) }
-            count += changed(w, act, kind, how) catch { e => {
+            let done = changed(w, act, kind, how) catch { e => {
                 if !(e.code is .Taken) { fail e.clone() }
                 fail Refusal.new(.Taken, "Both have a ${(kind.single ?? kind.words).lower()} where only one can stay. Settle which one it is first.")
             } }
+            if !theirs.contains(id) { count += done }
         }
         out.push((kind.name.clone(), count))
     }
     out
+}
+
+/// Those of these records that are another colleague's own, such as what stands in their menu.
+priv fn others_own(by: Actor, kind: Kind, ids: Vec<Id>) -> Vec<Id> needs { Db } fails { Refusal } {
+    let .Some(field) = on_shape({ s => private_kinds(s).lookup(kind.name) })? else { return [] }
+    [one.id for one in rows<One>(sql"""
+        SELECT t.id FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.${sql.ident(field)} IS NOT NULL
+          AND t.${sql.ident(field)} IS NOT ${it(by.member)}
+        """)?]
 }
 
 /// Of what is nothing but a link one is enough, and anything else would vanish with what it holds: those of the kind that would be the same as another one if `field` led to

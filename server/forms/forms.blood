@@ -104,15 +104,10 @@ priv fn shown_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scope
         let of: Vec<scope.One> = scope.known(sql"SELECT id FROM submission_all WHERE form IN ${scope.these(forms)}")?
         for one in of { ids.push(one.id) }
     }
-    // Somebody may make another kind of a form that people have applied through. What came until then stays closed,
-    // also when nothing could be made of it or the application has been erased. The history of a form goes back no
-    // further than Scope, and then it is the application that tells.
     let came: Vec<Came> = scope.known(sql"""
         SELECT t.id, t.id AS nr, x.body, trim(coalesce(x.body ->> '$$.trap', '')) <> '' AS caught,
-          coalesce(f.sort <> 'application', false) AND t.application IS NULL AND
-            (SELECT c.was ->> '$$.sort' FROM change c JOIN act a ON a.id = c.act
-              WHERE c.record = f.id AND a.at > t.received AND c.was ->> '$$.sort' <> '' ORDER BY c.id LIMIT 1)
-            IS NOT 'application' AS open
+          coalesce(f.sort, '') <> '' AND t.application IS NULL AND NOT ${sql.frag(took_applications("f", "t"))}
+            AND NOT ${sql.frag(applied_before("t"))} AS open
         FROM submission_all t JOIN submission_said x ON x.id = t.id LEFT JOIN form_all f ON f.id = t.form
         WHERE t.id IN ${scope.these(ids)}
         """)?
@@ -127,6 +122,28 @@ priv fn shown_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scope
         })
     }
     scope.keep("submission_shown", rows)?
+}
+
+/// Whether a form took applications for a job when a submission came, or takes them now, in SQL. Somebody may make
+/// another kind of a form that people have applied through. What came until then stays closed, also when nothing could
+/// be made of it or the application has been erased. The history of a form goes back no further than Scope, and then it
+/// is the application that tells.
+priv fn took_applications(form: str, sent: str) -> str {
+    """
+    (coalesce($form.sort = 'application', false) OR 'application' IS
+      (SELECT c.was ->> '$$.sort' FROM change c JOIN act a ON a.id = c.act
+        WHERE c.record = $form.id AND a.at > $sent.received AND c.was ->> '$$.sort' <> '' ORDER BY c.id LIMIT 1))
+    """
+}
+
+/// Whether a submission stood at another form before that took applications then, or that is gone, so that nobody
+/// knows. Else whoever makes a new form of that name could read what was sent to the one before.
+priv fn applied_before(sent: str) -> str {
+    """
+    EXISTS (SELECT 1 FROM change h LEFT JOIN record o ON o.uid = h.was ->> '$$.form'
+      LEFT JOIN form_all e ON e.id = o.id WHERE h.record = $sent.id AND h.was ->> '$$.form' <> ''
+        AND (e.id IS NULL OR ${took_applications("e", sent)}))
+    """
 }
 
 /// The fields in one order for all that comes by a form, whatever wrote them down: the shortest name first.

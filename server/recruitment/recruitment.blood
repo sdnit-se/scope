@@ -328,22 +328,27 @@ priv fn held_stays(lines: Vec<scope.Done>) needs { scope.Records } fails { scope
     for line in lines {
         let gone = line.touched("erased")
         if line.kind == "application" {
-            if gone || line.before("person").is_empty() || !held(line.record)? { continue }
+            if gone || line.before("person").is_empty() || held(line.record)?.is_none() { continue }
             let sentence = "This case is on legal hold, so its person stays as it is until the hold is lifted."
             fail scope.Refusal { code: .Forbidden, record: .Some(line.record), ..scope.Refusal.on("person", sentence) }
         }
         let of = line.before(if line.kind == "sealed" { "about" } else { "application" })
-        if gone && (try scope.Id.parse(of)) is .Ok(case) && held(case)? { fail scope.Refusal.new(.Invalid, HELD) }
+        if !gone { continue }
+        // Whoever may not see the case is not told that there is one.
+        if (try scope.Id.parse(of)) is .Ok(id) && held(id)? is .Some(case) {
+            fail scope.Refusal { record: .Some(case), ..scope.Refusal.new(.Invalid, HELD) }
+        }
     }
 }
 
 priv const HELD: str = "This case is on legal hold, so nothing of it is erased until the hold is lifted."
 
-/// Whether an application is on hold, or one of a person's.
-priv fn held(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
-    !scope.known<scope.One>(sql"""
-        SELECT h.id FROM hold h JOIN application_all a ON a.id = h.held WHERE a.id = $id OR a.person = $id LIMIT 1
-        """)?.is_empty()
+/// The application that is on hold: this one, or one of this person's.
+priv fn held(id: scope.Id) -> Option<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<scope.One> = scope.known_one(sql"""
+        SELECT a.id FROM hold h JOIN application_all a ON a.id = h.held WHERE a.id = $id OR a.person = $id LIMIT 1
+        """)?
+    if found is .Some(one) { .Some(one.id) } else { .None }
 }
 
 /// Whoever is erased takes along their applications and what they sent from the website, since both say who they are,
@@ -529,9 +534,10 @@ pub struct Move {
 /// gets nothing. A line says what stood there before, so what came instead is what the next one of that application
 /// says, or what stands there now, and its first stage is what the first one says.
 priv fn moves(_ask: scope.Nothing) -> Moves needs { scope.Records } fails { scope.Refusal } {
-    let seen: Vec<str> = []
+    let (seen, colleagues): (Vec<str>, bool) = ([], false)
     for kind in scope.Records.kinds()? {
         if kind.name == "application" { for field in kind.fields { seen.push(field.name.clone()) } }
+        if kind.name == "member" { colleagues = true }
     }
     if !seen.contains("stage") || !seen.contains("name") { return Moves { moves: [], rests: ["application"] } }
     let why = "Whoever sees the name and the stage sees what it was."
@@ -544,7 +550,7 @@ priv fn moves(_ask: scope.Nothing) -> Moves needs { scope.Records } fails { scop
           step AS (SELECT l.*, a.name, iif(lead(l.n) OVER w IS NULL, a.stage, lead(l.was) OVER w) AS now
             FROM line l JOIN application a ON a.id = l.record WINDOW w AS (PARTITION BY l.record ORDER BY l.act, l.n))
         SELECT s.n, m.at, s.record AS application, s.name, s.was, s.now,
-          coalesce((SELECT name FROM record WHERE id = m.by), m.via) AS who
+          coalesce((SELECT name FROM record WHERE id = m.by AND $colleagues), m.via) AS who
         FROM step s CROSS JOIN act m ON m.id = s.act WHERE s.was IS NOT s.now ORDER BY s.act DESC, s.n DESC LIMIT 200
         """)? }
 }

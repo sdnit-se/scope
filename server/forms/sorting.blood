@@ -12,6 +12,8 @@ priv struct Unsorted {
     yes_field: str, yes_words: str, measured_field: str, measured_words: str,
     /// Whether the form was made after it came.
     late: bool,
+    /// Whether it came by a form for applications, whatever that is a form for now.
+    applied: bool,
     owner: Option<scope.Id>, address: str, swedish: bool,
 }
 
@@ -59,8 +61,11 @@ priv fn unsorted(id: scope.Id) -> Option<Sorting> needs { scope.Records } fails 
           coalesce(f.measured_field, '') AS measured_field, coalesce(f.measured_words, '') AS measured_words,
           coalesce((SELECT a.at FROM record r JOIN act a ON a.id = r.made WHERE r.id = f.id) > s.received, false)
             AS late,
+          ${sql.frag(took_applications("f", "s"))} OR ${sql.frag(took_applications("w", "s"))}
+            OR ${sql.frag(applied_before("s"))} AS applied,
           m.id AS owner, coalesce(m.email, '') AS address, coalesce(m.language LIKE 'sv%', false) AS swedish
         FROM submission s JOIN submission_said x ON x.id = s.id LEFT JOIN form f ON trim(f.source) = s.source
+          LEFT JOIN form_all w ON w.id = s.form
           LEFT JOIN member m ON m.id = f.owner AND m.left_at IS NULL LEFT JOIN task k ON k.id = s.task
         WHERE s.id = $id AND s.state = 'new' ORDER BY f.state = 'retired' LIMIT 1
         """)?
@@ -82,11 +87,13 @@ priv fn why_not(one: Sorting) -> str {
     if scope.mail_address(wrote(one.fields, "email")).is_none() {
         return "The visitor gave no e-mail address that works."
     }
-    if came.sort != "application" { return "" }
+    if came.sort != "application" { return if came.applied { APPLIED } else { "" } }
     if came.owner.is_none() { return "The form has nobody who is responsible for it." }
     let says = came.days.is_some() || came.old
     if says { "" } else { "The form does not say in how many days an application is to be answered." }
 }
+
+pub const APPLIED: str = "It came by a form for job applications or one that is gone, so nothing else is made of it."
 
 /// It waits, with the reason, and whoever answers for the form has a task to look at it, which says nothing of what was
 /// written.
@@ -141,13 +148,14 @@ priv struct Earlier { was: Option<std.json.Value> }
 /// apply backwards. What counts is when it came here, not when the website says that it was.
 priv fn agreed(one: Sorting) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let came: view Unsorted = one.came
+    // This stays when they are erased, and what stands after `?` can say who they were.
+    let page = if one.page is .Some(page) { " Page: ${page.split("?")[0]}" } else { "" }
     for (about, why, field, words) in [
         ("newsletters", "yes", came.yes_field.clone(), one.then("yes_words", came.yes_words)?),
         ("measuring", "measured", came.measured_field.clone(), one.then("measured_words", came.measured_words)?),
     ] {
         if !one.ticked(field, words) { continue }
         let from = "Website form ${came.name} (${came.source}), submission ${came.outside_id} signed by ${came.key}"
-        let page = if one.page is .Some(page) { " Page: $page" } else { "" }
         scope.audience.told(scope.Records.id_for("submission:${one.id}:$why")?, scope.audience.Word {
             email: wrote(one.fields, "email"), about: about.clone(), yes: true, happened: came.received.clone(),
             told_by: "the website", source: "$from, with $field ticked beside the words: $words$page",

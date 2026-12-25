@@ -43,13 +43,42 @@ pub struct Answer {
 @derive(std.Json, Ts)
 pub struct Later { pub id: Id, @std.Json(raw) pub steps: str, pub due: str }
 
-/// Whatever is refused has written nothing, and neither has what was only to be shown.
-priv fn closed<T>(move result: Result<T, Refusal>, keep: bool) -> T needs { Db } fails { Refusal } {
+/// Whatever is refused has written nothing, and neither has what was only to be shown. `asked` is what `w.by` said.
+priv fn closed<T>(move result: Result<T, Refusal>, keep: bool, w: Work, asked: str) -> T
+    needs { Db } fails { Refusal }
+{
     if result.is_err() || !keep { Db.ends(.Goes) }
     match move result {
         .Ok(value) => value,
-        .Err(e) => fail e,
+        .Err(e) => fail fit_for(w, asked, e),
     }
+}
+
+/// A refusal as whoever asked may hear it. What stands in the way may be closed to them, and then they hear neither
+/// which record that is nor what there is to say of it, such as that somebody has applied for a job.
+priv fn fit_for(w: Work, asked: str, e: Refusal) -> Refusal needs { Db } {
+    let .Some(id) = e.record else { return e.clone() }
+    let theirs = is_scope(w.by) || asked.contains("$id") || (is_new_here(w, id) ?? false)
+    if theirs || (is_open(w.by, id) ?? false) { return e.clone() }
+    // These say no more than that already, also of what is not there at all.
+    if e.code is .Unknown | .Taken { return Refusal { record: .None, ..e.clone() } }
+    Refusal.new(e.code, "Something that is closed to you stands in the way. Somebody who may see it has to do this.")
+}
+
+/// Whether this call makes the record, or would have.
+priv fn is_new_here(w: Work, id: Id) -> bool needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT 1 FROM record r JOIN act a ON a.id = r.made LEFT JOIN act c ON c.id = a.call
+        WHERE r.uid = ${"$id"} AND ${"${w.call}"} NOT IN (a.uid, coalesce(c.uid, ''))
+        """)?.is_empty()
+}
+
+/// Whether somebody sees this record, in the trash too.
+priv fn is_open(by: Actor, id: Id) -> bool needs { Db } fails { Refusal } {
+    let of = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
+    let kinds = if of.is_empty() { [] } else { shapes(by, of)? }
+    if kinds.is_empty() { return false }
+    kinds[0].guarded == "true" || !Db.ask(sql"SELECT 1 FROM ${kinds[0].rows()} WHERE r.uid = ${"$id"} AND ${kinds[0].guard()}")?.is_empty()
 }
 
 priv fn allowed(book: Book, name: str, by: Actor, inside: bool) -> Does needs { Db } fails { Refusal } {

@@ -287,6 +287,12 @@ test "only a box that is really ticked is a yes, and only with the words beside 
                 SELECT group_concat(concat_ws(' ', substr(source, instr(source, 'visit-'), 10), about, ${sql.frag(BESIDE)}), '|'
                   ORDER BY id DESC) FROM consent WHERE source LIKE '%visit-0008%' OR source LIKE '%visit-0009%'
                 """)? == "visit-0009 measuring Ni får räkna.|visit-0008 newsletters Skicka mig allt."
+            // It stays when they are erased, so what stands after the page they were on is not kept in it.
+            let sent = submission("visit-0009", "site:contact", r#"{"email":"g@example.test","newsletter":true}"#)
+            let _ = visit_with(sent.replace("/kontakt\"", "/kontakt?email=g@example.test\""))?
+            let _ = worked_off()?
+            let kept = Db.ask(sql"SELECT group_concat(source, '|') FROM consent WHERE source LIKE '%visit-0009%'")?
+            assert kept.ends_with("Page: https://example.test/kontakt")
         }
     }
 }
@@ -458,13 +464,34 @@ test "a form that is set up wrong loses nothing, says why, and is sorted once it
                 "Look at the website form Fel: The form does not say in how many days"
             )
                 && count(sql"SELECT 1 FROM person")? == "0"
+            // What came by a form for applications is made nothing else of, whoever calls the form something else now, or
+            // makes another one in its place.
+            let kept = scope.forms.APPLIED
             wrote(olga, [Change.to("form", form, [to("sort", "contact")])])?
             wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "new")])])?
             let _ = worked_off()?
+            assert Db.ask(sql"SELECT state || ': ' || why FROM submission")? == "held: $kept"
+            let other: Vec<(str, std.json.Value)> = [
+                to("name", "Ett annat"), to("source", "site:wrong"), to("state", "active"), to("sort", "contact"),
+            ]
+            wrote(sven, [Change.to("form", form, [to("source", "site:old")]), Change.make("form", new_id(), other)])?
+            wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "new")])])?
+            let _ = worked_off()?
+            assert Db.ask(sql"SELECT state || ': ' || why FROM submission")? == "held: $kept"
+                && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("Kim")
+                && !std.json.encode(tried(sven, "find", asking("task", r#"{"fields":["title","body"]}"#))?).contains("kim")
+            // One whose form was only missing is sorted when it is there.
+            form_sent("visit-0009", "site:new", fields)?
+            wrote(olga, [Change.make("form", new_id(), [
+                to("name", "Nytt"), to("source", "site:new"), to("state", "active"), to("sort", "contact"),
+                to("owner", sven.member),
+            ])])?
+            wrote(sven, [Change.to("submission", form_id("visit-0009")?, [to("state", "new")])])?
+            let _ = worked_off()?
             assert Db.ask(sql"""
-                SELECT concat_ws(' ', s.state, s.why IS NULL, k.title, (SELECT count(*) FROM task)) FROM submission s
-                  JOIN task k ON k.id = s.task
-                """)? == "open 1 Nobody has the address kim@example.test. Choose who it is 1"
+                SELECT concat_ws(' ', s.state, s.why IS NULL, k.title) FROM submission s JOIN task k ON k.id = s.task
+                WHERE s.outside_id = 'visit-0009'
+                """)? == "open 1 Nobody has the address kim@example.test. Choose who it is"
             form_sent("visit-0002", "site:contact", r#"{"name":"Kim"}"#)?
             assert Db.ask(sql"""
                 SELECT state || ': ' || why FROM submission WHERE outside_id = 'visit-0002'

@@ -47,14 +47,15 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
         }
         if !(does.how is .Reads) { how = .Writes }
     }
-    let said = closed(try { in_steps(book, call, worked(book, by, call.id), how is .Writes, inside)? }, !call.preview)?
+    let w = worked(book, by, call.id)
+    let said = closed(try { in_steps(book, call, w, how is .Writes, inside)? }, !call.preview, w, std.json.encode(call.steps))?
     .Ended(said)
 }
 
 /// Decides what goes out.
 priv fn decided(book: Book, w: Work, does: Does, input: str) -> Away needs { Db, Vault, Outside } fails { Refusal } {
     let writes = does.keeps || does.how is .Sends
-    let taken = closed(try { part_done(book, w, Book.open(.Take, does.area, does.name, input), writes)? }, true)?.said
+    let taken = closed(try { part_done(book, w, Book.open(.Take, does.area, does.name, input), writes)? }, true, w, input)?.said
     let marks = does.how is .Sends && !does.harmless
     if marks { let _ = Db.ask(sql"UPDATE job SET began = :now WHERE uid = ${"${w.call}"}")? }
     let way = if does.twice { Way.First } else { Way.Only }
@@ -95,7 +96,7 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
     let part: u64 = if away.way is .Second { 2 } else { 1 }
     let w = Work { made: SECOND_PART * part, ..worked(book, away.by, .Some(away.call)) }
     let run = Book.open(if away.way is .First { .Look } else { .Keep }, away.area, away.does, answer, away.taken)
-    let kept = closed(try { part_done(book, w, run, away.writes)? }, true)?
+    let kept = closed(try { part_done(book, w, run, away.writes)? }, true, w, away.taken)?
     if kept.goes { return .Away(Away { taken: kept.said, way: .Second, ..away.clone() }) }
     if away.door || away.job.is_some() { return .Ended(kept.said) }
     .Ended(std.json.encode(Answer { id: w.call, answers: "[${kept.said}]", changes: [], later: [], seen: .None }))
@@ -119,7 +120,7 @@ priv fn opened_to(book: Book, by: Actor, does: str, visit: str) -> Outcome needs
     let (it, w) = ((book.operation(does) ?? fail Refusal.broken()).to_owned(), worked(book, by, .None))
     if it.how is .Asks | .Sends { return .Away(Away { door: true, ..decided(book, w, it, visit)? }) }
     let run = Book.open(.Run, it.area, does, visit)
-    .Ended(closed(try { part_done(book, w, run, it.how is .Writes)? }, true)?.said)
+    .Ended(closed(try { part_done(book, w, run, it.how is .Writes)? }, true, w, visit)?.said)
 }
 
 priv fn attended(book: Book, by: Actor, does: str, visit: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
