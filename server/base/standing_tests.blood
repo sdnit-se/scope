@@ -106,6 +106,9 @@ test "an open window hears which kinds were touched, and is hung up on when some
             // A page that comes back is told what it has missed, or to ask for everything again.
             let missed = comes_to("GET /live?ago=5000", me)
             assert missed.0 == 101 && ["company", "holds", "member"].all({ kind => missed.1.split(" ").contains(kind) })
+            // Bo is told of his own way in, though no seller sees those of others.
+            let his = "Cookie: $SESSION=${std.text.from_utf8_lossy(carried(.Commanded { words: ["in", "bo@example.test"], comes: "" }).body)}"
+            assert comes_to("GET /live?ago=5000", his).1.split(" ").contains("pass")
             assert comes_to("GET /live?ago=86400000", me).1 == "*" && comes_to("GET /live?ago=5000", "").0 == 401
             let taken = these_changes([Change { kind: "holds", id: .Some(role), trash: .Some(true) }])
             assert has_done(me, "change", taken).0 == 200 && Window.heard() == "bye"
@@ -133,6 +136,19 @@ test "a window can tell long text that saves itself from all else, and hears not
                 assert has_done(me, "change", these_changes([change.clone()])).0 == 200
                 let heard = host.heard_by("note mark:$mine", Window.heard())
                 std.test.assert_msg(heard == hears, "$hears: $heard")
+            }
+            // A view of one's own is nobody else's business, until it is shared, and when it is taken back.
+            let view = uuid("33333333-3333-4333-8333-333333333333")?
+            for (change, others) in [
+                (Change.make("view", view, [to("name", "Mine"), to("looks", "table"), to("owner", mine), to("ask", json_of("{\"kind\":\"note\"}"))]), ""),
+                (Change.to("view", view, [to("name", "Still mine")]), ""),
+                (Change.to("view", view, [to("owner", std.json.Value.Null)]), "view view.brief"),
+                (Change.to("view", view, [to("name", "Ours")]), "view view.brief"),
+                (Change.to("view", view, [to("owner", mine)]), "view view.brief"),
+            ] {
+                let did = has_done(me, "change", these_changes([change.clone()]))
+                let all = Window.heard()
+                std.test.assert_msg(did.0 == 200 && host.heard_by("view view:$note", all) == others && host.heard_by("view view:$mine", all) == "view view.brief", "$others: $all ${did.1}")
             }
             let missed = comes_to("GET /live?ago=5000", me).1.split(" ")
             for word in ["note", "note.brief", "mark"] { assert missed.contains(word) }

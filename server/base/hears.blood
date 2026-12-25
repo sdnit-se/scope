@@ -66,9 +66,11 @@ priv fn news_of(lines: Vec<Done>) -> Vec<str> needs { Db } fails { Refusal } {
     once_each(out)
 }
 
-/// Whose a private record was and is, as it stands behind its kind. One that is nobody's is everybody's.
+/// Whose a private record was and is, as it stands behind its kind. One that is nobody's is everybody's, so whoever shares a view of their own, or takes
+/// it back, tells all of it.
 priv fn whose_it_is(line: Done, field: str) -> Vec<str> needs { Db } fails { Refusal } {
-    let whose = [":$one" for one in [line.before(field), line.value(field)] if !one.is_empty()]
+    let ends: Vec<str> = if line.is_new() { [line.value(field)] } else if line.touched(field) { [line.before(field), line.value(field)] } else { [] }
+    let whose = once_each([if one.is_empty() { "" } else { ":$one" } for one in ends])
     if whose.is_empty() {
         let there = Db.ask(sql"""
             SELECT r.uid FROM ${sql.ident("${line.kind}_all")} t JOIN record r ON r.id = t.${sql.ident(field)}
@@ -128,7 +130,8 @@ priv fn touched_since(head: str, by: Actor, words: str) -> str needs { Db } fail
                 UNION ALL SELECT 1 FROM erased e JOIN act a ON a.id = e.act
                   WHERE e.id >= $since AND e.kind = $kind AND a.by = ${it(by.member)} LIMIT 1
                 """)?
-            if !theirs.is_empty() { said.push(kind.clone()) }
+            // Their own they hear of also where their role does not show the kind, such as who is signed in as them.
+            if !theirs.is_empty() { said.push(kind.clone()); if by.member is .Some(id) { said.push("$kind:$id") } }
             said.push("$kind:any")
         } else { said.push(kind.clone()) }
     }
