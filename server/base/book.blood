@@ -41,7 +41,7 @@ priv struct Does {
     pub name: str, pub words: str, pub how: How, pub open: Open, pub every: str, pub harmless: bool, pub keeps: bool, pub trials: bool, pub types: str,
     /// What can be sent to it: only what it needs, and all it takes.
     pub example: str, pub full: str,
-    pub untried: str,
+    pub untried: str, pub knows: str,
     /// The area that it stands in.
     pub area: str,
 }
@@ -180,6 +180,7 @@ priv fn fault_in(book: Book) -> Option<str> {
     }
     for one in book.does {
         if !there.insert("operation ${one.name}") { return .Some("the operation ${one.name} is in it twice") }
+        if one.open is .Everybody && !one.knows.is_empty() { return .Some("the operation ${one.name} is open to everybody, so it says of each question why it reads what is closed") }
         if one.trials && !one.full.is_empty() && !one.full.contains("\"trial\":") { return .Some("the operation ${one.name} can be tried, and takes no `trial`") }
     }
     for door in book.doors { if !there.insert("door ${door.method} ${door.path}") { return .Some("the door ${door.method} ${door.path} is in it twice") } }
@@ -344,8 +345,14 @@ pub fn Book.once(mut b: Book, name: str, text: str, more: AOnce = AOnce {}) {
 
 /// No two records of a kind that are not in the trash have the same in all of these fields: `b.unique("about", "item target", "That is linked already.")`. Its
 /// index is named after the sentence, which is all that SQLite then says of it: with a value beside the columns it gives the name and not the columns.
-pub fn Book.unique(mut b: Book, kind: str, fields: str, sentence: str) {
-    b.draws("INDEX", sentence, "CREATE UNIQUE INDEX \"$sentence\" ON \"${kind}_all\" (${quoted(fields)}, trashed, (1))")
+pub fn Book.unique(mut b: Book, kind: str, fields: str, sentence: str, more: AUnique = AUnique {}) {
+    b.draws("INDEX", sentence, "CREATE UNIQUE INDEX \"$sentence\" ON \"${kind}_all\" (${quoted(fields)}, ${if more.with_trash { "" } else { "trashed, " }}(1))")
+}
+
+@derive(Copy)
+pub struct AUnique {
+    /// Those in the trash count too.
+    pub with_trash: bool = false,
 }
 
 /// What is walked from the other end so often that it has to be quick: `b.index("note", "happened")`. A link has one by itself.
@@ -400,6 +407,8 @@ pub struct AnOperation {
     /// Whether it can be asked with `trial`, and then only writes down what it would do. A trial is done also while its area rests, since the
     /// old program still does the work itself.
     pub trials: bool = false,
+    /// Why it reads what is closed to whoever has it done, for one that is not open to everybody: what it says of that is given to a role with it.
+    pub knows: str = "",
     /// Why the test that looks for leaks gets no answer from it, such as "It takes the id of a job.": it fills in the ids of records and
     /// nothing else. What the operation gives away is then for a test of its own to say.
     pub untried: str = "",
@@ -472,7 +481,7 @@ pub fn Book.door(mut b: Book, method: str, path: str, does: str) {
 /// Writes the operation down, or says whether it is the one to run now.
 priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more: AnOperation) -> bool {
     if b.page is .List | .Names {
-        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), area: b.speaks.clone() }
+        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), knows: more.knows.clone(), area: b.speaks.clone() }
         if b.page is .List {
             Ts.declare<I>(mut b.known)
             Ts.declare<O>(mut b.known)

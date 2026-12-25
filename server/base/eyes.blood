@@ -1,0 +1,84 @@
+/// What a question reads, held against what whoever has it asked may see. SQLite itself says what that is, column by column and before anything is read: in every
+/// test and on a server of one's own. In an object at Cloudflare nobody can say it, and there the same questions have been tried here.
+namespace scope
+
+/// One column that a question reads, and the view through which it does.
+priv struct Read { table: str, column: str, within: str }
+
+priv fn read_in(line: str) -> Read { let parts = line.split(" "); Read { table: parts[0].clone(), column: parts[1].clone(), within: parts[2].clone() } }
+
+/// What every table but those of kinds may tell anybody: that a record is there, of which kind, and who did what to it when.
+priv const TOLD_TO_ALL: Vec<str> = ["record.id", "record.uid", "record.kind", "record.made", "record.changed", "record.trashed", "record.", "act.*", "change.id", "change.act", "change.record", "json_each.*", "json_tree.*"]
+
+/// Refuses a question by which an operation would come upon something that is closed to whoever has it done.
+priv fn only_what_is_seen(w: Work, query: sql.Query) needs { Db } fails { Refusal } {
+    if w.rule.is_some() || w.knows || is_scope(w.by) { return }
+    let shut = shut_in(w.by, Db.reads(query)?)?
+    if shut.is_empty() { return }
+    fail Refusal.new(.Broken, "This asks for ${std.text.join(shut, ", ")}, which is closed to whoever has it done. Ask by `Records.find`, or say with `known_unseen` why it does not come out.")
+}
+
+/// What of this is closed to somebody: a field, a whole kind, rows that are somebody else's, or what only base reads.
+priv fn shut_in(by: Actor, reads: Vec<str>) -> Vec<str> needs { Db } fails { Refusal } {
+    let (shape, out): (Shape, Vec<str>) = (whole_shape()?, [])
+    let all = [read_in(line) for line in once_each(reads)]
+    for one in all {
+        if is_a_view(all, one) || TOLD_TO_ALL.contains("${one.table}.*") || TOLD_TO_ALL.contains("${one.table}.${one.column}") { continue }
+        let .Some((kind, field)) = where_it_stands(shape, one) else {
+            if !a_figure_shows(by, one)? { out.push("${one.table}.${one.column}") }
+            continue
+        }
+        let seen = shapes(by, kind)?
+        if seen.is_empty() { out.push("the kind $kind") } else if !seen[0].fields.any({ f => f.name == field }) { out.push("$kind.$field") } else if seen[0].guarded != "true" { out.push("rows of $kind that may be somebody else's") }
+    }
+    once_each(out)
+}
+
+/// Whether this is read by the name of a view, whose own columns are here too, or is what the view of a kind reads of its table.
+priv fn is_a_view(all: Vec<Read>, one: Read) -> bool { one.table == "${one.within}_all" || all.any({ other => other.within == one.table && other.table != "${one.table}_all" }) }
+
+/// The field that a column of a kind keeps, wherever it stands: in the table of its kind, by its plain name, beside it, or as the currency of an amount.
+priv fn where_it_stands(shape: Shape, one: Read) -> Option<(str, str)> {
+    let kind = one.table.strip_suffix("_all") ?? one.table.clone()
+    let of = if shape.kinds.any({ k => k.name == kind }) { kind } else { shape.fields[shape.fields.find_index({ f => f.beside == one.table })?].kind.clone() }
+    let field = match one.column { "" | "id" => "id", "trashed" => "trashed_at", _ => one.column.clone() }
+    let plain = field.strip_suffix("_in") ?? field.clone()
+    let is_currency = !shape.fields.any({ f => f.kind == of && f.name == field }) && shape.fields.any({ f => f.kind == of && f.name == plain })
+    .Some((of, if is_currency { plain } else { field }))
+}
+
+/// Whether somebody sees a figure that shows this column of what is worked out.
+priv fn a_figure_shows(by: Actor, one: Read) -> bool needs { Db } fails { Refusal } {
+    for kind in shapes(by)? {
+        for field in kind.fields {
+            if field.reads.is_none() || !(field.formula ?? "").contains(one.table) { continue }
+            for line in Db.reads(sql"SELECT ${field.at()} FROM ${kind.rows()}")? { let read = read_in(line); if read.table == one.table && read.column == one.column { return true } }
+        }
+    }
+    false
+}
+
+/// Refuses a book with a figure that reads more than it says. It is hidden with what it says that it reads, so whatever it does not say somebody would see who may not see that, and a
+/// screen would not hear when it changes.
+priv fn figures_say_what_they_read(shape: Shape) needs { Db } fails { Refusal } {
+    let faults: Vec<str> = []
+    for f in shape.fields {
+        let .Some(formula) = f.formula else { continue }
+        let all = [read_in(line) for line in once_each(Db.reads(sql"SELECT (${sql.frag(formula)}) FROM ${sql.ident("${f.kind}_all")} t JOIN record r ON r.id = t.id")?)]
+        for one in all {
+            if is_a_view(all, one) { continue }
+            let read = if one.table == "record" && one.column == "name" { "the name of a record" } else if where_it_stands(shape, one) is .Some((kind, field)) { "$kind.$field" } else { continue }
+            if says_that_it_reads(shape, f, read) { continue }
+            faults.push("${f.kind}.${f.name} reads $read")
+        }
+    }
+    if !faults.is_empty() { fail Refusal.new(.Broken, "The book does not hold together: these figures do not say all that they read. ${std.text.join(once_each(faults), ", ")}.") }
+}
+
+priv fn says_that_it_reads(shape: Shape, f: AFieldHere, read: str) -> bool {
+    if read.ends_with(".id") || read.ends_with(".trashed_at") { return true }
+    // What its own record is called: by a rule, or by the fields that `called` names.
+    if read == "the name of a record" { return f.formula == .Some(CALLED) }
+    let kind = read.split(".")[0].clone()
+    f.sources().any { source => source == read || source == "$kind.*" || "${f.kind}.$source" == read }
+}

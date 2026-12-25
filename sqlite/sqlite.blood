@@ -11,6 +11,7 @@ pub shareable extern service Kept {
     priv fn open(path: std.ffi.CStr) -> Option<Handle> = "kept_open"
     priv fn close(at: Handle) = "kept_close"
     priv fn ask(at: Handle, text: [u8], values: [u8], whole: i32) -> i32 = "kept_ask"
+    priv fn reads(at: Handle, text: [u8]) -> i32 = "kept_reads"
     priv fn left(at: Handle) -> std.ffi.CSize = "kept_left"
     priv fn size(at: Handle) -> i64 = "kept_size"
     priv fn take(at: Handle, mut into: [u8]) = "kept_take"
@@ -70,6 +71,10 @@ pub layer Database.File(path: str, from: str): host.Database, Around needs { Kep
         host.unpacked(taken(at))
     }
     fn size() -> u64 { Kept.size(at).to_u64() }
+    fn reads(text: str) -> Vec<str> fails { host.Refused } {
+        if Kept.reads(at, text) == REFUSED { fail why(at) }
+        std.text.from_utf8_lossy(taken(at)).lines()
+    }
     fn begins() fails { host.Refused } { if Kept.own(at, c"BEGIN IMMEDIATE") != 0 { fail why(at) } }
     fn ends(stays: bool) fails { host.Refused } { if Kept.own(at, if stays { c"COMMIT" } else { c"ROLLBACK" }) != 0 { fail why(at) } }
     fn saved(path: str) fails { host.Refused } {

@@ -96,7 +96,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
                 continue
             }
             let run = Book.open(.Run, does.area, step.name, step.input)
-            Working.turn(.None, !(does.open is .Everybody))
+            its_turn(does)
             areas(mut run)?
             answers.push(run.answer.clone())
             if writes { seen = followed(book, seen, step.name == "undo")? }
@@ -117,6 +117,12 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
     if call.expect is .Some(expected) && expected != seen { fail Refusal.new(.Moved, "Something changed since you looked. Look again before you go on.") }
     if !call.preview { remember(w, asked, Kept { answers: told.clone(), seen: .Some(seen.clone()) })? }
     answer(w, told, .Some(seen), just_written(w, w.by, wrote)?)?
+}
+
+/// An operation goes to work: what it may do as Scope, and what it may know that is closed to whoever has it done.
+priv fn its_turn(does: Does) needs { Working } {
+    Working.turn(.None, !(does.open is .Everybody))
+    if does.open is .Inside || !does.knows.is_empty() { Working.knowing() }
 }
 
 /// Lets the tables and the rules follow what the call has written after so many lines, until nothing more follows. Says how many lines
@@ -211,7 +217,7 @@ priv const SECOND_PART: u64 = 1_000_000
 priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let does = book.operation(run.want) ?? fail Refusal.broken()
     provide { Working.Live(w.clone()), Records.Live, Outside.WhenOut } {
-        Working.turn(.None, !(does.open is .Everybody))
+        its_turn(does)
         areas(mut run)?
         if writes { let _ = followed(book)? }
     }

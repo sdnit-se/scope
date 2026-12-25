@@ -5,6 +5,8 @@ priv service Db {
     /// The first column of the first row, or nothing when there is no row or no value. `:now` in a question is the moment of this call, and `:today` the day that it is
     /// then where the company is.
     fn ask(query: sql.Query) -> str fails { Refusal };
+    /// What a question reads, as `host.Database.reads` says it: nothing where nobody can say.
+    fn reads(query: sql.Query) -> Vec<str> fails { Refusal };
     /// A call begins, and it may have been done before and `know` from then what will be refused. All that it asks and writes happens at one moment, which is later
     /// than that of any call before it.
     fn begins(knows: Vec<Unput>);
@@ -43,6 +45,7 @@ pub fn Memory.empty() -> Memory { Memory {} }
 
 pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, std.sys.Clock, std.Log } {
     fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
+    fn reads(query: sql.Query) -> Vec<str> fails { Refusal } { read_by(memory, query)? }
     fn begins(knows: Vec<Unput>) { call_begun(memory, std.sys.Clock.wall().ns / 1_000, knows) }
     fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
     fn ends(how: Ending) { memory.with({ mut k => k.ending = how.clone() }) }
@@ -61,12 +64,23 @@ pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, s
     fn changed_shape() { memory.with({ mut k => { k.changed = true; k.shape = .None; k.seen = Map.new() } }) }
 }
 
-priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { host.Database, std.Log } fails { Refusal } {
+/// A question as SQLite takes it.
+priv fn in_words(memory: std.sync.Mutex<Memory>, query: sql.Query) -> (str, Vec<sql.Val>) needs { host.Database, std.Log } fails { Refusal } {
     let (text, values) = query.build(.Sqlite) catch { e => fail logged("a question cannot be written", std.text.show(e)) }
     let (now, says): (str, Vec<(str, str)>) = (moment_text(memory.with({ k => k.last })), [])
     if text.contains(":now") { says.push((":now", now.clone())) }
     if text.contains(":today") { says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now))) }
     if !says.is_empty() { text = with_said(text, mut values, says) }
+    (text, values)
+}
+
+priv fn read_by(memory: std.sync.Mutex<Memory>, query: sql.Query) -> Vec<str> needs { host.Database, std.Log } fails { Refusal } {
+    let (text, _) = in_words(memory, query)?
+    host.Database.reads(text) catch { e => fail not_done(e, text) }
+}
+
+priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { host.Database, std.Log } fails { Refusal } {
+    let (text, values) = in_words(memory, query)?
     if values.len() > MOST_VALUES || text.len() > LONGEST_ASKED { fail Refusal.new(.Invalid, "That is too much for one question. Ask for less at a time.") }
     if !text.trim().starts_with("SELECT") { memory.with({ mut k => k.writes += 1 }) }
     host.Database.text(text, values) catch { e => fail not_done(e, text) } ?? ""

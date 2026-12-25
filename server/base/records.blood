@@ -27,8 +27,8 @@ pub service Records {
     fn undo(calls: Vec<Id>) -> u64 fails { Refusal };
 
     /// What the program needs to know, whoever asks: every row of a question, as JSON. `known` and `known_one` read it.
-    /// It must not reach an answer unless the caller may see it. The test that looks for leaks calls every operation as every role.
-    fn know(read: str, query: sql.Query) -> str fails { Refusal };
+    /// While an operation is done for somebody it reads only what they may see. More than that it reads as Scope, or when it says why (`known_unseen`).
+    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal };
     /// The rows of a table that the book says is worked out, each with its record's id first: what stands there of these records is replaced, and nothing hears of it. A row
     /// with the id alone only takes away.
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
@@ -84,6 +84,8 @@ priv service Working {
     fn now() -> Work;
     /// The next to work: a rule by its name, or an operation, which may act as Scope if it is `free` to.
     fn turn(rule: Option<str>, free: bool);
+    /// It may read what whoever has it done may not see.
+    fn knowing();
     fn acting(why: str);
     fn following(why: str);
     /// How many ids this call has made.
@@ -107,7 +109,8 @@ pub layer Working.Live(move work: Work): Working {
     let done: std.sync.Mutex<Written> = std.sync.Mutex.new(Written {})
 
     fn now() -> Work { held.with({ w => w.clone() }) }
-    fn turn(rule: Option<str>, free: bool) { held.with({ mut w => { w.rule = rule.clone(); w.acted = false; w.free = free } }) }
+    fn turn(rule: Option<str>, free: bool) { held.with({ mut w => { w.rule = rule.clone(); w.acted = false; w.free = free; w.knows = false } }) }
+    fn knowing() { held.with({ mut w => w.knows = true }) }
     fn acting(why: str) { held.with({ mut w => { w.acted = w.acted || w.rule.is_none(); w.rule = .Some(why.clone()) } }) }
     fn following(why: str) { held.with({ mut w => { w.acted = false; w.rule = .Some(why.clone()) } }) }
     fn made() -> u64 { held.with({ mut w => { w.made += 1; w.made } }) }
@@ -127,7 +130,10 @@ pub layer Working.Live(move work: Work): Working {
 priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None }
 
 /// Every row the program needs to know, by the names of its columns.
-pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query)?)? }
+pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, false)?)? }
+
+/// The same of what whoever has the operation done may not see, with why that does not come out, such as "Only their own are asked for.".
+pub fn known_unseen<T: Row + std.Json>(_why: str, query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, true)?)? }
 
 pub fn known_one<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Records } fails { Refusal } {
     let found: Vec<T> = known(query)?
@@ -187,8 +193,9 @@ priv struct Work {
     rule: Option<str>,
     /// Whether Scope does this for a reason of its own, and not because a rule follows from what somebody wrote.
     acted: bool = false,
-    /// Whether what runs now may write as Scope.
+    /// Whether what runs now may write as Scope, and whether it may read what is closed to whoever has it done.
     free: bool = false,
+    knows: bool = false,
     made: u64 = 0,
     side: Side = .Within,
     /// What it is a part of, such as an import in many calls.
@@ -231,7 +238,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn erase(id: Id) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, [id]) })? }
     fn erase_all(ids: Vec<Id>) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, ids) })? }
     fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { taken_back(at_home()?, calls)? }
-    fn know(read: str, query: sql.Query) -> str fails { Refusal } { let _ = at_home()?; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
+    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
     fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; named_by_rule(id, name)? }
     fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }

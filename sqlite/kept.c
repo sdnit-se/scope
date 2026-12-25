@@ -21,7 +21,7 @@
 
 // As many statements are kept ready as an object keeps: by their text, up to a megabyte of it.
 enum { SLOTS = 512, MOST_TEXT = 1048576 };
-struct ready { sqlite3_stmt *stmt; char *text; size_t length; uint64_t mark, used; char *whole; };
+struct ready { sqlite3_stmt *stmt; char *text, *reads, *whole; size_t length; uint64_t mark, used; };
 
 struct kept {
   sqlite3 *db;
@@ -35,6 +35,8 @@ struct kept {
   FILE *bill;
   // Whether it is in memory, as every test has it.
   int trial;
+  // While a statement is made ready: each column that it reads, as lines of `table column view`.
+  sqlite3_str *reads;
 };
 
 static int more(struct kept *k, size_t n) {
@@ -87,8 +89,9 @@ static int pragma_allowed(const char *name, const char *with) {
 
 // What isAuthorized() in workerd's sqlite.c++ says, action by action.
 static int allowed(void *of, int action, const char *one, const char *two, const char *database, const char *trigger) {
-  (void)trigger;
-  if (((struct kept *)of)->own) return SQLITE_OK;
+  struct kept *k = of;
+  if (k->own) return SQLITE_OK;
+  if (action == SQLITE_READ && k->reads) sqlite3_str_appendf(k->reads, "%s %s %s\n", one, two, trigger ? trigger : "");
   if (database && !sqlite3_stricmp(database, "temp")) return action == SQLITE_READ || action == SQLITE_UPDATE ? SQLITE_OK : SQLITE_DENY;
   // What Cloudflare keeps for itself in an object, which nobody else may touch. That it is there anybody sees.
   if (action != SQLITE_FUNCTION && (one && !sqlite3_strnicmp(one, "_cf_", 4) || two && action != SQLITE_READ && action != SQLITE_UPDATE && !sqlite3_strnicmp(two, "_cf_", 4))) return SQLITE_DENY;
@@ -123,7 +126,7 @@ static int said(struct kept *k) { return says(k, sqlite3_errmsg(k->db), sqlite3_
 
 static uint64_t marked(const char *text, size_t n) { uint64_t h = 14695981039346656037u; for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)text[i]) * 1099511628211u; return h; }
 
-static void gone(struct kept *k, struct ready *r) { sqlite3_finalize(r->stmt); k->text -= r->length; free(r->text); free(r->whole); memset(r, 0, sizeof *r); }
+static void gone(struct kept *k, struct ready *r) { sqlite3_finalize(r->stmt); k->text -= r->length; free(r->text); free(r->whole); sqlite3_free(r->reads); memset(r, 0, sizeof *r); }
 
 // The tables that a question reads from one end to the other, or makes an index of for itself, as SQLite plans it. Whether it comes to that shows in the steps that it takes.
 static char *read_whole(struct kept *k, const char *text, size_t n) {
@@ -162,10 +165,13 @@ static sqlite3_stmt *made_ready(struct kept *k, const char *text, size_t n) {
     if (!place || (r->stmt ? r->used : 0) < (place->stmt ? place->used : 0)) place = r;
   }
   sqlite3_stmt *stmt = 0; const char *rest = 0;
-  if (sqlite3_prepare_v3(k->db, text, (int)n, SQLITE_PREPARE_PERSISTENT, &stmt, &rest) != SQLITE_OK) { said(k); return 0; }
-  if (!stmt) { says(k, "This asks nothing", 0); return 0; }
+  k->reads = sqlite3_str_new(k->db);
+  int went = sqlite3_prepare_v3(k->db, text, (int)n, SQLITE_PREPARE_PERSISTENT, &stmt, &rest);
+  char *reads = sqlite3_str_finish(k->reads); k->reads = 0;
+  if (went != SQLITE_OK) { sqlite3_free(reads); said(k); return 0; }
+  if (!stmt) { sqlite3_free(reads); says(k, "This asks nothing", 0); return 0; }
   while (rest && *rest && (*rest == ' ' || *rest == '\n' || *rest == ';')) rest++;
-  if (rest && rest < text + n) { sqlite3_finalize(stmt); says(k, "One statement at a time", 0); return 0; }
+  if (rest && rest < text + n) { sqlite3_free(reads); sqlite3_finalize(stmt); says(k, "One statement at a time", 0); return 0; }
   if (place->stmt) gone(k, place);
   while (k->text + n > MOST_TEXT) {
     struct ready *oldest = 0;
@@ -174,7 +180,7 @@ static sqlite3_stmt *made_ready(struct kept *k, const char *text, size_t n) {
     gone(k, oldest);
   }
   place->text = malloc(n + 1); memcpy(place->text, text, n); place->text[n] = 0;
-  place->stmt = stmt; place->length = n; place->mark = mark; place->used = ++k->clock; k->text += n;
+  place->stmt = stmt; place->reads = reads; place->length = n; place->mark = mark; place->used = ++k->clock; k->text += n;
   return stmt;
 }
 
@@ -234,6 +240,15 @@ int kept_ask(struct kept *k, const char *text, size_t n, const unsigned char *va
   sqlite3_reset(stmt); sqlite3_clear_bindings(stmt);
   if (k->bill) billed(k, stmt, rows);
   return result;
+}
+
+// What a statement reads, before anybody has it done. Gives how long that is, or -2 when it was refused.
+int kept_reads(struct kept *k, const char *text, size_t n) {
+  k->length = 0;
+  sqlite3_stmt *stmt = made_ready(k, text, n);
+  if (!stmt) return -2;
+  for (int i = 0; i < SLOTS; i++) if (k->ready[i].stmt == stmt && k->ready[i].reads) put(k, k->ready[i].reads, strlen(k->ready[i].reads));
+  return (int)k->length;
 }
 
 size_t kept_left(struct kept *k) { return k->length; }

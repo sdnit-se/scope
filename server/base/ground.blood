@@ -15,6 +15,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.field("on", "Seen with", .Text, program: true)
     b.field("whose", "Whose it is", .Text, program: true)
     b.field("stays", "Why it stays when they are erased", .Text, program: true)
+    b.unique("kind", "name", "There is a kind called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
 
     // Where a person stands in what is kept.
     b.view("personal", PERSONAL)
@@ -39,18 +40,20 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.field("fixed", "Never rewritten", .Flag, given: "no")
     b.field("program", "Filled in by Scope", .Flag, program: true, given: "no")
     b.field("searched", "Found by search", .Flag, given: "no")
+    b.unique("field", "kind name", "There is a field called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
 
     b.kind("role", "Roles", single: "Role", label: "words", whose: "nobody")
     b.field("name", "Permanent name", .Text, needed: true, fixed: true)
     b.field("words", "Name", .Text, needed: true)
     b.field("program", "Only for Scope", .Flag, program: true, given: "no")
+    b.unique("role", "name", "There is a role called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
 
     b.kind("rights", "Rights", single: "Right", label: "kind", whose: "nobody")
     b.field("role", "Role", .Text, needed: true, fixed: true)
     b.field("kind", "Kind or operation", .Text, needed: true, fixed: true)
     b.field("may", "May", .Choices, choices: "see=See, make=Make, change=Change, trash=Throw away, erase=Erase for good, do=Have done", needed: true)
     b.field("opens", "Closed fields it sees", .Choices)
-    b.unique("rights", "role kind", "That role has a line for that already. Change that one.")
+    b.unique("rights", "role kind", "That role has a line for that already, maybe in the trash. Change that one.", with_trash: true)
     b.rule("somebody-can-open-the-door", ["holds", "role", "rights", "member", "pass", "kind", "field"], [], still_run, checks: true)?
 
     b.kind("member", "Colleagues", single: "Colleague", whose: "id")
@@ -219,8 +222,9 @@ priv fn me(_ask: Nothing) -> Me needs { Records } {
 priv fn still_run(_lines: Vec<Done>) needs { Records } fails { Refusal } {
     let somebody: Vec<Roles> = known(sql"SELECT (SELECT json_group_array(role) FROM holds h WHERE h.member = m.id) AS roles FROM member m WHERE m.left_at IS NULL")?
     somebody.append_move(known(sql"SELECT json_array(p.role) AS roles FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made WHERE p.member IS NULL AND a.why = 'by hand' AND (p.ends_at IS NULL OR p.ends_at > :now)")?)
+    if somebody.any({ one => Records.runs(one.roles) }) { return }
     // Before the first one comes, nobody can be locked out.
-    if somebody.is_empty() || somebody.any({ one => Records.runs(one.roles) }) { return }
+    if known<One>(sql"SELECT id FROM member_all UNION ALL SELECT id FROM pass_all WHERE member IS NULL LIMIT 1")?.is_empty() { return }
     fail Refusal.new(.Forbidden, "After this nobody could change the rights any more.")
 }
 

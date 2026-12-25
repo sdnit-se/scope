@@ -31,6 +31,24 @@ test "what is refused says why, and what an object does not allow is not allowed
     } }
 }
 
+test "what a question reads is known before it is asked, also through a view and where nothing of it is shown" {
+    provide { Trying } { provide { Database.File("", "") } {
+        for text in ["CREATE TABLE a_all (n INTEGER PRIMARY KEY, shut TEXT)", "CREATE VIEW a AS SELECT * FROM a_all WHERE n > 0", "CREATE TABLE b (a INTEGER)"] { let _ = host.Database.text(text, [])? }
+        for (ask, reads) in [
+            ("SELECT b.a FROM b WHERE EXISTS (SELECT 1 FROM a_all WHERE n = b.a AND shut = ?)", "a_all n |a_all shut |b a "), ("SELECT n FROM a", "a n |a_all  |a_all n a|a_all shut a"), ("SELECT count(*) FROM b", "b  "),
+            ("WITH c AS (SELECT shut AS open FROM a_all) SELECT open FROM c ORDER BY open", "a_all shut c"), ("SELECT 1", ""), ("INSERT INTO b (a) SELECT n FROM a_all", "a_all  |a_all n "),
+        ] {
+            let each: Set<str> = Set.new()
+            for one in host.Database.reads(ask)? { let _ = each.insert(one.clone()) }
+            let all: Vec<str> = each.items()
+            all.sort()
+            let got = std.text.join(all, "|")
+            std.test.assert_msg(got == reads, "$ask: $got")
+        }
+        assert (try host.Database.reads("SELECT m FROM b")) is .Err(e) && e.said == "no such column: m"
+    } }
+}
+
 test "an errand stays or goes, and a copy has all that was there" {
     provide { Trying } {
         let dir = std.r#test.TempDir.with_prefix("kept")?

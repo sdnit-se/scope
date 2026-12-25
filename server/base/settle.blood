@@ -13,6 +13,8 @@ priv fn settle(book: Book) needs { Db, Vault, std.Log } fails { Refusal } {
     let mark = "book ${if book.mark.is_empty() { "${brought_by(book)}" } else { book.mark.clone() }}"
     let same = !Db.ask(sql"SELECT 1 FROM once WHERE name = $mark")?.is_empty()
     if same { return }
+    Db.changed_shape()
+    if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(whole_shape()?.fields, book.shape.fields)? }
     tables_made(book.shape.kinds, book.shape.fields)?
     for one in book.onces { once(one)? }
     // What describes kinds, fields and rights is itself of kinds that stand there, so to begin with the book's own word is taken for it.
@@ -39,7 +41,8 @@ priv fn settle(book: Book) needs { Db, Vault, std.Log } fails { Refusal } {
         for one in book.brings { if !kinds.contains(one.kind) { kinds.push(one.kind.clone()) } }
         for kind in kinds { bring(w, kind, [one.clone() for one in book.brings if one.kind == kind])? }
         Db.changed_shape()
-        for kind in shape.kinds { let _ = rows_found(Actor.scope(), Actor.scope(), Find { kind: kind.name.clone(), limit: .Some(1) }) catch { e => fail Refusal.new(.Invalid, "${kind.name} could not be read after this: ${e.sentence}") } }
+        for kind in shape.kinds { can_be_read(kind.name)? }
+        figures_say_what_they_read(whole_shape()?)?
         timers(book)?
     }
     let _ = Db.ask(sql"DELETE FROM once WHERE name GLOB 'book *'")?
@@ -80,27 +83,70 @@ priv fn once(one: Once) needs { Db, std.Log } fails { Refusal } {
     let _ = Db.ask(sql"INSERT INTO once (name, breaks) VALUES (${one.name}, ${one.breaks})")?
 }
 
+/// A line of a record's history: what stood there before, unless it was new, and whether somebody else than a release wrote it.
 @derive(std.Json, Row)
-priv struct Hand { was: Option<std.json.Value> }
+priv struct Hand { was: Option<std.json.Value>, by_hand: bool }
+
+@derive(std.Json, Row)
+priv struct Called { id: Id, path: str }
 
 /// Makes what is missing and improves the rest, leaving out every value that somebody has set by hand and every record that somebody has erased.
-/// History knows which those are.
+/// History knows which those are. What the company itself had made already under the same name is the same record.
 priv fn bring(w: Work, kind: str, brings: Vec<Brought>) needs { Db, Vault, Working, std.Log } fails { Refusal } {
-    let better: Vec<Change> = []
+    let (better, own): (Vec<Change>, Map<str, Id>) = ([], Map.new())
     let shape = shape(Actor.scope(), kind)?
+    let path = match kind { "kind" | "role" | "setting" => "t.name", "field" => "t.kind || '.' || t.name", "rights" => "t.role || '.' || t.kind", _ => "" }
+    if !path.is_empty() { for one in rows<Called>(sql"SELECT t.id, ${sql.frag(path)} AS path FROM ${sql.ident("${kind}_all")} t")? { own.insert(one.path.clone(), one.id) } }
     for one in brings {
-        let id = id_of("$kind:${one.path}")
+        let id = own.lookup(one.path) ?? id_of("$kind:${one.path}")
         let there = Db.ask(sql"SELECT coalesce((SELECT 'here' FROM record WHERE uid = ${"$id"}), (SELECT 'erased' FROM erased WHERE uid = ${"$id"}))")?
         if there == "erased" { continue }
         if there.is_empty() { better.push(Change.make(kind, id, [(name.clone(), value.clone()) for (name, value) in one.set.fields if !(value is .Null)])); continue }
-        let by_hand: Set<str> = Set.new()
-        for line in rows<Hand>(sql"SELECT c.was FROM change c JOIN act a ON a.id = c.act WHERE c.record = $id AND a.why IS NOT $RELEASED")? { if line.was is .Some(was) { for key in keys_of(was) { let _ = by_hand.insert(key.clone()) } } }
         let now: std.json.Value = decoded(json_of_row(shape, [one.0.clone() for one in one.set.fields], id)?)?
-        let set = [(name.clone(), value.clone()) for (name, value) in one.set.fields if !by_hand.contains(name) && (now.get(name) ?? .Null) != value]
+        let history: Vec<Hand> = rows(sql"SELECT c.was, a.why IS NOT $RELEASED AS by_hand FROM change c JOIN act a ON a.id = c.act WHERE c.record = $id ORDER BY c.id DESC")?
+        let set: Vec<(str, std.json.Value)> = []
+        for (name, value) in one.set.fields {
+            let held = now.get(name) ?? .Null
+            let turns = turned(history, name, held)
+            let best: std.json.Value = if name == "choices" && held is .List { .. } && value is .List { .. } { decoded(std.json.encode(joined(choices_in(held), choices_in(value), turns)))? } else if turns.is_empty() { value.clone() } else { held.clone() }
+            if best != held { set.push((name.clone(), best)) }
+        }
         if !set.is_empty() { better.push(Change.to(kind, id, set)) }
     }
     if better.is_empty() { return }
     std.Log.info("bringing", [.Str("kind", kind), .Uint("records", better.len())])
     let _ = written(w, better)?
+    // What stands in a field that holds something else from now on was written for what it held before.
+    if kind == "field" && better.any({ one => !one.make && (one.set ?? .Null).get_view("type").is_some() }) { left(w, "values.tidy", "{}", "types since ${w.call}", .None)? }
 }
 
+/// What people have made of a field: what it held before and after each time that one of them has written it. `held` is what it holds now.
+priv fn turned(history: Vec<Hand>, name: str, held: std.json.Value) -> Vec<(std.json.Value, std.json.Value)> {
+    let (out, after): (Vec<(std.json.Value, std.json.Value)>, std.json.Value) = ([], held.clone())
+    for line in history {
+        let before = if line.was is .Some(was) { was.get(name) ?? after.clone() } else { std.json.Value.Null }
+        if line.by_hand && before != after { out.push((before.clone(), after.clone())) }
+        after = before
+    }
+    out
+}
+
+/// The choices that are there with those that a release brings, one by one by what each of them is. What somebody has reworded, coloured, retired or taken away
+/// stays so, and so does their order, with new ones last. In a list that somebody has changed the usual one stays the usual one, since a release that marks
+/// another would change what new records get.
+priv fn joined(there: Vec<Choice>, brings: Vec<Choice>, turns: Vec<(std.json.Value, std.json.Value)>) -> Vec<Choice> {
+    let (out, by_hand): (Vec<Choice>, bool) = ([], !turns.is_empty())
+    let (first, second) = if by_hand { (there.clone(), brings.clone()) } else { (brings.clone(), there.clone()) }
+    first.append_cloned(second)
+    for value in once_each([one.value.clone() for one in first]) {
+        let (old, new) = (picked(there, value), picked(brings, value))
+        let touched = turns.any { turn => std.json.encode(picked(choices_in(turn.0), value)) != std.json.encode(picked(choices_in(turn.1), value)) }
+        let usual: Option<bool> = if old is .Some(one) { one.usual } else { .None }
+        if new is .Some(one) && !touched { out.push(if by_hand { Choice { usual, ..one.clone() } } else { one.clone() }) } else if old is .Some(one) { out.push(one.clone()) }
+    }
+    out
+}
+
+priv fn choices_in(value: std.json.Value) -> Vec<Choice> { std.json.decode(std.json.encode(value)) ?? [] }
+
+priv fn picked(all: Vec<Choice>, value: str) -> Option<Choice> { all.get_cloned(all.find_index({ one => one.value == value })?) }

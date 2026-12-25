@@ -67,10 +67,10 @@ priv struct Figure { path: str }
 
 priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { scope.Refusal } {
     let told = scope.Records.told(scope.Since { record: .Some(ask.record), around: true, before: .Some(ask.before ?? 9_007_199_254_740_991) })?
-    let links: Vec<Linked> = scope.known(sql"SELECT a.id, a.item, r.kind FROM about_all a JOIN record r ON r.id = a.item WHERE a.target = ${ask.record}")?
+    let links: Vec<Linked> = scope.known_unseen("Only those whose lines are told, which are of links that they see.", sql"SELECT a.id, a.item, r.kind FROM about_all a JOIN record r ON r.id = a.item WHERE a.target = ${ask.record}")?
     // What a night with the books works out, such as what has been invoiced this year, stands on the page. Told of each night it would hide
     // the calls and notes that somebody looks for here.
-    let figures = [one.path.clone() for one in scope.known<Figure>(sql"SELECT kind || '.' || name AS path FROM field WHERE program AND kind IN ('company', 'person', 'deal')")?]
+    let figures = [one.path.clone() for one in scope.known_unseen<Figure>("Which figures a night fills in is said of nobody.", sql"SELECT kind || '.' || name AS path FROM field WHERE program AND kind IN ('company', 'person', 'deal')")?]
     let entries: Vec<Entry> = []
     for i in 0..told.len() {
         let line: view scope.Told = told[told.len() - 1 - i]
@@ -105,7 +105,7 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
     entries.retain { one => !(one.did is .Changed) || !one.fields.is_empty() }
     // Also what is not there yet: the first change of the record itself, or its first file.
     let rests: Vec<str> = ["about", "member", "message", "reply", "measured"]
-    rests.append_move([one.kind.clone() for one in scope.known<Kinds>(sql"SELECT kind FROM record WHERE id = ${ask.record} UNION SELECT name AS kind FROM kind WHERE \"on\" IS NOT NULL")?])
+    rests.append_move([one.kind.clone() for one in scope.known_unseen<Kinds>("When to ask again is no secret.", sql"SELECT kind FROM record WHERE id = ${ask.record} UNION SELECT name AS kind FROM kind WHERE \"on\" IS NOT NULL")?])
     named(mut entries, mut rests)?
     entries.sort_by_key { one => 0 - moment_of(one.at) }
     Happenings { entries, more: if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None }, rests: scope.once_each(rests) }
