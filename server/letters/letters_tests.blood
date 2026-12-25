@@ -228,7 +228,8 @@ test "a letter that is on its way right now is settled by nobody, and the report
             }
             // Once it must have ended somebody may say how.
             let _ = Db.ask(sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE every IS NULL")?
-            assert letter_now(one, ["state"])? == "unsure" && worked_off()? == 0 && letter_settled(olga, one, true) == "done"
+            assert letter_now(one, ["state"])? == "unsure" && worked_off()? == 0
+            assert letter_settled(olga, one, true) == "done"
             // The next is reported on while the answer is still on its way here, and that adds only who sent it.
             let book = working_book()?
             let two = write_letter(sven, "Slower")?
@@ -244,7 +245,8 @@ test "a letter that is on its way right now is settled by nobody, and the report
             }
             let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
             assert reported(two, "0110-2") == "done" && letter_now(two, ["state", "sender"])? == "sent / null"
-            let answer = provide { Alarm.Unheard } { one_errand(book, host.Errand { what: .Back { job, got: .Some(got) } }) }
+            let back = host.Errand { what: .Back { job, got: .Some(got) } }
+            let answer = provide { Alarm.Unheard } { one_errand(book, back) }
             assert answer.end is .Stays && fate(two)? == "done sent"
             assert letter_now(
                 two, ["said", "known_as", "sender"]
@@ -412,23 +414,28 @@ test "a letter in plain words, and one with a page, copies and the way out, are 
             let why: Vec<Header> = [Header { name: "X-Why", value: "å".repeat(3_000) }]
             write_letters(
                 sven,
-                [scope.letters.Letter { text: "x".repeat(3_000), headers: why, ..a_letter("Long ${"subject ".repeat(200)}") }]
+                [scope.letters.Letter {
+                    text: "x".repeat(3_000), headers: why, ..a_letter("Long ${"subject ".repeat(200)}")
+                }]
             )?
             let _ = worked_off()?
             assert Posted.posted()[1].split("\n").all({ line => line.len() <= 998 })
             letters_come_from(["Åsa på Example <asa@example.test>", "other.example.test"])?
             fill_in("mail.set", "letters")?
-            let (zero, one) = ("0".repeat(40), "1".repeat(40))
+            let (zero, one, long) = ("0".repeat(40), "1".repeat(40), "<${"x".repeat(901)}@example.test>")
+            let to = "kund@xn--rksmrgs-5wao1o.example.test,bo@example.test,cia@example.test,crm@other.example.test"
+            let from = "=?utf-8?B?${in_base64("Åsa på Example")}?= <asa@example.test>"
             let copies: Vec<str> = ["bo@example.test", "cia@example.test", "kund@räksmörgås.example.test"]
             let whole = scope.letters.Letter {
-                to: "Kund@Räksmörgås.example.test", copies, hidden_copy: "crm@other.example.test", from: "asa@example.test",
-                reply_to: "crm@other.example.test", text: "Hej", html: "<p>Hej</p>", way_out: "http://localhost:8791/out/abc",
+                to: "Kund@Räksmörgås.example.test", copies, hidden_copy: "crm@other.example.test",
+                from: "asa@example.test", reply_to: "crm@other.example.test", text: "Hej", html: "<p>Hej</p>",
+                way_out: "http://localhost:8791/out/abc",
                 // As they stood in the letter that this one answers.
                 headers: [
                     Header { name: "In-Reply-To", value: " <1@example.test> <ö@example.test>" },
                     Header {
                         name: "References",
-                        value: "<0-$zero@example.test>\r\n\t<å@example.test> <${"x".repeat(901)}@example.test>\r\n  <1-$one@example.test>",
+                        value: "<0-$zero@example.test>\r\n\t<å@example.test> $long\r\n  <1-$one@example.test>",
                     },
                 ],
                 ..a_letter("Erbjudande till dig som är kund hos oss sedan många år: 10 % på allt")
@@ -436,7 +443,7 @@ test "a letter in plain words, and one with a page, copies and the way out, are 
             write_letters(sven, [whole.clone()])?
             assert worked_off()? == 1
             std.test.assert_msg(last_posted(whole.id)? == """
-                mail to kund@xn--rksmrgs-5wao1o.example.test,bo@example.test,cia@example.test,crm@other.example.test: From: =?utf-8?B?${in_base64("Åsa på Example")}?= <asa@example.test>
+                mail to $to: From: $from
                 To: <kund@xn--rksmrgs-5wao1o.example.test>
                 Cc: <bo@example.test>, <cia@example.test>,
                  <kund@xn--rksmrgs-5wao1o.example.test>
@@ -518,6 +525,7 @@ test "what cannot stand in a letter is refused before it is written" {
             let sven = hired("Sven", ["seller"])?
             mail_set_up()?
             let fine = a_letter("Fine")
+            let senders = "The setting mail.senders says what they may come from."
             let picture = scope.letters.Picture { of: new_id(), cid: "a", kind: "image/png" }
             let page = scope.letters.Letter { html: "<p>", ..fine.clone() }
             let nowhere = "is not an address that mail can go to."
@@ -534,7 +542,7 @@ test "what cannot stand in a letter is refused before it is written" {
                 (scope.letters.Letter { reply_to: "a@example.test>", ..fine.clone() }, "a@example.test> $nowhere"),
                 (
                     scope.letters.Letter { from: "bo@example.test", ..fine.clone() },
-                    "Letters do not come from bo@example.test here. The setting mail.senders says what they may come from."
+                    "Letters do not come from bo@example.test here. $senders"
                 ),
                 (scope.letters.Letter { subject: "", ..fine.clone() }, "Subject cannot be empty."),
                 (scope.letters.Letter { text: " \n", ..page.clone() }, "A letter says all of it in plain words too."),
@@ -571,7 +579,8 @@ test "what cannot stand in a letter is refused before it is written" {
                 ))
             }
             for name in [
-                "From", "Sender", "To", "Cc", "bcc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "MIME-Version", "Return-Path", "List-Unsubscribe",
+                "From", "Sender", "To", "Cc", "bcc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID",
+                "MIME-Version", "Return-Path", "List-Unsubscribe",
                 "List-Unsubscribe-Post", "Content-Type", "X-SES-MESSAGE-TAGS", "X-SES-CONFIGURATION-SET", "X: y\nBcc",
             ] {
                 let given = scope.letters.Letter {
@@ -617,7 +626,9 @@ test "a letter comes from an address that is set up, also when that has changed 
             for (from, from_name, shown) in all {
                 write_letters(
                     sven,
-                    [scope.letters.Letter { id: new_id(), from: from.clone(), from_name: from_name.clone(), ..one.clone() }]
+                    [scope.letters.Letter {
+                        id: new_id(), from: from.clone(), from_name: from_name.clone(), ..one.clone()
+                    }]
                 )?
                 let _ = worked_off()?
                 assert Posted.posted()[Posted.posted().len() - 1].starts_with(
@@ -642,7 +653,8 @@ test "a letter comes from an address that is set up, also when that has changed 
             assert at(
                 tried(olga, "jobs", Nothing {})?, "jobs.0.why"
             ) == "Letters do not come from hello@example.test any more."
-            assert letter_settled(olga, waits.id, true) == "invalid: That letter has not left, so it cannot have arrived."
+            let not_left = "invalid: That letter has not left, so it cannot have arrived."
+            assert letter_settled(olga, waits.id, true) == not_left
             letters_come_from(["example.test"])?
             assert letter_settled(olga, waits.id, false) == "done" && worked_off()? == 1
                 && letter_now(waits.id, ["state"])? == "sent"
@@ -761,7 +773,8 @@ test "the id that Amazon gives a letter is kept from its answer, and an answer t
                 let letter = write_letter(sven, "Hi")?
                 Posted.answers("outbound-emails", 200, "{\"MessageId\":\"$id\"}")
                 assert worked_off()? == 1
-                assert letter_now(letter, ["state", "known_as"])? == "sent / ${if known { id.clone() } else { "$letter" }}"
+                let its_id = if known { id.clone() } else { "$letter" }
+                assert letter_now(letter, ["state", "known_as"])? == "sent / $its_id"
                 assert letter_now(letter, ["said"])? == "250 Ok $id".trim()
             }
             let letter = write_letter(sven, "Hi")?
@@ -776,13 +789,16 @@ test "the password of the mail server goes to no other server" {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             mail_set_up()?
             let (olga, mail) = (olga()?, id_of("setting:mail"))
-            for wrong in ["smtps://u@mail.example.test:465", "https://email.eu-north-1.amazonaws.com", "https://KEY@evil.test"] {
+            for wrong in [
+                "smtps://u@mail.example.test:465", "https://email.eu-north-1.amazonaws.com", "https://KEY@evil.test",
+            ] {
                 let change = these_changes([Change.to("setting", mail, [to("value", wrong)])])
                 assert refusal(olga, "change", change).starts_with("invalid: Letters leave through Amazon")
             }
             for (server, secret, stays) in [
                 ("https://ANOTHER@email.eu-north-1.amazonaws.com", "", "1"),
-                ("https://KEY@email.eu-west-1.amazonaws.com", "", "0"), (AMAZONS_DOOR.clone(), AMAZONS_SECRET.clone(), "1"),
+                ("https://KEY@email.eu-west-1.amazonaws.com", "", "0"),
+                (AMAZONS_DOOR.clone(), AMAZONS_SECRET.clone(), "1"),
                 ("https://KEY@email.eu-west-1.amazonaws.com", "other", "1"),
             ] {
                 let set: Vec<(str, std.json.Value)> = [to("value", server)]

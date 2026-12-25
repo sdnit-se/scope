@@ -5,14 +5,17 @@ priv const AMAZONS_WORD: str = "a-word-that-only-amazon-has"
 /// What Amazon says of a letter.
 priv fn event_of(letter: Id, what: str, more: str, to: str, tag: str = "letter") -> str {
     let mail = "\"messageId\":\"ses-$letter\",\"timestamp\":\"2026-12-01T10:00:00.000Z\",\"destination\":[\"$to\"]"
-    "{\"eventType\":\"$what\",\"mail\":{$mail,\"tags\":{\"$tag\":[\"$letter\"],\"ses:configuration-set\":[\"letters\"]}}$more}"
+    let tags = "{\"$tag\":[\"$letter\"],\"ses:configuration-set\":[\"letters\"]}"
+    "{\"eventType\":\"$what\",\"mail\":{$mail,\"tags\":$tags}$more}"
 }
 
 /// Amazon calls with it, as it does.
 priv fn amazon_tells(
     id: str, message: str, word: str = AMAZONS_WORD
 ) -> u16 needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
-    let body = "{\"Type\":\"Notification\",\"MessageId\":\"$id\",\"TopicArn\":\"arn:aws:sns:eu-north-1:111122223333:letters\",\"Message\":${std.json.encode(message)}}"
+    let from = "arn:aws:sns:eu-north-1:111122223333:letters"
+    let (kind, said) = ("\"Type\":\"Notification\",\"MessageId\":\"$id\",\"TopicArn\":\"$from\"", std.json.encode(message))
+    let body = "{$kind,\"Message\":$said}"
     door_says("POST /webhooks/messaging/amazon/$word", "x-amz-sns-message-type: Notification\n", body)?
 }
 
@@ -45,19 +48,28 @@ test "Amazon calls with what became of a letter: that it arrived, a bounce or a 
                 event_of(
                     of[1],
                     "Bounce",
-                    ",\"bounce\":{$at_ten,\"feedbackId\":\"f1\",\"bounceType\":\"Permanent\",\"bounceSubType\":\"General\",\"bouncedRecipients\":[{\"emailAddress\":\"Bo@acme.example\",\"diagnosticCode\":\"550 no\"}]}",
+                    """
+                    ,"bounce":{$at_ten,"feedbackId":"f1","bounceType":"Permanent","bounceSubType":"General",
+                    "bouncedRecipients":[{"emailAddress":"Bo@acme.example","diagnosticCode":"550 no"}]}
+                    """,
                     emails[1]
                 ),
                 event_of(
                     of[2],
                     "Complaint",
-                    ",\"complaint\":{\"timestamp\":\"2026-12-01T11:00:05Z\",\"feedbackId\":\"f2\",\"complainedRecipients\":[{\"emailAddress\":\"cia@acme.example\"}]}",
+                    """
+                    ,"complaint":{"timestamp":"2026-12-01T11:00:05Z","feedbackId":"f2",
+                    "complainedRecipients":[{"emailAddress":"cia@acme.example"}]}
+                    """,
                     emails[2]
                 ),
                 event_of(
                     of[0],
                     "Bounce",
-                    ",\"bounce\":{$at_ten,\"feedbackId\":\"f3\",\"bounceType\":\"Transient\",\"bounceSubType\":\"MailboxFull\",\"bouncedRecipients\":[{\"emailAddress\":\"anna@acme.example\"}]}",
+                    """
+                    ,"bounce":{$at_ten,"feedbackId":"f3","bounceType":"Transient","bounceSubType":"MailboxFull",
+                    "bouncedRecipients":[{"emailAddress":"anna@acme.example"}]}
+                    """,
                     emails[0]
                 ),
                 "Successfully validated SNS topic for Amazon SES event publishing.",
@@ -84,7 +96,10 @@ test "nobody but Amazon is heard, and it may call once it has asked" {
             let sven = hired("Sven", ["seller"])?
             let letter = write_letter(sven, "Hi")?
             let _ = worked_off()?
-            let bounce = ",\"bounce\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"feedbackId\":\"f1\",\"bounceType\":\"Permanent\",\"bouncedRecipients\":[{\"emailAddress\":\"kund@example.test\"}]}"
+            let bounce = """
+                ,"bounce":{"timestamp":"2026-12-01T10:00:05Z","feedbackId":"f1","bounceType":"Permanent",
+                "bouncedRecipients":[{"emailAddress":"kund@example.test"}]}
+                """
             let event = event_of(letter, "Bounce", bounce, "kund@example.test")
             assert amazon_tells("m1", event)? == 404
             // A word that anybody could guess opens nothing.
@@ -98,7 +113,10 @@ test "nobody but Amazon is heard, and it may call once it has asked" {
                 ("https://sns.eu-north-1.amazonaws.com/?Action=ConfirmSubscription&Token=t", true),
                 ("https://sns.evil.test/?x", false), ("https://evil.test/.amazonaws.com", false),
             ] {
-                let body = "{\"Type\":\"SubscriptionConfirmation\",\"MessageId\":\"$url\",\"Message\":\"You have chosen to subscribe\",\"SubscribeURL\":\"$url\"}"
+                let body = """
+                    {"Type":"SubscriptionConfirmation","MessageId":"$url","Message":"You have chosen to subscribe",
+                    "SubscribeURL":"$url"}
+                    """
                 assert door_says("POST /webhooks/messaging/amazon/$AMAZONS_WORD", "", body)? == 200
                 let before = Posted.posted().len()
                 if asked { Posted.answers("sns.", 200, "<ConfirmSubscriptionResponse/>") }
@@ -122,12 +140,17 @@ test "a report proves that a letter left when nobody had heard that, and one tha
             let _ = tried(
                 olga,
                 "change",
-                these_changes([Change.to("setting", id_of("setting:reports.queue"), [to("value", worded_list("https://sqs.eu-north-1.amazonaws.com/111122223333/letters"))])])
+                these_changes([
+                    Change.to("setting", id_of("setting:reports.queue"), [
+                        to("value", worded_list("https://sqs.eu-north-1.amazonaws.com/111122223333/letters")),
+                    ]),
+                ])
             )?
             let waits = write_letter(sven, "Not yet")?
             assert letter_now(letter, ["state"])? == "unsure"
             let told: Vec<str> = [
-                "{not json", "{\"eventType\":\"Opened\",\"mail\":{\"messageId\":\"x\",\"timestamp\":\"2026-12-01T10:00:00Z\"}}",
+                "{not json",
+                r#"{"eventType":"Opened","mail":{"messageId":"x","timestamp":"2026-12-01T10:00:00Z"}}"#,
                 event_of(
                     new_id(), "Send", ",\"send\":{}", "x@acme.example"
                 ), event_of(waits, "Send", ",\"send\":{}", "kund@example.test"),
@@ -174,7 +197,10 @@ test "what Amazon could not tell is fetched at night, written down, and only the
             Posted.answers(
                 "sqs.",
                 200,
-                "{\"Messages\":[{\"MessageId\":\"q1\",\"ReceiptHandle\":\"r1\",\"Body\":${std.json.encode(wrapped)}},{\"MessageId\":\"q2\",\"ReceiptHandle\":\"r2\",\"Body\":\"{odd\"}]}"
+                """
+                {"Messages":[{"MessageId":"q1","ReceiptHandle":"r1","Body":${std.json.encode(wrapped)}},
+                {"MessageId":"q2","ReceiptHandle":"r2","Body":"{odd"}]}
+                """
             )
             let _ = Db.ask(night)?
             assert worked_off()? == 2 && letter_now(letter, ["delivered_at"])? == "2026-12-01T10:00:05.000000Z"
@@ -198,7 +224,7 @@ test "whoever writes to many knows when nobody is told any more what becomes of 
             assert does_it_hear()?
             let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
             assert !does_it_hear()?
-            let delivery = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"recipients\":[\"kund@example.test\"]}"
+            let delivery = r#","delivery":{"timestamp":"2026-12-01T10:00:05Z","recipients":["kund@example.test"]}"#
             assert amazon_tells("m1", event_of(first, "Delivery", delivery, "kund@example.test"))? == 200
                 && does_it_hear()?
             for i in 0..3 { let _ = write_letter(sven, "Later $i")? }

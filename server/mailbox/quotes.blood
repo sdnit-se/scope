@@ -29,7 +29,7 @@ priv fn quote_begins(lines: Vec<str>) -> Option<u64> {
             return .None
         }
         if low.starts_with("--")
-            && (low.contains("original message") || low.contains("ursprungligt meddelande") || low.contains("originalmeddelande"))
+            && ["original message", "ursprungligt meddelande", "originalmeddelande"].any({ one => low.contains(one) })
             || line.starts_with(">") || line.starts_with("________________") && heads(lines, i + 1) {
             return .Some(i)
         }
@@ -41,7 +41,8 @@ priv fn quote_begins(lines: Vec<str>) -> Option<u64> {
 /// `On Monday Kim wrote:` or `Den 21 dec. skrev Kim:`, which programs break over as many as three lines.
 priv fn wrote(lines: Vec<str>, from: u64) -> bool {
     let first = lines[from].trim().lower()
-    if !(["on ", "den ", "am ", "le ", "på "].any({ word => first.starts_with(word) }) || first.len() > 4 && first.byte(0) >= '0' && first.byte(0) <= '9' && first.byte(2) != ' ') {
+    let day = first.len() > 4 && first.byte(0) >= '0' && first.byte(0) <= '9' && first.byte(2) != ' '
+    if !day && !["on ", "den ", "am ", "le ", "på "].any({ word => first.starts_with(word) }) {
         return false
     }
     let whole = ""
@@ -71,15 +72,24 @@ priv fn heads(lines: Vec<str>, from: u64) -> bool {
     who && more
 }
 
+/// How a Google group says in English and in Swedish how one leaves it, and before that why one got this at all.
+priv const WAYS_OUT: Vec<str> = [
+    "to unsubscribe from this group", "om du vill sluta prenumerera", "om du vill avsluta prenumerationen",
+]
+priv const WHYS: Vec<str> = [
+    "you received this message because you are subscribed", "du får det här meddelandet",
+    "du har fått det här meddelandet",
+]
+
 /// What came with it from the company's own Google group, at its very end.
 priv fn without_footer(text: str, group: str) -> str {
     let two = group.split_once("@") catch { NotFound => return text.clone() }
-    let lines = text.split("\n").filter { line => !line.trim().is_empty() || true }
+    let lines = text.split("\n")
     let way_out = "${two.before}+unsubscribe@${two.after}"
     let at: Option<u64> = .None
     for i in 0..lines.len() {
         let low = lines[i].lower()
-        if low.contains(way_out) && (low.trim().starts_with("to unsubscribe from this group") || low.trim().starts_with("om du vill sluta prenumerera") || low.trim().starts_with("om du vill avsluta prenumerationen")) {
+        if low.contains(way_out) && WAYS_OUT.any({ one => low.trim().starts_with(one) }) {
             at = .Some(i)
         }
     }
@@ -91,7 +101,7 @@ priv fn without_footer(text: str, group: str) -> str {
     let start = found
     while start > 0 {
         let above = lines[start - 1].trim().lower()
-        if !(above.is_empty() || above is "--" | "---" | ">" || above.starts_with("you received this message because you are subscribed") || above.starts_with("du får det här meddelandet") || above.starts_with("du har fått det här meddelandet")) {
+        if !(above.is_empty() || above is "--" | "---" | ">" || WHYS.any({ one => above.starts_with(one) })) {
             break
         }
         start -= 1

@@ -6,7 +6,9 @@ priv fn only(kind: str) -> str needs { Db } fails { Refusal } {
 }
 
 /// Kim has written, with Bo beside her, and gives the conversation.
-priv fn kim_writes() -> Id needs { Db, Vault, Outside, Posted, std.Log, std.sys.Clock, std.test.Asserts } fails { Refusal } {
+priv fn kim_writes() -> Id
+    needs { Db, Vault, Outside, Posted, std.Log, std.sys.Clock, std.test.Asserts } fails { Refusal }
+{
     let _ = shared_mailbox()?
     let _ = arrives(plain_mail(
         "Kim Lund <kim@kund.test>", "a1@kund.test", "Cc: Bo <bo@kund.test>\r\n", "Is the boat ready? <b>Now</b>", -5
@@ -28,7 +30,8 @@ priv fn thread_state(thread: Id) -> str needs { Db, Vault, Outside } fails { Ref
 }
 /// The latest letter that left, without its line breaks.
 priv fn latest_letter() -> str needs { Posted } {
-    let all = [one.clone() for one in Posted.posted() if one.starts_with("mail to")]; if all.is_empty() { "" } else { all[all.len() - 1].clone() }
+    let all = [one.clone() for one in Posted.posted() if one.starts_with("mail to")]
+    if all.is_empty() { "" } else { all[all.len() - 1].clone() }
 }
 
 test "what somebody has looked at is what goes, once, to whoever wrote, with a copy that they do not see" {
@@ -119,8 +122,11 @@ test "two colleagues never both answer, and somebody who has looked looks again 
             ) == "taken: Another reply in this conversation is on its way."
             let _ = worked_off()?
             // His has gone by now, and she had looked before that.
-            assert (try calls(tove, Call { id: .Some(hers), expect: .Some(at(look, "seen")), steps: [step("reply.write", reply_to(thread, "hello@boats.test", "Yes"))] })) is .Err(e)
-                && e.code is .Moved
+            let yes = Call {
+                id: .Some(hers), expect: .Some(at(look, "seen")),
+                steps: [step("reply.write", reply_to(thread, "hello@boats.test", "Yes"))],
+            }
+            assert (try calls(tove, yes)) is .Err(e) && e.code is .Moved
             let again = calls(
                 tove,
                 Call {
@@ -147,8 +153,7 @@ test "two colleagues never both answer, and somebody who has looked looks again 
                 "Kim <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "And the oars?", 1
             ))?
             assert thread_state(thread)? == "needs_reply"
-            assert (try calls(tove, Call { id: .Some(hers), expect: .Some(at(again, "seen")), steps: [step("reply.write", reply_to(thread, "hello@boats.test", "Yes"))] })) is .Err(e)
-                && e.code is .Moved
+            assert (try calls(tove, Call { expect: .Some(at(again, "seen")), ..yes })) is .Err(e) && e.code is .Moved
             // Done is done until somebody writes again.
             let _ = tried(
                 tove,
@@ -180,7 +185,11 @@ test "a reply that nobody knows the end of holds the conversation until somebody
             let mark = at(first, "reply")
             assert latest_letter().contains("X-Scope-Reply: $mark") && !latest_letter().contains("Reply-To: <hello")
             // The shared address got its copy, under an id that the mail server gave it. It is no mail from a customer.
-            let _ = arrives(plain_mail("Boats <hello@boats.test>", "0102-amazon@eu-north-1.amazonses.test", "X-Scope-Reply: $mark\r\nIn-Reply-To: <a1@kund.test>\r\n", "On Friday.", 1).replace("To: info@boats.test", "To: kim@kund.test"))?
+            let marks = "X-Scope-Reply: $mark\r\nIn-Reply-To: <a1@kund.test>\r\n"
+            let copy = plain_mail(
+                "Boats <hello@boats.test>", "0102-amazon@eu-north-1.amazonses.test", marks, "On Friday.", 1
+            )
+            let _ = arrives(copy.replace("To: info@boats.test", "To: kim@kund.test"))?
             assert thread_state(thread)? == "replied" && count(sql"SELECT 1 FROM thread")? == "1"
                 && at(
                     tried(sven, "find", asking("message", r#"{"fields":["direction","reply"],"order":["at"]}"#))?,
@@ -252,9 +261,13 @@ test "nothing goes where a mail has come back from, and an answer from a colleag
                 "Sven <sven@example.test>", "c1@example.test", "References: <a1@kund.test>\r\n", "Who takes this?", 1
             ))?
             assert thread_state(thread)? == "needs_reply"
-            let _ = arrives(plain_mail("Sven <sven@example.test>", "c2@example.test", "References: <a1@kund.test>\r\nCc: info@boats.test\r\n", "On Friday.", 2).replace("To: info@boats.test", "To: Kim <kim@kund.test>"))?
+            let more = "References: <a1@kund.test>\r\nCc: info@boats.test\r\n"
+            let own = plain_mail("Sven <sven@example.test>", "c2@example.test", more, "On Friday.", 2)
+            let _ = arrives(own.replace("To: info@boats.test", "To: Kim <kim@kund.test>"))?
             assert thread_state(thread)? == "replied"
-            let _ = as_scope([Change.make("address", new_id(), [to("key", address_key("kim@kund.test")), to("stopped_at", Db.now()), to("stopped_why", "bounce")])])?
+            let _ = as_scope([Change.make("address", new_id(), [
+                to("key", address_key("kim@kund.test")), to("stopped_at", Db.now()), to("stopped_why", "bounce"),
+            ])])?
             assert refusal(
                 sven, "reply.write", reply_to(thread, "hello@boats.test", "x")
             ).starts_with("invalid: kim@kund.test cannot be reached")
@@ -276,7 +289,15 @@ test "what a mail quotes is told from what is new, and nothing is lost when it c
             "On this I wrote nothing.\nFrom: here\nto there", "On this I wrote nothing.\nFrom: here\nto there"
         ),
         (
-            "See below\n\n---------- Forwarded message ---------\nFrom: Bo <bo@kund.test>\nSubject: Boats\n\nI want one",
+            """
+            See below
+
+            ---------- Forwarded message ---------
+            From: Bo <bo@kund.test>
+            Subject: Boats
+
+            I want one
+            """,
             "See below\n\n---------- Forwarded message ---------\nFrom: Bo <bo@kund.test>\nSubject: Boats\n\nI want one"
         ),
         ("On Monday Kim wrote:\n> Hi", "On Monday Kim wrote:\n> Hi"), ("", ""), ("5 boats\nplease", "5 boats\nplease"),
