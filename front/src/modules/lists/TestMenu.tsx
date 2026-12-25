@@ -188,7 +188,7 @@ const Value = ({ field, test, onChange, onWords }: ComponentProps<typeof LinkVal
     );
   }
   if (field.type === 'date' || field.type === 'time') {
-    return <DatePicker instanceId="list-test-date" plainDateString={typed.slice(0, 10) || null} onPick={(day) => { setTyped(day); onChange(day); }} />;
+    return <DatePicker instanceId="list-test-date" plainDateString={isDay(field, typed) ? typed.slice(0, 10) : null} onPick={(day) => { setTyped(day); onChange(day); }} />;
   }
   const isWrong = isNumber && read(typed) === undefined;
   return (

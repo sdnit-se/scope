@@ -13,6 +13,11 @@ import { WorkspaceSurfaceContext } from '@/ui/layout/contexts/WorkspaceSurfaceCo
 let isPhone = false;
 jest.mock('twenty-ui/utilities', () => ({ ...jest.requireActual<object>('twenty-ui/utilities'), useIsMobile: () => isPhone }));
 
+// The calendar itself comes with what it is drawn by, which no test can fetch. It breaks on what is no day.
+jest.mock('@/ui/input/components/internal/date/components/DatePicker', () => ({
+  DatePicker: ({ plainDateString, onPick }: { plainDateString: string | null; onPick: (day: string) => void }) => <button onClick={() => onPick('2027-01-15')}>{String(plainDateString)}</button>,
+}));
+
 const deal = kind('deal', [
   field('name'),
   field('amount', { type: 'money' }),
@@ -81,6 +86,14 @@ it('has another number of days written in place of the one that stands there', a
   await userEvent.keyboard('{Backspace}30');
   expect(box).toHaveValue(30);
   expect(asked.where).toEqual({ field: 'closes', from: 'today-30d', before: 'today' });
+});
+
+it('opens a test that counts its days from today without a day, and gives it one', async () => {
+  const asked = start({ field: 'closes', from: '-90d' });
+  await userEvent.click(screen.getByText('≥ -90d'));
+  await userEvent.click(await screen.findByText('null'));
+  expect(asked.where).toEqual({ field: 'closes', from: '2027-01-15' });
+  expect(screen.getByText('2027-01-15')).toBeVisible();
 });
 
 it.each([['main', true], ['side-panel', false]] as const)('has the search beside the buttons where there is room, in the %s', (type, isBeside) => {
