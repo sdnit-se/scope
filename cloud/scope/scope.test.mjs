@@ -30,5 +30,6 @@ test("what it knew is there again after it has gone and come back", async () => 
 })
 test("an address without anybody behind it says so, and a line for news is let in only from our own pages", async () => {
   assert.equal((await it.ask("/nowhere")).status, 404)
+  assert.equal((await it.ask("/readyz")).text, "ready")
   assert.equal((await it.ask("/live")).status, 401)
 })
