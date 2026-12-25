@@ -2,7 +2,9 @@
 namespace scope
 
 /// Leaves a job in a call that changes something, and says which call that was.
-priv fn leaves_a_job(by: Actor, first: Vec<Change>, then: Vec<Change>) -> (str, Call) needs { Db, Vault, Outside } fails { Refusal } {
+priv fn leaves_a_job(
+    by: Actor, first: Vec<Change>, then: Vec<Change>
+) -> (str, Call) needs { Db, Vault, Outside } fails { Refusal } {
     let (call, why) = (new_id(), "${new_id()}")
     let book = working_book()?
     let w = worked(book, by, .Some(call))
@@ -24,33 +26,55 @@ test "what a call left to be done goes with it, before it is done and after, unl
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
             let (one, two, waiting) = (new_id(), new_id(), sql"SELECT 1 FROM job WHERE every IS NULL")
-            let (waits, _) = leaves_a_job(sven, [Change.make("task", one, [to("title", "One")])], [Change.make("task", two, [to("title", "Two")])])?
+            let (waits, _) = leaves_a_job(
+                sven, [Change.make("task", one, [to("title", "One")])],
+                [Change.make("task", two, [to("title", "Two")])]
+            )?
             assert count(waiting)? == "1"
             let undo = at(called(sven, "undo", Undo { call: uuid(waits)? })?, "id")
             assert count(waiting)? == "0" && count(sql"SELECT 1 FROM task")? == "0"
             // The job does not come back, so what waited for it does not either.
             assert undone(sven, undo)? == "moved: Something that waited to be done was given up with it, so it cannot be taken back."
-            // What it has done goes along, what followed from that by rule included, and not when somebody has gone on from there.
-            let (did, job) = leaves_a_job(sven, [Change.make("task", new_id(), [to("title", "Three")])], [Change.make("task", two, [to("title", "Two"), to("state", "done")])])?
+            // What it has done goes along, what followed from that by rule included, and not when somebody has gone on
+            // from there.
+            let (did, job) = leaves_a_job(
+                sven, [Change.make("task", new_id(), [to("title", "Three")])],
+                [Change.make("task", two, [to("title", "Two"), to("state", "done")])]
+            )?
             job_is_done(sven, job)?
             let name = at(called(tove, "change", these_changes([Change.to("task", two, [to("title", "Hers")])]))?, "id")
-            assert undone(sven, did)? == "moved: Somebody has changed Title since." && count(sql"SELECT 1 FROM task")? == "2"
+            assert undone(sven, did)? == "moved: Somebody has changed Title since."
+                && count(sql"SELECT 1 FROM task")? == "2"
             // By itself it can go too, and so can one that a call left which did nothing else.
             let (asked, only) = leaves_a_job(sven, [], [Change.make("task", new_id(), [to("title", "Four")])])?
             job_is_done(sven, only)?
-            assert count(sql"SELECT 1 FROM task")? == "3" && undone(sven, asked)? == "done" && count(sql"SELECT 1 FROM task")? == "2"
-            let (both, last) = leaves_a_job(sven, [Change.make("task", new_id(), [to("title", "Five")])], [Change.make("task", new_id(), [to("title", "Six")])])?
+            assert count(sql"SELECT 1 FROM task")? == "3" && undone(sven, asked)? == "done"
+                && count(sql"SELECT 1 FROM task")? == "2"
+            let (both, last) = leaves_a_job(
+                sven, [Change.make("task", new_id(), [to("title", "Five")])],
+                [Change.make("task", new_id(), [to("title", "Six")])]
+            )?
             job_is_done(sven, last)?
-            assert count(sql"SELECT 1 FROM task")? == "4" && undone(sven, both)? == "done" && count(sql"SELECT 1 FROM task")? == "2"
+            assert count(sql"SELECT 1 FROM task")? == "4" && undone(sven, both)? == "done"
+                && count(sql"SELECT 1 FROM task")? == "2"
             assert undone(tove, name)? == "done" && undone(sven, did)? == "moved: Somebody has changed Title since."
             // What has gone out has gone out, whether that has come to an end or not.
             let (sent, letter) = leaves_a_job(sven, [Change.make("task", new_id(), [to("title", "Seven")])], [])?
             let _ = Db.ask(sql"UPDATE job SET began = :now WHERE every IS NULL")?
             assert undone(sven, sent)? == "moved: This has left Scope, so it cannot be taken back."
             as_a_call({ => try { stays_done(Act { id: call_noted(worked(working_book()?, sven, letter.id))?.0, scope: false }, "sent")?; let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")? } })?
-            assert undone(sven, sent)? == "moved: Something has been done because of this and cannot be taken back by itself." && undone(sven, "${letter.id ?? new_id()}")? == "moved: This has left Scope, so it cannot be taken back."
+            assert undone(sven, sent)? == "moved: Something has been done because of this and cannot be taken back by itself."
+                && undone(
+                    sven, "${letter.id ?? new_id()}"
+                )? == "moved: This has left Scope, so it cannot be taken back."
             // A logo that nobody has looked for yet is looked for at night, so it holds nobody up.
-            let made = at(called(sven, "change", these_changes([Change.make("company", new_id(), [to("name", "Acme"), to("domain", "acme.test")])]))?, "id")
+            let made = at(
+                called(
+                    sven, "change",
+                    these_changes([Change.make("company", new_id(), [to("name", "Acme"), to("domain", "acme.test")])])
+                )?,
+                "id"
+            )
             assert count(waiting)? == "1"
             let back = at(called(sven, "undo", Undo { call: uuid(made)? })?, "id")
             assert count(waiting)? == "0" && undone(sven, back)? == "done" && count(sql"SELECT 1 FROM company")? == "1"
@@ -63,23 +87,64 @@ test "what no two may share is given back both ways at once, and what is erased 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (a, b, c, d, deal, note) = (new_id(), new_id(), new_id(), new_id(), new_id(), new_id())
-            let _ = tried(sven, "change", these_changes([Change.make("company", a, [to("name", "A"), to("domain", "a.test")]), Change.make("company", b, [to("name", "B"), to("domain", "b.test")]), Change.make("company", c, [to("name", "C")]), Change.make("deal", deal, [to("name", "Boats"), to("company", c)])]))?
-            let swap = at(called(sven, "change", these_changes([Change.to("company", a, [to("domain", "")]), Change.to("company", b, [to("domain", "a.test")]), Change.to("company", a, [to("domain", "b.test")])]))?, "id")
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("company", a, [to("name", "A"), to("domain", "a.test")]),
+                    Change.make("company", b, [to("name", "B"), to("domain", "b.test")]),
+                    Change.make("company", c, [to("name", "C")]),
+                    Change.make("deal", deal, [to("name", "Boats"), to("company", c)]),
+                ])
+            )?
+            let swap = at(
+                called(
+                    sven,
+                    "change",
+                    these_changes([
+                        Change.to("company", a, [to("domain", "")]), Change.to("company", b, [to("domain", "a.test")]),
+                        Change.to("company", a, [to("domain", "b.test")]),
+                    ])
+                )?,
+                "id"
+            )
             let domains = sql"SELECT group_concat(name || domain, ' ' ORDER BY name) FROM company"
-            assert Db.ask(domains)? == "Ab.test Ba.test" && undone(sven, swap)? == "done" && Db.ask(domains)? == "Aa.test Bb.test" && count(sql"SELECT 1 FROM change WHERE record = $a")? == "3"
+            assert Db.ask(domains)? == "Ab.test Ba.test" && undone(sven, swap)? == "done"
+                && Db.ask(domains)? == "Aa.test Bb.test" && count(sql"SELECT 1 FROM change WHERE record = $a")? == "3"
             // Somebody else has it now.
             let free = at(called(sven, "change", these_changes([Change.to("company", a, [to("domain", "")])]))?, "id")
-            let _ = tried(sven, "change", these_changes([Change.make("company", d, [to("name", "D"), to("domain", "a.test")])]))?
+            let _ = tried(
+                sven, "change", these_changes([Change.make("company", d, [to("name", "D"), to("domain", "a.test")])])
+            )?
             assert undone(sven, free)? == "taken: Domain name is the same as on another record."
             // A link is there once, so the new one goes before the old one comes back.
             let links: Vec<Id> = [new_id(), new_id()]
-            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "Met")]), Change.make("about", links[0], [to("item", note), to("target", a)])]))?
-            let again = at(called(sven, "change", these_changes([Change { trash: .Some(true), ..Change.to("about", links[0], []) }, Change.make("about", links[1], [to("item", note), to("target", a)])]))?, "id")
-            assert undone(sven, again)? == "done" && Db.ask(sql"SELECT r.uid FROM about t JOIN record r ON r.id = t.id")? == "${links[0]}"
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("note", note, [to("body", "Met")]),
+                    Change.make("about", links[0], [to("item", note), to("target", a)]),
+                ])
+            )?
+            let again = at(
+                called(
+                    sven,
+                    "change",
+                    these_changes([
+                        Change { trash: .Some(true), ..Change.to("about", links[0], []) },
+                        Change.make("about", links[1], [to("item", note), to("target", a)]),
+                    ])
+                )?,
+                "id"
+            )
+            assert undone(sven, again)? == "done"
+                && Db.ask(sql"SELECT r.uid FROM about t JOIN record r ON r.id = t.id")? == "${links[0]}"
             // What the deal was with is no more, and it was not with nobody.
             let moved = at(called(sven, "change", these_changes([Change.to("deal", deal, [to("company", b)])]))?, "id")
             let _ = tried(olga, "erase", Erase { id: c })?
-            assert undone(sven, moved)? == "moved: What Company was has been erased since." && Db.ask(sql"SELECT r.uid FROM deal t JOIN record r ON r.id = t.company")? == "$b"
+            assert undone(sven, moved)? == "moved: What Company was has been erased since."
+                && Db.ask(sql"SELECT r.uid FROM deal t JOIN record r ON r.id = t.company")? == "$b"
         }
     }
 }
@@ -89,15 +154,29 @@ test "what was changed on many at once goes back on all of them, or on none when
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
             let ids: Vec<Id> = [new_id() for _ in 0u64..300]
-            let _ = tried(sven, "change", these_changes([Change.make("task", ids[i], [to("title", "Task $i"), to("state", if i % 3 == 0 { "doing" } else { "todo" })]) for i in 0..ids.len()]))?
-            let (before, states) = (all_values()?, sql"SELECT group_concat(n || ' ' || state, ' ' ORDER BY state) FROM (SELECT state, count(*) AS n FROM task GROUP BY state)")
-            let all = Change { kind: "task", fits: .Some(Where { all: .Some([]) }), set: .Some(objected([to("state", "done"), to("owner", tove.member)])) }
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([Change.make("task", ids[i], [to("title", "Task $i"), to("state", if i % 3 == 0 { "doing" } else { "todo" })]) for i in 0..ids.len()])
+            )?
+            let (before, states) = (all_values()?, sql"""
+                SELECT group_concat(n || ' ' || state, ' ' ORDER BY state) FROM (SELECT state, count(*) AS n FROM task
+                  GROUP BY state)
+                """)
+            let all = Change {
+                kind: "task", fits: .Some(Where { all: .Some([]) }),
+                set: .Some(objected([to("state", "done"), to("owner", tove.member)]))
+            }
             let went = called(sven, "change", these_changes([all]))?
             assert at(went, "answers.0.touched") == "300" && Db.ask(states)? == "300 done"
-            let hers = at(called(tove, "change", these_changes([Change.to("task", ids[7], [to("state", "todo")])]))?, "id")
-            assert undone(sven, at(went, "id"))?.starts_with("moved: Somebody has changed") && Db.ask(states)? == "299 done 1 todo"
+            let hers = at(
+                called(tove, "change", these_changes([Change.to("task", ids[7], [to("state", "todo")])]))?, "id"
+            )
+            assert undone(sven, at(went, "id"))?.starts_with("moved: Somebody has changed")
+                && Db.ask(states)? == "299 done 1 todo"
             // Nor when she takes that back, since it is hers then too.
-            assert undone(tove, hers)? == "done" && undone(tove, at(went, "id"))? == "done" && Db.ask(states)? == "100 doing 200 todo" && same_as(before, all_values()?)
+            assert undone(tove, hers)? == "done" && undone(tove, at(went, "id"))? == "done"
+                && Db.ask(states)? == "100 doing 200 todo" && same_as(before, all_values()?)
         }
     }
 }
@@ -110,30 +189,46 @@ test "what lay in the trash lies there again as it did, and a secret is not made
             let trash = Change { trash: .Some(true), ..Change.to("task", task, []) }
             let _ = tried(sven, "change", these_changes([trash.clone()]))?
             let thrown = Db.ask(sql"SELECT trashed FROM task_all WHERE id = $task")?
-            let back = at(called(sven, "change", these_changes([Change { trash: .Some(false), ..trash.clone() }]))?, "id")
-            assert undone(sven, back)? == "done" && Db.ask(sql"SELECT t.trashed || ' ' || r.trashed FROM task_all t JOIN record r ON r.id = t.id WHERE t.id = $task")? == "$thrown $thrown"
-            assert at(tried(sven, "changes", Since { record: .Some(task) })?, "changes.2.was.trashed_at") == at(tried(sven, "changes", Since { record: .Some(task) })?, "changes.3.now.trashed_at")
+            let back = at(
+                called(sven, "change", these_changes([Change { trash: .Some(false), ..trash.clone() }]))?, "id"
+            )
+            assert undone(sven, back)? == "done" && Db.ask(sql"""
+                SELECT t.trashed || ' ' || r.trashed FROM task_all t JOIN record r ON r.id = t.id WHERE t.id = $task
+                """)? == "$thrown $thrown"
+            assert at(
+                tried(sven, "changes", Since { record: .Some(task) })?, "changes.2.was.trashed_at"
+            ) == at(tried(sven, "changes", Since { record: .Some(task) })?, "changes.3.now.trashed_at")
             // Whoever takes a tick back can take that back too, although it is Scope that fills in when it was.
             let done = new_id()
             let _ = tried(sven, "change", these_changes([Change.make("task", done, [to("title", "Two")])]))?
-            let tick = at(called(sven, "change", these_changes([Change.to("task", done, [to("state", "done")])]))?, "id")
-            let (stands, when) = (sql"SELECT state || ' ' || coalesce(finished_at, '-') FROM task WHERE id = $done", Db.ask(sql"SELECT finished_at FROM task WHERE id = $done")?)
+            let tick = at(
+                called(sven, "change", these_changes([Change.to("task", done, [to("state", "done")])]))?, "id"
+            )
+            let (stands, when) = (sql"""
+                SELECT state || ' ' || coalesce(finished_at, '-') FROM task WHERE id = $done
+                """, Db.ask(sql"SELECT finished_at FROM task WHERE id = $done")?)
             let undo = at(called(sven, "undo", Undo { call: uuid(tick)? })?, "id")
             assert Db.ask(stands)? == "todo -" && undone(sven, undo)? == "done" && Db.ask(stands)? == "done $when"
             // Where there was no secret there is none again. One that was written over is gone.
             let key = new_id()
             let _ = as_scope([Change.make("setting", key, [to("name", "key"), to("words", "A key")])])?
             let calls = [at(called(olga, "change", these_changes([Change.to("setting", key, [to("secret", word)])]))?, "id") for word in ["one", "two"]]
-            assert undone(olga, calls[0])? == "moved: Somebody has changed Secret value since." && undone(olga, calls[1])? == "moved: Secret value is secret, so the old one is gone."
+            assert undone(olga, calls[0])? == "moved: Somebody has changed Secret value since."
+                && undone(olga, calls[1])? == "moved: Secret value is secret, so the old one is gone."
             let other = new_id()
             let _ = as_scope([Change.make("setting", other, [to("name", "other"), to("words", "Another")])])?
-            assert undone(olga, at(called(olga, "change", these_changes([Change.to("setting", other, [to("secret", "one")])]))?, "id"))? == "done" && Db.ask(sql"SELECT secret IS NULL FROM setting WHERE id = $other")? == "1"
+            assert undone(
+                olga,
+                at(called(olga, "change", these_changes([Change.to("setting", other, [to("secret", "one")])]))?, "id")
+            )? == "done"
+                && Db.ask(sql"SELECT secret IS NULL FROM setting WHERE id = $other")? == "1"
         }
     }
 }
 
 // ── A few thousand things, taken back in any order ──
 
+@derive(Copy)
 priv struct Lots { state: u64 }
 
 @overflow(wrap)
@@ -153,33 +248,70 @@ priv struct InTable { id: str, all: std.json.Value }
 @derive(std.Json)
 priv struct Registered { id: str, name: Option<str>, trashed: i64 }
 
-/// What stands in the database, read past everything that is tried here: each value by its record and column, and what is worked out.
+/// What stands in the database, read past everything that is tried here: each value by its record and column, and what
+/// is worked out.
 priv fn all_values() -> Map<str, str> needs { Db, std.test.Asserts } fails { Refusal } {
     let out: Map<str, str> = Map.new()
-    for table in ["company_all", "company_money", "person_all", "deal_all", "task_all", "note_all", "note_text", "about_all", "latest"] {
-        let columns: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM pragma_table_info($table) WHERE name <> 'id'")?)?
+    for table in [
+        "company_all", "company_money", "person_all", "deal_all", "task_all", "note_all", "note_text", "about_all",
+        "latest",
+    ] {
+        let columns: Vec<str> = decoded(Db.ask(sql"""
+            SELECT json_group_array(name) FROM pragma_table_info($table) WHERE name <> 'id'
+            """)?)?
         let parts: Vec<(str, sql.Query)> = [(one.clone(), sql"json_quote(t.${sql.ident(one)})") for one in columns]
-        for row in decoded<Vec<InTable>>(Db.ask(sql"SELECT json_group_array(json_object('id', r.uid, 'all', json(${object_of(parts)}))) FROM ${sql.ident(table)} t JOIN record r ON r.id = t.id")?)? {
-            for name in keys_of(row.all) { let value = row.all.get(name) ?? .Null; if !(value is .Null) { out.insert(if table == "latest" { "${row.id} latest.$name" } else { "${row.id} $name" }, std.json.encode(value)) } }
+        for row in decoded<Vec<InTable>>(Db.ask(sql"""
+            SELECT json_group_array(json_object('id', r.uid, 'all', json(${object_of(parts)})))
+              FROM ${sql.ident(table)} t JOIN record r ON r.id = t.id
+            """)?)? {
+            for name in keys_of(row.all) {
+                let value = row.all.get(name) ?? .Null; if !(value is .Null) { out.insert(if table == "latest" { "${row.id} latest.$name" } else { "${row.id} $name" }, std.json.encode(value)) }
+            }
         }
     }
-    for row in decoded<Vec<Registered>>(Db.ask(sql"SELECT json_group_array(json_object('id', uid, 'name', name, 'trashed', trashed)) FROM record WHERE kind IN ('company', 'person', 'deal', 'task', 'note', 'about')")?)? {
+    for row in decoded<Vec<Registered>>(Db.ask(sql"""
+        SELECT json_group_array(json_object('id', uid, 'name', name, 'trashed', trashed)) FROM record
+          WHERE kind IN ('company', 'person', 'deal', 'task', 'note', 'about')
+        """)?)? {
         out.insert("${row.id} record.name", (row.name ?? "").clone())
-        must(out.lookup("${row.id} trashed") == .Some("${row.trashed}"), "${row.id} is in the trash and not in the trash")
+        must(
+            out.lookup("${row.id} trashed") == .Some("${row.trashed}"),
+            "${row.id} is in the trash and not in the trash"
+        )
     }
     out
 }
 
 /// What somebody did: every value that stood otherwise before, and every one that its lines of history name.
-priv struct Deed { call: str, part_of: Option<Id>, who: str, was: Map<str, str>, now: Map<str, str>, made: Set<str>, says: Set<str>, back: bool, erased: bool }
+priv struct Deed {
+    call: str, part_of: Option<Id>, who: str, was: Map<str, str>, now: Map<str, str>, made: Set<str>, says: Set<str>,
+    back: bool, erased: bool
+}
 
 priv fn deed(call: str, who: str, before: Map<str, str>, after: Map<str, str>) -> Deed needs { Db } fails { Refusal } {
-    let d = Deed { call: call.clone(), part_of: .None, who: who.clone(), was: Map.new(), now: Map.new(), made: Set.new(), says: Set.new(), back: false, erased: false }
-    for key in before.keys_view() { if before.lookup(key) != after.lookup(key) { d.was.insert(key.clone(), before.lookup(key) ?? ""); d.now.insert(key.clone(), after.lookup(key) ?? "") } }
-    for key in after.keys_view() { if !before.contains(key) { d.was.insert(key.clone(), ""); d.now.insert(key.clone(), after.lookup(key) ?? ""); if key.ends_with(" trashed") { let _ = d.made.insert(key.split(" ")[0].clone()) } } }
+    let d = Deed {
+        call: call.clone(), part_of: .None, who: who.clone(), was: Map.new(), now: Map.new(), made: Set.new(),
+        says: Set.new(), back: false, erased: false
+    }
+    for key in before.keys_view() {
+        if before.lookup(key) != after.lookup(key) {
+            d.was.insert(key.clone(), before.lookup(key) ?? ""); d.now.insert(key.clone(), after.lookup(key) ?? "")
+        }
+    }
+    for key in after.keys_view() {
+        if !before.contains(key) {
+            d.was.insert(key.clone(), ""); d.now.insert(
+                key.clone(), after.lookup(key) ?? ""
+            ); if key.ends_with(" trashed") {
+                let _ = d.made.insert(key.split(" ")[0].clone())
+            }
+        }
+    }
     let of = sql"SELECT id FROM act WHERE uid = $call"
     for one in decoded<Vec<str>>(Db.ask(sql"""
-        SELECT json_group_array(r.uid || ' ' || replace(j.key, 'trashed_at', 'trashed')) FROM change c JOIN act a ON a.id = c.act JOIN record r ON r.id = c.record JOIN json_each(coalesce(c.was, '{}')) j WHERE coalesce(a.call, a.id) = ($of)
+        SELECT json_group_array(r.uid || ' ' || replace(j.key, 'trashed_at', 'trashed')) FROM change c
+          JOIN act a ON a.id = c.act JOIN record r ON r.id = c.record JOIN json_each(coalesce(c.was, '{}')) j
+          WHERE coalesce(a.call, a.id) = ($of)
         """)?)? { let _ = d.says.insert(one.clone()) }
     d
 }
@@ -190,7 +322,9 @@ priv fn is_written(key: str) -> bool { !key.contains("latest.") && !key.contains
 /// A value for a field, out of so few that each of them is met again soon.
 priv fn some_value(mut d: Lots, field: str, there: Map<str, Vec<str>>) -> std.json.Value {
     if field == "known_as" { return to("", worded_list(d.one(["", "customer", "customer broker"]))).1 }
-    let leads: Vec<str> = there.lookup(match field { "company" | "parent" => "company", "contact" => "person", _ => "" }) ?? []
+    let leads: Vec<str> = there.lookup(
+        match field { "company" | "parent" => "company", "contact" => "person", _ => "" }
+    ) ?? []
     let text = match field {
         "company" | "parent" | "contact" => if leads.is_empty() || d.often(20) { "" } else { d.one(leads) },
         "email" => if d.often(30) { "" } else { "p${d.below(9)}@example.test" },
@@ -202,7 +336,7 @@ priv fn some_value(mut d: Lots, field: str, there: Map<str, Vec<str>>) -> std.js
         "customer" => d.one(["", "desired", "former"]),
         "happened" => d.one(["", "2026-0${1 + d.below(9)}-01T00:00:00Z"]),
         "closes" => d.one(["", "2026-0${1 + d.below(9)}-01"]),
-        _ => d.one(["", "Nord", "Söder", "Öst", "Väst"]),
+        _ => d.one(["", "Nord", "Söder", "Öst", "Väst"])
     }
     to("", text).1
 }
@@ -213,7 +347,10 @@ priv fn some_id(mut d: Lots) -> Id {
 }
 
 /// What somebody may do to a record, with the fields that no two may share only where that is wanted.
-priv const FIELDS: [(str, str); 5] = [("company", "name city parent customer"), ("person", "given family company candidate known_as"), ("deal", "name company contact stage sort closes"), ("task", "title body state"), ("note", "heading body happened")]
+priv const FIELDS: [(str, str); 5] = [
+    ("company", "name city parent customer"), ("person", "given family company candidate known_as"),
+    ("deal", "name company contact stage sort closes"), ("task", "title body state"), ("note", "heading body happened"),
+]
 
 priv fn some_changes(mut d: Lots, there: Map<str, Vec<str>>, shared: bool) -> Vec<Change> {
     let out: Vec<Change> = []
@@ -227,19 +364,26 @@ priv fn some_changes(mut d: Lots, there: Map<str, Vec<str>>, shared: bool) -> Ve
             // What a note or a task is about.
             let items = there.lookup(d.one(["note", "task"])) ?? []
             let targets = there.lookup(d.one(["company", "person", "deal"])) ?? []
-            if !items.is_empty() && !targets.is_empty() { out.push(Change.make("about", some_id(mut d), [to("item", d.one(items)), to("target", d.one(targets))])) }
+            if !items.is_empty() && !targets.is_empty() {
+                out.push(Change.make("about", some_id(mut d), [to("item", d.one(items)), to("target", d.one(targets))]))
+            }
         } else if how < 40 || ids.is_empty() {
             let set: Vec<(str, std.json.Value)> = []
             for name in names { if d.often(60) { set.push((name.clone(), some_value(mut d, name, there))) } }
             out.push(Change.make(kind, some_id(mut d), set))
         } else if how < 80 {
             let set: Vec<(str, std.json.Value)> = []
-            for _ in 0..1 + d.below(2) { let name = d.one(names); if !set.any({ one => one.0 == name }) { set.push((name.clone(), some_value(mut d, name, there))) } }
+            for _ in 0..1 + d.below(2) {
+                let name = d.one(names)
+                if !set.any({ one => one.0 == name }) { set.push((name.clone(), some_value(mut d, name, there))) }
+            }
             out.push(Change.to(kind, uuid_of(d.one(ids)), set))
         } else {
             let of = if d.often(30) { "about" } else { kind }
             let some = there.lookup(of) ?? []
-            if !some.is_empty() { out.push(Change { trash: .Some(how < 92), ..Change.to(of, uuid_of(d.one(some)), []) }) }
+            if !some.is_empty() {
+                out.push(Change { trash: .Some(how < 92), ..Change.to(of, uuid_of(d.one(some)), []) })
+            }
         }
     }
     out
@@ -259,41 +403,72 @@ priv fn uuid_of(text: str) -> Id { Id.parse(text) ?? Id { uuid: std.Uuid.nil() }
 /// The records there are, those in the trash too, by kind.
 priv fn records_there() -> Map<str, Vec<str>> needs { Db } fails { Refusal } {
     let out: Map<str, Vec<str>> = Map.new()
-    for kind in ["company", "person", "deal", "task", "note", "about"] { out.insert(kind.clone(), decoded(Db.ask(sql"SELECT json_group_array(uid) FROM (SELECT uid FROM record WHERE kind = $kind ORDER BY id)")?)?) }
+    for kind in ["company", "person", "deal", "task", "note", "about"] {
+        out.insert(
+            kind.clone(),
+            decoded(Db.ask(
+                sql"SELECT json_group_array(uid) FROM (SELECT uid FROM record WHERE kind = $kind ORDER BY id)"
+            )?)?
+        )
+    }
     out
 }
 
 priv fn must(holds: bool, said: str) needs { std.test.Asserts } { std.test.assert_msg(holds, said) }
 
-/// Whatever is called something is called so by what it holds now, and the latest that has happened is the latest there is.
+/// Whatever is called something is called so by what it holds now, and the latest that has happened is the latest there
+/// is.
 priv fn worked_out_right(said: str) needs { Db, std.test.Asserts } fails { Refusal } {
     let wrong = Db.ask(sql"""
-        SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(r.name, '-')) FROM record r LEFT JOIN company_all c ON c.id = r.id LEFT JOIN person_all p ON p.id = r.id LEFT JOIN deal_all d ON d.id = r.id LEFT JOIN task_all t ON t.id = r.id
-        WHERE r.kind IN ('company', 'person', 'deal', 'task') AND r.name IS NOT nullif(CASE r.kind WHEN 'company' THEN c.name WHEN 'deal' THEN d.name WHEN 'task' THEN t.title ELSE concat_ws(' ', p.given, p.family) END, '')
+        SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(r.name, '-')) FROM record r
+          LEFT JOIN company_all c ON c.id = r.id LEFT JOIN person_all p ON p.id = r.id
+          LEFT JOIN deal_all d ON d.id = r.id LEFT JOIN task_all t ON t.id = r.id
+        WHERE r.kind IN ('company', 'person', 'deal', 'task') AND r.name IS NOT nullif(CASE r.kind
+          WHEN 'company' THEN c.name WHEN 'deal' THEN d.name WHEN 'task' THEN t.title
+          ELSE concat_ws(' ', p.given, p.family) END, '')
         """)?
     must(wrong.is_empty(), "$said: called wrongly: $wrong")
     let late = Db.ask(sql"""
-        SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(l.at, '-') || ' ' || coalesce(x.at, '-')) FROM record r LEFT JOIN latest l ON l.id = r.id
-          JOIN (SELECT o.id, (SELECT max(d.at) FROM dated d WHERE d.target = o.id AND (d.item NOT IN (SELECT item FROM apart) OR o.id IN (SELECT id FROM candidate) OR o.id IN (SELECT id FROM deal_all WHERE sort = 'recruitment'))) AS at FROM record o) x ON x.id = r.id
+        SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(l.at, '-') || ' ' || coalesce(x.at, '-'))
+          FROM record r LEFT JOIN latest l ON l.id = r.id
+          JOIN (SELECT o.id, (SELECT max(d.at) FROM dated d WHERE d.target = o.id AND (d.item NOT IN (SELECT item
+            FROM apart) OR o.id IN (SELECT id FROM candidate) OR o.id IN (SELECT id FROM deal_all
+            WHERE sort = 'recruitment'))) AS at FROM record o) x ON x.id = r.id
         WHERE r.kind IN ('company', 'person', 'deal') AND l.at IS NOT x.at
         """)?
     must(late.is_empty(), "$said: latest wrong: $late")
 }
 
-/// Held against what everybody has done until then, and not against history: whether it was right to take these back, or not to.
-priv fn judged(deeds: Vec<Deed>, these: Vec<u64>, by: str, said: str, before: Map<str, str>, after: Map<str, str>) needs { std.test.Asserts } {
+/// Held against what everybody has done until then, and not against history: whether it was right to take these back,
+/// or not to.
+priv fn judged(
+    deeds: Vec<Deed>, these: Vec<u64>, by: str, said: str, before: Map<str, str>, after: Map<str, str>
+) needs { std.test.Asserts } {
     let what = "$by takes back ${std.text.join(["${deeds[i].who}'s $i" for i in these], ", ")}: $said"
     let (first, made): (u64, Set<str>) = (these[0], Set.new())
     // What has been erased since is out of it.
-    for i in these { for id in deeds[i].made.items_view() { if before.contains("$id trashed") { let _ = made.insert(id.clone()) } } }
-    // Whoever has written there since, though it is none of these, with whose hand that was and what it was held to have been.
+    for i in these {
+        for id in deeds[i].made.items_view() { if before.contains("$id trashed") { let _ = made.insert(id.clone()) } }
+    }
+    // Whoever has written there since, though it is none of these, with whose hand that was and what it was held to
+    // have been.
     let (others, own): (Set<str>, Set<str>) = (Set.new(), Set.new())
     for j in first + 1..deeds.len() {
         if these.contains(j) { continue }
         for key in deeds[j].says.items_view() {
             let last: Option<u64> = .None
-            for i in these { if i < j && (deeds[i].says.contains(key) || deeds[i].made.contains(key.split(" ")[0])) { last = .Some(i) } }
-            if last is .Some(i) { if deeds[j].who == deeds[i].who || deeds[j].who == by { let _ = own.insert(key.clone()) } else { let _ = others.insert(key.clone()) } }
+            for i in these {
+                if i < j && (deeds[i].says.contains(key) || deeds[i].made.contains(key.split(" ")[0])) {
+                    last = .Some(i)
+                }
+            }
+            if last is .Some(i) {
+                if deeds[j].who == deeds[i].who || deeds[j].who == by {
+                    let _ = own.insert(key.clone())
+                } else {
+                    let _ = others.insert(key.clone())
+                }
+            }
         }
     }
     let keys: Set<str> = Set.new()
@@ -302,19 +477,42 @@ priv fn judged(deeds: Vec<Deed>, these: Vec<u64>, by: str, said: str, before: Ma
     if said != "done" {
         for key in keys.items_view() { must(before.lookup(key) == after.lookup(key), "$what, and has changed $key") }
         let gone = deeds.any({ one => one.erased })
-        let why = if said.starts_with("moved: Somebody has") { !others.is_empty() || !own.is_empty() } else if said.contains("What was erased") { these.any({ i => deeds[i].erased }) } else if said.contains("has been erased since") { gone } else if said.starts_with("unknown: There is nothing") { gone || these.all({ i => deeds[i].says.is_empty() && deeds[i].made.is_empty() }) } else if said.contains("is filled in by Scope") { these.any({ i => deeds[i].who != by }) } else { said.starts_with("taken: ") }
+        let why = if said.starts_with(
+            "moved: Somebody has"
+        ) { !others.is_empty() || !own.is_empty() } else if said.contains("What was erased") {
+            these.any({ i => deeds[i].erased })
+        } else if said.contains("has been erased since") {
+            gone
+        } else if said.starts_with("unknown: There is nothing") {
+            gone || these.all({ i => deeds[i].says.is_empty() && deeds[i].made.is_empty() })
+        } else if said.contains("is filled in by Scope") {
+            these.any({ i => deeds[i].who != by })
+        } else {
+            said.starts_with("taken: ")
+        }
         must(why, "$what, for no reason")
         return
     }
     let expected = before.clone()
     for n in 0..these.len() {
         let one: view Deed = deeds[these[these.len() - 1 - n]]
-        for key in one.was.keys_view() { if before.contains("${key.split(" ")[0]} trashed") { expected.insert(key.clone(), one.was.lookup(key) ?? "") } }
+        for key in one.was.keys_view() {
+            if before.contains("${key.split(" ")[0]} trashed") {
+                expected.insert(key.clone(), one.was.lookup(key) ?? "")
+            }
+        }
     }
     for key in keys.items_view() {
         if !is_written(key) { continue }
         let (held, has) = (before.lookup(key) ?? "", after.lookup(key) ?? "")
-        if made.contains(key.split(" ")[0]) { if key.ends_with(" trashed") { must(has != "0", "$what, and what it made is still there: $key") } } else { must(has == (expected.lookup(key) ?? ""), "$what, and $key was $held, is $has and was to be ${expected.lookup(key) ?? "nothing"}") }
+        if made.contains(key.split(" ")[0]) {
+            if key.ends_with(" trashed") { must(has != "0", "$what, and what it made is still there: $key") }
+        } else {
+            must(
+                has == (expected.lookup(key) ?? ""),
+                "$what, and $key was $held, is $has and was to be ${expected.lookup(key) ?? "nothing"}"
+            )
+        }
         must(held == has || !others.contains(key), "$what, and with it what somebody else has done since: $key")
     }
     // What each of them left has to stand there still, or to have been there when the next one of them came.
@@ -323,20 +521,34 @@ priv fn judged(deeds: Vec<Deed>, these: Vec<u64>, by: str, said: str, before: Ma
         let one: view Deed = deeds[these[these.len() - 1 - n]]
         for key in one.now.keys_view() {
             if !is_written(key) || !before.contains("${key.split(" ")[0]} trashed") { continue }
-            must(stands.lookup(key) == one.now.lookup(key) || (one.now.lookup(key) ?? "").is_empty() && (stands.lookup(key) ?? "").is_empty(), "$what, though $key was ${one.now.lookup(key) ?? ""} then and is ${stands.lookup(key) ?? "nothing"}")
+            must(
+                stands.lookup(key) == one.now.lookup(key)
+                    || (one.now.lookup(key) ?? "").is_empty() && (stands.lookup(key) ?? "").is_empty(),
+                "$what, though $key was ${one.now.lookup(key) ?? ""} then and is ${stands.lookup(key) ?? "nothing"}"
+            )
             stands.insert(key.clone(), one.was.lookup(key) ?? "")
         }
     }
-    for id in made.items_view() { for key in others.items_view() { must(!key.starts_with(id), "$what, and threw away what somebody else has written on: $key") } }
+    for id in made.items_view() {
+        for key in others.items_view() {
+            must(!key.starts_with(id), "$what, and threw away what somebody else has written on: $key")
+        }
+    }
 }
 
 test "whatever a few people do and take back in any order, exactly that goes back, and nothing that somebody else has done since" (seed: u64) {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
+            let book = working_book()?
             // An agent of Sven's is Sven.
-            let who: Vec<(str, Actor)> = [("sven", sven.clone()), ("sven", Actor { via: .Some("Claude"), ..sven.clone() }), ("tove", tove), ("olga", olga)]
-            let (d, deeds, now, imports): (Lots, Vec<Deed>, Map<str, str>, Vec<Id>) = (Lots { state: seed + 1 }, [], all_values()?, [])
+            let who: Vec<(str, Actor)> = [
+                ("sven", sven.clone()), ("sven", Actor { via: .Some("Claude"), ..sven.clone() }), ("tove", tove),
+                ("olga", olga),
+            ]
+            let (d, deeds, now, imports): (Lots, Vec<Deed>, Map<str, str>, Vec<Id>) = (
+                Lots { state: seed + 1 }, [], all_values()?, []
+            )
             for _ in who { imports.push(some_id(mut d)) }
             let ends: Map<str, u64> = Map.new()
             for nr in 0u64..THINGS {
@@ -350,12 +562,25 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     let erases = d.often(3) && !all.is_empty()
                     let changes = some_changes(mut d, there, true)
                     let merges = some_merge(mut d, there)
-                    let steps: Vec<Step> = if d.often(6) && merges is .Some(merge) { [step("merge", merge)] } else if erases { [step("erase", Erase { id: uuid_of(d.one(all)) })] } else if changes.is_empty() { continue } else { [step("change", these_changes(changes))] }
+                    let steps: Vec<Step> = if d.often(6)
+                        && merges is .Some(merge) {
+                            [step("merge", merge)]
+                        } else if erases {
+                            [step("erase", Erase { id: uuid_of(d.one(all)) })]
+                        } else if changes.is_empty() {
+                            continue
+                        } else {
+                            [step("change", these_changes(changes))]
+                        }
                     let steps_were = steps.clone()
-                    let went = try quietly(by, Call { id: .Some(id), part_of: if part { .Some(imports[at]) } else { .None }, steps })
+                    let went = try quietly(
+                        book, by, Call { id: .Some(id), part_of: if part { .Some(imports[at]) } else { .None }, steps }
+                    )
                     let after = all_values()?
                     worked_out_right("$nr, $name, ${steps_said(steps_were)}")?
-                    if went is .Err(e) { must(same_as(now, after), "refused with ${said_no(e)} and changed something"); continue }
+                    if went is .Err(e) {
+                        must(same_as(now, after), "refused with ${said_no(e)} and changed something"); continue
+                    }
                     let one = deed("$id", name, now, after)?
                     one.part_of = if part { .Some(imports[at]) } else { .None }
                     one.erased = steps_were[0].name == "erase"
@@ -374,8 +599,11 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     if more != first { these.push(more); these.sort(); ask.also = [uuid_of(deeds[more].call)] }
                 }
                 // Mostly the one who did it.
-                if d.often(60) { for one in who { if one.0 == deeds[first].who { name = one.0.clone(); by = one.1.clone() } } }
-                let went = try quietly(by, Call { id: .Some(id), steps: [step("undo", ask)] })
+                if d.often(60) {
+                    for one in who { if one.0 == deeds[first].who { name = one.0.clone()
+                    by = one.1.clone() } }
+                }
+                let went = try quietly(book, by, Call { id: .Some(id), steps: [step("undo", ask)] })
                 let (after, said) = (all_values()?, if went is .Err(e) { said_no(e) } else { "done" })
                 judged(deeds, these, name, said, now, after)
                 worked_out_right("$nr, $name, $said")?
@@ -389,7 +617,10 @@ test "whatever a few people do and take back in any order, exactly that goes bac
             // It says little when nearly all is refused.
             let tried: u64 = 0
             for why in ends.keys() { tried += ends.lookup(why) ?? 0 }
-            must(tried * 5 > THINGS && (ends.lookup("done") ?? 0) * 2 > tried, "Too little of it was taken back: ${std.json.encode(ends)}")
+            must(
+                tried * 5 > THINGS && (ends.lookup("done") ?? 0) * 2 > tried,
+                "Too little of it was taken back: ${std.json.encode(ends)}"
+            )
         }
     }
 }
@@ -399,35 +630,56 @@ priv const THINGS: u64 = 300
 
 priv fn self_step<I: std.Json>(does: str, input: I) -> Step { step(does, input) }
 
-priv fn same_as(one: Map<str, str>, other: Map<str, str>) -> bool { one.len() == other.len() && one.keys().all({ key => one.lookup(key) == other.lookup(key) }) }
+priv fn same_as(one: Map<str, str>, other: Map<str, str>) -> bool {
+    one.len() == other.len() && one.keys().all({ key => one.lookup(key) == other.lookup(key) })
+}
 
 priv fn steps_said(steps: Vec<Step>) -> str { std.text.join(["${one.name} ${one.input}" for one in steps], " ") }
 
 /// A call whose refusal is no news.
-priv fn quietly(by: Actor, call: Call) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let book = working_book()?
+priv fn quietly(book: Book, by: Actor, call: Call) -> str needs { Db, Vault, Outside } fails { Refusal } {
     as_a_call({ => try done(book, call, by) })?
 }
 
 test "what one person has done goes back whole, the last first" (seed: u64) {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
+            let (sven, book) = (hired("Sven", ["seller"])?, working_book()?)
             let (d, deeds): (Lots, Vec<Deed>) = (Lots { state: seed + 100 }, [])
-            for _ in 0u64..30 { let changes = some_changes(mut d, records_there()?, false); let _ = try quietly(sven, Call { steps: [step("change", these_changes(changes))] }) }
+            for _ in 0u64..30 {
+                let changes = some_changes(mut d, records_there()?, false); let _ = try quietly(
+                    book, sven, Call { steps: [step("change", these_changes(changes))] }
+                )
+            }
             let began = all_values()?
             for _ in 0u64..60 {
                 let (id, before) = (some_id(mut d), all_values()?)
-                if (try quietly(sven, Call { id: .Some(id), steps: [step("change", these_changes(some_changes(mut d, records_there()?, false)))] })).is_ok() { deeds.push(deed("$id", "sven", before, all_values()?)?) }
+                if (try quietly(book, sven, Call { id: .Some(id), steps: [step("change", these_changes(some_changes(mut d, records_there()?, false)))] })).is_ok() {
+                    deeds.push(deed("$id", "sven", before, all_values()?)?)
+                }
             }
             for n in 0..deeds.len() {
                 let one: view Deed = deeds[deeds.len() - 1 - n]
-                let went = try quietly(sven, Call { steps: [step("undo", Undo { call: uuid_of(one.call) })] })
-                if went is .Err(e) { must(one.says.is_empty() && one.made.is_empty(), "${deeds.len() - 1 - n} did not go back: ${said_no(e)}") }
+                let went = try quietly(book, sven, Call { steps: [step("undo", Undo { call: uuid_of(one.call) })] })
+                if went is .Err(e) {
+                    must(
+                        one.says.is_empty() && one.made.is_empty(),
+                        "${deeds.len() - 1 - n} did not go back: ${said_no(e)}"
+                    )
+                }
             }
             let ended = all_values()?
-            for key in began.keys_view() { must(began.lookup(key) == ended.lookup(key), "$key was ${began.lookup(key) ?? ""} and is ${ended.lookup(key) ?? "nothing"}") }
-            for key in ended.keys_view() { if !began.contains(key) && key.ends_with(" trashed") { must(ended.lookup(key) != .Some("0"), "$key is still there") } }
+            for key in began.keys_view() {
+                must(
+                    began.lookup(key) == ended.lookup(key),
+                    "$key was ${began.lookup(key) ?? ""} and is ${ended.lookup(key) ?? "nothing"}"
+                )
+            }
+            for key in ended.keys_view() {
+                if !began.contains(key) && key.ends_with(" trashed") {
+                    must(ended.lookup(key) != .Some("0"), "$key is still there")
+                }
+            }
             worked_out_right("in the end")?
         }
     }
