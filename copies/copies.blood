@@ -40,7 +40,16 @@ priv const OURS: str = """
       AND NOT EXISTS (SELECT 1 FROM sqlite_schema v WHERE v.sql LIKE 'CREATE VIRTUAL %' AND (m.name = v.name OR substr(m.name, 1, length(v.name) + 1) = v.name || '_'))
     """
 
-priv const TABLES: str = "SELECT json_group_array(name) FROM (SELECT name FROM sqlite_schema m WHERE type = 'table' AND $OURS ORDER BY rowid)"
+/// Asked in one go: each question about what there is reads all of it, and Cloudflare counts every row.
+priv const TABLES: str = """
+    SELECT json_group_array(json_object('name', name, 'sql', sql)) FROM (SELECT name, sql FROM sqlite_schema
+      WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_' ORDER BY rowid)
+    """
+
+@derive(std.Json)
+priv struct Made { name: str, sql: str }
+
+priv fn is_virtual(one: Made) -> bool { one.sql.upper().starts_with("CREATE VIRTUAL ") }
 
 /// Indexes, views and triggers, which are made when all rows are there.
 priv const AFTERWARDS: str = """
@@ -59,11 +68,14 @@ priv const KEY: str = """
 
 priv fn tables() -> First needs { host.Database } fails { host.Refused } {
     let all: Vec<Table> = []
-    for name in read<Vec<str>>(said(TABLES, [])?)? {
-        let made = said("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", [sql.text(name)])?
+    let there: Vec<Made> = read(said(TABLES, [])?)?
+    // Those by which SQLite searches are called by the name of the one that is asked.
+    let searched = [one.name.clone() for one in there if is_virtual(one)]
+    for one in there {
+        if searched.any({ name => one.name == name || one.name.starts_with("${name}_") }) { continue }
         // A table that has no number for each row goes by its key, a page after the other.
-        let by = if made.upper().contains("WITHOUT ROWID") { said(KEY, [sql.text(name)])? } else { "" }
-        all.push(Table { name: name.clone(), sql: made, by, columns: read(said(COLUMNS, [sql.text(name)])?)? })
+        let by = if one.sql.upper().contains("WITHOUT ROWID") { said(KEY, [sql.text(one.name)])? } else { "" }
+        all.push(Table { name: one.name.clone(), sql: one.sql.clone(), by, columns: read(said(COLUMNS, [sql.text(one.name)])?)? })
     }
     First { scope: 1, tables: all, afterwards: read(said(AFTERWARDS, [])?)? }
 }

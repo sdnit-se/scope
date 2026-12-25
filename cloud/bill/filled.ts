@@ -55,8 +55,9 @@ export const filled = async (it: Office) => {
     const text = TEXTS[kind]
     if (text && has.has(text[0])) texts.push(`${n(one.n)} INSERT INTO ${text[0]} ${text[1].replace("ID", id(kind, "i"))}`)
   }
-  const search = has.has("search") ? "search" : "word"
-  if (has.has(search)) for (const kind of ["company", "person", "deal", "note"]) texts.push(`INSERT INTO ${search} (rowid, name, text) SELECT r.id, ' ' || lower(r.name) || ' ', ${kind === "note" ? "(SELECT lower(body) FROM note_text x WHERE x.id = r.id)" : "''"} FROM record r WHERE r.kind = '${kind}'`)
+  // The words by which records are found, near enough to what base keeps to cost the same: a name, and what a note says.
+  if (has.has("search")) for (const kind of ["company", "person", "deal", "note"]) texts.push(`INSERT INTO search (rowid, ${kind === "note" ? "title" : "name"}, marked) SELECT id, ' ' || lower(name) || ' ', '${kind}' FROM record WHERE kind = '${kind}'`)
+  if (has.has("search_long")) texts.push("INSERT INTO search_long (rowid, text, marked) SELECT id, lower(body), 'note' FROM note_text")
   if (has.has("person_email")) texts.push("INSERT OR IGNORE INTO person_email (email, person, hash) SELECT email, id, hex(email) FROM person_all WHERE email IS NOT NULL")
   if (has.has("latest")) texts.push("INSERT OR IGNORE INTO latest (id, at, candidate) SELECT a.target, max(n.happened), 0 FROM about_all a JOIN note_all n ON n.id = a.item GROUP BY a.target")
   // What stood there before: of a company, a person or a deal, some hundred thousand lines in a real one of which these are left since a record that is made has none.

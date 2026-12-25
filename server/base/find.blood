@@ -138,10 +138,21 @@ priv fn row_as_json(kind: Kind, names: Vec<str>) -> sql.Query fails { Refusal } 
 
 /// Whether the rows are best found in the register, which has an index for each kind by name and one by the last change. The table says what kind they are of, so elsewhere the
 /// kind is not asked: SQLite would take that for the sharpest test of all, and read each note there is to find the six about one company.
-priv fn goes_by_register(kind: Kind, ask: Find) -> bool {
+priv fn goes_by_register(kind: Kind, ask: Find, named: str) -> bool {
     if (ask.order ?? []).is_empty() || ask.fits is .Some(fits) && is_sharp(kind, fits) { return false }
     let first = (ask.order ?? [])[0].replace("-", "")
-    kind.fields.any({ field => field.name == first && (field.name == "changed_at" || field.formula == .Some(CALLED)) })
+    kind.fields.any({ field => field.name == first && (field.name == "changed_at" || field.name == named || field.formula == .Some(CALLED)) })
+}
+
+/// The field that the register has too, as the name, or nothing. It has none where the rows are somebody's own or stand on another record, and another one where a name is made of
+/// several fields.
+priv fn name_in_register(kind: str) -> str needs { Db } fails { Refusal } {
+    on_shape({ s => if s.kind(kind) is .Some(it) { named_by_label(s, it) } else { "" } })?
+}
+
+priv fn named_by_label(s: Shape, kind: AKindHere) -> str {
+    let plain = s.of(kind).any({ one => one.name == kind.label && one.holds is .Text && one.formula.is_none() && one.beside.is_empty() })
+    if plain && kind.called.is_empty() && kind.mine.is_none() && kind.on().is_empty() { kind.label.clone() } else { "" }
 }
 
 /// Whether a test finds a few rows by an index of its own: by their ids, or by what they lead to.
@@ -154,7 +165,7 @@ priv fn is_sharp(kind: Kind, fits: Where) -> bool {
 /// The tests that a row passes to stand in the list.
 priv fn in_list(hand: Actor, by: Actor, kind: Kind, ask: Find, mut rests: Vec<str>) -> Vec<sql.Query> needs { Db } fails { Refusal } {
     let tests: Vec<sql.Query> = [kind.guard(), if ask.trashed { sql"t.trashed" } else { sql"NOT t.trashed" }]
-    if goes_by_register(kind, ask) { tests.push(sql"r.kind = ${kind.name}") }
+    if goes_by_register(kind, ask, name_in_register(kind.name)?) { tests.push(sql"r.kind = ${kind.name}") }
     if ask.fits is .Some(fits) { tests.push(tested(hand, by, kind, fits, mut rests)?) }
     tests
 }
@@ -183,8 +194,8 @@ priv fn neighbours(hand: Actor, by: Actor, ask: Beside) -> Neighbours needs { Db
 
 /// What to sort by, ending with the id so that no two rows are alike. What was made first has the lowest number, and what was changed last the act with the
 /// highest, so nobody has to look when that was.
-priv fn ordered(kind: Kind, names: Vec<str>, mut rests: Vec<str>) -> Vec<(sql.Query, bool)> fails { Refusal } {
-    let keys: Vec<(sql.Query, bool)> = []
+priv fn ordered(kind: Kind, names: Vec<str>, mut rests: Vec<str>) -> Vec<(sql.Query, bool)> needs { Db } fails { Refusal } {
+    let (keys, named): (Vec<(sql.Query, bool)>, str) = ([], if names.is_empty() { "" } else { name_in_register(kind.name)? })
     for name in names {
         let down = name.starts_with("-")
         let field = kind.field(if down { name[1..].clone() } else { name.clone() })?
@@ -196,7 +207,7 @@ priv fn ordered(kind: Kind, names: Vec<str>, mut rests: Vec<str>) -> Vec<(sql.Qu
                 let ways = [sql"WHEN ${sql.frag(quoted_text((field.choices ?? [])[i].value))} THEN ${sql.frag("$i")}" for i in 0..(field.choices ?? []).len()]
                 if ways.is_empty() { sql"NULL" } else { sql"CASE ${field.at()} ${sql.join_queries(ways, " ")} END" }
             },
-            .Text if field.formula == .Some(CALLED) => sorted_as(sql"r.name"),
+            .Text if field.name == named || field.formula == .Some(CALLED) => sorted_as(sql"r.name"),
             .Text | .Prose | .Email | .Phone | .Web | .Choice => sorted_as(field.at()),
             .Link => field.name_of(),
             .Data | .Secret | .Choices | .Emails | .Phones | .Any | .Links => fail Refusal.on(field.name, "Nothing can be sorted by ${field.words}."),
