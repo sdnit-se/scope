@@ -390,14 +390,20 @@ priv fn unmoved(w: Work, kind: Kind, from: std.json.Value, id: Id) needs { Db } 
 /// links are emptied first, each with a line of its own, so that nothing changes without one.
 priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refusal } {
     let closed = Refusal.new(.Unknown, "That record is gone, or closed to you.")
+    let (at, all, columns, tables): (u64, Vec<Id>, Vec<Columns>, Vec<str>) = (0, ids.clone(), [], [])
     for id in ids {
         let kind = shape(hand(w), Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?) catch { _ => fail closed.clone() }
         if Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${kind.guard()}")?.is_empty() { fail closed.clone() }
         kind.needs("erase")?
-        if FIRST.contains(kind.name) { shape_goes(kind.name, id)? }
+        if kind.name == "field" { columns.push(field_goes(id)?) }
+        if kind.name == "kind" {
+            let name = kind_goes(id)?
+            // Its records go as any do, with what is about them, and so do its fields and the rights to it.
+            for one in all_of_a_kind(name)? { if !all.contains(one) { all.push(one) } }
+            tables.push(name)
+        }
     }
     let act = act_of(w)?
-    let (at, all): (u64, Vec<Id>) = (0, ids.clone())
     while at < all.len() {
         let id = all[at]
         at += 1
@@ -432,6 +438,9 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     }
     // All at once, since they may lead to one another in any way, and links are looked at when a statement ends.
     let _ = Db.ask(sql"DELETE FROM record WHERE id IN ${these(all)}")?
+    // Only now, since until then every field of the shape is asked whether it leads to them.
+    for one in columns { columns_go(one)? }
+    for name in tables { table_goes(name)? }
     if touched_shape { shape_changed()? }
     if !gone.is_empty() { words_gone(gone)? }
     stays_done(act, "erased")?

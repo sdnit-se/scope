@@ -91,7 +91,7 @@ priv fn shape_follows(lines: Vec<Done>) needs { Db } fails { Refusal } {
     if of_shape.is_empty() { return }
     let shape = whole_shape() catch { e => fail Refusal.new(.Invalid, "${touched_kind(of_shape[0])?} could not be read after this: ${e.sentence}") }
     for line in of_shape {
-        if line.is_new() { let _ = named(line, "name")?; if line.kind == "field" { fits_in(shape, line)? } }
+        if line.is_new() { let _ = named(line, "name")?; if line.kind == "field" { fits_in(shape, line)? }; name_is_free(shape, line)? }
         if line.kind == "kind" && !line.is_new() && (line.touched("label") || line.touched("trashed_at")) { still_called(shape, line)? }
         if line.kind == "field" && !line.is_new() { column_changed(shape, line)? }
     }
@@ -112,6 +112,20 @@ priv fn named(line: Done, field: str) -> str fails { Refusal } {
     if !fine { fail Refusal.on(field, "A permanent name is 1 to 50 of a-z, 0-9 and _, and starts with a letter.") }
     if !name.starts_with("c_") { fail Refusal.on(field, "Your own kinds and fields have names that begin with c_, such as c_$name.") }
     name
+}
+
+/// Money has its currency beside it as `NAME_in`, and a kind its rows in `NAME_all`, so a name of the one can be what another one is kept under.
+priv fn name_is_free(shape: Shape, line: Done) fails { Refusal } {
+    let (name, taken): (str, Option<str>) = (line.value("name"), .None)
+    if line.kind == "kind" {
+        for one in shape.kinds { if "${one.name}_all" == name || one.name == "${name}_all" { taken = .Some(one.words.clone()) } }
+    } else {
+        let all = shape.fields.filter { f => f.kind == line.value("kind") && f.formula.is_none() }
+        let mine: Vec<str> = []
+        for one in all { if one.name == name { for (column, _) in columns_of(one) { mine.push(column.clone()) } } }
+        for one in all { if one.name != name && columns_of(one).any({ c => mine.contains(c.0) }) { taken = .Some(one.words.clone()) } }
+    }
+    if taken is .Some(other) { fail Refusal.on("name", "$other is kept under a name like that. Call this something else.") }
 }
 
 priv fn fits_in(shape: Shape, line: Done) fails { Refusal } {
@@ -150,23 +164,58 @@ priv fn column_changed(shape: Shape, line: Done) needs { Db } fails { Refusal } 
     if sought { for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")}")?)? { words_kept(of, one)? } }
 }
 
-/// Erasing a field that the company added takes its column along, and erasing a kind its records and its table. What comes with a
-/// release cannot go, since the program works on it.
-priv fn shape_goes(kind: str, id: Id) needs { Db } fails { Refusal } {
-    if !(kind is "kind" | "field") { return }
-    let shape = whole_shape()?
-    let (of, name) = (Db.ask(if kind == "kind" { sql"SELECT name FROM kind_all WHERE id = $id" } else { sql"SELECT kind FROM field_all WHERE id = $id" })?, Db.ask(sql"SELECT name FROM ${sql.ident("${kind}_all")} WHERE id = $id")?)
-    if !name.starts_with("c_") { fail Refusal.new(.Forbidden, "This came with Scope and cannot be erased. In the trash it is out of the way.") }
-    if kind == "field" {
-        not_the_name(shape, of, name, "erased")?
-        if !shape.fields.any({ f => f.kind == of && f.name == name && f.trashed }) && !shape.kinds.any({ k => k.name == of && k.trashed }) { fail Refusal.new(.Invalid, "Turn the field off first, so that it shows whether something goes by it.") }
-        for one in rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ${"${of}_all"} AND instr(sql, ${"\"$name\""}) > 0")? { dropped("INDEX", one.name)? }
-        for f in shape.fields { if f.kind == of && f.name == name { for (column, _) in columns_of(f) { let _ = Db.ask(sql"ALTER TABLE ${sql.ident("${of}_all")} DROP COLUMN ${sql.ident(column)}")? } } }
-        return
+/// What comes with a release cannot be erased, since the program works on it.
+priv fn only_their_own(name: str) fails { Refusal } {
+    if name.starts_with("c_") { return }
+    fail Refusal.new(.Forbidden, "This came with Scope and cannot be erased. In the trash it is out of the way.")
+}
+
+/// The columns of a field that is erased.
+priv struct Columns { table: str, field: str, names: Vec<str> }
+
+/// Whether a field can be erased. One that the company added takes its columns along, with all that stood in them.
+priv fn field_goes(id: Id) -> Columns needs { Db } fails { Refusal } {
+    let (shape, name) = (whole_shape()?, Db.ask(sql"SELECT name FROM field_all WHERE id = $id")?)
+    let of = Db.ask(sql"SELECT kind FROM field_all WHERE id = $id")?
+    only_their_own(name)?
+    not_the_name(shape, of, name, "erased")?
+    let there = shape.fields.filter { f => f.kind == of && f.name == name }
+    if !there.any({ f => f.trashed }) && !shape.kinds.any({ k => k.name == of && k.trashed }) {
+        fail Refusal.new(.Invalid, "Turn the field off first, so that it shows whether something goes by it.")
     }
-    for f in shape.fields { if f.links == .Some(name.clone()) && f.kind != name { fail Refusal.new(.Invalid, "The field ${f.kind}.${f.name} leads to it. Erase that first.") } }
-    let _ = Db.ask(sql"DELETE FROM record WHERE kind = $name")?
-    let _ = Db.ask(sql"DELETE FROM record WHERE id IN (SELECT id FROM field_all WHERE kind = $name UNION ALL SELECT id FROM rights_all WHERE kind = $name)")?
+    Columns { table: "${of}_all", field: name, names: if there.is_empty() { [] } else { [one.0.clone() for one in columns_of(there[0])] } }
+}
+
+priv fn columns_go(c: Columns) needs { Db } fails { Refusal } {
+    let drawn = sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ${c.table} AND instr(sql, ${"\"${c.field}\""}) > 0"
+    for one in rows<There>(drawn)? { dropped("INDEX", one.name)? }
+    // The currency goes before the amount that it is held against.
+    let names = c.names.clone()
+    names.reverse()
+    for one in names { let _ = Db.ask(sql"ALTER TABLE ${sql.ident(c.table)} DROP COLUMN ${sql.ident(one)}")? }
+}
+
+/// Whether a kind can be erased, and what it is called.
+priv fn kind_goes(id: Id) -> str needs { Db } fails { Refusal } {
+    let name = Db.ask(sql"SELECT name FROM kind_all WHERE id = $id")?
+    only_their_own(name)?
+    for f in whole_shape()?.fields {
+        if f.links != .Some(name.clone()) || f.kind == name { continue }
+        fail Refusal.new(.Invalid, "The field ${f.kind}.${f.name} leads to it. Erase that first.")
+    }
+    name
+}
+
+/// The records of a kind, in the trash too, its fields and the rights to it.
+priv fn all_of_a_kind(name: str) -> Vec<Id> needs { Db } fails { Refusal } {
+    [one.id for one in rows<One>(sql"""
+        SELECT id FROM ${sql.ident("${name}_all")} UNION ALL SELECT id FROM field_all WHERE kind = $name
+        UNION ALL SELECT id FROM rights_all WHERE kind = $name
+        """)?]
+}
+
+/// The table of a kind that is gone, when nothing stands in it any more.
+priv fn table_goes(name: str) needs { Db } fails { Refusal } {
     let _ = Db.ask(sql"DROP VIEW ${sql.ident(name)}")?
     let _ = Db.ask(sql"DROP TABLE ${sql.ident("${name}_all")}")?
 }
