@@ -477,8 +477,8 @@ if (jobs.length) {
   }
 }
 
-// The program goes by this line when it asks whether it has brought its book already.
-if (tables.has("once")) now.run("DELETE FROM once WHERE name GLOB 'book *'")
+// The program goes by these when it asks whether it has brought its book already, and what the company has made of it. Without them it brings the book and looks for itself.
+now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.
 const folder = flag("files"), PART = 1_048_576, bytes_wrong: string[] = []
