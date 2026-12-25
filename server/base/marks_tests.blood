@@ -222,7 +222,33 @@ pub fn Eyes.shut(mut e: Eyes, m: Marks) -> Set<str> needs { Db } fails { Refusal
         // A secret is closed to everybody.
         if mark.secret || !sees || !e.opens(mark.record)? { let _ = shut.insert(mark.text.clone()) }
     }
+    for text in e.told_in_part(m)? { let _ = shut.remove(text) }
     shut
+}
+
+/// The figures that somebody sees which say of another kind, as `letter.*`, that they show some of it also to those who
+/// may not see all: whom an answer went to, when letters are closed.
+pub fn Eyes.partial(e: Eyes) -> Vec<(str, str)> {
+    [
+        (f.kind.clone(), f.name.clone()) for f in e.shape.fields
+        if f.formula.is_some() && f.sources().any({ one => one.ends_with(".*") && !(one is "job.*" | "clock.*") })
+            && e.sights.any({ sight => sight.kind == f.kind && sight.sees.contains(f.name) })
+    ]
+}
+
+/// The marks that such a figure shows on a record that somebody may see. No other record's, and none that stood there before.
+pub fn Eyes.told_in_part(mut e: Eyes, m: Marks) -> Vec<str> needs { Db } fails { Refusal } {
+    let (out, scope): (Vec<str>, Actor) = ([], Actor.scope())
+    for (kind, figure) in e.partial() {
+        for trashed in [false, true] {
+            let found = rows_found(scope, scope, Find { kind: kind.clone(), fields: .Some([figure.clone()]), limit: .Some(2_000), trashed })?
+            for row in found.each<std.json.Value>()? {
+                if !e.opens(uuid(text_of(row.get("id") ?? .Null))?)? { continue }
+                for mark in marks_in(m, std.json.encode(row)) { out.push(mark.text.clone()) }
+            }
+        }
+    }
+    out
 }
 
 /// Every mark that stands in a text. A mark is a word, a number or a day, so only those are looked at.

@@ -4,6 +4,7 @@
 // where they work.
 //
 //     ./start company -- stand/day/arranged.ts        for whoever looks at a Scope that stands. `hurry.ts` does it by itself
+//     bun stand/day/arranged.ts write                 writes arranged.json anew, which the server's own tests read
 //
 // What a company calls its own does not stand here, only what the program itself names.
 type Fields = { fields: string[] | null; title?: string }
@@ -109,7 +110,21 @@ export async function grow() {
   })
 }
 
+/** What it would do in a company where nothing is arranged yet, for a test that has no Scope to ask: a line for each record, and first the mark of this file. */
+async function written() {
+  let made = 0
+  crypto.randomUUID = () => `0a0b0c0d-0000-4000-80ff-${String(made++).padStart(12, "0")}`
+  const companies = Array.from({ length: 7 }, (_, n) => ({ id: `0a0b0c0d-0000-4000-800c-${String(n).padStart(12, "0")}` }))
+  let lines: string[] = []
+  await arrange(async (_, input: any) => (input.changes ? void (lines = input.changes.map((one: object) => JSON.stringify(one))) : { rows: input.kind === "company" ? companies : [] }))
+  const mark = new Bun.CryptoHasher("sha256").update(await Bun.file(import.meta.path).text()).digest("hex")
+  await Bun.write(`${import.meta.dir}/arranged.json`, `{"of":"${mark}","changes":[\n${lines.join(",\n")}\n]}\n`)
+}
+
 if (import.meta.main) {
-  await grow()
-  console.log("The company is arranged as one that has worked with Scope for years.")
+  if (process.argv[2] === "write") await written()
+  else {
+    await grow()
+    console.log("The company is arranged as one that has worked with Scope for years.")
+  }
 }

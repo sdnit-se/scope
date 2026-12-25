@@ -6,7 +6,7 @@
 namespace scope
 
 /// Somebody who asks, and what has come of it.
-priv struct Asker { who: str, by: Actor, shut: Set<str>, seen: Set<str>, faults: Vec<str>, answered: Set<str> }
+pub struct Asker { who: str, by: Actor, shut: Set<str>, seen: Set<str>, faults: Vec<str>, answered: Set<str> }
 
 /// Everybody who can ask: each role alone, an agent and a key, and two that are there for the edges. The book says which
 /// roles there are.
@@ -63,7 +63,7 @@ priv fn answer_to(book: Book, does: str, input: str, by: Actor) -> str needs { D
 }
 
 /// Holds against the marks what somebody was told.
-priv fn Asker.hears(mut a: Asker, m: Marks, what: str, answer: str) {
+pub fn Asker.hears(mut a: Asker, m: Marks, what: str, answer: str) {
     for mark in marks_in(m, answer) {
         let _ = a.seen.insert("${mark.kind}.${mark.field}")
         if a.shut.contains(mark.text) { a.faults.push("$what gives ${mark.kind}.${mark.field} away") }
@@ -93,6 +93,7 @@ priv fn asks_everything(book: Book, m: Marks, who: str, by: Actor) -> Asker need
     by_closed_fields(mut a, book, eyes)?
     behind_the_doors(mut a, book, m)
     as_an_agent(mut a, book, m)
+    as_arranged(mut a, book, m)?
     a
 }
 
@@ -173,12 +174,12 @@ priv fn as_an_agent(mut a: Asker, book: Book, m: Marks) needs { Db, Vault, Outsi
 }
 
 /// Has everything asked as every so-many-th of them. Each part is a test of its own, so that they go side by side.
-priv fn nothing_comes_out(part: u64, invented: bool) needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept, std.test.Asserts }
+priv fn nothing_comes_out(part: u64, in_the_invented: bool) needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept, std.test.Asserts }
     fails { Refusal, host.Refused, stand.Wrong, std.json.Bad, std.sys.IoError, std.Malformed }
 {
     provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
         let book = whole_book()?
-        let m = marked(book)?
+        let m = if in_the_invented { invented(book)? } else { marked(book)? }
         let all = askers()?
         for i in 0..all.len() {
             if i % PARTS != part { continue }
