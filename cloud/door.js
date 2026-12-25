@@ -58,7 +58,7 @@ const met = async (request, env, ctx) => {
   const body = request.body && (await whole(request))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
-  return dressed(answer, await poured(answer, env, ctx))
+  return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
 }
 
 /**
@@ -122,7 +122,8 @@ const candidates = async (env, ctx) => {
 const asked = async (env, ctx, { url, ...ask }, again) => {
   for (const wait of [100, 400, 1500, 0]) {
     try {
-      return await company(env, ctx).fetch(new Request(url, ask))
+      // Where the object leads somebody, such as to Google, is for the browser to follow.
+      return await company(env, ctx).fetch(new Request(url, { ...ask, redirect: "manual" }))
     } catch (e) {
       console.error(JSON.stringify({ msg: "the object did not answer", path: url.pathname, why: e.message, again: again && wait > 0 && !e.overloaded }))
       if (!again || wait === 0 || e.overloaded) return late()
@@ -150,6 +151,13 @@ const dressed = (answer, body = answer.body) => {
   for (const name of [...headers.keys()]) if (name.startsWith(OURS)) headers.delete(name)
   headers.set("strict-transport-security", "max-age=31536000")
   return new Response(body, { status: answer.status, headers })
+}
+
+/** Whoever asks for the head alone hears how much there would be. */
+const measured = (answer) => {
+  const [, start, end] = answer.headers.get(POURS)?.split(" ") ?? [], out = dressed(answer, null)
+  if (end) out.headers.set("content-length", `${end - start}`)
+  return out
 }
 
 /** The part of a file that the object says goes out, `FILE FROM TO`. It lies in R2 in parts, and is passed on without being read here. */
