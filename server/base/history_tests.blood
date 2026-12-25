@@ -226,3 +226,36 @@ test "an answer that is forgotten is refused and not made up, and a call given t
         }
     }
 }
+
+test "a letter that has gone is taken back by nobody, and a sorted form with all that came of it by who may do that" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut, olga) = (website()?, looker()?, olga()?)
+            let letter = write_letter(sven, "Hej")?
+            let wrote = last_call(letter)?
+            // Nobody answers for the form, so nobody is written to about it.
+            let all = Where { all: .Some([]) }
+            let nobody: std.json.Value = decoded(r#"{"owner":null}"#)?
+            let _ = as_scope([Change { kind: "form", fits: .Some(all), set: .Some(nobody) }])?
+            let _ = visit_with(submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa"}"#))?
+            let _ = worked_off()?
+            assert fate(letter)? == "done sent"
+            let form = uuid(Db.ask(sql"SELECT r.uid FROM submission s JOIN record r ON r.id = s.id")?)?
+            let came = Db.ask(sql"""
+                SELECT coalesce(f.uid, a.uid) FROM record r JOIN act a ON a.id = r.made LEFT JOIN act f ON f.id = a.call
+                  WHERE r.id = $form
+                """)?
+            let sorted = last_call(form)?
+            for call in [last_call(letter)?, came.clone(), sorted.clone()] {
+                std.test.assert_msg(undone(rut, call)? != "done", call)
+            }
+            let because = "moved: Something has been done because of this and cannot be taken back by itself."
+            assert undone(olga, wrote)? == because
+            assert undone(olga, last_call(letter)?)? == "moved: This has left Scope, so it cannot be taken back."
+            // A seller may write all of a sorted form but what Scope fills in, so it stays sorted.
+            let people = sql"SELECT group_concat(given, ' ') FROM person"
+            assert undone(sven, sorted)?.contains("filled in by Scope") && Db.ask(people)? == "Åsa"
+            assert undone(olga, sorted)? == "done" && Db.ask(people)? == ""
+        }
+    }
+}
