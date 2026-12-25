@@ -9,8 +9,11 @@ import {
 } from '@/records/inBox';
 import { bringAccent, letterOf } from '@/records/letterOf';
 
-/** As long as something new takes to open on a slow line, where each of several answers takes seconds. */
-const WAITS = 20_000;
+/**
+ * For how many seconds after the last key something new is waited for that does not come. On a slow line each of several answers takes seconds.
+ * Counted from the first key it could run out while somebody writes, and only the rest of it would go into the box.
+ */
+const WAITS = 20;
 
 /** Ctrl and A, by which somebody marks what stands in the field that they have pressed, to write something else. */
 const MARK = 'Mark';
@@ -26,8 +29,9 @@ let typed: (string | Key)[] = [];
 /** What is on its way to open and will be written in. Those that `goesOn` come after another box, so any key is for them. */
 const coming = new Map<
   object,
-  { goesOn: boolean; isText: boolean; wait?: number }
+  { goesOn: boolean; isText: boolean; left: number; end: () => void }
 >();
+let ticks: number | undefined;
 let isGiving = false;
 /** Whether a key is being pressed again here. */
 let isOurs = false;
@@ -205,6 +209,7 @@ const hear = (event: KeyboardEvent) => {
   )
     typed.push(pressed);
   else return;
+  waitOn();
   if (saved) saved = 'within';
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -213,6 +218,7 @@ const hear = (event: KeyboardEvent) => {
 const hearPaste = (event: ClipboardEvent) => {
   if (isWritten(event.target) && typed.length === 0 && !isGiving) return drop();
   typed.push(...(event.clipboardData?.getData('text') ?? '').split(''));
+  waitOn();
   if (saved) saved = 'within';
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -238,12 +244,18 @@ const hearPress = ({ detail, target }: MouseEvent) => {
   if (detail < 2 && !isForIt) drop();
 };
 
-const forget = () => {
-  coming.forEach(({ wait }) => window.clearTimeout(wait));
-  coming.clear();
+const forget = () => coming.clear();
+
+/** While the page stands still no second passes here, since the keys that were pressed in that time are heard only after it. */
+const tick = () => {
+  for (const one of [...coming.values()]) if (--one.left <= 0) one.end();
 };
 
+/** Somebody is still writing. */
+const waitOn = () => coming.forEach((one) => (one.left = Math.max(one.left, WAITS)));
+
 const listen = () => {
+  ticks ??= window.setInterval(tick, 1_000);
   // Those that are there already are not added a second time.
   window.addEventListener('keydown', hear, true);
   window.addEventListener('paste', hearPaste, true);
@@ -254,6 +266,8 @@ const listen = () => {
 const rest = () => {
   if (coming.size > 0 || typed.length > 0 || isGiving) return;
   saved = undefined;
+  window.clearInterval(ticks);
+  ticks = undefined;
   window.removeEventListener('keydown', hear, true);
   window.removeEventListener('paste', hearPaste, true);
   window.removeEventListener('focusin', arrive, true);
@@ -297,7 +311,6 @@ export const keepTyped = (begun = '', goesOn = false, isText = false) => {
     if (!coming.has(one)) return;
     // What was typed for it is for nobody then, unless something else is on its way.
     if (!isGoneOn && coming.size === 1) return drop();
-    window.clearTimeout(coming.get(one)?.wait);
     coming.delete(one);
     setTimeout(() => void give());
   };
@@ -305,7 +318,8 @@ export const keepTyped = (begun = '', goesOn = false, isText = false) => {
   coming.set(one, {
     goesOn,
     isText,
-    wait: goesOn ? undefined : window.setTimeout(end, WAITS),
+    left: goesOn ? Infinity : WAITS,
+    end,
   });
   listen();
 
