@@ -630,10 +630,11 @@ pub fn Field.told(f: Field) -> sql.Query {
         .Link | .Any | .Links if f.open.is_empty() => sql"'null'",
         .Link => sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
         .Any => sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        // CROSS, so that SQLite goes from what leads here to its records. It would rather read all people, since `open` names their kind, to find the four of a company.
         .Links => sql"""
             (SELECT json_object('count', count(*), 'first', json(coalesce(json_group_array(json(one)) FILTER (WHERE nr <= 10), '[]'))) FROM (
               SELECT ${if f.links.is_some() { sql"json_object('id', o.uid, 'name', ${sql.frag(f.called)})" } else { sql"json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})" }} AS one, row_number() OVER (ORDER BY l.key) AS nr
-              FROM json_each(${f.at()}) l JOIN record o ON o.id = l.value WHERE ${sql.frag(f.open)} ORDER BY l.key))
+              FROM json_each(${f.at()}) l CROSS JOIN record o ON o.id = l.value WHERE ${sql.frag(f.open)} ORDER BY l.key))
             """,
         _ => f.kept_as_json(),
     }
