@@ -1,5 +1,5 @@
 import { styled } from '@linaria/react';
-import { type ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { type Kind, type Linked } from 'scope';
 import { AppPath } from 'twenty-shared/types';
@@ -13,6 +13,7 @@ import { isLayoutCustomizationModeEnabledState } from '@/layout-customization/st
 import { RecordShowContainerContextStoreTargetedRecordsEffect } from '@/object-record/record-show/components/RecordShowContainerContextStoreTargetedRecordsEffect';
 import { computeRecordShowComponentInstanceId } from '@/object-record/record-show/utils/computeRecordShowComponentInstanceId';
 import { useKind } from '@/records/kinds';
+import { opened } from '@/records/lately';
 import { Breadcrumb } from '@/records/page/Breadcrumb';
 import { RecordPage } from '@/records/page/RecordPage';
 import { Trashed } from '@/records/page/Trashed';
@@ -57,6 +58,8 @@ const Frame = ({ kind, row, buttons, children }: FrameProps) => {
   );
   const single = word(kind.single ?? kind.words);
   const name = nameOf(kind, row).trim();
+
+  useEffect(() => opened(row.id), [row.id]);
 
   return (
     <CommandMenuComponentInstanceContext.Provider value={{ instanceId }}>

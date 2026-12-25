@@ -3,6 +3,7 @@ import { Provider } from 'jotai';
 import { type PropsWithChildren } from 'react';
 import { Refused, scope } from 'scope';
 
+import { opened } from '@/records/lately';
 import { useSearch } from '@/side-panel/pages/search/hooks/useSearch';
 import { fill } from '@/start/start';
 import {
@@ -21,6 +22,7 @@ const hook = (words: string, only?: string) =>
 const HIT = { id: 'one', kind: 'company', name: 'Fjell Hull' };
 
 beforeEach(async () => {
+  localStorage.clear();
   resetJotaiStore();
   await fill(KNOWN);
 });
@@ -48,7 +50,8 @@ it('shows the latest records until somebody types', async () => {
   );
 });
 
-it('asks once people pause, and only for the kind they chose', async () => {
+it('asks once people pause, only for the kind they chose, and says what they have opened lately', async () => {
+  for (const id of ['this', 'that', 'this']) opened(id);
   const act = jest
     .spyOn(scope, 'act')
     .mockResolvedValue({ answer: { hits: [HIT] } } as never);
@@ -60,6 +63,7 @@ it('asks once people pause, and only for the kind they chose', async () => {
     words: 'fjell',
     kinds: ['company'],
     limit: 30,
+    lately: ['this', 'that'],
   });
   expect(result.current.isLooking).toBe(false);
 });

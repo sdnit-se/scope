@@ -3,6 +3,7 @@ import { type Hit, type Kind, scope, useAnswer } from 'scope';
 import { useDebounce } from 'use-debounce';
 
 import { isInner, kindsState } from '@/records/kinds';
+import { lately } from '@/records/lately';
 
 /** Whose latest records show before anybody has typed. */
 const USUAL = ['person', 'company', 'deal', 'note', 'task'];
@@ -57,6 +58,7 @@ export const useSearch = (
                   words: asked,
                   kinds: kinds.map(({ name }) => name),
                   limit: 30,
+                  lately: lately(),
                 })
               ).answer.hits,
     }),
