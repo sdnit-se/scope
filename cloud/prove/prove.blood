@@ -19,6 +19,8 @@ priv fn ask(text: str, values: Vec<sql.Val> = []) -> str needs { host.Database }
 
 priv fn says(what: str) needs { host.Database, std.sys.Clock } fails { host.Refused } { let _ = ask("INSERT INTO said (at, what) VALUES (?, ?)", [sql.int(now()), sql.text(what)])? }
 
+priv fn body_number(body: [u8]) -> sql.Val { sql.int(std.num.parse_i64(std.text.from_utf8_lossy(body)) ?? 0) }
+
 /// What is due next wakes the program, and nothing when nothing is.
 priv fn next() needs { host.Database, host.Alarm } fails { host.Refused } {
     let due = ask("SELECT CAST(min(due) AS TEXT) FROM job")?
@@ -39,8 +41,16 @@ priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host
             }
             // As many rows as somebody wants, and the copies that there are.
             if path == "/s/rows" {
+                // Links to a later table, to a later row of their own and round in a ring, each of which has to wait for the other when a copy is put back.
+                let _ = ask("CREATE TABLE IF NOT EXISTS listed (id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person (id)) STRICT")?
+                let _ = ask("CREATE TABLE IF NOT EXISTS person (id INTEGER PRIMARY KEY, at INTEGER REFERENCES company (id)) STRICT")?
+                let _ = ask("CREATE TABLE IF NOT EXISTS company (id INTEGER PRIMARY KEY, within INTEGER REFERENCES company (id), chief INTEGER REFERENCES person (id)) STRICT")?
+                let _ = ask("INSERT INTO company (id) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 / 4) SELECT (SELECT coalesce(max(id), 0) FROM company) + i FROM n", [body_number(body)])?
+                let _ = ask("INSERT INTO person SELECT id, id FROM company WHERE id NOT IN (SELECT id FROM person)")?
+                let _ = ask("UPDATE company SET chief = id, within = (SELECT min(c.id) FROM company c WHERE c.id > company.id)")?
+                let _ = ask("INSERT INTO listed (person) SELECT id FROM person")?
                 let _ = ask("CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, name TEXT, note TEXT, amount INTEGER) STRICT")?
-                let _ = ask("INSERT INTO item (name, note, amount) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT 'Company number ' || i, 'A note of some length about what was said, and å, ä and ö', i * 137 FROM n", [sql.int(std.num.parse_i64(std.text.from_utf8_lossy(body)) ?? 0)])?
+                let _ = ask("INSERT INTO item (name, note, amount) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT 'Company number ' || i, 'A note of some length about what was said, and å, ä and ö', i * 137 FROM n", [body_number(body)])?
             }
             if path == "/s/copies" { return page(ask("SELECT json_group_array(json_object('name', name, 'begun', begun, 'ended', ended, 'pages', pages, 'bytes', bytes, 'files', files, 'tried', tried, 'trouble', trouble) ORDER BY id) FROM copy")?) }
             // As if a day had gone.

@@ -94,6 +94,8 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
     needs { host.Database, host.Crypto, host.Alarm, host.Web, Copied, std.sys.Clock, std.sys.Random, host.Settings, std.Log } fails { E }
 {
     match errand.what {
+        // The program would lay itself out in it, and a copy is put into an empty one.
+        .Begun => if is_empty() ?? false { return host.Answer {} },
         .Woken => if due() <= now() { return begun(false) catch { e => { std.Log.error("a copy cannot be begun", [.Str("why", e.said)]); rest(errand)? } } },
         .Outside { job } => if round_of(job) is .Some((round, from)) { return outside(round, job[from..]) },
         .Back { job, got } => if round_of(job) is .Some((round, _)) {
@@ -179,7 +181,7 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
         .Tidy => {
             let last = said("SELECT coalesce(max(tried), 0) || '' FROM copy", [])?
             if now() - (std.num.parse_i64(last) ?? 0) < 7 * DAY { host.Alarm.never(); return .None }
-            (.Trial, "")
+            (.Trial, host.Settings.setting("COPIED") ?? "")
         },
         .Trial => {
             let _ = said("UPDATE copy SET tried = ? WHERE name = ?", [sql.int(now()), sql.text(round.copy)])?
@@ -251,7 +253,7 @@ priv fn keys(place: str) -> Vec<str> needs { host.Web } fails { host.Refused } {
     [one.key.clone() for one in all]
 }
 
-priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
+priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.Crypto, host.Settings } {
     let done: Result<Vec<u8>, host.Refused> = try {
         match round.what {
             .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
@@ -266,6 +268,11 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
                 if !old.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(old)))? }
                 std.bytes.of_str("ok")
             },
+            // On the free plan a whole company written once more would use up the day, and nobody could come in until midnight.
+            .Trial if std.text.from_utf8_lossy(more) == "read" => {
+                read_through(round)?
+                std.bytes.of_str("ok")
+            },
             .Trial => {
                 let place = "object://put-back-${round.copy.lower()}/"
                 let words: Vec<str> = ["put-back", round.copy.clone()]
@@ -278,6 +285,18 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
         }
     }
     host.Answer { body: match move done { .Ok(bytes) => bytes, .Err(e) => std.bytes.of_str("no: ${e.said}") } }
+}
+
+/// Opens every page of a copy and counts its rows.
+priv fn read_through(round: Round) needs { host.Web, host.Crypto, host.Settings } fails { host.Refused } {
+    let (first, rows, whole): (str, Map<u64, u64>, bool) = ("", Map.new(), false)
+    for n in 1..=round.n {
+        let at = name_of(round.copy, n)
+        let page = unsealed(at, asks("GET", "r2://COPIES/$at", [], [])?.body)?
+        if n == 1 { first = page.clone() }
+        whole = seen(mut rows, first, page)?
+    }
+    if !whole { fail host.Refused { why: .Wrong, said: "the last page is missing" } }
 }
 
 /// Files that have come since the last time, each copied once, and those that are gone taken away once nobody can go back to a moment when they
@@ -332,9 +351,11 @@ pub fn due_to_files(here: Vec<str>, there: Vec<str>, marks: Vec<str>, now: i64) 
 
 // ── Putting one back ──
 
+priv fn is_empty() -> bool needs { host.Database } fails { host.Refused } { said("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema m WHERE $OURS) || ''", [])? == "1" }
+
 /// The database has to be empty. What the pages say goes into it as they come, one errand for each.
 priv fn put_back(copy: str) -> host.Answer needs { host.Database } fails { host.Refused } {
-    if said("SELECT count(*) || '' FROM sqlite_schema m WHERE $OURS", [])? != "0" { fail host.Refused { why: .Wrong, said: "There is something in this database already, and a copy is put into an empty one." } }
+    if !is_empty()? { fail host.Refused { why: .Wrong, said: "There is something in this database already, and a copy is put into an empty one." } }
     host.Answer { end: .Outside(job(Round { what: .Fetch, copy: copy.clone(), n: 1 }, [])) }
 }
 

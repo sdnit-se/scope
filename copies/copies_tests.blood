@@ -57,6 +57,50 @@ test "what goes into a copy comes out of it as it was" {
     }
 }
 
+/// Each page goes in by an errand, and that is one transaction.
+priv fn put_as_an_errand(first: str, page: str) -> Option<Vec<Count>> needs { host.Database, sqlite.Around } fails { host.Refused } {
+    sqlite.Around.begins()?
+    let went = try put(first, page)
+    sqlite.Around.ends(went.is_ok())?
+    went?
+}
+
+priv fn asked(all: Vec<str>) needs { host.Database } fails { host.Refused } { for one in all { let _ = said(one, [])? } }
+
+test "links that lead to a later table, to a later row of their own or round in a ring come back, and one that leads nowhere is told of" {
+    provide { Trying } {
+        let (pages, was): (Vec<str>, str) = ([], "")
+        provide { sqlite.Database.File("", "") } {
+            asked([
+                "CREATE TABLE listed (id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person (id)) STRICT",
+                "CREATE TABLE person (id INTEGER PRIMARY KEY, value TEXT, at INTEGER REFERENCES company) STRICT",
+                "CREATE TABLE company (id INTEGER PRIMARY KEY, within INTEGER REFERENCES company (id), chief INTEGER REFERENCES person (id)) STRICT",
+                "INSERT INTO company (id) VALUES (1), (2), (3)", "INSERT INTO person VALUES (1, 'a', 2), (2, NULL, NULL), (3, 'c', 1)",
+                // Each belongs to the one after it, and the last to itself.
+                "UPDATE company SET within = min(id + 1, 3), chief = id", "INSERT INTO listed (person) SELECT id FROM person",
+            ])?
+            was = whole()?
+            pages = copied()?
+        }
+        provide { sqlite.Database.File("", "") } {
+            for one in pages { let _ = put_as_an_errand(pages[0], one)? }
+            assert whole()? == was
+        }
+        let rows: Map<u64, u64> = Map.new()
+        for one in pages { assert seen(mut rows, pages[0], one)? == (one == pages[pages.len() - 1]) }
+        for i in 0u64..3 { assert (rows.get(i) ?? 0) == 3 }
+        rows.insert(1, 2)
+        assert (try seen(mut rows, pages[0], pages[pages.len() - 1])) is .Err(e) && e.said == "person has 2 rows, and had 3 when it was copied"
+
+        let (without, last) = (pages[1].replace("[[3,3]]", "[[3,9]]"), pages[pages.len() - 1].clone())
+        assert without != pages[1]
+        provide { sqlite.Database.File("", "") } {
+            for one in [pages[0].clone(), without] { let _ = put_as_an_errand(pages[0], one)? }
+            assert (try put_as_an_errand(pages[0], last)) is .Err(e) && e.said == "listed cannot be put back: FOREIGN KEY constraint failed"
+        }
+    }
+}
+
 test "a table of many columns, rows of any size and more of them than a page holds" {
     provide { Trying } {
         let (pages, was): (Vec<str>, str) = ([], "")

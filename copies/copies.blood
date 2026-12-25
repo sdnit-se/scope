@@ -149,23 +149,74 @@ priv fn part(table: Table, place: Place) -> (str, Place) needs { host.Database }
     }
 }
 
+/// A column of the table at `place` that leads to another table. `key` is what a row there is found by again, when it is one column.
+@derive(std.Json)
+priv struct Link { place: u64, column: str, leads: str, needed: bool, key: Option<str> }
+
+priv const LINKS: str = """
+    SELECT json_group_array(json_object('place', t.key, 'column', l."from", 'leads', l."table", 'needed', json(iif(c."notnull", 'true', 'false')),
+        'key', (SELECT max(name) FROM pragma_table_xinfo(t.value) WHERE pk > 0 HAVING count(*) = 1)))
+      FROM json_each(?) t, pragma_foreign_key_list(t.value) l, pragma_table_xinfo(t.value) c WHERE c.name = l."from"
+    """
+
+/// In which order rows go in, since SQLite takes none that leads to one that is not there. The tables come as they were made, so a link can lead to a later
+/// one, or to a later row of its own table. It is left empty then, and filled in when everything is there. Where it may not be empty, the whole table waits.
+///
+/// SQLite could also be told to ask at the end only. But as long as one link is open it goes through all that lead to a table for each row of that table.
+priv struct Order { all: First, links: Vec<Link>, waits: Vec<bool> }
+
+priv fn order(all: First) -> Order needs { host.Database } fails { host.Refused } {
+    let links: Vec<Link> = read(said(LINKS, [sql.text(std.json.encode([one.name.clone() for one in all.tables]))])?)?
+    let it = Order { all: all.clone(), links, waits: [false for _ in all.tables] }
+    let more = true
+    while more {
+        more = false
+        for link in it.links { if !it.waits[link.place] && link.may_not_be_empty() && it.comes_later(link) { it.waits[link.place] = true; more = true } }
+    }
+    it
+}
+
+priv fn Link.may_not_be_empty(link: Link) -> bool { link.needed || link.key.is_none() }
+
+priv fn Order.place_of(it: Order, table: str) -> u64 { place_in([one.name.clone() for one in it.all.tables], table) }
+
+priv fn place_in(names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    names.len()
+}
+
+priv fn Order.comes_later(it: Order, link: Link) -> bool { let to = it.place_of(link.leads); to >= link.place || it.waits[to] }
+
+/// The links of a table that are filled in at the end.
+priv fn Order.filled_later(it: Order, place: u64) -> Vec<Link> { [link.clone() for link in it.links if link.place == place && !link.may_not_be_empty() && it.comes_later(link)] }
+
+/// Whole rows that wait, and links that do.
+priv const LATER_ROWS: str = "CREATE TABLE put_later (place INTEGER NOT NULL, value TEXT NOT NULL) STRICT"
+priv const LATER_LINKS: str = "CREATE TABLE put_link (place INTEGER, column TEXT, row ANY, leads ANY, PRIMARY KEY (place, column, row)) STRICT, WITHOUT ROWID"
+
 /// Puts a page into a database that was empty when the first one came. `first` is that first page again. After the last one it says how many rows there
 /// are of each table, and that there should be so many.
 pub fn put(first: str, page: str) -> Option<Vec<Count>> needs { host.Database } fails { host.Refused } {
     let all: First = read(first)?
     if page.starts_with("{\"scope\"") {
         for one in all.tables { let _ = said(one.sql, [])? }
+        for one in [LATER_ROWS, LATER_LINKS] { let _ = said(one, [])? }
         return .None
     }
+    let it = order(all)?
     if page.starts_with("{\"rows\"") {
         let which: Vec<u64> = read(said("SELECT json_group_array(value ->> 0) FROM json_each(?, '$$.rows')", [sql.text(page)])?)?
         for i in 0..which.len() {
-            if which[i] >= all.tables.len() { fail host.Refused { why: .Wrong, said: "a page is of a table that the first one does not know" } }
-            laid(all.tables[which[i]], i, page)?
+            let place = which[i]
+            if place >= all.tables.len() { fail host.Refused { why: .Wrong, said: "a page is of a table that the first one does not know" } }
+            // What stands first is which table it is.
+            let rows = "FROM json_each(?1, '$$.rows[$i]') one WHERE key > 0"
+            if it.waits[place] { let _ = said("INSERT INTO put_later SELECT $place, one.value $rows", [sql.text(page)])? } else { it.laid(place, rows, page)? }
         }
         return .None
     }
     let last: Last = read(page)?
+    it.the_rest_laid()?
     for one in all.afterwards { let _ = said(one, [])? }
     for one in last.counts {
         let there = said("SELECT count(*) || '' FROM ${quoted(one.table)}", [])?
@@ -174,16 +225,71 @@ pub fn put(first: str, page: str) -> Option<Vec<Count>> needs { host.Database } 
     .Some(last.counts)
 }
 
-/// Puts in the rows that stand at this place in a page.
-priv fn laid(table: Table, i: u64, page: str) needs { host.Database } fails { host.Refused } {
-    let (names, values): (Vec<str>, Vec<str>) = ([], [])
-    for n in 0..table.columns.len() {
-        // Always from the row itself, which SQLite then reads once and not anew for each column.
-        let place = "[${n / GROUP}][${n % GROUP}]"
-        names.push(quoted(table.columns[n].name))
-        let value = "value ->> '$$$place'"
-        values.push(if table.columns[n].loose { "iif(json_type(value, '$$$place') = 'object', unhex(value ->> '$$$place.hex'), $value)" } else { value })
+/// Column `n` of the row `one`, always from the row itself, which SQLite then reads once and not anew for each column.
+priv fn value(n: u64) -> str { "one.value ->> '$$[${n / GROUP}][${n % GROUP}]'" }
+
+/// Puts these rows into their table, but for the links to something later, which are written down. `rows` may ask for the page by `?1`.
+priv fn Order.laid(it: Order, place: u64, rows: str, page: str) needs { host.Database } fails { host.Refused } {
+    let (table, later) = (it.all.tables[place].clone(), it.filled_later(place))
+    for link in later {
+        let (leads, key) = (value(table.column(link.column)), value(table.column(link.key ?? "")))
+        let _ = said("INSERT INTO put_link SELECT $place, ?2, $key, $leads $rows AND $leads IS NOT NULL", [sql.text(page), sql.text(link.column)])?
     }
-    // What stands first is which table it is.
-    let _ = said("INSERT INTO ${quoted(table.name)} (${std.text.join(names, ", ")}) SELECT ${std.text.join(values, ", ")} FROM json_each(?, '$$.rows[$i]') WHERE key > 0", [sql.text(page)])?
+    let (names, all): (Vec<str>, Vec<str>) = ([], [])
+    for n in 0..table.columns.len() {
+        let (one, at) = (table.columns[n].clone(), "$$[${n / GROUP}][${n % GROUP}]")
+        names.push(quoted(one.name))
+        all.push(if later.any({ link => link.column == one.name }) { "NULL" } else if one.loose { "iif(json_type(one.value, '$at') = 'object', unhex(one.value ->> '$at.hex'), ${value(n)})" } else { value(n) })
+    }
+    // SQLite wants to be given what it is not asked for either.
+    let _ = said("INSERT INTO ${quoted(table.name)} (${std.text.join(names, ", ")}) SELECT ${std.text.join(all, ", ")} $rows AND ?1 = ?1", [sql.text(page)]) catch { e => fail not_back(table.name, e) }
+}
+
+priv fn Table.column(table: Table, name: str) -> u64 { place_in([one.name.clone() for one in table.columns], name) }
+
+priv fn Order.the_rest_laid(it: Order) needs { host.Database } fails { host.Refused } {
+    let left = [i for i in 0..it.waits.len() if it.waits[i]]
+    while !left.is_empty() {
+        let ready = [i for i in left if !it.links.any({ link => link.place == i && link.may_not_be_empty() && link.leads != it.all.tables[i].name && left.contains(it.place_of(link.leads)) })]
+        if ready.is_empty() { fail host.Refused { why: .Wrong, said: "${it.all.tables[left[0]].name} cannot be put back before another table, nor that one before it" } }
+        for i in ready { it.laid(i, "FROM put_later one WHERE place = $i", "")? }
+        left = [i for i in left if !ready.contains(i)]
+    }
+    for place in 0..it.all.tables.len() {
+        let table = it.all.tables[place].name.clone()
+        for link in it.filled_later(place) {
+            let _ = said("""
+                UPDATE ${quoted(table)} SET ${quoted(link.column)} = put_link.leads FROM put_link
+                WHERE put_link.place = $place AND put_link.column = ? AND ${quoted(table)}.${quoted(link.key ?? "")} = put_link.row
+                """, [sql.text(link.column)]) catch { e => fail not_back(table, e) }
+        }
+    }
+    for one in ["put_later", "put_link"] { let _ = said("DROP TABLE $one", [])? }
+}
+
+priv fn not_back(table: str, e: host.Refused) -> host.Refused { host.Refused { why: e.why, said: "$table cannot be put back: ${e.said}" } }
+
+/// Reads the next page of a copy without laying it anywhere, and counts its rows in `rows`, by their table. Says after the last page that all were there.
+pub fn seen(mut rows: Map<u64, u64>, first: str, page: str) -> bool fails { host.Refused } {
+    if page.starts_with("{\"rows\"") {
+        seen_rows(mut rows, page) catch { e => fail host.Refused { why: .Wrong, said: "a copy cannot be read: ${e.format()}" } }
+        return false
+    }
+    if page.starts_with("{\"scope\"") { return false }
+    let (all, last): (First, Last) = (read(first)?, read(page)?)
+    for i in 0..last.counts.len() {
+        let there = rows.get(i) ?? 0
+        if there != last.counts[i].rows { fail host.Refused { why: .Wrong, said: "${last.counts[i].table} has $there rows, and had ${last.counts[i].rows} when it was copied" } }
+    }
+    last.counts.len() == all.tables.len()
+}
+
+priv fn seen_rows(mut rows: Map<u64, u64>, page: str) fails { std.json.Bad } {
+    let tables = std.json.Cursor.new(page).field("rows")?
+    while tables.next_elem()? is .Some(some) {
+        let (one, count) = (some, 0u64)
+        let table = (one.next_elem()? ?? fail std.json.Bad { at: 0, expected: "a table", found: .Missing }).as_u64()?
+        while one.next_elem()? is .Some(_) { count += 1 }
+        rows.insert(table, (rows.get(table) ?? 0) + count)
+    }
 }

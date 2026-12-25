@@ -45,7 +45,7 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, free,
     // A domain that is in the same account gets its entry and its certificate by itself.
     ...(hostname.endsWith(".workers.dev") ? { workersDev: true } : { workersDev: false, domains: [hostname] }), previewUrls: false,
     env: {
-      ASSETS: { type: "assets" }, ...(files && { FILES: bucket("files"), COPIES: bucket("copies"), COPIED: text("yes") }),
+      ASSETS: { type: "assets" }, ...(files && { FILES: bucket("files"), COPIES: bucket("copies"), COPIED: text(free ? "read" : "yes") }),
       // One office has one address, and somebody who works makes some ten calls in a second at the most.
       EACH: limit(1, 3_000),
       // The pictures in a mailing are all fetched from a few addresses of Google's.

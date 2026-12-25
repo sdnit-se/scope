@@ -7,15 +7,18 @@ import { started } from "../local.ts"
 
 const [name, many = "40000"] = process.argv.slice(2), cloud = `${import.meta.dir}/..`, dir = mkdtempSync(`${tmpdir()}/copies-`)
 let failed = 0, said = "", address: string, headers: Record<string, string> = {}, ends = async () => {}
+const begins = async (free: boolean) => {
+  laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company", free }, "one", `${dir}/front`, Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
+  const it = await started(dir, { secrets: { SCOPE_SECRET: "a word for trials that is long enough" }, says: (line) => (said += line) })
+  address = it.address; ends = it.ends
+}
 const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) failed++; console.log(holds ? "ok  " : "FAIL", what, holds ? "" : JSON.stringify(more)) }
 if (name) {
   const it = JSON.parse(readFileSync(`${process.env.XDG_CONFIG_HOME ?? `${process.env.HOME}/.config`}/scope/${name}.json`, "utf8"))
   address = it.address; headers = { "x-gate": it.secrets.GATE ?? "" }
 } else {
   mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "")
-  laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company" }, "one", `${dir}/front`, Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
-  const it = await started(dir, { secrets: { SCOPE_SECRET: "a word for trials that is long enough" }, says: (line) => (said += line) })
-  address = it.address; ends = it.ends
+  await begins(false)
 }
 type Copy = { name: string; begun: number; ended: number | null; pages: number; bytes: number; files: number; tried: number | null; trouble: string | null }
 const ask = async <T>(path: string, body = ""): Promise<T> => { const got = await fetch(`${address}/s/${path}`, { method: "POST", body, headers }), text = await got.text(); try { return JSON.parse(text) } catch { throw new Error(`${path}: ${got.status} ${text}`) } }
@@ -47,6 +50,12 @@ try {
   const many_days = await ask<Copy[]>("copies")
   is("one is made for each day", many_days.length === before + 10 && many_days.every((one) => one.ended && !one.trouble), many_days)
   is("a week later one is put back again", many_days.filter((one) => one.tried).length >= 1, many_days)
+
+  if (!name) {
+    await ends(); await begins(true); await ask("rows", many); await fetch(`${address}/healthz`)
+    const [read] = await until((all) => all.length && (all[0]!.tried || all[0]!.trouble), 120)
+    is("on the free plan it is only read, page after page, since to write it all once more would use up the day", read?.tried && !read.trouble && !said.includes("put-back"), read)
+  }
 } catch (e) { failed++; console.log("FAIL", e) } finally { if (failed) console.log(said.slice(-3_000)); await ends(); rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} did not hold` : "all of it holds")
 process.exit(failed ? 1 : 0)
