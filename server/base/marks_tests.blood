@@ -69,7 +69,9 @@ priv const NOT_MARKED: Vec<str> = ["kind", "field", "role", "rights", "holds", "
 /// been written twice, so that history has marks too that stand nowhere else.
 priv fn marked(book: Book) -> Marks needs { Db, Vault, Outside } fails { Refusal } {
     let m = Marks { ids: Map.new(), all: [], by_text: Map.new() }
-    for id in [olga()?.member, hired("Mona", [])?.member, hired("Mina", [])?.member] { if id is .Some(one) { m.has("member", one) } }
+    for id in [olga()?.member, hired("Mona", [])?.member, hired("Mina", [])?.member] {
+        if id is .Some(one) { m.has("member", one) }
+    }
     let kinds = in_turn(shapes(Actor.scope())?.filter { kind => !NOT_MARKED.contains(kind.name) })?
     for round in 0u64..3 { for kind in kinds { made_with_marks(mut m, book, kind, round)? } }
     works_out_marked(mut m)?
@@ -83,7 +85,11 @@ priv fn values_marked(mut m: Marks, kind: Kind, id: Id, again: bool) -> Vec<(str
         if field.common || field.reads.is_some() || again && field.fixed { continue }
         let .Some((value, text)) = value_with(field, m.all.len()) else { continue }
         out.push((field.name.clone(), value))
-        m.add(Mark { text, record: id, kind: kind.name.clone(), field: field.name.clone(), secret: field.holds is .Secret })
+        m.add(
+            Mark {
+                text, record: id, kind: kind.name.clone(), field: field.name.clone(), secret: field.holds is .Secret,
+            }
+        )
     }
     out
 }
@@ -126,17 +132,26 @@ priv fn works_out_marked(mut m: Marks) needs { Db } fails { Refusal } {
         """)?
     for table in once_each([one.table.clone() for one in columns]) {
         for kind in shapes(Actor.scope())? {
-            let figures = [f.clone() for f in kind.fields if f.reads.is_some() && !f.common && (f.formula ?? "").contains(table)]
+            let figures = [
+                f.clone()
+                for f in kind.fields
+                if f.reads.is_some() && !f.common && (f.formula ?? "").contains(table)
+            ]
             if figures.is_empty() { continue }
             for id in m.of(kind.name).slice(0, std.num.min(2, m.of(kind.name).len())) {
                 let (names, values): (Vec<sql.Query>, Vec<sql.Query>) = ([sql"id"], [sql"$id"])
                 for one in columns {
                     if one.table != table { continue }
                     names.push(sql.ident(one.name))
-                    values.push(kept_with_mark(mut m, one, figures, id) catch { e => { let _ = dbg("$table.${one.name}: ${said_no(e)}"); fail e.clone() } })
+                    values.push(
+                        kept_with_mark(mut m, one, figures, id) catch {
+                            e => { let _ = dbg("$table.${one.name}: ${said_no(e)}"); fail e.clone() }
+                        }
+                    )
                 }
                 as_a_call({ => try Db.ask(sql"""
-                    INSERT OR IGNORE INTO ${sql.ident(table)} (${sql.join_queries(names, ", ")}) VALUES (${sql.join_queries(values, ", ")})
+                    INSERT OR IGNORE INTO ${sql.ident(table)} (${sql.join_queries(names, ", ")})
+                    VALUES (${sql.join_queries(values, ", ")})
                     """) }) catch { e => { let _ = dbg("$table: ${said_no(e)}"); fail e.clone() } }
             }
         }
@@ -152,7 +167,10 @@ priv fn kept_with_mark(mut m: Marks, one: ColumnKept, figures: Vec<Field>, id: I
     if one.name.ends_with("_in") { return sql"'SEK'" }
     // The figure that gives the column whole tells what stands there, and not one that takes something out of it.
     let whole = figures.find_index { f => (f.formula ?? "").contains(".${one.name} FROM") }
-    let part = figures.find_index { f => (f.holds is .Money | .Number | .Flag) == (one.type != "TEXT") && ((f.formula ?? "").contains(".${one.name}") || (f.formula ?? "").contains("\"${one.name}\"")) }
+    let part = figures.find_index { f =>
+        let (formula, is_number): (str, bool) = ((f.formula ?? "").clone(), f.holds is .Money | .Number | .Flag)
+        is_number == (one.type != "TEXT") && (formula.contains(".${one.name}") || formula.contains("\"${one.name}\""))
+    }
     let shows = if whole.is_some() { whole } else { part }
     let plain = Field.plain(one.name, one.name, if one.type == "TEXT" { .Text } else { .Number })
     let field = if shows is .Some(at) { Field { name: "it", choices: .None, ..figures[at].clone() } } else { plain }
@@ -186,21 +204,25 @@ priv fn eyes_of(by: Actor) -> Eyes needs { Db } fails { Refusal } {
     Eyes { by: by.clone(), sights: sights(shape, by), shape, known: Map.new() }
 }
 
-/// Whether somebody may see a record at all: they see its kind, it is nobody else's, and they may see all that it is seen
-/// with, however long that way is. It goes by nothing that the server goes by but the rights.
+/// Whether somebody may see a record at all: they see its kind, it is nobody else's, and they may see all that it is
+/// seen with, however long that way is. It goes by nothing that the server goes by but the rights.
 pub fn Eyes.opens(mut e: Eyes, id: Id) -> bool needs { Db } fails { Refusal } {
     if e.known.lookup("$id") is .Some(said) { return said }
     let name = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
     let kind = e.shape.kinds[e.shape.kinds.find_index({ one => one.name == name }) ?? return false].clone()
-    let open = e.sights.any { one => one.kind == name }
+    let (open, table) = (e.sights.any({ one => one.kind == name }), sql.ident("${name}_all"))
     if open && kind.mine is .Some(mine) {
-        let whose = Db.ask(sql"SELECT r.uid FROM ${sql.ident("${name}_all")} t JOIN record r ON r.id = t.${sql.ident(mine)} WHERE t.id = $id")?
+        let whose = Db.ask(
+            sql"SELECT r.uid FROM $table t JOIN record r ON r.id = t.${sql.ident(mine)} WHERE t.id = $id"
+        )?
         open = whose.is_empty() || e.by.member is .Some(me) && whose == "$me"
     }
     if open {
         let ends: Vec<Id> = []
         for end in kind.on() {
-            let there = Db.ask(sql"SELECT r.uid FROM ${sql.ident("${name}_all")} t JOIN record r ON r.id = t.${sql.ident(end)} WHERE t.id = $id")?
+            let there = Db.ask(
+                sql"SELECT r.uid FROM $table t JOIN record r ON r.id = t.${sql.ident(end)} WHERE t.id = $id"
+            )?
             if there.is_empty() { open = false } else { ends.push(uuid(there)?) }
         }
         for end in ends { open = open && e.opens(end)? }
@@ -218,7 +240,9 @@ pub fn Eyes.shut(mut e: Eyes, m: Marks) -> Set<str> needs { Db } fails { Refusal
             let kind = e.sights.find_index { one => one.kind == mark.kind }
             let is_kind = e.shape.kinds.any { one => one.name == mark.kind }
             let read = Read { table: mark.kind.clone(), column: mark.field.clone(), within: "" }
-            let said = if is_kind { kind is .Some(at) && e.sights[at].sees.contains(mark.field) } else { a_figure_shows(e.by, read)? }
+            let said = if !is_kind { a_figure_shows(e.by, read)? } else {
+                kind is .Some(at) && e.sights[at].sees.contains(mark.field)
+            }
             shown.insert(path, said)
             said
         }
@@ -239,12 +263,15 @@ pub fn Eyes.partial(e: Eyes) -> Vec<(str, str)> {
     ]
 }
 
-/// The marks that such a figure shows on a record that somebody may see. No other record's, and none that stood there before.
+/// The marks that such a figure shows on a record that somebody may see. No other record's, and none that stood there
+/// before.
 pub fn Eyes.told_in_part(mut e: Eyes, m: Marks) -> Vec<str> needs { Db } fails { Refusal } {
     let (out, scope): (Vec<str>, Actor) = ([], Actor.scope())
     for (kind, figure) in e.partial() {
         for trashed in [false, true] {
-            let found = rows_found(scope, scope, Find { kind: kind.clone(), fields: .Some([figure.clone()]), limit: .Some(2_000), trashed })?
+            let found = rows_found(
+                scope, scope, Find { kind: kind.clone(), fields: .Some([figure.clone()]), limit: .Some(2_000), trashed }
+            )?
             for row in found.each<std.json.Value>()? {
                 if !e.opens(uuid(text_of(row.get("id") ?? .Null))?)? { continue }
                 for mark in marks_in(m, std.json.encode(row)) { out.push(mark.text.clone()) }

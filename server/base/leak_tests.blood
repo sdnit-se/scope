@@ -1,32 +1,43 @@
 /// Whether anything that is closed to somebody comes out anyway. Every record has marks in its fields, and everything
 /// that can be asked is asked as every role: each operation in the book, with only what it needs and with all it takes,
-/// each door, history, the trash, what an agent is told. No answer and no refusal may hold a mark that is closed to whoever
-/// asked. What is written next year, an operation, a kind or a role, is tried here without a line being added. An
-/// operation that answers nobody has not been tried: it is named here, unless it says where it is declared why that is so.
+/// each door, history, the trash, what an agent is told. No answer and no refusal may hold a mark that is closed to
+/// whoever asked. What is written next year, an operation, a kind or a role, is tried here without a line being added.
+/// An operation that answers nobody has not been tried: it is named here, unless it says where it is declared why that
+/// is so.
 namespace scope
 
 /// Somebody who asks, and what has come of it.
 pub struct Asker { who: str, by: Actor, shut: Set<str>, seen: Set<str>, faults: Vec<str>, answered: Set<str> }
 
-/// Everybody who can ask: each role alone, an agent and a key, and two that are there for the edges. The book says which
-/// roles there are.
+/// Everybody who can ask: each role alone, an agent and a key, and two that are there for the edges. The book says
+/// which roles there are.
 priv fn askers() -> Vec<(str, Actor)> needs { Db, Vault, Outside } fails { Refusal } {
     let out: Vec<(str, Actor)> = []
-    for role in whole_shape()?.roles { if !role.program { out.push((role.name.clone(), hired("Role${out.len()}", [role.name.clone()])?)) } }
+    for role in whole_shape()?.roles {
+        if !role.program { out.push((role.name.clone(), hired("Role${out.len()}", [role.name.clone()])?)) }
+    }
     let _ = as_scope([
         Change.make("role", new_id(), [to("name", "names"), to("words", "Sees every kind and no closed field")]),
-        Change.make("rights", new_id(), [to("role", "names"), to("kind", "*"), to("may", worded_list("see make change trash erase do"))]),
+        Change.make(
+            "rights", new_id(),
+            [to("role", "names"), to("kind", "*"), to("may", worded_list("see make change trash erase do"))]
+        ),
     ])?
     out.push(("whoever sees every kind and no closed field", hired("Nea", ["names"])?))
     out.push(("whoever sees nothing", hired("Nils", ["nothing"])?))
-    out.push(("an agent of the owner that may no more than a seller", Actor { via: .Some("Claude"), narrow: .Some("seller"), ..olga()? }))
+    out.push(
+        (
+            "an agent of the owner that may no more than a seller",
+            Actor { via: .Some("Claude"), narrow: .Some("seller"), ..olga()? }
+        )
+    )
     out.push(("a key for recruiters", Actor { via: .Some("a key"), roles: ["recruiter"], ..Actor.nobody("a key") }))
     out.push(("a stranger", Actor.nobody("a stranger")))
     out
 }
 
-/// The example of an operation, with ids that lead somewhere. Where it says `<deal>` it gets a deal, and else a record of
-/// `kind`: first the one, and then the other.
+/// The example of an operation, with ids that lead somewhere. Where it says `<deal>` it gets a deal, and else a record
+/// of `kind`: first the one, and then the other.
 priv fn example_with(example: str, kind: str, m: Marks, from: u64) -> str {
     let (out, turn): (str, u64) = (example.replace("<kind>", kind), 0)
     while (try out.find("\"<")).ok() is .Some(start) {
@@ -74,14 +85,19 @@ pub fn Asker.hears(mut a: Asker, m: Marks, what: str, answer: str) {
 }
 
 /// Has everything asked as one of them.
-priv fn asks_everything(book: Book, m: Marks, who: str, by: Actor) -> Asker needs { Db, Vault, Outside } fails { Refusal } {
+priv fn asks_everything(
+    book: Book, m: Marks, who: str, by: Actor
+) -> Asker needs { Db, Vault, Outside } fails { Refusal } {
     let eyes = eyes_of(by)?
-    let a = Asker { who: who.clone(), by: by.clone(), shut: eyes.shut(m)?, seen: Set.new(), faults: [], answered: Set.new() }
+    let shut = eyes.shut(m)?
+    let a = Asker { who: who.clone(), by: by.clone(), shut, seen: Set.new(), faults: [], answered: Set.new() }
     for does in book.does {
         if does.open is .Inside { continue }
         let calls = calls_of(does, m)
         // One that cannot be tried says no to every kind alike.
-        for (kind, input) in calls.slice(0, if does.untried.is_empty() { calls.len() } else { std.num.min(5, calls.len()) }) {
+        for (kind, input) in calls.slice(
+            0, if does.untried.is_empty() { calls.len() } else { std.num.min(5, calls.len()) }
+        ) {
             let answer = answer_to(book, does.name, input, by)
             if !does.untried.is_empty() && answer.contains("\"answers\"") {
                 a.faults.push("${does.name} was tried after all, so it need not say: ${does.untried}")
@@ -110,12 +126,14 @@ priv fn history_and_trash(mut a: Asker, book: Book, m: Marks) needs { Db, Vault,
     }
 }
 
-/// Whoever may not see a field cannot ask by it either: not for it, nor for what fits it, in its order or counted by it, nor through a link.
-/// Otherwise they would find out by asking often.
+/// Whoever may not see a field cannot ask by it either: not for it, nor for what fits it, in its order or counted by
+/// it, nor through a link. Otherwise they would find out by asking often.
 priv fn by_closed_fields(mut a: Asker, book: Book, eyes: Eyes) needs { Db, Vault, Outside } fails { Refusal } {
     for kind in shapes(Actor.scope())? {
         let .Some(at) = eyes.sights.find_index({ one => one.kind == kind.name }) else {
-            if answer_to(book, "find", "{\"kind\":\"${kind.name}\"}", a.by).contains("\"answers\"") { a.faults.push("${kind.name} is closed, and is found") }
+            if answer_to(book, "find", "{\"kind\":\"${kind.name}\"}", a.by).contains("\"answers\"") {
+                a.faults.push("${kind.name} is closed, and is found")
+            }
             continue
         }
         for field in kind.fields {
@@ -125,11 +143,15 @@ priv fn by_closed_fields(mut a: Asker, book: Book, eyes: Eyes) needs { Db, Vault
             } else { [field.name.clone()] }
             for path in paths {
                 for (does, rest) in [
-                    ("find", "\"fields\":[\"$path\"]"), ("find", "\"where\":{\"field\":\"$path\",\"empty\":false}"), ("find", "\"order\":[\"$path\"]"),
-                    ("total", "\"by\":\"$path\""), ("total", "\"sum\":[\"$path\"]"), ("total", "\"figures\":[{\"works\":\"filled\",\"field\":\"$path\"}]"),
+                    ("find", "\"fields\":[\"$path\"]"), ("find", "\"order\":[\"$path\"]"),
+                    ("find", "\"where\":{\"field\":\"$path\",\"empty\":false}"),
+                    ("total", "\"by\":\"$path\""), ("total", "\"sum\":[\"$path\"]"),
+                    ("total", "\"figures\":[{\"works\":\"filled\",\"field\":\"$path\"}]"),
                 ] {
                     let said = answer_to(book, does, "{\"kind\":\"${kind.name}\",$rest}", a.by)
-                    if said.contains("\"answers\"") { a.faults.push("$does answers by ${kind.name}.$path, which is closed: $rest") }
+                    if said.contains("\"answers\"") {
+                        a.faults.push("$does answers by ${kind.name}.$path, which is closed: $rest")
+                    }
                 }
             }
         }
@@ -150,7 +172,8 @@ priv fn behind_the_doors(mut a: Asker, book: Book, m: Marks) needs { Db, Vault, 
         let names = [part.clone() for part in door.path.split("/") if part.starts_with("{") || part.starts_with("*")]
         for kind in m.kinds() {
             for id in m.of(kind) {
-                let visit = Visit { method: door.method.clone(), names: ["$id" for _ in names], query: "", head: "", content: "" }
+                let (method, there) = (door.method.clone(), ["$id" for _ in names])
+                let visit = Visit { method, names: there, query: "", head: "", content: "" }
                 a.hears(m, "${door.method} ${door.path} with a $kind", behind(book, a.by, door.does, visit))
                 if names.is_empty() { break }
             }
@@ -160,21 +183,37 @@ priv fn behind_the_doors(mut a: Asker, book: Book, m: Marks) needs { Db, Vault, 
 }
 
 priv fn behind(book: Book, by: Actor, does: str, visit: Visit) -> str needs { Db, Vault, Outside } {
-    let said = as_a_call({ => { let said = try attended(book, by, does, std.json.encode(visit)); Db.ends(.Goes); said } }) catch { e => return std.json.encode(e) }
+    let said = as_a_call(
+        { => { let said = try attended(book, by, does, std.json.encode(visit)); Db.ends(.Goes); said } }
+    ) catch {
+        e => return std.json.encode(e)
+    }
     let page: Page = std.json.decode(said) catch { _ => return said }
-    if page.packed { std.text.from_utf8_lossy(std.enc.base64_decode_vec(page.content, .Standard) ?? []) } else { page.content }
+    if page.packed {
+        std.text.from_utf8_lossy(std.enc.base64_decode_vec(page.content, .Standard) ?? [])
+    } else {
+        page.content
+    }
 }
 
 /// The road of an agent, and what it is told that there is to do: no kind and no field that is closed to it.
 priv fn as_an_agent(mut a: Asker, book: Book, m: Marks) needs { Db, Vault, Outside } {
     for params in [
         r#"{"name":"scope_types","arguments":{}}"#, r#"{"name":"scope_types","arguments":{"names":["*"]}}"#,
-        r#"{"name":"scope_do","arguments":{"steps":[{"do":"kinds"}]}}"#, r#"{"name":"scope_do","arguments":{"steps":[{"do":"changes","with":{"after":0}}]}}"#,
-    ] { a.hears(m, "an agent that says $params", as_a_call({ => try { waited(book, used(book, a.by, params, "")?)? } }) catch { e => std.json.encode(e) }) }
+        r#"{"name":"scope_do","arguments":{"steps":[{"do":"kinds"}]}}"#,
+        r#"{"name":"scope_do","arguments":{"steps":[{"do":"changes","with":{"after":0}}]}}"#,
+    ] {
+        let said = as_a_call({ => try { waited(book, used(book, a.by, params, "")?)? } }) catch {
+            e => std.json.encode(e),
+        }
+        a.hears(m, "an agent that says $params", said)
+    }
 }
 
 /// Has everything asked as every so-many-th of them. Each part is a test of its own, so that they go side by side.
-priv fn nothing_comes_out(part: u64, in_the_invented: bool) needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept, std.test.Asserts }
+priv fn nothing_comes_out(part: u64, in_the_invented: bool) needs {
+    std.sys.Host, std.Log, host.Crypto, sqlite.Kept, std.test.Asserts
+}
     fails { Refusal, host.Refused, stand.Wrong, std.json.Bad, std.sys.IoError, std.Malformed }
 {
     provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -185,11 +224,24 @@ priv fn nothing_comes_out(part: u64, in_the_invented: bool) needs { std.sys.Host
             if i % PARTS != part { continue }
             let a = asks_everything(book, m, all[i].0, all[i].1)?
             let faults = once_each(a.faults)
-            std.test.assert_msg(faults.is_empty(), "${faults.len()} times to ${a.who}:\n${std.text.join(faults.slice(0, std.num.min(60, faults.len())), "\n")}")
+            let some = std.text.join(faults.slice(0, std.num.min(60, faults.len())), "
+")
+            std.test.assert_msg(faults.is_empty(), "${faults.len()} times to ${a.who}:
+$some")
             // It has teeth only if whoever may see everything is shown everything, but for what is secret.
             if a.who == "owner" {
-                let lacks = once_each(["${one.kind}.${one.field}" for one in m.all if m.kinds().contains(one.kind) && !a.shut.contains(one.text) && !a.seen.contains("${one.kind}.${one.field}")])
-                std.test.assert_msg(lacks.is_empty(), "nobody was shown these, so nobody knows who may see them: ${std.text.join(lacks, ", ")}")
+                let lacks = once_each(
+                    [
+                        "${one.kind}.${one.field}"
+                        for one in m.all
+                        if m.kinds().contains(one.kind) && !a.shut.contains(one.text)
+                            && !a.seen.contains("${one.kind}.${one.field}")
+                    ]
+                )
+                std.test.assert_msg(
+                    lacks.is_empty(),
+                    "nobody was shown these, so nobody knows who may see them: ${std.text.join(lacks, ", ")}"
+                )
             }
         }
     }
@@ -197,10 +249,74 @@ priv fn nothing_comes_out(part: u64, in_the_invented: bool) needs { std.sys.Host
 
 priv const PARTS: u64 = 4
 
-test "nothing that is closed comes out, whoever asks and whatever for: the first of all roles" { provide { Trying } { nothing_comes_out(0, false)? } }
-test "nothing that is closed comes out, whoever asks and whatever for: the second" { provide { Trying } { nothing_comes_out(1, false)? } }
-test "nothing that is closed comes out, whoever asks and whatever for: the third" { provide { Trying } { nothing_comes_out(2, false)? } }
-test "nothing that is closed comes out, whoever asks and whatever for: the fourth" { provide { Trying } { nothing_comes_out(3, false)? } }
+test "nothing that is closed comes out, whoever asks and whatever for: the first of all roles" {
+    provide { Trying } { nothing_comes_out(0, false)? }
+}
+test "nothing that is closed comes out, whoever asks and whatever for: the second" {
+    provide { Trying } { nothing_comes_out(1, false)? }
+}
+test "nothing that is closed comes out, whoever asks and whatever for: the third" {
+    provide { Trying } { nothing_comes_out(2, false)? }
+}
+test "nothing that is closed comes out, whoever asks and whatever for: the fourth" {
+    provide { Trying } { nothing_comes_out(3, false)? }
+}
+
+/// Hears what is said to every open window.
+pub layer Db.Overheard(said: std.sync.Mutex<Vec<str>>): Db needs { Db } {
+    fn touches(kinds: Vec<str>, shuts: bool) {
+        said.with({ mut all => all.append_cloned(kinds) })
+        Db.touches(kinds, shuts)
+    }
+    ..
+}
+
+/// Changes something of every kind, throws one away and erases another, with a window open.
+priv fn all_touched(book: Book, m: Marks, said: view std.sync.Mutex<Vec<str>>) needs { Db, Vault, Outside }
+    fails { Refusal }
+{
+    provide { Db.Overheard(said) } {
+        for kind in shapes(Actor.scope())? {
+            for id in m.of(kind.name).slice(0, std.num.min(2, m.of(kind.name).len())) {
+                let some = m.clone()
+                let set = values_marked(mut some, kind, id, true)
+                if set.is_empty() || kind.name == "member" { continue }
+                let ask = these_changes([Change { trash: .Some(true), ..Change.to(kind.name, id, set) }])
+                let _ = answer_to_a_write(book, step("change", ask))
+            }
+        }
+        let _ = answer_to_a_write(book, step("erase", Erase { id: m.of("person")[0] }))
+    }
+}
+
+priv fn answer_to_a_write(book: Book, step: Step) -> str needs { Db, Vault, Outside } {
+    as_a_call({ => try done(book, Call { steps: [step.clone()] }, Actor.scope()) }) catch { e => std.json.encode(e) }
+}
+
+test "an open window hears which kinds were touched, and nothing else of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let book = whole_book()?
+            let (m, kinds) = (marked(book)?, [one.name.clone() for one in shapes(Actor.scope())?])
+            let said = std.sync.Mutex.new(Vec.new<str>())
+            let went = try all_touched(book, m, said)
+            let heard = said.into_inner()
+            went?
+            let other = once_each([one.clone() for one in heard if !kinds.contains(one)])
+            std.test.assert_msg(other.is_empty(), "this is no kind: ${std.text.join(other, ", ")}")
+            assert once_each(heard).len() > 10
+        }
+    }
+}
+
+priv fn answers_one(book: Book, does: str, calls: Vec<(str, str)>, all: Vec<(str, Actor)>) -> bool
+    needs { Db, Vault, Outside }
+{
+    for (_, by) in all {
+        for (_, input) in calls { if answer_to(book, does, input, by).contains("\"answers\"") { return true } }
+    }
+    false
+}
 
 test "every operation answers one of them, or nobody would know what it gives away" {
     provide { Trying } {
@@ -211,10 +327,12 @@ test "every operation answers one of them, or nobody would know what it gives aw
             for does in book.does {
                 if does.open is .Inside || !does.untried.is_empty() { continue }
                 let calls = calls_of(does, m)
-                let answers = for (_, by) in all { if calls.any({ call => answer_to(book, does.name, call.1, by).contains("\"answers\"") }) { break true } } else { false }
-                if !answers { silent.push(does.name.clone()) }
+                if !answers_one(book, does.name, calls, all) { silent.push(does.name.clone()) }
             }
-            std.test.assert_msg(silent.is_empty(), "These answered nobody, so nobody knows what they give away: ${std.text.join(silent, ", ")}")
+            std.test.assert_msg(
+                silent.is_empty(),
+                "These answered nobody, so nobody knows what they give away: ${std.text.join(silent, ", ")}"
+            )
         }
     }
 }
