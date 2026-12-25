@@ -33,7 +33,14 @@ priv fn refused_with(e: Refusal) -> Reply { Reply { status: e.status(), ..ok(std
 priv fn run(book: Book, errand: Errand) -> Reply needs { Db, Vault, Outside, std.Log } {
     match begun_with(book, errand) {
         .Replied(reply) => reply.clone(),
-        .Away(away) => gone_on_with(book, away, try went_out(away, book.reach)),
+        .Away(away) => ran_on(book, away),
+    }
+}
+
+priv fn ran_on(book: Book, away: Away) -> Reply needs { Db, Vault, Outside, std.Log } {
+    match gone_on_with(book, away, try went_out(away, book.reach)) {
+        .Replied(reply) => reply.clone(),
+        .Away(more) => ran_on(book, more),
     }
 }
 
@@ -105,18 +112,20 @@ priv fn first_of(book: Book, errand: Errand, mut said: Said) -> First needs { Db
 priv fn as_text(came: Outcome) -> First { match came { .Ended(said) => .Replied(ok(said)), .Away(away) => .Away(away.clone()) } }
 
 /// Goes on with an errand when the world has answered.
-priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> Reply needs { Db, Vault, Outside, std.Log } {
+priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> First needs { Db, Vault, Outside, std.Log } {
     let said = Said { what: away.does.clone(), who: named_caller(away.by), id: "${away.call}" }
     let reply = try {
-        let answer = back_from_outside(book, away, went)?
-        if away.door { as_page(away.does, answer)? } else { ok(answer) }
+        match back_from_outside(book, away, went)? {
+            .Ended(answer) => if away.door { as_page(away.does, answer)? } else { ok(answer) },
+            more => return as_text(more),
+        }
     } catch { e => {
         said.outcome = std.text.show(e.code)
         Db.ends(.Goes)
         refused_with(e)
     } }
     said.logged()
-    reply
+    .Replied(reply)
 }
 
 /// A page as a visitor gets it.

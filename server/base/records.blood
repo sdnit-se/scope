@@ -361,6 +361,8 @@ priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Workin
 /// Replaces what a table that is worked out says of these records, each of which may have several rows there.
 priv fn worked_out(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) needs { Db } fails { Refusal } {
     if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() { fail Refusal.new(.Broken, "$table is no table that is worked out.") }
+    // Only a figure that names the table in its `reads` rests on it, so nobody else asks again.
+    Db.touches([table.clone()], false)
     for row in rows { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE ${sql.ident(columns[0])} = ${row[0]}")? }
     for row in rows {
         if row.len() > 1 { let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})")? }

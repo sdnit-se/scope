@@ -34,7 +34,7 @@ pub enum Open {
 
 /// What a walk is for: to list everything, or only what is done and at which doors, or to do one part of it.
 @derive(Copy, Eq)
-priv enum Walk { List, Names, Run, Take, Send, Keep, Follow }
+priv enum Walk { List, Names, Run, Take, Send, Look, SendAgain, Keep, Follow }
 
 /// An operation as it stands in the list.
 priv struct Does {
@@ -44,6 +44,8 @@ priv struct Does {
     pub untried: str, pub knows: str,
     /// The area that it stands in.
     pub area: str,
+    /// Whether it looks in Scope in the middle, and may go out once more.
+    pub twice: bool,
 }
 
 /// A record that comes with a release: a setting, a list, or anything else worth beginning with.
@@ -87,6 +89,8 @@ pub struct Book {
     /// Stands for all that it brings, when that has been reckoned already.
     priv mark: str,
     priv answer: str,
+    /// Whether that goes out once more.
+    priv goes: bool,
     priv does: Vec<Does>,
     priv shape: Shape,
     priv brings: Vec<Brought>,
@@ -99,7 +103,7 @@ pub struct Book {
 }
 
 pub fn Book.open(page: Walk, of: str = "", want: str = "", input: str = "", taken: str = "", news: Vec<Done> = []) -> Book {
-    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", does: [], shape: Shape {}, brings: [], onces: [], drawn: [], doors: [], rules: [], goes_by: [], known: Known.new() }
+    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", goes: false, does: [], shape: Shape {}, brings: [], onces: [], drawn: [], doors: [], rules: [], goes_by: [], known: Known.new() }
 }
 
 /// What there is and what there is to do, without the types: all that a call needs. A program reads it once, when it starts.
@@ -177,7 +181,7 @@ priv fn fault_in(book: Book) -> Option<str> {
         // It is hidden with what it reads, or people would see it who may not see that.
         if f.sources().is_empty() { return .Some("the figure $path says nothing of what it reads") }
         for read in f.sources() {
-            if (try read.strip_suffix(".*")).ok() is .Some(of) && (of is "job" | "clock" || there.contains("kind $of")) { continue }
+            if (try read.strip_suffix(".*")).ok() is .Some(of) && (of is "job" | "clock" || there.contains("kind $of") || book.onces.any({ one => one.name == "works out $of" })) { continue }
             let whole = if read.contains(".") { read.clone() } else { "${f.kind}.$read" }
             if !is_field(there, whole) || figures.contains(whole) { return .Some("the figure $path reads $read, which is no stored field") }
         }
@@ -275,6 +279,7 @@ pub struct AField {
     /// Every stored field that the formula uses, those of other kinds as `company.owner`. A figure is hidden with what it comes from. One that
     /// is there also for those who may not see all of that names the kind alone, as `letter.*`. What stands on a screen is asked for again when
     /// one of these changes, so it also names `job.*` when it goes by work that is left to be done, and `clock.*` when it goes by what time it is.
+    /// Of a table that is worked out it names that alone, as `sorting_place.*`, when what stands there changes without its kind.
     pub reads: str = "",
     /// Seen by nobody until a role opens it.
     pub closed: bool = false,
@@ -460,6 +465,51 @@ pub fn Book.sends<I: std.Json + Ts, M: std.Json, R: std.Json, O: std.Json + Ts>(
     b.in_parts(name, take, send, keep)?
 }
 
+/// What a look in Scope between two ways out comes to: what goes out now, or the end.
+pub enum Then<N, O> { Out(N), End(O) }
+
+/// The same as `asks`, for what has to look in Scope between two ways out, such as who wrote the mail that was just read. `look`
+/// is given what came of the first way, and says what goes out on the second, or that this is the end.
+pub fn Book.asks_twice<I: std.Json + Ts, M: std.Json, R: std.Json, N: std.Json, S: std.Json, O: std.Json + Ts>(
+    mut b: Book, name: str, words: str, take: I -> M from {} fails E, send: M -> R from {} fails E,
+    look: (M, R) -> Then<N, O> from {} fails E, again: N -> S from {} fails E, keep: (N, S) -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E }
+{
+    let _ = b.at<I, O>(.Asks, name, words, more, true)
+    b.in_two_ways(name, take, send, look, again, keep)?
+}
+
+/// The same as `sends`, with a look in Scope between two ways out. What `look` writes stays, whatever comes of the second.
+pub fn Book.sends_twice<I: std.Json + Ts, M: std.Json, R: std.Json, N: std.Json, S: std.Json, O: std.Json + Ts>(
+    mut b: Book, name: str, words: str, take: I -> M from {} fails E, send: M -> R from {} fails E,
+    look: (M, R) -> Then<N, O> from {} fails E, again: N -> S from {} fails E, keep: (N, S) -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E }
+{
+    let _ = b.at<I, O>(.Sends, name, words, more, true)
+    b.in_two_ways(name, take, send, look, again, keep)?
+}
+
+priv fn Book.in_two_ways<I: std.Json, M: std.Json, R: std.Json, N: std.Json, S: std.Json, O: std.Json>(
+    mut b: Book, name: str, take: I -> M from {} fails E, send: M -> R from {} fails E,
+    look: (M, R) -> Then<N, O> from {} fails E, again: N -> S from {} fails E, keep: (N, S) -> O from {} fails E,
+) fails { Refusal, E }
+{
+    if b.want != name { return }
+    match b.page {
+        .Look => match look(decoded<M>(b.taken)?, decoded<R>(std.mem.take(mut b.input))?)? {
+            .Out(more) => { b.goes = true; b.answer = std.json.encode(more) },
+            .End(said) => b.answer = std.json.encode(said),
+        },
+        .SendAgain => b.answer = std.json.encode(again(decoded<N>(b.taken)?)?),
+        .Keep => b.answer = std.json.encode(keep(decoded<N>(b.taken)?, decoded<S>(std.mem.take(mut b.input))?)?),
+        .Take => b.answer = std.json.encode(take(asked_for<I>(name, b.input)?)?),
+        .Send => b.answer = std.json.encode(send(decoded<M>(b.taken)?)?),
+        _ => (),
+    }
+}
+
 priv fn Book.in_parts<I: std.Json, M: std.Json, R: std.Json, O: std.Json>(mut b: Book, name: str, take: I -> M from {} fails E, send: M -> R from {} fails E, keep: (M, R) -> O from {} fails E) fails { Refusal, E } {
     if b.want != name { return }
     match b.page {
@@ -496,9 +546,9 @@ pub fn Book.door(mut b: Book, method: str, path: str, does: str) {
 }
 
 /// Writes the operation down, or says whether it is the one to run now.
-priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more: AnOperation) -> bool {
+priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more: AnOperation, twice: bool = false) -> bool {
     if b.page is .List | .Names {
-        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), knows: more.knows.clone(), area: b.speaks.clone() }
+        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), knows: more.knows.clone(), area: b.speaks.clone(), twice }
         if b.page is .List {
             Ts.declare<I>(mut b.known)
             Ts.declare<O>(mut b.known)

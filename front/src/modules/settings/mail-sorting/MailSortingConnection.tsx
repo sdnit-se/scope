@@ -76,7 +76,7 @@ export const AccountMenu = ({
 export const StatusBar = ({ controls }: { controls: Controls }) => {
   const { status, busy, running, tab, preview, checkNow, setDialog } = controls;
   if (!status?.account) return null;
-  const { sorts, changes, retrying, stopped } = status;
+  const { sorts, changes, retrying, stopped, told } = status;
   const checkedAt = Date.parse(status.checkedAt ?? '');
   const today = new Date().setHours(0, 0, 0, 0);
   const last = checkedAt
@@ -98,10 +98,14 @@ export const StatusBar = ({ controls }: { controls: Controls }) => {
   const [title, detail] = {
     active: [
       t`Sorting new mail`,
-      <>
-        <span data-wide="">{t`Every 5 min`} · </span>
-        {last ? t`Checked ${last}` : t`Watching your inbox`}
-      </>,
+      told ? (
+        t`Sorted as it comes`
+      ) : (
+        <>
+          <span data-wide="">{t`Every 5 min`} · </span>
+          {last ? t`Checked ${last}` : t`Watching your inbox`}
+        </>
+      ),
     ],
     retrying: [
       t`Retrying soon`,

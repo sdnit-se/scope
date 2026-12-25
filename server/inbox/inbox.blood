@@ -174,7 +174,7 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
         SELECT r.uid AS id, t.${sql.ident(asks.title)} AS title, t.${sql.ident(asks.state)} AS state, $due AS due,
           ${sql.frag(asks.at)} AS at, $about AS about
         FROM w CROSS JOIN (${asks.mine(scope.it(a.by.member))}) m CROSS JOIN ${kind.rows()}
-        WHERE t.id = m.id AND t.trashed = 0 AND ${kind.guard()} AND (${sql.frag(asks.now)} OR $put_away)
+        WHERE t.id = m.id AND NOT t.trashed AND ${kind.guard()} AND (${sql.frag(asks.now)} OR $put_away)
         ORDER BY $put_away DESC, $due IS NULL, $due, t.id DESC LIMIT ${500 + away.len()}
         """)?
 }
@@ -223,7 +223,9 @@ priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismi
 priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
     let mine = sql"member = ${scope.it(by.member)}"
-    let marks: Vec<MarkRow> = scope.known_unseen(MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine")?
+    let marks: Vec<MarkRow> = scope.known_unseen(
+        MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine"
+    )?
     let a = Asked { by, now: scope.moment(), open: scope.Records.kinds()?, marks }
     let items = tasks(mut a)?
     for one in a.rows(DEALS)? {
@@ -336,12 +338,12 @@ priv fn undone(a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refu
 
 /// Mail that is not sorted any more, or has not been for some time, says so nowhere else.
 priv fn unsorted(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
-    if a.sees("connection", "stopped") is .None { return [] }
+    let .Some(kind) = a.sees("connection", "stopped checked_at") else { return [] }
     let rows: Vec<SorterRow> = scope.known_unseen(MINE, sql"""
-        SELECT r.uid, c.account, c.stopped, coalesce(c.failures, 0) AS failures,
-          coalesce(c.tried_at, c.checked_at) AS at
-        FROM connection c JOIN record r ON r.id = c.id WHERE c.member = ${scope.it(a.by.member)} AND c.purpose = 'sort'
-          AND c.over_at IS NULL AND (c.stopped IS NOT NULL OR c.sorts AND c.failures > 2)
+        SELECT r.uid, t.account, t.stopped, coalesce(t.failures, 0) AS failures,
+          coalesce(t.tried_at, ${kind.field("checked_at")?.at()}) AS at
+        FROM connection t JOIN record r ON r.id = t.id WHERE t.member = ${scope.it(a.by.member)} AND t.purpose = 'sort'
+          AND t.over_at IS NULL AND (t.stopped IS NOT NULL OR t.sorts AND t.failures > 2)
         """)?
     let items: Vec<Item> = []
     for one in rows {
@@ -387,7 +389,9 @@ priv fn marked(ask: Mark) -> scope.Nothing needs { scope.Records } fails { scope
         set.append_move([scope.to("dismissed_as", nothing), scope.to("until", now), scope.to("read_at", now)])
     }
     if set.is_empty() { fail scope.Refusal.new(.Invalid, "Say `read`, `until`, `dismissed_as` or `back`.") }
-    let there: Vec<scope.One> = scope.known_unseen(MINE, sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}")?
+    let there: Vec<scope.One> = scope.known_unseen(
+        MINE, sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}"
+    )?
     let change = if !there.is_empty() { scope.Change.to("mark", there[0].id, set) } else {
         set.append_move([scope.to("member", me), scope.to("what", ask.what)])
         scope.Change.make("mark", scope.Records.fresh()?, set)

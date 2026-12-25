@@ -6,6 +6,10 @@ namespace scope
 /// What comes of something at first: its end, or something that the world has to answer before there is one.
 priv enum Outcome { Ended(str), Away(Away) }
 
+/// Whether something goes out once, or is on the first or the second of two ways.
+@derive(Copy, Eq, std.Json)
+priv enum Way { Only, First, Second }
+
 /// What is on its way out, with all that has to be known when it comes back.
 @derive(std.Json)
 priv struct Away {
@@ -13,8 +17,9 @@ priv struct Away {
     by: Actor,
     does: str,
     area: str,
-    /// What `take` decided.
+    /// What `take` decided, or `look`.
     taken: str,
+    way: Way,
     /// Whether `keep` writes.
     writes: bool,
     /// Whether the job is marked before it goes. When nobody knows how that ended, the mark stays, and it never goes again by itself.
@@ -49,15 +54,16 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
 /// Decides what goes out.
 priv fn decided(book: Book, w: Work, does: Does, input: str) -> Away needs { Db, Vault, Outside } fails { Refusal } {
     let writes = does.keeps || does.how is .Sends
-    let taken = closed(try { part_done(book, w, Book.open(.Take, does.area, does.name, input), writes)? }, true)?
+    let taken = closed(try { part_done(book, w, Book.open(.Take, does.area, does.name, input), writes)? }, true)?.said
     let marks = does.how is .Sends && !does.harmless
     if marks { let _ = Db.ask(sql"UPDATE job SET began = :now WHERE uid = ${"${w.call}"}")? }
-    Away { call: w.call, by: w.by.clone(), does: does.name.clone(), area: does.area.clone(), taken, writes, marks }
+    let way = if does.twice { Way.First } else { Way.Only }
+    Away { call: w.call, by: w.by.clone(), does: does.name.clone(), area: does.area.clone(), taken, way, writes, marks }
 }
 
 /// Runs the part of an operation that reaches outside. It has no database and no book, and may run anywhere.
 priv fn went_out(away: Away, reach: Reach) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let run = Book.open(.Send, away.area, away.does, "", away.taken)
+    let run = Book.open(if away.way is .Second { .SendAgain } else { .Send }, away.area, away.does, "", away.taken)
     let w = Work { by: away.by.clone(), call: away.call, home: "", reach: reach.clone(), rule: .None, side: .Out }
     provide { Working.Live(move w), Records.Live, Outside.WhenOut } { areas(mut run)? }
     run.answer.clone()
@@ -67,12 +73,16 @@ priv fn went_out(away: Away, reach: Reach) -> str needs { Db, Vault, Outside } f
 priv const SECOND_PART: u64 = 1_000_000
 
 /// Goes on where something was left when it went out. `went` is what the world said, or why it did not.
-priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> str
+priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> Outcome
     needs { Db, Vault, Outside } fails { Refusal }
 {
     if away.agent is .Some(number) {
         let said = try back_from_outside(book, Away { agent: .None, ..away.clone() }, went)
-        return answered_to(number, shown_to_agent(said))
+        return match said {
+            .Ok(.Away(more)) => .Away(Away { agent: .Some(number.clone()), ..more.clone() }),
+            .Ok(.Ended(text)) => .Ended(answered_to(number, shown_to_agent(.Ok(text.clone())))),
+            .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(e.clone())))),
+        }
     }
     let answer = match went { .Ok(said) => said.clone(), .Err(e) => {
         // Surely nothing happened, unless it says otherwise.
@@ -81,11 +91,14 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
         }
         fail e.clone()
     } }
-    let w = Work { made: SECOND_PART, ..worked(book, away.by, .Some(away.call)) }
-    let run = Book.open(.Keep, away.area, away.does, answer, away.taken)
+    // What each part makes has ids of its own.
+    let part: u64 = if away.way is .Second { 2 } else { 1 }
+    let w = Work { made: SECOND_PART * part, ..worked(book, away.by, .Some(away.call)) }
+    let run = Book.open(if away.way is .First { .Look } else { .Keep }, away.area, away.does, answer, away.taken)
     let kept = closed(try { part_done(book, w, run, away.writes)? }, true)?
-    if away.door || away.job.is_some() { return kept }
-    std.json.encode(Answer { id: w.call, answers: "[$kept]", changes: [], later: [], seen: .None })
+    if kept.goes { return .Away(Away { taken: kept.said, way: .Second, ..away.clone() }) }
+    if away.door || away.job.is_some() { return .Ended(kept.said) }
+    .Ended(std.json.encode(Answer { id: w.call, answers: "[${kept.said}]", changes: [], later: [], seen: .None }))
 }
 
 /// Has a call done to its end, for whoever may stand still until the world has answered.
@@ -96,7 +109,7 @@ priv fn done(book: Book, call: Call, by: Actor, inside: bool = false) -> str
 }
 
 priv fn waited(book: Book, came: Outcome) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    match came { .Ended(said) => said.clone(), .Away(away) => back_from_outside(book, away, try went_out(away, book.reach))? }
+    match came { .Ended(said) => said.clone(), .Away(away) => waited(book, back_from_outside(book, away, try went_out(away, book.reach))?)? }
 }
 
 /// Has done what stands behind a door, and gives its `Page` in JSON. It is a call in everything but this: neither what came nor
@@ -106,15 +119,18 @@ priv fn opened_to(book: Book, by: Actor, does: str, visit: str) -> Outcome needs
     let (it, w) = ((book.operation(does) ?? fail Refusal.broken()).to_owned(), worked(book, by, .None))
     if it.how is .Asks | .Sends { return .Away(Away { door: true, ..decided(book, w, it, visit)? }) }
     let run = Book.open(.Run, it.area, does, visit)
-    .Ended(closed(try { part_done(book, w, run, it.how is .Writes)? }, true)?)
+    .Ended(closed(try { part_done(book, w, run, it.how is .Writes)? }, true)?.said)
 }
 
 priv fn attended(book: Book, by: Actor, does: str, visit: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
     waited(book, opened_to(book, by, does, visit)?)?
 }
 
+/// What a part of an operation gave, and whether that goes out.
+priv struct Part { said: str, goes: bool = false }
+
 /// Runs one part of an operation, and what follows from it.
-priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> str
+priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> Part
     needs { Db, Vault, Outside } fails { Refusal }
 {
     let does = book.operation(run.want) ?? fail Refusal.broken()
@@ -124,8 +140,8 @@ priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> str
         areas(mut run)?
         if writes { let _ = followed(book)? }
         // It has to be done again from the beginning, so whatever it says now nobody hears.
-        if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return "" }
+        if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return Part { said: "" } }
     }
     if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
-    run.answer.clone()
+    Part { said: run.answer.clone(), goes: run.goes }
 }

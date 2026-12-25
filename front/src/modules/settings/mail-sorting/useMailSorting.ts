@@ -48,6 +48,8 @@ export type Status = {
   changes?: boolean;
   sorts?: boolean;
   checkedAt?: string | null;
+  /** Whether Gmail says when there is mail, so that nobody has to look. */
+  told?: boolean;
   retrying?: boolean;
   stopped?: string | null;
   labels: Label[];
@@ -153,6 +155,7 @@ export const useMailSorting = () => {
       'changes',
       'sorts',
       'checked_at',
+      'told_until',
       'failures',
       'stopped',
       'ended_at',
@@ -208,6 +211,7 @@ export const useMailSorting = () => {
           changes: connection?.changes ?? false,
           sorts: connection?.sorts ?? false,
           checkedAt: connection?.checked_at,
+          told: Date.parse(connection?.told_until ?? '') > Date.now(),
           retrying: !!connection?.sorts && !!connection.failures,
           // Once Google lets Scope in again, it only has to be turned on.
           stopped: connection?.ended_at

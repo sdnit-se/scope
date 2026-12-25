@@ -625,3 +625,39 @@ test "how a kind, a field and a choice are shown is for the company to say, and 
         }
     }
 }
+
+test "words are found in notes and tasks however many kinds there are whose rows are somebody's own, and only one's own show" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["admin"])?)
+            let (kinds, fields): (Vec<Change>, Vec<Change>) = ([], [])
+            for i in 0..30 {
+                let name = "c_diary$i"
+                kinds.push(Change.make("kind", new_id(), [
+                    to("name", name), to("words", "Diaries $i"), to("label", "c_title"), to("mine", "c_whose"),
+                ]))
+                fields.append_move([
+                    Change.make("field", new_id(), [
+                        to("kind", name), to("name", "c_title"), to("words", "Title"), to("type", "text"),
+                    ]),
+                    Change.make("field", new_id(), [
+                        to("kind", name), to("name", "c_whose"), to("words", "Whose"), to("type", "link"), to("links", "member"),
+                    ]),
+                ])
+            }
+            let _ = as_scope(kinds)?
+            let _ = as_scope(fields)?
+            let (note, diary) = (new_id(), new_id())
+            let _ = tried(olga, "change", these_changes([
+                Change.make("note", note, [to("heading", "Boats")]),
+                Change.make("c_diary29", diary, [to("c_title", "Secret plans"), to("c_whose", "me")]),
+                Change.make("about", new_id(), [to("item", note), to("target", diary)]),
+            ]))?
+            for (text, hers, his) in [("Boats", "Boats", "Boats"), ("Secret", "Boats", "")] {
+                let ask = asking("note", "{\"fields\":[\"title\"],\"where\":{\"words\":\"$text\"}}")
+                assert at(tried(olga, "find", ask)?, "rows.*.title") == hers
+                assert at(tried(sven, "find", ask)?, "rows.*.title") == his
+            }
+        }
+    }
+}

@@ -25,29 +25,66 @@ test "the inbox shows what waits for me, late first, and nobody else's" {
             let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
             let (asa, fjell, call) = (new_id(), new_id(), new_id())
             let _ = tried(sven, "change", these_changes([
-                Change.make("company", fjell, [to("name", "Fjell")]), Change.make("person", asa, [to("given", "Åsa"), to("company", fjell)]),
-                Change.make("task", call, [to("title", "Tomorrow"), to("owner", "me"), to("due", hours(24))]), Change.make("task", new_id(), [to("title", "Late"), to("owner", "me"), to("due", hours(-1))]),
+                Change.make("company", fjell, [to("name", "Fjell")]), Change.make(
+                    "person", asa, [to("given", "Åsa"), to("company", fjell)]
+                ),
+                Change.make(
+                    "task", call, [to("title", "Tomorrow"), to("owner", "me"), to("due", hours(24))]
+                ), Change.make("task", new_id(), [to("title", "Late"), to("owner", "me"), to("due", hours(-1))]),
                 Change.make("about", new_id(), [to("item", call), to("target", asa)]),
-                Change.make("task", new_id(), [to("title", "New without a time"), to("owner", "me")]), Change.make("task", new_id(), [to("title", "Done"), to("owner", "me"), to("state", "done")]),
+                Change.make("task", new_id(), [to("title", "New without a time"), to("owner", "me")]), Change.make(
+                    "task", new_id(), [to("title", "Done"), to("owner", "me"), to("state", "done")]
+                ),
                 Change.make("task", new_id(), [to("title", "Somebody else's"), to("owner", tove.member)]),
-                Change.make("deal", new_id(), [to("name", "Should have closed"), to("owner", "me"), to("closes", "2026-01-02"), to("stage", "proposal"), to("company", fjell)]), Change.make("deal", new_id(), [to("name", "Won"), to("owner", "me"), to("closes", "2026-01-02"), to("stage", "won")]),
-                Change.make("deal", new_id(), [to("name", "Recruitment"), to("owner", "me"), to("closes", "2026-01-02"), to("stage", "proposal"), to("sort", "recruitment")]),
-                Change.make("application", new_id(), [to("name", "Just applied"), to("owner", "me"), to("stage", "application")]), Change.make("application", new_id(), [to("name", "Hired"), to("owner", "me"), to("stage", "hired")]),
+                Change.make(
+                    "deal",
+                    new_id(),
+                    [
+                        to("name", "Should have closed"), to("owner", "me"), to("closes", "2026-01-02"),
+                        to("stage", "proposal"), to("company", fjell),
+                    ]
+                ), Change.make(
+                    "deal", new_id(),
+                    [to("name", "Won"), to("owner", "me"), to("closes", "2026-01-02"), to("stage", "won")]
+                ),
+                Change.make(
+                    "deal",
+                    new_id(),
+                    [
+                        to("name", "Recruitment"), to("owner", "me"), to("closes", "2026-01-02"),
+                        to("stage", "proposal"), to("sort", "recruitment"),
+                    ]
+                ),
+                Change.make(
+                    "application", new_id(),
+                    [to("name", "Just applied"), to("owner", "me"), to("stage", "application")]
+                ), Change.make("application", new_id(), [to("name", "Hired"), to("owner", "me"), to("stage", "hired")]),
             ]))?
-            assert whats(sven)? == "Should have closed|Late|Tomorrow|Just applied|New without a time" || whats(sven)? == "Should have closed|Late|Tomorrow|New without a time|Just applied"
+            assert whats(sven)? == "Should have closed|Late|Tomorrow|Just applied|New without a time"
+                || whats(sven)? == "Should have closed|Late|Tomorrow|New without a time|Just applied"
             assert whats(tove)? == "Somebody else's"
             let box = inbox_of(sven)?
-            assert [one.late for one in box.items] == [true, true, false, false, false] && box.unread == 5 && box.missing.is_empty()
+            assert [one.late for one in box.items] == [true, true, false, false, false] && box.unread == 5
+                && box.missing.is_empty()
             for kind in ["task", "mark", "deal", "application"] { assert box.rests.contains(kind) }
             // It is another one when tomorrow's task is late, and nobody has to look each minute until then.
-            assert box.rests.filter({ one => one.starts_with("clock") }) == ["clock:${inbox_item(sven, "Tomorrow")?.due ?? ""}"]
-            assert inbox_item(sven, "Tomorrow")?.about == "Åsa · Fjell" && inbox_item(sven, "Tomorrow")?.state == "To do" && inbox_item(sven, "Tomorrow")?.person == .Some(asa) && inbox_item(sven, "Should have closed")?.about == "Fjell"
+            assert box.rests.filter({ one => one.starts_with("clock") }) == [
+                "clock:${inbox_item(sven, "Tomorrow")?.due ?? ""}",
+            ]
+            assert inbox_item(sven, "Tomorrow")?.about == "Åsa · Fjell"
+                && inbox_item(sven, "Tomorrow")?.state == "To do" && inbox_item(sven, "Tomorrow")?.person == .Some(asa)
+                && inbox_item(sven, "Should have closed")?.about == "Fjell"
             // Who a task is about may be in the trash, and the task is still to be done.
-            let _ = tried(sven, "change", these_changes([Change { kind: "person", id: .Some(asa), trash: .Some(true) }]))?
+            let _ = tried(
+                sven, "change", these_changes([Change { kind: "person", id: .Some(asa), trash: .Some(true) }])
+            )?
             assert whats(sven)?.contains("Tomorrow") && inbox_item(sven, "Tomorrow")?.about == "Fjell"
             // A role that sees none of it still has an inbox, and one that sees a kind but not all of it hears so.
             assert refusal(Actor { roles: ["none"], ..sven.clone() }, "inbox", Nothing {}) == "done"
-            let _ = tried(olga()?, "change", these_changes([Change.to("field", id_of("field:deal.closes"), [to("closed", true)])]))?
+            let _ = tried(
+                olga()?, "change",
+                these_changes([Change.to("field", id_of("field:deal.closes"), [to("closed", true)])])
+            )?
             assert inbox_of(sven)?.missing == ["deal"] && whats(sven)?.starts_with("Late|Tomorrow")
         }
     }
@@ -57,13 +94,22 @@ test "what is read, set aside or dismissed is so for me alone, and comes back wh
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove, task) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, new_id())
-            let _ = tried(sven, "change", these_changes([Change.make("task", task, [to("title", "Call"), to("owner", "me"), to("due", hours(24))])]))?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("task", task, [to("title", "Call"), to("owner", "me"), to("due", hours(24))]),
+                ])
+            )?
             let call = scope.inbox.Mark { what: "task:$task" }
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { read: .Some(true), ..call.clone() })?
             assert inbox_of(sven)?.unread == 0 && whats(sven)? == "Call"
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { read: .Some(false), ..call.clone() })?
             assert inbox_of(sven)?.unread == 1
-            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() })?
+            let _ = tried(
+                sven, "inbox.mark",
+                scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() }
+            )?
             assert whats(sven)? == "" && inbox_item(sven, "Call")?.dismissed && inbox_of(sven)?.unread == 0
             // Other words change nothing of what it stands for, and another time does.
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("title", "Call her")])]))?
@@ -75,13 +121,15 @@ test "what is read, set aside or dismissed is so for me alone, and comes back wh
             assert inbox_of(sven)?.rests.contains("clock:${inbox_item(sven, "Call her")?.until ?? ""}")
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { back: true, ..call.clone() })?
             assert whats(sven)? == "Call her" && Db.ask(sql"SELECT count(*) FROM mark")? == "1"
-            // What was put away comes back even when it has become something that is not for these days, and goes when it is done.
+            // What was put away comes back even when it has become something that is not for these days, and goes when
+            // it is done.
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("due", hours(2_000))])]))?
             let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 days")} WHERE id IN (SELECT changed FROM record WHERE kind = 'task')")?
             assert whats(sven)? == "Call her"
             // The task is handed to Tove, who has marked nothing.
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("owner", tove.member)])]))?
-            assert inbox_of(tove)?.unread == 1 && inbox_of(sven)?.items.is_empty() && at(tried(tove, "find", asking("mark", "{}"))?, "rows.*.id") == ""
+            assert inbox_of(tove)?.unread == 1 && inbox_of(sven)?.items.is_empty()
+                && at(tried(tove, "find", asking("mark", "{}"))?, "rows.*.id") == ""
             let _ = tried(tove, "change", these_changes([Change.to("task", task, [to("state", "done")])]))?
             assert inbox_of(tove)?.items.is_empty()
             assert refusal(sven, "inbox.mark", call) == "invalid: Say `read`, `until`, `dismissed_as` or `back`."
@@ -93,7 +141,13 @@ test "what comes back after it was set aside or dismissed is not read, until som
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, task) = (hired("Sven", ["seller"])?, new_id())
-            let _ = tried(sven, "change", these_changes([Change.make("task", task, [to("title", "Call"), to("owner", "me"), to("due", hours(24))])]))?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("task", task, [to("title", "Call"), to("owner", "me"), to("due", hours(24))]),
+                ])
+            )?
             let call = scope.inbox.Mark { what: "task:$task" }
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { read: .Some(true), ..call.clone() })?
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { until: .Some(hours(2)), ..call.clone() })?
@@ -103,12 +157,18 @@ test "what comes back after it was set aside or dismissed is not read, until som
             assert !inbox_item(sven, "Call")?.read && inbox_of(sven)?.unread == 1
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { read: .Some(true), ..call.clone() })?
             assert inbox_item(sven, "Call")?.read && inbox_of(sven)?.unread == 0
-            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() })?
+            let _ = tried(
+                sven, "inbox.mark",
+                scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() }
+            )?
             assert inbox_item(sven, "Call")?.read
             // Whoever takes it back by hand has it before them.
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { back: true, ..call.clone() })?
             assert inbox_item(sven, "Call")?.read && inbox_of(sven)?.unread == 0
-            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() })?
+            let _ = tried(
+                sven, "inbox.mark",
+                scope.inbox.Mark { dismissed_as: .Some(inbox_item(sven, "Call")?.facts), ..call.clone() }
+            )?
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("due", hours(30))])]))?
             assert !inbox_item(sven, "Call")?.read && inbox_of(sven)?.unread == 1
         }
@@ -122,10 +182,16 @@ test "what I have dismissed is left out before anything is counted, so it never 
             let when = hours(1)
             let changes = [Change.make("task", id_of("old $i"), [to("title", "Old $i"), to("owner", "me"), to("due", when)]) for i in 0..510]
             changes.append_move([Change.make("mark", id_of("mark $i"), [to("member", "me"), to("what", "task:${id_of("old $i")}"), to("dismissed_as", "todo $when")]) for i in 0..505])
-            changes.push(Change.make("task", new_id(), [to("title", "The last one"), to("owner", "me"), to("due", hours(2))]))
+            changes.push(Change.make(
+                "task", new_id(), [to("title", "The last one"), to("owner", "me"), to("due", hours(2))]
+            ))
             let _ = tried(sven, "change", these_changes(changes))?
             let facts = inbox_of(sven)?.items[0].facts
-            let _ = tried(sven, "change", these_changes([Change { kind: "mark", fits: .Some(Where { field: .Some("dismissed_as"), empty: .Some(false) }), set: .Some(std.json.decode<std.json.Value>("{\"dismissed_as\":${std.json.encode(facts)}}") ?? .Null) }]))?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([Change { kind: "mark", fits: .Some(Where { field: .Some("dismissed_as"), empty: .Some(false) }), set: .Some(std.json.decode<std.json.Value>("{\"dismissed_as\":${std.json.encode(facts)}}") ?? .Null) }])
+            )?
             let box = inbox_of(sven)?
             assert box.items.len() == 511 && box.unread == 6 && whats(sven)?.ends_with("|The last one")
         }
