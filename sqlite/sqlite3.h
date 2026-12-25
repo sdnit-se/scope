@@ -205,7 +205,7 @@ SQLITE_API int sqlite3_libversion_number(void);
 ** prefix is omitted from any strings returned by
 ** sqlite3_compileoption_get().
 **
-** ^Support for the diagnostic functions sqlite3_compileoption_used()
+** ^Support for the diagnosis functions sqlite3_compileoption_used()
 ** and sqlite3_compileoption_get() may be omitted by specifying the
 ** [SQLITE_OMIT_COMPILEOPTION_DIAGS] option at compile time.
 **
@@ -1018,7 +1018,7 @@ struct sqlite3_io_methods {
 ** all file-control actions, there is no guarantee that this will actually
 ** do anything.  Callers should initialize the char* variable to a NULL
 ** pointer in case this file-control is not implemented.  This file-control
-** is intended for diagnostic use only.
+** is intended for diagnosis use only.
 **
 ** <li>[[SQLITE_FCNTL_VFS_POINTER]]
 ** ^The [SQLITE_FCNTL_VFS_POINTER] opcode finds a pointer to the top-level
@@ -1234,7 +1234,7 @@ struct sqlite3_io_methods {
 ** transaction, or if the db is a temp-db, this opcode is a no-op, not an error.
 **
 ** <li>[[SQLITE_FCNTL_FILESTAT]]
-** The [SQLITE_FCNTL_FILESTAT] opcode returns low-level diagnostic information
+** The [SQLITE_FCNTL_FILESTAT] opcode returns low-level diagnosis information
 ** about the [sqlite3_file] objects used access the database and journal files
 ** for the given schema.  The fourth parameter to [sqlite3_file_control()]
 ** should be an initialized [sqlite3_str] pointer.  JSON text describing
@@ -4921,7 +4921,7 @@ SQLITE_API int sqlite3_stmt_explain(sqlite3_stmt *pStmt, int eMode);
 ** This interface can be used in combination [sqlite3_next_stmt()]
 ** to locate all prepared statements associated with a database
 ** connection that are in need of being reset.  This can be used,
-** for example, in diagnostic routines to search for prepared
+** for example, in diagnosis routines to search for prepared
 ** statements that are holding a transaction open.
 */
 SQLITE_API int sqlite3_stmt_busy(sqlite3_stmt*);

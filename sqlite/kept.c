@@ -14,6 +14,8 @@
 // The program holds it by a lock of its own.
 #define SQLITE_THREADSAFE 2
 #define SQLITE_API static
+// The word for finding faults that GCC's pragmas take, and those pragmas, are out of sqlite3.c and sqlite3.h. Blood keeps the object of a C file only when it
+// can see that the file does not read the clock, and gives up on one that may silence that warning. Without this every test compiles SQLite again.
 #include "sqlite3.c"
 #include "policy.h"
 
