@@ -25,6 +25,7 @@
 //                                   was sealed with goes along as SCOPE_SECRET. What was there before stays beside it, and does nothing any more
 //     ./deploy crm bring FOLDER [COPY]   the same from what `aws s3 sync s3://BUCKET/crm FOLDER` has fetched, when the account here is lost. The first `./deploy` in another account
 //                                   has to be given SCOPE_SECRET then, the word in NAME.json, which opens all of it
+//     ./deploy crm out FILE [FOLDER]   the opposite: all of the company in a file of SQLite as it is at this moment, and those files that FOLDER has not got yet
 //     ./deploy crm do WORDS         what `scope WORDS` does on a server of one's own, such as: do key Kim owner
 //     ./deploy crm --here 8800      the same thing on this machine, with nobody's account, at http://localhost:8800
 //     ./deploy build                only builds, which another machine may do. What has not changed is not built again.
@@ -58,7 +59,7 @@ process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRe
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "sums", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "sums", "restore", "undo", "bring", "out", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -462,6 +463,29 @@ if (what === "bring") {
   process.exit()
 }
 
+if (what === "out") {
+  const [file, folder] = words, one = `${shelf}/out`, start = performance.now()
+  if (!file || existsSync(file)) stop("Say which file it is to go into, one that is not there yet.")
+  // A copy is of one moment. It is put back into an object on this machine, whose database is the file.
+  const { started } = await import("./cloud/local.ts"), said: string[] = [], copy = await by_hand(["copy", "here"])
+  rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
+  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "nowhere" } }, revision, `${one}/front`, modules)
+  const here = await started(one, { keeps: `${one}/kept`, secrets: { ...company.secrets, GATE: "" }, says: (line) => said.push(line) })
+  try {
+    const pages = (await listed("COPIES")).map((one) => one.key).filter((key) => key.startsWith(`db/${copy}/`)), had = new Map(folder && existsSync(folder) ? files_in(folder).map((one) => [one.slice(1), Bun.file(`${folder}${one}`).size]) : [])
+    const files = folder ? (await listed("FILES")).filter((one) => had.get(one.key) !== one.size) : []
+    const fetches = [...pages.map((key) => async () => at_hands(`/COPIES/${key}`, { method: "PUT", body: await (await at_hands(`/COPIES/${key}`)).arrayBuffer() }, here.address)),
+      ...files.map(({ key }) => async () => { mkdirSync(`${folder}/${key.slice(0, key.lastIndexOf("/"))}`, { recursive: true }); writeFileSync(`${folder}/${key}`, new Uint8Array(await (await at_hands(`/FILES/${key}`)).arrayBuffer())) })]
+    await Promise.all(Array.from({ length: 12 }, async () => { for (let one; (one = fetches.pop()); ) await one() }))
+    await by_hand(["put-back", copy], { object: "out", at: here.address }); await here.ends()
+    const { Database } = await import("bun:sqlite"), rows = (at: string) => { const it = new Database(at, { readonly: true }); try { return (it.query("SELECT count(*) AS n FROM record").get() as { n: number }).n } catch { return 0 } finally { it.close() } }
+    const [lies] = files_in(`${one}/kept`).filter((one) => /\/do\/.*[0-9a-f]{64}\.sqlite$/.test(one)).map((at) => ({ at: `${one}/kept${at}`, n: rows(`${one}/kept${at}`) })).sort((a, b) => b.n - a.n)
+    if (!lies?.n) throw new Error("There are no records in what came.")
+    const it = new Database(lies.at, { readonly: true }); it.run("VACUUM INTO ?", [file]); it.close()
+    say(`The company as it was a moment ago is in ${file}, with ${files.length} more parts of files, after ${Math.round((performance.now() - start) / 1000)} s`)
+  } catch (e) { throw new Error(`${(e as Error).message}\n${said.slice(-5).join("")}`) } finally { await here.ends(); rmSync(one, { recursive: true, force: true }) }
+  process.exit()
+}
 if (what === "restore" || what === "undo") {
   // Whoever was erased since then is erased again, and whoever was shut out stays out. Letters that waited then may have gone since, so the program holds them until somebody has looked, and everybody signs in anew.
   const now = await by_hand(["erased"]).catch((e) => { say(`Who has been erased since, who has left and which keys have ended cannot be said, so look at that yourself: ${e.message}`); return "" }), gone = `${company.shut ?? ""}\n${now}`, start = performance.now()
