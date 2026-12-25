@@ -62,7 +62,7 @@ priv struct Door { pub method: str, pub path: str, pub does: str }
 /// A choice that the program goes by, such as the stage of a deal that is won.
 priv struct GoesBy { pub field: str, pub value: str, pub why: str }
 
-priv struct Follows { pub name: str, pub kinds: Vec<str>, pub fields: Vec<str>, pub area: str = "", pub checks: bool = false }
+priv struct Follows { pub name: str, pub kinds: Vec<str>, pub fields: Vec<str>, pub area: str = "", pub checks: bool = false, pub keeps: bool = false }
 
 /// Whether a rule waits for what a line of history says.
 priv fn heeds(f: Follows, line: Done) -> bool { f.kinds.contains(line.kind) && (f.fields.is_empty() || f.checks && line.touched("erased") || f.fields.any({ field => line.touched(field) })) }
@@ -528,7 +528,7 @@ priv fn Book.in_parts<I: std.Json, M: std.Json, R: std.Json, O: std.Json>(mut b:
 /// a job. It is given every line of history about one of `kinds` that touches one of `fields`, or any field when none is
 /// named, once a step is done. So the order in which somebody wrote things does not matter. It writes as Scope, and it may refuse.
 pub fn Book.rule(mut b: Book, name: str, kinds: Vec<str>, fields: Vec<str>, work: Vec<Done> -> () from {} fails E, more: ARule = ARule {}) fails { E } {
-    if b.page is .List | .Names { b.rules.push(Follows { name: name.clone(), kinds: kinds.clone(), fields: fields.clone(), area: b.speaks.clone(), checks: more.checks }) }
+    if b.page is .List | .Names { b.rules.push(Follows { name: name.clone(), kinds: kinds.clone(), fields: fields.clone(), area: b.speaks.clone(), checks: more.checks, keeps: more.keeps }) }
     if b.page is .Follow && b.want == name { work(b.news)? }
 }
 
@@ -536,6 +536,8 @@ pub fn Book.rule(mut b: Book, name: str, kinds: Vec<str>, fields: Vec<str>, work
 pub struct ARule {
     /// It only says what must hold, or keeps what is worked out. Then it is asked after an `undo` too, which puts back by itself all else that followed.
     pub checks: bool = false,
+    /// It keeps something that is worked out, from what stands there and not from what stood there before. So `anew` can have all of it made again.
+    pub keeps: bool = false,
 }
 
 /// An address that somebody without this program calls: a website, a mail provider, a browser on its way back from signing

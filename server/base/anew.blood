@@ -1,0 +1,85 @@
+/// Makes again all that is worked out, from what people have written: what each record is called, what it is found by,
+/// and what a rule keeps beside it (`keeps` in the book). For a database that came over from elsewhere, and for one
+/// that somebody doubts.
+namespace scope
+
+/// So many records at a time, since a rule is handed all that they hold.
+priv const AT_ONCE: u64 = 500
+
+@derive(std.Json, Row)
+priv struct Numbered { id: i64, uid: str }
+
+/// The next records of a kind, those in the trash too.
+priv fn next_of(kind: str, after: i64) -> Vec<Numbered> needs { Db } fails { Refusal } {
+    rows(sql"SELECT id, uid FROM record WHERE kind = $kind AND id > $after ORDER BY id LIMIT $AT_ONCE")?
+}
+
+priv fn made_anew(book: Book) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let kinds: Vec<str> = [kind.name.clone() for kind in whole_shape()?.kinds]
+    let count: u64 = 0
+    let by = Actor { via: .Some("by hand"), ..Actor.scope() }
+    provide { Working.Live(worked(book, by, .None)), Records.Live, Outside.WhenOut } {
+        // One is found by the name of another, so all have their names first.
+        for name in kinds { count += names_anew(name)? }
+        for name in kinds { kept_anew(book, name)? }
+        for name in kinds { words_anew(name)? }
+    }
+    "$count records have what is worked out of them again."
+}
+
+priv fn names_anew(name: str) -> u64 needs { Db } fails { Refusal } {
+    let (reads, _) = on_shape({ s => naming_and_searched(s, name, .None) })?
+    let from = [read.split(".")[0].clone() for read in reads if read != "id"]
+    let (kind, after, count): (Kind, i64, u64) = (shape(Actor.scope(), name)?, -1, 0)
+    loop {
+        let some = next_of(name, after)?
+        if some.is_empty() { return count }
+        for one in some {
+            after = one.id
+            count += 1
+            if reads.is_empty() { continue }
+            named_now(name, one.id, called_by(decoded(json_of_row(kind, from, uuid(one.uid)?)?)?, reads))?
+        }
+    }
+}
+
+priv fn words_anew(name: str) needs { Db } fails { Refusal } {
+    let (_, searched) = on_shape({ s => naming_and_searched(s, name, .None) })?
+    if !searched { return }
+    let after: i64 = -1
+    loop {
+        let some = next_of(name, after)?
+        if some.is_empty() { return }
+        for one in some { words_kept(name, one.id)?; after = one.id }
+    }
+}
+
+/// Hands every record to the rules that keep something of its kind, as if it had just been made.
+priv fn kept_anew(book: Book, name: str) needs { Db, Working, Records, Outside, Vault } fails { Refusal } {
+    if !book.rules.any({ rule => rule.keeps && rule.kinds.contains(name) }) { return }
+    let (kind, after): (Kind, i64) = (shape(Actor.scope(), name)?, -1)
+    let own = [field.name.clone() for field in kind.fields if !field.common && field.formula.is_none()]
+    loop {
+        let some = next_of(name, after)?
+        if some.is_empty() { return }
+        let lines: Vec<Done> = []
+        for one in some {
+            after = one.id
+            let id = uuid(one.uid)?
+            let now: std.json.Value = decoded(json_of_row(kind, own, id)?)?
+            lines.push(
+                Done { n: one.id.to_u64(), kind: name.clone(), record: id, was: .None, now: .Some(now), rule: .None }
+            )
+        }
+        for rule in book.rules {
+            if !rule.keeps { continue }
+            let news = lines.filter { line => heeds(rule, line) }
+            if news.is_empty() { continue }
+            Working.turn(.Some(rule.name.clone()), true)
+            let run = Book.open(.Follow, rule.area, rule.name)
+            run.news = news
+            areas(mut run)?
+            Working.turn(.None, false)
+        }
+    }
+}

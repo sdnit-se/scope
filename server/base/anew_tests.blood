@@ -1,0 +1,57 @@
+namespace scope
+
+/// All that is worked out in this database, as text.
+priv fn what_is_beside() -> str needs { Db } fails { Refusal } {
+    let all: Vec<str> = []
+    for ask in [
+        sql"SELECT group_concat(uid || ' ' || coalesce(name, '-'), '\n') FROM (SELECT uid, name FROM record ORDER BY id)",
+        sql"SELECT group_concat(concat_ws(' ', id, at, again, candidate), '\n') FROM (SELECT * FROM latest ORDER BY id)",
+        sql"SELECT group_concat(concat_ws(' ', person, email, hash), '\n') FROM (SELECT * FROM person_email ORDER BY person, email)",
+    ] { all.push(Db.ask(ask)?) }
+    std.text.join(all, "\n==\n")
+}
+
+test "what is worked out is the same when it is made again from nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let (company, person, note, gone) = (new_id(), new_id(), new_id(), new_id())
+            let more: Vec<str> = ["asa.berg@example.test"]
+            wrote(olga, [
+                Change.make("company", company, [to("name", "Älvsjö Bygg AB"), to("domain", "alvsjo.example.test")]),
+                Change.make("person", person, [to("given", "Åsa"), to("family", "Berg"), to("email", "asa@alvsjo.example.test"),
+                    to("more_emails", more), to("company", company)]),
+                Change.make(
+                    "note", note,
+                    [to("body", "Vi talade om taket\noch om dörren"), to("happened", "2026-03-01T10:00:00Z")]
+                ),
+                Change.make("about", new_id(), [to("item", note), to("target", person)]),
+                Change.make("company", gone, [to("name", "I papperskorgen")]),
+            ])?
+            wrote(olga, [binned("company", gone)])?
+            let before = what_is_beside()?
+            assert before.contains("Älvsjö Bygg AB") && before.contains("Åsa Berg")
+                && before.contains("Vi talade om taket")
+            let hits = finds_words(olga, "taket")?
+            assert hits.contains("$note")
+            let _ = as_a_call({ => try {
+                for text in ["UPDATE record SET name = NULL", "DELETE FROM latest", "DELETE FROM person_email"] {
+                    let _ = Db.ask(sql.frag(text))?
+                }
+                for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM record")?)? {
+                    let _ = Db.ask(sql"DELETE FROM search WHERE rowid = $one")?
+                    let _ = Db.ask(sql"DELETE FROM search_long WHERE rowid = $one")?
+                }
+            } })?
+            assert !what_is_beside()?.contains("Bygg") && !finds_words(olga, "taket")?.contains("$note")
+            let _ = as_a_call({ => try { made_anew(whole_book()?)? } })?
+            let after = what_is_beside()?
+            std.test.assert_msg(after == before, "before:\n$before\nafter:\n$after")
+            assert finds_words(olga, "taket")? == hits && finds_words(olga, "bygg")?.contains("$company")
+        }
+    }
+}
+
+priv fn finds_words(by: Actor, words: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    std.json.encode(tried(by, "search", Search { words: words.clone() })?)
+}
