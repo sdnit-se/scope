@@ -308,10 +308,10 @@ priv struct Line { n: u64 }
 /// The last line of history about a record that touched one of these fields, and 0 when nobody has since it was made.
 priv fn last_touched(id: scope.Id, fields: Vec<str>) -> u64 needs { scope.Records } fails { scope.Refusal } {
     let touched = [sql"json_type(was, ${"$$.$one"}) IS NOT NULL" for one in fields]
-    let last: Option<Line> = scope.known_one(sql"""
+    let last: Vec<Line> = scope.known_unseen("It says only which line was the last.", sql"""
         SELECT id AS n FROM change WHERE record = $id AND (${sql.or_all(touched)}) ORDER BY id DESC LIMIT 1
         """)?
-    if last is .Some(line) { line.n } else { 0 }
+    if last.is_empty() { 0 } else { last[0].n }
 }
 
 /// The version of a mail or a design: the last line that says something new for whoever writes in it.
@@ -410,6 +410,7 @@ pub struct Version {
 }
 
 priv const MOST_VERSIONS: u64 = 30
+priv const WHOLE: str = "A design is seen whole or not at all, and `may_see` has asked that."
 
 /// A line of history that changed a design. Whatever it holds stood there before it.
 @derive(std.Json, scope.Row)
@@ -434,7 +435,7 @@ priv fn design_history(ask: AskHistory) -> Versions needs { scope.Records } fail
     may_see(.Design, ask.design)?
     let there = sql"SELECT name, content, saved ->> 'editor' AS editor FROM design_all WHERE id = ${ask.design}"
     let now = scope.known_one<Now>(there)? ?? fail scope.Refusal.broken()
-    let lines: Vec<Earlier> = scope.known(sql"""
+    let lines: Vec<Earlier> = scope.known_unseen(WHOLE, sql"""
         SELECT c.id AS n, a.at, m.name AS by, c.was ->> 'name' AS name, c.was ->> '$$.saved.editor' AS editor,
           json_type(c.was, '$$.content') IS NOT NULL AS content, json_type(c.was, '$$.saved') IS NOT NULL AS saved
         FROM change c JOIN act a ON a.id = c.act LEFT JOIN record m ON m.id = a.by
@@ -443,7 +444,9 @@ priv fn design_history(ask: AskHistory) -> Versions needs { scope.Records } fail
     let steps = stepped_back(now, lines)
     let held = [one.content ?? 0 for one in steps]
     let these = sql"(SELECT value FROM json_each(${std.json.encode(held)}))"
-    let was: Vec<Was> = scope.known(sql"SELECT id AS n, was -> 'content' AS content FROM change WHERE id IN $these")?
+    let was: Vec<Was> = scope.known_unseen(WHOLE, sql"""
+        SELECT id AS n, was -> 'content' AS content FROM change WHERE id IN $these
+        """)?
     let versions: Vec<Version> = []
     for one in steps {
         let from = one.content ?? 0

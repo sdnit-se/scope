@@ -96,7 +96,8 @@ priv fn shape_follows(lines: Vec<Done>) needs { Db } fails { Refusal } {
     let drawn = drawn_by_fields(shape.fields, rows(sql"SELECT 'INDEX' AS what, name, sql AS text FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")?)
     for one in drawn { if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = ${one.name}")?.is_empty() { let _ = Db.ask(sql.frag(one.text))? } }
     // Every kind that was touched is read the way the next caller will, so a shape that cannot be read is refused here.
-    for name in once_each([touched_kind(line)? for line in of_shape]) { can_be_read(name)? }
+    // One that was erased in the same call has none.
+    for name in once_each([touched_kind(line)? for line in of_shape]) { if !name.is_empty() { can_be_read(name)? } }
 }
 
 priv fn touched_kind(line: Done) -> str needs { Db } fails { Refusal } { Db.ask(if line.kind == "kind" { sql"SELECT name FROM kind_all WHERE id = ${line.record}" } else { sql"SELECT kind FROM field_all WHERE id = ${line.record}" })? }

@@ -113,6 +113,10 @@ priv const APPLICATIONS: Asks = Asks {
     now: "(t.review < w.soon OR t.stage = 'application' AND $CAME >= w.week)",
 }
 
+/// Why these questions may read what they do.
+priv const MINE: str = "Only what is mine is asked for."
+priv const SEEN: str = "Which fields I see is asked by `sees`, and which records by the tests of base that stand in it."
+
 /// What is asked for one inbox: whose it is, what I may see, what I have marked, and what the answer rests on.
 priv struct Asked {
     by: scope.Actor,
@@ -165,7 +169,7 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
     }
     let (due, put_away) = (sql"t.${sql.ident(asks.due)}", sql"r.uid IN ${scope.listed(away)}")
     let (soon, week) = (scope.start_of(zone, a.now, "day", "3 days"), scope.start_of(zone, a.now, "day", "-7 days"))
-    scope.known(sql"""
+    scope.known_unseen(SEEN, sql"""
         WITH w (today, soon, week) AS (SELECT ${scope.day_in(zone, a.now)}, $soon, $week)
         SELECT r.uid AS id, t.${sql.ident(asks.title)} AS title, t.${sql.ident(asks.state)} AS state, $due AS due,
           ${sql.frag(asks.at)} AS at, $about AS about
@@ -219,7 +223,7 @@ priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismi
 priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
     let mine = sql"member = ${scope.it(by.member)}"
-    let marks: Vec<MarkRow> = scope.known(sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine")?
+    let marks: Vec<MarkRow> = scope.known_unseen(MINE, sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE $mine")?
     let a = Asked { by, now: scope.moment(), open: scope.Records.kinds()?, marks }
     let items = tasks(mut a)?
     for one in a.rows(DEALS)? {
@@ -303,7 +307,7 @@ priv fn whom(mut a: Asked, tasks: Vec<str>) -> Vec<About> needs { scope.Records 
     if a.sees("person", "company") is .Some(person) { works_at = person.field("company")?.told() }
     a.rests.push("company")
     let target = link.field("target")?
-    scope.known(sql"""
+    scope.known_unseen(SEEN, sql"""
         SELECT i.uid AS item, o.id, o.kind, ${sql.frag(target.called)} AS name,
           (SELECT $works_at FROM person t WHERE t.id = o.id) AS company
         FROM record i CROSS JOIN about l CROSS JOIN record o
@@ -317,7 +321,7 @@ priv fn whom(mut a: Asked, tasks: Vec<str>) -> Vec<About> needs { scope.Records 
 /// is set up, and so does what somebody left who is not here any more.
 priv fn undone(a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
     let runs = a.open.any({ kind => kind.name == "setting" && kind.may.contains("change") })
-    let rows: Vec<JobRow> = scope.known(sql"""
+    let rows: Vec<JobRow> = scope.known_unseen(MINE, sql"""
         SELECT j.uid, j.does, ${sql.frag(scope.JOB_STATE)} AS state, j.trouble, coalesce(c.at, j.due, :now) AS at
         FROM job j LEFT JOIN act c ON c.id = j.act WHERE (j.due IS NULL OR j.began IS NOT NULL OR j.tries > 4)
           AND (c.by = ${scope.it(a.by.member)}
@@ -333,7 +337,7 @@ priv fn undone(a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refu
 /// Mail that is not sorted any more, or has not been for some time, says so nowhere else.
 priv fn unsorted(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
     if a.sees("connection", "stopped") is .None { return [] }
-    let rows: Vec<SorterRow> = scope.known(sql"""
+    let rows: Vec<SorterRow> = scope.known_unseen(MINE, sql"""
         SELECT r.uid, c.account, c.stopped, coalesce(c.failures, 0) AS failures,
           coalesce(c.tried_at, c.checked_at) AS at
         FROM connection c JOIN record r ON r.id = c.id WHERE c.member = ${scope.it(a.by.member)} AND c.purpose = 'sort'
@@ -383,8 +387,8 @@ priv fn marked(ask: Mark) -> scope.Nothing needs { scope.Records } fails { scope
         set.append_move([scope.to("dismissed_as", nothing), scope.to("until", now), scope.to("read_at", now)])
     }
     if set.is_empty() { fail scope.Refusal.new(.Invalid, "Say `read`, `until`, `dismissed_as` or `back`.") }
-    let there: Option<scope.One> = scope.known_one(sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}")?
-    let change = if there is .Some(mark) { scope.Change.to("mark", mark.id, set) } else {
+    let there: Vec<scope.One> = scope.known_unseen(MINE, sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}")?
+    let change = if !there.is_empty() { scope.Change.to("mark", there[0].id, set) } else {
         set.append_move([scope.to("member", me), scope.to("what", ask.what)])
         scope.Change.make("mark", scope.Records.fresh()?, set)
     }

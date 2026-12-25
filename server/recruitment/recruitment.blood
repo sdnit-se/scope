@@ -97,11 +97,13 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
         b.right("confidential", does, "do")
     }
     b.rule("a-note-fits-its-case", ["sealed"], ["about"], note_fits)?
-    b.reads("sealed.read", "The confidential notes about an application or a person.", notes_read, open: .Granted)?
+    b.reads("sealed.read", "The confidential notes about an application or a person.", notes_read, open: .Granted,
+        knows: "It opens only notes that whoever asks was shown by `find`.")?
     b.writes("sealed.erase", "Erases a confidential note for good.", note_erased, open: .Granted,
         untried: "It takes the id of a confidential note.")?
     b.writes("case.confirm", CONFIRMS, case_confirmed, open: .Granted)?
-    b.reads("application.answers", "What an applicant wrote on the website.", answers, open: .Granted)?
+    b.reads("application.answers", "What an applicant wrote on the website.", answers, open: .Granted,
+        knows: "What an applicant wrote is given with it.")?
     b.writes("cases.over", OVER, cases_over, open: .Inside, every: "03:17")?
 }
 
@@ -532,7 +534,7 @@ priv fn moves(_ask: scope.Nothing) -> Moves needs { scope.Records } fails { scop
         if kind.name == "application" { for field in kind.fields { seen.push(field.name.clone()) } }
     }
     if !seen.contains("stage") || !seen.contains("name") { return Moves { moves: [], rests: ["application"] } }
-    Moves { rests: ["application"], moves: scope.known(sql"""
+    Moves { rests: ["application"], moves: scope.known_unseen("Whoever sees the name and the stage sees what it was.", sql"""
         WITH line AS (SELECT r.id AS n, r.made AS act, a.id AS record, NULL AS was
             FROM application a JOIN record r ON r.id = a.id
           UNION ALL SELECT c.id, c.act, a.id, c.was ->> '$$.stage' FROM application a JOIN change c ON c.record = a.id
