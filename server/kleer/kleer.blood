@@ -3,8 +3,8 @@
 /// What is only worked out has no history and is never taken back: the next night makes it again. Nothing is ever
 /// written in Kleer.
 ///
-/// `books.blood` reads, `figures.blood` works out what every record should say, and `steps.blood` finds what has to
-/// change for that.
+/// `books.blood` reads, `ledger.blood` adds up what it has read, `figures.blood` works out what every record should
+/// say, and `steps.blood` finds what has to change for that.
 namespace scope.kleer
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
@@ -302,8 +302,8 @@ priv fn bring_up_to_date(r: Reading, books: Books) -> scope.Touched needs { scop
     let endings: view Vec<str> = r.names.endings
     let names = [alike(one.name, endings) for one in companies]
     let pairs = paired(books, [alike(one.name, endings) for one in books.customers], companies, names)
-    let tallies = tallied(books, pairs, companies, r.day)
-    let s = Steps {}
+    let tallies = tallied(books, pairs, companies)
+    let s = Steps { trial: r.trial }
     companies_brought(mut s, companies, pairs, tallies, r.day, said("kleer.sets_customer", false)?)?
     months_brought(mut s, companies, tallies, r.day)?
     let gone = assignments_brought(mut s, books, pairs, companies, r.day)?
@@ -312,10 +312,10 @@ priv fn bring_up_to_date(r: Reading, books: Books) -> scope.Touched needs { scop
     let tasks = tasks_brought(gone, books, pairs, companies, r.day)?
     if said("kleer.makes_tasks", false)? { for one in tasks { puts(mut s, one) } } else { s.held.append_move(tasks) }
 
-    let changed: u64 = 0
-    if r.trial { s.held.append_move(std.mem.take(mut s.told)) } else { changed = s.told.len(); written(s)? }
+    if r.trial { s.held.append_move(std.mem.take(mut s.told)) } else { written(s)? }
+    let changed = if r.trial { 0 } else { s.count }
     let night = scope.Change.make("night", scope.Records.fresh()?, [
-        scope.to("day", r.day), scope.to("trial", r.trial), scope.to("invoices", books.invoices.len()),
+        scope.to("day", r.day), scope.to("trial", r.trial), scope.to("invoices", books.invoices),
         scope.to("customers", books.customers.len()), scope.to("paired", pairs.of.len()),
         scope.to("unpaired", pairs.unpaired), scope.to("unmatched", unmatched), scope.to("unknown", books.unknown),
         scope.to("changed", changed), scope.to("held", s.held),

@@ -3,12 +3,14 @@
 namespace scope.kleer
 
 priv struct Steps {
-    /// Every record that stands otherwise than the books say, with what differs: what a trial tells of, and what is
-    /// counted.
+    trial: bool,
+    /// How many records stand otherwise than the books say.
+    count: u64 = 0,
+    /// Each of them with what differs, which only a trial tells.
     told: Vec<scope.Change> = [],
     /// The same of what a switch that is off holds back.
     held: Vec<scope.Change> = [],
-    /// How it is written. What people write as well has its history.
+    /// How it is written, which a trial does not. What people write as well has its history.
     puts: Vec<scope.Change> = [],
     /// What is only worked out has none: records of their own, and figures beside those of others.
     untold: Vec<scope.Change> = [],
@@ -17,15 +19,21 @@ priv struct Steps {
     deals: Vec<SinceWon> = [],
 }
 
+/// Counts it, and tells of it in a trial.
+priv fn tells(mut s: Steps, step: scope.Change) {
+    s.count += 1
+    if s.trial { s.told.push(step.clone()) }
+}
+
 priv fn puts(mut s: Steps, step: scope.Change) {
-    s.told.push(step.clone())
-    s.puts.push(step.clone())
+    tells(mut s, step)
+    if !s.trial { s.puts.push(step.clone()) }
 }
 
 /// What stood there is for whoever is told, and nothing to hold what is written against.
 priv fn reckons(mut s: Steps, step: scope.Change) {
-    s.told.push(step.clone())
-    s.untold.push(scope.Change { from: .None, ..step.clone() })
+    tells(mut s, step)
+    if !s.trial { s.untold.push(scope.Change { from: .None, ..step.clone() }) }
 }
 
 priv fn written(s: Steps) needs { scope.Records } fails { scope.Refusal } {
@@ -105,7 +113,7 @@ priv fn companies_brought(mut s: Steps, companies: Vec<Company>, pairs: Pairs, t
         let (before, after) = (as_told(was), as_told(now))
         before.fields.push(scope.to("kleer_numbers", one.numbers))
         after.fields.push(scope.to("kleer_numbers", pairs.numbers[i]))
-        if differing("company", one.id, before, after) is .Some(step) { s.told.push(step.clone()) }
+        if differing("company", one.id, before, after) is .Some(step) { tells(mut s, step) }
         if pairs.numbers[i] != one.numbers {
             s.puts.push(scope.Change.to("company", one.id, [scope.to("kleer_numbers", pairs.numbers[i])]))
         }
@@ -114,7 +122,7 @@ priv fn companies_brought(mut s: Steps, companies: Vec<Company>, pairs: Pairs, t
         let new = kind_of_customer(kind, now.last_invoice ?? "", day)
         if differing("company", one.id, as_told(kind), as_told(new)) is .Some(step) {
             if !sets_customer { s.held.push(step.clone()) } else {
-                s.told.push(step.clone())
+                tells(mut s, step)
                 if new.customer != one.customer {
                     s.puts.push(scope.Change.to("company", one.id, [scope.to("customer", new.customer)]))
                 }
@@ -167,11 +175,12 @@ priv fn months_brought(mut s: Steps, companies: Vec<Company>, tallies: Vec<Tally
 priv fn by_month(companies: Vec<Company>, tallies: Vec<Tally>, day: str) -> Map<(i64, str, str), i64> {
     let sums: Map<(i64, str, str), i64> = Map.new()
     for i in 0..companies.len() {
-        for row in tallies[i].rows {
-            let ago = month_of(day) - month_of(row.on)
+        for one in tallies[i].sales {
+            let ago = month_of(day) - month_of(one.on)
             if ago < 0 || ago >= 24 { continue }
-            let key = (companies[i].nr, "${row.on[..7]}-01", row.sells.clone())
-            sums.insert(key.clone(), (sums.lookup(key) ?? 0) + row.sum)
+            let key = (companies[i].nr, "${one.on[..7]}-01", one.sells.clone())
+            let at = sums.ensure(key, 0)
+            sums.with_value_mut(at, { mut sum => sum += one.sum })
         }
     }
     sums
@@ -201,12 +210,11 @@ priv fn assignments_brought(mut s: Steps, books: Books, pairs: Pairs, companies:
 {
     let there: Map<str, Assigned> = Map.new()
     for one in scope.known<Assigned>(ASSIGNED)? { there.insert(one.key.clone(), one.clone()) }
-    let found = assignments_in(books)
-    let ids: Vec<scope.Id> = [scope.Records.id_for("kleer:assignment:${one.key}")? for one in found]
-    let (before, working) = (used(ids)?, still_working(found, pairs, day))
+    let ids: Vec<scope.Id> = [scope.Records.id_for("kleer:assignment:${one.key}")? for one in books.work]
+    let (before, working) = (used(ids)?, still_working(books.work, pairs, day))
     let gone: Vec<Gone> = []
-    for i in 0..found.len() {
-        let one: view Assignment = found[i]
+    for i in 0..books.work.len() {
+        let one: view Assignment = books.work[i]
         let row = there.remove(one.key)
         let .Some(at) = pairs.of.lookup(one.customer) else { continue }
         // One that somebody has thrown away or erased stays away.
@@ -219,12 +227,12 @@ priv fn assignments_brought(mut s: Steps, books: Books, pairs: Pairs, companies:
             }
         }
         let via: std.BTreeSet<str> = std.BTreeSet.new()
-        for payer in one.via.to_vec_cloned() { via.insert(name_of(payer, books, pairs, companies)) }
+        for payer in one.via { via.insert(name_of(payer, books, pairs, companies)) }
         let was = row ?? Assigned { id: ids[i], key: one.key.clone() }
         let now = Assigned {
             name: .Some(one.who.clone()), role: filled(one.role), area: filled(one.area), via: filled(joined(via)),
             company: .Some(companies[at].id), state: .Some(stands.state.clone()),
-            since: .Some("${one.months.first_cloned() ?? stands.last}-01"), last: .Some("${stands.last}-01"),
+            since: .Some("${one.months[0]}-01"), last: .Some("${stands.last}-01"),
             ..was.clone()
         }
         if row.is_none() { reckons(mut s, new_assignment(now)) } else { assigned(mut s, was, now) }
@@ -241,7 +249,9 @@ priv fn still_working(found: Vec<Assignment>, pairs: Pairs, day: str) -> Set<str
     let working: Set<str> = Set.new()
     for one in found {
         let .Some(at) = pairs.of.lookup(one.customer) else { continue }
-        if month_of(one.months.last_cloned() ?? "") >= invoiced_until(day) { working.insert("$at ${one.who.lower()}") }
+        if month_of(one.months[one.months.len() - 1]) >= invoiced_until(day) {
+            working.insert("$at ${one.who.lower()}")
+        }
     }
     working
 }
@@ -264,17 +274,13 @@ priv struct Contact { id: scope.Id, nr: i64, name: str, company: Option<i64>, la
 @derive(std.Json)
 priv struct LastOrdered { id: i64, last_ordered: Option<str> }
 
-/// An invoice that names somebody: how that compares, when it was, and the companies that they may be at.
-priv struct Order { name: str, on: str, at: Vec<i64> }
-
 /// When each contact last ordered: the latest invoice with their name as its reference, at the payer or at the
 /// customer. Says how many references are the name of nobody there, or of several.
 priv fn people_brought(mut s: Steps, books: Books, pairs: Pairs, companies: Vec<Company>, endings: Vec<str>) -> u64
     needs { scope.Records } fails { scope.Refusal }
 {
-    let orders = orders_in(books, pairs, companies, endings)
     let asked: Set<i64> = Set.new()
-    for one in orders { for company in one.at { asked.insert(company) } }
+    for one in books.orders { for company in at_either(one, pairs, companies) { asked.insert(company) } }
     let people: Vec<Contact> = scope.known(sql"""
         SELECT p.id, p.id AS nr, concat_ws(' ', p.given, p.family) AS name, p.company, b.last_ordered
         FROM person p LEFT JOIN person_books b ON b.id = p.id
@@ -287,9 +293,11 @@ priv fn people_brought(mut s: Steps, books: Books, pairs: Pairs, companies: Vec<
     }
     let latest: Vec<str> = ["" for _ in people]
     let unmatched: Set<str> = Set.new()
-    for one in orders {
+    for one in books.orders {
         let found: Vec<u64> = []
-        for company in one.at { found.append_cloned(named.lookup((company, one.name.clone())) ?? []) }
+        for company in at_either(one, pairs, companies) {
+            found.append_cloned(named.lookup((company, one.name.clone())) ?? [])
+        }
         if found.len() != 1 { unmatched.insert(one.name.clone()); continue }
         if one.on > latest[found[0]] { latest[found[0]] = one.on.clone() }
     }
@@ -297,25 +305,20 @@ priv fn people_brought(mut s: Steps, books: Books, pairs: Pairs, companies: Vec<
         let was = LastOrdered { id: people[i].nr, last_ordered: people[i].last_ordered.clone() }
         let now = LastOrdered { id: people[i].nr, last_ordered: filled(latest[i]) }
         let .Some(step) = differing("person", people[i].id, as_told(was), as_told(now)) else { continue }
-        s.told.push(step)
+        tells(mut s, step)
         s.people.push(now)
     }
     unmatched.len()
 }
 
-priv fn orders_in(books: Books, pairs: Pairs, companies: Vec<Company>, endings: Vec<str>) -> Vec<Order> {
-    let all: Vec<Order> = []
-    for one in books.invoices {
-        let name = if one.work { alike(one.reference, endings) } else { "" }
-        if name.is_empty() { continue }
-        let at: Vec<i64> = []
-        for number in [one.payer, one.customer] {
-            let .Some(company) = pairs.of.lookup(number) else { continue }
-            if !at.contains(companies[company].nr) { at.push(companies[company].nr) }
-        }
-        all.push(Order { name, on: one.on.clone(), at })
+/// The companies that whoever is named may be at, by their numbers here.
+priv fn at_either(one: Order, pairs: Pairs, companies: Vec<Company>) -> Vec<i64> {
+    let at: Vec<i64> = []
+    for number in [one.payer, one.customer] {
+        let .Some(company) = pairs.of.lookup(number) else { continue }
+        if !at.contains(companies[company].nr) { at.push(companies[company].nr) }
     }
-    all
+    at
 }
 
 // ── Deals ──
@@ -344,14 +347,14 @@ priv fn deals_brought(mut s: Steps, companies: Vec<Company>, pairs: Pairs, talli
         let now = SinceWon { id: deal.nr }
         if deal.since is .Some(since) && places.lookup(deal.company ?? 0) is .Some(at) {
             let sum: i64 = 0
-            for row in tallies[at].rows { if row.on >= since { sum += row.sum } }
+            for one in tallies[at].sales { if one.on >= since { sum += one.sum } }
             now.invoiced_since_won = .Some(sum)
             now.months_since_won = .Some(std.num.max(month_of(day) - month_of(since), 0))
         }
         let (sum, months) = (deal.invoiced_since_won, deal.months_since_won)
         let was = SinceWon { id: deal.nr, invoiced_since_won: sum, months_since_won: months }
         let .Some(step) = differing("deal", deal.id, as_told(was), as_told(now)) else { continue }
-        s.told.push(step)
+        tells(mut s, step)
         s.deals.push(now)
     }
 }

@@ -1,0 +1,150 @@
+/// What the invoices come to, for each number that a customer has in Kleer. After some years they are ten thousand, and
+/// a night needs little of them, so they are added up where they are read and never come to where the database is.
+/// Which company a number is, is known only there.
+namespace scope.kleer
+
+/// An invoice as far as a night reads it. `payer` got it, and `customer` is whom the work was for. When they differ the
+/// payer is a broker.
+priv struct Invoice {
+    on: str, due: str, paid: str,
+    payer: u64, customer: u64,
+    sum: i64,
+    /// What is still to be paid, with VAT.
+    left: i64, unpaid: bool,
+    /// Neither credited nor a credit note.
+    work: bool,
+    reference: str,
+    rows: Vec<Row>,
+}
+
+/// `sells` is a business area, `consulting`, `software`, or nothing for a cost that was passed on.
+priv struct Row { sells: str, sum: i64, worked: Option<Worked> }
+
+/// Who did the work that a row is about, and the month it was done.
+priv struct Worked { who: str, project: u64, role: str, area: str, month: str }
+
+/// All that a night knows of the bookkeeping.
+@derive(std.Json)
+priv struct Books {
+    customers: Vec<Named>,
+    /// Products that mean nothing here yet.
+    unknown: Vec<str>,
+    /// How many invoices all this is of.
+    invoices: u64,
+    dealings: Vec<Dealing>, sales: Vec<Sale>, payers: Vec<Payer>, work: Vec<Assignment>, orders: Vec<Order>,
+}
+
+/// What a payer was invoiced for a customer, which mostly is itself, and when that last was.
+@derive(std.Json)
+priv struct Dealing { payer: u64, customer: u64, this_year: i64 = 0, last_year: i64 = 0, last: str = "" }
+
+/// What a customer was sold on a day.
+@derive(std.Json)
+priv struct Sale { customer: u64, on: str, sells: str, sum: i64 }
+
+@derive(Copy, std.Json)
+priv struct Owed { sum: i64 = 0, count: u64 = 0 }
+
+/// What a payer owes, and how many days it took to pay each invoice that it has paid in the last twelve months.
+@derive(std.Json)
+priv struct Payer {
+    number: u64, unpaid: Owed = Owed {}, overdue: Owed = Owed {}, overdue_since: str = "", waits: Vec<i64> = [],
+}
+
+/// One consultant's work for a customer in one project. The area is that of the latest row that says one.
+@derive(std.Json)
+priv struct Assignment {
+    key: str, customer: u64, who: str, role: str, area: str = "", area_from: str = "",
+    /// The brokers that it went through, and the months in which something was done, in their order.
+    via: Vec<u64> = [], months: Vec<str> = [],
+}
+
+/// Somebody who is named as the reference, as names compare, and when that last was.
+@derive(std.Json)
+priv struct Order { payer: u64, customer: u64, name: str, on: str }
+
+// ── Adding up ──
+
+priv struct Ledger {
+    day: str, endings: Vec<str>,
+    invoices: u64 = 0,
+    dealings: Map<(u64, u64), Dealing> = Map.new(),
+    sales: Map<(u64, str, str), i64> = Map.new(),
+    payers: Map<u64, Payer> = Map.new(),
+    work: Map<str, Assignment> = Map.new(),
+    orders: Map<(u64, u64, str), str> = Map.new(),
+}
+
+priv fn entered(mut l: Ledger, one: Invoice) {
+    l.invoices += 1
+    let (day, payer, customer) = (l.day.clone(), one.payer, one.customer)
+    let dealing = l.dealings.ensure((payer, customer), Dealing { payer, customer })
+    l.dealings.with_value_mut(dealing, { mut d => d.add(one, day) })
+    if one.unpaid || !one.paid.is_empty() {
+        let owes = l.payers.ensure(payer, Payer { number: payer })
+        l.payers.with_value_mut(owes, { mut p => p.add(one, day) })
+    }
+    for row in one.rows {
+        let sale = l.sales.ensure((customer, one.on.clone(), row.sells.clone()), 0)
+        l.sales.with_value_mut(sale, { mut sum => sum += row.sum })
+        let .Some(work) = row.worked else { continue }
+        let key = "$customer:${work.project}:${work.who.lower()}"
+        let (who, role) = (work.who.clone(), work.role.clone())
+        let assignment = l.work.ensure(key.clone(), Assignment { key, customer, who, role })
+        l.work.with_value_mut(
+            assignment, { mut a => a.add(work, if payer == customer { .None } else { .Some(payer) }) },
+        )
+    }
+    let name = if one.work { alike(one.reference, l.endings) } else { "" }
+    if name.is_empty() { return }
+    let order = l.orders.ensure((payer, customer, name), one.on.clone())
+    l.orders.with_value_mut(order, { mut on => if one.on > on { on = one.on.clone() } })
+}
+
+priv fn Dealing.add(mut d: Dealing, one: Invoice, day: str) {
+    if one.on.starts_with(day[..4]) { d.this_year += one.sum }
+    if one.on.starts_with(years_before(day, 1)[..4]) { d.last_year += one.sum }
+    if one.on > d.last { d.last = one.on.clone() }
+}
+
+priv fn Payer.add(mut p: Payer, one: Invoice, day: str) {
+    if one.unpaid {
+        p.unpaid = p.unpaid.and(one.left)
+        if !one.due.is_empty() && one.due < day {
+            p.overdue = p.overdue.and(one.left)
+            if p.overdue_since.is_empty() || one.due < p.overdue_since { p.overdue_since = one.due.clone() }
+        }
+    }
+    if one.paid.is_empty() || one.paid < years_before(day, 1) || one.paid > day { return }
+    p.waits.push(day_number(one.paid) - day_number(one.on))
+}
+
+priv fn Owed.and(o: Owed, sum: i64) -> Owed { Owed { sum: o.sum + sum, count: o.count + 1 } }
+
+priv fn Assignment.add(mut a: Assignment, work: Worked, broker: Option<u64>) {
+    if !work.area.is_empty() && work.month >= a.area_from {
+        a.area = work.area.clone()
+        a.area_from = work.month.clone()
+    }
+    if !a.months.contains(work.month) { a.months.push(work.month.clone()) }
+    if broker is .Some(number) && !a.via.contains(number) { a.via.push(number) }
+}
+
+/// The assignments are in the order of their keys, and the rest as it was met.
+priv fn closed(move l: Ledger, customers: Vec<Named>, unknown: Vec<str>) -> Books {
+    let work = l.work.values()
+    work.sort_by({ a, b => a.key.cmp(b.key) })
+    for one in mut work { one.months.sort() }
+    Books {
+        customers: customers.clone(), unknown: unknown.clone(), invoices: l.invoices,
+        dealings: l.dealings.values(), payers: l.payers.values(), work,
+        sales: [
+            Sale { customer: key.0, on: key.1.clone(), sells: key.2.clone(), sum }
+            for (key, sum) in l.sales.entries()
+        ],
+        orders: [
+            Order { payer: key.0, customer: key.1, name: key.2.clone(), on: on.clone() }
+            for (key, on) in l.orders.entries()
+        ],
+    }
+}

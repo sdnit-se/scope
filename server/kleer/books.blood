@@ -1,5 +1,5 @@
-/// Reading Kleer. Of its lists only what a night needs is kept, already with what each name means, so that the whole of
-/// some years is no more than a few megabytes. Amounts are in hundredths of a krona.
+/// Reading Kleer. An invoice is read for what a night needs of it, with what each name means, and then added to the
+/// others. Amounts are in hundredths of a krona.
 namespace scope.kleer
 
 /// What the names in Kleer mean here. Every company has its own.
@@ -69,33 +69,7 @@ priv struct Tags { dimension_entries: Vec<Tagged> = [] }
 @derive(Copy, std.Json)
 priv struct Tagged { id: u64, percentage: f64 = 0.0 }
 
-// ── What a night keeps of it ──
-
-/// `payer` got the invoice, and `customer` is whom the work was for. When they differ the payer is a broker.
-@derive(std.Json)
-priv struct Invoice {
-    on: str, due: str, paid: str,
-    payer: u64, customer: u64,
-    sum: i64,
-    /// What is still to be paid, with VAT.
-    left: i64, unpaid: bool,
-    /// Neither credited nor a credit note.
-    work: bool,
-    reference: str,
-    rows: Vec<Row>,
-}
-
-/// `sells` is a business area, `consulting`, `software`, or nothing for a cost that was passed on.
-@derive(std.Json)
-priv struct Row { sells: str, sum: i64, worked: Option<Worked> }
-
-/// Who did the work that a row is about, and the month it was done.
-@derive(std.Json)
-priv struct Worked { who: str, project: u64, role: str, area: str, month: str }
-
-/// All that a night knows of the bookkeeping.
-@derive(std.Json)
-priv struct Books { customers: Vec<Named>, invoices: Vec<Invoice>, unknown: Vec<str> }
+// ── Reading it ──
 
 /// What a tag on a row is.
 priv struct Tag { id: u64, name: str, dimension: str }
@@ -109,19 +83,19 @@ priv struct Kleer { at: str, key: str }
 /// Reads all of it. If something is refused or cannot be read, nothing has happened and nothing will.
 priv fn read(r: Reading) -> Books needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
     let kleer = Kleer { at: r.at.clone(), key: scope.Vault.open(r.key)? }
-    let (customers, invoices): (Vec<Named>, Vec<Invoice>) = ([], [])
+    let customers: Vec<Named> = []
     kleer.each<Named>("client", "clients", { one => customers.push(one.clone()) })?
     let (known, unknown) = (known_there(kleer, r.names)?, std.BTreeSet<str>.new())
     let certified = "filter=certified&invoiceDateLower=2019-01-01&invoiceDateUpper=${r.day[..4]}-12-31&ignoreFiles=1&"
-    let lately = years_before(r.day, 2)
+    let (lately, ledger) = (years_before(r.day, 2), Ledger { day: r.day.clone(), endings: r.names.endings.clone() })
     kleer.each<Bill>("client/invoice", "client-invoices", { one => {
-        if !one.disabled { invoices.push(invoice_in(one, known, lately, mut unknown)?) }
+        if !one.disabled { entered(mut ledger, invoice_in(one, known, lately, mut unknown)?) }
     } }, certified)?
     // A mistake there or on the way that would empty everything here.
-    if r.had_some && invoices.is_empty() { fail cut_short("no invoices at all, and there were some before") }
+    if r.had_some && ledger.invoices == 0 { fail cut_short("no invoices at all, and there were some before") }
     if r.had_some && customers.is_empty() { fail cut_short("invoices, but no customers that they are about") }
     if r.had_some && known.products.is_empty() { fail cut_short("invoices, but no products that they are about") }
-    Books { customers, invoices, unknown: unknown.to_vec_cloned() }
+    closed(move ledger, customers, unknown.to_vec_cloned())
 }
 
 priv fn known_there(kleer: Kleer, names: Names) -> Known needs { scope.Outside } fails { scope.Refusal } {
