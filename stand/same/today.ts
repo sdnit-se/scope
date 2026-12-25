@@ -47,8 +47,8 @@ export class Today implements Program {
   constructor(readonly postgres: Postgres, readonly folder: string) {}
 
   private env(at: Place) { return { ...at.env, SCOPE_DATABASE_URL: `${this.postgres.url}/${at.name}?sslmode=disable`, SCOPE_FRONT: `${this.folder}/front` } }
-  private start(at: Place) { this.running.set(at.name, Bun.spawn([`${this.folder}/scope`, "serve"], { env: { ...process.env, ...this.env(at) }, stdout: "ignore", stderr: Bun.file(`${at.folder}/log`) })) }
-  private async stop(at: Place) { const one = this.running.get(at.name); one?.kill("SIGKILL"); await one?.exited }
+  start(at: Place) { this.running.set(at.name, Bun.spawn([`${this.folder}/scope`, "serve"], { env: { ...process.env, ...this.env(at) }, stdout: "ignore", stderr: Bun.file(`${at.folder}/log`) })) }
+  async stop(at: Place) { const one = this.running.get(at.name); one?.kill("SIGKILL"); await one?.exited }
 
   async begin(at: Place) { await this.postgres.run(`CREATE DATABASE ${at.name}`); this.start(at) }
   async keep(at: Place) { await this.stop(at); await this.postgres.analyze(at.name); await this.postgres.run(`ALTER DATABASE ${at.name} RENAME TO ${at.name}_kept`); await this.again(at) }

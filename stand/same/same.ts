@@ -6,6 +6,7 @@
 //     ./same server/customers --seed=7     another day. The same number is the same day again
 //     ./same --seconds=600 server/mail     a longer one
 //     ./same over [AREAS]                  whether a company that `over` has brought to the new one is the same company there
+//     ./same back [AREAS]                  the same after a day of work there, which has gone back into today's: cut off once, and then whole
 //     ./same teeth                         whether faults that are made on purpose are found, each of them
 //     ./same again FILE                    the steps in a file, such as one that a difference left in .look/same, with all that is answered
 //     ./same again kleer:0                 the same for a flow, by its area and its place there
@@ -30,7 +31,7 @@ import { Work } from "./work.ts"
 const args = process.argv.slice(2), flag = (name: string) => args.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3)
 const book: Book = JSON.parse(readFileSync(`${import.meta.dir}/book.json`, "utf8")), never: Record<string, string> = JSON.parse(readFileSync(`${import.meta.dir}/never.json`, "utf8"))
 const plain = args.filter((one) => !one.startsWith("--")), replay = plain[0] === "again" ? plain[1] : undefined
-const wanted = replay || ["teeth", "over", "table"].includes(plain[0]) ? [] : plain.map((one) => one.replace(/^server\/|\/$/g, "").replace(/^base$/, "ground"))
+const wanted = replay || ["teeth", "over", "back", "table"].includes(plain[0]) ? [] : plain.map((one) => one.replace(/^server\/|\/$/g, "").replace(/^base$/, "ground"))
 for (const one of wanted) if (!book.areas[one]) { console.error(`There is no area ${one}. There are: ${Object.keys(book.areas).join(" ")}`); process.exit(2) }
 const areas = wanted.length ? wanted : Object.keys(book.areas), seed = flag("seed") ?? "1", seconds = Number(flag("seconds") ?? 40), against = flag("with") ?? "today"
 const out = flag("out") ?? `${root}/.look/same`, began = performance.now(), many = replay ? 1 : Number(flag("pairs") ?? 8)
@@ -38,7 +39,7 @@ const out = flag("out") ?? `${root}/.look/same`, began = performance.now(), many
 const tasks = areas.flatMap((area) => Array.from({ length: Math.max(1, Math.floor(many / areas.length)) }, (_, part) => ({ area, part })))
 const folder = `${process.env.TMPDIR ?? "/tmp"}/same-${process.pid}`
 if (plain[0] === "table") { console.log((await import("./table.ts")).table(plain[1], book, never, plain[2])); process.exit(0) }
-if (plain[0] === "over") process.exit(await (await import("./over.ts")).over(plain.slice(1).map((one) => one.replace(/^server\/|\/$/g, "")), book, seed, folder))
+if (plain[0] === "over" || plain[0] === "back") process.exit(await (await import("./over.ts")).over(plain.slice(1).map((one) => one.replace(/^server\/|\/$/g, "")), book, seed, folder, plain[0] === "back"))
 if (plain[0] === "teeth") process.exit(await (await import("./bent.ts")).teeth())
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true })
 

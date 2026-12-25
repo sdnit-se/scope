@@ -1,5 +1,5 @@
 // The new Scope as a server of one's own: one program and one SQLite file.
-import { copyFileSync, existsSync, rmSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, rmSync } from "node:fs"
 import { root, said, wait, type Place, type Program } from "./side.ts"
 
 let building: Promise<string> | undefined
@@ -12,7 +12,7 @@ export class Own implements Program {
   /** Its letters go to Amazon over the web, wherever it runs. */
   mail = (): [string, string] => ["https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"]
   private running?: Bun.Subprocess
-  /** With `from` it begins with that file and not with nothing. */
+  /** With `from` it begins with that file, and with the files in FILE-files, and not with nothing. */
   constructor(readonly folder: string, readonly from?: string) {}
 
   file(at: Place) { return `${at.folder}/scope.sqlite` }
@@ -31,7 +31,7 @@ export class Own implements Program {
   async stop() { this.running?.kill("SIGTERM"); await this.running?.exited }
   private copied(from: string, to: string) { for (const end of ["", "-wal", "-shm"]) { rmSync(to + end, { force: true }); if (existsSync(from + end)) copyFileSync(from + end, to + end) } }
 
-  async begin(at: Place) { for (const end of ["", "-wal", "-shm"]) rmSync(this.file(at) + end, { force: true }); if (this.from) copyFileSync(this.from, this.file(at)); await this.start(at) }
+  async begin(at: Place) { for (const end of ["", "-wal", "-shm"]) rmSync(this.file(at) + end, { force: true }); if (this.from) { copyFileSync(this.from, this.file(at)); if (existsSync(`${this.from}-files`)) cpSync(`${this.from}-files`, `${this.file(at)}-files`, { recursive: true }) } await this.start(at) }
   async keep(at: Place) { await this.stop(); this.copied(this.file(at), `${this.file(at)}.kept`); await this.start(at) }
   async again(at: Place) { await this.stop(); this.copied(`${this.file(at)}.kept`, this.file(at)); await this.start(at) }
   async key(at: Place, name: string, role: string) { return await this.has(at, "key", name, role) }
