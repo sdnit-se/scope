@@ -31,6 +31,8 @@ struct kept {
   int own;
   // Where every question is written down with what it costs, when somebody wants to know.
   FILE *bill;
+  // Whether it is in memory, as every test has it.
+  int trial;
 };
 
 static int more(struct kept *k, size_t n) {
@@ -86,6 +88,8 @@ static int allowed(void *of, int action, const char *one, const char *two, const
   (void)trigger;
   if (((struct kept *)of)->own) return SQLITE_OK;
   if (database && !sqlite3_stricmp(database, "temp")) return action == SQLITE_READ || action == SQLITE_UPDATE ? SQLITE_OK : SQLITE_DENY;
+  // What Cloudflare keeps for itself in an object, which nobody else may touch. That it is there anybody sees.
+  if (action != SQLITE_FUNCTION && (one && !sqlite3_strnicmp(one, "_cf_", 4) || two && action != SQLITE_READ && action != SQLITE_UPDATE && !sqlite3_strnicmp(two, "_cf_", 4))) return SQLITE_DENY;
   int fine = 1;
   switch (action) {
     case SQLITE_SELECT: case SQLITE_CREATE_TABLE: case SQLITE_DELETE: case SQLITE_DROP_TABLE: case SQLITE_INSERT: case SQLITE_CREATE_VIEW: case SQLITE_DROP_VIEW: case SQLITE_REINDEX: case SQLITE_ANALYZE:
@@ -251,6 +255,9 @@ int64_t kept_size(struct kept *k) {
   k->own = 0; return size;
 }
 
+// An object has this table as soon as it has had an alarm, so whoever reads all tables meets it in a test too.
+static int as_an_object(struct kept *k) { return k->trial && kept_own(k, "CREATE TABLE IF NOT EXISTS _cf_METADATA (key INTEGER PRIMARY KEY, value BLOB)"); }
+
 void kept_close(struct kept *k) {
   if (!k) return;
   for (int i = 0; i < SLOTS; i++) if (k->ready[i].stmt) gone(k, &k->ready[i]);
@@ -272,6 +279,8 @@ struct kept *kept_open(const char *path) {
   // What Cloudflare's documentation says, which is less than what workerd has today.
   sqlite3_limit(k->db, SQLITE_LIMIT_FUNCTION_ARG, 32);
   if (kept_own(k, "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456")) { kept_close(k); return 0; }
+  k->trial = !*path;
+  if (as_an_object(k)) { kept_close(k); return 0; }
   sqlite3_set_authorizer(k->db, allowed, k);
   const char *bill = getenv("SCOPE_BILL");
   if (bill && *bill) k->bill = fopen(bill, "a");
@@ -287,6 +296,6 @@ int kept_copied(struct kept *k, const char *from) {
     if (copy) { sqlite3_backup_step(copy, -1); went = sqlite3_backup_finish(copy); } else went = SQLITE_ERROR;
   }
   sqlite3_close(other);
-  if (went != SQLITE_OK) says(k, sqlite3_errstr(went), 0);
-  return went != SQLITE_OK;
+  if (went != SQLITE_OK) { says(k, sqlite3_errstr(went), 0); return 1; }
+  return as_an_object(k);
 }
