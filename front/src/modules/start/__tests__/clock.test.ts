@@ -1,12 +1,12 @@
 import { connect } from 'scope';
 
+import { linesHere } from '@/start/__tests__/line';
+
 /** A server that says of each kind what its answer rests on, and hears what is asked. */
 const world = (rests: Record<string, string[]>) => {
   const asked: string[] = [];
-  globalThis.TextDecoderStream ??= class {} as typeof TextDecoderStream;
-  globalThis.fetch = jest.fn(async (address, how) => {
-    if (String(address).includes('/live'))
-      return { ok: true, body: { pipeThrough: () => ({ getReader: () => ({ read: () => new Promise(() => {}) }) }) } };
+  linesHere();
+  globalThis.fetch = jest.fn(async (_, how) => {
     const { steps } = JSON.parse(how?.body as string) as { steps: { with: { kind: string } }[] };
     const kinds = steps.map((step) => step.with.kind);
     asked.push(kinds.join(' + '));

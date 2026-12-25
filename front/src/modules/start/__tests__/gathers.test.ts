@@ -1,21 +1,16 @@
 import { connect } from 'scope';
 
+import { linesHere } from '@/start/__tests__/line';
+
 /** A page with one question that rests on letters. `says` is what the server tells it, and `now` what the server would answer. */
 const page = () => {
-  const lines: string[] = [];
-  let heard: () => void = () => {};
+  const lines = linesHere();
   const server = { now: 0, asked: 0 };
-  const read = () =>
-    new Promise((said) => {
-      heard = () => lines.length > 0 && said({ value: lines.splice(0).join('') });
-      heard();
-    });
-  globalThis.TextDecoderStream ??= class {} as typeof TextDecoderStream;
-  globalThis.fetch = jest.fn(async (address) =>
-    String(address).includes('/live')
-      ? { ok: true, body: { pipeThrough: () => ({ getReader: () => ({ read }) }) } }
-      : { ok: true, status: 200, json: async () => ({ answers: [{ touched: 1 }] }) },
-  ) as unknown as typeof fetch;
+  globalThis.fetch = jest.fn(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ answers: [{ touched: 1 }] }),
+  })) as unknown as typeof fetch;
   const scope = connect();
   let shown = -1;
   const stop = scope.watch(
@@ -27,8 +22,7 @@ const page = () => {
   );
   const letter = () => {
     server.now++;
-    lines.push('data: letter\n\n');
-    heard();
+    lines.at(-1)?.say('letter');
   };
 
   return { scope, server, letter, stop, shown: () => shown };
