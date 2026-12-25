@@ -3,7 +3,7 @@
 namespace scope.shape
 
 pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
-    b.reads("uses", "How many records have a value in each field of a kind, and which views and pages show or go by it. For whoever shapes Scope.", uses, open: .Granted)?
+    b.reads("uses", "How many records have a value in each field of a kind, and which views and pages show or go by it. For whoever shapes Scope.", uses, open: .Granted, knows: "It counts, and names what goes by a field.")?
     b.writes("choice.drop", "Takes a choice away: from the field, from every record that has it, and from the views and pages that go by it. The records can get another one instead.", drop_choice, open: .Granted, untried: "It takes a choice that a field has.")?
     b.rule("a-choice-that-scope-goes-by-stays", ["field"], ["choices"], choices_stay, checks: true)?
     b.rule("nothing-goes-by-a-field-that-is-off", ["field"], ["trashed_at"], nothing_goes_by, checks: true)?
@@ -45,7 +45,7 @@ pub struct ChoiceUse { @std.Json(rename: "is") pub value: str, pub records: u64 
 @derive(std.Json)
 priv struct Stored { id: scope.Id, name: str, words: str, type: scope.Holds, choices: Option<Vec<scope.Choice>>, needed: bool }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Counts { records: u64, filled: Vec<u64> }
 
 /// The kind, when the caller sees it.
@@ -56,17 +56,16 @@ priv fn kind_seen(name: str) -> scope.Kind needs { scope.Records } fails { scope
 }
 
 priv fn stored_in(kind: str) -> Vec<Stored> needs { scope.Records } fails { scope.Refusal } {
-    scope.known(sql"SELECT id, name, words, type, choices, needed FROM field WHERE kind = $kind AND formula IS NULL AND trashed_at IS NULL ORDER BY made_at, id")?
+    scope.known(sql"SELECT id, name, words, type, choices, needed FROM field WHERE kind = $kind AND formula IS NULL ORDER BY id")?
 }
 
 priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } {
     let kind = kind_seen(ask.kind)?
     let fields = stored_in(kind.name)?.filter { one => kind.fields.any({ field => field.name == one.name }) && (ask.field.is_none() || ask.field == .Some(one.name.clone())) }
     if fields.is_empty() && ask.field is .Some(name) { let _ = kind.field(name)? }
-    let table = sql.ident(kind.name)
-    let each = [sql"count(*) FILTER (WHERE t.${sql.ident(one.name)} IS NOT NULL AND t.${sql.ident(one.name)}::text NOT IN ('', '{}', '[]'))" for one in fields]
+    let each = [sql"count(CASE WHEN coalesce(${kind.field(one.name)?.at()}, '') NOT IN ('', '{}', '[]') THEN 1 END)" for one in fields]
     each.push(sql"0")
-    let found: Option<Counts> = scope.known_one(sql"SELECT count(*) AS records, json_build_array(${sql.join_queries(each, ", ")}) AS filled FROM $table t WHERE trashed_at IS NULL")?
+    let found: Option<Counts> = scope.known_one(sql"SELECT count(*) AS records, json_array(${sql.join_queries(each, ", ")}) AS filled FROM ${kind.rows()} WHERE NOT t.trashed")?
     let counts = found ?? fail scope.Refusal.broken()
     let (links, places) = (leads()?, asking_places()?)
     let out: Vec<FieldUse> = []
@@ -78,8 +77,10 @@ priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } 
             if place.own { private += 1 } else { used_in.push(place.called()) }
         }
         let choices: Vec<ChoiceUse> = if ask.field.is_none() || !(field.type is .Choice | .Choices) { [] } else {
-            let value = if field.type is .Choices { sql"unnest(t.${sql.ident(field.name)})" } else { sql"t.${sql.ident(field.name)}" }
-            scope.known(sql"SELECT value AS \"is\", count(*) AS records FROM (SELECT $value AS value FROM $table t WHERE trashed_at IS NULL) x WHERE value IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1")?
+            let at = kind.field(field.name)?.at()
+            let each = if field.type is .Choices { sql"${kind.rows()} JOIN json_each($at) v ON true" } else { sql"${kind.rows()} JOIN (SELECT 1) ON true" }
+            let value = if field.type is .Choices { sql"v.value" } else { at }
+            scope.known(sql"SELECT $value AS \"is\", count(*) AS records FROM $each WHERE NOT t.trashed AND $value IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1")?
         }
         out.push(FieldUse { field: field.name.clone(), filled: counts.filled[i], used_in, private, choices })
     }
@@ -92,7 +93,7 @@ priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } 
 @derive(std.Json)
 priv struct Leads { kind: str, field: str, to: str }
 
-priv fn leads() -> Vec<Leads> needs { scope.Records } fails { scope.Refusal } { scope.known(sql"SELECT kind, name AS field, links AS \"to\" FROM every_field WHERE links IS NOT NULL")? }
+priv fn leads() -> Vec<Leads> needs { scope.Records } fails { scope.Refusal } { scope.known(sql"SELECT kind, name AS field, links AS \"to\" FROM field_all WHERE links IS NOT NULL")? }
 
 /// A view or a page, with everything in it that asks for records.
 @derive(std.Json)
@@ -101,9 +102,9 @@ priv struct Place { id: scope.Id, kind: str, name: Option<str>, own: bool, holds
 /// What each of them holds, in one object. A view's columns and groups belong to the kind that it asks for.
 priv fn asking_places() -> Vec<Place> needs { scope.Records } fails { scope.Refusal } {
     scope.known(sql"""
-        SELECT id, 'view' AS kind, name, owner IS NOT NULL AS own, json_build_object('kind', ask ->> 'kind', 'ask', ask, 'columns', columns, 'groups', groups) AS holds FROM view WHERE trashed_at IS NULL
-        UNION ALL SELECT id, 'page', name, false, json_strip_nulls(json_build_object('kind', kind, 'layout', layout)) FROM page WHERE trashed_at IS NULL
-        UNION ALL SELECT id, 'dashboard', name, false, json_build_object('layout', layout) FROM dashboard WHERE trashed_at IS NULL AND layout IS NOT NULL ORDER BY 3
+        SELECT id, 'view' AS kind, name, owner IS NOT NULL AS own, json_object('kind', ask ->> 'kind', 'ask', json(ask), 'columns', json(columns), 'groups', json(groups)) AS holds FROM view
+        UNION ALL SELECT id, 'page', name, false, json_patch('{}', json_object('kind', kind, 'layout', json(layout))) FROM page
+        UNION ALL SELECT id, 'dashboard', name, false, json_object('layout', json(layout)) FROM dashboard WHERE layout IS NOT NULL ORDER BY 3
         """)?
 }
 
@@ -142,7 +143,7 @@ priv fn named_in(value: std.json.Value, key: str, kind: str, links: Vec<Leads>, 
 
 priv fn kind_said(value: std.json.Value, kind: str) -> str { if value.get_view("kind") is .Some(.Str { value: name }) { name.clone() } else { kind.clone() } }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Off { kind: str, name: str, words: str }
 
 /// A test that cannot be made is refused, so a view that goes by a field that is off would open no more, and a mailing would go to
@@ -164,35 +165,39 @@ priv fn nothing_goes_by(lines: Vec<scope.Done>) needs { scope.Records } fails { 
 
 // ── Choices ──
 
-@derive(std.Json)
-priv struct Kept { words: str, choice: str, why: str }
+@derive(std.Json, scope.Row)
+priv struct Chosen { kind: str, name: str, words: str, type: scope.Holds, choices: Option<Vec<scope.Choice>>, goes_by: Option<std.json.Value> }
 
 priv fn choices_stay(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
-        let lost: Option<Kept> = scope.known_one(sql"""
-            SELECT f.words, coalesce((SELECT c ->> 'words' FROM jsonb_array_elements(${std.json.encode(line.was)}::jsonb -> 'choices') c WHERE c ->> 'is' = k.key), k.key) AS choice, k.value AS why FROM field f CROSS JOIN jsonb_each_text(f.goes_by) k
-            WHERE f.id = ${line.record} AND NOT EXISTS (SELECT FROM jsonb_array_elements(f.choices) c WHERE c ->> 'is' = k.key AND c ->> 'retired' IS DISTINCT FROM 'true') LIMIT 1
-            """)?
-        if lost is .Some(one) { fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on("choices", "${one.words} needs the choice ${one.choice}. ${one.why} You can give it another name.") } }
-        let shrunk: Option<Shrunk> = scope.known_one(sql"""
-            SELECT kind, name, words, type, (SELECT coalesce(json_agg(c), '[]') FROM jsonb_array_elements(${std.json.encode(line.was)}::jsonb -> 'choices') c WHERE NOT EXISTS (SELECT FROM jsonb_array_elements(choices) n WHERE n -> 'is' = c -> 'is')) AS gone
-            FROM field WHERE id = ${line.record} AND jsonb_typeof(choices) = 'array' AND jsonb_typeof(${std.json.encode(line.was)}::jsonb -> 'choices') = 'array'
-            """)?
-        let .Some(field) = shrunk else { continue }
-        for gone in field.gone {
-            let have: Option<Many> = scope.known_one(sql"SELECT count(*) AS many FROM ${sql.ident(field.kind)} WHERE ${has(field.name, field.type, gone.value)}")?
-            if have is .Some(some) && some.many > 0 {
-                fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on("choices", "${field.words} is ${gone.words ?? gone.value} on ${some.many} records. Retire it, or take it away with choice.drop, which gives them something else.") }
+        let found: Option<Chosen> = scope.known_one(sql"SELECT kind, name, words, type, choices, goes_by FROM field_all WHERE id = ${line.record}")?
+        let .Some(field) = found else { continue }
+        let had: Vec<scope.Choice> = if line.before("choices").is_empty() { [] } else { scope.decoded(line.before("choices"))? }
+        let has = field.choices ?? []
+        if (field.goes_by ?? .Null) is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if has.any({ one => one.value == keys.get(i) && !(one.retired ?? false) }) { continue }
+                let choice = if had.find_index({ one => one.value == keys.get(i) }) is .Some(at) { (had[at].words ?? keys.get(i)).clone() } else { keys.get(i).clone() }
+                fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on("choices", "${field.words} needs the choice $choice. ${scope.text_of(values.get(i))} You can give it another name.") }
+            }
+        }
+        if field.choices.is_none() { continue }
+        for gone in had {
+            if has.any({ one => one.value == gone.value }) { continue }
+            let many = having(field.kind, field.name, field.type, gone.value)?.len()
+            if many > 0 {
+                fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on("choices", "${field.words} is ${gone.words ?? gone.value} on $many records. Retire it, or take it away with choice.drop, which gives them something else.") }
             }
         }
     }
 }
 
-@derive(std.Json)
-priv struct Shrunk { kind: str, name: str, words: str, type: scope.Holds, gone: Vec<scope.Choice> }
-
-/// The test for the records that have a choice.
-priv fn has(field: str, holds: scope.Holds, value: str) -> sql.Query { if holds is .Choices { sql"$value = ANY (${sql.ident(field)})" } else { sql"${sql.ident(field)} = $value" } }
+/// The records that have a choice, those in the trash too.
+priv fn having(kind: str, field: str, holds: scope.Holds, value: str) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let at = sql.ident(field)
+    let has = if holds is .Choices { scope.holds(at, value) } else { sql"$at = $value" }
+    [one.id for one in scope.known<scope.One>(sql"SELECT id FROM ${sql.ident("${kind}_all")} WHERE $has ORDER BY id")?]
+}
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
@@ -213,12 +218,6 @@ pub struct Dropped {
     pub private: u64,
 }
 
-@derive(std.Json)
-priv struct Several { becomes: Vec<str>, ids: Vec<scope.Id> }
-
-@derive(Copy, std.Json)
-priv struct Many { many: u64 }
-
 priv fn drop_choice(ask: DropChoice) -> Dropped needs { scope.Records } fails { scope.Refusal } {
     let kind = kind_seen(ask.kind)?
     let fields = stored_in(kind.name)?
@@ -227,26 +226,18 @@ priv fn drop_choice(ask: DropChoice) -> Dropped needs { scope.Records } fails { 
     let choices = field.choices ?? []
     if !choices.any({ one => one.value == ask.value }) { fail scope.Refusal.on("is", "${field.words} has no choice called ${ask.value}.") }
     if ask.becomes is .Some(other) && (other == ask.value || !choices.any({ one => one.value == other && !(one.retired ?? false) })) { fail scope.Refusal.on("becomes", "${field.words} has no other choice called $other.") }
-    let (table, column) = (sql.ident(kind.name), sql.ident(field.name))
-    let has = has(field.name, field.type, ask.value)
-    let found: Option<Many> = scope.known_one(sql"SELECT count(*) AS many FROM $table WHERE $has")?
-    let records = (found ?? fail scope.Refusal.broken()).many
-    if records > 0 && field.needed && field.type is .Choice && ask.becomes.is_none() { fail scope.Refusal.on("becomes", "${field.words} cannot be empty, and $records records have this. Say what they get instead.") }
-
-    scope.Records.acting("choice.drop")?
-    if records > 0 && field.type is .Choice {
-        let _ = scope.Records.put([scope.Change { kind: kind.name.clone(), fits: .Some(scope.Where { field: .Some(field.name.clone()), equals: .Some(.Str { value: ask.value.clone() }) }), set: .Some(scope.Change.to("", field.id, [scope.to(field.name, ask.becomes)]).set ?? .Null) }])?
-    } else if records > 0 {
-        // Those that are left with the same are changed together.
-        let groups: Vec<Several> = scope.known(sql"""
-            SELECT becomes, json_agg(id) AS ids FROM (SELECT id, array(SELECT v FROM (SELECT v, min(nr) AS nr FROM (SELECT CASE WHEN v = ${ask.value} THEN ${ask.becomes}::text ELSE v END AS v, nr FROM unnest($column) WITH ORDINALITY u (v, nr)) y WHERE v IS NOT NULL GROUP BY v) z ORDER BY nr) AS becomes
-              FROM $table WHERE $has) x GROUP BY becomes
-            """)?
-        let changes = [scope.Change { kind: kind.name.clone(), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(one.ids)) ?? .Null) }), set: scope.Change.to("", field.id, [scope.to(field.name, one.becomes)]).set } for one in groups]
-        let _ = scope.Records.put(changes)?
-    }
+    let ids = having(kind.name, field.name, field.type, ask.value)?
+    if !ids.is_empty() && field.needed && field.type is .Choice && ask.becomes.is_none() { fail scope.Refusal.on("becomes", "${field.words} cannot be empty, and ${ids.len()} records have this. Say what they get instead.") }
 
     let gone = Gone { kind: kind.name.clone(), field: field.name.clone(), value: ask.value.clone(), becomes: ask.becomes.clone(), links: leads()? }
+    scope.Records.acting("choice.drop")?
+    let changes: Vec<scope.Change> = []
+    for row in scope.Records.held(kind.name, ids)? {
+        let id = scope.Id.parse(scope.text_of(row.get("id") ?? .Null)) ?? fail scope.Refusal.broken()
+        changes.push(scope.Change.to(kind.name, id, [(field.name.clone(), left_of(row.get(field.name) ?? .Null, gone))]))
+    }
+    let _ = scope.Records.put(changes)?
+
     let (changed, private): (Vec<str>, u64) = ([], 0)
     for place in asking_places()? {
         let now = without(place.holds, "", gone)
@@ -257,7 +248,7 @@ priv fn drop_choice(ask: DropChoice) -> Dropped needs { scope.Records } fails { 
         if place.own { private += 1 } else { changed.push(place.called()) }
     }
     let _ = scope.Records.put([scope.Change.to("field", field.id, [scope.to("choices", choices.filter { one => one.value != ask.value })])])?
-    Dropped { records, changed, private }
+    Dropped { records: ids.len(), changed, private }
 }
 
 /// A choice that goes, and what stands in its place.
