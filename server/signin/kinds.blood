@@ -1,0 +1,51 @@
+/// What is kept of getting in: how each colleague wants things, their second factor, their ways in, who is invited, and whose addresses let somebody in.
+namespace scope.signin
+
+pub fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    b.setting("signin.second", "Whether everybody needs a second factor beside Google", .Flag)
+    // Whoever signs in is to be able to read it before that, so it is for anybody.
+    b.setting("privacy", "The address of the page where the company says how it treats what it knows about people", .Text)
+
+    b.more("member")
+    b.field("title", "Job title", .Text)
+    // What is empty is as their computer has it.
+    b.field("language", "Language", .Text)
+    b.field("look", "Look", .Choice, choices: "light=Light, dark=Dark")
+    b.field("size", "Text size", .Choice, choices: "smaller=Smaller, large=Large, larger=Larger")
+    b.field("opens", "Records open", .Choice, choices: "beside=Beside the list, page=On a page of their own")
+    b.field("week", "A week begins on", .Choice, choices: "monday=Monday, saturday=Saturday, sunday=Sunday")
+    b.field("dates", "Dates", .Choice, choices: "day_first=Day first, month_first=Month first, year_first=Year first")
+    b.field("times", "Times", .Choice, choices: "24=24 hours, 12=12 hours")
+    b.field("numbers", "Numbers", .Choice, choices: "comma_dot=1,000.5, space_comma=1 000,5, dot_comma=1.000,5, apostrophe_dot=1'000.5")
+    // An address can be given to somebody else one day, and this cannot. It is learnt the first time they come in, and emptied when they come
+    // with another account.
+    b.field("google", "Google's number for them", .Text, one: true, closed: true)
+    b.field("second", "Has a second factor", .Flag, formula: "EXISTS (SELECT 1 FROM second s WHERE s.member = t.id)", reads: "second.member")
+
+    b.kind("second", "Second factors", single: "Second factor", label: "id", mine: "member", whose: "member")
+    b.field("member", "Colleague", .Link, to: "member", one: true, needed: true, fixed: true, program: true)
+    b.field("secret", "What their phone knows", .Secret, needed: true, fixed: true, program: true)
+    b.field("codes", "Codes given", .Data, program: true)
+    b.field("recovery", "Hash of a code for whoever has lost their phone", .Data, closed: true, program: true)
+
+    // How somebody comes in changes in the operations here and in `agents`, which ask who it is and for a code, and in no other way: not by hand
+    // and not by taking a call back. Otherwise what was ended could open itself again, and an agent could take its person's phone away.
+    for role in ["owner", "admin"] { for kind in ["pass", "second"] { b.right(role, kind, "see") } }
+
+    b.more("pass")
+    b.field("browser", "Browser", .Text, program: true)
+    b.field("address", "Came from", .Text, program: true)
+    b.field("why", "Why it ended", .Choice, program: true,
+        choices: "out=Signed out, ended=Ended from another device, replaced=Replaced by a newer sign-in, second=The second factor was made anew")
+
+    b.kind("invitation", "Invitations", single: "Invitation", label: "email", whose: "email")
+    b.field("email", "E-mail", .Email, needed: true, fixed: true)
+    b.field("role", "Role", .Text, needed: true)
+    b.field("ends_at", "Ends", .Time)
+    b.field("came", "Who came", .Link, to: "member", program: true)
+
+    // Whoever has an address there may come in without being asked, and sees nothing until somebody gives them a role.
+    b.kind("domain", "Domains of the company", single: "Domain", whose: "nobody")
+    b.field("name", "Domain", .Text, needed: true, fixed: true, one: true)
+    b.field("proven_at", "Proven", .Time, program: true)
+}
