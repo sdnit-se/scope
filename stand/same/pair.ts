@@ -211,6 +211,8 @@ export class Pair {
       const differs = this.match.differs(a, b, "world", rules), after = await this.follows()
       return { differs: [...differs, ...after.differs], lines: after.lines, ms: performance.now() - since }
     }
+    // Whoever signs in loads their page anew.
+    if (step.signs || step.visit?.enters) this.screens.close()
     this.moments(step)
     this.match.knows(step.call ?? step.visit)
     if (step.key) { this.old.heads.set(step.who, { authorization: `Bearer ${step.key}` }); this.now.heads.set(step.who, { authorization: `Bearer ${theirs.key}` }); return { differs: [], lines: [], ms: 0 } }
