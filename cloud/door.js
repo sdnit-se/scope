@@ -33,7 +33,9 @@ export default {
 
 const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
-  if (url.protocol === "http:" && env.SCOPE_ADDRESS?.startsWith("https:")) return Response.redirect(`${env.SCOPE_ADDRESS}${url.pathname}${url.search}`, 308)
+  // A company has one address that is its own. Any other leads there, but for what `./deploy` asks. A browser would keep that for good if it were not told otherwise.
+  const own = new URL(env.SCOPE_ADDRESS), leads = env.OBJECT && url.hostname !== own.hostname && !/^\/(version|hands|readyz)(\/|$)/.test(url.pathname)
+  if (leads || (url.protocol === "http:" && own.protocol === "https:")) return new Response(null, { status: 308, headers: { location: `${own.origin}${url.pathname}${url.search}`, "cache-control": "no-store" } })
   if (url.pathname === "/in") return comes_in(url, env, ctx)
   // A phone asks for the name and the sign on its home screen without saying who it is.
   if (env.GATE && !opened(request, env) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")

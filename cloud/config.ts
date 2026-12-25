@@ -5,8 +5,12 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 export type Place = {
   /** What it is called there. Everything of it begins with this name. */
   name: string
-  /** The public address, such as https://crm.example.com. */
+  /** The company's own address, such as https://crm.example.com. Sessions, links in letters and Google's way back hang on it. */
   address: string
+  /** Every other address that leads there. */
+  also?: string[]
+  /** Those names among them that lie with somebody else, and the zone here that they come through. */
+  through?: { zone: string; names: string[] }
   /** Where the company and its files lie, for good: it cannot be changed afterwards. */
   jurisdiction?: "eu" | "us"
   /** Whether the account has R2. Without it nobody can send files, and there is no copy outside of the object. */
@@ -38,14 +42,14 @@ const HEADERS = `/*
 /** A number of its own for each limit, since those of one account that have the same number count together. */
 const numbered = (name: string, n: number) => `${(Number(BigInt(Bun.hash(name)) % 100_000_000n) + 1) * 10 + n}`
 
-export const worker = ({ name, address, jurisdiction, files = true, gated, free, abroad, object, held, vars = {} }: Place, revision: string) => {
-  const { hostname } = new URL(address), text = (value: string) => ({ type: "text", value })
+export const worker = ({ name, address, also = [], through, jurisdiction, files = true, gated, free, abroad, object, held, vars = {} }: Place, revision: string) => {
+  const names = [address, ...also].map((one) => new URL(one).hostname), theirs = through?.names ?? [], domains = names.filter((one) => !one.endsWith(".workers.dev") && !theirs.includes(one)), text = (value: string) => ({ type: "text", value })
   const limit = (n: number, limit: number) => ({ type: "rate-limit", namespace: numbered(name, n), simple: { limit, period: 10 } })
   const bucket = (what: string) => ({ type: "r2", name: `${name}-${what}`, ...(jurisdiction && { jurisdiction }) })
   return {
     name, compatibilityDate: "2026-12-01", compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
-    // A domain that is in the same account gets its entry and its certificate by itself.
-    ...(hostname.endsWith(".workers.dev") ? { workersDev: true } : { workersDev: false, domains: [hostname] }), previewUrls: false,
+    // A name in a zone of the same account gets its entry and its certificate by itself.
+    workersDev: names.some((one) => one.endsWith(".workers.dev")), ...(domains.length && { domains }), ...(theirs.length && { triggers: theirs.map((one) => ({ type: "fetch", pattern: `${one}/*`, zone: through!.zone })) }), previewUrls: false,
     env: {
       ASSETS: { type: "assets" }, ...(files && { FILES: bucket("files"), COPIES: bucket("copies"), COPIED: text(free ? "read" : "yes") }),
       // One office has one address, and somebody who works makes some ten calls in a second at the most.
@@ -56,8 +60,8 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, free,
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }), ...(abroad && { ABROAD: text(abroad), ABROAD_SECRET: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
-    // Everybody may have the front end's files, but for those of a trial.
-    ...(gated && { assets: { runWorkerFirst: true } }),
+    // Everybody may have the front end's files, but for those of a trial. The page itself is only given at the company's own address.
+    assets: { runWorkerFirst: gated ? true : ["/", "/index.html"] },
     // A night with Kleer reads for minutes, and what it reads takes some time to go through.
     ...(!free && { limits: { cpuMs: 300_000, subrequests: 100_000 } }),
     // Only the lines that the program writes, which name nobody. What Cloudflare would write by itself has addresses in it, and lies outside the EU.

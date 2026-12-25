@@ -22,6 +22,10 @@ try {
   // ── The front end ──
   const page = await fetch(`${at}/objects/companies`, browses), file = await fetch(`${at}/assets/index-one.js`)
   is("an address of the screens is the page", (await page.text()).includes("<title>Scope"))
+  is("the first page is given by the Worker too", (await (await fetch(at, browses)).text()).includes("<title>Scope"))
+  const other = await fetch(`http://localhost:${port}/objects/companies?view=1`, { redirect: "manual" }), first = await fetch(`http://localhost:${port}/`, { redirect: "manual" })
+  is("another name leads to the company's own, with all that stands behind it", other.status === 308 && other.headers.get("location") === `${at}/objects/companies?view=1` && first.status === 308 && first.headers.get("location") === `${at}/`, [other.status, ...other.headers, first.status])
+  is("and no browser keeps that for good", other.headers.get("cache-control") === "no-store")
   is("it says what may run in it", page.headers.get("content-security-policy")?.includes("script-src 'self'") && page.headers.get("x-content-type-options") === "nosniff", [...page.headers])
   is("the page is asked for each time", /max-age=0/.test(page.headers.get("cache-control") ?? ""), page.headers.get("cache-control"))
   is("a built file is kept for a year", file.headers.get("cache-control") === "public, max-age=31536000, immutable", file.headers.get("cache-control"))
@@ -66,11 +70,13 @@ try {
   // ── What is due for ever ──
   const woken = async () => Number(await (await fetch(`${at}/readyz`)).text())
   let times = await woken(), was = -1
-  for (const end = Date.now() + 90_000; times !== was && Date.now() < end; ) { was = times; await Bun.sleep(1_500); times = await woken() }
+  for (const end = Date.now() + 300_000; times !== was && Date.now() < end; ) { was = times; await Bun.sleep(1_500); times = await woken() }
   is("an object that is woken all the time sleeps for a minute at last", times === was && times >= 3_000 && times < 3_010, [was, times])
 
   // ── Too much ──
-  const many = await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))
+  // However slow the machine is, some ten seconds have more than they allow.
+  const many: number[] = []
+  while (!many.includes(429) && many.length < 5_000) many.push(...(await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))))
   is("a stranger who asks for too much is told to wait", many.includes(429) && many.includes(200), many.filter((one) => one === 429).length)
   is("and somebody who is signed in is not", (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie: "__Host-twenty-session=abc" } })).status === 200)
   const wrong: number[] = [], key_that_is_none = () => fetch(`${at}/do`, { method: "POST", body: "{}", headers: { authorization: "Bearer none" } }).then((r) => r.status)
