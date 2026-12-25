@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { useAtomValue } from 'jotai';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type Id, scope, sentence, useAnswer } from 'scope';
+import { type Id, scope, sentence } from 'scope';
 import { useToast } from 'twenty-ui/components/feedback';
 import { Section } from 'twenty-ui/components/layout';
 import { Button } from 'twenty-ui/primitives';
@@ -268,17 +268,6 @@ export default function Kleer() {
   const late =
     last !== undefined &&
     Date.now() - new Date(last.made_at).getTime() > 36 * 3_600_000;
-  const { answer: told } = useAnswer(
-    async () =>
-      last === undefined
-        ? { changes: [], rests: ['night'] }
-        : {
-            ...(await scope.act('changes', { record: last.id })).answer,
-            rests: ['night'],
-          },
-    `kleer ${last?.id}`,
-  );
-  const call = told?.changes[0]?.call;
   const when = (at: string) =>
     i18n.date(at, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -363,19 +352,6 @@ export default function Kleer() {
                   )
                 }
               >{t`Read it now`}</Button>
-              {call && (last?.changed ?? 0) > 0 && (
-                <Button
-                  color="danger"
-                  loading={busy === 'undo'}
-                  onClick={() =>
-                    void has(
-                      'undo',
-                      () => scope.act('undo', { call }),
-                      t`All that it changed is as it was before.`,
-                    )
-                  }
-                >{t`Take back what it changed`}</Button>
-              )}
             </StyledRow>
             {(newest?.unpaired ?? []).length > 0 && (
               <Section.Root>
