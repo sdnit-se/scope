@@ -61,7 +61,7 @@ try {
   const stops = new AbortController(), left = await fetch(`${at}/file/big`, { signal: stops.signal }); await left.body!.getReader().read(); stops.abort()
 
   // ── Too much ──
-  const many = await Promise.all(Array.from({ length: 260 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))
+  const many = await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))
   is("a stranger who asks for too much is told to wait", many.includes(429) && many.includes(200), many.filter((one) => one === 429).length)
   is("and somebody who is signed in is not", (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie: "__Host-twenty-session=abc" } })).status === 200)
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
