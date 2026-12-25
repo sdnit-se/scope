@@ -29,6 +29,21 @@ priv const LINES: sql.Query = sql"""
     FROM change c JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record
     """
 
+/// What some records of a kind hold now, field by field, each with its number.
+priv fn values_now(kind: Kind, which: sql.Query) -> Vec<(i64, Map<str, std.json.Value>)> needs { Db } fails { Refusal } {
+    let own = [field.name.clone() for field in kind.fields if !field.common && field.reads.is_none()]
+    let there: Vec<std.json.Value> = decoded(Db.ask(sql"SELECT json_group_array(json_array(t.id, json(${object_of([(name.clone(), kind.field(name)?.kept_as_json()) for name in own])}), (SELECT a.at FROM act a WHERE a.id = nullif(t.trashed, 0)))) FROM ${kind.rows()} WHERE $which")?)?
+    let out: Vec<(i64, Map<str, std.json.Value>)> = []
+    for row in there {
+        let .List { items } = row else { continue }
+        let state: Map<str, std.json.Value> = Map.new()
+        for field in own { state.insert(field.clone(), items.get(1).get(field) ?? .Null) }
+        state.insert("trashed_at", items.get(2).clone())
+        out.push((items.get(0).as_i64() ?? 0, state))
+    }
+    out
+}
+
 /// History, without the fields that `by` may not see, the lines that then say nothing, and the records that are closed to them. A line says what stood there before, so what
 /// came instead is found by going back from what stands there now: the lines of each record are read from the last one.
 priv fn lines(by: Actor, which: sql.Query, limit: u64 = 1_000, newest: bool = false) -> Vec<Told> needs { Db } fails { Refusal } {
@@ -41,14 +56,9 @@ priv fn lines(by: Actor, which: sql.Query, limit: u64 = 1_000, newest: bool = fa
         let seen = shapes(by, name)?
         if seen.is_empty() { continue }
         let (kind, whole) = (seen[0].clone(), shape_of(name)?)
-        let own = [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()]
         let these = "[${std.text.join(["${one}" for one in records], ",")}]"
-        let there: Vec<std.json.Value> = decoded(Db.ask(sql"SELECT json_group_array(json_array(t.id, json(${object_of([(name.clone(), whole.field(name)?.kept_as_json()) for name in own])}), (SELECT a.at FROM act a WHERE a.id = nullif(t.trashed, 0)))) FROM ${kind.rows()} WHERE t.id IN (SELECT value FROM json_each($these)) AND r.kind = $name AND ${kind.guard()}")?)?
-        for row in there {
-            let .List { items } = row else { continue }
-            let (record, state): (i64, Map<str, std.json.Value>) = (items.get(0).as_i64() ?? 0, Map.new())
-            for field in own { state.insert(field.clone(), items.get(1).get(field) ?? .Null) }
-            state.insert("trashed_at", items.get(2).clone())
+        for there in values_now(whole, sql"t.id IN (SELECT value FROM json_each($these)) AND r.kind = $name AND ${kind.guard()}")? {
+            let (record, state) = (there.0, there.1.clone())
             for line in rows<Before>(sql"SELECT id AS n, was FROM change WHERE record = $record AND id >= $first ORDER BY id DESC")? {
                 let (was, now) = (std.json.object(), std.json.object())
                 let names = if line.was is .Some(before) { keys_of(before) } else { [one.clone() for one in state.keys_view()] }
