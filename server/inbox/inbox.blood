@@ -1,0 +1,330 @@
+/// The inbox: what waits for me, whatever kind it is. Nothing is stored but what somebody has read, set aside or dismissed, so it is
+/// never out of step with the records.
+namespace scope.inbox
+
+pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] { b.right(role, "mark", "see make change") }
+
+    b.kind("mark", "Marks in the inbox", single: "Mark in the inbox", label: "what", mine: "member", whose: "nobody")
+    b.field("member", "Whose", .Link, to: "member", needed: true, fixed: true)
+    b.field("what", "Item", .Text, needed: true, fixed: true)
+    b.field("read_at", "Read", .Time)
+    b.field("until", "Set aside until", .Time)
+    b.field("dismissed_as", "Dismissed as", .Text)
+    b.once("mark.once", "ALTER TABLE mark ADD CONSTRAINT \"mark.once\" UNIQUE (member, what)")
+
+    b.reads("inbox", "What waits for you: website forms, tasks, deals that should have closed, applications to look at, somebody who clicked in a mail that you wrote, mail that is not sorted any more, and what you left to be done and could not be. What is late comes first, then what is due soonest.", waiting)?
+    b.writes("inbox.mark", "Marks something in your inbox as read, sets it aside until a time, dismisses it as it stands now, or takes it back.", marked, untried: "It takes the name of an item and one of several things to do with it.")?
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Contents {
+    /// Also those that are set aside or dismissed, which say so.
+    pub items: Vec<Item>,
+    /// How many wait and are not read.
+    pub unread: u64,
+    /// Kinds of record that you may see, but not all that the inbox has to know of them.
+    pub missing: Vec<str>,
+    pub rests: Vec<str>,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Item {
+    /// Its name here, such as `task:` and the id.
+    pub what: str,
+    pub kind: str,
+    pub id: scope.Id,
+    pub title: str,
+    /// Whom or what it is about: a person and their company, the form, the opening.
+    pub about: str,
+    /// Whom a task is about.
+    pub person: Option<scope.Id>,
+    /// Its state or stage, in the words that the company uses.
+    pub state: str,
+    /// When it came, or last changed.
+    pub at: Option<str>,
+    /// When it should be done, where there is such a time.
+    pub due: Option<str>,
+    pub late: bool,
+    /// What it stands for now. Dismissed as this, it is away until something about it changes.
+    pub facts: str,
+    pub read: bool,
+    pub until: Option<str>,
+    pub dismissed: bool,
+}
+
+priv fn item(kind: str, id: scope.Id, title: Option<str>) -> Item {
+    Item { what: "$kind:$id", kind: kind.clone(), id, title: said(title), about: "", person: .None, state: "", at: .None, due: .None, late: false, facts: "", read: false, until: .None, dismissed: false }
+}
+
+// ── What it asks ──
+
+/// One kind of record in the inbox.
+priv struct Asks {
+    kind: str,
+    fields: str,
+    order: str = "",
+    /// The test for what is mine and not done.
+    mine: str,
+    /// The test for what of that waits now. Something that I have set aside comes back whether it still does or not.
+    now: str = "{\"all\":[]}",
+}
+
+/// The records with these ids.
+priv fn these(kind: str, fields: str, ids: Vec<scope.Id>) -> Asks { Asks { kind: kind.clone(), fields: fields.clone(), mine: "{\"field\":\"id\",\"is\":${std.json.encode(ids)}}" } }
+
+priv const TASKS: Asks = Asks {
+    kind: "task", fields: "title state due made_at changed_at", order: "due -made_at",
+    mine: r#"{"all":[{"field":"owner","is":"me"},{"field":"state","not":"done"}]}"#,
+    now: r#"{"any":[{"field":"due","before":"+3d"},{"field":"made_at","from":"-7d"},{"field":"changed_at","from":"-7d"}]}"#,
+}
+priv const DEALS: Asks = Asks {
+    kind: "deal", fields: "name stage closes company", order: "closes",
+    mine: r#"{"all":[{"field":"owner","is":"me"},{"field":"closes","before":"today"},{"field":"stage","not":["won","lost"]},{"field":"stage","empty":false},{"field":"sort","not":"recruitment"}]}"#,
+}
+priv const APPLICATIONS: Asks = Asks {
+    kind: "application", fields: "name stage review opening made_at", order: "review -made_at",
+    mine: r#"{"all":[{"field":"owner","is":"me"},{"field":"stage","empty":false},{"field":"stage","not":["hired","lost"]}]}"#,
+    now: r#"{"any":[{"field":"review","before":"+3d"},{"all":[{"field":"stage","is":"application"},{"field":"made_at","from":"-7d"}]}]}"#,
+}
+
+/// Nobody answers for it through this link: it leads nowhere or into the trash, or whoever had it has left.
+priv fn nobody(link: str) -> str {
+    "{\"any\":[{\"field\":\"$link\",\"empty\":true},{\"field\":\"$link.trashed_at\",\"empty\":false},{\"field\":\"$link.owner\",\"empty\":true},{\"field\":\"$link.owner.left_at\",\"empty\":false},{\"field\":\"$link.owner.trashed_at\",\"empty\":false}]}"
+}
+
+/// A form waits for whoever has the task that came of it, or else for the one who answers for the form. One that nobody answers for waits for
+/// everybody who can put that right, and so does one that nobody has made sense of for some minutes. A job application waits as one.
+priv fn forms(mends: bool, some_minutes_ago: str) -> Asks {
+    let open = r#"{"any":[{"field":"state","is":"held"},{"all":[{"field":"state","is":"open"},{"any":[{"field":"form","empty":true},{"field":"form.sort","not":"application"}]}]}]}"#
+    let ours = "{\"any\":[{\"all\":[{\"field\":\"task.owner\",\"is\":\"me\"},{\"field\":\"task.trashed_at\",\"empty\":true}]},{\"all\":[${nobody("task")},{\"field\":\"form.owner\",\"is\":\"me\"}]}]}"
+    let lost = "{\"all\":[${nobody("task")},${nobody("form")},{\"any\":[$open,{\"field\":\"received\",\"before\":\"$some_minutes_ago\",\"all\":[{\"field\":\"state\",\"is\":\"new\"}]}]}]}"
+    Asks { kind: "submission", fields: "sender source state received form task", order: "-received", mine: if mends { "{\"any\":[{\"all\":[$open,$ours]},$lost]}" } else { "{\"all\":[$open,$ours]}" } }
+}
+
+/// What is asked for one inbox: what I may see, what I have marked, and what the answers rest on.
+priv struct Asked { open: Vec<scope.Kind>, marks: Vec<MarkRow>, missing: Vec<str>, rests: Vec<str> }
+
+/// All of a kind that is mine: first what I have set aside or dismissed, and then 500 of what else waits, so that no number of dismissed ones
+/// hides another. Nothing when the kind is closed to me, and the rest of the inbox is still mine.
+priv fn Asked.rows<T: std.Json>(mut a: Asked, asks: Asks) -> Vec<T> needs { scope.Records } fails { scope.Refusal } {
+    let put_away: Vec<str> = []
+    for mark in a.marks { if (mark.until.is_some() || mark.dismissed_as.is_some()) && mark.what.starts_with("${asks.kind}:") { put_away.push(mark.what[asks.kind.len() + 1..].clone()) } }
+    let ids = std.json.encode(put_away)
+    let rows: Vec<T> = if put_away.is_empty() { [] } else { a.found(Asks { now: "{\"field\":\"id\",\"is\":$ids}", ..asks.clone() }, 2_000)? }
+    rows.append_move(a.found(Asks { now: "${asks.now},{\"field\":\"id\",\"not\":$ids}", ..asks.clone() }, 500)?)
+    rows
+}
+
+priv fn Asked.found<T: std.Json>(mut a: Asked, asks: Asks, limit: u64 = 2_000) -> Vec<T> needs { scope.Records } fails { scope.Refusal } {
+    if !a.open.any({ one => one.name == asks.kind }) { return [] }
+    let order: Vec<str> = if asks.order.is_empty() { [] } else { asks.order.split(" ") }
+    let question = "{\"kind\":\"${asks.kind}\",\"fields\":${std.json.encode(asks.fields.split(" "))},\"order\":${std.json.encode(order)},\"limit\":$limit,\"where\":{\"all\":[${asks.mine},${asks.now}]}}"
+    let found = scope.Records.find(scope.question(question)?) catch {
+        // A field that it needs is closed to me.
+        scope.Refusal { code: .Invalid | .Unknown | .Forbidden, .. } => {
+            a.missing.push(asks.kind.clone())
+            return []
+        },
+        _ => ?,
+    }
+    a.rests.append_cloned(found.rests)
+    found.each()?
+}
+
+/// What a choice is called here.
+priv fn Asked.worded(a: Asked, kind: str, field: str, value: Option<str>) -> str {
+    let raw = said(value)
+    for one in a.open { if one.name == kind { for each in one.fields { if each.name == field { for choice in each.choices ?? [] { if choice.value == raw { return (choice.words ?? raw).clone() } } } } } }
+    raw
+}
+
+// ── What it gives ──
+
+@derive(std.Json)
+priv struct Led { id: scope.Id, name: Option<str> = .None, kind: Option<str> = .None }
+
+priv fn named(led: Option<Led>) -> str { if led is .Some(one) { said(one.name) } else { "" } }
+
+priv fn said(text: Option<str>) -> str { (text ?? "").clone() }
+
+@derive(std.Json)
+priv struct TaskRow { id: scope.Id, title: Option<str>, state: Option<str>, due: Option<str>, made_at: Option<str>, changed_at: Option<str> }
+
+@derive(std.Json)
+priv struct DealRow { id: scope.Id, name: Option<str>, stage: Option<str>, closes: Option<str>, company: Option<Led> }
+
+@derive(std.Json)
+priv struct ApplicationRow { id: scope.Id, name: Option<str>, stage: Option<str>, review: Option<str>, opening: Option<Led>, made_at: Option<str> }
+
+@derive(std.Json)
+priv struct FormRow { id: scope.Id, sender: Option<str>, source: str, state: str, received: str, form: Option<Led>, task: Option<Led> }
+
+/// The other end is not given while it is in the trash.
+@derive(std.Json)
+priv struct AboutRow { item: Led, target: Option<Led> }
+
+@derive(std.Json)
+priv struct PersonRow { id: scope.Id, name: Option<str>, company: Option<Led> }
+
+@derive(std.Json)
+priv struct JobRow { id: scope.Id, does: str, state: str, trouble: Option<str>, at: str }
+
+@derive(std.Json)
+priv struct SorterRow { id: scope.Id, account: str, stopped: Option<str>, failures: u64, at: Option<str> }
+
+@derive(std.Json)
+priv struct ClickRow { id: scope.Id, title: str, person: Option<scope.Id>, name: Option<str>, company: Option<str>, link: Option<str>, links: u64, at: str }
+
+@derive(std.Json)
+priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismissed_as: Option<str> }
+
+@derive(std.Json)
+priv struct Now { now: str, some_minutes_ago: str }
+
+priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails { scope.Refusal } {
+    let by = scope.Records.by()
+    let clock: Option<Now> = scope.known_one(sql"SELECT now() AS now, now() - interval '5 minutes' AS some_minutes_ago")?
+    let now = clock ?? fail scope.Refusal.broken()
+    let a = Asked { open: scope.Records.kinds()?, marks: scope.known(sql"SELECT what, read_at, until, dismissed_as FROM mark WHERE member = ${by.member} AND trashed_at IS NULL")?, missing: [], rests: ["mark", "job", "clock"] }
+    // The task that came with a form is the same thing as the form.
+    let came: Vec<scope.Id> = []
+    let items = submissions(mut a, now, mut came)?
+    for one in tasks(mut a, now)? { if !came.contains(one.id) { items.push(one.clone()) } }
+    for one in a.rows<DealRow>(DEALS)? {
+        items.push(Item { about: named(one.company), state: a.worded("deal", "stage", one.stage), at: one.closes.clone(), due: one.closes.clone(), late: true, facts: "${one.stage ?? ""} ${one.closes ?? ""}", ..item("deal", one.id, one.name) })
+    }
+    for one in a.rows<ApplicationRow>(APPLICATIONS)? {
+        items.push(Item { about: named(one.opening), state: a.worded("application", "stage", one.stage), at: one.made_at.clone(), due: one.review.clone(), late: one.review is .Some(due) && due < now.now, facts: "${one.stage ?? ""} ${one.review ?? ""}", ..item("application", one.id, one.name) })
+    }
+    // Nobody else hears that something I left to be done never was, or has not been yet though it was tried for some minutes. What nobody left,
+    // such as a mail that came and cannot be fetched, waits for those who can change how Scope is set up, and so does what somebody left who
+    // is not here any more.
+    let runs = a.open.any({ kind => kind.name == "setting" && kind.may.contains("change") })
+    for one in scope.known<JobRow>(sql"SELECT id, does, state, trouble, at FROM job WHERE (by = ${by.member} OR $runs AND NOT EXISTS (SELECT FROM member m WHERE m.id = by AND m.left_at IS NULL AND m.trashed_at IS NULL)) AND (state IN ('stopped', 'unsure') OR state = 'waiting' AND tries > 4) ORDER BY at DESC LIMIT 500")? {
+        items.push(Item { about: said(one.trouble), state: one.state.clone(), at: .Some(one.at.clone()), late: one.state != "waiting", facts: one.state.clone(), ..item("job", one.id, .Some(one.does.clone())) })
+    }
+    // Mail that is not sorted any more, or has not been for some time, says so nowhere else.
+    for one in scope.known<SorterRow>(sql"SELECT id, account, stopped, coalesce(failures, 0) AS failures, coalesce(tried_at, checked_at) AS at FROM connection WHERE member = ${by.member} AND purpose = 'sort' AND over_at IS NULL AND trashed_at IS NULL AND (stopped <> '' OR sorts AND failures > 2)")? {
+        let state = if one.stopped.is_some() { a.worded("connection", "stopped", one.stopped) } else { "Failed ${one.failures} times in a row" }
+        items.push(Item { about: one.account.clone(), state, at: one.at.clone(), late: true, facts: if one.stopped is .Some(why) { "$why ${one.at ?? ""}" } else { "failing" }, ..item("connection", one.id, .None) })
+    }
+    a.rests.push("connection")
+    for one in clicks(mut a, by.member)? {
+        let names: Vec<str> = [said(one.name), said(one.company)]
+        names.retain { name => !name.is_empty() }
+        items.push(Item { about: std.text.join(names, " · "), person: one.person, state: said(one.link), at: .Some(one.at.clone()), facts: "${one.links}", ..item("click", one.id, .Some(one.title.clone())) })
+    }
+    for one in mut items {
+        let .Some(at) = a.marks.find_index({ mark => mark.what == one.what }) else { continue }
+        let mark: view MarkRow = a.marks[at]
+        // It is new again when its time has come, and what is put away is nothing that anybody has left unread.
+        one.read = mark.read_at is .Some(read) && !(mark.until is .Some(until) && until <= now.now && read < until)
+        one.dismissed = mark.dismissed_as == .Some(one.facts.clone())
+        if !one.dismissed && mark.until is .Some(until) && until > now.now { one.until = .Some(until.clone()) }
+        one.read = one.read || one.dismissed || one.until.is_some()
+    }
+    items.sort_by { a, b => if a.late != b.late { b.late.cmp(a.late) } else if a.due != b.due { (a.due ?? "~").cmp(b.due ?? "~") } else { (b.at ?? "").cmp(a.at ?? "") } }
+    let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
+    Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
+}
+
+/// Those who clicked in a mail of mine this week, for as long as I have written nothing about them since: no mail, no call and no meeting.
+priv fn clicks(mut a: Asked, me: Option<scope.Id>) -> Vec<ClickRow> needs { scope.Records } fails { scope.Refusal } {
+    let opens = [kind.name.clone() for kind in a.open]
+    if !opens.contains("measured") || !opens.contains("note") { return [] }
+    a.rests.append_move(["measured", "note", "about"])
+    scope.known(sql"""
+        SELECT n.id, regexp_replace(coalesce(n.heading, ''), '^Email: ', '') AS title, p.id AS person, p.name, p.company, x.link, x.links, x.at
+        FROM (SELECT note, address, max(k.at) AS at, count(*) AS links, (array_agg(k.link ORDER BY k.at DESC))[1] AS link FROM measured, clicks_in(clicks) k WHERE note IS NOT NULL GROUP BY 1, 2) x JOIN note n ON n.id = x.note
+          LEFT JOIN LATERAL (SELECT t.id, ${sql.frag(scope.FULL_NAME)} AS name, CASE WHEN ${opens.contains("company")} THEN (SELECT c.name FROM company c WHERE c.id = t.company) END AS company FROM person t JOIN address k ON k.key = address_key(t.email) WHERE k.id = x.address AND t.trashed_at IS NULL AND ${opens.contains("person")} LIMIT 1) p ON true
+        WHERE n.made_by = $me AND n.trashed_at IS NULL AND (EXISTS (SELECT FROM mark m WHERE m.member = $me AND m.what = 'click:' || n.id AND m.until IS NOT NULL) OR x.at > now() - interval '7 days'
+          AND NOT EXISTS (SELECT FROM about b JOIN note since ON since.id = b.item WHERE b.target = p.id AND b.trashed_at IS NULL AND since.made_by = $me AND since.trashed_at IS NULL AND since.made_at > x.at))
+        ORDER BY x.at DESC LIMIT 500
+        """)?
+}
+
+/// `came` gets the tasks that came with them.
+priv fn submissions(mut a: Asked, now: Now, mut came: Vec<scope.Id>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<FormRow> = a.rows(forms(a.open.any({ kind => kind.name == "form" && kind.may.contains("change") }), now.some_minutes_ago))?
+    for one in rows { if one.task is .Some(task) { came.push(task.id) } }
+    let tasks: Vec<TaskRow> = if came.is_empty() { [] } else { a.found(these("task", TASKS.fields, came))? }
+    let items: Vec<Item> = []
+    for one in rows {
+        let (due, state): (Option<str>, str) = (.None, "")
+        for task in tasks { if one.task is .Some(led) && led.id == task.id {
+            due = task.due.clone()
+            state = said(task.state)
+        } }
+        items.push(Item {
+            about: if named(one.form).is_empty() { one.source.clone() } else { named(one.form) }, state: a.worded("submission", "state", .Some(one.state.clone())), at: .Some(one.received.clone()), due: due.clone(), late: one.state != "open" || due is .Some(when) && when < now.now,
+            facts: "${one.state} ${due ?? ""} $state", ..item("submission", one.id, .Some((one.sender ?? one.source).clone()))
+        })
+    }
+    items
+}
+
+/// Each with the person and the company that it is about.
+priv fn tasks(mut a: Asked, now: Now) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<TaskRow> = a.rows(TASKS)?
+    if rows.is_empty() { return [] }
+    let ids = [one.id for one in rows]
+    let about: Vec<AboutRow> = a.found(Asks { kind: "about", fields: "item target", mine: "{\"field\":\"item\",\"is\":${std.json.encode(ids)}}" })?
+    let people: Vec<scope.Id> = []
+    for one in about { if one.target is .Some(who) && who.kind == .Some("person") { people.push(who.id) } }
+    let persons: Vec<PersonRow> = if people.is_empty() { [] } else { a.found(these("person", "name company", people))? }
+    let items: Vec<Item> = []
+    for one in rows {
+        let (person, company): (Option<Led>, Option<Led>) = (.None, .None)
+        for link in about {
+            let .Some(target) = link.target else { continue }
+            if link.item.id != one.id { continue }
+            if target.kind == .Some("person") && person.is_none() { person = .Some(target.clone()) }
+            if target.kind == .Some("company") && company.is_none() { company = .Some(target.clone()) }
+        }
+        if company.is_none() { for row in persons { if person is .Some(who) && row.id == who.id { company = row.company.clone() } } }
+        let names: Vec<str> = [named(person), named(company)]
+        names.retain { name => !name.is_empty() }
+        items.push(Item {
+            about: std.text.join(names, " · "), person: if person is .Some(who) { .Some(who.id) } else { .None }, state: a.worded("task", "state", one.state), at: if one.changed_at.is_some() { one.changed_at.clone() } else { one.made_at.clone() }, due: one.due.clone(), late: one.due is .Some(due) && due < now.now,
+            facts: "${one.state ?? ""} ${one.due ?? ""}", ..item("task", one.id, one.title)
+        })
+    }
+    items
+}
+
+// ── Marks ──
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Mark {
+    /// The item's name, such as `task:` and the id.
+    pub what: str,
+    @std.Json(omit_empty) pub read: Option<bool> = .None,
+    /// Set aside until then.
+    @std.Json(omit_empty) pub until: Option<str> = .None,
+    /// Dismissed as this, which is what the item has as its `facts`.
+    @std.Json(omit_empty) pub dismissed_as: Option<str> = .None,
+    /// Into the inbox again, from wherever it was put away.
+    pub back: bool = false,
+}
+
+priv fn marked(ask: Mark) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.Records.by().member ?? fail scope.Refusal.new(.Forbidden, "Only a colleague has an inbox.")
+    let none: Option<str> = .None
+    let set: Vec<(str, std.json.Value)> = []
+    if ask.read is .Some(read) { set.push(scope.to("read_at", if read { Option<str>.Some(scope.moment()?) } else { none.clone() })) }
+    // Nobody has read what it is by the time that it comes back.
+    if ask.dismissed_as.is_some() { set.append_move([scope.to("dismissed_as", ask.dismissed_as), scope.to("until", none), scope.to("read_at", none)]) }
+    if ask.until.is_some() { set.append_move([scope.to("dismissed_as", none), scope.to("until", ask.until)]) }
+    // Set aside until now, so that it is there also when nothing else would put it there. Whoever does so has it before them.
+    if ask.back { set.append_move([scope.to("dismissed_as", none), scope.to("until", scope.moment()?), scope.to("read_at", scope.moment()?)]) }
+    if set.is_empty() { fail scope.Refusal.new(.Invalid, "Say `read`, `until`, `dismissed_as` or `back`.") }
+    let there: Option<Led> = scope.known_one(sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}")?
+    let change = if there is .Some(mark) { scope.Change.to("mark", mark.id, set) } else {
+        set.append_move([scope.to("member", me), scope.to("what", ask.what)])
+        scope.Change.make("mark", scope.Records.fresh()?, set)
+    }
+    let _ = scope.Records.put([change])?
+    scope.Nothing {}
+}

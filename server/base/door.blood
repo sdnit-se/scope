@@ -1,0 +1,84 @@
+/// Doors: addresses that somebody calls who does not speak in calls. A website sends a form, a mail provider tells what
+/// became of a letter, a browser comes back from signing in. What stands behind a door is an operation like any other.
+namespace scope
+
+/// What came to a door.
+@derive(std.Json, Ts)
+pub struct Visit {
+    pub method: str,
+    /// What stood where the door's address has names, without `%`.
+    pub names: Vec<str>,
+    pub query: str,
+    /// The header fields as they came, a line each.
+    pub head: str,
+    /// In base64, since it may be anything.
+    pub content: str,
+}
+
+/// What the visitor gets. `content` is in base64 when `packed` is set.
+@derive(std.Json, Ts)
+pub struct Page {
+    pub status: u64,
+    pub kind: str = "application/json",
+    pub content: str = "",
+    pub packed: bool = false,
+    /// Other header fields, such as `location` and `set-cookie`.
+    pub head: Vec<Header> = [],
+    /// Whether the visitor gets it also when what was to be written could not be, as when they follow a link that is only counted.
+    pub regardless: bool = false,
+    /// What comes after `content`, when a file is too large to be sent at once.
+    @std.Json(omit_empty) pub rest: Option<Rest> = .None,
+}
+
+/// The bytes of a file that are still to come. They are read a part at a time while the visitor takes them, each with the rights that the
+/// visitor has at that moment.
+@derive(std.Json, Ts, bind.Pack)
+pub struct Rest { pub file: str, pub from: u64, pub to: u64 }
+
+@derive(std.Json, Ts)
+pub struct Header { pub name: str, pub value: str }
+
+pub fn Page.json<T: std.Json>(status: u64, value: T) -> Page { Page { status, content: std.json.encode(value) } }
+
+/// The exact bytes that came, which is what a signature is made of.
+pub fn Visit.bytes(v: Visit) -> Vec<u8> { std.enc.base64_decode_vec(v.content, .Standard) ?? [] }
+
+pub fn Visit.header(v: Visit, name: str) -> Option<str> { header_in(v.head, name) }
+
+/// A value from the address after `?`.
+pub fn Visit.asked(v: Visit, name: str) -> Option<str> { .Some(std.url.query_param(v.query, name) catch { NotFound | std.Malformed { .. } => return .None }) }
+
+/// The program before this one knows its sessions by this name. For as long as one may go back to it they keep it, or everybody would have to
+/// sign in again.
+pub const SESSION: str = "twenty-session"
+
+/// A cookie that no script can read and that comes back to Scope alone, for so many seconds. An empty one takes it away.
+pub fn Header.cookie(name: str, value: str, seconds: u64) -> Header needs { Records } {
+    let secure = Records.address().starts_with("https://")
+    Header { name: "set-cookie", value: "${if secure { "__Host-" } else { "" }}$name=$value; Path=/; Max-Age=${if value.is_empty() { 0 } else { seconds }}; HttpOnly; SameSite=Lax${if secure { "; Secure" } else { "" }}" }
+}
+
+pub fn Visit.cookie(v: Visit, name: str) -> Option<str> needs { Records } { cookie_in(v.head, name, !Records.address().starts_with("https://")) }
+
+/// Over HTTPS a cookie has the prefix with which a browser promises that no other site has set it, and one without it does not count.
+priv fn cookie_in(head: str, name: str, plain: bool) -> Option<str> { http.Cookie.get(header_in(head, "cookie") ?? "", if plain { name } else { "__Host-$name" }) }
+
+priv fn header_in(head: str, name: str) -> Option<str> {
+    for line in head.split("\n") {
+        let pair = line.split_once(":") catch { NotFound => continue }
+        if pair.before.trim().eq_ignore_ascii_case(name) { return .Some(pair.after.trim().clone()) }
+    }
+    .None
+}
+
+priv fn escaped(text: str) -> str {
+    let out: str = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+priv fn unescaped(text: str) -> Option<str> {
+    let out: str = ""
+    let read = try std.url.decode_component(text, mut out)
+    if read.is_ok() && !out.contains("\0") { .Some(out) } else { .None }
+}

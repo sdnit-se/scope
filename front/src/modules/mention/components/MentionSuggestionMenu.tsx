@@ -1,0 +1,72 @@
+import { forwardRef } from 'react';
+import { SuggestionListItem } from '@/ui/suggestion/components/SuggestionListItem';
+
+import type { MentionSearchResult } from '@/mention/types/MentionSearchResult';
+import type { MentionSuggestionMenuProps } from '@/mention/types/MentionSuggestionMenuProps';
+import { groupMentionSearchResultsBySection } from '@/mention/utils/groupMentionSearchResultsBySection';
+import { isWorkspaceMemberMentionSearchResult } from '@/mention/utils/isWorkspaceMemberMentionSearchResult';
+import { Face } from '@/file/components/Face';
+import { SuggestionMenu } from '@/ui/suggestion/components/SuggestionMenu';
+
+const getItemKey = (item: MentionSearchResult) =>
+  `${item.objectNameSingular}-${item.recordId}`;
+
+const getItemSection = (item: MentionSearchResult) => ({
+  key: isWorkspaceMemberMentionSearchResult(item)
+    ? 'member'
+    : item.objectNameSingular,
+  label: item.objectLabelPlural,
+});
+
+const renderItem = ({
+  item,
+  isSelected,
+  onSelect,
+  id,
+}: {
+  item: MentionSearchResult;
+  isSelected: boolean;
+  onSelect: (item: MentionSearchResult) => void;
+  id: string;
+}) => (
+  <SuggestionListItem
+    id={id}
+    startIcon={
+      <Face
+        size="sm"
+        name={item.label}
+        colorSeed={item.recordId}
+        shape="circle"
+      />
+    }
+    description={item.objectLabelSingular}
+    selected={isSelected}
+    onSelect={() => {
+      onSelect(item);
+    }}
+  >
+    {item.label}
+  </SuggestionListItem>
+);
+
+export const MentionSuggestionMenu = forwardRef<
+  unknown,
+  MentionSuggestionMenuProps
+>((props, ref) => {
+  const { items, onSelect, editor, range } = props;
+
+  return (
+    <SuggestionMenu
+      ref={ref}
+      items={groupMentionSearchResultsBySection(items)}
+      onSelect={onSelect}
+      editor={editor}
+      range={range}
+      getItemKey={getItemKey}
+      getItemSection={getItemSection}
+      renderItem={({ item, isSelected, id }) =>
+        renderItem({ item, isSelected, onSelect, id })
+      }
+    />
+  );
+});

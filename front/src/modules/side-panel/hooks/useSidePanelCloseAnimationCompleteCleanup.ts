@@ -1,0 +1,74 @@
+import { SIDE_PANEL_CONTEXT_CHIP_GROUPS_DROPDOWN_ID } from '@/side-panel/constants/SidePanelContextChipGroupsDropdownId';
+import { SIDE_PANEL_SELECTABLE_LIST_ID } from '@/side-panel/constants/SidePanelSelectableListId';
+import { hasUserSelectedSidePanelListItemState } from '@/side-panel/states/hasUserSelectedSidePanelListItemState';
+import { isSidePanelClosingState } from '@/side-panel/states/isSidePanelClosingState';
+import { isSidePanelOpenedState } from '@/side-panel/states/isSidePanelOpenedState';
+import { sidePanelNavigationMorphItemsByPageState } from '@/side-panel/states/sidePanelNavigationMorphItemsByPageState';
+import { sidePanelNavigationStackState } from '@/side-panel/states/sidePanelNavigationStackState';
+import { sidePanelSearchObjectFilterState } from '@/side-panel/states/sidePanelSearchObjectFilterState';
+import { sidePanelSearchState } from '@/side-panel/states/sidePanelSearchState';
+import { useCloseDropdown } from '@/ui/layout/dropdown/hooks/useCloseDropdown';
+import { useSelectableList } from '@/ui/layout/selectable-list/hooks/useSelectableList';
+import { getShowPageTabListComponentId } from '@/ui/layout/show-page/utils/getShowPageTabListComponentId';
+import { emitSidePanelCloseEvent } from '@/ui/layout/side-panel/utils/emitSidePanelCloseEvent';
+import { activeTabIdComponentState } from '@/ui/layout/tab-list/states/activeTabIdComponentState';
+import { useStore } from 'jotai';
+import { useCallback } from 'react';
+import { releaseRemovedRoutedFlowStateScopes } from '@/side-panel/routing/utils/releaseRemovedRoutedFlowStateScopes';
+
+export const useSidePanelCloseAnimationCompleteCleanup = () => {
+  const store = useStore();
+  const { resetSelectedItem } = useSelectableList(
+    SIDE_PANEL_SELECTABLE_LIST_ID,
+  );
+
+  const { closeDropdown } = useCloseDropdown();
+
+  const sidePanelCloseAnimationCompleteCleanup = useCallback(
+    (options?: { emitSidePanelCloseEvent?: boolean }) => {
+      closeDropdown(SIDE_PANEL_CONTEXT_CHIP_GROUPS_DROPDOWN_ID);
+
+      // store.get is live, so snapshot before mutating
+      const currentNavigationStack = store.get(
+        sidePanelNavigationStackState.atom,
+      );
+      const morphItemsByPage = store.get(
+        sidePanelNavigationMorphItemsByPageState.atom,
+      );
+
+      store.set(isSidePanelOpenedState.atom, false);
+      store.set(sidePanelSearchState.atom, '');
+      store.set(sidePanelSearchObjectFilterState.atom, null);
+      store.set(sidePanelNavigationMorphItemsByPageState.atom, new Map());
+      store.set(sidePanelNavigationStackState.atom, []);
+      releaseRemovedRoutedFlowStateScopes({
+        removedItems: currentNavigationStack,
+        remainingItems: [],
+      });
+      resetSelectedItem();
+      store.set(hasUserSelectedSidePanelListItemState.atom, false);
+
+      if (options?.emitSidePanelCloseEvent !== false) {
+        emitSidePanelCloseEvent();
+      }
+      store.set(isSidePanelClosingState.atom, false);
+
+      for (const [pageId, morphItems] of morphItemsByPage) {
+        store.set(
+          activeTabIdComponentState.atomFamily({
+            instanceId: getShowPageTabListComponentId({
+              pageId,
+              targetObjectId: morphItems[0].recordId,
+            }),
+          }),
+          null,
+        );
+      }
+    },
+    [closeDropdown, resetSelectedItem, store],
+  );
+
+  return {
+    sidePanelCloseAnimationCompleteCleanup,
+  };
+};

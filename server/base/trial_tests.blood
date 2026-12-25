@@ -1,0 +1,308 @@
+/// How anything here is tried: against a real PostgreSQL, in a database of its own, the way it is asked in earnest but for HTTP.
+///
+///     test "what must hold" {
+///         provide { Trying } {
+///             provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+///                 let sven = hired("Sven", ["seller"])?
+///                 let _ = tried(sven, "change", these([Change.make("task", new_id()?, [to("title", "Call")])]))?
+///                 assert at(tried(sven, "find", asking("task", "{}"))?, "rows.0.title") == "Call"
+///             }
+///         }
+///     }
+namespace scope
+
+priv bundle Trying = { std.sys.Host, std.Log.Null, std.Log.Trouble, Crypto, Ssl, Trials.Dropped }
+
+/// Says what went wrong, which only shows when a test fails.
+pub layer std.Log.Trouble: std.Log needs { std.Log } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level is .Error }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let text = "$msg:"
+        for field in fields { if field is .Str(_, value) { text.push(" "); text.push(value) } }
+        let _ = dbg(text)
+    }
+    ..
+}
+
+priv const WORD: str = "a word for trials that is long enough"
+
+/// The databases of one test, which end with it.
+priv service Trials { fn made(name: str); }
+
+pub layer Trials.Dropped: Trials needs { std.sys.Host, std.Log } {
+    let names: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    defer drop_trials(move names)
+    fn made(name: str) { names.with({ mut all => all.push(name.clone()) }) }
+}
+
+priv fn drop_trials(move names: std.sync.Mutex<Vec<str>>) needs { std.sys.Host, std.Log } {
+    let all = names.into_inner()
+    if all.is_empty() { return }
+    try { provide { Db.Session(trials_at()?) } { for name in all { Db.say("DROP DATABASE $name WITH (FORCE)")? } } } catch {
+        Stopped { why, .. } => { let _ = dbg(why) },
+        Refusal { sentence, .. } => { let _ = dbg(sentence) },
+    }
+}
+
+/// The PostgreSQL that the trials of all programs share. SCOPE_TRIAL_URL may lead to another one that holds nothing else.
+priv fn trials_at() -> pg.Config needs { std.sys.Env } fails { Stopped } {
+    pg.Config.from_url(std.sys.Env.var_non_empty("SCOPE_TRIAL_URL") ?? "postgres://postgres@127.0.0.1:29019/postgres?sslmode=disable") catch { _ => fail Stopped { exit: 1, why: "SCOPE_TRIAL_URL is not a PostgreSQL URL" } }
+}
+
+/// A new database with the whole book in it.
+priv fn trial() -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } { new_trial(true)? }
+
+/// A new database with nothing in it.
+priv fn empty_one() -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } { new_trial(false)? }
+
+priv fn new_trial(whole: bool) -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } {
+    let config = trials_at()?
+    let name = made_there(config, whole) catch {
+        Stopped { exit, .. } if exit == UNAVAILABLE => {
+            // Nobody has tried anything for a while. `try` stands at the top of the repository.
+            let command = std.sys.Command { args: ["-c", "until [ -x try ] || [ \"$$PWD\" = / ]; do cd ..; done; exec ./try postgres"], ..std.sys.command("bash") }
+            let started = std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail Stopped { exit: 1, why: "bash cannot be run: ${kind.message()}" } }
+            if !(started.status is .Code(0)) { let _ = dbg("no PostgreSQL to try with: ${started.stderr}") }
+            made_there(config, whole)?
+        },
+        Stopped { exit, why } => { let _ = dbg(why.clone()); fail Stopped { exit, why } },
+        e => fail e,
+    }
+    Trials.made(name)
+    pg.Config { database: name, ..config }
+}
+
+/// A copy of the first database, which is made once for all that would make the same: it is named after the program's own floor, which `try` puts
+/// into SCOPE_TRIAL_BASE, and after all that the areas bring. Without `try` each run makes one, named after the place of the program.
+priv fn made_there(config: pg.Config, whole: bool) -> str needs { std.sys.Host, std.Log, Crypto } fails { Stopped, Refusal } {
+    let run = "${std.hash.fnv1a(std.sys.Process.self_path() ?? "")}"
+    provide { Db.Session(config) } {
+        let from = "template1"
+        if whole {
+            let book = provide { Vault.Live(WORD) } { whole_book()? }
+            from = "base_${std.sys.Env.var_non_empty("SCOPE_TRIAL_BASE") ?? run}_${brought(book)}"
+            if !is_there(from)? {
+                Db.say("SET lock_timeout = '60s'; SET statement_timeout = '60s'; SELECT pg_advisory_lock(7306, hashtext('$from'))")?
+                if !is_there(from)? {
+                    // What one test could not make the others of its run need not try.
+                    Db.say("CREATE TABLE IF NOT EXISTS unmade (name text, why text)")?
+                    let why = Db.ask(sql"SELECT why FROM unmade WHERE name = $run")?
+                    if why.is_empty() && (try first_database(config, book, from)) is .Err(e) {
+                        why = e.sentence.clone()
+                        let _ = Db.ask(sql"INSERT INTO unmade VALUES ($run, $why)")?
+                    }
+                    if !why.is_empty() { fail Stopped { exit: 1, why: "the first database cannot be made: $why" } }
+                }
+                Db.say("SELECT pg_advisory_unlock(7306, hashtext('$from'))")?
+            }
+        }
+        let name = new_name()?
+        Db.say("CREATE DATABASE $name TEMPLATE $from STRATEGY file_copy")?
+        name
+    }
+}
+
+/// All in a book that shapes a database.
+priv fn brought(book: Book) -> u64 {
+    let all = ["${one.kind} ${one.path} ${one.added} ${one.set.text()}" for one in book.brings]
+    for one in book.onces { all.push("${one.name} ${one.breaks} ${one.text}") }
+    for one in book.does { all.push("${one.name} ${one.every}") }
+    std.hash.fnv1a(std.text.join(all, "\n"))
+}
+
+/// With the second after which it is nobody's, unless somebody is in it still.
+priv fn new_name() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT 'trial_' || floor(extract(epoch FROM now()) + 60) || '_' || replace(gen_random_uuid()::text, '-', '')")? }
+
+priv fn is_there(database: str) -> bool needs { Db } fails { Refusal } { !Db.ask(sql"SELECT 1 FROM pg_database WHERE datname = $database")?.is_empty() }
+
+priv fn first_database(config: pg.Config, book: Book, name: str) needs { std.sys.Host, std.Log, Crypto, Db } fails { Refusal } {
+    // Those before the latest are of programs that nobody tries any more, and whoever was killed has left databases behind.
+    let old = Db.ask(sql"""
+        SELECT string_agg(datname, ' ') FROM (SELECT datname, row_number() OVER (PARTITION BY left(datname, 4) ORDER BY oid DESC) AS nr FROM pg_database d WHERE datname ~ '^(base|(trial|prove)_[0-9]{10})_' AND NOT EXISTS (SELECT FROM pg_stat_activity a WHERE a.datname = d.datname)) x
+        WHERE CASE WHEN datname LIKE 'base%' THEN nr > 24 ELSE split_part(datname, '_', 2)::bigint < extract(epoch FROM now()) END
+        """)?
+    for one in worded_list(old) { Db.say("DROP DATABASE IF EXISTS $one")? }
+    // It ends like a trial when whoever makes it is killed.
+    let making = new_name()?
+    Db.say("CREATE DATABASE $making STRATEGY file_copy")?
+    try { provide { Db.Session(pg.Config { database: making.clone(), ..config.clone() }), Vault.Live(WORD) } {
+        settle(book)?
+        // Somebody has to be able to change the rights, or nobody may be hired.
+        Db.say(WRITE)?
+        let first = new_id()?
+        let w = Work { rule: .Some("trial"), acted: true, ..worked(book, Actor.scope(), .None)? }
+        // They work in Sweden, where a number begins with a zero.
+        let _ = written(w, [Change.to("setting", id_of("setting:country"), [to("value", "SE")]), Change.make("member", first, [to("given", "Olga"), to("email", "olga@example.test"), to("zone", "Europe/Stockholm")]), Change.make("holds", new_id()?, [to("member", first), to("role", "owner")])])?
+        no_nights()?
+        Db.say("COMMIT")?
+    } } catch {
+        Stopped { why, .. } => fail Refusal.new(.Broken, why),
+        e => fail e,
+    }
+    Db.say("ALTER DATABASE $making RENAME TO $name")?
+}
+
+/// Whatever is repeated waits for ten years, or a round that comes just now would be counted among what a test has left to be done. When Scope
+/// starts anew they are as they were.
+priv fn no_nights() needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE call SET due = due + interval '10 years' WHERE timer IS NOT NULL")? }
+
+/// As if it were this time from here on, for all that asks PostgreSQL. It stands still.
+priv fn it_is(at: str) needs { Db } fails { Refusal } { Db.say("CREATE SCHEMA IF NOT EXISTS clock; CREATE OR REPLACE FUNCTION clock.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$$$ SELECT '$at'::timestamptz $$$$; SET search_path = clock, pg_catalog, public")? }
+
+priv fn new_id() -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"SELECT gen_random_uuid()")?)? }
+
+/// The owner that every trial begins with.
+priv fn olga() -> Actor needs { Db } fails { Refusal } { colleague(uuid(Db.ask(sql"SELECT id FROM member WHERE given = 'Olga'")?)?, "")?.with_own_hands() }
+
+/// A new colleague with these roles, as they come from their own browser.
+priv fn hired(name: str, roles: Vec<str>) -> Actor needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()?
+    let changes: Vec<Change> = [Change.make("member", id, [to("given", name), to("email", "${name.lower()}@example.test"), to("zone", "Europe/Stockholm")])]
+    for role in roles {
+        if Db.ask(sql"SELECT 1 FROM role WHERE name = $role")?.is_empty() { changes.push(Change.make("role", new_id()?, [to("name", role), to("words", role)])) }
+        changes.push(Change.make("holds", new_id()?, [to("member", id), to("role", role)]))
+    }
+    let _ = as_scope(changes)?
+    colleague(id, "")?.with_own_hands()
+}
+
+pub fn Actor.with_own_hands(a: Actor) -> Actor { Actor { via: .None, ..a.clone() } }
+
+/// Writes something down with nobody's rights in the way.
+priv fn as_scope(changes: Vec<Change>) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { tried(Actor.scope(), "change", Changes { changes: changes.clone() })? }
+
+/// Has one operation done, and gives the answer of it.
+priv fn tried<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { value_at(called(by, does, input)?, "answers.0") }
+
+/// The same with the whole answer: what changed, what was left to be done, and what it `seen`s.
+priv fn called<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { calls(by, Call { steps: [step(does, input)] })? }
+
+priv fn step<I: std.Json>(does: str, input: I) -> Step { Step { name: does.clone(), input: std.json.encode(input) } }
+
+priv fn calls(by: Actor, call: Call) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    // A refusal that a test did not expect ends it without a word, so it is said here.
+    decoded(provide { Db.Patient } { done(working_book()?, call, by) catch { e => { let _ = dbg(said_no(e)); fail e.clone() } } })?
+}
+
+/// Nobody waits for the lock of a trial, and the machine may be busy, so a call may take its time.
+pub layer Db.Patient: Db needs { Db } {
+    fn hurry(_soon: bool) {}
+    ..
+}
+
+/// Why an operation is refused, as `code: sentence`, or `done` when it is not.
+priv fn refusal<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, Vault, Outside } {
+    match (try called(by, does, input)) {
+        .Ok(_) => "done",
+        .Err(e) => said_no(e),
+    }
+}
+
+priv fn said_no(e: Refusal) -> str { "${std.json.encode(e.code).replace("\"", "")}: ${e.sentence}" }
+
+/// `with` for `find` and `total`, such as `asking("deal", r#"{"order":["-amount"]}"#)`.
+priv fn asking(kind: str, more: str) -> std.json.Value { std.json.decode("{\"kind\":\"$kind\"${if more == "{}" { "" } else { "," }}${more[1..]}") ?? .Null }
+
+priv fn these(changes: Vec<Change>) -> Changes { Changes { changes: changes.clone() } }
+
+/// Has everything done that is due, and what is left by it, and says how many jobs that were.
+priv fn worked_off() -> u64 needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let book = working_book()?
+    let count: u64 = 0
+    while count < 100 && (due_one(book, false)? || due_one(book, true)?) { count += 1 }
+    count
+}
+
+/// What stands at `path` in an answer, such as `rows.*.name`. Several values are joined by `|`.
+priv fn at(value: std.json.Value, path: str) -> str {
+    let found: Vec<str> = []
+    follow(value, path.split("."), mut found)
+    std.text.join(found, "|")
+}
+
+priv fn value_at(value: std.json.Value, path: str) -> std.json.Value { std.json.decode(at(value, path)) ?? .Null }
+
+priv fn follow(value: std.json.Value, path: [str], mut found: Vec<str>) {
+    if path.is_empty() {
+        found.push(if value is .Str(text) { text.clone() } else { std.json.encode(value) })
+    } else if path[0] == "*" {
+        if value is .List(items) { for i in 0..items.len() { follow(items[i], path[1..], mut found) } }
+    } else if value is .List(items) {
+        let i = std.num.parse_u64(path[0]) ?? items.len()
+        if i < items.len() { follow(items[i], path[1..], mut found) }
+    } else {
+        if value.get_view(path[0]) is .Some(inner) { follow(inner, path[1..], mut found) }
+    }
+}
+
+/// The world outside is the one of `stand`, with the people and the books of `stand/world.json` in it, and nothing on the line between. What a
+/// test wants of it is said in these words.
+pub service Posted {
+    /// What has gone out, letters and questions, in the order it went.
+    fn posted() -> Vec<str>;
+    /// How the next one goes.
+    fn next(way: Luck);
+    /// What the web answers to a question that has this in it, whatever the server there would say.
+    fn answers(part: str, status: u16, text: str);
+    /// Tells the world something that stands in the list at the top of `stand/control.blood`, such as `told("POST /kleer", "{...}")`.
+    fn told(what: str, body: str) -> std.json.Value fails { Refusal };
+}
+
+/// Refused is that nobody is there, and unsure that it was done and nobody heard so.
+@derive(Copy)
+pub enum Luck { Taken, Refused, Unsure }
+
+priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.sys.Fs } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let there: stand.Setup = std.json.decode(std.sys.Fs.read_text("stand/world.json")?)?
+    std.sync.Mutex.new(stand.World.new(stand.Setup { mail: stand.MailSetup { user: "u", password: "hush" }, ..there }, stand_time())?)
+}
+
+priv fn stand_time() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, std.Log } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let world: std.sync.Mutex<stand.World> = trial_world()?
+    let bag: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    let luck: std.sync.Mutex<Luck> = std.sync.Mutex.new(Luck.Taken)
+
+    fn web(ask: Ask) -> Got fails { Refusal } {
+        // A link that the world gave leads to the world, which has no name here: `https:///host/path`.
+        let to = ask.url.strip_prefix("https://") ?? ask.url
+        let (now, asked) = (stand_time(), stand.Asked.new(http.method_name(ask.method), "/${to.strip_prefix("/") ?? to}", [stand.Line.new(one.name, one.value) for one in ask.head], ask.body, true))
+        told_of_next(world, luck, asked.what())?
+        bag.with({ mut all => all.push("${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}") })
+        let turn = world.with({ mut w => w.web(asked, now) })
+        if !(turn.end is .Whole) { fail unreached(.Request { method: ask.method, url: ask.url.clone(), kind: .Transport { detail: "the line broke" } }, ask.harmless) }
+        let headers = http.ClientHeaders.new()
+        for one in turn.answer.lines { headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") } }
+        Got { status: turn.answer.status, body: turn.answer.body.clone(), headers }
+    }
+    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } {
+        let (now, user, whole) = (stand_time(), server_of(server)?.user, std.text.from_utf8_lossy(message))
+        told_of_next(world, luck, "smtp .")?
+        let (went, took) = world.with({ mut w => { let before = w.letters.len(); (w.posts(user, password, from, to, whole, now), w.letters.len() > before) } })
+        if took { bag.with({ mut all => all.push("mail to ${std.text.join(to, ",")}: $whole") }) }
+        match went {
+            .Taken { said } => said.clone(),
+            .Refused { said } => fail refused_by(said),
+            .Gone => fail away(),
+            .Unknown => fail Refusal.new(.Unsure, "The line broke."),
+        }
+    }
+    fn posted() -> Vec<str> { bag.with({ all => all.clone() }) }
+    fn next(way: Luck) { luck.with({ mut l => l = way }) }
+    fn answers(part: str, status: u16, text: str) { world.with({ mut w => w.behaves(stand.Way { to: part.clone(), how: .Refuse, status, text: .Some(text.clone()), times: 0 }) }) }
+    fn told(what: str, body: str) -> std.json.Value fails { Refusal } {
+        let two = what.split_once(" ") catch { NotFound => fail Refusal.broken() }
+        let (now, asked) = (stand_time(), stand.Asked.new(two.before, two.after, [], std.bytes.of_str(body)))
+        let said = world.with({ mut w => w.told(asked, now) })
+        if said.status != 200 { fail Refusal.new(.Broken, std.text.from_utf8_lossy(said.body)) }
+        std.json.decode_bytes(said.body) ?? .Null
+    }
+}
+
+/// What a test has said about the next one.
+priv fn told_of_next(world: std.sync.Mutex<stand.World>, luck: std.sync.Mutex<Luck>, what: str) fails { Refusal } {
+    let way = luck.with({ mut l => std.mem.replace(mut l, Luck.Taken) })
+    if way is .Refused { fail Refusal.new(.Busy, "Nobody is there.") }
+    if way is .Unsure { world.with({ mut w => w.behaves(stand.Way { to: what.clone(), how: .Lose }) }) }
+}

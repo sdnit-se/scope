@@ -1,0 +1,30 @@
+import { styled } from '@linaria/react';
+
+import { TooltipDelay } from '@/ui/layout/tooltip/constants/TooltipDelay';
+import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
+import { Tooltip } from 'twenty-ui/primitives/surfaces';
+import { MOBILE_VIEWPORT, themeCssVariables } from 'twenty-ui/theme';
+import { useMoment } from '@/localization/hooks/useMoment';
+
+const StyledWhen = styled.div`
+  @media (max-width: ${MOBILE_VIEWPORT}px) {
+    display: none;
+  }
+  color: ${themeCssVariables.font.color.tertiary};
+  padding: 0 ${themeCssVariables.spacing[1]};
+  white-space: nowrap;
+`;
+
+type WhenProps = {
+  at: string;
+};
+
+export const When = ({ at }: WhenProps) => {
+  const { ago, exactly } = useMoment(at);
+
+  return (
+    <Tooltip content={exactly} delay={TooltipDelay.mediumDelay} side="left">
+      <StyledWhen tabIndex={0}>{ago}</StyledWhen>
+    </Tooltip>
+  );
+};

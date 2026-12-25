@@ -1,0 +1,95 @@
+import { useLingui } from '@lingui/react';
+import { styled } from '@linaria/react';
+import { t } from '@lingui/core/macro';
+
+import { Select } from '@/ui/input/components/Select';
+
+import { getDatePickerDropdownIds } from '@/ui/input/components/internal/date/utils/getDatePickerDropdownIds';
+import { DATE_PICKER_YEAR_SELECT_OPTIONS } from '@/ui/input/components/internal/date/constants/DatePickerYearSelectOptions';
+import { getMonthSelectOptions } from '@/ui/input/components/internal/date/utils/getMonthSelectOptions';
+import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
+import { Temporal } from 'temporal-polyfill';
+import { isDefined } from 'twenty-shared/utils';
+import { LightIconButton } from 'twenty-ui/components/input';
+import { IconChevronLeft, IconChevronRight } from 'twenty-ui/icon';
+import { themeCssVariables } from 'twenty-ui/theme';
+
+const StyledCustomDatePickerHeader = styled.div`
+  align-items: center;
+  display: grid;
+  gap: ${themeCssVariables.spacing[1]};
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto auto;
+  padding-left: ${themeCssVariables.spacing[2]};
+  padding-right: ${themeCssVariables.spacing[2]};
+
+  padding-top: ${themeCssVariables.spacing[2]};
+`;
+
+type DatePickerHeaderProps = {
+  instanceId: string;
+  date: string | null;
+  viewedMonth?: string;
+  onChangeMonth: (month: number) => void;
+  onChangeYear: (year: number) => void;
+  onAddMonth: () => void;
+  onSubtractMonth: () => void;
+  prevMonthButtonDisabled: boolean;
+  nextMonthButtonDisabled: boolean;
+};
+
+export const DatePickerHeader = ({
+  instanceId,
+  date,
+  viewedMonth,
+  onChangeMonth,
+  onChangeYear,
+  onAddMonth,
+  onSubtractMonth,
+  prevMonthButtonDisabled,
+  nextMonthButtonDisabled,
+}: DatePickerHeaderProps) => {
+  const { i18n } = useLingui();
+
+  const { monthSelectDropdownId, yearSelectDropdownId } =
+    getDatePickerDropdownIds(instanceId);
+
+  const dateParsed = isDefined(date) ? Temporal.PlainDate.from(date) : null;
+  const displayedMonth = isDefined(viewedMonth)
+    ? Temporal.PlainYearMonth.from(viewedMonth)
+    : dateParsed;
+
+  return (
+      <StyledCustomDatePickerHeader>
+        <Select
+          dropdownId={monthSelectDropdownId}
+          options={getMonthSelectOptions(i18n.locale)}
+          onChange={onChangeMonth}
+          value={displayedMonth?.month}
+          fullWidth
+        />
+        <Select
+          dropdownId={yearSelectDropdownId}
+          onChange={onChangeYear}
+          value={displayedMonth?.year}
+          options={DATE_PICKER_YEAR_SELECT_OPTIONS}
+          fullWidth
+        />
+        <LightIconButton
+          onClick={onSubtractMonth}
+          size="md"
+          disabled={prevMonthButtonDisabled}
+          aria-label={t`Previous`}
+        >
+          <IconChevronLeft />
+        </LightIconButton>
+        <LightIconButton
+          onClick={onAddMonth}
+          size="md"
+          disabled={nextMonthButtonDisabled}
+          aria-label={t`Next`}
+        >
+          <IconChevronRight />
+        </LightIconButton>
+      </StyledCustomDatePickerHeader>
+  );
+};

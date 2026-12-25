@@ -1,0 +1,25 @@
+import { SidePanelCommandMenuItemDisplayPage } from '@/command-menu-item/display/components/SidePanelCommandMenuItemDisplayPage';
+import { SidePanelRoutedPage } from '@/side-panel/routing/components/SidePanelRoutedPage';
+import { NewRecord } from '@/records/form/NewRecord';
+import { EditForm } from '@/records/form/EditForm';
+import { ChangeMany } from '@/lists/many/ChangeMany';
+import { Merge, MergeWith } from '@/lists/many/Merge';
+import { SidePanelEditRichTextPage } from '@/side-panel/pages/rich-text-page/components/SidePanelEditRichTextPage';
+import { SidePanelSearchRecordsPage } from '@/side-panel/pages/search/components/SidePanelSearchRecordsPage';
+import { type ActiveSidePanelPage } from '@/side-panel/types/SidePanelPage';
+import { SidePanelPages } from 'twenty-shared/types';
+
+export const SIDE_PANEL_PAGES_CONFIG = new Map<
+  ActiveSidePanelPage,
+  React.ReactNode
+>([
+  [SidePanelPages.CommandMenuDisplay, <SidePanelCommandMenuItemDisplayPage />],
+  [SidePanelPages.MergeRecords, <Merge />],
+  [SidePanelPages.MergeWithRecord, <MergeWith />],
+  [SidePanelPages.UpdateRecords, <ChangeMany />],
+  [SidePanelPages.EditRichText, <SidePanelEditRichTextPage />],
+  [SidePanelPages.SearchRecords, <SidePanelSearchRecordsPage />],
+  [SidePanelPages.RecordCreationForm, <NewRecord />],
+  [SidePanelPages.RecordCreationFormSettings, <EditForm />],
+  [SidePanelPages.RoutedPage, <SidePanelRoutedPage />],
+]);

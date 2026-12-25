@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Tries what has changed, and starts by itself whatever that needs. All it asks for is Docker, OpenSSL and Blood.
+#
+#     ./try                                   lint and tests of every program that is not as it was when it last held, here or in another worktree
+#     ./try server                            of this one
+#     ./try server/forms                      the tests that stand in this folder, for a quick answer. It says so, since a change can break others
+#     ./try server/forms/forms.blood -k late  any targets and flags of `blood test`
+#     ./try blood build scope.main -o scope   whatever else Blood does
+#     ./try front/src/modules/lists           tests of the screens, by file or folder, with any flags of Jest. ./try front does all that front/check.sh does
+#     ./try program server FILE               a build of a program for trying it out. What one worktree has built another takes
+#     ./try types                             server/client/scope.ts, which the screens are written against, if the server has changed since. The
+#                                             front end does this by itself before anything else.
+#     ./try once PATHS -- COMMAND             a command, unless it has gone well before with these files as they are
+#     ./try postgres                          the PostgreSQL that the tests of all worktrees share. A test that finds none starts it, and it ends
+#                                             when nobody has used it for ten minutes. All of it is in memory.
+#     ./try move/forms                        the same for `move`, which has databases of the old program and of this server to copy
+#     ./try beside COMMAND                    a command that finds where those are, in MOVE_TRIAL_OLD and MOVE_TRIAL_NEW
+#     ./try at '2026-12-31 23:50' server      any tests as if it were then where the company is, for them and for a PostgreSQL of their own alike. Time
+#                                             goes on in both. `start` says how a whole Scope gets to another time
+set -euo pipefail
+cd "$(dirname "$0")"
+unset LD_PRELOAD # What is tried at another time may start this, which would take all that anybody has built for old and throw it away.
+export BLOOD_TEST_TIMEOUT_MS=600000 # It ends what hangs, and a machine that many share is slow.
+kept=${XDG_CACHE_HOME:-$HOME/.cache}/scope-try built=${XDG_CACHE_HOME:-$HOME/.cache}/scope-built; mkdir -p "$kept/types" "$built"
+stores=${XDG_CACHE_HOME:-$HOME/.cache}/scope-stores/${PWD##*/}-$(sha1sum <<< "$PWD" | cut -c1-8)
+if [ "${1:-}" = at ]; then
+  export CLOCK TRIALS=scope-trials-at-$$; CLOCK=$(mktemp -d)/clock; chmod 755 "${CLOCK%/*}"
+  echo $(($(TZ=${TZ:-Europe/Stockholm} date -d "$2" +%s) - $(date +%s))) > "$CLOCK"
+  trap 'kill $(jobs -p) 2>/dev/null || true; docker rm --force --volumes $TRIALS-{16,19} &>/dev/null || true; rm -r "${CLOCK%/*}"' EXIT; trap 'exit 1' INT TERM
+  ./try "${@:3}" & wait $!; exit
+fi
+
+trials=${TRIALS:-scope-trials} moved=()
+
+# What moves the clock of a program, for whoever loads it.
+clock() {
+  local so; so=$built/clock-$(sha1sum < stand/clock.c | cut -c1-12).so
+  [ -e "$so" ] || { ${BLOOD_CC:-clang} -O2 -shared -fPIC -o "$so.$$" stand/clock.c; mv "$so.$$" "$so"; }
+  touch --no-create "$so"; echo "$so"
+}
+
+image() { # Of the version that Scope runs on, or of the one that the old program runs on.
+  if [ "$1" = 16 ]; then echo docker.io/library/postgres:16@sha256:485935f94cc7165afa896978809c37b592dc07f0a37d2c8f645f12412d0212c8
+  else echo docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8; fi
+}
+
+postgres() (
+  local major=${1:-19} image name; image=$(image "$major")
+  local port=127.0.0.1:290$major:5432 moved=(); name=$trials-$major
+  if [ -n "${TRIALS:-}" ]; then
+    # In the environment it would not do: the first time PostgreSQL starts, its own script empties LD_PRELOAD.
+    echo /clock.so > "${CLOCK%/*}/preload"
+    port=127.0.0.1::5432 moved=(--env CLOCK=/clock/clock --volume "${CLOCK%/*}:/clock:ro" --volume "$(clock):/clock.so:ro" --volume "${CLOCK%/*}/preload:/etc/ld.so.preload:ro")
+  fi
+  answers() { docker exec $name pg_isready --quiet --host 127.0.0.1 --username postgres 2>/dev/null; }
+  if answers; then return; fi
+  exec 8>"${XDG_RUNTIME_DIR:-/tmp}/$name.starting.lock"; flock 8
+  [ -n "$(docker ps --quiet --filter "name=^$name\$")" ] || docker run --detach --rm --name $name --publish "$port" "${moved[@]}" --memory 3g --tmpfs /var/lib/postgresql --env POSTGRES_HOST_AUTH_METHOD=trust $image bash -c '
+    docker-entrypoint.sh postgres -c fsync=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=128MB -c autovacuum=off -c max_connections=300 -c plan_cache_mode=force_generic_plan &
+    before=0; while sleep 600 && read -r here came <<< "$(psql -U postgres -At -F " " -c "SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type = '"'client backend'"'), sum(sessions) FROM pg_stat_database")" &&
+      [ "$here $came" != "1 $((before + 1))" ]; do before=$came; done
+    kill -INT %1; wait' >/dev/null || true
+  until answers; do
+    [ -n "$(docker ps --quiet --filter "name=^$name\$")" ] || { echo "The PostgreSQL that the tests share, $name, ended as soon as it had begun." >&2; exit 1; }
+    sleep 0.05
+  done
+)
+
+url() { local at=127.0.0.1:290$1; if [ -n "${TRIALS:-}" ]; then at=$(docker port "$trials-$1" 5432); fi; echo "postgres://postgres@$at/$2?sslmode=disable"; }
+
+# What the tests of `move` copy: databases as the old program leaves them, from move/trial and each area, and one that this release of the
+# server has made and filled in. They are named after what they are made of, so they are made once, and go two hours later. Each is made under
+# a name of its own and gets its real one when it is whole, so nobody waits: whoever comes second throws its own away.
+for_move() {
+  local old new sixteen; old=move_$(made_of 'move/*.sql') new=move_$(made_of 'server/*.blood' ':!*_tests.blood')
+  if [ -n "${TRIALS:-}" ]; then postgres 16; fi
+  export MOVE_TRIAL_OLD MOVE_TRIAL_NEW SCOPE_SECRET="a word that is long enough for this one"; MOVE_TRIAL_OLD=$(url 16 "$old") MOVE_TRIAL_NEW=$(url 19 "$new")
+  export OLD_FILES; OLD_FILES=$(mktemp -d); trap 'rm -rf "$OLD_FILES"' EXIT; trap 'exit 1' INT TERM # where the old program keeps what people have sent up
+  asked() { docker exec --interactive --env PGOPTIONS=--client-min-messages=warning "$trials-$1" psql --quiet --no-psqlrc --tuples-only --no-align --username postgres --set ON_ERROR_STOP=1 "${@:2}"; }
+  # Whether it is there. Whoever was stopped has left copies behind, and those go.
+  there() { postgres "$1"; [ -n "$(asked "$1" --set name="$2" << 'END' || true
+    SELECT 1 FROM pg_database WHERE datname = :'name';
+    SELECT format('DROP DATABASE IF EXISTS %I', datname) FROM pg_database d WHERE CASE WHEN datname ~ '^move_' THEN (pg_stat_file('base/' || oid || '/PG_VERSION')).modification < now() - interval '2 hours'
+      WHEN datname ~ '^(trial|prove)_[0-9]{10}_' THEN split_part(datname, '_', 2)::bigint < extract(epoch FROM now()) END AND NOT EXISTS (SELECT FROM pg_stat_activity a WHERE a.datname = d.datname) \gexec
+END
+  )" ]; }
+  named() { asked "$1" -c "ALTER DATABASE $2 RENAME TO $3" 2>/dev/null || asked "$1" -c "DROP DATABASE $2" -c "SELECT 1 / count(*) FROM pg_database WHERE datname = '$3'" >/dev/null; }
+  made_old() {
+    # What every area reads there, and what each brings of its own. The silent ones are those where nobody has written anything, and all may look.
+    local one making; for one in marketing pages old; do
+      making=move_making_$$_$one; asked 16 -c "CREATE DATABASE $making"
+      cat $(ls "move/trial/$one.sql" 2>/dev/null) $(ls move/*/"$one.sql" 2>/dev/null | grep -v trial) | asked 16 --dbname "$making" > /dev/null
+      if [ $one != old ]; then asked 16 -c "CREATE DATABASE ${making}_silent TEMPLATE $making"; named 16 "${making}_silent" "${old}_silent$([ $one = marketing ] || echo _pages)"; named 16 "$making" "${old}_$one"; fi
+    done
+    named 16 "$making" "$old"
+  }
+  made_new() {
+    local making=move_making_$$ what; ./try program server "$OLD_FILES/scope"
+    asked 19 -c "CREATE DATABASE $making"
+    mkdir "$OLD_FILES/settings"; echo Europe/Stockholm > "$OLD_FILES/settings/zone"; echo "Hej på dig" > "$OLD_FILES/settings/sealed.secret"
+    for what in settle "fill $OLD_FILES/settings"; do SCOPE_DATABASE_URL=$(url 19 "$making") "${moved[@]}" "$OLD_FILES/scope" $what > "$OLD_FILES/said" 2>&1 || { cat "$OLD_FILES/said"; return 1; }; done
+    named 19 "$making" "$new"; rm -r "${OLD_FILES:?}"/*
+  }
+  { there 16 "$old" || made_old; } & sixteen=$!
+  there 19 "$new" || made_new; wait $sixteen
+}
+
+made_of() { { echo "$version"; git ls-files -z --cached --others --exclude-standard -- "$@" try workspace.blood package.lock blood-lint.json | xargs -0 sha256sum 2>&1; } | sha256sum | cut -c1-40; }
+
+once() {
+  local paths=() key; while [ "$1" != -- ]; do paths+=("$1"); shift; done; shift
+  key=$(sha1sum <<< "$*" | cut -c1-8)-$(made_of "${paths[@]}")
+  if [ -e "$kept/$key" ]; then echo "ok: held already: $*"; return; fi
+  "$@"
+  # Somebody may have gone on writing meanwhile.
+  if [[ $key = *-$(made_of "${paths[@]}") ]]; then touch "$kept/$key"; fi
+}
+
+# A program with its own files and those of what it is tried against: the server stands in the world of the stand, and `move` on the server.
+tried() {
+  if [ -n "${TRIALS:-}" ]; then program "$1"; return; fi # What held today says nothing of then.
+  case $1 in
+    move) once move 'server/*.blood' ':!server/*_tests.blood' -- program move ;;
+    server) once server 'stand/*.blood' stand/world.json ':!stand/*_tests.blood' -- program server ;;
+    *) once "$1" -- program "$1" ;;
+  esac
+}
+
+program() {
+  local bad=0
+  if [ "$1" = move ]; then for_move; fi
+  store "$1" # `lint` moves its point on.
+  if [ -n "${TRIALS:-}" ]; then "${moved[@]}" blood test --slowest 6 "$1"; return; fi
+  blood lint "$1" & # That also checks what no test reaches, such as `main`.
+  blood test --slowest 6 "$1" || bad=1
+  wait $! || bad=1
+  return $bad
+}
+
+# Blood goes on only from what it did last in a store, so each thing that is asked has a store of its own, and those that ask different things go
+# side by side. It refuses one inside the worktree, so they lie beside each other in ~/.cache/scope-stores, and go when their worktree has gone.
+store() {
+  local one where; export BLOOD_DB=$stores/$1; mkdir -p "$stores"; exec 8>"$stores.lock"; flock 8
+  # In a store of another Blood or of other packages it begins again in every run.
+  if ! cat package.lock - <<< "$version" | cmp --quiet - "$stores/of"; then rm -rf "$stores"; mkdir "$stores"; cat package.lock - <<< "$version" > "$stores/of"; fi
+  echo "$PWD" > "$stores/worktree"; exec 8>&-
+  for one in "${stores%/*}"/*/worktree; do if read -r where 2>/dev/null < "$one" && [ ! -d "$where" ]; then rm -rf "${one%/*}"{,.lock} || true; fi; done
+  exec 9>"$BLOOD_DB.lock"; flock -n 9 || { echo "The same is under way in this worktree already ($1), and this waits for it." >&2; flock 9; }
+  rm -rf .blood/stores # where they lay up to Blood 0.0.22
+  blood pkg fetch > /dev/null
+}
+
+# Tests go on from the last check of everything in their store and do not move it on, and Blood keeps what it has worked out for them only when that
+# check was of the files as they are. So their store begins as a copy of one where everything has just been checked, and does so again when much has
+# been written since, as after taking in main. A new worktree has that one from another.
+checked_store() {
+  store "$1"; local all=$stores from; from=$built/whole-$(tr -dc a-z0-9 <<< "$version").tar
+  if [ -e "$BLOOD_DB.began" ] && [ "$(find server move stand -name '*.blood' ! -name '*_tests.blood' -cnewer "$BLOOD_DB.began" | wc -l)" -le 5 ]; then return; fi
+  touch "$BLOOD_DB.began"; exec 8>"$all/whole.lock"; flock 8
+  [ -e "$all/whole" ] || [ ! -e "$from" ] || tar -xf "$from" -C "$all"
+  # What does not hold is said by whatever was asked, if that is any of it.
+  if blood --db "$all/whole" check &> "$all/said" && [ -z "$(find "$from" -mmin -60 2>/dev/null)" ]; then tar -cf "$from.$$" -C "$all" whole; mv "$from.$$" "$from"; fi
+  rm -rf "$BLOOD_DB"; cp -r "$all/whole" "$BLOOD_DB"; exec 8>&-
+  # Each is some hundred megabytes, so only those stay that were asked for last.
+  ls -t "$all"/*.lock | tail -n +9 | while read -r one; do rm -rf "${one%.lock}"*; done
+}
+
+if [ "${1:-}" = postgres ]; then postgres "${2:-19}"; exit; fi
+if [ "${1:-}" = stores ]; then echo "$stores"; exit; fi
+if [[ ${1:-} = @(clock|image) ]]; then "$@"; exit; fi
+if [[ ${1:-} = front?(/) ]]; then exec front/check.sh; fi
+if [[ ${1:-} = front/* ]]; then
+  [ -e "$1" ] || { echo "There is no $1." >&2; exit 1; }
+  ./try types & (cd front; bun install --silent --frozen-lockfile); wait $!
+  cd front; exec bunx jest "${@/#front\//}"
+fi
+version=$(blood --version)
+if [ "${1:-}" = made_of ]; then "$@"; exit; fi
+if [ "${1:-}" = types ]; then
+  types=$kept/types/$(made_of 'server/*.blood' ':!*_tests.blood').ts
+  if cmp --quiet "$types" server/client/scope.ts; then exit; fi
+  echo "server/client/scope.ts is out of date and is made again"
+  if [ -e "$types" ]; then cp "$types" server/client/scope.ts; exit; fi
+fi
+if [ "${1:-}" = once ]; then "$@"; exit; fi # What it does may have nothing to do with Blood, and comes here again when it has.
+if [ -n "${TRIALS:-}" ]; then
+  postgres; export BLOOD_NO_VERDICT_CACHE=1 SCOPE_TRIAL_URL; SCOPE_TRIAL_URL=$(url 19 postgres) moved=(env LD_PRELOAD="$(clock)")
+fi
+# The tests of the server copy one database for as long as nothing changes that it is made of. What the areas bring into it they find themselves.
+export SCOPE_TRIAL_BASE; SCOPE_TRIAL_BASE=$(cat server/main.blood $(ls server/base/*.blood | grep -v '[^l]_tests') | sha1sum | cut -c1-16)
+case "${1:-}" in
+  "") for one in */package.blood; do ./try "${one%/*}"; done ;;
+  program)
+    entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); as_it_is() { echo "$built/$2-$(made_of "$2/*.blood" ':!*_tests.blood')"; }; one=$(as_it_is "$@")
+    if [ ! -e "$one" ]; then store "${entry%.main}"; fi
+    if [ ! -e "$one" ]; then
+      blood build --dev "$entry" -o "$one.$$"
+      # Somebody may have gone on writing meanwhile.
+      if [ "$one" != "$(as_it_is "$@")" ]; then mv "$one.$$" "$3"; exit; fi
+      mv "$one.$$" "$one"; find "$built" -type f -mmin +120 -delete
+    fi
+    touch --no-create "$one"; cp --remove-destination "$one" "$3" ;;
+  types) # Of a program that has been built already, when one is named.
+    program=${2:-.blood/types}; mkdir -p .blood; [ $# = 2 ] || ./try program server "$program"
+    "$program" types > "$types.$$"; mv "$types.$$" "$types"; cp "$types" server/client/scope.ts
+    find "$kept/types" -type f -mtime +3 -delete ;;
+  blood) store "$(grep -oE '[a-z]+\.main' <<< "$*" | head -1 | cut -d. -f1 | grep . || echo any)"; exec "$@" ;;
+  beside) for_move; "${@:2}" ;;
+  *)
+    if [[ $1 = */* ]] && [ ! -e "$1" ]; then echo "There is no $1." >&2; exit 1; fi
+    if [[ $1 = move/* ]]; then for_move; fi
+    if [ $# = 1 ] && [ -e "$1/package.blood" ]; then tried "$1"; exit; fi
+    folder=$1; if [ -f "$1" ]; then folder=${1%/*}; fi; if [ $# != 1 ] || [ -f "$1" ]; then folder+=-some; fi; checked_store "${folder//\//-}"
+    if [ $# = 1 ] && [ -d "$1" ]; then
+      rights=(); if [[ $1 = server/* && $1 != server/base* ]]; then rights=(server/base/rights_tests.blood); fi # Each area says there what the roles may do.
+      "${moved[@]}" blood test "$1" "${rights[@]}"; echo "These were the tests in $1. ./try ${1%%/*} runs all that may have changed, and so does the pipeline."
+    else "${moved[@]}" blood test "$@"; fi ;;
+esac

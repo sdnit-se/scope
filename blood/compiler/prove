@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# prove BLOOD: does `blood test` say after a few checks what is refused, when many tests reach it by a way that it cannot follow exactly?
+set -uo pipefail
+blood=$(readlink -f "$1"); work=$(mktemp -d); trap 'chmod -R u+rwX "$work"; rm -rf "$work"' EXIT
+unset BLOOD_DB; export BLOOD_TOOLCHAIN=local BLOOD_JOBS=${BLOOD_JOBS:-4} XDG_CACHE_HOME=$work/cache BLOOD_OBJ_CACHE=$work/cache/objs; mkdir "$work/app" && cd "$work/app" || exit 2
+# Both functions call each other, so the fault in `side` cannot be laid to each test by itself. One test does not reach it.
+echo 'Package { name: "late" }' > package.blood
+printf '%s\n' 'namespace late' 'fn even(n: u64) -> u64 { if n == 0 { side() } else { odd(n - 1) } }' 'fn odd(n: u64) -> u64 { if n == 0 { 0 } else { even(n - 1) } }' \
+    'fn side() -> u64 { false }' > main.blood
+{ echo 'namespace late'; for i in $(seq 1500); do echo "test \"t$i\" { assert even(4) == 0 }"; done; echo 'test "holds" { assert "ab".len() == 2 }'; } > main_tests.blood
+timeout 600 "$blood" --self-profile test --all-reaching main_tests.blood > log 2>&1; code=$?; checks=$(awk '$1 == "check" { print $4; exit }' log)
+if [ $code = 2 ] && [ "${checks:-99}" -le 3 ] && grep -q 'late.side' log && grep -q 'passed=1 .*refused=1500' log; then echo "right, after $checks checks"; exit; fi
+echo "WRONG: exit $code after ${checks:-?} checks"; tail -1 log | cut -c1-300; exit 1

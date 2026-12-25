@@ -1,0 +1,155 @@
+import { useExecuteTasksOnAnyLocationChange } from '@/app/hooks/useExecuteTasksOnAnyLocationChange';
+import { useWorkspaceRouteObjects } from '@/app/routing/components/WorkspaceRouteObjectsProvider';
+import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
+import { SIDE_PANEL_PATH_SEARCH_PARAM } from '@/side-panel/routing/constants/SidePanelPathSearchParam';
+import { isWorkspaceLocationAvailableOnSurface } from '@/app/routing/utils/isWorkspaceLocationAvailableOnSurface';
+import { isSidePanelOpenedState } from '@/side-panel/states/isSidePanelOpenedState';
+import { sidePanelPageInfoSelector } from '@/side-panel/states/sidePanelPageInfoSelector';
+import { useResetFocusStackToRecordIndex } from '@/object-record/record-index/hooks/useResetFocusStackToRecordIndex';
+import { useOpenNewRecordTitleCell } from '@/object-record/record-title-cell/hooks/useOpenNewRecordTitleCell';
+import { newRecordTitleCellToOpenState } from '@/object-record/record-title-cell/states/newRecordTitleCellToOpenState';
+import { PageFocusId } from '@/types/PageFocusId';
+import { useResetFocusStackToFocusItem } from '@/ui/utilities/focus/hooks/useResetFocusStackToFocusItem';
+import { FocusComponentType } from '@/ui/utilities/focus/types/FocusComponentType';
+import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
+import { useStore } from 'jotai';
+import { useEffect, useState } from 'react';
+import { matchPath, useLocation, useNavigate } from 'react-router-dom';
+import { AppBasePath, AppPath, SidePanelPages } from 'twenty-shared/types';
+import { isDefined, isSafeInternalPath } from 'twenty-shared/utils';
+import { usePageChangeEffectNavigateLocation } from '@/app/hooks/usePageChangeEffectNavigateLocation';
+import { isMatchingLocation } from '~/utils/isMatchingLocation';
+
+// TODO: break down into smaller functions and / or hooks
+export const PageChangeEffect = () => {
+  const store = useStore();
+  const navigate = useNavigate();
+
+  const [previousLocation, setPreviousLocation] = useState('');
+
+  const location = useLocation();
+  const workspaceRouteObjects = useWorkspaceRouteObjects();
+
+  const sidePanelPathFromUrl = new URLSearchParams(location.search).get(
+    SIDE_PANEL_PATH_SEARCH_PARAM,
+  );
+
+  const hasRoutedSidePanelTarget =
+    isDefined(sidePanelPathFromUrl) &&
+    isSafeInternalPath(sidePanelPathFromUrl) &&
+    isWorkspaceLocationAvailableOnSurface(
+      workspaceRouteObjects,
+      'side-panel',
+      sidePanelPathFromUrl,
+    );
+
+  const pageChangeEffectNavigateLocation =
+    usePageChangeEffectNavigateLocation();
+
+  const { executeTasksOnAnyLocationChange } =
+    useExecuteTasksOnAnyLocationChange();
+
+  const { closeSidePanelMenu } = useSidePanelMenu();
+
+  const { resetFocusStackToFocusItem } = useResetFocusStackToFocusItem();
+
+  const { resetFocusStackToRecordIndex } = useResetFocusStackToRecordIndex();
+
+  const { openNewRecordTitleCell } = useOpenNewRecordTitleCell();
+
+  useEffect(() => {
+    if (!previousLocation || previousLocation !== location.pathname) {
+      if (!hasRoutedSidePanelTarget) {
+        const currentPage = store.get(sidePanelPageInfoSelector.atom).page;
+        const shouldKeepSidePanelOpen =
+          currentPage === SidePanelPages.RoutedPage;
+
+        if (!shouldKeepSidePanelOpen) {
+          closeSidePanelMenu();
+        }
+      }
+
+      setPreviousLocation(location.pathname);
+      executeTasksOnAnyLocationChange();
+    }
+  }, [
+    location,
+    previousLocation,
+    executeTasksOnAnyLocationChange,
+    store,
+    hasRoutedSidePanelTarget,
+    closeSidePanelMenu,
+  ]);
+
+  useEffect(() => {
+    if (isDefined(pageChangeEffectNavigateLocation))
+      navigate(pageChangeEffectNavigateLocation);
+  }, [navigate, pageChangeEffectNavigateLocation]);
+
+  useEffect(() => {
+    if (location.pathname === previousLocation) {
+      return;
+    }
+
+    const focusPage = (focusId: PageFocusId, hotkeys: boolean) =>
+      resetFocusStackToFocusItem({
+        focusStackItem: {
+          focusId,
+          componentInstance: {
+            componentType: FocusComponentType.PAGE,
+            componentInstanceId: focusId,
+          },
+          globalHotkeysConfig: {
+            enableGlobalHotkeysWithModifiers: hotkeys,
+            enableGlobalHotkeysConflictingWithKeyboard: hotkeys,
+          },
+        },
+      });
+
+    switch (true) {
+      case isMatchingLocation(location, AppPath.RecordIndexPage): {
+        resetFocusStackToRecordIndex();
+        break;
+      }
+      case isMatchingLocation(location, AppPath.RecordShowPage): {
+        if (!store.get(isSidePanelOpenedState.atom)) {
+          focusPage(PageFocusId.RecordShowPage, true);
+        }
+
+        const newRecordTitleCellToOpen = store.get(
+          newRecordTitleCellToOpenState.atom,
+        );
+
+        if (isDefined(newRecordTitleCellToOpen)) {
+          const objectRecordIdFromPath = matchPath(
+            AppPath.RecordShowPage,
+            location.pathname,
+          )?.params.objectRecordId;
+
+          if (newRecordTitleCellToOpen.recordId === objectRecordIdFromPath) {
+            openNewRecordTitleCell(newRecordTitleCellToOpen);
+          }
+
+          store.set(newRecordTitleCellToOpenState.atom, null);
+        }
+        break;
+      }
+      case location.pathname.startsWith(AppBasePath.Settings):
+        focusPage(PageFocusId.Settings, false);
+        break;
+      default:
+        if (!store.get(isSidePanelOpenedState.atom)) {
+          focusPage(PageFocusId.PageLayoutPage, true);
+        }
+    }
+  }, [
+    location,
+    previousLocation,
+    resetFocusStackToRecordIndex,
+    resetFocusStackToFocusItem,
+    openNewRecordTitleCell,
+    store,
+  ]);
+
+  return <></>;
+};

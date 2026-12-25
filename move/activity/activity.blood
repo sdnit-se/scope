@@ -1,0 +1,143 @@
+/// Notes, tasks and what each of them is about.
+namespace moving.activity
+
+pub fn area(mut p: moving.Plan) {
+    p.lays("task", "task", told: "task")
+    p.same("title", "title")
+    text(mut p)
+    p.same("owner", "assigneeId")
+    p.same("due", "dueAt")
+    p.choice("state", "status", "IN_PROGRESS=doing")
+    p.made("finished_at", "status dueAt updatedAt sourceId", FINISHED)
+    p.same("origin", "sourceId")
+    p.same("origin_owner", "originalAuthor")
+    p.leaves("position", "Lists have an order of their own")
+    p.tells_back(DONE_HERE)
+
+    p.lays("note", "note", told: "note")
+    p.made("heading", "title bodyV2Markdown", "CASE WHEN btrim(t.title) IS DISTINCT FROM $FIRST_LINE THEN btrim(t.title) END")
+    text(mut p)
+    p.choice("sort", "activityType")
+    p.same("happened", "occurredAt")
+    p.same("origin", "sourceId")
+    p.same("origin_owner", "originalAuthor")
+    // A mail was called `Email: ` and its subject. Here it is called by the subject, and the old program gets back what it had.
+    p.figure("title", "title", "CASE WHEN btrim(t.title) IS DISTINCT FROM $FIRST_LINE THEN coalesce(nullif(btrim($SUBJECT), ''), $FIRST_LINE) ELSE btrim(t.title) END", [("title", "coalesce(nullif(btrim(n.heading), ''), n.title)")])
+    p.leaves("position", "Lists have an order of their own")
+
+    about(mut p, "note")
+    about(mut p, "task")
+    about_mail(mut p)
+
+    // A line whose record is gone has lost its name too. It is kept under what is left: what it was linked to, or nothing but itself.
+    let action = "h.\"timelineActivityTypeSnapshot\" ->> 'action'"
+    let targets = "coalesce(${std.text.join(["h.\"target${one}Id\"" for one in SUBJECTS], ", ")}, h.\"targetNoteId\", h.\"targetTaskId\", h.\"targetDashboardId\", h.\"targetMessageListId\", h.\"targetMessageCampaignId\")"
+    p.tells(moving.Tells {
+        table: "timelineActivity", from: "\"timelineActivity\" h", only: "$targets IS NULL", mark: moving.LINE_MARK.clone(), id: "h.id", at: "h.\"happensAt\"", by: moving.LINE_BY.clone(), via: moving.LINE_VIA.clone(),
+        kind: "coalesce((SELECT coalesce((SELECT x ->> 'kind' FROM jsonb_array_elements({fields}::jsonb) x WHERE ltrim(x ->> 'table', '_') = o.\"nameSingular\" LIMIT 1), o.\"nameSingular\") FROM core.\"objectMetadata\" o WHERE o.id = h.\"linkedObjectMetadataId\"), '')",
+        record: "coalesce(h.\"linkedRecordId\", h.id)",
+        was: "CASE WHEN $action NOT IN ('created', 'linked') THEN coalesce((SELECT jsonb_object_agg(d.key, d.value -> 'before') FROM jsonb_each($DIFF) d), '{}') END",
+        now: "coalesce((SELECT jsonb_object_agg(d.key, d.value -> 'after') FROM jsonb_each($DIFF) d), jsonb_build_object('was', $action))",
+    })
+    p.silent("h.\"timelineActivityTypeSnapshot\" ->> 'name' IN ('noteUpdated', 'taskUpdated')", "The note or task says the same itself")
+    p.silent("h.\"timelineActivityTypeSnapshot\" ->> 'name' = 'calendarEventLinked'", "Nobody has a calendar here")
+    p.silent("h.\"timelineActivityTypeSnapshot\" ->> 'name' IN ('attachmentLinked', 'attachmentUnlinked')", "The file says itself what it is on, since when and by whom")
+    p.silent("h.\"targetMenuChoiceId\" IS NOT NULL OR h.\"targetBackgroundLeaseId\" IS NOT NULL", "The old program kept its own things as records")
+    p.silent("h.\"targetApplicationStageChangeId\" IS NOT NULL OR h.\"targetCandidateNoteId\" IS NOT NULL", "The change of stage is told for itself, and there was never a confidential note")
+    p.silent("$action = 'updated'", "They say only that something was worked out again")
+}
+
+priv const DIFF: str = "CASE WHEN jsonb_typeof(h.properties -> 'diff') = 'object' THEN h.properties -> 'diff' END"
+
+/// The text as the newest editor keeps it, and the same without its form, which is what is searched.
+priv fn text(mut p: moving.Plan) {
+    for (field, column) in [("body", "bodyV2Markdown"), ("blocks", "bodyV2Tiptap")] {
+        p.made(field, column, files_led("t.${moving.quoted(column)}"), [(column.clone(), files_led_back("n.${moving.quoted(field)}"))])
+    }
+    p.leaves("bodyV2Blocknote", "The same text as an older editor kept it", "coalesce(t.\"bodyV2Tiptap\", '') <> '' OR coalesce(t.\"bodyV2Markdown\", '') <> ''")
+}
+
+/// A text with its pictures and files where they are here. There an address says the id of the bytes and holds a mark that ran out long ago.
+priv fn files_led(text: str) -> str { led(text, "/file/files-field/", "'/file/' || $OF_FILE$MARK_OFF") }
+priv const OF_FILE: str = r#"coalesce((SELECT a.id::text FROM attachment a WHERE a.file #>> '{0,fileId}' = left(x, 36) ORDER BY coalesce(a."targetNoteId", a."targetTaskId") IS NOT DISTINCT FROM t.id DESC, a."createdAt", a.id LIMIT 1), left(x, 36))"#
+priv const MARK_OFF: str = r#" || regexp_replace(substr(x, 37), '^\?token=[^"\\\s)]*', '')"#
+
+/// The old program puts its own address and a new mark there each time that somebody reads the text.
+priv fn files_led_back(text: str) -> str { led(text, "/file/", "'https://scope/file/files-field/' || coalesce((SELECT a.file #>> '{0,fileId}' FROM attachment a WHERE a.id::text = left(x, 36)), left(x, 36)) || substr(x, 37)") }
+
+/// A text where `each` stands for an address `from` and what follows it, which is `x` and begins with an id.
+priv fn led(text: str, from: str, each: str) -> str {
+    let at = "'$ORIGIN$from(?=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})'"
+    "CASE WHEN $text ~ $at THEN (SELECT string_agg(CASE WHEN nr = 1 THEN x ELSE $each END, '' ORDER BY nr) FROM regexp_split_to_table($text, $at) WITH ORDINALITY y (x, nr)) ELSE $text END"
+}
+priv const ORIGIN: str = r#"(https?://[^/"\\\s()]+)?"#
+
+/// The timeline knows when somebody ticked it. What came from another system counts from the day it was due, and nobody knows when it was
+/// done if it had none. The rest counts from its last change.
+priv const FINISHED: str = r#"CASE WHEN t.status::text = 'DONE' THEN coalesce(
+    (SELECT max(h."happensAt") FROM "timelineActivity" h WHERE h."targetTaskId" = t.id AND h.properties #>> '{diff,status,after}' = 'DONE'), CASE WHEN t."sourceId" <> '' THEN t."dueAt" ELSE t."updatedAt" END) END"#
+
+/// When somebody ticked it here stands in the timeline there too, or it would be when they last wrote in it.
+priv const DONE_HERE: str = r#"
+    INSERT INTO "timelineActivity" ("targetTaskId", "workspaceMemberId", "happensAt", "timelineActivityTypeSnapshot", properties)
+      SELECT n.id, m.id, l.at, '{"universalIdentifier": "20202020-0d1a-4f0e-8a55-1c0a2f0a2c02", "name": "recordUpdated", "label": "updated", "action": "updated"}',
+        jsonb_build_object('diff', jsonb_build_object('status', jsonb_build_object('before', CASE l.was ->> 'state' WHEN 'todo' THEN 'TODO' WHEN 'doing' THEN 'IN_PROGRESS' END, 'after', 'DONE')) || CASE WHEN m.id IS NULL THEN jsonb_build_object('updatedBy', jsonb_build_object('after', jsonb_build_object('name', coalesce(l.via, 'Scope')))) ELSE '{}' END)
+      FROM one n CROSS JOIN LATERAL jsonb_to_recordset(n.lines) l (at timestamptz, by uuid, via text, was jsonb, now jsonb) LEFT JOIN "workspaceMember" m ON m.id = l.by WHERE l.now ->> 'state' = 'done' AND n.state = 'done'
+    "#
+
+/// The title that the old program gave a note by itself: its first line without marks, 80 characters at most. A note that has another has
+/// been given it by somebody.
+priv const FIRST_LINE: str = r#"(SELECT CASE WHEN length(line) > 80 THEN left(line, 79) || '…' ELSE line END FROM (
+    SELECT nr, btrim(regexp_replace(regexp_replace(regexp_replace(regexp_replace(ltrim(x), '^(#{1,6}\s+|>\s*|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)', ''), '!?\[([^\]]*)\]\([^)]*\)', '\1', 'g'), '(\*\*|__|`)', '', 'g'), '\\([\\`*_{}\[\]()#+.!>|~-])', '\1', 'g')) AS line
+      FROM regexp_split_to_table(t."bodyV2Markdown", '\n') WITH ORDINALITY y (x, nr)) z WHERE line <> '' ORDER BY nr LIMIT 1)"#
+
+/// A title without the word for mail in front, as the new Scope shows it. One that never left says so.
+priv const SUBJECT: str = r"regexp_replace(regexp_replace(btrim(t.title), '^Email: ', ''), '^Email \(not sent\): ', 'Inte skickat: ')"
+
+/// Everything that a note or a task can be about, by the name of its column.
+priv const SUBJECTS: Vec<str> = ["Company", "Person", "Opportunity", "JobApplication", "RecruitingJob", "WebsiteForm", "ApplicationStageChange", "KleerAssignment", "KleerMonth", "CandidateNote", "MenuChoice", "BackgroundLease"]
+
+/// The two tables of links become one kind. A link that the program made knows it by its id, which it made of the two it joins.
+priv fn about(mut p: moving.Plan, item: str) {
+    let columns = ["target${one}Id" for one in SUBJECTS]
+    let target = "coalesce(${std.text.join(["t.${moving.quoted(one)}" for one in columns], ", ")})"
+    let from = "t.\"${item}Id\""
+    let twice = "EXISTS (SELECT FROM \"${item}Target\" o WHERE o.\"${item}Id\" = $from AND coalesce(${std.text.join(["o.${moving.quoted(one)}" for one in columns], ", ")}) = $target AND (o.\"createdAt\", o.id) < (t.\"createdAt\", t.id) AND o.\"deletedAt\" IS NULL) AND t.\"deletedAt\" IS NULL"
+    p.lays("about", "${item}Target", only: "$from IS NOT NULL AND $target IS NOT NULL AND NOT ($twice)", back: "EXISTS (SELECT FROM $item x WHERE x.id = n.item)",
+        ruled: "t.id = public.uuid_generate_v5('$MADE_BY_PROGRAM', $from::text || ':' || t.\"targetCompanyId\"::text)", rule: ON_THE_ACCOUNT)
+    p.passes("$from IS NULL OR $target IS NULL", "It joins nothing to anything any more")
+    p.passes(twice, "The same link stands there twice")
+    p.odd("num_nonnulls(${std.text.join(["t.${moving.quoted(one)}" for one in columns], ", ")}) > 1", "It joins more than two, and is laid as a link to the first of them")
+    p.same("item", "${item}Id")
+    p.made("target", std.text.join(columns, " "), target, [(columns[i].clone(), "(SELECT x.id FROM ${moving.quoted(TABLES[i])} x WHERE x.id = n.target)") for i in 0..columns.len()])
+    p.leaves("position", "Links have no order")
+
+    // What was linked and taken off stands in the timeline of what it was linked to.
+    let there = "coalesce(${std.text.join(["h.${moving.quoted(one)}" for one in columns], ", ")})"
+    let link = "coalesce((SELECT x.id FROM \"${item}Target\" x WHERE x.\"${item}Id\" = h.\"linkedRecordId\" AND coalesce(${std.text.join(["x.${moving.quoted(one)}" for one in columns], ", ")}) = $there ORDER BY x.\"createdAt\", x.id LIMIT 1), md5(h.\"linkedRecordId\"::text || $there::text)::uuid)"
+    let action = "h.\"timelineActivityTypeSnapshot\" ->> 'action'"
+    p.tells(moving.Tells {
+        table: "timelineActivity", from: "\"timelineActivity\" h",
+        only: "h.\"timelineActivityTypeSnapshot\" ->> 'name' IN ('${item}Linked', '${item}Unlinked') AND h.\"linkedRecordId\" IS NOT NULL AND $there IS NOT NULL",
+        mark: moving.LINE_MARK.clone(), id: "h.id", at: "h.\"happensAt\"", by: moving.LINE_BY.clone(), via: moving.LINE_VIA.clone(), kind: "'about'", record: link,
+        was: "CASE WHEN $action = 'unlinked' THEN '{\"trashed_at\": null}'::jsonb END",
+        now: "CASE WHEN $action = 'unlinked' THEN jsonb_build_object('trashed_at', h.\"happensAt\") ELSE jsonb_build_object('item', h.\"linkedRecordId\", 'target', $there) END",
+    })
+}
+
+/// Whom a conversation in the shared inbox is about. `mailbox` lays the conversation.
+priv fn about_mail(mut p: moving.Plan) {
+    let laid = "EXISTS (SELECT FROM message m JOIN \"messageChannelMessageAssociation\" a ON a.\"messageId\" = m.id JOIN core.\"messageChannel\" c ON c.id = a.\"messageChannelId\" WHERE c.type::text = 'EMAIL_GROUP' AND m.\"messageThreadId\" = t.\"messageThreadId\")"
+    let targets = "coalesce(t.\"targetPersonId\", t.\"targetCompanyId\", t.\"targetOpportunityId\")"
+    p.lays("about", "messageThreadTarget", only: "$targets IS NOT NULL AND $laid", always: true,
+        back: "EXISTS (SELECT FROM \"messageThread\" x WHERE x.id = n.item)", ruled: "t.\"isAutomaticallyAssigned\" AND NOT t.\"isManuallyAssigned\"", rule: "mail-arrived")
+    p.same("item", "messageThreadId")
+    p.made("target", "targetPersonId targetCompanyId targetOpportunityId", targets, [("targetPersonId", "(SELECT x.id FROM person x WHERE x.id = n.target)"), ("targetCompanyId", "(SELECT x.id FROM company x WHERE x.id = n.target)"), ("targetOpportunityId", "(SELECT x.id FROM opportunity x WHERE x.id = n.target)")])
+    p.leaves("position isAutomaticallyAssigned isManuallyAssigned", "Who made a link says whether it was somebody")
+    p.passes("$targets IS NULL OR NOT $laid", "It joins nothing to anything any more")
+}
+
+priv const TABLES: Vec<str> = ["company", "person", "opportunity", "_jobApplication", "_recruitingJob", "_websiteForm", "_applicationStageChange", "_kleerAssignment", "_kleerMonth", "_candidateNote", "_menuChoice", "_backgroundLease"]
+/// The name of the rule in the new Scope that puts what is said to a contact or a deal on their account too.
+priv const ON_THE_ACCOUNT: str = "on-the-account"
+priv const MADE_BY_PROGRAM: str = "09068055-dad4-4e4f-a09e-ccedb8424ece"

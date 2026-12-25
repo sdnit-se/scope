@@ -1,0 +1,22 @@
+import { getNavigationDrawerModeTransitionDirection } from '@/navigation/utils/getNavigationDrawerModeTransitionDirection';
+import { NAVIGATION_DRAWER_TABS } from '@/ui/navigation/states/navigationDrawerTabs';
+
+describe('getNavigationDrawerModeTransitionDirection', () => {
+  it('slides in from the right when moving to a later mode', () => {
+    expect(
+      getNavigationDrawerModeTransitionDirection({
+        previousNavigationDrawerMode: NAVIGATION_DRAWER_TABS.NAVIGATION_MENU,
+        nextNavigationDrawerMode: NAVIGATION_DRAWER_TABS.SETTINGS,
+      }),
+    ).toBe(1);
+  });
+
+  it('slides in from the left when moving to an earlier mode', () => {
+    expect(
+      getNavigationDrawerModeTransitionDirection({
+        previousNavigationDrawerMode: NAVIGATION_DRAWER_TABS.SETTINGS,
+        nextNavigationDrawerMode: NAVIGATION_DRAWER_TABS.NAVIGATION_MENU,
+      }),
+    ).toBe(-1);
+  });
+});
