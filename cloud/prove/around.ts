@@ -67,13 +67,14 @@ try {
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
 
   // ── By hand ──
-  const signed = (what: string) => createHmac("sha256", "a word").update(`scope: ${what}`).digest("hex"), shelf = (path: string, ask: RequestInit = {}, word = signed("hands")) => fetch(`${at}/hands/${path}`, { ...ask, headers: { "x-hands": word } })
+  const signed = (what: string) => createHmac("sha256", "a word").update(`scope: ${what}`).digest("hex"), shelf = (path: string, ask: RequestInit = {}, word = signed("hands")) => fetch(`${at}/hands/${path}`, { ...ask, headers: { "x-hands": word, "x-gate": "sesame" } })
   const hand = (words: string[], word = signed("hands")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
   const key = await hand(["key", "Kim", "owner"])
   is("whoever put the company here has the program do something", key.status === 200 && (await key.text()) === "key Kim owner and this")
   is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403)
   await shelf("COPIES/db/one/00001", { method: "PUT", body: "a page" })
   is("a copy is laid there by hand, and taken again", (await (await shelf("COPIES/db/one/00001")).text()) === "a page" && JSON.stringify(await (await shelf("COPIES")).json()) === '[{"key":"db/one/00001","size":6}]')
+  is("and nothing empties a company", (await shelf("COPIES", { method: "DELETE" })).status === 405 && (await shelf("COPIES/db/one/00001")).status === 200)
   is("by nobody else, and nowhere else", (await shelf("COPIES", {}, "x".repeat(64))).status === 403 && (await shelf("ASSETS/index.html")).status === 404 && (await shelf("COPIES/none")).status === 404)
   const link = (who: string, until: number, proof = signed(`in ${who} ${until} `)) => fetch(`${at}/in?${new URLSearchParams({ who, until: `${until}`, proof })}`, { redirect: "manual" }), soon = Date.now() + 60_000
   const comes = await link("kim@example.com", soon)
@@ -89,6 +90,9 @@ try {
   is("whoever has the address with the word in it does", opens.status === 303 && (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie } })).status === 200, [opens.status, cookie])
   is("the front end's own files are behind it too", (await fetch(`${at}/assets/index-one.js`)).status === 403 && (await fetch(`${at}/releases.json`)).status === 403)
   const mine = await fetch(`${at}/assets/index-one.js`, { headers: { cookie } })
+  is("but for the name and the sign on a phone's home screen", (await fetch(`${at}/manifest.json`)).status !== 403 && (await fetch(`${at}/images/scope/icon-180.png`)).status !== 403)
+  await shelf("FILES/a/0", { method: "PUT", body: "a part" })
+  is("a trial can be emptied", (await shelf("FILES", { method: "DELETE" })).status === 204 && (await (await shelf("FILES")).text()) === "[]")
   is("and whoever has it gets them as anywhere", mine.status === 200 && mine.headers.get("cache-control") === "public, max-age=31536000, immutable" && (await fetch(`${at}/assets/index-old.js`, { headers: { cookie } })).status === 404, [mine.status, ...mine.headers])
   const trial = await link("kim@example.com", soon, signed(`in kim@example.com ${soon} sesame`))
   is("a colleague's link opens a trial as well, for as long as the link holds", trial.headers.getSetCookie().some((one) => one.startsWith(cookie) && /Max-Age=[1-6]?\d;/.test(one)), trial.headers.getSetCookie())

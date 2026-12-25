@@ -31,7 +31,8 @@ const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
   if (url.protocol === "http:" && env.SCOPE_ADDRESS?.startsWith("https:")) return Response.redirect(`${env.SCOPE_ADDRESS}${url.pathname}${url.search}`, 308)
   if (url.pathname === "/in") return comes_in(url, env, ctx)
-  if (env.GATE && !opened(request, env)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
+  // A phone asks for the name and the sign on its home screen without saying who it is.
+  if (env.GATE && !opened(request, env) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
@@ -110,6 +111,12 @@ const by_hand = async (url, request, env, ctx) => {
   if (place) {
     const bucket = ["FILES", "COPIES"].includes(place) && env[place]
     if (!bucket) return no(404, "unset", "R2 is not switched on in the account at Cloudflare.")
+    if (request.method === "DELETE") {
+      if (!env.GATE) return no(405, "forbidden", "Only a trial can be emptied.")
+      const all = await listed(bucket, key)
+      for (let i = 0; i < all.length; i += 1000) await bucket.delete(all.slice(i, i + 1000).map((one) => one.key))
+      return new Response(null, { status: 204 })
+    }
     if (!key) return Response.json(await listed(bucket, ""))
     if (request.method === "PUT") { await bucket.put(key, request.body); return new Response(null, { status: 204 }) }
     const it = await bucket.get(key)
