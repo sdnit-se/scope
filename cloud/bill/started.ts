@@ -25,6 +25,8 @@ export const office = async (program: string, front?: string, more: { port?: num
     sql: async (...texts: string[]) => JSON.parse(await ask("/bill", { method: "POST", body: JSON.stringify(texts) })) as Record<string, unknown>[][],
     /** What each of these questions costs, and how SQLite goes about it. */
     tried: async (...texts: string[]) => JSON.parse(await ask("/bill?tried", { method: "POST", body: JSON.stringify(texts) })) as { rows: number; read: number; written: number; plan: string[] }[],
+    /** Lets the program break off by itself the next times that an errand's text matches this. */
+    breaks: async (says: string, times = 1) => { await ask("/bill?broken", { method: "POST", body: JSON.stringify({ says, times }) }) },
     bill: async () => JSON.parse(await ask("/bill", { method: "DELETE" })) as import("./bill.ts").Bill,
     ends: async () => { await it.ends(); rmSync(dir, { recursive: true, force: true }) },
   }

@@ -185,7 +185,7 @@ export class Company extends DurableObject {
   // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction. One that has to be alone
   // keeps all others waiting until it has ended.
   async done(kind, body) {
-    let ends
+    let ends, job
     // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
     if (this.due === undefined) { const due = await this.ctx.storage.getAlarm(); this.due ??= due ?? 0 }
     // The object has just begun, so whatever was outside when it ended never comes back.
@@ -193,10 +193,16 @@ export class Company extends DurableObject {
     try {
       for (;;) {
         while (this.alone && !ends) await this.alone
-        const answer = this.whole(kind, body)
+        let answer
+        try { answer = this.whole(kind, body) } catch (e) {
+          // When it breaks off halfway through something, it is told so once, writes that down, and nothing waits for what will not end.
+          if (!(e instanceof BrokeOff) || !job || kind === BROKE_OFF) throw e
+          kind = BROKE_OFF; body = joined(job.length, job)
+          continue
+        }
         if (![GOES_OUTSIDE, ALONE, GOES_ON].includes(answer[0])) return answer
         if (answer[0] === ALONE) this.alone ??= new Promise((go) => { ends = go })
-        const job = answer.subarray(7)
+        job = answer.subarray(7)
         if (answer[0] === GOES_ON) { kind = BACK; body = joined(job.length, job); continue }
         const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })
         let got = none

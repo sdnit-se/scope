@@ -31,6 +31,13 @@ export class Company extends real.Company {
     // Cloudflare takes an alarm that is set for a row written.
     const setAlarm = (...all) => { const set = ["the alarm is set", { rowsRead: 0, rowsWritten: 1 }]; this.open ? this.open.push(set) : entered("the alarm", [set]); return storage.setAlarm(...all) }
     this.sql = sql
+    // Lets the program break off by itself, as it does when it has a fault or no memory left: `times` times in an errand whose text `says` that.
+    let scope
+    Object.defineProperty(this, "scope", { get: () => scope, set: (it) => {
+      scope = it
+      const call = it?.call.bind(it)
+      if (it) it.call = (errand) => { if (this.breaks?.times > 0 && new TextDecoder().decode(errand).match(this.breaks.says)) { this.breaks.times--; throw new Error("the trial lets it break off") } return call(errand) }
+    } })
     this.ctx = of(ctx, { storage: of(storage, { sql: of(sql, { exec }), setAlarm }) })
   }
   /** One transaction, which nothing else can come between. Whoever has to begin again pays for both times. */
@@ -49,6 +56,7 @@ export class Company extends real.Company {
   async commanded(...all) { requests++; return super.commanded(...all) }
   /** Not through the meter. Whoever asks for rows gets them. */
   laid(texts) { return this.ctx.storage.transactionSync(() => texts.map((text) => this.sql.exec(text).toArray())) }
+  broken(breaks) { this.breaks = breaks }
   /** What one question costs, and how SQLite goes about it. */
   tried(texts) {
     return texts.map((text) => {
@@ -74,7 +82,7 @@ export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
       const now = { bill, files, logged, requests, begun, memory }
-      if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).searchParams.has("tried") ? "tried" : "laid"](await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
+      if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).search.slice(1) || "laid"](await request.json()) ?? null) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
       if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = 0 }
       return Response.json(now)
     }

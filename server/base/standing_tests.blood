@@ -161,3 +161,24 @@ test "what a door has written stays, although it answers that something is wrong
         }
     }
 }
+
+/// What SQLite says to something that nobody can ask at a door.
+priv fn in_sqlite(text: str) -> Option<str> needs { host.Database } { host.Database.text(text, []) ?? .None }
+
+test "a job in which the program breaks off is told so, and comes round soon instead of standing under way" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole } {
+            let _ = her_session()
+            let stands = "SELECT tries || ' ' || trouble FROM job WHERE does = 'files.tidy'"
+            let _ = in_sqlite("UPDATE job SET due = '2026-01-01T00:00:00.000000Z' WHERE does = 'files.tidy'")
+            let .On(job) = carried(.Woken).end else { fail NotFound {} }
+            assert in_sqlite(stands) == .Some("1 It has not come to an end.")
+            let _ = carried(.Back { job: job.clone(), got: .None })
+            assert in_sqlite(stands) == .Some("1 The program broke off when it began with this.")
+            let soon = in_sqlite("""
+                SELECT (julianday(due) - julianday('now')) * 86400 BETWEEN 20 AND 40 FROM job WHERE does = 'files.tidy'
+                """)
+            assert soon == .Some("1")
+        }
+    }
+}
