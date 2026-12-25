@@ -77,12 +77,16 @@ priv fn job_begun(book: Book, job: Due) -> Outcome needs { Db, Vault, Outside } 
     match came { .Away(away) => .Away(Away { job: .Some(job.clone()), ..away.clone() }), _ => came.clone() }
 }
 
-/// A job has the rights of whoever left it, and no more: a colleague as they are now, a key by its role, or Scope.
+/// A job has the rights of whoever left it, and no more: a colleague or a key as they are now, or Scope.
 priv fn whoever_left(job: Due) -> Actor needs { Db } fails { Refusal } {
     let via = (job.via ?? "later").clone()
     if job.by is .Some(member) { return Actor { narrow: job.role.clone(), ..colleague(member, via)? } }
     if job.every.is_some() || job.role is .Some(role) && role == "scope" { return Actor { zone: zone_here()?, ..Actor.scope() } }
-    Actor { roles: if job.role is .Some(role) { [role.clone()] } else { [] }, ..Actor.nobody(via) }
+    let .Some(role) = job.role else { return Actor.nobody(via) }
+    // A mailing may have been left for next month, and a key that has got into wrong hands is ended today.
+    let now = Db.ask(sql"SELECT role FROM pass WHERE member IS NULL AND name = $via AND (ends_at IS NULL OR ends_at > :now) ORDER BY role = $role DESC, id DESC LIMIT 1")?
+    if now.is_empty() { fail Refusal.new(.Forbidden, "The key $via, which left this to be done, has ended.") }
+    Actor { roles: [now], ..Actor.nobody(via) }
 }
 
 /// Writes down how a job ended. One that is done goes, and a repeated one waits for its next time. One that was refused is tried

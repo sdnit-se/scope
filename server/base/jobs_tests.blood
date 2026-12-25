@@ -39,10 +39,23 @@ test "a job is done once however often it is left, with the rights its person ha
             assert worked_off()? == 0 && states()? == "waiting 0"
             // A key and an agent leave jobs with no more rights than they have themselves.
             let made = these_changes([Change.make("member", new_id(), [to("given", "X"), to("email", "x@example.test")])])
-            leave(Actor { roles: ["seller"], ..Actor.nobody("Website key") }, "change", made, "by a key")?
+            let (key, site) = (new_id(), Actor { roles: ["seller"], ..Actor.nobody("Website key") })
+            let _ = as_scope([Change.make("pass", key, [
+                to("name", "Website key"), to("role", "seller"), to("hash", hashed("scope_site")),
+            ])])?
+            leave(site, "change", made, "by a key")?
             leave(Actor { narrow: .Some("seller"), via: .Some("Claude"), ..olga()? }, "change", made, "by an agent")?
             assert worked_off()? == 2
             for why in ["by a key", "by an agent"] { assert trouble_of(why)? == "Your role may not make Colleagues." }
+            // Nor with more than the key may now, and with none at all when it has ended.
+            for (set, says) in [
+                (to("role", "newcomer"), "There is no kind of record called task that you may see."),
+                (to("ends_at", Db.now()), "The key Website key, which left this to be done, has ended."),
+            ] {
+                leave(site, "change", a_task(new_id(), "Too late"), says)?
+                let _ = as_scope([Change.to("pass", key, [set.clone()])])?
+                assert worked_off()? == 1 && trouble_of(says)? == says
+            }
             let gone: Vec<Change> = [Change.to("member", sven.member ?? new_id(), [to("left_at", "2026-01-01T00:00:00Z")])]
             let _ = as_scope(gone)?
             leave(sven, "change", a_task(new_id(), "Gone too"), "a leaver")?
