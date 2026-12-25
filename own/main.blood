@@ -1,6 +1,6 @@
 /// `scope serve` is the whole server: one process, one file with the database in it, and one errand at a time. `scope copy FILE` writes a
-/// backup while others work. Whatever else is said is done by Scope itself: `scope key NAME ROLE` and `scope in EMAIL` let somebody in,
-/// `scope settle` makes the database this release's without serving it, and `scope types` prints what the front end is written against.
+/// backup while others work, and `scope link EMAIL` a link that lets a colleague in. Whatever else is said is done by Scope itself: `scope key NAME ROLE` and
+/// `scope in EMAIL` give what a program lets itself in with, `scope settle` makes the database this release's without serving it, and `scope types` prints what the front end is written against.
 namespace own
 
 /// All that is served here. The rest of this program knows nothing else of it, and is tried with another.
@@ -126,6 +126,10 @@ pub layer Kept.Here: host.Kept {
     fn keep(number: u64) { box.store(number, .Release) }
 }
 
+priv fn printed(said: str) needs { std.sys.Stdio } fails { Stopped } {
+    std.sys.Stdio.write_out("$said\n") catch { std.sys.IoError { .. } => fail Stopped { why: "it could not be printed" } }
+}
+
 pub fn main() -> u8 {
     provide { Room, std.os.Libc, std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Json }), sqlite.Kept, scope.Libcrypto, Ssl } {
         // OpenSSL writes to sockets itself, so a server that hangs up would otherwise end this one.
@@ -139,6 +143,7 @@ pub fn main() -> u8 {
             provide { Windows.Open, sqlite.Database.File(file, ""), Turn.One, Settings.Here(settings()), scope.Crypto.OpenSsl, http.DnsLookup, Web.Direct, Later.Kept, Kept.Here, Program.Scope } {
                 match what {
                     "serve" if args.len() == 1 => serve()?,
+                    "link" if args.len() == 2 => printed(link_for(args[1]))?,
                     "copy" if args.len() == 2 => sqlite.Around.saved(args[1]) catch { e => fail Stopped { why: e.said.clone() } },
                     _ => {
                         let comes = std.bytes.Bytes.new()
@@ -146,7 +151,7 @@ pub fn main() -> u8 {
                         let answer = carried_out(host.Errand { what: .Commanded { words: args.clone(), comes: std.text.from_utf8_lossy(comes) } })
                         let said = std.text.from_utf8_lossy(answer.body)
                         if answer.status != 200 { fail Stopped { why: said } }
-                        std.sys.Stdio.write_out("$said\n") catch { std.sys.IoError { .. } => fail Stopped { why: "it could not be printed" } }
+                        printed(said)?
                     },
                 }
             }

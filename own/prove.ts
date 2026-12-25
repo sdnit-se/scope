@@ -95,6 +95,18 @@ const parts: Record<string, () => Promise<void>> = {
     is("asked to stop, it leaves with 0", (await one.end()) === 0)
   },
 
+  async "letting somebody in"() {
+    const it = await new Own().up(), link = async (who: string) => (await it.says(["link", who])).said, comes = async (to: string) => { const got = await fetch(to.replace(HOME, it.base), { redirect: "manual" }); return { status: got.status, to: got.headers.get("location"), cookie: got.headers.get("set-cookie") ?? "", said: await got.text() } }
+    const me = async (cookie: string) => { const got = await fetch(`${it.base}/do`, { method: "POST", headers: { cookie: cookie.split(";")[0], "content-type": "application/json", origin: HOME }, body: '{"steps":[{"do":"me"}]}' }); return got.ok ? (await got.json()).answers[0].roles.join() : `${got.status}` }
+    const first = await link("kim@example.test"), kim = await comes(first)
+    is("the first who comes by a link owns the new company", first.startsWith(`${HOME}/in?`) && kim.status === 303 && kim.to === "/" && /^__Host-twenty-session=.*HttpOnly.*Secure/.test(kim.cookie) && (await me(kim.cookie)) === "owner")
+    const bo = await comes(await link("bo@example.test"))
+    is("after that a link is for whoever works there", bo.status === 404 && !bo.cookie && bo.said.includes("Nobody who works here"), bo.said)
+    const bent = [first.replace("kim", "tim"), first.replace(/until=\d+/, `until=${Date.now() + 9e9}`), first.replace(/proof=\w{4}/, "proof=0000"), `${HOME}/in`, first.replace(/until=\d+/, "until=1")]
+    const all = await Promise.all(bent.map(comes))
+    is("one that somebody has changed holds no longer", all.every((one) => one.status === 403 && !one.cookie), all.map((one) => one.status)); await it.end()
+  },
+
   async "the client"() {
     const { it, token, owner } = await company(), [deal, acme] = [id(), id()], other = connect(it.base, await it.key("other")), waits: number[] = []
     await owner.change([{ kind: "company", id: acme, make: true, set: { name: "Acme" } }, { kind: "deal", id: deal, make: true, set: { name: "First", company: acme } }])

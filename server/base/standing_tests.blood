@@ -191,3 +191,20 @@ test "a job in which the program breaks off is told so, and comes round soon ins
         }
     }
 }
+
+priv fn told_to_let_in(who: str) -> host.What { .Commanded { words: ["in", who.clone()], comes: "" } }
+
+test "the first who is let in by hand owns the company, and after that only whoever works there is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", ""), Whole } {
+            assert carried(told_to_let_in("nobody")).status == 400
+            let said = carried(told_to_let_in("Kim@Example.test"))
+            let me = "Cookie: $SESSION=${std.text.from_utf8_lossy(said.body)}"
+            let it = json_of(has_done(me, "me", Nothing {}).1)
+            assert said.status == 200 && at(it, "answers.0.roles") == "[\"owner\"]"
+            let kim = json_of(has_done(me, "find", asking("member", r#"{"fields":["name","email"]}"#)).1)
+            assert at(kim, "answers.0.rows.*.email") == "kim@example.test" && at(kim, "answers.0.rows.*.name") == "kim"
+            assert carried(told_to_let_in("bo@example.test")).status == 404 && carried(told_to_let_in("kim@example.test")).status == 200
+        }
+    }
+}

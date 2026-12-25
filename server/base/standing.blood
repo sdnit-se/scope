@@ -266,11 +266,7 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
     match if words.is_empty() { "" } else { words[0].clone() } {
         "settle" if words.len() == 1 => "The database is this release's.",
         "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
-        "in" if words.len() == 2 => {
-            let member = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${words[1].lower()} AND m.left_at IS NULL")?
-            if member.is_empty() { fail Refusal.new(.Unknown, "Nobody who works here has the address ${words[1]}.") }
-            way_in(book, [to("member", member)])?
-        },
+        "in" if words.len() == 2 => way_in(book, [to("member", works_here_as(book, words[1])?)])?,
         // All that was ever erased for good and all that was shut to somebody, to be kept beside the copies, and getting a copy ready that has been
         // put back, with that.
         "erased" if words.len() == 1 => gone_since()?,
@@ -282,12 +278,31 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
 }
 
 /// Makes a key for a role, or a session for a colleague, and gives it once. It is how somebody with the database gets in the first time.
+/// Who has this address. In a company where nobody has ever worked it is the first colleague, and owns it: somebody has to let the others in.
+priv fn works_here_as(book: Book, address: str) -> Id needs { Db, Vault } fails { Refusal } {
+    let there = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${address.lower()} AND m.left_at IS NULL")?
+    if !there.is_empty() { return uuid(there)? }
+    if !Db.ask(sql"SELECT 1 FROM member_all LIMIT 1")?.is_empty() { fail Refusal.new(.Unknown, "Nobody who works here has the address $address.") }
+    let email = mail_address(address) ?? fail Refusal.new(.Invalid, "$address is not an e-mail address.")
+    let first = drawn_id()
+    by_hand(book, [
+        Change.make("member", first, [to("given", email.split("@")[0]), to("email", email)]),
+        Change.make("holds", drawn_id(), [to("member", first), to("role", "owner")]),
+    ])?
+    first
+}
+
+/// Writes what somebody does who stands at the server. History says so.
+priv fn by_hand(book: Book, changes: Vec<Change>) needs { Db, Vault } fails { Refusal } {
+    let w = Work { rule: .Some("by hand"), acted: true, ..worked(book, Actor.scope(), .None) }
+    provide { Working.Live(w.clone()) } { let _ = written(w, changes)? }
+}
+
 priv fn way_in(book: Book, whose: Vec<(str, std.json.Value)>) -> str needs { Db, Vault } fails { Refusal } {
     let token = "scope_${std.enc.base64_str(Vault.random(32), .UrlNoPad)}"
     let set = whose.clone()
     set.push(to("hash", hashed(token)))
-    let w = Work { rule: .Some("by hand"), acted: true, ..worked(book, Actor.scope(), .None) }
-    provide { Working.Live(w.clone()) } { let _ = written(w, [Change.make("pass", drawn_id(), set)])? }
+    by_hand(book, [Change.make("pass", drawn_id(), set)])?
     token
 }
 

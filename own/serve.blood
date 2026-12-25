@@ -55,11 +55,13 @@ priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sq
 }
 
 priv layer Hands(front: str): http.WorkerHandler
-    needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.sys.Fs, host.Settings, std.Log }
+    needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.sys.Clock, std.sys.Fs, host.Crypto, host.Settings, std.Log }
 {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let looks = req.method() is .Get | .Head
-        if looks && std.text.from_utf8_lossy(req.path()).starts_with("/assets/") { return .Reply(page(front, req)) }
+        let path = std.text.from_utf8_lossy(req.path())
+        if looks && path.starts_with("/assets/") { return .Reply(page(front, req)) }
+        if path == "/in" && req.method() is .Get { return .Reply(comes_in(std.text.from_utf8_lossy(req.query()))) }
         let answer = scope_says(req)
         if pour_of(answer) is .Some(what) {
             if req.method() is .Head { return .Reply(http.Response { body: .SizedEmpty(what.to - what.at), ..as_response(answer) }) }
@@ -196,7 +198,7 @@ priv const LARGE: i32 = 262_144
 priv const MMAP_THRESHOLD: i32 = -3
 
 /// Serves until SIGTERM or SIGINT, then finishes what is in hand.
-priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Settings, std.Log } fails { Stopped } {
+priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Crypto, host.Settings, std.Log } fails { Stopped } {
     let listen = host.Settings.setting("SCOPE_LISTEN") ?? "127.0.0.1:8791"
     // Two that serve one file would both do what is due, and each letter would go twice. It is let go when the process ends, however it ends.
     let file = "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}.lock"

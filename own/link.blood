@@ -1,0 +1,52 @@
+/// A link that lets a colleague in, for whoever stands at the server: into a company that is new, and for somebody who has lost every other way. It
+/// is read as `door.js` reads those that `./deploy` makes.
+namespace own
+
+/// For so many milliseconds.
+priv const HOLDS: i64 = 3_600_000
+/// How long a session lasts, in seconds, as when somebody has signed in.
+priv const LASTS: u64 = 15_768_000
+
+priv fn proof(who: str, until: str) -> str needs { host.Crypto, host.Settings } {
+    std.enc.hex_str(host.Crypto.hmac(.Sha256, host.Settings.setting("SCOPE_SECRET") ?? "", "scope: in $who $until "))
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Where people meet this Scope.
+priv fn address() -> str needs { host.Settings } {
+    std.text.trim_matches(host.Settings.setting("SCOPE_ADDRESS") ?? "http://localhost:8791", "/")
+}
+
+priv fn link_for(who: str) -> str needs { host.Crypto, host.Settings, std.sys.Clock } {
+    let (until, link): (str, str) = ("${now() + HOLDS}", "")
+    std.url.push_with_query(mut link, "${address()}/in", "who", who)
+    link.push("&")
+    std.url.push_query(mut link, "until", until)
+    link.push("&")
+    std.url.push_query(mut link, "proof", proof(who, until))
+    link
+}
+
+/// One that lacks something is as good as one that is wrong.
+priv fn said_in(query: str, name: str) -> str {
+    let said: Option<str> = try std.url.query_param(query, name)
+    said ?? ""
+}
+
+/// Somebody has pressed it. Only now do they get a session, so one that nobody presses leaves nothing behind.
+priv fn comes_in(query: str) -> http.Response
+    needs { host.Crypto, host.Settings, std.sys.Clock, Program, Turn, Later, Windows, sqlite.Around, std.Log }
+{
+    let (who, until, given) = (said_in(query, "who"), said_in(query, "until"), said_in(query, "proof"))
+    let good = std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(proof(who, until)))
+    if !good || (std.num.parse_i64(until) ?? 0) <= now() { return http.Response.bytes(403, std.bytes.of_str(TOO_LATE)).with_content_type("application/json") }
+    let answer = carried_out(host.Errand { what: .Commanded { words: ["in", who], comes: "" } })
+    if answer.status != 200 { return as_response(answer).with_content_type("application/json") }
+    let (before, after) = if address().starts_with("https://") { ("__Host-", "; Secure") } else { ("", "") }
+    let session = "$before${scope.SESSION}=${std.text.from_utf8_lossy(answer.body)}; Path=/; Max-Age=$LASTS; HttpOnly; SameSite=Lax$after"
+    let page = http.Response.empty(303).with_added_header("location", "/").with_added_header("set-cookie", session)
+    page.with_added_header("cache-control", "no-store").with_added_header("referrer-policy", "no-referrer")
+}
+
+priv const TOO_LATE: str = r#"{"code":"forbidden","sentence":"This link holds no longer. Ask whoever gave it to you for a new one."}"#
