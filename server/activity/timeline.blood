@@ -106,6 +106,10 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
     }
     entries.retain { one => !(one.did is .Changed) || !one.fields.is_empty() }
     entries.append_move(mails(ask, if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None })?)
+    if sees_it(ask.record)? {
+        let (from, to) = stretch(ask, told)?
+        for one in scope.measuring.seen_on(ask.record, from, to)? { came_of_mail(mut entries, one) }
+    }
     // Also what is not there yet: the first change of the record itself, or its first file.
     let rests: Vec<str> = ["about", "member", "message", "reply", "measured"]
     rests.append_move([one.kind.clone() for one in scope.known_unseen<Kinds>("When to ask again is no secret.", sql"SELECT kind FROM record WHERE id = ${ask.record} UNION SELECT name AS kind FROM kind WHERE \"on\" IS NOT NULL")?])
@@ -140,10 +144,41 @@ priv fn mails(ask: Timeline, from: Option<u64>) -> Vec<Entry> needs { scope.Reco
 /// Whether they see the record, and mail at all.
 priv fn sees_mail_on(record: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
     let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
-    if ["thread", "message", "reply"].any({ one => !kinds.contains(one) }) { return false }
+    ["thread", "message", "reply"].all({ one => kinds.contains(one) }) && sees_it(record)?
+}
+
+priv fn sees_it(record: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
     let of: Vec<Kinds> = scope.known_unseen("Whether they see it is asked next.", sql"SELECT kind FROM record WHERE id = $record")?
     let kind = (of.get_cloned(0) ?? return false).kind
     kinds.contains(kind) && (scope.sees(kind, record)? || scope.sees(kind, record, true)?)
+}
+
+@derive(std.Json, scope.Row)
+priv struct Began { at: str }
+
+/// The time that this part of the timeline tells of: from its oldest line, when there is more, to where the part before it
+/// ended.
+priv fn stretch(ask: Timeline, told: Vec<scope.Told>) -> (str, str) needs { scope.Records } fails { scope.Refusal } {
+    let from: str = if told.len() == 1_000 { told[told.len() - 1].at.clone() } else { "" }
+    let .Some(n) = ask.before else { return (from, "9999") }
+    let before: Vec<Began> = scope.known_unseen("When something was says nothing of what it was.", sql"""
+        SELECT at FROM act WHERE id = coalesce((SELECT act FROM change WHERE id = $n), (SELECT made FROM record WHERE id = $n))
+        """)?
+    (from, if before.is_empty() { "9999" } else { before[0].at.clone() })
+}
+
+/// A click is told of by itself, and that a mail may have been opened stands on the mail.
+priv fn came_of_mail(mut entries: Vec<Entry>, one: scope.measuring.Seen) {
+    let .Some(at) = one.at else {
+        for entry in mut entries { if entry.id == one.mail && entry.did is .Linked { entry.opened = one.opened.clone() } }
+        return
+    }
+    let fields = [Field { name: "link", was: .Null, now: .Str { value: link.clone() } } for link in one.links]
+    entries.push(Entry {
+        at: at.clone(), did: .Clicked, kind: one.kind.clone(), id: one.mail, name: .None, sort: .None, who: one.who.clone(),
+        via: .None, rule: .None, calls: [], fields,
+    })
 }
 
 priv fn moment_of(at: str) -> i64 { (std.time.parse_rfc3339(at) ?? std.time.Timestamp { ns: 0 }).ns }

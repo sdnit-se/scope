@@ -213,7 +213,7 @@
         <h2>{t('How it went')}</h2>
         {@render boxes([
           { value: send.delivered ?? 0, label: t('result.delivered'), under: t('of {count} that were sent', { count: send.gone ?? 0 }) },
-          { value: send.bounced ?? 0, label: t('result.bounced'), under: t('The address no longer works') },
+          { value: send.bounced ?? 0, label: t('result.bounced'), under: t('The address does not work, or the mailbox was full') },
           { value: send.complained ?? 0, label: t('result.complained'), under: t('They get no more mailings') },
           { value: send.left ?? 0, label: t('result.unsubscribed'), under: t('They get no more mailings') },
         ])}

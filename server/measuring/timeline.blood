@@ -1,0 +1,40 @@
+/// What came of mail, as it is told on the timeline of whoever it is about.
+namespace scope.measuring
+
+/// A mail, or a mailing that somebody got: when they first clicked in it and where that led, or when it may have been
+/// opened.
+@derive(std.Json, scope.Row)
+pub struct Seen {
+    pub mail: scope.Id, pub kind: str, pub at: Option<str>, pub opened: Option<str>, pub who: Option<str>,
+    pub links: Vec<str>,
+}
+
+/// Of the mail that is this record or is linked to it, and of the mailings that somebody got, as far as the caller may
+/// see them: what happened from one moment on and before another.
+pub fn seen_on(record: scope.Id, from: str, to: str) -> Vec<Seen> needs { scope.Records } fails { scope.Refusal } {
+    let open = [kind.name.clone() for kind in scope.Records.kinds()?]
+    if !open.contains("measured") { return [] }
+    let all: Vec<Seen> = scope.known_unseen("What they may not see of it is left out below.", sql"""
+        WITH theirs (id) AS (SELECT id FROM measured_all WHERE note = $record
+          UNION SELECT x.id FROM about a JOIN measured_all x ON x.note = a.item WHERE a.target = $record
+          UNION SELECT x.id FROM mailed_all c JOIN measured_all x ON x.mailed = c.id WHERE c.person = $record)
+        SELECT coalesce(x.note, c.mailing) AS mail, iif(x.note IS NULL, 'mailing', 'note') AS kind,
+          x.opened_at AS opened,
+          (SELECT min(k.value ->> 'at') FROM json_each(x.clicks) k WHERE k.type = 'object') AS at,
+          (SELECT r.name FROM address_all a JOIN person_email e ON e.hash = lower(a.key)
+            JOIN person p ON p.id = e.person
+            JOIN record r ON r.id = p.id WHERE a.id = x.address ORDER BY p.id LIMIT 1) AS who,
+          (SELECT json_group_array(k.value ->> 'link' ORDER BY k.value ->> 'at') FROM json_each(x.clicks) k
+            WHERE k.type = 'object' AND k.value ->> 'link' IS NOT NULL) AS links
+        FROM theirs t JOIN measured_all x ON x.id = t.id LEFT JOIN note_all n ON n.id = x.note
+          LEFT JOIN mailed_all c ON c.id = x.mailed
+        WHERE NOT coalesce(n.trashed, 0) AND (x.opened_at IS NOT NULL OR x.clicks IS NOT NULL)
+        """)?
+    let out: Vec<Seen> = []
+    for one in all {
+        let when = one.at ?? one.opened ?? ""
+        if !open.contains(one.kind) || when < from || when >= to { continue }
+        out.push(Seen { who: if open.contains("person") { one.who.clone() } else { .None }, ..one.clone() })
+    }
+    out
+}

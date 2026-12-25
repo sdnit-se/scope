@@ -19,25 +19,25 @@ test "a mailing that may have gone since the backup was made waits for somebody 
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
-            let olga = olga()?
-            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..203])?
-            let (begun, later) = (
-                pressed(olga, mail_to(olga, list, "business")?),
-                pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z"))
-            )
-            // The backup was made while it was being drawn or written down, whichever went first.
-            assert due_one(our_book()?, false)? && later.len() == 36
-            let _ = restored("")?
-            let _ = all_done()?
-            assert mails_sent() == 0 && Db.ask(
-                sql"SELECT group_concat(DISTINCT does || ' ' || to_char(due, 'YYYY'), ', ') FROM job WHERE state = 'waiting' AND does LIKE 'mailing.%'"
-            )? == "mailing.draw 2126"
-            // Somebody has seen that it never went.
-            for job in Db.ask(sql"SELECT group_concat(id::text, ' ') FROM job WHERE state = 'stopped'")?.split(" ") {
+            let (olga, book) = (olga()?, working_book()?)
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..103])?
+            assert pressed(olga, mail_to(olga, list, "business")?).len() == 36
+            assert pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z")).len() == 36
+            // The backup was made when the first fifty had gone.
+            assert due_one(book) && mail_out()?.len() == 50
+            let _ = as_a_call({ => try restored(book, "") })?
+            assert all_done()? == 0 && mail_out()?.len() == 50
+            let when = "coalesce(substr(due, 1, 4), 'waits for us')"
+            let stands = "SELECT $when AS one FROM job WHERE does = 'mailing.send'"
+            assert Db.ask(sql"""
+                SELECT group_concat(one || ' ' || n, ', ') FROM (SELECT one, count(*) AS n FROM (${sql.frag(stands)})
+                  GROUP BY 1)
+                """)? == "2126 3, waits for us 2"
+            // Somebody has seen that the others never went.
+            for job in Db.ask(sql"SELECT group_concat(uid, ' ') FROM job WHERE due IS NULL")?.split(" ") {
                 let _ = tried(olga, "job.again", ThisJob { job: uuid(job)? })?
             }
-            while all_done()? > 0 {}
-            assert mails_sent() == 203 && begun.len() == 36
+            assert all_done()? == 2 && mail_out()?.len() == 103
         }
     }
 }

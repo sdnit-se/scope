@@ -1,0 +1,274 @@
+/// How a mailing leaves: some at a time, each time asked anew who of them still may have it. Those that may are written
+/// down as handed over, then their pages are drawn and leave together, and then it is written down what became of each.
+///
+/// Nobody gets it twice, whenever this is cut off: a letter that is written down leaves again only when it surely did
+/// not leave, or when a person has looked and says so.
+namespace scope.mailings
+
+/// Somebody that a mailing is to go to. Their address stands here only as its hash, which is enough to see whether it
+/// is still the one that somebody saw when they pressed. An address for tests may be nobody's.
+@derive(std.Json, scope.Ts)
+pub struct Gets { @std.Json(omit_empty) pub person: Option<scope.Id> = .None, pub key: str }
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct SendMailing { pub mailing: scope.Id, pub to: Vec<Gets> }
+
+/// Leaves a job for each part of those that a mailing goes to, one after another as fast as letters may leave.
+priv fn left(mailing: scope.Id, at: str, all: Vec<Gets>) needs { scope.Records } fails { scope.Refusal } {
+    let (many, pause) = scope.letters.pace()?
+    for i in 0..(all.len() + many - 1) / many {
+        let to = all.slice(i * many, std.num.min((i + 1) * many, all.len()))
+        let when = scope.moment_after(at, "${i.to_i64() * pause} milliseconds")
+        scope.later(
+            "mailing.send", SendMailing { mailing, to }, "mailing:$mailing:$at:$i", .Some(when), .Some(mailing)
+        )?
+    }
+}
+
+/// Has one of a mailing's letters go again that did not arrive, once somebody has looked.
+pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<One> = scope.known_unseen("Whoever settles a letter sees it, and this is whom it went to.", sql"""
+        SELECT c.mailing, c.person, lower(a.key) AS key FROM mailed_all c JOIN address_all a ON a.id = c.address
+        WHERE c.letter = $letter
+        """)?
+    for one in found {
+        let ask = SendMailing { mailing: one.mailing, to: [Gets { person: one.person, key: one.key.clone() }] }
+        scope.later("mailing.send", ask, "mailing: $letter ${scope.Records.fresh()?}", .None, .Some(one.mailing))?
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct One { mailing: scope.Id, person: Option<scope.Id>, key: str }
+
+// ── Deciding ──
+
+@derive(std.Json, scope.Row)
+priv struct Due {
+    stopped: bool, a_test: bool, ours: bool, ground: Option<str>, list: Option<scope.Id>, goes_at: str,
+    content: Content, sender: str, sender_name: Option<str>,
+}
+
+/// One of those whose turn it is, as they are now, with why it does not go to them after all.
+priv struct Asked { gets: Gets, email: str, values: scope.designer.Values, held: Option<str> = .None }
+
+/// One that leaves.
+@derive(std.Json)
+priv struct Copy {
+    gets: Gets, email: str, values: scope.designer.Values, mailed: scope.Id, address: scope.Id,
+    letter: scope.Id, way_out: str, measured: bool,
+}
+
+/// What leaves together, or nothing when none of them may have it.
+@derive(std.Json)
+pub struct Leaving { priv mailing: scope.Id, priv goes: Option<Goes> }
+
+@derive(std.Json)
+priv struct Goes {
+    route: scope.letters.Route, content: Content, copies: Vec<Copy>, marks: scope.measuring.Marks,
+    pictures: Vec<scope.letters.Picture>, weights: Vec<u64>,
+}
+
+priv const UNHEARD: str = "What has become of earlier letters is not heard, so no mailing goes until it is."
+
+priv fn take_some(ask: SendMailing) -> Leaving needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Option<Due> = scope.known_one(sql"""
+        SELECT stopped_at IS NOT NULL AS stopped, coalesce(test, false) AS a_test, coalesce(ours, false) AS ours,
+          ground, list, goes_at, content, sender, sender_name
+        FROM mailing_all WHERE id = ${ask.mailing}
+        """)?
+    let none = Leaving { mailing: ask.mailing, goes: .None }
+    let .Some(m) = found else { return none }
+    let mode = mode()?
+    if m.stopped || mode == "off" {
+        scope.Records.acting("mailing-held")?
+        // It is stopped as if somebody had pressed that, so its mail can go once more.
+        if !m.stopped { ended(ask.mailing)? }
+        kept_back(ask.mailing, ask.to, "ended")?
+        return none
+    }
+    // What bounces would not be heard, and the next letter would go there all the same.
+    if !scope.letters.hears()? { fail scope.Refusal.new(.Busy, UNHEARD) }
+    let all = asked_again(ask, m, mode)?
+    scope.Records.acting("mailing")?
+    Leaving { mailing: ask.mailing, goes: written(ask.mailing, m, all)? }
+}
+
+/// Asks everything once more, with the rights of whoever pressed. Whoever is gone is left out, and nothing is written
+/// of them. The others who may not have it any more are written down with the reason.
+priv fn asked_again(ask: SendMailing, m: Due, mode: str) -> Vec<Asked>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let (who, month) = (me()?, month_of(m.goes_at)?)
+    let tests = tests_for(who)?
+    let ids = [id for one in ask.to if one.person is .Some(id)]
+    let all = if m.a_test { to_ourselves(ask.to, who, tests, month) } else { as_they_are(ask.to, ids, month)? }
+    let listed: Vec<scope.Id> = if m.list is .Some(list) { scope.audience.still_on(list, ids)? } else { [] }
+    let ground = if m.ours { "test" } else { m.ground ?? "newsletter" }
+    let may = scope.audience.why_not(
+        ground, [scope.audience.To { email: one.email, person: one.gets.person } for one in all]
+    )?
+    for i in 0..all.len() {
+        let one: view Asked = all[i]
+        let on_it = m.a_test || one.gets.person is .Some(id) && listed.contains(id)
+        let moved = scope.address_key(one.email) != one.gets.key
+        let only = (m.ours || mode == "test") && !tests.contains(one.email.lower())
+        let why = if moved { "moved" } else if only { "only_tests" } else if !on_it { "off_list" } else { "" }
+        all[i].held = if why.is_empty() { may[i].clone() } else { .Some(why) }
+    }
+    all
+}
+
+priv fn as_they_are(to: Vec<Gets>, ids: Vec<scope.Id>, month: str) -> Vec<Asked>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let there: Map<str, scope.audience.Somebody> = Map.new()
+    for one in scope.audience.people_of(ids)? { there.insert("${one.id}", one.clone()) }
+    let out: Vec<Asked> = []
+    for gets in to {
+        let .Some(id) = gets.person else { continue }
+        let .Some(one) = there.lookup("$id") else { continue }
+        out.push(Asked { gets: gets.clone(), email: (one.email ?? "").clone(), values: values_of(one, month) })
+    }
+    out
+}
+
+/// A test goes to an address that is one for tests still.
+priv fn to_ourselves(to: Vec<Gets>, who: Me, tests: Vec<str>, month: str) -> Vec<Asked> needs { scope.Vault } {
+    let out: Vec<Asked> = []
+    for gets in to { for email in tests {
+        if scope.address_key(email) != gets.key { continue }
+        out.push(Asked { gets: gets.clone(), email: email.clone(), values: values_of_test(who, email, month) })
+    } }
+    out
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Had { address: scope.Id, open: bool }
+
+/// The addresses that have a copy already, and whether its letter has no end. Then the mail server did not take it, or
+/// somebody has looked and has it go again.
+priv fn had_before(mailing: scope.Id, addresses: Vec<scope.Id>) -> Map<str, bool>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let all: Vec<Had> = scope.known(sql"""
+        SELECT c.address, l.id IS NOT NULL AND l.sent_at IS NULL AND l.held IS NULL AS open
+        FROM mailed_all c LEFT JOIN letter_all l ON l.id = c.letter
+        WHERE c.mailing = $mailing AND c.address IN ${scope.these(addresses)}
+        """)?
+    let out: Map<str, bool> = Map.new()
+    for one in all { out.insert("${one.address}", one.open) }
+    out
+}
+
+/// Writes down what comes of each, and gives what leaves.
+priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>) -> Option<Goes>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let known = all.filter { one => !one.email.is_empty() }
+    let addresses = scope.audience.address_of([one.email.clone() for one in known])?
+    let (had, agreed) = (had_before(mailing, addresses)?, scope.measuring.agreed(addresses)?)
+    let (copies, made): (Vec<Copy>, Vec<scope.Change>) = ([], [])
+    for i in 0..known.len() {
+        let (one, address): (view Asked, scope.Id) = (known[i], addresses[i])
+        let (id, open) = (scope.Records.id_for("mailed:$mailing:$address")?, had.lookup("$address"))
+        let letter = scope.Records.id_for("mailed:$id")?
+        if open.is_none() {
+            had.insert("$address", false)
+            made.push(as_a_record(mailing, id, address, letter, one))
+        }
+        if one.held is .Some(why) {
+            if open == .Some(true) { kept_back(mailing, [one.gets.clone()], why)? }
+        } else if open != .Some(false) {
+            copies.push(Copy {
+                gets: one.gets.clone(), email: one.email.clone(), values: one.values.clone(), mailed: id, address,
+                letter, way_out: "", measured: agreed.contains(address),
+            })
+        }
+    }
+    // The letters come first, since the copies lead to them.
+    let goes: Option<Goes> = if copies.is_empty() { .None } else { .Some(sent_out(m, copies)?) }
+    let _ = scope.Records.put(made)?
+    if goes is .Some(those) {
+        let counted = those.copies.filter { one => one.measured }
+        let mailed = [one.mailed for one in counted]
+        scope.measuring.begin("mailed", mailed, [one.address for one in counted])?
+    }
+    goes
+}
+
+/// One who does not get it has no letter.
+priv fn as_a_record(mailing: scope.Id, id: scope.Id, address: scope.Id, letter: scope.Id, one: Asked) -> scope.Change {
+    let theirs: Option<scope.Id> = if one.held.is_none() { .Some(letter) } else { .None }
+    scope.Change.make("mailed", id, [
+        scope.to("mailing", mailing), scope.to("person", one.gets.person), scope.to("address", address),
+        scope.to("values", scope.designer.Values { month: .None, ..one.values.clone() }), scope.to("letter", theirs),
+        scope.to("held", one.held),
+    ])
+}
+
+/// Writes their letters down as handed over, and brings together what the part outside needs to draw them.
+priv fn sent_out(m: Due, move copies: Vec<Copy>) -> Goes needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let ways = scope.audience.ways_out([one.email.clone() for one in copies])?
+    for i in 0..copies.len() { copies[i].way_out = ways[i].clone() }
+    // All of them show the same pictures.
+    let pictures = scope.letters.pictures_of(page_of(m.content, copies[0].values).html)?
+    let from = scope.letters.Sender { address: m.sender.clone(), name: (m.sender_name ?? "").clone() }
+    let route = scope.letters.set_out("mailing.send", from, [
+        scope.letters.Going { id: one.letter, to: one.email.clone(), subject: subject_of(m.content, one.values) }
+        for one in copies
+    ])?
+    let weights = scope.letters.weights_of(pictures)?
+    Goes { route, content: m.content.clone(), copies, marks: scope.measuring.marks()?, pictures, weights }
+}
+
+// ── Leaving ──
+
+/// Draws them, where nothing in Scope can be read any more, and hands them over together.
+priv fn hand_over(it: Leaving) -> Vec<scope.letters.Fate> needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let .Some(goes) = it.goes else { return [] }
+    let pages = [drawn_for(goes, one)? for one in goes.copies]
+    scope.letters.hand_over_all(goes.route, goes.pictures, goes.weights, pages)?
+}
+
+priv fn drawn_for(goes: Goes, one: Copy) -> scope.letters.Page needs { scope.Vault } fails { scope.Refusal } {
+    let made = page_of(goes.content, one.values, one.measured)
+    let out = scope.designer.WAY_OUT
+    // Nobody gets one that they cannot stop.
+    if !made.html.contains("href=\"$out\"") || !made.text.contains(out) {
+        fail scope.Refusal.new(.Broken, "The mail has no way out in it, so it does not go.")
+    }
+    let html = made.html
+    if one.measured {
+        let seen = goes.marks.picture(one.letter, false)
+        html = goes.marks.links(one.letter, false, html).replace("</body>", "$seen</body>")
+    }
+    scope.letters.Page {
+        id: one.letter, to: one.email.clone(), subject: subject_of(goes.content, one.values),
+        html: html.replace(out, one.way_out), text: made.text.replace(out, one.way_out), way_out: one.way_out.clone(),
+    }
+}
+
+/// Writes down what became of each. Those that the mail server did not want just now go again in a minute.
+priv fn some_went(it: Leaving, came: Vec<scope.letters.Fate>) -> scope.Nothing
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let .Some(goes) = it.goes else { return scope.Nothing {} }
+    scope.Records.acting("mailing-sent")?
+    scope.letters.went_all([one.letter for one in goes.copies], came)?
+    let (never, later): (Vec<scope.Change>, Vec<Gets>) = ([], [])
+    for i in 0..came.len() {
+        match came[i] {
+            .Never(_) => never.push(scope.Change.to("mailed", goes.copies[i].mailed, [scope.to("held", "refused")])),
+            .NotYet => later.push(goes.copies[i].gets.clone()),
+            _ => (),
+        }
+    }
+    let _ = scope.Records.put(never)?
+    if later.is_empty() { return scope.Nothing {} }
+    if standing(it.mailing)?.stopped { kept_back(it.mailing, later, "ended")?; return scope.Nothing {} }
+    let again = "mailing:${it.mailing} again ${scope.Records.fresh()?}"
+    let when = scope.moment_after(scope.moment(), "1 minute")
+    scope.later("mailing.send", SendMailing { mailing: it.mailing, to: later }, again, .Some(when), .Some(it.mailing))?
+    scope.Nothing {}
+}

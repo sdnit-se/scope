@@ -192,13 +192,17 @@ priv fn bare(address: str) -> str {
 priv fn delivered(letter: Went, said: Happened, mail: MailSaid) needs { scope.Records } fails { scope.Refusal } {
     let whom = postal("recipient", letter.recipient)?
     if !said.hits(mail).any({ one => (postal("recipient", one.0) ?? "") == whom }) { return }
-    let found: Option<Inside> = scope.known_one(sql"SELECT id FROM letter_all WHERE id = ${letter.id}")?
+    let found: Option<Inside> = scope.known_one(sql"""
+        SELECT l.id, d.id IS NOT NULL AS told FROM letter_all l LEFT JOIN letter_delivered d ON d.id = l.id
+        WHERE l.id = ${letter.id}
+        """)?
     let .Some(there) = found else { return }
+    if !there.told { scope.mailings.arrived(letter.id)? }
     scope.Records.keep("letter_delivered", ["id", "at"], [[sql.int(there.id), sql.text(moment_said(said, mail))]])?
 }
 
 @derive(Copy, std.Json, scope.Row)
-priv struct Inside { id: i64 }
+priv struct Inside { id: i64, told: bool }
 
 priv fn moment_said(said: Happened, mail: MailSaid) -> str needs { scope.Records } {
     scope.moment_of(said.timestamp ?? mail.timestamp) ?? scope.moment()

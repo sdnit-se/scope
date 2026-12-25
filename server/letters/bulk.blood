@@ -1,0 +1,252 @@
+/// Letters to many, which say nearly the same: they leave together, with their pictures once for all of them. Amazon
+/// has a door for that. Where there is none they go one after another, as every other letter does, still in the same
+/// go.
+///
+/// Each is written down as handed over before any of them leaves. So when this is cut off, those of one go wait for
+/// whoever knows how they ended, and all others go on.
+namespace scope.letters
+
+/// Amazon takes no more at once.
+priv const TOGETHER: u64 = 50
+/// Others wait behind them, a code to sign in with too, so one go takes no longer than this many seconds.
+priv const LONGEST_GO: f64 = 30.0
+
+/// How many go at once, and how many milliseconds later the next may.
+pub fn pace() -> (u64, i64) needs { scope.Records } fails { scope.Refusal } {
+    let pause = scope.setting_or<f64>("mail.pause", USUAL_PAUSE)?
+    let quick = pause * TOGETHER.to_f64() <= LONGEST_GO
+    let many = if quick { TOGETHER } else { std.num.max(1, (LONGEST_GO / pause).to_u64()) }
+    (many, (pause * 1_000.0 * many.to_f64()).to_i64())
+}
+
+/// One of them, as it is written down. What it says is drawn only where it leaves, so it is not kept here.
+pub struct Going { pub id: scope.Id, pub to: str, pub subject: str }
+
+/// The way that they leave by.
+@derive(std.Json)
+pub struct Route {
+    priv server: str, priv password: scope.Secret, priv set: str, priv from: str, priv name: str, priv turn: Turn,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Before { id: scope.Id }
+
+/// Writes them down as handed over. One that was written down before, and has no end, goes once more. Whoever calls
+/// this is acting, and has asked whether `reaches` holds for each.
+pub fn set_out(goes_by: str, from: Sender, all: Vec<Going>) -> Route needs { scope.Records } fails { scope.Refusal } {
+    let (server, password): (str, scope.Secret) = (scope.setting("mail")?, scope.secret_of("mail")?)
+    if named(senders()?, from.address).is_none() { fail no("Letters do not come from ${from.address} any more.") }
+    let turn = turn(all.len())?
+    let asks = sql"SELECT id FROM letter_all WHERE id IN ${scope.these([one.id for one in all])}"
+    let before = [one.id for one in scope.known<Before>(asks)?]
+    let _ = scope.Records.put([
+        if before.contains(one.id) { scope.Change.to("letter", one.id, [scope.to("handed_at", turn.leaves)]) } else {
+            scope.Change.make("letter", one.id, [
+                scope.to("subject", one.subject), scope.to("recipient", one.to), scope.to("sender", from.address),
+                scope.to("sender_name", from.name), scope.to("reply_to", from.address), scope.to("goes_by", goes_by),
+                scope.to("handed_at", turn.leaves),
+            ])
+        } for one in all
+    ])?
+    let set = scope.setting_or("mail.set", "")?
+    Route { server, password, set, from: from.address.clone(), name: from.name.clone(), turn }
+}
+
+/// What one of them says.
+pub struct Page { pub id: scope.Id, pub to: str, pub subject: str, pub html: str, pub text: str, pub way_out: str }
+
+/// What became of one of them.
+@derive(std.Json)
+pub enum Fate {
+    /// It has gone, with what the server said.
+    Went(str),
+    /// Surely not, and it may go later.
+    NotYet,
+    /// It never goes as it is, and why.
+    Never(str),
+    /// Nobody knows.
+    Unsure,
+}
+
+/// Hands them over, where nothing in Scope can be read any more, and says of each what became of it. When not one of
+/// them has left it is refused, and then all of it is tried again.
+pub fn hand_over_all(route: Route, pictures: Vec<Picture>, weights: Vec<u64>, pages: Vec<Page>) -> Vec<Fate>
+    needs { scope.Outside, scope.Vault } fails { scope.Refusal }
+{
+    let password = scope.Vault.open(route.password)?
+    let body = as_one(route, packed(pictures, weights)?, pages)?
+    scope.Outside.rest(route.turn.wait)
+    let stamp = scope.amazon_stamp(route.turn.leaves)
+    let .Some(all) = scope.hand_many(route.server, password, stamp, move body)? else {
+        return one_by_one(route, password, pictures, weights, pages)?
+    }
+    if all.len() != pages.len() || all.is_empty() {
+        fail scope.Refusal.new(.Unsure, "Amazon did not say of each letter whether it took it.")
+    }
+    let came = [fate_of(one) for one in all]
+    let later = came.any({ one => one is .NotYet })
+    let why = "Amazon takes none of them: ${said_no(all[0])}"
+    if none_left(came) { fail scope.Refusal.new(if later { .Busy } else { .Invalid }, why) }
+    came
+}
+
+/// Then it may well be the key, the sender or the page that is wrong and not each of them, so nobody is given up.
+priv fn none_left(came: Vec<Fate>) -> bool { !came.any({ one => one is .Went(_) | .Unsure }) }
+
+priv fn said_no(one: scope.Handed) -> str { scope.shortly("${one.status} ${one.error}".trim(), scope.SERVERS_WORDS) }
+
+/// Only what is wrong with a letter itself is a no for good. The others say how it stands with whoever sends it.
+priv fn fate_of(one: scope.Handed) -> Fate {
+    match one.status {
+        "SUCCESS" => .Went("250 Ok ${one.message_id}"),
+        "MESSAGE_REJECTED" | "INVALID_PARAMETER" | "FAILED" => .Never(said_no(one)),
+        _ => .NotYet,
+    }
+}
+
+/// A picture with its bytes in base64.
+priv struct Packed { cid: str, kind: str, data: str }
+
+priv fn packed(pictures: Vec<Picture>, weights: Vec<u64>) -> Vec<Packed>
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let out: Vec<Packed> = []
+    for i in 0..pictures.len() {
+        let one: view Picture = pictures[i]
+        let bytes: Vec<u8> = []
+        for n in 0..(weights[i] + scope.PART_OF_FILE - 1) / scope.PART_OF_FILE {
+            bytes.append_move(scope.Outside.part(one.of, n)?)
+        }
+        if bytes.len() != weights[i] { fail no("The picture ${one.cid} in it is not there whole.") }
+        out.push(Packed { cid: one.cid.clone(), kind: one.kind.clone(), data: std.enc.base64_str(bytes, .Standard) })
+    }
+    out
+}
+
+/// All of them as `SendBulkEmail` takes them: one letter in which nothing stands but three places, and what stands
+/// there for each.
+priv fn as_one(route: Route, pictures: Vec<Packed>, pages: Vec<Page>) -> Vec<u8> fails { scope.Refusal } {
+    let weight: u64 = 65_536
+    for one in pictures { weight += one.data.len() + 512 }
+    for one in pages { weight += (one.html.len() + one.text.len()) * 5 / 4 + 2_048 }
+    let out = std.bytes.Bytes.with_capacity(weight)
+    let from = postal("sender", route.from)?
+    out.push_str("{\"FromEmailAddress\":${std.json.encode(with_name(route.name, from))},")
+    out.push_str("\"ReplyToAddresses\":[${std.json.encode(from)}],")
+    if !route.set.is_empty() { out.push_str("\"ConfigurationSetName\":${std.json.encode(route.set)},") }
+    out.push_str(
+        "\"DefaultContent\":{\"Template\":{\"TemplateContent\":$PLACES,\"TemplateData\":\"{}\",\"Attachments\":["
+    )
+    for i in 0..pictures.len() {
+        let one: view Packed = pictures[i]
+        let (cid, name) = (std.json.encode(one.cid), std.json.encode("${one.cid}.${one.kind.split("/")[1]}"))
+        if i > 0 { out.push_str(",") }
+        out.push_str("{\"ContentId\":$cid,\"ContentType\":${std.json.encode(one.kind)},\"FileName\":$name,")
+        out.push_str("\"ContentDisposition\":\"INLINE\",\"ContentTransferEncoding\":\"BASE64\",\"RawContent\":\"")
+        out.push_str(one.data)
+        out.push_str("\"}")
+    }
+    out.push_str("]}},\"BulkEmailEntries\":[")
+    for i in 0..pages.len() { out.push_str("${if i == 0 { "" } else { "," }}${entry(pages[i])?}") }
+    out.push_str("]}")
+    out.into_vec()
+}
+
+priv const PLACES: str = "{\"Subject\":\"{{subject}}\",\"Html\":\"{{html}}\",\"Text\":\"{{text}}\"}"
+
+@derive(std.Json)
+priv struct InPlaces { subject: str, html: str, text: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct InHead { name: str, value: str }
+
+priv fn entry(one: Page) -> str fails { scope.Refusal } {
+    let data = std.json.encode(InPlaces { subject: flat(one.subject), html: one.html.clone(), text: one.text.clone() })
+    let lines: Vec<InHead> = [
+        InHead { name: "List-Unsubscribe", value: "<${one.way_out}>" },
+        InHead { name: "List-Unsubscribe-Post", value: "List-Unsubscribe=One-Click" },
+    ]
+    let marks: Vec<InHead> = [InHead { name: "letter", value: "${one.id}" }]
+    let to = "\"Destination\":{\"ToAddresses\":[${std.json.encode(postal("recipient", one.to)?)}]}"
+    let in_them = "{\"ReplacementTemplateData\":${std.json.encode(data)}}"
+    let says = "\"ReplacementEmailContent\":{\"ReplacementTemplate\":$in_them}"
+    "{$to,\"ReplacementHeaders\":${std.json.encode(lines)},\"ReplacementTags\":${std.json.encode(marks)},$says}"
+}
+
+/// The way round, for a mail server that has no such door and for a key without the right to it. What stops one of them
+/// stops those after it, unless that is something about the letter itself.
+priv fn one_by_one(
+    route: Route, password: str, pictures: Vec<Picture>, weights: Vec<u64>, pages: Vec<Page>
+) -> Vec<Fate>
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let (came, last): (Vec<Fate>, Option<scope.Refusal>) = ([], .None)
+    for page in pages {
+        if last is .Some(e) && !(e.code is .Invalid) { came.push(.NotYet); continue }
+        match (try one_alone(route, password, pictures, weights, page)) {
+            .Ok(said) => came.push(.Went(said)),
+            .Err(e) => {
+                came.push(match e.code { .Unsure => .Unsure, .Invalid => .Never(e.sentence.clone()), _ => .NotYet })
+                if !(e.code is .Unsure) { last = .Some(e.clone()) }
+            },
+        }
+    }
+    if none_left(came) && last is .Some(e) { fail e.clone() }
+    came
+}
+
+priv fn one_alone(route: Route, password: str, pictures: Vec<Picture>, weights: Vec<u64>, page: Page) -> str
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let content = Content {
+        text: page.text.clone(), html: page.html.clone(), pictures: pictures.clone(), way_out: page.way_out.clone(),
+    }
+    let row = Row {
+        trashed: false, recipient: page.to.clone(), copies: .None, hidden_copy: .None, sender: .None,
+        sender_name: .None,
+        reply_to: .Some(route.from.clone()), subject: page.subject.clone(), content: .None, goes_by: "",
+    }
+    let carried = Carried {
+        server: route.server.clone(), password: route.password.clone(), set: route.set.clone(),
+        from: route.from.clone(),
+        name: route.name.clone(), row, turn: Turn { ..route.turn.clone() }, weights: weights.clone(),
+    }
+    let to: Vec<str> = [postal("recipient", page.to)?]
+    let stamp = scope.amazon_stamp(route.turn.leaves)
+    scope.hand_letter(
+        route.server, password, stamp, postal("sender", route.from)?, to, message(page.id, carried, content)?
+    )?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Open { id: scope.Id }
+
+/// Writes down those that have gone or never will. The server's own report may have been quicker. Whoever calls this is
+/// acting.
+pub fn went_all(letters: Vec<scope.Id>, came: Vec<Fate>) needs { scope.Records } fails { scope.Refusal } {
+    let asks = sql"SELECT id FROM letter_all WHERE id IN ${scope.these(letters)} AND sent_at IS NULL AND held IS NULL"
+    let open = [one.id for one in scope.known<Open>(asks)?]
+    let changes: Vec<scope.Change> = []
+    for i in 0..letters.len() {
+        if !open.contains(letters[i]) { continue }
+        match came[i] {
+            .Went(said) => changes.push(scope.Change.to("letter", letters[i], ended(letters[i], said, known_as(said)))),
+            .Never(why) => changes.push(scope.Change.to("letter", letters[i], [scope.to("held", why)])),
+            _ => (),
+        }
+    }
+    let _ = scope.Records.put(changes)?
+}
+
+/// What each of these pictures weighs in bytes, or a refusal when one is gone or they are too heavy for a letter.
+pub fn weights_of(pictures: Vec<Picture>) -> Vec<u64> needs { scope.Records } fails { scope.Refusal } {
+    pictures_fit(pictures)?
+}
+
+/// Whether they weigh more together than many mail servers take.
+pub fn is_heavy(pictures: Vec<Picture>) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let sum: u64 = 0
+    for one in weights([one.of for one in pictures])? { sum += one }
+    sum > MOST_PICTURES
+}

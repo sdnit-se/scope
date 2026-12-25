@@ -1,56 +1,126 @@
 namespace scope
 
-/// A company that may send: a mail server, what letters come from, and the main switch where it says.
+/// A company that may send: Amazon's door, what letters come from, and the main switch where it says.
 priv fn sending(mode: str) needs { Db, Vault, Outside } fails { Refusal } {
+    let amazon = "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com"
+    let ours = worded_list("example.test")
     let _ = as_scope([
-        Change.to("setting", id_of("setting:mail"), [to("value", "smtps://u@mail.example.test:465"), to("secret", "hush")]), Change.to("setting", id_of("setting:mail.from"), [to("value", "hello@example.test")]),
-        Change.to("setting", id_of("setting:mail.senders"), [to("value", worded_list("example.test"))]), Change.to("setting", id_of("setting:mail.pause"), [to("value", 0u64)]),
-        Change.to("setting", id_of("setting:mailings"), [to("value", mode)]), Change.to("setting", id_of("setting:mailings.domains"), [to("value", worded_list("example.test"))]), Change.to("setting", id_of("setting:mailings.tests"), [to("value", worded_list("test@example.test"))]),
+        Change.to("setting", id_of("setting:mail"), [to("value", amazon), to("secret", "queue-secret")]),
+        setting_to("mail.from", "hello@example.test"), setting_to("mail.senders", ours), setting_to("mail.pause", 0u64),
+        setting_to("mailings", mode), setting_to("mailings.domains", ours), setting_to("zone", "Europe/Stockholm"),
+        setting_to("mailings.tests", worded_list("test@example.test")),
     ])?
 }
 
+priv fn setting_to<T: std.Json>(name: str, value: T) -> Change needs { Vault } {
+    Change.to("setting", id_of("setting:$name"), [to("value", value)])
+}
+
+/// Turns mail to many, and says what comes of that.
+priv fn switched(by: Actor, mode: str, waiting: Option<str> = .None) -> str needs { Db, Vault, Outside } {
+    refusal(by, "mailings.turn", scope.mailings.Turn { to: mode.clone(), waiting: waiting.clone() })
+}
+
+/// Has a mailing go at another time.
+priv fn moved(by: Actor, mailing: Id, when: str) -> str needs { Db, Vault, Outside } {
+    refusal(by, "mailing.move", scope.mailings.MoveMailing { mailing, at: when.clone() })
+}
+
+priv fn stopped(by: Actor, mailing: Id) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = tried(by, "mailing.stop", scope.mailings.Mailing { mailing })?
+}
+
+/// Throws something away, or takes it back.
+priv fn put_away(by: Actor, kind: str, id: Id, away: bool = true) -> str needs { Db, Vault, Outside } {
+    refusal(by, "change", these_changes([Change { kind: kind.clone(), id: .Some(id), trash: .Some(away) }]))
+}
+
+priv fn on_the_list(list: Id, person: Id) -> Change needs { Vault } {
+    Change.make("listed", new_id(), [to("list", list), to("person", person)])
+}
+
 /// A mail with one heading that goes to a list.
-priv fn mail_to(by: Actor, list: Id, ground: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
-    let mail = new_id()?
-    let _ = tried(by, "change", these([Change.make("draft", mail, [to("name", "November"), to("content", as_json(mail_of(heading("p", "Hej")))?), to("list", list), to("ground", ground)])]))?
+priv fn mail_to(by: Actor, list: Id, ground: str, parts: str = heading("p", "Hej")) -> Id
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    let mail = new_id()
+    let _ = tried(by, "change", these_changes([Change.make("draft", mail, [
+        to("name", "November"), to("content", as_json(mail_of(parts))?), to("list", list), to("ground", ground),
+    ])]))?
     mail
 }
 
-priv fn looked(by: Actor, mail: Id) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { tried(by, "mailing.look", scope.mailings.LookMailing { draft: mail })? }
+priv fn looked(by: Actor, mail: Id) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    tried(by, "mailing.look", scope.mailings.LookMailing { draft: mail })?
+}
 
 /// Looks and presses, and gives the mailing or why not.
-priv fn pressed(by: Actor, mail: Id, when: Option<str> = .None, from: str = "hello@example.test") -> str needs { Db, Vault, Outside } {
+priv fn pressed(by: Actor, mail: Id, when: Option<str> = .None) -> str needs { Db, Vault, Outside } {
     let seen = at(looked(by, mail) ?? .Null, "seen")
-    match (try tried(by, "mailing.write", scope.mailings.WriteMailing { draft: mail, from: from.clone(), at: when.clone(), seen })) {
+    let ask = scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: when.clone(), seen }
+    match (try tried(by, "mailing.write", ask)) {
         .Ok(answer) => at(answer, "mailing"),
         .Err(e) => said_no(e),
     }
 }
 
-/// How each copy stands, as `anna:sent`, or with why it did not go.
+/// How it stands with each who is written down, as `anna:sent`, or with why it did not go.
 priv fn copies(mailing: str) -> str needs { Db } fails { Refusal } {
-    Db.ask(sql"SELECT string_agg(split_part(l.recipient, '@', 1) || ':' || CASE WHEN l.sent_at IS NOT NULL THEN 'sent' WHEN l.held IS NOT NULL THEN l.held ELSE 'waits' END, ' ' ORDER BY l.recipient) FROM mailed c JOIN letter l ON l.id = c.letter WHERE c.mailing = $mailing::uuid")?
+    Db.ask(sql"""
+        SELECT group_concat(name || ':' || stands, ' ') FROM (SELECT coalesce(p.given, 'nobody') AS name,
+            CASE WHEN l.sent_at IS NOT NULL THEN 'sent' ELSE coalesce(c.held, 'waits') END AS stands
+          FROM mailed_all c LEFT JOIN person_all p ON p.id = c.person LEFT JOIN letter_all l ON l.id = c.letter
+          WHERE c.mailing = ${uuid(mailing)?} ORDER BY name)
+        """)?
 }
 
-/// The book of a Scope that has an address, since a link in a letter leads there.
-priv fn our_book() -> Book needs { Vault, Outside, Db } fails { Refusal } { whole_book("https://crm.example.test")? }
+/// Fields of a mailing or a mail as `by` finds them.
+priv fn fields_of(by: Actor, kind: str, id: Id, fields: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let ask = "{\"fields\":${std.json.encode(worded_list(fields))},\"where\":{\"field\":\"id\",\"is\":\"$id\"}}"
+    let found = tried(by, "find", asking(kind, ask))?
+    std.text.join([at(found, "rows.0.$field") for field in worded_list(fields)], " ")
+}
 
-/// Does all that is due, as a cell does, and says how many jobs that were.
+/// Does all that is due, and says how many jobs that were. A Scope has an address, since a link in a letter leads
+/// there.
 priv fn all_done() -> u64 needs { Db, Vault, Outside, std.Log } fails { Refusal } {
-    let (book, count): (Book, u64) = (our_book()?, 0)
-    while count < 200 && (due_one(book, false)? || due_one(book, true)?) { count += 1 }
+    let (book, count) = (working_book("https://crm.example.test")?, 0u64)
+    while count < 200 && due_one(book) { count += 1 }
     count
 }
 
-priv fn mails_sent() -> u64 needs { Posted } { Posted.posted().filter({ one => one.starts_with("mail to ") }).len() }
+/// Every letter that has left, first the first.
+priv fn mail_out() -> Vec<std.json.Value> needs { Posted } fails { Refusal } {
+    decoded(std.json.encode(Posted.told("GET /letters", "")?))?
+}
+
+/// To whom letters have gone, by what stands before the `@`.
+priv fn went_to() -> str needs { Posted } fails { Refusal } {
+    let all = [at(one, "to.0").split("@")[0].clone() for one in mail_out()?]
+    all.sort()
+    std.text.join(all, " ")
+}
+
+priv fn mail_for(email: str) -> str needs { Posted } fails { Refusal } {
+    for one in mail_out()? { if at(one, "to.0") == email { return at(one, "raw") } }
+    fail Refusal.new(.Unknown, "Nothing has gone to $email.")
+}
 
 priv fn agrees(by: Actor, people: Vec<Id>, emails: Vec<str>) needs { Db, Vault, Outside } fails { Refusal } {
-    for i in 0..people.len() { let _ = tried(by, "consent.record", scope.audience.RecordConsent { person: people[i], email: emails[i].clone(), yes: true, source: "Said so", happened: "2026-03-01T10:00:00Z" })? }
+    for i in 0..people.len() { assert says(by, people[i], emails[i], true, "2026-03-01T10:00:00Z") == "done" }
+}
+
+/// The token in the link that letters to an address have.
+priv fn way_out_of(email: str) -> str needs { Db, Vault } fails { Refusal } {
+    let address = Db.ask(sql"""
+        SELECT r.uid FROM address_all a JOIN record r ON r.id = a.id WHERE lower(a.key) = ${address_key(email)}
+        """)?
+    std.enc.base64_str(Vault.sign("way out:$address"), .UrlNoPad)
 }
 
 test "a mailing goes once to each who may get it, with their own name and their own way out" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
             let emails: Vec<str> = ["anna@acme.example", "bo@acme.example", "cia@acme.example"]
@@ -58,114 +128,160 @@ test "a mailing goes once to each who may get it, with their own name and their 
             agrees(olga, [people[0], people[1]], emails)?
             let mail = mail_to(olga, list, "newsletter")?
             let look = looked(olga, mail)?
-            assert at(look, "gets") == "2" && at(look, "stops") == "[]" && at(look, "first.name") == "anna" && at(look, "subject") == "Hej anna" && at(look, "people.*.newsletter") == "no_consent" && at(look, "senders.*.address") == "olga@example.test|hello@example.test"
+            assert at(look, "gets") == "2" && at(look, "stops") == "[]" && at(look, "subject") == "Hej anna"
+            assert at(look, "first.name") == "anna" && at(look, "people.*.newsletter") == "no_consent"
+            assert at(look, "senders.*.address") == "olga@example.test|hello@example.test"
             let mailing = pressed(olga, mail)
-            assert mailing.len() == 36 && at(tried(olga, "draft.open", as_json("{\"kind\":\"draft\",\"id\":\"$mail\"}")?)?, "name") == "November"
-            assert at(tried(olga, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "going"
-            let _ = all_done()?
-            assert copies(mailing)? == "anna:sent bo:sent" && mails_sent() == 2
-            let one = Posted.posted().filter({ it => it.starts_with("mail to anna") })[0].clone()
-            assert one.contains("List-Unsubscribe: <https://crm.example.test/marketing/newsletter/preferences/") && one.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click") && one.contains("From: <hello@example.test>")
+            assert mailing.len() == 36 && fields_of(olga, "draft", mail, "state")? == "going"
+            assert all_done()? == 1 && copies(mailing)? == "anna:sent bo:sent" && went_to()? == "anna bo"
+            let one = mail_for("anna@acme.example")?
+            let way = "https://crm.example.test/marketing/newsletter/preferences/${way_out_of("anna@acme.example")?}"
+            assert one.contains("List-Unsubscribe: <$way>\r\n")
+                && one.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click")
+            assert one.contains("From: <hello@example.test>") && one.contains(in_base64("Hej anna"))
+                && page_in(one).contains(way)
             // Pressed again, or done once more, nobody gets it twice, and the mail is as it was.
-            assert pressed(olga, mail) == "invalid: This mail has a mailing already. Make a copy of it to send it again."
-            due_now()?
-            let _ = all_done()?
-            assert mails_sent() == 2 && at(tried(olga, "find", asking("mailing", r#"{"fields":["state","gone","people","list_name"]}"#))?, "rows.0") == "{\"id\":\"$mailing\",\"list_name\":\"News\",\"people\":2,\"state\":\"sent\",\"gone\":2}"
-            assert refusal(olga, "change", these([Change.to("draft", mail, [to("content", as_json(mail_of(heading("p", "Other")))?)])])).starts_with("moved: This mail waits to go or has gone")
-            // The way out in it works, and it says so afterwards.
-            let way = way_out_of("anna@acme.example")?
-            assert at_way_out("POST", way, "List-Unsubscribe=One-Click")?.starts_with("200") && at(tried(olga, "find", asking("mailing", r#"{"fields":["left"]}"#))?, "rows.0.left") == "1"
-            assert at(tried(olga, "mailing.shown", scope.mailings.Mailing { mailing: uuid(mailing)? })?, "subject") == "Hej anna"
+            let no = "invalid: This mail has a mailing already. Make a copy of it to send it again."
+            assert pressed(olga, mail) == no && all_done()? == 0
+            assert fields_of(olga, "mailing", uuid(mailing)?, "state people gone list_name")? == "sent 2 2 News"
+            let other = these_changes([
+                Change.to("draft", mail, [to("content", as_json(mail_of(heading("p", "Other")))?)]),
+            ])
+            assert refusal(olga, "change", other).starts_with("moved: This mail waits to go or has gone")
+            let shown = tried(olga, "mailing.shown", scope.mailings.Mailing { mailing: uuid(mailing)? })?
+            assert at(shown, "subject") == "Hej anna" && at(shown, "email") == "anna@acme.example"
+                && at(shown, "name") == "anna"
+            // The way out in it works, and it says so afterwards, once.
+            for _ in 0u64..2 {
+                assert at_way_out(
+                    "POST", way_out_of("anna@acme.example")?, "List-Unsubscribe=One-Click"
+                )?.starts_with("200")
+                assert fields_of(olga, "mailing", uuid(mailing)?, "left")? == "1"
+            }
         }
     }
 }
 
 test "a mail that is planned says the month in which it goes, and not the one in which somebody planned it" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
-            let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")])])?
-            it_is("2026-12-30T09:00:00Z")?
             let olga = olga()?
-            let emails: Vec<str> = ["anna@acme.example"]
-            let (list, people) = listed_people(olga, emails)?
-            agrees(olga, people, emails)?
-            let mail = mail_to(olga, list, "newsletter")?
-            let words = mail_of(r#"{"id":"h","type":"heading","level":1,"text":[{"t":"field","field":"month","fallback":"","marks":{"bold":false,"italic":false}}]}"#).replace("Hej {{firstName|du}}", "Nytt i {{month}}")
-            let _ = tried(olga, "change", these([Change.to("draft", mail, [to("content", as_json(words)?)])]))?
-            assert at(looked(olga, mail)?, "subject") == "Nytt i december"
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
+            let mail = mail_to(olga, list, "business")?
+            let month = r#"{"t":"field","field":"month","fallback":"","marks":{"bold":false,"italic":false}}"#
+            let part = "{\"id\":\"h\",\"type\":\"heading\",\"level\":1,\"text\":[$month]}"
+            let words = mail_of(part).replace("Hej {{firstName|du}}", "Nytt i {{month}}")
+            let _ = tried(olga, "change", these_changes([Change.to("draft", mail, [to("content", as_json(words)?)])]))?
             // Half past midnight on New Year's Day in Sweden.
-            let mailing = uuid(pressed(olga, mail, .Some("2026-12-31T23:30:00Z")))?
-            let shown = asking("mailing", r#"{"fields":["subject"]}"#)
-            assert at(tried(olga, "find", shown)?, "rows.0.subject") == "Nytt i januari" && at(tried(olga, "mailing.shown", scope.mailings.Mailing { mailing })?, "subject") == "Nytt i januari"
-            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, at: "2027-02-01T08:00:00Z" })?
-            assert at(tried(olga, "find", shown)?, "rows.0.subject") == "Nytt i februari"
-            // Also when it leaves a month too late.
-            it_is("2027-03-01T08:00:00Z")?
+            let mailing = uuid(pressed(olga, mail, .Some("2126-12-31T23:30:00Z")))?
+            let shown = scope.mailings.Mailing { mailing }
+            assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i januari"
+            assert at(tried(olga, "mailing.shown", shown)?, "subject") == "Nytt i januari"
+            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, at: "2127-02-01T08:00:00Z" })?
+            assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i februari"
+            // Also when it leaves in another one.
+            due_now()?
             let _ = all_done()?
-            let went = Posted.posted().filter({ one => one.starts_with("mail to anna") })
-            assert went.len() == 1 && went[0].contains("Subject: Nytt i februari")
-            assert at(tried(olga, "mailing.shown", scope.mailings.Mailing { mailing })?, "html").contains(">februari<")
+            let went = mail_for("anna@acme.example")?
+            assert went.contains(in_base64("Nytt i februari")) && page_in(went).contains(">februari<")
+            assert at(tried(olga, "mailing.shown", shown)?, "html").contains(">februari<")
         }
     }
 }
 
 test "an address that no letter can go to is left out with that reason, and everybody else gets the mailing" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let (list, people) = listed_people(olga, ["anna@acme.example", "åsa@acme.example", "bo@acme.example", "cia@acme.example"])?
+            let emails: Vec<str> = ["anna@acme.example", "åsa@acme.example", "bo@acme.example", "cia@acme.example"]
+            let (list, people) = listed_people(olga, emails)?
             // `move` keeps what somebody once wrote for an address.
-            Db.say("BEGIN; SELECT set_config('scope.who', '{\"via\":\"trial\"}', true); UPDATE person SET email = 'cia at acme' WHERE id = '${people[3]}'; COMMIT")?
+            let _ = Db.ask(sql"UPDATE person_all SET email = 'cia at acme' WHERE id = ${people[3]}")?
             let mail = mail_to(olga, list, "business")?
             let look = looked(olga, mail)?
             assert at(look, "gets") == "2" && at(look, "people.*.business") == "bad_address|bad_address"
             let mailing = pressed(olga, mail)
             let _ = all_done()?
-            assert copies(mailing)? == "anna:sent bo:sent" && at(tried(olga, "find", asking("mailing", r#"{"fields":["people","gone","state"]}"#))?, "rows.0") == "{\"id\":\"$mailing\",\"people\":2,\"state\":\"sent\",\"gone\":2}"
+            assert copies(mailing)? == "anna:sent bo:sent"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "people gone state")? == "2 2 sent"
         }
     }
 }
 
-/// The token in the link that letters to an address have.
-priv fn way_out_of(email: str) -> str needs { Db, Vault } fails { Refusal } { std.enc.base64_str(Vault.sign("way out:${Db.ask(sql"SELECT id FROM address WHERE key = address_key($email)")?}"), .UrlNoPad) }
-
-test "between pressing and leaving everything is asked once more" {
+test "between pressing and leaving everything is asked once more, also whether they are on the list still" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let names: Vec<str> = ["anna", "bo", "cia", "doris", "eva", "frans", "gun", "hans"]
+            let names = worded_list("anna bo cia doris eva frans gun hans ina")
             let emails = ["$name@acme.example" for name in names]
             let (list, people) = listed_people(olga, emails)?
             let mailing = pressed(olga, mail_to(olga, list, "business")?)
-            // The letters are drawn, and none of them has left.
-            assert due_one(our_book()?, false)? && copies(mailing)? == std.text.join(["$name:waits" for name in names], " ")
-            let _ = tried(olga, "consent.record", scope.audience.RecordConsent { person: people[0], email: emails[0].clone(), yes: false, source: "Rang", happened: "2026-03-01T10:00:00Z" })?
-            let _ = tried(olga, "change", blocking(people[1], "Asked"))?
-            let _ = tried(olga, "change", these([Change.make("application", new_id()?, [to("person", people[2])])]))?
-            let _ = tried(olga, "change", these([Change.to("person", people[3], [to("email", "doris@new.example")])]))?
-            let _ = tried(olga, "change", these([Change { kind: "person", id: .Some(people[4]), trash: .Some(true) }]))?
-            let _ = as_scope([Change.to("address", uuid(Db.ask(sql"SELECT id FROM address WHERE key = address_key('frans@acme.example')")?)?, [to("stopped_at", "2026-06-01T00:00:00Z"), to("stopped_why", "bounced")])])?
+            let off = uuid(Db.ask(sql"""
+                SELECT r.uid FROM listed l JOIN record r ON r.id = l.id WHERE l.person = ${people[8]}
+                """)?)?
+            for change in [
+                these_changes([
+                    Change.make("application", new_id(), [to("person", people[2])]),
+                ]), blocking(people[1], "Asked"),
+                these_changes([Change.to("person", people[3], [to("email", "doris@new.example")])]),
+                these_changes([Change { kind: "person", id: .Some(people[4]), trash: .Some(true) }]),
+                these_changes([Change { kind: "listed", id: .Some(off), trash: .Some(true) }]),
+            ] { let _ = tried(olga, "change", change)? }
+            assert says(olga, people[0], emails[0], false, "2026-03-01T10:00:00Z") == "done"
+            // Frans has bounced.
+            let address = Change.make("address", new_id(), [
+                to("key", address_key(emails[5])), to(
+                    "stopped_at", "2026-06-01T00:00:00Z"
+                ), to("stopped_why", "bounced"),
+            ])
+            let _ = as_scope([address])?
             let _ = tried(olga, "erase", Erase { id: people[6] })?
             let _ = all_done()?
-            assert copies(mailing)? == "anna:said_no bo:blocked cia:candidate doris:moved eva:gone frans:stopped hans:sent" && mails_sent() == 1
-            // Nothing that is left says who was erased.
-            assert Db.ask(sql"SELECT string_agg(t, '') FROM (SELECT to_jsonb(l)::text AS t FROM letter l UNION ALL SELECT to_jsonb(m)::text FROM mailed m UNION ALL SELECT concat(was, now) FROM change UNION ALL SELECT concat(steps, began, answer) FROM call) x")?.contains("gun@") == false
-            assert at(tried(olga, "find", asking("mailing", r#"{"fields":["state","gone","people"]}"#))?, "rows.0") == "{\"id\":\"$mailing\",\"people\":8,\"state\":\"sent\",\"gone\":1}"
-            // A copy from before that never led to anybody is not theirs, and stays.
-            let (trial_run, theirs) = (new_id()?, new_id()?)
-            let _ = as_scope([Change.make("mailing", trial_run, [to("name", "Trial"), to("goes_at", "2026-01-01T00:00:00Z")]), Change.make("mailed", theirs, [to("mailing", trial_run), to("email", "frans@acme.example"), to("address", uuid(Db.ask(sql"SELECT id FROM address WHERE key = address_key('frans@acme.example')")?)?)])])?
+            assert went_to()? == "hans"
+            let others = "anna:said_no bo:blocked cia:candidate doris:moved frans:stopped"
+            assert copies(mailing)? == "$others hans:sent ina:off_list"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "state people gone")? == "sent 9 1"
+            // What is left says nothing of whoever is erased, and what they got goes with them.
             let _ = tried(olga, "erase", Erase { id: people[7] })?
-            assert Db.ask(sql"SELECT count(*) FROM mailed WHERE id = $theirs")? == "1"
+            assert !copies(mailing)?.contains("hans") && count(sql"SELECT 1 FROM letter_all")? == "0"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "gone")? == "1"
+        }
+    }
+}
+
+test "a list that follows a view is asked as the mailing leaves, and whoever has come on it since is not sent to" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (_, people) = listed_people(olga, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
+            let (view, list) = (new_id(), new_id())
+            let ceos = asking("person", r#"{"where":{"field":"title","is":"CEO"}}"#)
+            let _ = tried(olga, "change", these_changes([
+                Change.to(
+                    "person", people[0], [to("title", "CEO")]
+                ), Change.to("person", people[1], [to("title", "CEO")]),
+                Change.make("view", view, [to("name", "CEOs"), to("looks", "table"), to("ask", ceos)]),
+                Change.make("list", list, [to("name", "CEOs"), to("view", view)]),
+            ]))?
+            let mailing = pressed(olga, mail_to(olga, list, "business")?)
+            let _ = tried(olga, "change", these_changes([
+                Change.to(
+                    "person", people[1], [to("title", "Retired")]
+                ), Change.to("person", people[2], [to("title", "CEO")]),
+            ]))?
+            let _ = all_done()?
+            assert copies(mailing)? == "anna:sent bo:off_list" && went_to()? == "anna"
         }
     }
 }
 
 test "off stops all of it, a test goes only to ourselves, and turning it up asks what becomes of what waits" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("test")?
             let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
             let emails: Vec<str> = ["anna@acme.example", "test@example.test"]
@@ -173,32 +289,60 @@ test "off stops all of it, a test goes only to ourselves, and turning it up asks
             agrees(olga, people, emails)?
             let mail = mail_to(olga, list, "newsletter")?
             assert at(looked(olga, mail)?, "only_tests") == "1" && at(looked(olga, mail)?, "gets") == "1"
-            let mailing = pressed(olga, mail, .Some("2126-01-01T00:00:00Z"))
-            assert at(tried(sven, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "scheduled" && all_done()? == 0
+            let mailing = uuid(pressed(olga, mail, .Some("2126-01-01T00:00:00Z")))?
+            assert fields_of(sven, "draft", mail, "state")? == "scheduled" && all_done()? == 0
             let stands = tried(sven, "mailings.standing", Nothing {})?
-            assert at(stands, "mode") == "test" && at(stands, "waiting") == "1" && at(stands, "tests") == "1" && at(stands, "may_turn_on") == "false" && at(tried(olga, "mailings.standing", Nothing {})?, "may_turn_on") == "true"
-            // One that is planned for another day goes then, whatever the switch has said meanwhile, and nobody is asked about it.
-            assert refusal(olga, "mailings.turn", scope.mailings.Turn { to: "on", waiting: .None }) == "done" && refusal(olga, "mailings.turn", scope.mailings.Turn { to: "test", waiting: .None }) == "done"
-            assert at(tried(sven, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "scheduled"
+            assert at(stands, "mode") == "test" && at(stands, "waiting") == "1" && at(stands, "tests") == "1"
+            assert at(stands, "may_turn_on") == "false"
+                && at(tried(olga, "mailings.standing", Nothing {})?, "may_turn_on") == "true"
+            // One that is planned for another day goes then, whatever the switch has said meanwhile, and nobody is
+            // asked.
+            assert switched(olga, "on") == "done" && switched(olga, "test") == "done"
+            assert fields_of(sven, "mailing", mailing, "state")? == "scheduled"
             // Sellers turn it down but not on, and nobody turns it up past what waits without saying so.
-            it_is("2126-01-01T00:00:00Z")?
-            assert refusal(sven, "mailings.turn", scope.mailings.Turn { to: "on", waiting: .None }).starts_with("forbidden") && refusal(olga, "mailings.turn", scope.mailings.Turn { to: "on", waiting: .None }).starts_with("moved: 1 copies wait")
-            assert refusal(sven, "mailings.turn", scope.mailings.Turn { to: "off", waiting: .None }) == "done" && refusal(sven, "mailings.turn", scope.mailings.Turn { to: "up", waiting: .None }).starts_with("invalid")
+            let _ = Db.ask(sql"UPDATE mailing_all SET goes_at = :now")?
+            assert switched(sven, "on").starts_with("forbidden")
+            assert switched(olga, "on").starts_with("moved: 1 copies wait")
+            assert switched(sven, "off") == "done" && switched(sven, "up").starts_with("invalid")
             assert at(tried(olga, "mailings.standing", Nothing {})?, "turned_by") == "Sven"
+            // Then it is stopped, and can be sent again.
+            due_now()?
             let _ = all_done()?
-            assert copies(mailing)? == "test:off" && mails_sent() == 0
-            assert refusal(sven, "mailing.test", scope.mailings.TestMailing { draft: mail, to: "test@example.test", from: "hello@example.test" }) == "invalid: Mail to many is turned off."
-            assert refusal(olga, "change", these([Change.to("setting", id_of("setting:mailings"), [to("value", "maybe")])])) == "invalid: Mail to many is off, test or on."
+            assert mail_out()?.is_empty() && fields_of(sven, "mailing", mailing, "state gone")? == "stopped 0"
+            assert fields_of(sven, "draft", mail, "state")? == "draft"
+            let test_it = scope.mailings.TestMailing {
+                draft: mail, to: "test@example.test", from: "hello@example.test",
+            }
+            assert refusal(sven, "mailing.test", test_it) == "invalid: Mail to many is turned off."
+            let maybe = these_changes([setting_to("mailings", "maybe")])
+            assert refusal(olga, "change", maybe) == "invalid: Mail to many is off, test or on."
             // Unreadable counts as off.
-            let _ = as_scope([Change.to("setting", id_of("setting:mailings"), [to("value", std.json.Value.Null)])])?
-            assert at(looked(olga, mail_to(olga, list, "newsletter")?)?, "stops") == "[\"off\"]"
+            let _ = as_scope([setting_to("mailings", std.json.Value.Null)])?
+            assert at(looked(olga, mail)?, "stops") == "[\"off\"]"
+        }
+    }
+}
+
+test "what waits when somebody turns it up goes or not, as they say" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
+            for (says, comes) in [("cancel", "stopped"), ("send", "sent")] {
+                let mailing = uuid(pressed(olga, mail_to(olga, list, "business")?))?
+                assert switched(olga, "test") == "done" && switched(olga, "on", .Some(says.clone())) == "done"
+                let _ = all_done()?
+                assert fields_of(olga, "mailing", mailing, "state")? == comes
+            }
+            assert went_to()? == "anna"
         }
     }
 }
 
 test "a test goes to oneself or an address for tests, needs nobody's yes, and never locks the mail" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
             let emails: Vec<str> = ["anna@acme.example"]
@@ -206,206 +350,325 @@ test "a test goes to oneself or an address for tests, needs nobody's yes, and ne
             agrees(olga, people, emails)?
             let mail = mail_to(olga, list, "newsletter")?
             // Sven may not send to customers.
-            assert pressed(sven, mail) == "forbidden: Your role may not send to customers. A test to yourself goes all the same." && at(looked(sven, mail)?, "stops") == "[\"customers\"]"
+            assert pressed(sven, mail).starts_with("forbidden: Your role may not send to customers.")
+            assert at(looked(sven, mail)?, "stops") == "[\"customers\"]"
             let ask = scope.mailings.TestMailing { draft: mail, to: "sven@example.test", from: "sven@example.test" }
-            assert refusal(sven, "mailing.test", scope.mailings.TestMailing { to: "anna@acme.example", ..ask.clone() }).starts_with("invalid: A test goes to yourself")
-            for other in ["olga@example.test", "nobody@example.test", "x@other.example"] { assert refusal(sven, "mailing.test", scope.mailings.TestMailing { from: other.clone(), ..ask.clone() }) == "invalid: You may not send as $other." }
+            let to_anna = scope.mailings.TestMailing { to: "anna@acme.example", ..ask.clone() }
+            assert refusal(sven, "mailing.test", to_anna).starts_with("invalid: A test goes to yourself")
+            for other in ["olga@example.test", "nobody@example.test", "x@other.example"] {
+                let as_another = scope.mailings.TestMailing { from: other.clone(), ..ask.clone() }
+                assert refusal(sven, "mailing.test", as_another) == "invalid: You may not send as $other."
+            }
             assert refusal(sven, "mailing.test", ask) == "done"
             let _ = all_done()?
-            assert mails_sent() == 1 && Posted.posted()[0].starts_with("mail to sven@example.test: From: \"Sven\" <sven@example.test>") && Posted.posted()[0].contains("Subject: Hej Sven")
-            assert refusal(sven, "mailing.test", scope.mailings.TestMailing { to: "test@example.test", ..ask.clone() }) == "done"
-            Posted.next(.Unsure)
+            let mine = mail_for("sven@example.test")?
+            assert mine.contains("From: \"Sven\" <sven@example.test>") && mine.contains(in_base64("Hej Sven"))
+            assert refusal(
+                sven, "mailing.test", scope.mailings.TestMailing { to: "test@example.test", ..ask.clone() }
+            ) == "done"
             let _ = all_done()?
-            // Pressing the way out in a test is a real no, and then there is no further test to that address by consent, but it still goes.
-            assert at_way_out("POST", way_out_of("sven@example.test")?, "action=unsubscribe")?.starts_with("200") && refusal(sven, "mailing.test", ask) == "done"
-            let _ = all_done()?
-            assert mails_sent() == 3 && pressed(olga, mail).len() == 36
-            let _ = all_done()?
-            assert mails_sent() == 4
+            assert mail_for("test@example.test")?.contains(in_base64("Hej du"))
+            // Pressing the way out in a test is a real no, and a test goes there all the same.
+            assert at_way_out("POST", way_out_of("sven@example.test")?, "action=unsubscribe")?.starts_with("200")
+            assert refusal(sven, "mailing.test", ask) == "done" && all_done()? == 1
+            assert went_to()? == "sven sven test" && pressed(olga, mail).len() == 36 && all_done()? == 1
             // A list of nobody but ourselves asks for no yes either, but it is a mailing like any other.
             let (ourselves, _) = listed_people(olga, ["test@example.test"])?
-            let before = mails_sent()
             let to_us = mail_to(olga, ourselves, "newsletter")?
-            assert at(looked(sven, to_us)?, "people.*.newsletter") == "" && at(looked(sven, to_us)?, "gets") == "1" && !pressed(sven, to_us).contains(":") && all_done()? > 0
-            assert at(tried(sven, "find", asking("draft", "{\"fields\":[\"state\"],\"where\":{\"field\":\"id\",\"is\":\"$to_us\"}}"))?, "rows.0.state") == "sent" && mails_sent() == before + 1
+            assert at(looked(sven, to_us)?, "people.*.newsletter") == "" && at(looked(sven, to_us)?, "gets") == "1"
+            assert !pressed(sven, to_us).contains(":") && all_done()? == 1 && went_to()? == "anna sven sven test test"
+            assert fields_of(sven, "draft", to_us, "state")? == "sent"
         }
     }
 }
 
 test "what somebody pressed is what they saw, and nothing goes when anything has changed" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let emails: Vec<str> = ["anna@acme.example", "bo@acme.example"]
-            let (list, people) = listed_people(olga, emails)?
+            let (list, people) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
             let mail = mail_to(olga, list, "business")?
+            let words = to("content", as_json(mail_of(heading("p", "Hejsan")))?)
             let changes: Vec<Changes> = [
-                these([Change.make("listed", new_id()?, [to("list", list), to("person", new_person(olga, "cia@acme.example")?)])]), blocking(people[1], "Asked"), these([Change.to("draft", mail, [to("ground", "newsletter")])]),
-                these([Change.to("draft", mail, [to("ground", "business"), to("content", as_json(mail_of(heading("p", "Hejsan")))?)])]), these([Change.to("person", people[0], [to("given", "Annika")])]),
+                these_changes([on_the_list(list, new_person(olga, "cia@acme.example")?)]), blocking(people[1], "Asked"),
+                these_changes([Change.to("draft", mail, [to("ground", "newsletter")])]),
+                these_changes([Change.to("draft", mail, [to("ground", "business"), words.clone()])]),
+                these_changes([Change.to("person", people[0], [to("given", "Annika")])]),
             ]
+            let ask = scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: .None, seen: "" }
             for change in changes {
                 let seen = at(looked(olga, mail)?, "seen")
                 let _ = tried(olga, "change", change)?
-                assert refusal(olga, "mailing.write", scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: .None, seen }).starts_with("moved: Something has changed since you looked.")
+                let late = refusal(olga, "mailing.write", scope.mailings.WriteMailing { seen, ..ask.clone() })
+                assert late.starts_with("moved: Something has changed since you looked.")
             }
             // Without a subject everybody would get the name that the mail has among colleagues.
-            let _ = tried(olga, "change", these([Change.to("draft", mail, [to("content", as_json(mail_of(heading("p", "Hejsan")).replace("Hej {{firstName|du}}", " "))?)])]))?
-            assert at(looked(olga, mail)?, "stops") == "[\"no_subject\"]" && pressed(olga, mail) == "invalid: The mail has no subject yet. Write one first."
-            let _ = tried(olga, "change", these([Change.to("draft", mail, [to("content", as_json(mail_of(heading("p", "Hejsan")))?)])]))?
-            let seen = at(looked(olga, mail)?, "seen")
-            let late = "${std.num.parse_u64(seen.split(".")[0])? - 901}.${seen.split(".")[1]}"
-            assert refusal(olga, "mailing.write", scope.mailings.WriteMailing { draft: mail, from: "hello@example.test", at: .None, seen: late }).starts_with("moved")
-            assert count(sql"SELECT FROM mailing")? == "0" && pressed(olga, mail).len() == 36
+            let bare = as_json(mail_of(heading("p", "Hejsan")).replace("Hej {{firstName|du}}", " "))?
+            let _ = tried(olga, "change", these_changes([Change.to("draft", mail, [to("content", bare)])]))?
+            assert at(looked(olga, mail)?, "stops") == "[\"no_subject\"]"
+            assert pressed(olga, mail) == "invalid: The mail has no subject yet. Write one first."
+            let _ = tried(olga, "change", these_changes([Change.to("draft", mail, [words])]))?
+            let two = at(looked(olga, mail)?, "seen").split(".")
+            let old = scope.mailings.WriteMailing { seen: "${std.num.parse_u64(two[0])? - 901}.${two[1]}", ..ask }
+            assert refusal(olga, "mailing.write", old).starts_with("moved")
+            assert count(sql"SELECT 1 FROM mailing")? == "0" && pressed(olga, mail).len() == 36
             // Whoever is on the list later gets nothing, and the words are the ones that were pressed.
-            let _ = tried(olga, "change", these([Change.make("listed", new_id()?, [to("list", list), to("person", new_person(olga, "doris@acme.example")?)])]))?
+            let _ = tried(olga, "change", these_changes([on_the_list(list, new_person(olga, "doris@acme.example")?)]))?
             let _ = all_done()?
-            assert mails_sent() == 2
+            assert went_to()? == "anna cia"
         }
     }
 }
 
 priv fn new_person(by: Actor, email: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
-    let id = new_id()?
-    let _ = tried(by, "change", these([Change.make("person", id, [to("given", email.split("@")[0]), to("email", email)])]))?
+    let id = new_id()
+    let made = Change.make("person", id, [to("given", email.split("@")[0]), to("email", email)])
+    let _ = tried(by, "change", these_changes([made]))?
     id
 }
 
 test "a mailing waits for its time, is moved until it begins, and is stopped by anybody" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
-            let emails = ["p$i@acme.example" for i in 100..150]
-            let (list, _) = listed_people(olga, emails)?
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 100..220])?
             let mail = mail_to(olga, list, "business")?
             // A time that has passed would send it at once, which is not what they have chosen.
             let no = "invalid: That time has passed. Choose another one."
             assert pressed(olga, mail, .Some("2026-01-02T00:00:00Z")) == no
             let first = uuid(pressed(olga, mail, .Some("2126-01-01T08:00:00+01:00")))?
-            assert all_done()? == 0 && refusal(sven, "mailing.move", scope.mailings.MoveMailing { mailing: first, at: "2126-01-02T00:00:00Z" }).starts_with("forbidden")
-            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing: first, at: "2126-01-02T00:00:00Z" })?
-            assert refusal(olga, "mailing.move", scope.mailings.MoveMailing { mailing: first, at: "2026-01-02T00:00:00Z" }) == no
-            // The time that it had is over, and nothing happens then.
-            Db.say("UPDATE call SET due = now() WHERE steps::text LIKE '%2126-01-01%'")?
-            let _ = all_done()?
-            assert count(sql"SELECT FROM letter")? == "0" && at(tried(olga, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "scheduled"
+            assert all_done()? == 0 && moved(sven, first, "2126-01-02T00:00:00Z").starts_with("forbidden")
+            assert moved(olga, first, "2026-01-02T00:00:00Z") == no
+                && moved(olga, first, "2126-01-02T00:00:00Z") == "done"
+            assert Db.ask(sql"""
+                SELECT group_concat(DISTINCT substr(due, 1, 10)) FROM job WHERE every IS NULL
+                """)? == "2126-01-02"
+            assert fields_of(olga, "draft", mail, "state")? == "scheduled"
+            assert at(tried(olga, "mailings.standing", Nothing {})?, "waiting") == "120"
             // Stopped before anybody got it, it is a draft again and can go once more.
-            let _ = tried(sven, "mailing.stop", scope.mailings.Mailing { mailing: first })?
+            stopped(sven, first)?
             due_now()?
-            let _ = all_done()?
-            assert mails_sent() == 0 && at(tried(olga, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "draft" && refusal(olga, "mailing.move", scope.mailings.MoveMailing { mailing: first, at: "2026-01-01T00:00:00Z" }).starts_with("moved")
+            assert all_done()? == 0 && mail_out()?.is_empty() && fields_of(olga, "draft", mail, "state")? == "draft"
+            assert moved(olga, first, "2126-01-01T00:00:00Z").starts_with("moved")
+            // Fifty leave together, and the others are stopped before their turn.
             let second = uuid(pressed(olga, mail))?
-            let book = our_book()?
-            assert due_one(book, false)? && count(sql"SELECT FROM letter")? == "40"
-            for _ in 0u64..5 { assert due_one(book, true)? }
-            assert refusal(olga, "mailing.move", scope.mailings.MoveMailing { mailing: second, at: "2126-01-02T00:00:00Z" }).starts_with("moved: The first copies have gone")
-            let _ = tried(sven, "mailing.stop", scope.mailings.Mailing { mailing: second })?
-            let _ = all_done()?
-            assert mails_sent() == 5 && at(tried(olga, "find", asking("mailing", r#"{"fields":["gone","state"],"where":{"field":"gone","from":1}}"#))?, "rows.0.state") == "stopped" && at(tried(olga, "find", asking("draft", r#"{"fields":["state"]}"#))?, "rows.0.state") == "stopped"
+            assert due_one(working_book()?) && mail_out()?.len() == 50
+                && fields_of(olga, "mailing", second, "gone state")? == "50 going"
+            assert moved(olga, second, "2126-01-02T00:00:00Z").starts_with("moved: The first copies have gone")
+            stopped(sven, second)?
+            assert all_done()? == 0 && mail_out()?.len() == 50
+                && fields_of(olga, "mailing", second, "gone state")? == "50 stopped"
+            assert fields_of(olga, "draft", mail, "state")? == "stopped"
             assert pressed(olga, mail).starts_with("invalid: This mail has a mailing already")
+        }
+    }
+}
+
+test "a mailing of somebody who has left goes to nobody, and waits for whoever runs Scope" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let (olga, eva) = (olga()?, hired("Eva", ["owner"])?)
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
+            let mailing = uuid(pressed(eva, mail_to(eva, list, "business")?))?
+            let _ = as_scope([Change.to("member", eva.member ?? fail NotFound {}, [to("left_at", Db.now())])])?
+            for _ in 0u64..9 { let _ = all_done()?; due_now()? }
+            assert mail_out()?.is_empty() && count(sql"SELECT 1 FROM mailed_all")? == "0"
+            let why = "The colleague who left this to be done is gone."
+            assert Db.ask(sql"SELECT (due IS NULL) || trouble FROM job WHERE does = 'mailing.send'")? == "1$why"
+            stopped(olga, mailing)?
+            assert fields_of(olga, "mailing", mailing, "state")? == "stopped"
         }
     }
 }
 
 test "what waits to go is stopped before anybody throws it away, since it would go all the same" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let (list, _) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
             let mail = mail_to(olga, list, "business")?
             let mailing = uuid(pressed(olga, mail, .Some("2126-01-01T00:00:00Z")))?
-            let away = [these([Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) }]) for (kind, id) in [("draft", mail), ("mailing", mailing)]]
-            for one in away { assert refusal(olga, "change", one) == "moved: This waits to go or is on its way. Stop it first." }
-            let _ = tried(olga, "mailing.stop", scope.mailings.Mailing { mailing })?
+            let all = [("draft", mail), ("mailing", mailing), ("list", list)]
+            for (kind, id) in all {
+                assert put_away(olga, kind, id) == "moved: This waits to go or is on its way. Stop it first."
+            }
+            stopped(olga, mailing)?
             // Stopped, it goes nowhere, and may be put away and taken back.
-            for one in away { assert refusal(olga, "change", one) == "done" }
-            let _ = tried(olga, "change", these([Change { kind: "draft", id: .Some(mail), trash: .Some(false) }]))?
-            // One copy that somebody has thrown away does not go, and the others do.
-            let second = pressed(olga, mail)
-            assert refusal(olga, "change", away[0]).starts_with("moved") && due_one(our_book()?, false)?
-            let _ = tried(olga, "change", these([Change { kind: "mailed", id: .Some(uuid(Db.ask(sql"SELECT id FROM mailed WHERE mailing = $second::uuid AND email = 'bo@acme.example'")?)?), trash: .Some(true) }]))?
-            let _ = all_done()?
-            assert copies(second)? == "anna:sent bo:gone" && mails_sent() == 1
-            // What has gone may be put away.
-            for one in away { assert refusal(olga, "change", one) == "done" }
+            for (kind, id) in all {
+                assert put_away(olga, kind, id) == "done" && put_away(olga, kind, id, false) == "done"
+            }
+            // What has gone may be put away too.
+            let _ = pressed(olga, mail)
+            assert all_done()? == 1
+            for (kind, id) in all { assert put_away(olga, kind, id) == "done" }
         }
     }
 }
 
-test "a cell may die at any statement of a mailing, and nobody gets it twice" {
+test "wherever it is cut off nobody gets a mailing twice, and those that nobody knows the end of wait for somebody" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let book = our_book()?
-            let (at_statement, lived, before): (u64, bool, u64) = (0, false, 0)
-            while !lived {
-                let (list, _) = listed_people(olga, ["a$at_statement@acme.example"])?
+            for steps in 0u64..5 {
+                let before = mail_out()?.len()
+                let (list, _) = listed_people(olga, ["a$steps@acme.example", "b$steps@acme.example"])?
                 let mailing = pressed(olga, mail_to(olga, list, "business")?)
-                let drew = provide { Db.Mortal(at_statement, at_statement % 2 == 0) } { (try due_one(book, false)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
-                due_now()?
-                while due_one(book, false)? {}
-                let sent = provide { Db.Mortal(at_statement, at_statement % 2 == 1) } { (try due_one(book, true)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
-                due_now()?
+                let whole = cut_off(steps)?
+                // What was taken is lost after some minutes, and then it is done again or waits.
+                let _ = Db.ask(sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE every IS NULL")?
                 let _ = all_done()?
-                let went = mails_sent() - before
-                before = mails_sent()
-                assert went <= 1 && (went == 1 || copies(mailing)?.ends_with(":waits"))
-                lived = drew && sent
-                // Each statement takes a mailing of its own, and three in a row are of the same step.
-                at_statement += 3
+                let went = mail_out()?.len() - before
+                assert went == 2 || went == 0 && count(sql"SELECT 1 FROM job WHERE began IS NOT NULL")? == "1"
+                if !whole && count(sql"SELECT 1 FROM job WHERE began IS NOT NULL")? == "1" {
+                    assert !copies(mailing)?.contains("sent")
+                        && fields_of(olga, "mailing", uuid(mailing)?, "state gone")? == "sent 0"
+                    let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")?
+                }
             }
-            assert at_statement > 25
         }
     }
+}
+
+test "when nobody hears whether Amazon took them, those that are known to have gone do not go again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
+            let mailing = pressed(olga, mail_to(olga, list, "business")?)
+            Posted.next(.Unsure)
+            let _ = all_done()?
+            assert mail_out()?.len() == 2 && !copies(mailing)?.contains("sent") && all_done()? == 0
+            // Somebody finds that Anna has it, and has the rest done again.
+            let anna = uuid(Db.ask(sql"""
+                SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id WHERE l.recipient LIKE 'anna@%'
+                """)?)?
+            let seen = scope.letters.SettleLetter { letter: anna, arrived: true }
+            assert refusal(olga, "letter.settle", seen) == "done"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "gone")? == "1"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'mailing.send'")?)?
+            let _ = as_a_call({ => try { job_turned(job, true)? } })?
+            assert all_done()? == 1 && went_to()? == "anna bo bo" && copies(mailing)? == "anna:sent bo:sent"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "state gone")? == "sent 2"
+        }
+    }
+}
+
+test "what Amazon says of each letter counts for that one, and what it does not take now goes later" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
+            let mailing = pressed(olga, mail_to(olga, list, "business")?)
+            let each: Vec<str> = [
+                r#"{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}"#, r#"{"Status":"SUCCESS","MessageId":"0110-b"}"#,
+                r#"{"Status":"MESSAGE_REJECTED","Error":"A virus"}"#,
+            ]
+            Posted.answers("outbound-bulk", 200, "{\"BulkEmailEntryResults\":[${std.text.join(each, ",")}]}")
+            assert all_done()? == 1 && copies(mailing)? == "anna:waits bo:sent cia:refused"
+            assert Db.ask(sql"SELECT held FROM letter WHERE held IS NOT NULL")? == "MESSAGE_REJECTED A virus"
+            assert Db.ask(sql"SELECT known_as FROM letter WHERE sent_at IS NOT NULL")? == "0110-b"
+            let _ = Posted.told("DELETE /ways", "")?
+            due_now()?
+            assert all_done()? == 1 && copies(mailing)? == "anna:sent bo:sent cia:refused" && went_to()? == "anna"
+            assert fields_of(olga, "mailing", uuid(mailing)?, "state gone people")? == "sent 2 3"
+            // When it takes none of them, it may well be the key that is wrong and not each letter, so nobody is given
+            // up.
+            let second = pressed(olga, mail_to(olga, list, "business")?)
+            let none = std.text.join(["{\"Status\":\"INVALID_PARAMETER\",\"Error\":\"No\"}" for _ in 0u64..3], ",")
+            Posted.answers("outbound-bulk", 200, "{\"BulkEmailEntryResults\":[$none]}")
+            assert all_done()? == 1 && !copies(second)?.contains("refused")
+            assert Db.ask(
+                sql"SELECT trouble FROM job WHERE does = 'mailing.send'"
+            )? == "Amazon takes none of them: INVALID_PARAMETER No"
+            // Whoever stops it now ends those that wait for the next try.
+            stopped(olga, uuid(second)?)?
+            assert copies(second)? == "anna:ended bo:ended cia:ended"
+                && count(sql"SELECT 1 FROM job WHERE every IS NULL")? == "0"
+        }
+    }
+}
+
+test "a key that may not hand over many at once sends them one after another" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
+            let _ = Posted.told("POST /amazon/many", "{\"may\":false}")?
+            let mailing = pressed(olga, mail_to(olga, list, "business")?)
+            assert all_done()? == 1 && copies(mailing)? == "anna:sent bo:sent"
+            let one = mail_for("bo@acme.example")?
+            assert page_in(one).contains(way_out_of("bo@acme.example")?)
+                && one.contains("List-Unsubscribe: <https://crm.example.test/")
+        }
+    }
+}
+
+priv fn from_before(id: Id, name: str, content: str) -> Change {
+    Change.make("mailing", id, [
+        to("name", name), to("subject", "To $name"), to(
+            "goes_at", "2024-05-05T00:00:00Z"
+        ), to("content", json_of(content)),
+    ])
 }
 
 test "a mailing from before keeps its figures, says so when it never went, and is shown as it was" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let (went, never, page) = (new_id()?, new_id()?, new_id()?)
-            // `move` lays them past every operation.
-            Db.say("""
-                BEGIN; SELECT set_config('scope.who', '{"via":"trial"}', true); INSERT INTO mailing (id, name, subject, test, ours, goes_at, figures, content) VALUES
-                  ('$went', 'Spring', 'Hello', false, false, '2024-05-05+00', '{"gone":120,"delivered":118,"bounced":2,"complained":0}', '{"body":"{\\"type\\":\\"doc\\"}"}'), ('$never', 'Summer', NULL, false, false, '2024-06-06+00', '{"gone":0,"state":"never"}', NULL),
-                  ('$page', 'Autumn', 'Hi', false, false, '2026-11-11+00', NULL, '{"html":"<p>Hi Anna</p><img src=\\"cid:ab\\">","name":"Anna","email":"anna@acme.example"}'); COMMIT
+            let (went, never, page) = (new_id(), new_id(), new_id())
+            let _ = as_scope([
+                from_before(went, "Spring", r#"{"body":"{\"type\":\"doc\"}"}"#), from_before(never, "Summer", "null"),
+                from_before(
+                    page, "Autumn",
+                    r#"{"html":"<p>Hi</p><img src=\"cid:ab\">","name":"Anna","email":"anna@acme.example"}"#
+                ),
+            ])?
+            // `move` lays their figures down.
+            let _ = Db.ask(sql"""
+                INSERT INTO mailing_result (id, state, gone, delivered, bounced) VALUES ($went, 'sent', 120, 118, 2)
                 """)?
-            assert at(tried(sven, "find", asking("mailing", r#"{"fields":["name","state","gone","delivered","bounced"],"order":["goes_at"]}"#))?, "rows.*.state") == "sent|never|sent"
-            assert at(tried(sven, "find", asking("mailing", r#"{"fields":["delivered"],"where":{"field":"gone","from":1}}"#))?, "rows.*.delivered") == "118"
+            let _ = Db.ask(sql"INSERT INTO mailing_result (id, state, gone) VALUES ($never, 'never', 0)")?
+            assert fields_of(sven, "mailing", went, "state gone delivered bounced complained")? == "sent 120 118 2 0"
+            assert fields_of(sven, "mailing", never, "state gone")? == "never 0"
+                && fields_of(sven, "mailing", page, "state")? == "sent"
+            let first = asking("mailing", r#"{"fields":["name"],"where":{"field":"gone","from":1}}"#)
+            assert at(tried(sven, "find", first)?, "rows.*.name") == "Spring"
             let shown = tried(sven, "mailing.shown", scope.mailings.Mailing { mailing: went })?
-            assert at(shown, "subject") == "Hello" && at(shown, "body") == "{\"type\":\"doc\"}" && at(shown, "html") == ""
+            assert at(shown, "subject") == "To Spring" && at(shown, "body") == "{\"type\":\"doc\"}"
+                && at(shown, "html") == ""
             let as_it_went = tried(sven, "mailing.shown", scope.mailings.Mailing { mailing: page })?
-            assert at(as_it_went, "name") == "Anna" && at(as_it_went, "html") == "<p>Hi Anna</p><img src=\"${scope.designer.PICTURES}/ab\">"
-            assert refusal(sven, "mailing.shown", scope.mailings.Mailing { mailing: never }) == "unknown: What that mailing said was not kept."
+            assert at(as_it_went, "name") == "Anna"
+            assert at(as_it_went, "html") == "<p>Hi</p><img src=\"${scope.designer.PICTURES}/ab\">"
+            let no = "unknown: What that mailing said was not kept."
+            assert refusal(sven, "mailing.shown", scope.mailings.Mailing { mailing: never }) == no
         }
     }
 }
 
-test "a mailing to very many is written down in parts, and goes once to each who is still there" {
+test "a mailing to very many leaves fifty at a time, and is written down in few rows" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             sending("on")?
             let olga = olga()?
-            let (list, people) = listed_people(olga, ["p$i@acme.example" for i in 0..204])?
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..204])?
             let mail = mail_to(olga, list, "business")?
-            let mailing = pressed(olga, mail)
-            let written = sql"SELECT count(*) FROM mailed WHERE mailing = $mailing::uuid"
-            assert Db.ask(written)? == "200" && at(tried(olga, "find", asking("mailing", r#"{"fields":["people","state"]}"#))?, "rows.0.state") == "going"
-            // Somebody has gone meanwhile, and somebody has an address now that no letter can go to.
-            let last: Vec<str> = Db.ask(sql"SELECT string_agg(id::text, ' ' ORDER BY id) FROM person p WHERE EXISTS (SELECT FROM listed l WHERE l.person = p.id) AND NOT EXISTS (SELECT FROM mailed c WHERE c.person = p.id)")?.split(" ")
-            assert last.len() == 4
-            let _ = tried(olga, "change", these([Change { trash: .Some(true), ..Change.to("person", uuid(last[0])?, []) }, Change.to("person", uuid(last[1])?, [to("email", "örjan@acme.example")])]))?
-            // Whoever is erased for good takes nobody else along.
-            let _ = tried(olga, "erase", Erase { id: uuid(last[2])? })?
-            while all_done()? > 0 {}
-            assert Db.ask(written)? == "201" && mails_sent() == 201
-            assert at(tried(olga, "find", asking("mailing", r#"{"fields":["people","gone","state"]}"#))?, "rows.0.gone") == "201"
-            assert Db.ask(sql"SELECT count(DISTINCT recipient) FROM letter")? == "201" && people.len() == 204
+            let mailing = uuid(pressed(olga, mail))?
+            assert count(sql"SELECT 1 FROM mailed")? == "0" && count(sql"SELECT 1 FROM job WHERE every IS NULL")? == "5"
+            let before = Db.writes()
+            assert all_done()? == 5 && fields_of(olga, "mailing", mailing, "people gone state")? == "204 204 sent"
+            let each = (Db.writes() - before) / 204
+            std.test.assert_msg(each <= 45, "$each rows for each who gets it")
+            assert Db.ask(sql"SELECT count(DISTINCT recipient) FROM letter")? == "204" && mail_out()?.len() == 204
+            // Each question brings its first letter along.
+            assert Posted.posted().len() == 5
         }
     }
 }

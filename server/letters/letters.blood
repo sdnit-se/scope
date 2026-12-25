@@ -40,7 +40,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("sender_name", "Name of the sender", .Text, fixed: true, program: true)
     b.field("reply_to", "Answers go to", .Email, fixed: true, program: true)
     // It is let go when the letter has gone, since nobody opens it after that.
-    b.field("content", "What it says", .Secret, needed: true, fixed: true, program: true, beside: "content")
+    b.field("content", "What it says", .Secret, fixed: true, program: true, beside: "content")
     b.field("goes_by", "Sent by", .Text, needed: true, fixed: true, program: true)
     // When it last went to the mail server, or was about to.
     b.field("handed_at", "Handed over", .Time, program: true)
@@ -48,7 +48,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("said", "What the mail server said", .Text, program: true)
     b.field("known_as", "Id in the mail server's reports and in answers", .Text, program: true)
     b.field("held", "Why it did not leave", .Text, program: true)
-    b.field("state", "State", .Choice, choices: STATES, formula: STATE, reads: "sent_at held goes_by job.* clock.*")
+    b.field("state", "State", .Choice, choices: STATES, formula: ITS_STATE,
+        reads: "sent_at held handed_at goes_by job.* clock.*")
     // Only an answer to a reply is looked up by it.
     b.index("letter", "known_as", scope.AnIndex { only: REPLIES })
     b.works_out("mail_turn", "at TEXT NOT NULL", "When the last letter left, or is about to")
@@ -79,6 +80,12 @@ priv const JOB: str = "job j WHERE j.record = t.id AND j.does = t.goes_by"
 pub const STATE: str = """
     CASE WHEN t.sent_at IS NOT NULL THEN 'sent' WHEN t.held IS NOT NULL THEN 'held' ELSE
       coalesce((SELECT replace(${scope.JOB_STATE}, 'under way', 'sending') FROM $JOB), 'stopped') END
+    """
+
+/// Those of a mailing leave together, by one job that is the mailing's. None is on its way for longer than that may take.
+priv const ITS_STATE: str = """
+    CASE WHEN t.goes_by = 'mailing.send' AND t.sent_at IS NULL AND t.held IS NULL THEN
+      iif(t.handed_at > strftime('%Y-%m-%dT%H:%M:%f', :now, '-3 minutes'), 'sending', 'unsure') ELSE $STATE END
     """
 
 // ── Writing ──
@@ -409,6 +416,8 @@ priv fn letters_go(letters: Vec<scope.Done>) needs { scope.Records } fails { sco
         fail scope.Refusal { record: (try scope.Id.parse(one.uid)).ok(), ..scope.Refusal.new(.Taken, why) }
     }
     for one in letters {
+        // One of a mailing is written down as it leaves, by a job that takes many.
+        if !one.value("handed_at").is_empty() { continue }
         let letter = one.record
         scope.later(one.value("goes_by"), SendLetter { letter }, "letter:$letter", .None, .Some(letter))?
     }
@@ -591,6 +600,7 @@ pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusa
     let now = stands(letter)?
     if now.state is "sent" | "held" { fail no("That letter has an end already.") }
     if now.job is .Some(job) { return scope.Records.job(scope.uuid(job)?, true)? }
+    if now.goes_by == "mailing.send" { return scope.mailings.goes_again(letter)? }
     let why = "letter:$letter ${scope.Records.fresh()?}"
     scope.later(now.goes_by, SendLetter { letter }, why, .None, .Some(letter))?
 }
