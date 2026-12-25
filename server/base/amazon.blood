@@ -8,7 +8,7 @@ pub struct AmazonKey { pub id: str, pub secret: str, pub stamp: str }
 /// The question with a signature over all of it. Its address is `https://PLACE.ZONE.amazonaws.com/…` without anything
 /// after a `?`. `service` is what Amazon calls it when it signs, such as `sqs`. What is signed is sent in the open
 /// anyway, so Blood's own arithmetic does: a wrong signature is refused.
-pub fn signed(ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
+pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
     let parts = ask.url.splitn("/", 4)
     let bits = (parts.get(2) ?? "").split(".")
     if parts[0] != "https:" || parts.len() < 4 || bits.len() < 4 || key.stamp.len() != 16 {
@@ -33,7 +33,7 @@ pub fn signed(ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
     ))
     let said = "AWS4-HMAC-SHA256 Credential=${key.id}/$place, SignedHeaders=$names, Signature=$mark"
     head.push(Header { name: "authorization", value: said })
-    Ask { head, ..ask.clone() }
+    Ask { head, ..ask }
 }
 
 /// As much as is kept of what a mail server says. Amazon names the address that it does not like at the end of two
@@ -54,43 +54,57 @@ priv fn letters_door(server: str) -> Option<LettersDoor> {
 /// Whether letters can go there.
 pub fn takes_letters(server: str) -> bool { letters_door(server).is_some() }
 
-/// Hands a letter to Amazon. Gives what was said when it was taken, which is `250 Ok` and the id that Amazon gave it.
-pub fn hand_letter(server: str, password: str, stamp: str, from: str, to: Vec<str>, message: Vec<u8>) -> str
-    needs { Outside } fails { Refusal }
-{
-    // The set and the marks of a letter stand in its own head, and Amazon reads them there.
+/// A letter as it is written into the question that hands it to Amazon: in base64, and with the ends of lines that mail
+/// has. So one with large files lies here once, in a program that has 64 MB for it four times over.
+pub struct RawLetter { priv out: std.bytes.Bytes, priv line: std.bytes.Bytes }
+
+/// Begins a letter of about so many bytes. The set and the marks of it stand in its own head, and Amazon reads them there.
+pub fn RawLetter.begun(from: str, to: Vec<str>, weight: u64) -> RawLetter {
     let addressed = "\"Destination\":{\"ToAddresses\":${std.json.encode(to)}}"
     let about = "{\"FromEmailAddress\":${std.json.encode(from)},$addressed,\"Content\":{\"Raw\":{\"Data\":\""
-    let body = std.bytes.Bytes.with_capacity(about.len() + message.len() * 7 / 5 + 64)
-    body.push_str(about)
-    in_mail_lines(mut body, message)
-    body.push_str("\"}}}")
-    let got = asked_of_amazon(server, password, stamp, "outbound-emails", std.bytes.Bytes.into_vec(move body))?
+    let out = std.bytes.Bytes.with_capacity(about.len() + weight * 4 / 3 + 1_024)
+    out.push_str(about)
+    RawLetter { out, line: std.bytes.Bytes.with_capacity(PACKED_AT_ONCE + 4) }
+}
+
+/// So many bytes are packed in one go. They can be divided by three, or the end would be marked in the middle.
+priv const PACKED_AT_ONCE: u64 = 49_152
+
+pub fn RawLetter.push_str(mut w: RawLetter, text: str) { for c in std.bytes.of_str(text) { w.push_byte(c) } }
+
+pub fn RawLetter.push_byte(mut w: RawLetter, c: u8) {
+    if c == '\r' { return }
+    if c == '\n' { w.adds('\r') }
+    w.adds(c)
+}
+
+priv fn RawLetter.adds(mut w: RawLetter, c: u8) {
+    w.line.push_byte(c)
+    if w.line.len() == PACKED_AT_ONCE { w.packs() }
+}
+
+priv fn RawLetter.packs(mut w: RawLetter) {
+    w.out.push_str(std.enc.base64_str(w.line, .Standard))
+    w.line.clear()
+}
+
+priv fn RawLetter.whole(move w: RawLetter) -> Vec<u8> {
+    w.packs()
+    w.out.push_str("\"}}}")
+    std.bytes.Bytes.into_vec(move w.out)
+}
+
+/// Hands a letter to Amazon. Gives what was said when it was taken, which is `250 Ok` and the id that Amazon gave it.
+pub fn hand_letter(server: str, password: str, stamp: str, move letter: RawLetter) -> str
+    needs { Outside } fails { Refusal }
+{
+    let got = asked_of_amazon(server, password, stamp, "outbound-emails", RawLetter.whole(move letter))?
     if !got.good() { fail refused_letter(got) }
     let taken: Taken = std.json.decode_bytes(got.body) catch { _ => fail Refusal.new(.Unsure, SAID_ELSE) }
     "250 Ok ${taken.message_id}"
 }
 
 priv const SAID_ELSE: str = "Amazon said something else than whether it took the letter."
-
-/// A letter in base64 with the ends of lines that mail has. In parts, so that one with large files does not lie here
-/// four times. A part that can be divided by three ends without a mark of its end.
-priv fn in_mail_lines(mut out: std.bytes.Bytes, message: Vec<u8>) {
-    let line = std.bytes.Bytes.new()
-    for c in message {
-        if c == '\r' { continue }
-        if c == '\n' { line.push_byte('\r') }
-        line.push_byte(c)
-        if line.len() >= 49_152 {
-            let rest = line.len() % 3
-            out.push_str(std.enc.base64_str(line.view_of()[..line.len() - rest], .Standard))
-            let left = std.slice.to_vec(line.view_of()[line.len() - rest..])
-            line.clear()
-            line.push_bytes(left)
-        }
-    }
-    out.push_str(std.enc.base64_str(line, .Standard))
-}
 
 /// Asks Amazon's door for letters something, signed with the key that stands in the address of it.
 priv fn asked_of_amazon(server: str, password: str, stamp: str, what: str, move body: Vec<u8>) -> Got
@@ -101,7 +115,7 @@ priv fn asked_of_amazon(server: str, password: str, stamp: str, what: str, move 
     let place = "https://${door.place}/v2/email/$what"
     let ask = Ask { seconds: 60, ..Ask.post(place, "application/json", move body) }
     let key = AmazonKey { id: door.key, secret: password.clone(), stamp: stamp.clone() }
-    Outside.web(signed(ask, "ses", key)?)?
+    Outside.web(signed(move ask, "ses", key)?)?
 }
 
 /// What Amazon says of one of many letters: the id that it gave it, or why it did not take it.

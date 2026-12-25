@@ -68,13 +68,13 @@ class Program {
       rim_setting: (n, nn, to, room) => { const said = settings[text(n, nn)]; return typeof said === "string" ? give(writes.encode(said), to, room) : NOTHING },
       rim_tell: (from, length) => { this.tells.push(text(from, length)) },
       rim_hang_up: () => { this.hangsUp = true },
-      rim_web: new WebAssembly.Suspending(async (q, qn, to, room) => {
-        const given = at(q, qn).slice(), look = new DataView(given.buffer), end = 12 + look.getUint32(4, true)
-        const [first, ...lines] = reads.decode(given.subarray(12, end)).trimEnd().split("\n"), [method, url] = first.split(" ")
+      rim_web: new WebAssembly.Suspending(async (q, qn, b, bn, to, room) => {
+        const given = at(q, qn).slice(), look = new DataView(given.buffer)
+        const [first, ...lines] = reads.decode(given.subarray(8)).trimEnd().split("\n"), [method, url] = first.split(" ")
         try {
-          const headers = lines.map((line) => line.split(/: (.*)/s, 2)), body = given.length > end ? given.subarray(end) : undefined
+          const headers = lines.map((line) => line.split(/: (.*)/s, 2)), body = bn ? at(b, bn).slice() : undefined
           const got = await (/^https?:/.test(url) ? fetch(url, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(look.getUint32(0, true) * 1000) }) : near(from, method, url, headers, body))
-          const parts = await whole(got, look.getUint32(8, true)), length = give(joined(got.status, parts ? 1 : 0, lined(got.headers)), to, room)
+          const parts = await whole(got, look.getUint32(4, true)), length = give(joined(got.status, parts ? 1 : 0, lined(got.headers)), to, room)
           left.push(parts ?? [])
           return length
         } catch (e) { return refused(e) }

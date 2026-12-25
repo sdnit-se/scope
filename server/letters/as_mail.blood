@@ -2,13 +2,13 @@
 /// as a header or end the letter. It is made outside the object, which never has the bytes of a picture or a file.
 namespace scope.letters
 
-priv fn message(letter: scope.Id, one: Carried, content: Content) -> Vec<u8>
+priv fn message(letter: scope.Id, one: Carried, content: Content, to: Vec<str>) -> scope.RawLetter
     needs { scope.Outside } fails { scope.Refusal }
 {
-    let weight: u64 = 0
+    let weight = content.html.len() + content.text.len()
     for bytes in one.weights { weight += bytes }
-    // In one piece from the beginning, since a letter with files that grows as it is written lies here three times.
-    let out = std.bytes.Bytes.with_capacity((weight + content.html.len() + content.text.len()) * 7 / 5 + 8_192)
+    // In base64 with the ends of its lines, and some room for the heads.
+    let out = scope.RawLetter.begun(postal("sender", one.from)?, to, weight * 137 / 100 + 16_384)
     heads(mut out, letter, one, content)?
     let edge = "_files_$letter"
     if !content.files.is_empty() { begins(mut out, "multipart/mixed", edge) }
@@ -21,15 +21,15 @@ priv fn message(letter: scope.Id, one: Carried, content: Content) -> Vec<u8>
         enclosed(mut out, file.of, file.name, one.weights[content.pictures.len() + i])?
     }
     if !content.files.is_empty() { out.push_str("--$edge--\n") }
-    out.into_vec()
+    out
 }
 
 /// The head of something in several parts, and the edge before the first of them.
-priv fn begins(mut out: std.bytes.Bytes, kind: str, edge: str) {
+priv fn begins(mut out: scope.RawLetter, kind: str, edge: str) {
     out.push_str("Content-Type: $kind; boundary=\"$edge\"\n\n--$edge\n")
 }
 
-priv fn heads(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content: Content) fails { scope.Refusal } {
+priv fn heads(mut out: scope.RawLetter, letter: scope.Id, one: Carried, content: Content) fails { scope.Refusal } {
     let from = postal("sender", one.from)?
     line(mut out, "From", with_name(one.name, from))
     line(mut out, "To", "<${postal("recipient", one.row.recipient)?}>")
@@ -59,7 +59,7 @@ priv fn heads(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content:
 }
 
 /// What it says in plain words, and as a page with its pictures when it has one.
-priv fn words(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content: Content)
+priv fn words(mut out: scope.RawLetter, letter: scope.Id, one: Carried, content: Content)
     needs { scope.Outside } fails { scope.Refusal }
 {
     if content.html.is_empty() { part(mut out, "plain", content.text); return }
@@ -84,7 +84,7 @@ priv fn words(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content:
 
 /// One header, on as many lines as it takes. It goes on to the next only between words, and nothing in the value ends
 /// it.
-priv fn line(mut out: std.bytes.Bytes, name: str, value: str) {
+priv fn line(mut out: scope.RawLetter, name: str, value: str) {
     out.push_str("$name:")
     let (at, first): (u64, bool) = (name.len() + 1, true)
     for word in flat(value).split(" ") {
@@ -130,7 +130,7 @@ priv fn with_name(name: str, address: str) -> str {
 }
 
 /// Words or a page. Mail has its own end of a line, also inside base64.
-priv fn part(mut out: std.bytes.Bytes, kind: str, text: str) {
+priv fn part(mut out: scope.RawLetter, kind: str, text: str) {
     out.push_str("Content-Type: text/$kind; charset=utf-8\nContent-Transfer-Encoding: base64\n\n")
     in_lines(mut out, std.bytes.of_str(text.replace("\r\n", "\n").replace("\n", "\r\n")))
 }
@@ -138,7 +138,7 @@ priv fn part(mut out: std.bytes.Bytes, kind: str, text: str) {
 /// As many bytes as one line of base64 holds.
 priv const IN_A_LINE: u64 = 57
 
-priv fn in_lines(mut out: std.bytes.Bytes, bytes: [u8]) {
+priv fn in_lines(mut out: scope.RawLetter, bytes: [u8]) {
     let at: u64 = 0
     while at < bytes.len() {
         let end = std.num.min(at + IN_A_LINE, bytes.len())
@@ -149,7 +149,7 @@ priv fn in_lines(mut out: std.bytes.Bytes, bytes: [u8]) {
 }
 
 /// The bytes of a picture or a file, which come in parts from where they lie. With a part missing nothing goes.
-priv fn enclosed(mut out: std.bytes.Bytes, of: scope.Id, name: str, weight: u64)
+priv fn enclosed(mut out: scope.RawLetter, of: scope.Id, name: str, weight: u64)
     needs { scope.Outside } fails { scope.Refusal }
 {
     let (rest, came): (Vec<u8>, u64) = ([], 0)

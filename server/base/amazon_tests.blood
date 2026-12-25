@@ -9,7 +9,9 @@ priv fn stamp_in(minutes: i64) -> str needs { std.sys.Clock } { std.time.format_
 priv const PLAIN: str = "From: crm@scope.example.test\nSubject: Hi\n\n.dot\nlast\n"
 
 priv fn over_the_web(stamp: str, password: str = "queue-secret", from: str = "crm@scope.example.test", message: str = PLAIN) -> str needs { Outside } {
-    hand_letter(BY_WEB, password, stamp, from, ["kim@kund.example.test", "copy@scope.example.test"], std.bytes.of_str(message)) catch { e => said_no(e) }
+    let letter = RawLetter.begun(from, ["kim@kund.example.test", "copy@scope.example.test"], message.len())
+    letter.push_str(message)
+    hand_letter(BY_WEB, password, stamp, move letter) catch { e => said_no(e) }
 }
 
 test "a letter goes to Amazon over the web, and only what is wrong with it is a no for good" {
@@ -30,7 +32,8 @@ test "a letter goes to Amazon over the web, and only what is wrong with it is a 
             assert over_the_web(now).starts_with(comes)
         }
         for door in ["https://email.eu-north-1.amazonaws.com", "https://KEY@localhost", "smtps://u@mail.example.test:465", ""] {
-            assert !takes_letters(door) && (try hand_letter(door, "", now, "a@b.test", ["a@b.test"], [])) is .Err(e) && e.code is .Unset
+            let letter = RawLetter.begun("a@b.test", ["a@b.test"], 0)
+            assert !takes_letters(door) && (try hand_letter(door, "", now, move letter)) is .Err(e) && e.code is .Unset
         }
     }
 }

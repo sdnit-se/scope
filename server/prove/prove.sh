@@ -42,4 +42,3 @@ if [ "${1:-}" = letters ]; then set --; else
 first=$((RANDOM % ($(nproc) > 4 ? $(nproc) - 3 : 1)))
 taskset --cpu-list $first-$((first + 3)) bun prove/prove.ts "$@"
 fi
-if [ $# = 0 ]; then cd ..; ./try program stand "$WORK/stand"; bun server/letters/prove.ts; fi

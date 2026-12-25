@@ -9,7 +9,7 @@ pub shareable extern service Rim {
     priv fn size() -> f64 = "rim_size"
     priv fn unseal(key: [u8], nonce: [u8], at: [u8], sealed: [u8], mut into: [u8]) -> i32 = "rim_unseal"
     /// Whoever calls these two stands still until the world has answered.
-    priv fn web(request: [u8], mut into: [u8]) -> i32 = "rim_web"
+    priv fn web(request: [u8], body: [u8], mut into: [u8]) -> i32 = "rim_web"
     priv fn rest(milliseconds: f64) = "rim_rest"
 
     priv fn left() -> i32 = "rim_left"
@@ -188,7 +188,8 @@ pub layer Windows.Object: host.Windows needs { Rim } {
 pub layer Web.Object: host.Web needs { Rim, std.Log } {
     fn ask(request: host.Request) -> host.Response fails { host.Lost } {
         let room: Vec<u8> = Vec.filled(ROOM, 0)
-        let length = Rim.web(asked(request), mut room.items.slice_mut(0, ROOM))
+        // The body is taken from where it lies, since a large one has no room here twice.
+        let length = Rim.web(asked(request), request.body, mut room.items.slice_mut(0, ROOM))
         if length == REFUSED {
             let why = said()
             std.Log.warn("a server outside gave no whole answer", [.Str("why", why)])
@@ -202,15 +203,13 @@ pub layer Web.Object: host.Web needs { Rim, std.Log } {
     fn rest(milliseconds: u64) { Rim.rest(milliseconds.to_f64()) }
 }
 
-/// `GET https://..` and the headers as lines, then the body. Before them stand the seconds, the length of the lines, and how much may come back.
+/// `GET https://..` and the headers as lines. Before them stand the seconds and how much may come back.
 priv fn asked(request: host.Request) -> std.bytes.Bytes {
     let head = "${request.method} ${request.url}\n${lines_of(request.head)}"
-    let out = std.bytes.Bytes.with_capacity(12 + head.len() + request.body.len())
+    let out = std.bytes.Bytes.with_capacity(8 + head.len())
     out.push_u32_le(request.seconds.to_u32())
-    out.push_u32_le(head.len().to_u32())
     out.push_u32_le(request.most.to_u32())
     out.push_str(head)
-    out.push_bytes(request.body)
     out
 }
 
