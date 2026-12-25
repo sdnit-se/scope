@@ -33,6 +33,8 @@ priv struct Stretch {
     acts: Option<Vec<i64>> = .None,
     /// Which record `on` begins with, since one that is erased has no number any more.
     gone: Option<Id> = .None,
+    /// Only what history tells. Of some records nothing says that they were made, since they were there before it began.
+    told: bool = false,
 }
 
 /// What was written, in the order that it was: `id`, `record`, and `was` of a line, which a record that was made has none of, since its own number says when and by whom.
@@ -42,6 +44,7 @@ priv fn written_in(s: Stretch, limit: u64 = 1_000_000, newest: bool = false) -> 
         let tests: Vec<sql.Query> = [sql"x.id > ${s.after}"]
         if s.before is .Some(n) { tests.push(sql"x.id < $n") }
         if s.on is .Some(all) { tests.push(sql.or_all([sql"x.${sql.ident(record)} IN ($one)" for one in all])) }
+        if s.told && table == "record" { tests.push(sql"NOT EXISTS (SELECT 1 FROM act u WHERE u.id = x.id / $ROOM AND u.stays = 'untold')") }
         let acts = if s.acts is .Some(some) { sql"json_each(${std.json.encode(some)}) y JOIN ${sql.ident(table)} x ON x.id > y.value * $ROOM AND x.id < (y.value + 1) * $ROOM" } else { sql"${sql.ident(table)} x" }
         parts.push(sql"SELECT * FROM (SELECT x.id, x.${sql.ident(record)} AS record, ${sql.frag(was)} AS was FROM $acts WHERE ${sql.and_all(tests)} ORDER BY x.id $order LIMIT $limit)")
     }
@@ -74,7 +77,7 @@ priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = fals
     // A rule and a reason of Scope's own are acts beside that of the call.
     let found: Vec<ALine> = rows(sql"""
         SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
-        FROM (${written_in(which, limit, newest)}) c JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record ORDER BY c.id ${sql.frag(if newest { "DESC" } else { "ASC" })}
+        FROM (${written_in(Stretch { told: true, ..which.clone() }, limit, newest)}) c JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record ORDER BY c.id ${sql.frag(if newest { "DESC" } else { "ASC" })}
         """)?
     let (records, kinds): (Vec<i64>, Vec<str>) = ([], [])
     for one in found { if !records.contains(one.record) { records.push(one.record) }; if !kinds.contains(one.kind) { kinds.push(one.kind.clone()) } }

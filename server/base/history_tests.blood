@@ -84,6 +84,23 @@ priv fn told_as(by: Actor, note: Id) -> str needs { Db, Vault, Outside } fails {
     )
 }
 
+test "of what was there before history began nothing says that it was made, and what came after that is told" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "Old")])]))?
+            assert told_as(sven, note)? == "->Old"
+            // This is how a company that comes over has it.
+            let _ = Db.ask(
+                sql"UPDATE act SET stays = 'untold' WHERE id = (SELECT made FROM record WHERE id = $note)"
+            )?
+            assert told_as(sven, note)? == ""
+            let _ = tried(sven, "change", these_changes([Change.to("note", note, [to("body", "New")])]))?
+            assert told_as(sven, note)? == "Old>New"
+        }
+    }
+}
+
 test "every saving of a text can be taken back for a week, and is then one line for each minute" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

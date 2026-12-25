@@ -249,13 +249,14 @@ const act_of = (call: string | null, at: string, by: string | null, via: string 
   acts.push(act); current = { mark, act, many: 1 }
   return act
 }
-/** An act that nothing in history tells of, such as when somebody brought a record along from an earlier program. */
 const alone = new Map<string, Act>()
 /** A record says in one word through what it was made: the reason that Scope had, or else the agent or key. History knows which of these words are reasons, and
  * the program asks whether it was a release that wrote something, or somebody by hand. */
 const reasons = new Set(["release", ...(await ask("SELECT DISTINCT rule FROM change WHERE rule IS NOT NULL")).map(([one]) => one!)])
 const through = (word: string | null) => (word !== null && reasons.has(word) ? { why: word, via: null } : { why: null, via: word })
-const unsaid = (at: string, by: string | null, via: string | null): Act => { const mark = `${at}|${by}|${via}`; let act = alone.get(mark); if (!act || (act.many ?? 0) >= room - 1) { act = { at, by, ...through(via), acted: false, n: -1, id: 0 }; alone.set(mark, act); acts.push(act) } act.many = (act.many ?? 0) + 1; return act }
+/** An act that nothing in history tells of, such as when somebody brought a record along from an earlier program. `untold` is one that made a record of
+ * which no line says that it was made: the program then tells nobody either. */
+const unsaid = (at: string, by: string | null, via: string | null, stays?: "untold"): Act => { const mark = `${at}|${by}|${via}|${stays}`; let act = alone.get(mark); if (!act || (act.many ?? 0) >= room - 1) { act = { at, by, ...through(via), acted: false, stays, n: -1, id: 0 }; alone.set(mark, act); acts.push(act) } act.many = (act.many ?? 0) + 1; return act }
 for (let after = "0"; ; ) {
   const lines = await ask(`SELECT t.n::text, ${time("at")}, t.call::text, t.by::text, t.via, t.rule, t.acted::text, t.kind, t.record::text, t.was::text, t.now::text FROM change t WHERE t.n > ${after} ORDER BY t.n LIMIT 20000`)
   for (const [n, at, call, by, via, rule, acted, kind, record, was, now_] of lines) {
@@ -290,7 +291,7 @@ for (const it of records.values()) {
   const by_it = first && first.act.by === it.madeBy && (first.act.why ?? first.act.via) === it.madeVia && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
   // Nothing was changed before it was made, whatever a clock said, or history would be told in another order.
   const earliest = it.lines[0]?.act.at
-  it.made = by_it ? first!.act : unsaid(earliest !== undefined && earliest < it.madeAt ? earliest : it.madeAt, it.madeBy, it.madeVia)
+  it.made = by_it ? first!.act : unsaid(earliest !== undefined && earliest < it.madeAt ? earliest : it.madeAt, it.madeBy, it.madeVia, first ? undefined : "untold")
   const last = it.lines.findLast((one) => !one.rule && one.act.at === it.changedAt)
   it.changed = last?.act ?? (it.changedAt === null || near(it.changedAt, it.madeAt) ? it.made : unsaid(it.changedAt, it.changedBy, it.changedVia))
   if (it.trashedAt) it.trashed = it.lines.findLast((one) => one.now.trashed_at)?.act ?? unsaid(it.trashedAt, it.changedBy, it.changedVia)
@@ -310,7 +311,7 @@ in_order()
 for (const it of records.values()) {
   const first = it.lines[0]?.act
   if (!first || it.made!.id <= first.id) continue
-  const made: Act = { at: it.madeAt < first.at ? it.madeAt : first.at, by: it.madeBy, ...through(it.madeVia), acted: false, n: first.n - 0.75, id: 0 }
+  const made: Act = { at: it.madeAt < first.at ? it.madeAt : first.at, by: it.madeBy, ...through(it.madeVia), acted: false, stays: it.made!.stays, n: first.n - 0.75, id: 0 }
   if (it.changed === it.made) it.changed = made
   it.made = made; acts.push(made)
 }
@@ -606,10 +607,13 @@ for (const [kind, all] of plan) {
 {
   const lines = new Map<string, { id: number; was: string | null; at: string; by: string | null; via: string | null; why: string | null; acted: number; call: string | null }[]>()
   for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, a.acted, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${each ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
-  let last = 0, made = 0
+  let last = 0, made = 0, untold = 0
+  const silent = new Set(now.query<{ uid: string }, []>("SELECT r.uid FROM record r JOIN act a ON a.id = r.made WHERE a.stays = 'untold'").all().map((one) => one.uid))
   for (const it of records.values()) {
     const state = { ...(states.get(it.uid) ?? {}) }, tell = telling(it)
     for (const name of Object.keys(state)) state[name] = tell(name, state[name])
+    if (it.lines.every((one) => one.was !== null) !== silent.has(it.uid)) wrong.push(`${it.kind} ${it.uid}: that it was made is told ${silent.has(it.uid) ? "there and not here" : "here and not there"}`)
+    if (silent.has(it.uid)) untold++
     const mine = (lines.get(it.uid) ?? []).toReversed(), theirs = it.lines.toReversed()
     let i = 0
     for (const line of theirs) {
@@ -629,7 +633,7 @@ for (const [kind, all] of plan) {
       if (one.at !== hand.at || one.by !== by || one.via !== hand.via || one.why !== hand.why || !!one.acted !== line.acted || one.call !== ((hand.first ?? hand).uid ?? null)) wrong.push(`${at}: another hand, ${JSON.stringify([hand.at, by, hand.via, hand.why])} there and ${JSON.stringify([one.at, one.by, one.via, one.why])} here`)
     }
   }
-  step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}${made ? `. Of ${made} records the first line said something else about their making than they do themselves, and what they say stands` : ""}`)
+  step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}${made ? `. Of ${made} records the first line said something else about their making than they do themselves, and what they say stands` : ""}${untold ? `. Of ${untold} nothing says that they were made, there and here` : ""}`)
 }
 if (each) { const { n } = now.query<{ n: number }, []>("SELECT count(*) AS n FROM change WHERE id < record").get()!; if (n) wrong.push(`${n} lines of history stand before the making of what they are about`) }
 for (const [uid] of erased) if (!records.has(uid) && !now.query("SELECT 1 FROM erased WHERE uid = ?").get(uid)) wrong.push(`${uid} was erased, and nothing says so here`)
