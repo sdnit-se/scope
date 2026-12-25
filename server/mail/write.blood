@@ -507,13 +507,15 @@ priv fn keep(one: Going, end: Ended) -> scope.Nothing needs { scope.Records } fa
     let .Some(there) = found else { return scope.Nothing {} }
     let set: Vec<(str, std.json.Value)> = [scope.to("went", end.went), scope.to("went_why", end.why)]
     match end.went {
-        "sent" => for field in ["mailed_at", "happened"] { set.push(scope.to(field, scope.moment())) },
+        "sent" => {
+            for field in ["mailed_at", "happened"] { set.push(scope.to(field, scope.moment())) }
+            set.append_move(known_by(one.note, end.id)?)
+        },
         "not_sent" => set.push(scope.to("heading", not_sent(there.name))),
         _ => (),
     }
     let _ = scope.Records.put([scope.Change.to("note", one.note, set)])?
-    if end.went != "sent" { return scope.Nothing {} }
-    if end.id.is_empty() { find_later(one.note, end.gmail)? } else { named(one.note, end.id)? }
+    if end.went == "sent" && end.id.is_empty() { find_later(one.note, end.gmail)? }
     scope.Nothing {}
 }
 
@@ -525,17 +527,19 @@ priv fn not_sent(heading: str) -> str {
     if heading.starts_with("Email: ") { "Email (not sent): ${heading[7..]}" } else { heading.clone() }
 }
 
-/// Gives a mail that was sent the id that Gmail gave it. When somebody has kept the same mail already that one has it,
-/// and this stays without.
-priv fn named(note: scope.Id, id: str) needs { scope.Records } fails { scope.Refusal } {
+/// What the note of a mail that was sent is given with the id that Gmail gave that. When somebody has kept the same mail
+/// already that one has it, and this stays without.
+priv fn known_by(note: scope.Id, id: str) -> Vec<(str, std.json.Value)>
+    needs { scope.Records } fails { scope.Refusal }
+{
     let found: Option<Named> = scope.known_one(sql"""
         SELECT coalesce(thread_id, '') AS name FROM note_mail WHERE id = $note AND message_id IS NULL
         """)?
-    let .Some(thread) = found else { return }
-    if kept_before(id)?.is_some() { return }
+    let .Some(thread) = found else { return [] }
+    if id.is_empty() || kept_before(id)?.is_some() { return [] }
     let set: Vec<(str, std.json.Value)> = [scope.to("message_id", id)]
     if thread.name.is_empty() { set.push(scope.to("thread_id", id)) }
-    let _ = scope.Records.put([scope.Change.to("note", note, set)])?
+    set
 }
 
 // ── When nobody knows ──
@@ -631,7 +635,9 @@ priv fn look(one: Sought) -> Named needs { scope.Outside, scope.Vault } fails { 
 }
 
 priv fn sought(one: Sought, id: Named) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let set = known_by(one.ask.note, id.name)?
+    if set.is_empty() { return scope.Nothing {} }
     scope.Records.acting("mail-found")?
-    if !id.name.is_empty() { named(one.ask.note, id.name)? }
+    let _ = scope.Records.put([scope.Change.to("note", one.ask.note, set)])?
     scope.Nothing {}
 }
