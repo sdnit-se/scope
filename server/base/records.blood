@@ -194,6 +194,8 @@ priv struct Work {
     reach: Reach,
     /// The operations that can be left to be done, with a space around each.
     leaves: str = "",
+    /// Those of them that are done again by themselves when they are lost.
+    harmless: str = "",
     rule: Option<str>,
     /// Whether Scope does this for a reason of its own, and not because a rule follows from what somebody wrote.
     acted: bool = false,
@@ -217,7 +219,11 @@ priv fn hand(w: Work) -> Actor { if w.rule.is_some() { Actor.scope() } else { w.
 
 priv fn worked(book: Book, by: Actor, id: Option<Id>) -> Work needs { Vault } {
     let call = id ?? drawn_id()
-    Work { by: by.clone(), call, home: book.address.clone(), reach: book.reach.clone(), leaves: " ${std.text.join([one.name.clone() for one in book.does if !(one.how is .Reads)], " ")} ", rule: .None }
+    Work {
+        by: by.clone(), call, home: book.address.clone(), reach: book.reach.clone(), rule: .None,
+        leaves: " ${std.text.join([one.name.clone() for one in book.does if !(one.how is .Reads)], " ")} ",
+        harmless: " ${std.text.join([one.name.clone() for one in book.does if one.harmless], " ")} ",
+    }
 }
 
 /// There is one of these for all that is done, and it asks where the work is. With another layer for what is on its way out, Blood would make all of
@@ -241,7 +247,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     }
     fn erase(id: Id) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, [id]) })? }
     fn erase_all(ids: Vec<Id>) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, ids) })? }
-    fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { taken_back(at_home()?, calls)? }
+    fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls) })? }
     fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
     fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
         if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }
