@@ -76,14 +76,19 @@ pub fn World.resend_answers(w: World, asked: Asked, now: i64) -> Answer {
 
 pub fn World.download_mark(w: World, id: str, until: i64) -> str { std.enc.hex_str(std.crypto.hmac_sha256(w.setup.resend.key, "$id $until")) }
 
-/// The whole message, for whoever has the address. It needs no key and does not work for long.
+/// The whole message, or the piece of it that is asked for, for whoever has the address. It needs no key and does not work for long.
 pub fn World.hands_message(w: World, asked: Asked, now: i64) -> Answer {
     let id = asked.path.split("/").get(1) ?? ""
     let until = std.num.parse_i64(asked.said("expires")) ?? 0
     let found = w.resend.mails.find_index({ one => one.id == id })
     if now > until || asked.said("signature") != w.download_mark(id, until) { return answer(403, "application/xml", "<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>") }
     let .Some(i) = found else { return answer(404, "application/xml", "<Error><Code>NoSuchKey</Code></Error>") }
-    Answer { body: w.resend.mails[i].raw.clone(), ..answer(200, "message/rfc822", "") }
+    let raw: view Vec<u8> = w.resend.mails[i].raw
+    let .Satisfied(some) = http.parse_byte_range(asked.line("range"), raw.len()) else {
+        return Answer { body: raw.to_owned(), ..answer(200, "message/rfc822", "") }
+    }
+    let piece = std.slice.to_vec(raw.view_of()[some.start..some.end])
+    Answer { body: piece, ..answer(206, "message/rfc822", "") }.with("Content-Range", "bytes ${some.start}-${some.end - 1}/${raw.len()}")
 }
 
 /// Something that goes out from here: a POST to Scope.

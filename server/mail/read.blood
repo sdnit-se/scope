@@ -30,8 +30,9 @@ pub struct Message {
     pub files: Vec<Enclosed>,
 }
 
-/// A part of a mail, or all of it. `body` is without its transfer encoding, and empty for a file that Gmail keeps
-/// apart. `from` and `to` are where it stands in the source, before that encoding was taken off.
+/// A part of a mail, or all of it. `body` is what stands in it without its transfer encoding: of a text as much as is
+/// read, and of a file as much as tells what it is, since a mail with all its files would not find room here twice.
+/// `bytes` is how large all of it is, `from` and `to` are where it stands in the source, and `read_on` reads it.
 pub struct Part {
     pub heads: Vec<scope.Header>, pub kind: str, pub body: Vec<u8>, pub bytes: u64, pub parts: Vec<Part>,
     pub from: u64 = 0, pub to: u64 = 0,
@@ -41,30 +42,65 @@ pub struct Part {
 priv const DEEPEST: u64 = 8
 priv const MOST_PARTS: u64 = 200
 priv const MOST_TEXT: u64 = 1_000_000
+/// So much of a file tells what it is.
+priv const BEGINS: u64 = 1_024
 
 // ── The source ──
 
-/// `before` is how much of the whole mail stands before it.
-pub fn part_of(source: [u8], depth: u64 = 0, before: u64 = 0) -> Part {
-    let (heads, start) = heads_of(source)
-    let whole = head_in(heads, "content-type")
+pub fn part_of(source: [u8]) -> Part {
+    let room = MOST_TEXT
+    part_in(source, 0, source.len(), 0, mut room)
+}
+
+/// What stands between two places in the source. `room` is for how much more text there is room.
+priv fn part_in(source: [u8], from: u64, to: u64, depth: u64, mut room: u64) -> Part {
+    let (heads, head) = heads_of(source[from..to])
+    let (whole, start) = (head_in(heads, "content-type"), from + head)
     let kind = whole.split(";")[0].trim().lower()
     let mark = asked_of(whole, "boundary")
     if kind.starts_with("multipart/") && !mark.is_empty() && depth < DEEPEST {
-        let parts: Vec<Part> = []
-        for (from, to) in between(source[start..], "--$mark") {
-            parts.push(part_of(source[start + from..start + to], depth + 1, before + start + from))
-        }
+        let places = between(source[start..to], "--$mark")
+        let parts = [part_in(source, start + a, start + b, depth + 1, mut room) for (a, b) in places]
         return Part { heads, kind, body: [], bytes: 0, parts }
     }
-    let body = match head_in(heads, "content-transfer-encoding").trim().lower() {
-        "base64" => from_base64(source[start..]),
-        "quoted-printable" => from_quoted(source[start..], false),
-        _ => std.slice.to_vec(source[start..]),
-    }
-    let bytes = body.len()
     if kind.is_empty() { kind = "text/plain" }
-    Part { heads, kind, body, bytes, parts: [], from: before + start, to: before + source.len() }
+    let part = Part { heads, kind, body: [], bytes: 0, parts: [], from: start, to }
+    let is_text = !is_file(part) && !part.kind.starts_with("multipart/")
+    // One more than there is room for, so that whoever reads it sees that there is more.
+    let most = if is_text { room + 1 } else { BEGINS }
+    let (at, piece): (u64, Vec<u8>) = (start, [])
+    while read_on(source, part, mut at, mut piece) {
+        let fits = std.num.min(piece.len(), most - part.body.len())
+        part.body.append_copy(std.slice.to_vec(piece.view_of()[..fits]))
+        part.bytes += piece.len()
+        piece.clear()
+    }
+    if is_text { room -= std.num.min(room, part.bytes) }
+    part
+}
+
+/// How much of the source is read at once. In base64 four signs belong together.
+priv const PIECE: u64 = 65_536
+
+/// Reads on in a part from `at`, a piece at a time, and says whether there was more.
+pub fn read_on(source: [u8], part: Part, mut at: u64, mut out: Vec<u8>) -> bool {
+    if at >= part.to { return false }
+    let (from, how) = (at, head_in(part.heads, "content-transfer-encoding").trim().lower())
+    if how == "base64" {
+        let signs: Vec<u8> = []
+        while at < part.to && signs.len() < PIECE {
+            if in_base64(source[at]) is .Some(sign) { signs.push(sign) }
+            at += 1
+        }
+        out.append_move(bytes_of(signs))
+        return true
+    }
+    at = std.num.min(at + PIECE, part.to)
+    if how != "quoted-printable" { out.append_copy(std.slice.to_vec(source[from..at])); return true }
+    // Three signs that stand for one are not cut.
+    if at < part.to { if source[at - 1] == '=' { at -= 1 } else if source[at - 2] == '=' { at -= 2 } }
+    out.append_move(from_quoted(source[from..at], false))
+    true
 }
 
 /// The header lines, those that were folded made whole, and where the body begins.
@@ -181,17 +217,24 @@ priv fn between(body: [u8], mark: str) -> Vec<(u64, u64)> {
 }
 
 pub fn from_base64(text: [u8]) -> Vec<u8> {
-    let plain: Vec<u8> = []
-    for c in text {
-        match c {
-            '-' => plain.push('+'),
-            '_' => plain.push('/'),
-            _ => if std.text.is_ascii_alnum(c) || c is '+' | '/' { plain.push(c) },
-        }
+    let signs: Vec<u8> = []
+    for c in text { if in_base64(c) is .Some(sign) { signs.push(sign) } }
+    bytes_of(signs)
+}
+
+/// A sign of base64, or nothing for what only stands between them. On the web two of them are others.
+priv fn in_base64(c: u8) -> Option<u8> {
+    match c {
+        '-' => .Some('+'),
+        '_' => .Some('/'),
+        _ => if std.text.is_ascii_alnum(c) || c is '+' | '/' { .Some(c) } else { .None },
     }
-    // One letter alone at the end says nothing.
-    if plain.len() % 4 == 1 { plain.truncate(plain.len() - 1) }
-    std.enc.base64_decode_vec_with(plain, .StandardNoPad, .Lenient) ?? []
+}
+
+priv fn bytes_of(move signs: Vec<u8>) -> Vec<u8> {
+    // One alone at the end says nothing.
+    if signs.len() % 4 == 1 { signs.truncate(signs.len() - 1) }
+    std.enc.base64_decode_vec_with(signs, .StandardNoPad, .Lenient) ?? []
 }
 
 /// Quoted-printable. In a header `_` is a space.

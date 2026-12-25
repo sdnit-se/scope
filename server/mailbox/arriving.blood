@@ -192,8 +192,7 @@ priv fn fetch_mail(ask: Asked) -> Option<Fetched> needs { scope.Outside, scope.V
     let text = std.text.from_utf8_lossy(said.body)
     let one: AtResend = std.json.decode(text) catch { _ => fail busy("Resend gave no mail that can be read.") }
     let .Some(source) = one.raw else { fail busy("Resend does not say where the mail is.") }
-    let whole = scope.Outside.web(scope.Ask.get(source.download_url))?
-    if whole.status == 413 {
+    let .Some(whole) = whole_mail(source.download_url)? else {
         // One that is too large is made of what Resend says of it, which is all but its files.
         let told: Outline = std.json.decode(text) catch { _ => fail busy("Resend gave no mail that can be read.") }
         let left_out = [file.filename.clone() ?? "unnamed" for file in told.attachments ?? []]
@@ -201,16 +200,39 @@ priv fn fetch_mail(ask: Asked) -> Option<Fetched> needs { scope.Outside, scope.V
         let mail = read(scope.mail.part_of(told.written()))?
         return .Some(Fetched { came: one.created_at.clone(), mail, files: [], left_out })
     }
-    if !whole.good() { fail busy("Resend answers ${whole.status} when a mail is fetched.") }
-    let parts = scope.mail.part_of(whole.body)
+    let parts = scope.mail.part_of(whole)
     let mail = read(parts)?
-    let files: Vec<Put> = []
     // A copy of our own reply has its files on the reply.
     if !mail.marks.is_empty() || ask.full || mail.writers().any({ writer => ask.much.contains(writer) }) {
-        return .Some(Fetched { came: one.created_at.clone(), mail, files, left_out: file_names(parts) })
+        return .Some(Fetched { came: one.created_at.clone(), mail, files: [], left_out: file_names(parts) })
     }
-    put_away(whole.body, parts, mail.subject, ask.files, mut files)?
+    let files = put_away(whole, parts, mail.subject, ask.files)?
     .Some(Fetched { came: one.created_at.clone(), mail, files, left_out: [] })
+}
+
+/// How large a mail may be, with its files in it as they are written. Most servers take no more than 25 to 40 MB. The
+/// program has 64 for all that it does.
+priv const LARGEST: u64 = 41_943_040
+/// How much of it is asked for at once. An answer lies beside the program before it is in it.
+priv const AT_ONCE: u64 = 4_194_304
+
+/// All of a mail, or nothing when it is too large.
+priv fn whole_mail(url: str) -> Option<Vec<u8>> needs { scope.Outside } fails { scope.Refusal } {
+    let out: Vec<u8> = []
+    loop {
+        let range = scope.Header { name: "range", value: "bytes=${out.len()}-${out.len() + AT_ONCE - 1}" }
+        let got = scope.Outside.web(scope.Ask { most: LARGEST, ..scope.Ask.get(url, [range]) })?
+        if got.status == 413 { return .None }
+        if !got.good() { fail busy("Resend answers ${got.status} when a mail is fetched.") }
+        // Whoever knows no such question answers with all of it.
+        if got.status != 206 { return .Some(got.body) }
+        let size = std.num.parse_u64((got.header("content-range") ?? "").split("/").get(1) ?? "") ?? 0
+        if size > LARGEST { return .None }
+        if out.is_empty() { out.reserve(size) }
+        out.append_copy(got.body)
+        if out.len() == size { return .Some(out) }
+        if got.body.is_empty() || out.len() > size { fail busy("Resend gave no whole mail.") }
+    }
 }
 
 /// What Resend says of a mail beside where all of it is.
@@ -342,45 +364,70 @@ priv fn bounded(name: str) -> str {
 
 /// Puts away the files that a person would see on it, and then the mail itself with what its page looked like, and
 /// without those files.
-priv fn put_away(source: Vec<u8>, whole: scope.mail.Part, subject: str, ids: Vec<scope.Id>, mut files: Vec<Put>)
+priv fn put_away(source: [u8], whole: scope.mail.Part, subject: str, ids: Vec<scope.Id>) -> Vec<Put>
     needs { scope.Outside } fails { scope.Refusal }
 {
-    let (apart, rest, from): (Vec<(u64, u64)>, std.bytes.Bytes, u64) = ([], std.bytes.Bytes.new(), 0)
-    each_file(whole, ids, mut files, mut apart)?
+    let (files, apart): (Vec<Put>, Vec<(u64, u64)>) = ([], [])
+    each_file(source, whole, ids, mut files, mut apart)?
+    let (rest, from) = (Putting.new(ids[0]), 0u64)
     for (start, end) in apart {
-        rest.push_bytes(source.view_of()[from..start])
+        rest.takes(source[from..start])?
         from = end
     }
-    rest.push_bytes(source.view_of()[from..])
+    rest.takes(source[from..])?
     let called = if subject.is_empty() { "mail" } else { scope.shortly(subject).replace("/", "-") }
-    put(ids[0], "$called.eml", "message/rfc822", rest.view_of(), mut files)?
+    rest.ends("$called.eml", "message/rfc822", mut files)?
+    files
 }
 
 /// `apart` gets where they stand in the source.
-priv fn each_file(part: scope.mail.Part, ids: Vec<scope.Id>, mut files: Vec<Put>, mut apart: Vec<(u64, u64)>)
-    needs { scope.Outside } fails { scope.Refusal }
-{
-    for one in part.parts { each_file(one, ids, mut files, mut apart)? }
+priv fn each_file(
+    source: [u8], part: scope.mail.Part, ids: Vec<scope.Id>, mut files: Vec<Put>, mut apart: Vec<(u64, u64)>
+) needs { scope.Outside } fails { scope.Refusal } {
+    for one in part.parts { each_file(source, one, ids, mut files, mut apart)? }
     let .Some(name) = scope.mail.name_of(part) else { return }
     if apart.len() == MOST_FILES { return }
     // What it is goes by its bytes, and not by what somebody has written beside it. A mail that was enclosed is a file
     // like the others.
-    let first = std.slice.to_vec(part.body.view_of()[..std.num.min(1_024, part.body.len())])
-    let type = scope.files.what_it_is(name, first) ?? ""
+    let type = scope.files.what_it_is(name, part.body) ?? ""
     if type is "" | "message/rfc822" { type = "application/octet-stream" }
     apart.push((part.from, part.to))
-    put(ids[apart.len()], bounded(name), type, part.body.view_of(), mut files)?
+    let (it, at, piece): (Putting, u64, Vec<u8>) = (Putting.new(ids[apart.len()]), part.from, [])
+    while scope.mail.read_on(source, part, mut at, mut piece) {
+        it.takes(piece)?
+        piece.clear()
+    }
+    it.ends(bounded(name), type, mut files)?
 }
 
-priv fn put(id: scope.Id, name: str, type: str, bytes: [u8], mut files: Vec<Put>)
+/// A file on its way to where files lie. No more of it is held here than the part that goes next.
+priv struct Putting { id: scope.Id, part: Vec<u8>, gone: u64 }
+
+priv fn Putting.new(id: scope.Id) -> Putting { Putting { id, part: [], gone: 0 } }
+
+priv fn Putting.takes(mut p: Putting, bytes: [u8]) needs { scope.Outside } fails { scope.Refusal } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(bytes.len(), at + scope.PART_OF_FILE - p.part.len())
+        p.part.append_copy(std.slice.to_vec(bytes[at..end]))
+        at = end
+        if p.part.len() == scope.PART_OF_FILE { p.goes()? }
+    }
+}
+
+priv fn Putting.goes(mut p: Putting) needs { scope.Outside } fails { scope.Refusal } {
+    if p.part.is_empty() { return }
+    scope.Outside.keep_part(p.id, p.gone / scope.PART_OF_FILE, p.part)?
+    p.gone += p.part.len()
+    p.part.clear()
+}
+
+/// One with nothing in it is none.
+priv fn Putting.ends(mut p: Putting, name: str, type: str, mut files: Vec<Put>)
     needs { scope.Outside } fails { scope.Refusal }
 {
-    if bytes.is_empty() { return }
-    for n in 0..scope.parts_of(bytes.len()) {
-        let (from, to) = (n * scope.PART_OF_FILE, std.num.min((n + 1) * scope.PART_OF_FILE, bytes.len()))
-        scope.Outside.keep_part(id, n, std.slice.to_vec(bytes[from..to]))?
-    }
-    files.push(Put { id, name: name.clone(), type: type.clone(), size: bytes.len() })
+    p.goes()?
+    if p.gone > 0 { files.push(Put { id: p.id, name: name.clone(), type: type.clone(), size: p.gone }) }
 }
 
 // ── It is kept ──

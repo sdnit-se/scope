@@ -342,3 +342,40 @@ test "parts whose marks begin alike are told apart" {
     std.test.assert_msg(one.text == "--bold words\n\nAnd the end.", one.text)
     assert one.files.len() == 1 && one.files[0].name == "offer.pdf"
 }
+
+test "all of a file is read a piece at a time, however it is written and wherever a piece ends" {
+    let (file, quoted, lines): (Vec<u8>, str, str) = ([], "", "")
+    for i in 0u64..150_000 {
+        let c = ((i * 7_919 >> 5) % 256).to_u8()
+        file.push(c)
+        quoted.push("=${std.enc.hex_str([c]).upper()}")
+        if i % 25 == 24 { quoted.push("=\r\n") }
+    }
+    let signs = std.enc.base64_str(file, .Standard)
+    // Not every program writes lines of 76, and 65 signs are no whole number of bytes.
+    for i in 0..signs.len() / 65 + 1 { lines.push("${signs[i * 65..std.num.min(signs.len(), (i + 1) * 65)]}\r\n") }
+    for (how, written) in [("base64", lines), ("quoted-printable", quoted)] {
+        let heads = "From: kim@example.test\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: $how\r\n"
+        let source = std.bytes.of_str("$heads\r\n$written")
+        let part = part_of(source)
+        let (at, all, piece): (u64, Vec<u8>, Vec<u8>) = (part.from, [], [])
+        while read_on(source, part, mut at, mut piece) {
+            assert piece.len() <= 65_536
+            all.append_copy(piece)
+            piece.clear()
+        }
+        std.test.assert_msg(all == file, "$how: ${all.len()}")
+        assert part.bytes == file.len() && part.body.len() == 1_024
+    }
+}
+
+test "no more of the texts in a mail is held than is read, and none ends within a letter" {
+    let source = "From: kim@example.test\nContent-Type: multipart/mixed; boundary=b\n"
+    for _ in 0..3 { source.push("\n--b\nContent-Type: text/plain; charset=utf-8\n\n${"aåb".repeat(100_001)}") }
+    let whole = part_of(std.bytes.of_str("$source\n--b--\n"))
+    let held: u64 = 0
+    for one in whole.parts { held += one.body.len() }
+    std.test.assert_msg(held <= 1_000_001, "$held")
+    let mail = message_of(whole) ?? fail NotFound {}
+    assert mail.text.len() > 999_990 && !mail.text.contains("\u{fffd}")
+}
