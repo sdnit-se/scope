@@ -379,3 +379,12 @@ test "no more of the texts in a mail is held than is read, and none ends within 
     let mail = message_of(whole) ?? fail NotFound {}
     assert mail.text.len() > 999_990 && !mail.text.contains("\u{fffd}")
 }
+
+test "whoever reads a mail that is too long to be read whole is told so" {
+    let picture = "<img src=\"data:image/png;base64,${"A".repeat(1_000_000)}\">"
+    for (shown, more) in [("", ""), (picture, "\n\n[There is more, which was too long to read. All of it is in the original.]")] {
+        let page = "<p>Before</p>$shown<p>After</p>"
+        let one = read("From: kim@example.test\nContent-Type: text/html\n\n$page")?
+        std.test.assert_msg(one.text == if more.is_empty() { "Before\n\nAfter" } else { "Before$more" }, one.text)
+    }
+}

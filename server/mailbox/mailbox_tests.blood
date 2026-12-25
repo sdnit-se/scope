@@ -296,7 +296,7 @@ test "files are kept, a mail without an id is known by its contents, and what a 
                 --b--
 
                 """)
-            let _ = arrives(source)?
+            let first = arrives(source)?
             let _ = arrives(source)?
             let mail = tried(sven, "find", asking("message", r#"{"fields":["body","message_id","subject"]}"#))?
             assert at(mail, "rows.*.subject") == "Råsegno" || at(mail, "rows.*.subject").starts_with("R")
@@ -304,6 +304,11 @@ test "files are kept, a mail without an id is known by its contents, and what a 
             assert at(
                 tried(sven, "find", asking("file", r#"{"fields":["name","type"],"order":["name"]}"#))?, "rows.*.type"
             ) == "application/octet-stream|application/pdf|message/rfc822"
+            assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
+            // One who fetched it so slowly that somebody else has done so meanwhile takes nothing away.
+            let whom: Vec<str> = ["ch_0123456789ab@in.example.test"]
+            leave(sven, "mail.fetch", scope.mailbox.FetchMail { mail: first, to: whom }, "once more")?
+            let _ = worked_off()?
             assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
             // The mail itself is there as it came, but for what is kept beside it.
             let original = bytes_kept(Db.ask(sql"SELECT name FROM file WHERE type = 'message/rfc822'")?)?

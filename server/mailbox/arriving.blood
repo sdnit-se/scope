@@ -499,9 +499,12 @@ priv fn Put.as_change(p: Put, message: scope.Id) -> scope.Change {
 }
 
 
-/// The files have been put away by now, since nobody could know then that they are not wanted.
+/// The files have been put away by now, since nobody could know then that they are not wanted. When this very mail was
+/// fetched twice at the same time, they are those that the first has kept.
 priv fn not_kept(files: Vec<Put>) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
-    scope.files.bytes_go([one.id for one in files])?
+    let all = [one.id for one in files]
+    let kept = [one.id for one in scope.known<scope.One>(sql"SELECT id FROM file_all WHERE id IN ${scope.these(all)}")?]
+    scope.files.bytes_go(all.filter({ id => !kept.contains(id) }))?
     scope.Touched { touched: 0 }
 }
 
