@@ -118,7 +118,7 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
     let record: i64 = decoded(Db.ask(sql"INSERT INTO record (uid, kind, made, changed) VALUES (${"$id"}, ${kind.name}, ${act.id}, ${act.id}) RETURNING id")?)?
     put(kind, record, set, true)?
     if change.trash == .Some(true) { kind.needs("trash")?; thrown(kind, record, act)? }
-    let n: u64 = decoded(Db.ask(sql"INSERT INTO change (act, record) VALUES (${act.id}, $record) RETURNING id")?)?
+    let n: u64 = if w.untold { 0 } else { decoded(Db.ask(sql"INSERT INTO change (act, record) VALUES (${act.id}, $record) RETURNING id")?)? }
     kept_beside(kind, record, .None)?
     seen_after(kind, record)?
     let now = std.json.object()
@@ -192,7 +192,7 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
         if now.keys.len() == 0 { continue }
         count += 1
         let (before, now) = (before.finish(), now.finish())
-        let n: u64 = decoded(Db.ask(sql"INSERT INTO change (act, record, was) VALUES (${act.id}, ${one.id}, ${std.json.encode(before)}) RETURNING id")?)?
+        let n: u64 = if w.untold { 0 } else { decoded(Db.ask(sql"INSERT INTO change (act, record, was) VALUES (${act.id}, ${one.id}, ${std.json.encode(before)}) RETURNING id")?)? }
         if !act.scope { let _ = Db.ask(sql"UPDATE record SET changed = ${act.id} WHERE id = ${one.id}")? }
         kept_beside(kind, one.id, .Some(new))?
         seen_after(kind, one.id)?

@@ -17,6 +17,8 @@ pub service Records {
     fn put(changes: Vec<Change>) -> u64 fails { Refusal };
     /// The same, and with what the caller writes go these fields that only Scope fills in, such as who saved it last: one line of history for both.
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal };
+    /// The same for records that Scope works out and can make anew, such as what a customer was invoiced in a month: no line of history says so, and nothing of it can be taken back.
+    fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal };
     /// Deletes a record and all that was known about it.
     fn erase(id: Id) fails { Refusal };
     /// The same for many, which takes little longer than for one.
@@ -132,6 +134,28 @@ pub fn known_one<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Recor
     (try found.swap_remove(0)).ok()
 }
 
+/// Writes down what is worked out: rows whose fields are the columns of `table`, by the record's number in `id`. One that has nothing but that is taken away.
+pub fn keep<T: std.Json>(table: str, rows: Vec<T>) needs { Records } fails { Refusal } {
+    let (columns, all): (Vec<str>, Vec<Vec<sql.Val>>) = ([], [])
+    for row in rows {
+        let .Object { keys, values } = decoded<std.json.Value>(std.json.encode(row))? else { fail Refusal.broken() }
+        columns = [keys.get(i).clone() for i in 0..keys.len()]
+        let one = [as_kept(values.get(i)) for i in 0..keys.len()]
+        all.push(if one[1..].all({ value => value.is_null() }) { [one[0].clone()] } else { one })
+    }
+    Records.keep(table, columns, all)?
+}
+
+priv fn as_kept(value: std.json.Value) -> sql.Val {
+    match value {
+        .Null => sql.null(),
+        .Str { value: text } => sql.text(text),
+        .Bool { value: yes } => sql.bool(yes),
+        .Number { value: number } => if value.as_i64() is .Some(whole) { sql.int(whole) } else { sql.real(std.num.parse_f64(number.text) ?? 0.0) },
+        _ => sql.text(std.json.encode(value)),
+    }
+}
+
 /// Leaves an operation to be done with this input.
 pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None) needs { Records } fails { Refusal } { Records.leave(does, std.json.encode(input), why, at)? }
 
@@ -169,6 +193,8 @@ priv struct Work {
     side: Side = .Within,
     /// What it is a part of, such as an import in many calls.
     whole: Option<Id> = .None,
+    /// Whether history is told nothing of it.
+    untold: bool = false,
     /// What was refused when this call was done before, halfway through writing.
     unput: Vec<Unput> = [],
     /// Fields that only Scope fills in, and that it fills in beside what the caller writes.
@@ -193,6 +219,10 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn told(ask: Since) -> Vec<Told> fails { Refusal } { recalled(at_home()?.by, ask)? }
     fn kinds() -> Vec<Kind> fails { Refusal } { shapes(at_home()?.by)? }
     fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? } }
+    fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
+        let w = Work { untold: true, ..at_home()? }
+        if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal } {
         let w = Work { ours: ours.clone(), ..at_home()? }
         if !w.free { fail Refusal.new(.Broken, "An operation that is open to everybody fills in nothing for Scope.") }

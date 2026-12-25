@@ -3,9 +3,9 @@ namespace scope.kleer
 
 priv const DAY: str = "2026-12-24"
 
-priv fn company(nr: u64, name: str) -> Company {
+priv fn company(nr: i64, name: str) -> Company {
     let id = scope.Id.parse("00000000-0000-4000-8000-00000000000$nr") ?? company(nr, name).id
-    Company { id, name: name.clone(), customer: .None, said: .None, numbers: ["$nr"], owner: .None }
+    Company { id, nr, name: name.clone(), customer: .None, numbers: ["$nr"], owner: .None }
 }
 
 /// An invoice with one row. `customer` is another than the payer when it went through a broker.
@@ -13,20 +13,25 @@ priv fn invoice(on: str, payer: u64, customer: u64, sum: i64, sells: str = "boat
     Invoice { on: on.clone(), due: "", paid: "", payer, customer, sum, left: 0, unpaid: false, work: true, reference: "", rows: [Row { sells: sells.clone(), sum, worked: .None }] }
 }
 
-/// The figures of company 1 as they would be written, those that say something, without the marks of JSON.
+/// The figures of company 1 as they are told, those that say something, without the marks of JSON.
 priv fn reckoned(invoices: Vec<Invoice>) -> str {
     let companies: Vec<Company> = [company(1, "Kvast"), company(2, "Mäklaren"), company(3, "")]
-    let books = Books { customers: [Named { id: 1, name: "Kvast AB" }, Named { id: 2, name: "M" }, Named { id: 3, name: "Tredje AB" }, Named { id: 4, name: "Okänd" }], invoices: invoices.clone(), unknown: [] }
+    let customers: Vec<Named> = [Named { id: 1, name: "Kvast AB" }, Named { id: 2, name: "M" }, Named { id: 3, name: "Tredje AB" }, Named { id: 4, name: "Okänd" }]
+    let books = Books { customers, invoices: invoices.clone(), unknown: [] }
     let pairs = paired(books, ["", "", "", ""], companies, ["", "", ""])
-    let said = figures(tallied(books, pairs, companies, DAY)[0], pairs.numbers[0], companies[0], DAY)
-    let parts = said.replace("{\"amount\":", "").replace(",\"currency\":\"SEK\"}", "").trim_matches("{}").replace("\"", "").split(",").filter { part => !part.ends_with(":null") }
-    std.text.join(parts, " ")
+    let told: Vec<str> = []
+    for (name, value) in fields_of(figures(1, tallied(books, pairs, companies, DAY)[0], DAY)) {
+        if name == "id" || value.is_null() { continue }
+        let what = if value.get_view("amount") is .Some(sum) { std.json.encode(sum) } else { std.json.encode(value) }
+        told.push("$name:${what.replace("\"", "").replace(",", " ")}")
+    }
+    std.text.join(told, " ")
 }
 
 test "a year, three months and the change since the year before are of what a company bought itself or through somebody" {
     // The month it is does not count among the three, and the trend is held against the same three.
     let bought: Vec<Invoice> = [invoice("2026-12-01", 1, 1, 100_00), invoice("2026-11-30", 1, 1, 200_00), invoice("2026-09-01", 2, 1, 50_50), invoice("2026-08-31", 1, 1, 1_00), invoice("2025-12-31", 1, 1, 7_00), invoice("2025-11-01", 1, 1, 100_00), invoice("2025-09-30", 4, 1, 25_00), invoice("2025-08-01", 1, 1, 3_00)]
-    assert reckoned(bought) == "invoiced_this_year:351.50 invoiced_last_year:135 invoiced_three_months:250.50 trend:1.0 last_invoice:2026-12-01 buys:[boats] invoiced_via:Mäklaren  Okänd"
+    assert reckoned(bought) == "invoiced_this_year:351.5 invoiced_last_year:135 invoiced_three_months:250.5 trend:1.0 last_invoice:2026-12-01 buys:[boats] invoiced_via:Mäklaren  Okänd"
     // Without anything the year before, or with less than nothing, there is no trend.
     assert !reckoned([invoice("2026-11-30", 1, 1, 200_00)]).contains("trend") && !reckoned([invoice("2026-11-30", 1, 1, 200_00), invoice("2025-11-30", 1, 1, -5_00)]).contains("trend")
     assert reckoned([invoice("2026-11-30", 1, 1, 10_00), invoice("2025-11-30", 1, 1, 30_00)]).contains("trend:-0.67")
