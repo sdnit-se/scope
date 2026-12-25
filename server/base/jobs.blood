@@ -39,6 +39,9 @@ priv fn zone_here() -> str needs { Db } fails { Refusal } { let zone = Db.ask(sq
 /// does not answer keeps the others of its kind waiting, and nobody else.
 priv const UNDER_WAY: str = "It has not come to an end."
 
+/// The operations of which one is in hand. Asked by itself, once for each question, since it goes over all that is due later.
+priv const IN_HAND: str = "SELECT does FROM job WHERE due > :now AND trouble = '$UNDER_WAY'"
+
 /// A job in hand, with whoever left it.
 @derive(std.Json, Row)
 priv struct Due {
@@ -53,7 +56,7 @@ priv fn due_taken(book: Book) -> Option<Due> needs { Db } fails { Refusal } {
     let found: Option<Due> = first(sql"""
         SELECT j.uid, j.does, j.input, j.every, j.role, j.tries + 1 AS tries, a.by, a.via FROM job j LEFT JOIN act a ON a.id = j.act
         WHERE j.due <= :now AND j.began IS NULL AND j.does IN ${listed(names)}
-          AND NOT EXISTS (SELECT 1 FROM job x WHERE x.trouble = $UNDER_WAY AND x.due > :now AND x.does = j.does)
+          AND j.does NOT IN (${sql.frag(IN_HAND)})
         ORDER BY j.due, j.id LIMIT 1
         """)?
     let .Some(job) = found else { return .None }
@@ -150,7 +153,7 @@ priv fn nothing_in_hand() -> bool needs { Db } fails { Refusal } {
 priv fn next_due() -> Option<i64> needs { Db } fails { Refusal } {
     let due = Db.ask(sql"""
         SELECT j.due FROM job j WHERE j.due IS NOT NULL AND CASE WHEN j.due > :now THEN j.began IS NULL OR j.trouble = $UNDER_WAY
-            ELSE j.began IS NULL AND NOT EXISTS (SELECT 1 FROM job x WHERE x.due > :now AND x.trouble = $UNDER_WAY AND x.does = j.does) END
+            ELSE j.began IS NULL AND j.does NOT IN (${sql.frag(IN_HAND)}) END
         ORDER BY j.due LIMIT 1
         """)?
     if due.is_empty() { .None } else { .Some(micros_of(due) / 1_000 + 1) }
