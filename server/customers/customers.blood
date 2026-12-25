@@ -2,7 +2,7 @@
 /// stands here is the kinds, the figures and what follows from a change.
 namespace scope.customers
 
-pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     for kind in ["company", "person", "deal"] { b.right("seller", kind, "see make change trash erase") }
     b.right("recruiter", "company", "see")
     b.right("recruiter", "person", "see make change")
@@ -83,8 +83,31 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
     b.rule("won-deal-makes-customer", ["deal"], ["stage"], won)?
     b.rule("a-deal-is-with-the-company-of-its-contact", ["deal"], ["contact"], with_company)?
+    b.once("works out person_email", PERSON_EMAIL)
+    b.rule("whose-an-address-is", ["person"], ["email", "more_emails"], addresses_kept, checks: true)?
     b.works_out("latest", "at TEXT, again TEXT, candidate INTEGER NOT NULL", "The latest that has happened with each contact, company and deal")
     b.rule("the-latest-is-kept", ["about", "note", "task", "person", "deal", "application"], ["item", "target", "trashed_at", "happened", "went", "state", "finished_at", "candidate", "known_as", "sort", "person"], latest_kept, checks: true)?
+}
+
+/// Every address of everybody, so that whoever writes is known by it, and what the address itself has said by its hash.
+priv const PERSON_EMAIL: str = """
+    CREATE TABLE person_email (email TEXT NOT NULL, person INTEGER NOT NULL REFERENCES record ON DELETE CASCADE, hash TEXT NOT NULL, PRIMARY KEY (email, person)) STRICT, WITHOUT ROWID;
+    CREATE INDEX person_email_person ON person_email (person);
+    CREATE INDEX person_email_hash ON person_email (hash);
+    """
+
+@derive(std.Json, scope.Row)
+priv struct Reached { id: i64, email: Option<str>, more_emails: Vec<str> }
+
+priv fn addresses_kept(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let rows: Vec<Vec<sql.Val>> = []
+    for one in scope.known<Reached>(sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN ${scope.these([line.record for line in people])}")? {
+        let all = one.more_emails.clone()
+        if one.email is .Some(first) { all.push(first.clone()) }
+        rows.push([sql.int(one.id)])
+        for email in scope.once_each(all) { rows.push([sql.int(one.id), sql.text(email), sql.text(scope.address_key(email))]) }
+    }
+    scope.Records.keep("person_email", ["person", "email", "hash"], rows)?
 }
 
 /// An address on one line, as somebody would say it.

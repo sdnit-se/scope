@@ -1,9 +1,10 @@
-/// Reading a mail: its source as it was sent, or what Gmail makes of it, into what Scope keeps of one. Whoever writes a mail decides what
-/// stands in it, so nothing here trusts it: what cannot be read is left out, and no part lies deeper than a few others.
+/// Reading a mail: its source as it was sent, or what Gmail makes of it, into what Scope keeps of one. Whoever writes a
+/// mail decides what stands in it, so nothing here trusts it: what cannot be read is left out, and no part lies deeper
+/// than a few others.
 namespace scope.mail
 
 /// Somebody a mail is from or to.
-@derive(Eq, std.Json, scope.Ts)
+@derive(Eq, std.Json, scope.Ts, scope.Row)
 @std.Json(deny_unknown_fields)
 pub struct Person { pub address: str, pub name: str }
 
@@ -29,8 +30,8 @@ pub struct Message {
     pub files: Vec<Enclosed>,
 }
 
-/// A part of a mail, or all of it. `body` is without its transfer encoding, and empty for a file that Gmail keeps apart.
-/// `from` and `to` are where it stands in the source, before that encoding was taken off.
+/// A part of a mail, or all of it. `body` is without its transfer encoding, and empty for a file that Gmail keeps
+/// apart. `from` and `to` are where it stands in the source, before that encoding was taken off.
 pub struct Part { pub heads: Vec<scope.Header>, pub kind: str, pub body: Vec<u8>, pub bytes: u64, pub parts: Vec<Part>, pub from: u64 = 0, pub to: u64 = 0 }
 
 /// How deep parts may lie, how many there may be in one, and how much of its text is read, in bytes.
@@ -89,8 +90,9 @@ pub fn head_in(heads: Vec<scope.Header>, name: str) -> str {
     ""
 }
 
-/// What stands for a name after the first `;` of a header, such as the charset of a text, with or without quotes. A name of a file with other
-/// letters in it may be written as `filename*=utf-8''b%C3%A5t.pdf`, and a long one in pieces, `filename*0="b"; filename*1="oat.pdf"` (RFC 2231).
+/// What stands for a name after the first `;` of a header, such as the charset of a text, with or without quotes. A
+/// name of a file with other letters in it may be written as `filename*=utf-8''b%C3%A5t.pdf`, and a long one in pieces,
+/// `filename*0="b"; filename*1="oat.pdf"` (RFC 2231).
 priv fn asked_of(value: str, name: str) -> str {
     let (all, bytes, letters): (Vec<(str, str)>, Vec<u8>, str) = (settings_in(value), [], "")
     for (key, said) in all { if key == name { return said.clone() } }
@@ -183,15 +185,17 @@ priv fn from_quoted(text: [u8], header: bool) -> Vec<u8> {
     out
 }
 
-/// Text in the letters it was written with. Whatever says it is something else and can be read as UTF-8 is UTF-8, as what Gmail gives is. The
-/// character that says nothing is left out, since PostgreSQL takes no text with it.
+/// Text in the letters it was written with. Whatever says it is something else and can be read as UTF-8 is UTF-8, as
+/// what Gmail gives is. The character that says nothing is left out, since PostgreSQL takes no text with it.
 priv fn words_from(bytes: [u8], letters: str) -> str {
     let text = if std.bytes.is_valid_utf8(bytes) || letters.lower() is "utf-8" | "utf8" { std.text.from_utf8_lossy(bytes) } else { std.text.from_windows_1252(bytes) }
-    // Two others turn what follows round: a file `x[202E]fdp.exe` would be shown as `xexe.pdf`, and an address after a name as another.
+    // Two others turn what follows round: a file `x[202E]fdp.exe` would be shown as `xexe.pdf`, and an address after a
+    // name as another.
     text.replace("\0", "").replace("\u{202d}", "").replace("\u{202e}", "")
 }
 
-/// A header with what is written in other letters made readable: `=?utf-8?B?...?=`. Two of those have nothing between them.
+/// A header with what is written in other letters made readable: `=?utf-8?B?...?=`. Two of those have nothing between
+/// them.
 pub fn readable(value: str) -> str {
     let (out, at, from, before): (str, u64, u64, bool) = ("", 0, 0, false)
     loop {
@@ -382,8 +386,8 @@ priv fn enclosed(part: Part, mut out: Vec<Enclosed>) {
 /// A picture in the page of a mail that is no larger is a logo below somebody's name, and nobody misses it.
 priv const LOGO: u64 = 50_000
 
-/// What a file in a mail is called, or nothing for a part that is none, such as a logo. Apple Mail calls most files `inline`, so that word alone
-/// says little.
+/// What a file in a mail is called, or nothing for a part that is none, such as a logo. Apple Mail calls most files
+/// `inline`, so that word alone says little.
 pub fn name_of(part: Part) -> Option<str> {
     let how = head_in(part.heads, "content-disposition")
     if !is_file(part) || part.kind.starts_with("multipart/") || how.trim().lower().starts_with("inline") && part.kind.starts_with("image/") && !head_in(part.heads, "content-id").is_empty() && part.bytes <= LOGO { return .None }

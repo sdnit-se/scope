@@ -25,7 +25,8 @@ pub service Records {
     /// What the program needs to know, whoever asks: every row of a question, as JSON. `known` and `known_one` read it.
     /// It must not reach an answer unless the caller may see it. The test that looks for leaks calls every operation as every role.
     fn know(read: str, query: sql.Query) -> str fails { Refusal };
-    /// The rows of a table that the book says is worked out, each with its record's id first: what stands there of these records is replaced, and nothing hears of it.
+    /// The rows of a table that the book says is worked out, each with its record's id first: what stands there of these records is replaced, and nothing hears of it. A row
+    /// with the id alone only takes away.
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
     /// What a record is called, for a kind whose name is made in a way of its own.
     fn name(id: Id, name: str) fails { Refusal };
@@ -234,11 +235,11 @@ priv fn apart(w: Work, changes: Vec<Change>) -> u64 needs { Db, Vault, Working }
     written(w, changes) catch { e => { if Db.writes() != from { Working.spoiled(nr, e) }; fail e.clone() } }
 }
 
-/// Replaces what a table that is worked out says of these records.
+/// Replaces what a table that is worked out says of these records, each of which may have several rows there.
 priv fn worked_out(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) needs { Db } fails { Refusal } {
     if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() { fail Refusal.new(.Broken, "$table is no table that is worked out.") }
+    for row in rows { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE ${sql.ident(columns[0])} = ${row[0]}")? }
     for row in rows {
-        let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE id = ${row[0]}")?
         if row.len() > 1 { let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})")? }
     }
 }

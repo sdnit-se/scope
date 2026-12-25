@@ -272,7 +272,10 @@ priv struct Holder { id: Id, trashed: bool }
 /// Refuses a value that another record has, and says which.
 priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails { Refusal } {
     if value == "null" { return }
-    let found: Option<Holder> = first(sql"SELECT t.id, t.trashed <> 0 AS trashed FROM ${kind.rows()} WHERE lower(${field.at()}) = lower(json_extract($value, '$$')) AND r.uid <> ${"$id"} LIMIT 1")?
+    // Asked of the very words that its index has, wherever the field stands.
+    let table = "${kind.name}_all"
+    for one in Db.places() { if one.kind == kind.name && one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
+    let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$')) AND r.uid <> ${"$id"} LIMIT 1")?
     let .Some(holder) = found else { return }
     let what = field.words.lower()
     fail Refusal { code: .Taken, sentence: if holder.trashed { "A record in the trash already has that $what. Take it back instead." } else { "Another record already has that $what." }, field: .Some(field.name.clone()), record: .Some(holder.id) }

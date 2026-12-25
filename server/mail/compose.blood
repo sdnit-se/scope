@@ -1,0 +1,217 @@
+/// The mail itself, as it leaves a colleague's Gmail: their signature there, the page that some mails are, and the
+/// source.
+namespace scope.mail
+
+// ── The signature ──
+
+/// The signature that somebody has in Gmail for an address, which Gmail adds only in its own window.
+priv fn signature(gmail: scope.gmail.Gmail, address: str, text: str) -> Signed needs { scope.Outside } {
+    try {
+        let page = gmail.get<SendAs>("settings/sendAs/${scope.gmail.percent(address)}")?.signature
+        let words = said_on(cleaned(page))
+        if words.is_empty() && !has_picture(page) { return Signed { how: "none" } }
+        if !words.is_empty() && one_line(text).ends_with(one_line(words)) { return Signed { how: "in_text" } }
+        let (pictures, names): (Vec<Inside>, Vec<(str, str)>) = ([], [])
+        for src in private_pictures(page) {
+            let picture = if names.len() == 5 { Option<Inside>.None } else { picture(gmail, src) }
+            let .Some(one) = picture else { return Signed { how: "no_picture" } }
+            names.push((src.clone(), "cid:${one.cid}"))
+            if !pictures.any({ each => each.cid == one.cid }) { pictures.push(one) }
+        }
+        let good = cleaned(page, names)
+        if words.is_empty() && !good.contains(" src=") { return Signed { how: "none" } }
+        Signed { how: "added", text: words, page: good, pictures }
+    } catch { scope.Refusal { .. } => Signed { how: "unreadable" } }
+}
+
+priv fn one_line(text: str) -> str { std.text.join(text.split_whitespace(), " ") }
+
+priv const LARGEST_PICTURE: u64 = 512_000
+
+/// A picture of a signature, which lies in a message in the same Gmail, as it travels in the mail.
+priv fn picture(gmail: scope.gmail.Gmail, src: str) -> Option<Inside> needs { scope.Outside } {
+    let (message, part) = place_in_gmail(src)?
+    let bytes = bytes_in(gmail, message, part) catch { scope.Refusal { .. } => return .None }
+    let kind = kind_of(bytes)?
+    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+    .Some(Inside { cid: "${hash[..32]}@signature", kind, bytes: std.enc.base64_str(bytes, .Standard) })
+}
+
+@derive(std.Json)
+priv struct File { @std.Json(omit_empty) data: str = "" }
+
+priv fn bytes_in(gmail: scope.gmail.Gmail, message: str, part: str) -> Vec<u8>
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let whole: GmailMessage = gmail.get("messages/$message?format=full")?
+    let no = scope.Refusal.new(.Unknown, "That picture is not in this Gmail.")
+    let .Some(top) = whole.payload else { fail no }
+    let .Some(body) = body_at(top, part) else { fail no }
+    if body.size > LARGEST_PICTURE { fail no }
+    let data = if body.apart.is_empty() { body.data.clone() } else {
+        gmail.get<File>("messages/$message/attachments/${scope.gmail.percent(body.apart)}")?.data
+    }
+    let bytes = from_base64(std.bytes.of_str(data))
+    if bytes.is_empty() || bytes.len() > LARGEST_PICTURE { fail no }
+    bytes
+}
+
+priv fn body_at(part: GmailPart, id: str) -> Option<GmailBody> {
+    if part.id == id { return part.body.clone() }
+    for one in part.parts { if body_at(one, id) is .Some(found) { return .Some(found) } }
+    .None
+}
+
+/// What a picture is, by its first bytes.
+priv fn kind_of(bytes: Vec<u8>) -> Option<str> {
+    if bytes.len() < 12 { return .None }
+    let start = std.enc.hex_str(bytes.view_of()[..12])
+    if start.starts_with("89504e47") { return .Some("image/png") }
+    if start.starts_with("ffd8ff") { return .Some("image/jpeg") }
+    if start.starts_with("47494638") { return .Some("image/gif") }
+    if start.starts_with("52494646") && start.ends_with("57454250") { .Some("image/webp") } else { .None }
+}
+
+// ── The page ──
+
+priv const PAGE: str = """
+    <!doctype html><html><head><meta charset="utf-8"></head>
+    """
+priv const BODY: str = "<body style=\"font:14px/1.5 Arial,sans-serif;overflow-wrap:anywhere\">"
+priv const SIGNATURE: str = """
+    <br><span class="gmail_signature_prefix">-- </span><br><div dir="ltr" class="gmail_signature">
+    """
+
+/// The mail as a page, which it is only when there is a signature or something to add for the recipient.
+priv fn page_of(text: str, signed: Signed, adds: Option<Adds>) -> str {
+    let signature = if signed.how == "added" { "${SIGNATURE.trim()}${signed.page}</div>" } else { "" }
+    let .Some(own) = adds else { return "${PAGE.trim()}$BODY${paragraphs(text, false)}$signature</body></html>" }
+    let way = "<a href=\"${own.way}\" style=\"color:#6b6b6b\">${own.link}</a>"
+    let below = "<p style=\"margin:24px 0 0;font-size:12px;color:#6b6b6b\">${escaped(own.below)} $way</p>${own.picture}"
+    "${PAGE.trim()}$BODY${own.page}$signature$below</body></html>"
+}
+
+/// The same for whoever writes it. What is only the recipient's to press leads nowhere.
+priv fn to_look_at(adds: Adds, text: str) -> Adds {
+    Adds { page: paragraphs(text, true), picture: "", way: "#", ..adds.clone() }
+}
+
+/// Text as a page, with its addresses on the web as links when these are to count. Otherwise the recipient's program
+/// makes them.
+priv fn paragraphs(text: str, links: bool) -> str {
+    let out = ""
+    for one in text.split("\n\n") {
+        if one.trim().is_empty() { continue }
+        let lines = [if links { with_links(line) } else { escaped(line) } for line in one.trim().split("\n")]
+        out.push("<p>${std.text.join(lines, "<br>")}</p>")
+    }
+    out
+}
+
+priv fn with_links(line: str) -> str { std.text.join([with_link(word) for word in line.split(" ")], " ") }
+
+/// A word with the address in it as a link, without what stands around that, as in `(https://example.com).`
+priv fn with_link(word: str) -> str {
+    let low = std.text.ascii_lower_str(word)
+    let at = std.num.min(low.find("https://") ?? word.len(), low.find("http://") ?? word.len())
+    if at == word.len() { return escaped(word) }
+    let inner = std.text.trim_matches(word[at..].clone(), "()[]{}<>'\".,;:!?*").clone()
+    let (before, after) = (word[..at].clone(), word[at + inner.len()..].clone())
+    "${escaped(before)}<a href=\"${escaped(inner)}\">${escaped(inner)}</a>${escaped(after)}"
+}
+
+/// The page with its pictures in it, to look at here.
+priv fn shown(page: str, pictures: Vec<Inside>) -> str {
+    let out = page.clone()
+    for one in pictures { out = out.replace("src=\"cid:${one.cid}\"", "src=\"data:${one.kind};base64,${one.bytes}\"") }
+    out
+}
+
+// ── The source ──
+
+/// The source of the mail. Subject, names and texts are in base64 wherever they are not plain, so nothing in them can
+/// be read as a header.
+priv fn composed(ready: Ready, adds: Option<Adds>, answers: Option<Reply>, date: str) -> Vec<u8> {
+    let (mail, signed, out) = (ready.mail.clone(), ready.signed.clone(), std.bytes.Bytes.new())
+    heads(mut out, mail, answers, date)
+    if signed.how != "added" && adds.is_none() {
+        worded(mut out, "text/plain", mail.said)
+        return out.into_vec()
+    }
+    let mark = "scope-${mail.note}"
+    head(mut out, "Content-Type", "multipart/alternative; boundary=\"$mark\"")
+    begins(mut out, mark)
+    let below = if adds is .Some(own) { "\n\n${own.below}\n${own.link}: ${own.way}" } else { "" }
+    worded(mut out, "text/plain", "${mail.said}$below")
+    begins(mut out, mark)
+    let page = page_of(mail.draft.text, signed, adds)
+    if signed.pictures.is_empty() { worded(mut out, "text/html", page) } else {
+        with_pictures(mut out, "$mark-in", page, signed.pictures)
+    }
+    ends(mut out, mark)
+    out.into_vec()
+}
+
+priv fn heads(mut out: std.bytes.Bytes, mail: Reviewed, answers: Option<Reply>, date: str) {
+    let from = if mail.from_name.is_empty() { mail.from.clone() } else { "${in_words(mail.from_name)} <${mail.from}>" }
+    head(mut out, "From", from)
+    if !mail.reply_to.is_empty() { head(mut out, "Reply-To", mail.reply_to) }
+    head(mut out, "To", std.text.join(mail.draft.to, ",\r\n "))
+    if !mail.draft.cc.is_empty() { head(mut out, "Cc", std.text.join(mail.draft.cc, ",\r\n ")) }
+    head(mut out, "Subject", in_words(mail.draft.subject))
+    head(mut out, "Date", date)
+    head(mut out, "Message-ID", "<${mail.note}@${mail.from.split("@")[1]}>")
+    if answers is .Some(reply) && is_real(reply.id) {
+        let first = if is_real(reply.thread) && reply.thread != reply.id { "<${reply.thread}>\r\n " } else { "" }
+        head(mut out, "In-Reply-To", "<${reply.id}>")
+        head(mut out, "References", "$first<${reply.id}>")
+    }
+    head(mut out, "MIME-Version", "1.0")
+}
+
+/// The page together with the pictures that stand in it.
+priv fn with_pictures(mut out: std.bytes.Bytes, mark: str, page: str, pictures: Vec<Inside>) {
+    head(mut out, "Content-Type", "multipart/related; boundary=\"$mark\"")
+    begins(mut out, mark)
+    worded(mut out, "text/html", page)
+    for one in pictures {
+        begins(mut out, mark)
+        head(mut out, "Content-Type", one.kind)
+        head(mut out, "Content-ID", "<${one.cid}>")
+        head(mut out, "Content-Disposition", "inline")
+        in_lines(mut out, one.bytes)
+    }
+    ends(mut out, mark)
+}
+
+priv fn head(mut out: std.bytes.Bytes, name: str, value: str) { out.push_str("$name: $value\r\n") }
+priv fn begins(mut out: std.bytes.Bytes, mark: str) { out.push_str("\r\n--$mark\r\n") }
+priv fn ends(mut out: std.bytes.Bytes, mark: str) { out.push_str("\r\n--$mark--\r\n") }
+
+priv fn worded(mut out: std.bytes.Bytes, kind: str, text: str) {
+    head(mut out, "Content-Type", "$kind; charset=utf-8")
+    in_lines(mut out, std.enc.base64_str(text.replace("\n", "\r\n"), .Standard))
+}
+
+priv fn in_lines(mut out: std.bytes.Bytes, data: str) {
+    head(mut out, "Content-Transfer-Encoding", "base64")
+    out.push_str("\r\n")
+    for i in 0..data.len() / 76 + 1 {
+        out.push_str(data[i * 76..std.num.min((i + 1) * 76, data.len())])
+        out.push_str("\r\n")
+    }
+}
+
+/// A text as it can stand in a header: as it is when that is plain, or else in words of base64, none cut in the middle
+/// of a letter.
+priv fn in_words(text: str) -> str {
+    let plain = std.bytes.of_str(text).all { c => std.text.is_ascii_alnum(c) || c is ' ' | '-' | '.' }
+    if plain && text.len() <= 60 && text == text.trim() { return text.clone() }
+    let (parts, at): (Vec<str>, u64) = ([], 0)
+    while at < text.len() {
+        let end = text.floor_char_boundary(std.num.min(at + 42, text.len()))
+        parts.push("=?utf-8?B?${std.enc.base64_str(std.bytes.of_str(text[at..end]), .Standard)}?=")
+        at = end
+    }
+    std.text.join(parts, "\r\n ")
+}
