@@ -8,17 +8,23 @@ import { MailPanel, useOneAtATime } from '~/areas/mail/MailPanel';
 import { word } from '~/areas/word';
 
 const sources = async (list: Id) => {
-  const [lists, views] = await Promise.all([
-    scope.find('list', { fields: ['name', 'view', 'follows'], where: { field: 'id', is: list } }),
+  const [lists, views, { answer: following }] = await Promise.all([
+    scope.find('list', { fields: ['name', 'view'], where: { field: 'id', is: list } }),
     scope.find('view', {
       fields: ['name', 'owner'],
       where: { field: 'kind', is: 'person' },
       order: ['name'],
       limit: 2000,
     }),
+    scope.act('list.follows', {}),
   ]);
 
-  return { list: lists.rows[0], views: views.rows, rests: [...lists.rests, ...views.rests] };
+  return {
+    list: lists.rows[0],
+    follows: following.lists.includes(list),
+    views: views.rows,
+    rests: [...lists.rests, ...views.rests],
+  };
 };
 
 const CLOSED = 'closed';
@@ -35,7 +41,7 @@ export default function Source() {
 
   const now = answer?.list?.view ?? null;
   // A colleague's own view is closed to everybody else, and the list follows it all the same.
-  const isClosed = answer?.list?.follows === true && now === null;
+  const isClosed = answer?.follows === true && now === null;
   const was = isClosed ? CLOSED : (now?.id ?? '');
   const picked = chosen ?? was;
   const byHand = t`Picked by hand`;

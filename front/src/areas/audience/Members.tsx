@@ -11,8 +11,9 @@ import { word } from '~/areas/word';
 
 const on = async (list: Id) => {
   const { answers } = await scope.call([
-    { do: 'find', with: { kind: 'list', fields: ['name', 'view', 'follows'], where: { field: 'id', is: list } } },
+    { do: 'find', with: { kind: 'list', fields: ['name', 'view'], where: { field: 'id', is: list } } },
     { do: 'kinds', with: {} },
+    { do: 'list.follows', with: {} },
   ]);
   const { rows, rests } = answers[0];
   const said = await scope.act('audience', { list }).then(
@@ -20,7 +21,7 @@ const on = async (list: Id) => {
     (error: Error) => ({ refused: error.message }),
   );
   const view = rows[0]?.view as { id: Id; name: string } | null | undefined;
-  const byHand = rows[0]?.follows === false;
+  const byHand = !answers[2].lists.includes(list);
   // One that follows a view has nobody who can be taken off by hand.
   const picked =
     byHand

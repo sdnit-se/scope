@@ -15,8 +15,6 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     // Then it holds whoever that view shows now. Those who were picked by hand stay, and count again when this is
     // emptied.
     b.field("view", "Follows a view of people", .Link, to: "view")
-    // Whoever may not see that view, since it is a colleague's own, knows from this that there is one.
-    b.field("follows", "Follows a view", .Flag, formula: "t.view IS NOT NULL", reads: "view")
     b.field("people", "Members", .Links, to: "person", formula: scope.linking_by("listed", "list", "person"),
         reads: "listed.list listed.person")
 
@@ -36,6 +34,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.reads("audience",
         "Who is on a mailing list now, who of them a mailing may go to, and why it may not go to the others.",
         audience)?
+    b.reads("list.follows", "Which mailing lists follow a view of people, also one that is closed to whoever asks.",
+        lists_that_follow)?
     b.writes("list.add",
         std.text.join([
             "Puts people on a mailing list that is picked by hand: those that fit a test, or those of another list.",
@@ -370,6 +370,19 @@ priv const RESTS: str = "list listed person view address consent application com
 priv fn audience(ask: AskAudience) -> Audience needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let listed = on_list(ask.list)?
     Audience { name: listed.name.clone(), people: reached(listed)?, rests: scope.words_of(RESTS) }
+}
+
+/// The lists that follow a view, of those that whoever asks may see.
+@derive(std.Json, scope.Ts)
+pub struct Following { pub lists: Vec<scope.Id>, pub rests: Vec<str> }
+
+/// A view that is a colleague's own is closed to everybody else, and its list would look as if it were picked by hand.
+priv fn lists_that_follow(_ask: scope.Nothing) -> Following needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<scope.One> = scope.Records.find(scope.Find { kind: "list", fields: .Some([]), limit: .Some(MOST) })?.each()?
+    let all: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM list WHERE view IS NOT NULL AND id IN ${scope.these([one.id for one in seen])}
+        """)?
+    Following { lists: [one.id for one in all], rests: ["list"] }
 }
 
 // ── Putting people on a list ──
