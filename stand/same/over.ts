@@ -90,48 +90,56 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       await new Pair(day.old, moved, stands.clock).quiet()
       const again = (await day.old.went()).letters.map(name), twice = again.filter((one) => sent.some((it) => name(it) === one))
       if (twice.length) throw new Error(`These went twice: ${twice.join("; ")}`)
-      // Who was signed in on that day may not be so at the end of it, and here it is asked what everybody sees.
-      for (const side of [day.old, moved]) for (const who of ["admin", "seller", "colleague", "recruiter", "marketer"]) await side.signsIn(who, `${who}@scope.example.test`)
       say(`today's is awake again. ${again.length} letters that had waited have gone, and none that went before`)
     }
-    const both = new Pair(day.old, moved, stands.clock)
-    both.match.byMaking = true
-    await both.compares()
-    if (both.absent.size) console.log(`Left out, since the new one has not got it: ${[...both.absent].join(", ")}`)
-
-    const found = new Map<string, { times: number; one: Difference; step?: Step }>()
-    const put = (step: Step | string, all: Difference[]) => {
-      for (const one of all) {
-        const it = mark(step, one), there = found.get(it)
-        if (meant(it)) continue
-        if (there) there.times++; else found.set(it, { times: 1, one, ...(typeof step === "string" ? {} : { step }) })
-      }
-    }
-    let rows = 0
-    put("everything", await both.sweep((_, old) => { rows += old }))
-    say(`${rows} records held against each other, ${found.size} sorts of differences`)
-    let asked = 0
-    const work = new Work(chance, day.old, book, types, "customers", new Set(), both.absent)
-    await work.looks()
-    // The history of some that were touched, as three people see it.
-    const touched = chance.some([...new Set((await day.old.must<{ changes: { id: string }[] }>("scope", "changes", { after: Math.max(0, (await last(day.old)) - 900) })).changes.map((one) => one.id))], back ? 300 : 60)
-    const asks = async (step: Step) => { put(step, (await both.does(step)).differs); asked++ }
-    for (const record of touched) for (const who of ["scope", "seller", "recruiter"]) for (const [name, more] of [["changes", { around: true }], ["timeline", {}]] as const) await asks({ who, call: { steps: [{ do: name, with: { record, ...more } }] } })
-    for (let i = 0; i < 1000; i++) {
-      const step = await chance.weighed([[6, () => work.find(work.who())], [2, () => work.total(work.who())], [1, () => work.beside(work.who())], [1, () => work.search(work.who())]] as const)()
-      if (step) await asks(step)
-    }
-    say(`${asked} questions, and ${touched.length} records with their history`)
-    for (const [it, { times, one, step }] of [...found].sort((a, b) => b[1].times - a[1].times)) {
-      console.log(`\n${times} times: ${it}${step ? `\n   ${step.who}: ${shown(step.call?.steps, 700)}` : ""}`)
-      console.log(`   at ${one.at}: old ${shown(one.old, 300)}\n   ${" ".repeat(one.at.length + 4)}new ${shown(one.new, 300)}`)
-    }
-    for (const { why, times } of MEANT) if (times) console.log(`Meant, ${times} times: ${why}.`)
-    console.log(found.size ? `${found.size} sorts of differences.` : "The company is the same.")
-    return found.size ? 1 : 0
+    return await alike(new Pair(day.old, moved, stands.clock), new Work(chance, day.old, book, types, "customers"), say, back)
   } catch (e) {
     console.log((await Bun.file(`${folder}/new/log`).text().catch(() => "")).split("\n").filter((line) => /"error"/.test(line)).slice(-3).join("\n").slice(0, 2500))
     throw e
   } finally { await moved?.end().catch(() => {}); await beside?.end().catch(() => {}); await day.end().catch(() => {}); await postgres.end() }
 }
 const last = async (side: Side) => { for (let after = 0; ; ) { const { changes } = await side.must<{ changes: { n: number }[] }>("scope", "changes", { after }); if (!changes.length) return after; after = changes.at(-1)!.n } }
+
+/** Asks both the same, and says what is otherwise: everything that is there, the history of what was touched last, and a thousand questions. */
+export async function alike(both: Pair, by: Work, say: (what: string) => void, back = false): Promise<number> {
+  // Whoever has lost their way in on a day of work is asked about by a key of their role, if neither lets them in.
+  if (back) for (const who of ["admin", "seller", "colleague", "recruiter", "marketer"]) {
+    const come = await both.both(async (side) => { side.heads.delete(who); await side.signsIn(who, `${who}@scope.example.test`); return side.heads.has(who) })
+    if (come[0] !== come[1]) throw new Error(`${who} comes in at one of them only`)
+    if (!come[0]) for (const side of [both.old, both.now]) side.heads.set(who, side.heads.get(`key of ${who}`) ?? side.heads.get("key of seller")!)
+  }
+  both.match.byMaking = true
+  await both.compares()
+  if (both.absent.size) console.log(`Left out, since the new one has not got it: ${[...both.absent].join(", ")}`)
+
+  const found = new Map<string, { times: number; one: Difference; step?: Step }>()
+  const put = (step: Step | string, all: Difference[]) => {
+    for (const one of all) {
+      const it = mark(step, one), there = found.get(it)
+      if (meant(it)) continue
+      if (there) there.times++; else found.set(it, { times: 1, one, ...(typeof step === "string" ? {} : { step }) })
+    }
+  }
+  let rows = 0
+  put("everything", await both.sweep((_, old) => { rows += old }))
+  say(`${rows} records held against each other, ${found.size} sorts of differences`)
+  let asked = 0
+  const chance = by.chance, work = new Work(chance, both.old, by.book, by.types, by.area, new Set(), both.absent)
+  await work.looks()
+  // The history of some that were touched, as three people see it.
+  const touched = chance.some([...new Set((await both.old.must<{ changes: { id: string }[] }>("scope", "changes", { after: Math.max(0, (await last(both.old)) - 900) })).changes.map((one) => one.id))], back ? 300 : 60)
+  const asks = async (step: Step) => { put(step, (await both.does(step)).differs); asked++ }
+  for (const record of touched) for (const who of ["scope", "seller", "recruiter"]) for (const [name, more] of [["changes", { around: true }], ["timeline", {}]] as const) await asks({ who, call: { steps: [{ do: name, with: { record, ...more } }] } })
+  for (let i = 0; i < 1000; i++) {
+    const step = await chance.weighed([[6, () => work.find(work.who())], [2, () => work.total(work.who())], [1, () => work.beside(work.who())], [1, () => work.search(work.who())]] as const)()
+    if (step) await asks(step)
+  }
+  say(`${asked} questions, and ${touched.length} records with their history`)
+  for (const [it, { times, one, step }] of [...found].sort((a, b) => b[1].times - a[1].times)) {
+    console.log(`\n${times} times: ${it}${step ? `\n   ${step.who}: ${shown(step.call?.steps, 700)}` : ""}`)
+    console.log(`   at ${one.at}: old ${shown(one.old, 300)}\n   ${" ".repeat(one.at.length + 4)}new ${shown(one.new, 300)}`)
+  }
+  for (const { why, times } of MEANT) if (times) console.log(`Meant, ${times} times: ${why}.`)
+  console.log(found.size ? `${found.size} sorts of differences.` : "The company is the same.")
+  return found.size ? 1 : 0
+}
