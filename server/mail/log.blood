@@ -318,9 +318,11 @@ priv fn proposed(about: scope.Id, addresses: Vec<str>, threads: Vec<str>) -> Vec
         SELECT DISTINCT p.id, p.company FROM person_email e JOIN person p ON p.id = e.person
         WHERE e.email IN ${scope.listed(addresses)} ORDER BY p.id
         """)?
+    // Few notes are mails, so it begins with those, which SQLite cannot know.
     let same_thread: Vec<Told> = if threads.is_empty() { [] } else { scope.known(sql"""
-        SELECT DISTINCT r.id, r.kind FROM note_mail x JOIN note n ON n.id = x.id JOIN about a ON a.item = n.id
-          JOIN record r ON r.id = a.target WHERE x.thread_id IN ${scope.listed(threads)} ORDER BY r.id
+        SELECT DISTINCT r.id, r.kind FROM note_mail x CROSS JOIN note n ON n.id = x.id
+          CROSS JOIN about a ON a.item = n.id CROSS JOIN record r ON r.id = a.target
+        WHERE x.thread_id IN ${scope.listed(threads)} ORDER BY r.id
         """)? }
     let lines: Vec<Line> = []
     add(mut lines, .Some(about), open.kind, "open", true)
@@ -376,7 +378,7 @@ priv fn subject_in(heading: str) -> str { heading.strip_prefix("Email: ") ?? hea
 priv fn earlier(about: scope.Id) -> Vec<Earlier> needs { scope.Records } fails { scope.Refusal } {
     let all: Vec<Earlier> = scope.known(sql"""
         SELECT n.id AS note, coalesce(n.heading, '') AS subject, coalesce(x.mailed_at, n.happened) AS at
-        FROM about a JOIN note_mail x ON x.id = a.item JOIN note n ON n.id = x.id
+        FROM about a CROSS JOIN note_mail x ON x.id = a.item CROSS JOIN note n ON n.id = x.id
         WHERE a.target = $about AND x.went IS NOT 'not_sent'
           AND (x.message_id IS NOT NULL OR x.went IN ('sent', 'unsure'))
         ORDER BY 3 DESC NULLS LAST, n.id LIMIT 10

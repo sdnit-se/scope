@@ -51,7 +51,7 @@ priv fn attributes(page: str, mut at: u64) -> Vec<(str, str)> {
         if at >= page.len() { return out }
         if page.byte(at) == '>' { at += 1; return out }
         let from = at
-        while at < page.len() && page.byte(at) > ' ' && !(page.byte(at) == '=' || page.byte(at) == '>' || page.byte(at) == '/') { at += 1 }
+        while at < page.len() && page.byte(at) > ' ' && !(page.byte(at) is '=' | '>' | '/') { at += 1 }
         if at == from { at += 1; continue }
         let name = page[from..page.floor_char_boundary(at)].lower()
         while at < page.len() && page.byte(at) <= ' ' { at += 1 }
@@ -75,7 +75,13 @@ priv fn attributes(page: str, mut at: u64) -> Vec<(str, str)> {
 }
 
 /// Signs that have a name in a page, and which one it is.
-priv const SIGNS: str = "amp 38 lt 60 gt 62 quot 34 apos 39 nbsp 160 aring 229 auml 228 ouml 246 Aring 197 Auml 196 Ouml 214 eacute 233 egrave 232 uuml 252 oslash 248 aelig 230 copy 169 reg 174 trade 8482 hellip 8230 ndash 8211 mdash 8212 lsquo 8216 rsquo 8217 ldquo 8220 rdquo 8221 laquo 171 raquo 187 bull 8226 middot 183 euro 8364 zwnj 8204 shy 173"
+priv const SIGNS: [(str, u32); 34] = [
+    ("amp", 38), ("lt", 60), ("gt", 62), ("quot", 34), ("apos", 39), ("nbsp", 160), ("aring", 229), ("auml", 228),
+    ("ouml", 246), ("Aring", 197), ("Auml", 196), ("Ouml", 214), ("eacute", 233), ("egrave", 232), ("uuml", 252),
+    ("oslash", 248), ("aelig", 230), ("copy", 169), ("reg", 174), ("trade", 8482), ("hellip", 8230), ("ndash", 8211),
+    ("mdash", 8212), ("lsquo", 8216), ("rsquo", 8217), ("ldquo", 8220), ("rdquo", 8221), ("laquo", 171), ("raquo", 187),
+    ("bull", 8226), ("middot", 183), ("euro", 8364), ("zwnj", 8204), ("shy", 173),
+]
 
 /// Text without the names that signs have in a page.
 pub fn plainly(text: str) -> str {
@@ -89,7 +95,8 @@ pub fn plainly(text: str) -> str {
         // No name is longer than this.
         let end = start + 1
         while end < text.len() && end < start + 10 && text.byte(end) != ';' { end += 1 }
-        let sign: Option<u32> = if end < text.len() && text.byte(end) == ';' { sign_of(text[start + 1..end]) } else { .None }
+        let ends = end < text.len() && text.byte(end) == ';'
+        let sign: Option<u32> = if ends { sign_of(text[start + 1..end]) } else { .None }
         if sign is .Some(c) { out.push(std.text.from_scalar(c)); at = end + 1 } else { out.push("&"); at = start + 1 }
     }
     out
@@ -101,13 +108,12 @@ priv fn sign_of(name: str) -> Option<u32> {
         for c in std.bytes.of_str(name[2..]) { n = n * 16 + std.enc.hex_nibble(c)?.to_u64() }
         .Some(n)
     } else if name.starts_with("#") { try std.num.parse_u64(name[1..]) } else {
-        let all = SIGNS.split(" ")
-        let found: Option<u64> = .None
-        for i in 0..all.len() / 2 { if all[i * 2] == name { found = try std.num.parse_u64(all[i * 2 + 1]) } }
-        found
+        for (known, sign) in SIGNS { if known == name { return .Some(sign) } }
+        .None
     }
     let n = number?
-    if n < 32 && n != 9 && n != 10 || n > 1_114_111 || n >= 55_296 && n <= 57_343 || n == 0x202d || n == 0x202e { .None } else { .Some(n.to_u32()) }
+    let none = n < 32 && n != 9 && n != 10 || n > 1_114_111 || n >= 55_296 && n <= 57_343
+    if none || n == 0x202d || n == 0x202e { .None } else { .Some(n.to_u32()) }
 }
 
 // ── In plain words ──
@@ -121,11 +127,10 @@ pub fn said_on(page: str) -> str {
             .Words(text) => if hidden == 0 {
                 // Space in the source is only space between words.
                 let one = std.text.join(text.replace("\u{a0}", " ").split_whitespace(), " ")
-                let (before, after) = (text.starts_with(" ") || text.starts_with("\n") || text.starts_with("\u{a0}"), text.ends_with(" ") || text.ends_with("\n") || text.ends_with("\u{a0}"))
-                if (before || one.is_empty()) && !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
+                if one.is_empty() || SPACES.any({ space => text.starts_with(space) }) { apart(mut out) }
                 out.push(one)
                 words.push(one)
-                if after && !one.is_empty() { out.push(" ") }
+                if !one.is_empty() && SPACES.any({ space => text.ends_with(space) }) { out.push(" ") }
             },
             .Opens { tag, has } => match tag {
                 "script" | "style" | "title" | "head" | "textarea" => hidden += 1,
@@ -134,28 +139,43 @@ pub fn said_on(page: str) -> str {
                 "br" => out.push("\n"),
                 "a" => { leads = value_of(has, "href"); words = "" },
                 "li" => { in_new_line(mut out, 1); out.push("- ") },
-                "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "table" | "hr" | "pre" => in_new_line(mut out, 2),
-                "div" | "tr" | "section" | "header" | "footer" | "article" => in_new_line(mut out, 1),
-                "td" | "th" => if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") },
-                _ => (),
+                "td" | "th" => apart(mut out),
+                "hr" => in_new_line(mut out, 2),
+                _ => in_new_line(mut out, lines_around(tag)),
             },
             .Closes(tag) => match tag {
                 "script" | "style" | "title" | "head" | "textarea" => if hidden > 0 { hidden -= 1 },
                 "a" => {
-                    if (leads.starts_with("http://") || leads.starts_with("https://")) && !words.trim().is_empty() && !leads.contains(words.trim()) { out.push(" [$leads]") }
+                    let web = leads.starts_with("http://") || leads.starts_with("https://")
+                    if web && !words.trim().is_empty() && !leads.contains(words.trim()) { out.push(" [$leads]") }
                     leads = ""
                 },
-                "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "table" | "pre" => in_new_line(mut out, 2),
-                "div" | "tr" | "li" | "section" | "header" | "footer" | "article" => in_new_line(mut out, 1),
-                _ => (),
+                "li" => in_new_line(mut out, 1),
+                _ => in_new_line(mut out, lines_around(tag)),
             },
         }
     }
     let lines = [line.trim_end() for line in out.split("\n")]
     let kept: Vec<str> = []
     // Three empty lines say no more than one.
-    for i in 0..lines.len() { if !(lines[i].is_empty() && i > 0 && lines[i - 1].is_empty()) { kept.push(lines[i].clone()) } }
+    for i in 0..lines.len() {
+        if !lines[i].is_empty() || i == 0 || !lines[i - 1].is_empty() { kept.push(lines[i].clone()) }
+    }
     std.text.join(kept, "\n").trim().clone()
+}
+
+priv const SPACES: [str; 3] = [" ", "\n", "\u{a0}"]
+
+/// Space before the next word, unless there is some.
+priv fn apart(mut out: str) { if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") } }
+
+/// What stands in lines of its own, and in how many with the empty ones.
+priv fn lines_around(tag: str) -> u64 {
+    match tag {
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "ul" | "ol" | "table" | "pre" => 2,
+        "div" | "tr" | "section" | "header" | "footer" | "article" => 1,
+        _ => 0,
+    }
 }
 
 /// Begins a new line, or leaves one empty before it.
@@ -171,14 +191,25 @@ priv fn value_of(has: Vec<(str, str)>, name: str) -> str {
 }
 
 /// Text as it may stand in a page.
-pub fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+pub fn escaped(text: str) -> str {
+    let safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    safe.replace("\"", "&quot;").replace("'", "&#39;")
+}
 
 // ── What may be passed on ──
 
-priv const KEPT: Vec<str> = ["a", "b", "br", "div", "em", "font", "hr", "i", "img", "li", "ol", "p", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul"]
-priv const DROPPED: Vec<str> = ["button", "embed", "form", "head", "iframe", "math", "noscript", "object", "script", "select", "style", "svg", "template", "textarea", "title"]
+priv const KEPT: Vec<str> = [
+    "a", "b", "br", "div", "em", "font", "hr", "i", "img", "li", "ol", "p", "small", "span", "strong", "sub", "sup",
+    "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
+]
+priv const DROPPED: Vec<str> = [
+    "button", "embed", "form", "head", "iframe", "math", "noscript", "object", "script", "select", "style", "svg",
+    "template", "textarea", "title",
+]
 priv const STYLES: Vec<str> = [
-    "color", "background-color", "font", "font-family", "font-size", "font-weight", "font-style", "text-align", "text-decoration", "text-transform", "line-height", "letter-spacing", "border-collapse", "width", "height", "max-width", "min-width",
+    "color", "background-color", "font", "font-family", "font-size", "font-weight", "font-style", "text-align",
+    "text-decoration", "text-transform", "line-height", "letter-spacing", "border-collapse", "width", "height",
+    "max-width", "min-width",
     "max-height", "min-height", "vertical-align", "display", "white-space",
 ]
 
@@ -195,12 +226,18 @@ pub fn cleaned(page: str, pictures: Vec<(str, str)> = []) -> str {
                 if DROPPED.contains(tag) { dropped.push(tag.clone()); continue }
                 if !dropped.is_empty() || !KEPT.contains(tag) { continue }
                 out.push("<$tag")
-                for (name, value) in has { if allowed_in(tag, name, value.trim(), pictures) is .Some(good) { out.push(" $name=\"${escaped(good)}\"") } }
+                for (name, value) in has {
+                    let good = allowed_in(tag, name, value.trim(), pictures) ?? continue
+                    out.push(" $name=\"${escaped(good)}\"")
+                }
                 out.push(">")
                 if !(tag is "br" | "hr" | "img") { open.push(tag.clone()) }
             },
             .Closes(tag) => {
-                if !dropped.is_empty() { if dropped[dropped.len() - 1] == tag { dropped.truncate(dropped.len() - 1) }; continue }
+                if !dropped.is_empty() {
+                    if dropped[dropped.len() - 1] == tag { dropped.truncate(dropped.len() - 1) }
+                    continue
+                }
                 if !open.contains(tag) { continue }
                 while !open.is_empty() {
                     let last = open[open.len() - 1].clone()
@@ -220,10 +257,11 @@ priv fn allowed_in(tag: str, name: str, value: str, pictures: Vec<(str, str)>) -
     let low = value.lower()
     let good = match name {
         "style" => { let safe = safe_style(value); return if safe.is_empty() { .None } else { .Some(safe) } },
-        "href" => tag == "a" && (low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:") || low.starts_with("tel:")),
+        "href" => tag == "a" && ["https://", "http://", "mailto:", "tel:"].any({ begins => low.starts_with(begins) }),
         "src" => {
             for (there, here) in pictures { if there == value { return .Some(here.clone()) } }
-            tag == "img" && low.starts_with("https://") && !in_gmail(value) && !std.bytes.of_str(value).any({ c => c <= ' ' || c == '"' || c == '\'' || c == '<' || c == '>' })
+            let odd = std.bytes.of_str(value).any { c => c <= ' ' || c is '"' | '\'' | '<' | '>' }
+            tag == "img" && low.starts_with("https://") && !in_gmail(value) && !odd
         },
         "alt" => tag == "img",
         "width" | "height" => is_size(value),
@@ -245,7 +283,10 @@ priv fn is_size(value: str) -> bool {
     !number.is_empty() && number.len() <= 4 && std.bytes.of_str(number).all({ c => c >= '0' && c <= '9' })
 }
 
-priv fn is_word(value: str, and: str) -> bool { std.bytes.of_str(value).all({ c => std.text.is_ascii_alnum(c) || std.bytes.of_str(and).contains(c) }) }
+priv fn is_word(value: str, and: str) -> bool {
+    let others = std.bytes.of_str(and)
+    std.bytes.of_str(value).all { c => std.text.is_ascii_alnum(c) || others.contains(c) }
+}
 
 priv fn safe_style(style: str) -> str {
     let out: Vec<str> = []
@@ -253,8 +294,9 @@ priv fn safe_style(style: str) -> str {
         let two = one.split_once(":") catch { NotFound => continue }
         let (name, value) = (two.before.trim().lower(), two.after.trim().clone())
         let low = value.lower()
-        let known = STYLES.contains(name) || name.starts_with("margin") || name.starts_with("padding") || name.starts_with("border")
-        if known && is_word(name, "-") && !value.is_empty() && !["url", "expression", "javascript:", "@import", "\\", "<", ">"].any({ bad => low.contains(bad) }) { out.push("$name:$value") }
+        let known = STYLES.contains(name) || ["margin", "padding", "border"].any { begins => name.starts_with(begins) }
+        let fetches = ["url", "expression", "javascript:", "@import", "\\", "<", ">"].any { bad => low.contains(bad) }
+        if known && is_word(name, "-") && !value.is_empty() && !fetches { out.push("$name:$value") }
     }
     std.text.join(out, ";")
 }
@@ -265,7 +307,10 @@ priv fn in_gmail(src: str) -> bool { src.lower().starts_with("https://mail.googl
 /// The pictures in a page that only its owner can open, each once.
 pub fn private_pictures(page: str) -> Vec<str> {
     let out: Vec<str> = []
-    for bit in bits_of(page) { if bit is .Opens { tag, has } && tag == "img" && in_gmail(value_of(has, "src")) && !out.contains(value_of(has, "src")) { out.push(value_of(has, "src")) } }
+    for bit in bits_of(page) {
+        let src = if bit is .Opens { tag, has } && tag == "img" { value_of(has, "src") } else { "" }
+        if in_gmail(src) && !out.contains(src) { out.push(src) }
+    }
     out
 }
 
@@ -279,8 +324,10 @@ pub fn has_picture(page: str) -> bool {
 pub fn place_in_gmail(src: str) -> Option<(str, str)> {
     let two = src.split_once("?") catch { NotFound => return .None }
     let asked: str = two.after
-    let (view, message, part) = (std.url.query_param(asked, "view") ?? "", std.url.query_param(asked, "permmsgid") ?? "", std.url.query_param(asked, "attid") ?? "")
-    if !in_gmail(src) || view != "fimg" || !message.starts_with("msg-f:") || !part.starts_with("0.") || !is_word(part, ".") || part.len() > 20 { return .None }
+    let (message, part) = (std.url.query_param(asked, "permmsgid") ?? "", std.url.query_param(asked, "attid") ?? "")
+    if !in_gmail(src) || (std.url.query_param(asked, "view") ?? "") != "fimg" { return .None }
+    if !message.starts_with("msg-f:") || !part.starts_with("0.") { return .None }
+    if !is_word(part, ".") || part.len() > 20 { return .None }
     let number: Option<u64> = try std.num.parse_u64(message[6..])
     let (n, id): (u64, str) = (number?, "")
     while n > 0 { id = "${"0123456789abcdef"[n % 16..n % 16 + 1]}$id"; n = n / 16 }
