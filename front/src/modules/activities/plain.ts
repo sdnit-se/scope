@@ -17,6 +17,11 @@ export const plain = (body: string | null | undefined): string[] =>
         )
         .replace(/\[\[record:[^:\]]*:[^:\]]*:([^\]]*)\]\]/g, '$1')
         .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+        // An address that stands for itself, as those in a mail that was kept.
+        .replace(
+          /(?<!\\)<(https?:\/\/[^\s<>]+|(?:mailto:)?[^\s<>@]+@[^\s<>@]+)>/g,
+          '$1',
+        )
         .replace(/(?<!\\)(\*\*|__|~~|`|<\/?u>)/g, '')
         .replace(
           /(?<![\\\p{L}\p{N}_])_([^_]+)(?<!\\)_(?![\p{L}\p{N}_])/gu,
@@ -37,8 +42,7 @@ export const headOf = (body: string | null | undefined): string[] => {
       .join('')
       .replace(/^[^:]*: /, '')
       // An address says nothing more where there is a name.
-      .replace(/ <<[^<>]*>>/g, '')
-      .replace(/<([^<>]*)>/g, '$1');
+      .replace(/ <[^<>]*>/g, '');
   if (head === '') return [];
   const files = said('Attachments');
 
