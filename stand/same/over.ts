@@ -5,8 +5,9 @@ import type { Book } from "./book.ts"
 import { Chance } from "./chance.ts"
 import { flows } from "./flows.ts"
 import type { Difference } from "./match.ts"
+import { mark, MEANT, meant, shown } from "./meant.ts"
 import { Own, program } from "./own.ts"
-import { Pair, tools } from "./pair.ts"
+import { Pair, tools, type Step } from "./pair.ts"
 import { root, said, SECRET, Side } from "./side.ts"
 import { image, Postgres, Today } from "./today.ts"
 import { Types } from "./types.ts"
@@ -38,8 +39,10 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
     const empty = `${folder}/empty.sqlite`, file = `${folder}/moved.sqlite`
     await said([own, "settle"], { SCOPE_DATABASE: empty, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" })
     console.log(await said([process.execPath, `${root}/over/over.ts`, `${postgres.url}/old?sslmode=disable`, empty, file, `--files=${folder}/files`, "--as-far-as-it-goes"]))
-    await said(["cp", file, `${root}/.look/moved.sqlite`])
     say("moved")
+    console.log(await said([own, "anew"], { SCOPE_DATABASE: file, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" }))
+    await said(["cp", file, `${root}/.look/moved.sqlite`])
+    say("made anew what is worked out")
     mkdirSync(`${folder}/new`, { recursive: true })
     moved = new Side("new", new Own(folder, file), `${folder}/new`, stands)
     await moved.begin()
@@ -49,7 +52,14 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
     await both.compares()
     if (both.absent.size) console.log(`Left out, since the new one has not got it: ${[...both.absent].join(", ")}`)
 
-    const found = new Map<string, { times: number; one: Difference }>(), put = (what: string, all: Difference[]) => { for (const one of all) { const mark = `${what} · ${one.at.replace(/\d+/g, "").replace(/\.+/g, ".")} · ${one.why ?? ""}`, it = found.get(mark); if (it) it.times++; else found.set(mark, { times: 1, one }) } }
+    const found = new Map<string, { times: number; one: Difference; step?: Step }>()
+    const put = (step: Step | string, all: Difference[]) => {
+      for (const one of all) {
+        const it = mark(step, one), there = found.get(it)
+        if (meant(it)) continue
+        if (there) there.times++; else found.set(it, { times: 1, one, ...(typeof step === "string" ? {} : { step }) })
+      }
+    }
     let rows = 0
     put("everything", await both.sweep((_, old) => { rows += old }))
     say(`${rows} records held against each other, ${found.size} sorts of differences`)
@@ -58,13 +68,18 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
     await work.looks()
     // The history of some that were touched, as three people see it.
     const touched = chance.some([...new Set((await day.old.must<{ changes: { id: string }[] }>("scope", "changes", { after: Math.max(0, (await last(day.old)) - 900) })).changes.map((one) => one.id))], 60)
-    for (const record of touched) for (const who of ["scope", "seller", "recruiter"]) for (const [name, more] of [["changes", { around: true }], ["timeline", {}]] as const) { const came = await both.does({ who, call: { steps: [{ do: name, with: { record, ...more } }] } }); put(name, came.differs); asked++ }
+    const asks = async (step: Step) => { put(step, (await both.does(step)).differs); asked++ }
+    for (const record of touched) for (const who of ["scope", "seller", "recruiter"]) for (const [name, more] of [["changes", { around: true }], ["timeline", {}]] as const) await asks({ who, call: { steps: [{ do: name, with: { record, ...more } }] } })
     for (let i = 0; i < 1000; i++) {
       const step = await chance.weighed([[6, () => work.find(work.who())], [2, () => work.total(work.who())], [1, () => work.beside(work.who())], [1, () => work.search(work.who())]] as const)()
-      if (step) { const came = await both.does(step); put(step.call!.steps[0].do, came.differs); asked++ }
+      if (step) await asks(step)
     }
     say(`${asked} questions, and ${touched.length} records with their history`)
-    for (const [mark, { times, one }] of [...found].sort((a, b) => b[1].times - a[1].times)) console.log(`${times} times: ${mark}\n   at ${one.at}: old ${JSON.stringify(one.old)?.slice(0, 260)}\n   ${" ".repeat(one.at.length + 4)}new ${JSON.stringify(one.new)?.slice(0, 260)}`)
+    for (const [it, { times, one, step }] of [...found].sort((a, b) => b[1].times - a[1].times)) {
+      console.log(`\n${times} times: ${it}${step ? `\n   ${step.who}: ${shown(step.call?.steps, 700)}` : ""}`)
+      console.log(`   at ${one.at}: old ${shown(one.old, 300)}\n   ${" ".repeat(one.at.length + 4)}new ${shown(one.new, 300)}`)
+    }
+    for (const { why, times } of MEANT) if (times) console.log(`Meant, ${times} times: ${why}.`)
     console.log(found.size ? `${found.size} sorts of differences.` : "The company is the same.")
     return found.size ? 1 : 0
   } catch (e) {

@@ -17,6 +17,7 @@ import type { Book } from "./book.ts"
 import { Chance } from "./chance.ts"
 import { flows } from "./flows.ts"
 import type { Difference } from "./match.ts"
+import { mark, MEANT, meant, shown } from "./meant.ts"
 import { named, Pair, tools, type Came, type Step } from "./pair.ts"
 import { needs } from "./refs.ts"
 import { Seen } from "./seen.ts"
@@ -38,14 +39,6 @@ rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true 
 const folder = `${process.env.TMPDIR ?? "/tmp"}/same-${process.pid}`
 if (plain[0] === "over") process.exit(await (await import("./over.ts")).over(plain.slice(1).map((one) => one.replace(/^server\/|\/$/g, "")), book, seed, folder))
 if (plain[0] === "teeth") process.exit(await (await import("./bent.ts")).teeth())
-const shown = (value: unknown, most = 600) => { const text = typeof value === "string" ? value : JSON.stringify(value) ?? "nothing"; return text.length > most ? `${text.slice(0, most)}…` : text }
-
-/** What makes two differences the same one, found by other steps. */
-const mark = (step: Step, one: Difference) => {
-  const does = step.call ? [...new Set(step.call.steps.map((it) => it.do))].join(" ") : step.visit ? `${step.visit.method} ${step.visit.path.replace(/[0-9a-f-]{36}|[A-Za-z0-9_-]{24,}/g, "…").replace(/\?.*/, "")}` : step.signs ? "somebody signs in" : step.world ? `the world: ${step.world.path}` : "time"
-  const where = one.at.replace(/\d+/g, "").replace(/\.+/g, "."), said = where === "sentence" || where === "status" ? `${shown(one.old, 60)} ${shown(one.new, 60)}`.replace(/[0-9a-f-]{36}/g, "…") : ""
-  return `${does} · ${where} · ${one.why ?? ""}${said}`
-}
 
 interface Found { mark: string; step: Step; before: Step[]; one: Difference; times: number; few?: Step[]; came?: Came }
 const found = new Map<string, Found>(), notes = new Map<string, { times: number; first: string }>()
@@ -68,9 +61,6 @@ async function start(name: string): Promise<{ pair: Pair; end: () => Promise<voi
 }
 const lacks = new Set<string>(), broke = new Map<string, number>()
 let company: string[] | undefined, begun: Pair["first"] | undefined
-/** What is otherwise on purpose, with the reason. A line that fits nothing in a whole run is one too many, and is named. */
-const MEANT = (JSON.parse(readFileSync(`${import.meta.dir}/meant.json`, "utf8")) as [string, string][]).map(([like, why]) => ({ like: new RegExp(like), why, times: 0 }))
-const meant = (it: string) => { const one = MEANT.find(({ like }) => like.test(it)); if (one) one.times++; return !!one }
 /** What is each server's own, such as how many bytes its database takes. */
 const OWN = /^production\.look · answers#\.(bytes|backup)/
 /** How long each operation took, for how many of them. */
