@@ -251,7 +251,11 @@ const act_of = (call: string | null, at: string, by: string | null, via: string 
 }
 /** An act that nothing in history tells of, such as when somebody brought a record along from an earlier program. */
 const alone = new Map<string, Act>()
-const unsaid = (at: string, by: string | null, via: string | null): Act => { const mark = `${at}|${by}|${via}`; let act = alone.get(mark); if (!act || (act.many ?? 0) >= room - 1) { act = { at, by, via, why: null, acted: false, n: -1, id: 0 }; alone.set(mark, act); acts.push(act) } act.many = (act.many ?? 0) + 1; return act }
+/** A record says in one word through what it was made: the reason that Scope had, or else the agent or key. History knows which of these words are reasons, and
+ * the program asks whether it was a release that wrote something, or somebody by hand. */
+const reasons = new Set(["release", ...(await ask("SELECT DISTINCT rule FROM change WHERE rule IS NOT NULL")).map(([one]) => one!)])
+const through = (word: string | null) => (word !== null && reasons.has(word) ? { why: word, via: null } : { why: null, via: word })
+const unsaid = (at: string, by: string | null, via: string | null): Act => { const mark = `${at}|${by}|${via}`; let act = alone.get(mark); if (!act || (act.many ?? 0) >= room - 1) { act = { at, by, ...through(via), acted: false, n: -1, id: 0 }; alone.set(mark, act); acts.push(act) } act.many = (act.many ?? 0) + 1; return act }
 for (let after = "0"; ; ) {
   const lines = await ask(`SELECT t.n::text, ${time("at")}, t.call::text, t.by::text, t.via, t.rule, t.acted::text, t.kind, t.record::text, t.was::text, t.now::text FROM change t WHERE t.n > ${after} ORDER BY t.n LIMIT 20000`)
   for (const [n, at, call, by, via, rule, acted, kind, record, was, now_] of lines) {
@@ -306,7 +310,7 @@ in_order()
 for (const it of records.values()) {
   const first = it.lines[0]?.act
   if (!first || it.made!.id <= first.id) continue
-  const made: Act = { at: it.madeAt < first.at ? it.madeAt : first.at, by: it.madeBy, via: it.madeVia, why: null, acted: false, n: first.n - 0.75, id: 0 }
+  const made: Act = { at: it.madeAt < first.at ? it.madeAt : first.at, by: it.madeBy, ...through(it.madeVia), acted: false, n: first.n - 0.75, id: 0 }
   if (it.changed === it.made) it.changed = made
   it.made = made; acts.push(made)
 }
@@ -537,7 +541,9 @@ if (there.has("mailed")) {
 // Up to here it is what came along. The way back takes what was written after it.
 if (tables.has("self")) insert("self", ["name", "value"]).run("moved", JSON.stringify({ act: now.query<{ n: number }, []>("SELECT max(id) AS n FROM act").get()!.n }))
 
-// The program goes by this line when it asks whether it has brought its book already.
+// The program goes by these two when it asks whether it has brought its book already, and what the company has made of it. Without them it does both when it
+// first starts with the file.
+if (tables.has("self")) now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
 if (tables.has("once")) now.run("DELETE FROM once WHERE name GLOB 'book *'")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.

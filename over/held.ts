@@ -107,6 +107,34 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
 /** One of each sort, and how many there are. */
 export const sorts = (all: string[]) => { const met = new Map<string, [string, number]>(); for (const one of all) { const mark = one.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "…").replace(/:.*/, ""); met.set(mark, [met.get(mark)?.[0] ?? one, (met.get(mark)?.[1] ?? 0) + 1]) } return [...met.values()].slice(0, 60).map(([one, n]) => `${n} times: ${one}`) }
 
+/** What is otherwise in one file than in another, whatever numbers things have in each: every record with all that stands in it and beside it, who made and
+ * changed it and when, its history line by line, what was erased, what was answered and what waits. */
+export function alike(one: string, other: string, but: RegExp = /$^/): string[] {
+  const wrong: string[] = [], read = (file: string) => {
+    const db = new Database(file, { readonly: true }), all = <T>(text: string) => db.query<T, []>(text).all(), out = new Map<string, string>()
+    const uid = new Map(all<{ id: number; uid: string }>("SELECT id, uid FROM record").map((it) => [it.id, it.uid])), act = new Map(all<Record<string, any>>("SELECT * FROM act").map((it) => [it.id, it])), hand = (id: number) => { const it = act.get(id); return it ? [it.at, uid.get(it.by) ?? null, it.via, it.why, it.acted, (it.call ? act.get(it.call)!.uid : it.uid) ?? null] : null }
+    const worth = (it: Json_): Json_ => (Array.isArray(it) ? it.map(worth) : it && typeof it === "object" ? Object.fromEntries(Object.entries(it).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, one]) => [name, worth(one)])) : it), text = (it: unknown) => (typeof it === "string" && /^[[{]/.test(it) ? (() => { try { return worth(JSON.parse(it)) } catch { return it } })() : it)
+    for (const it of all<Record<string, any>>("SELECT id, uid, kind, made, changed, trashed FROM record")) { const made = hand(it.made)!, changed = hand(it.changed)!; out.set(`record ${it.kind} ${it.uid}`, JSON.stringify([made.slice(0, 4), changed.slice(0, 4), it.trashed ? hand(it.trashed)![0] : null])) }
+    for (const { name } of all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND sql NOT LIKE 'CREATE VIRTUAL%'")) {
+      const columns = all<{ name: string }>(`SELECT name FROM pragma_table_xinfo('${name}')`).map((it) => it.name), links = new Set(all<{ from: string }>(`SELECT "from" FROM pragma_foreign_key_list('${name}')`).map((it) => it.from))
+      if (columns[0] !== "id" || !links.has("id")) continue
+      for (const row of all<Record<string, unknown>>(`SELECT * FROM "${name}"`)) out.set(`${name} ${uid.get(row.id as number)}`, JSON.stringify(Object.fromEntries(columns.slice(1).map((one) => [one, one === "trashed" ? !!row[one] : links.has(one) ? (uid.get(row[one] as number) ?? null) : text(row[one])]))))
+    }
+    const lines = new Map<string, string[]>()
+    for (const it of all<{ id: number; act: number; record: number; was: string }>("SELECT id, act, record, was FROM change ORDER BY id")) lines.set(uid.get(it.record)!, [...(lines.get(uid.get(it.record)!) ?? []), JSON.stringify([hand(it.act), text(it.was)])])
+    for (const [id, its] of lines) out.set(`history ${id}`, its.join("\n"))
+    for (const it of all<{ uid: string; kind: string }>("SELECT uid, kind FROM erased")) out.set(`erased ${it.uid}`, it.kind)
+    for (const it of all<{ act: number; asked: string; said: string }>("SELECT act, asked, said FROM answer")) if (it.said?.length > 2) out.set(`answer ${act.get(it.act)!.uid}`, JSON.stringify([it.asked, text(it.said)]))
+    for (const it of all<Record<string, any>>("SELECT does, input, due, trouble, record FROM job WHERE every IS NULL")) out.set(`job ${it.does} ${JSON.stringify(text(it.input))}`, JSON.stringify([it.due, it.trouble]))
+    db.close(); return out
+  }
+  const [a, b] = [read(one), read(other)]
+  for (const [what, is] of a) if (!but.test(what)) { const it = b.get(what); if (it !== is) { let at = 0; while (it && it[at] === is[at]) at++; wrong.push(it === undefined ? `${what} is only in the first` : `${what}: …${is.slice(Math.max(0, at - 60), at + 90)} and …${it.slice(Math.max(0, at - 60), at + 90)}`) } }
+  for (const what of b.keys()) if (!a.has(what) && !but.test(what)) wrong.push(`${what} is only in the second`)
+  return wrong
+}
+type Json_ = null | boolean | number | string | Json_[] | { [name: string]: Json_ }
+
 if (import.meta.main) {
   const [from, file, map] = process.argv.slice(2), sql = new Bun.SQL(from, { max: 1 }), wrong = await held(sql, file, mapped(map))
   await sql.close()
