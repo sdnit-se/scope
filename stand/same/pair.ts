@@ -228,7 +228,7 @@ export class Pair {
   }
   /** Kinds and fields that only the old one has, as `kind` and `kind.field`. They are left out of what is asked and done, and named at the end. */
   readonly absent = new Set<string>()
-  private async compares() {
+  async compares() {
     const [old, now] = await this.both((side) => side.must<{ kinds: { name: string; fields: { name: string }[] }[] }>("scope", "kinds"))
     for (const kind of old.kinds) {
       const there = now.kinds.find((one) => one.name === kind.name)

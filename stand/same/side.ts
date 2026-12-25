@@ -11,6 +11,8 @@ export const SECRET = "a word that keeps nothing secret here"
 /** How a program is started, stopped and put back. Each kind of server has one of its own. */
 export interface Program {
   what: string
+  /** What answers with 200 once it is up, where that is not `readyz`. */
+  up?: string
   /** Whether its news come by a WebSocket. */
   window?: boolean
   /** What the setting `mail` is there, for the world outside of that side. */
@@ -97,7 +99,7 @@ export class Side {
 
   async ready() {
     for (const since = performance.now(); performance.now() - since < 60_000; await wait(10)) {
-      if ((await fetch(`http://127.0.0.1:${this.place.port}/${this.program.window ? "version" : "readyz"}`).catch(() => undefined))?.status === 200) return this.listen()
+      if ((await fetch(`http://127.0.0.1:${this.place.port}/${this.program.up ?? "readyz"}`).catch(() => undefined))?.status === 200) return this.listen()
     }
     throw new Error(`${this.name} did not come up in a minute. See ${this.folder}/log`)
   }
@@ -152,7 +154,10 @@ export class Side {
   }
 
   async do(who: string, call: unknown): Promise<Got> {
-    const once = () => this.ask("POST", "/do", { "content-type": "application/json", ...this.heads.get(who) }, JSON.stringify(call)), got = await once()
+    const once = () => this.ask("POST", "/do", { "content-type": "application/json", ...this.heads.get(who) }, JSON.stringify(call))
+    let got = await once()
+    // On a machine that is full a server says that it has too much to do, and whoever is told so asks again.
+    for (let i = 1; got.status === 503 && i <= 8; i++) { await wait(i * 250); got = await once() }
     if (got.status !== 500 || (got.body as { code?: string }).code !== "broken") return got
     const again = await once()
     if (again.status !== 500) this.broke++

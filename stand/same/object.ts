@@ -17,6 +17,7 @@ const program = (folder: string) => (building ??= (async () => {
 
 class InAnObject implements Program {
   what = "the new one, in an object"
+  up = "version"
   window = true
   /** An object has no line to a mail server, so its letters go to Amazon over the web. */
   mail = () => "https://AKIAEXAMPLESMTP@email.eu-north-1.amazonaws.com"
