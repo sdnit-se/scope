@@ -22,7 +22,8 @@ priv fn all_they_may() -> Vec<str> needs { Db } fails { Refusal } {
         if role.program { continue }
         let sights = sights(shape, Actor { roles: [role.name.clone()], ..Actor.nobody("") })
         let given: Vec<GivenByName> = rows(sql"""
-            SELECT kind, coalesce(may, '[]') AS may FROM rights WHERE role = ${role.name} AND kind <> '*' AND kind NOT IN (SELECT name
+            SELECT kind, coalesce(may, '[]') AS may FROM rights WHERE role = ${role.name} AND kind <> '*'
+              AND kind NOT IN (SELECT name
               FROM kind)
             """)?
         let whole = shape.rights.any { one => one.role == role.name && one.kind == "*" }
@@ -31,8 +32,7 @@ priv fn all_they_may() -> Vec<str> needs { Db } fails { Refusal } {
             let may: Vec<str> = if at is .Some(i) { sights[i].may.clone() } else { [] }
             given.push(GivenByName { kind: kind.name.clone(), may })
             let .Some(i) = at else { continue }
-            let own = shape.fields.filter { f => f.kind == kind.name }
-            let closed = [f.name.clone() for f in own if !sights[i].sees.contains(f.name)]
+            let closed = sights[i].closed.clone()
             if !closed.is_empty() { out.push("${role.name} ${kind.name}, not: ${std.text.join(closed, " ")}") }
         }
         for one in given {
@@ -57,14 +57,16 @@ priv fn parted(line: str) -> (str, Vec<str>) fails { NotFound } {
 
 test "what the roles may do is what the areas have written down in their rights.txt, and nothing is left unsaid" {
     provide { Trying } {
-        provide { sqlite.Database.File("", trial()?), Db.Tried } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (there, said): (Set<str>, Set<str>) = (Set.new(), Set.new())
             let (all, areas) = (all_they_may()?, std.sys.Fs.read_text("server/areas.blood")?)
             for line in all {
                 let (whose, words) = parted(line)?
                 for word in words { let _ = there.insert("$whose$word") }
             }
-            let wrong: Vec<str> = []
+            let (wrong, book, kinds): (Vec<str>, Book, str) = (
+                [], working_book()?, Db.ask(sql"SELECT json_group_array(name) FROM kind")?
+            )
             for area in std.sys.Fs.list("server")? {
                 let file = "server/${area.name}/rights.txt"
                 if !std.sys.Fs.exists(file)? { continue }
@@ -72,7 +74,10 @@ test "what the roles may do is what the areas have written down in their rights.
                     let (whose, words) = parted(line)?
                     for word in words { let _ = said.insert("$whose$word") }
                     // Of an area that has not come over yet not all of it can be so.
-                    let is_over = areas.contains("scope.${area.name}.area")
+                    let what = std.text.trim_matches(whose.split(" ")[1], ":")
+                    let is_there = kinds.contains("\"${std.text.trim_matches(what, ",")}\"")
+                        || book.operation(what).is_some()
+                    let is_over = areas.contains("scope.${area.name}.area") && is_there
                     let more = words.filter { word => is_over && !there.contains("$whose$word") }
                     if !more.is_empty() {
                         wrong.push("This stands in $file and is not so:\n$whose${std.text.join(more, " ")}")

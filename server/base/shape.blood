@@ -198,7 +198,12 @@ pub struct Kind {
 }
 
 /// What somebody may see and do with a kind.
-pub struct Sight { pub kind: str, pub may: Vec<str>, pub sees: Set<str>, priv sets: Set<str> }
+pub struct Sight {
+    pub kind: str, pub may: Vec<str>, pub sees: Set<str>,
+    /// The fields that stay closed to them.
+    pub closed: Vec<str> = [],
+    priv sets: Set<str>,
+}
 
 /// Whether whoever has this may do and see all that the other one does.
 pub fn Sight.covers(mine: Sight, other: Sight) -> bool {
@@ -288,6 +293,7 @@ priv fn sights(s: Shape, by: Actor) -> Vec<Sight> {
                 if field.sources().any({ read => !read.ends_with(".*") && !paths.contains(if read.contains(".") { read.clone() } else { "${one.kind}.$read" }) }) { let _ = one.sees.remove(field.name) }
             } else if !field.program || is_scope(by) { let _ = one.sets.insert(field.name.clone()) }
         }
+        one.closed = [field.name.clone() for field in s.fields if field.kind == one.kind && !field.trashed && !one.sees.contains(field.name)]
     }
     all
 }

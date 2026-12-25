@@ -22,6 +22,16 @@ test "a role is given and taken away by somebody else, and whoever comes later t
             assert refusal(ada, "erase", Erase { id: own }).starts_with("forbidden: Somebody else")
             // Nobody is made Scope itself, or lets an agent in with more than a person can have.
             assert refusal(ada, "change", giving(nils, "scope")) == "invalid: Only Scope itself has that role."
+            // A role is one that there is, and stays for as long as somebody has it.
+            assert refusal(ada, "change", giving(nils, "king")) == "invalid: There is no role called king."
+            let role = new_id()
+            let _ = tried(ada, "change", these_changes([Change.make("role", role, [to("name", "guest"), to("words", "Guest")])]))?
+            let _ = tried(ada, "change", giving(nils, "guest"))?
+            assert refusal(ada, "erase", Erase { id: role }).starts_with("invalid: Somebody has that role")
+            let _ = tried(ada, "change", these_changes([
+                Change { kind: "holds", fits: .Some(Where { field: .Some("role"), equals: .Some(to("x", "guest").1) }), trash: .Some(true) },
+            ]))?
+            assert refusal(ada, "erase", Erase { id: role }) == "done"
             // One role in the place of another, by two who both saw the first.
             let old = Change {
                 kind: "holds", id: .Some(what_they_hold(nils)?), trash: .Some(true),
@@ -134,7 +144,9 @@ test "what a role comes to is said as it holds" {
                 && at(said, "roles.2.kinds.*.kind").contains("company")
             let kinds = at(said, "roles.2.kinds.*.kind").split("|")
             let companies = kinds.find_index({ one => one == "company" }) ?? 100
-            assert at(said, "roles.2.kinds.$companies.hidden").starts_with("[\"revenue\",\"kleer_numbers\",")
+            // Each area that comes has fields of its own there.
+            let hidden = at(said, "roles.2.kinds.$companies.hidden")
+            assert hidden.starts_with("[\"revenue\"") && !hidden.contains("\"name\"")
                 && at(said, "roles.2.kinds.$companies.may.*") == "see|make|change|trash|erase"
         }
     }

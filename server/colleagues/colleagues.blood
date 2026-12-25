@@ -21,6 +21,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
         checks: true
     )?
     b.rule("nobody-changes-their-own-role", ["holds"], [], not_ones_own, checks: true)?
+    b.rule("a-role-that-is-held-stays", ["role"], [], still_held, checks: true)?
     b.rule("who-gives-access-hears-of-a-newcomer", ["holds"], ["role"], newcomer_told)?
     b.reads("roles", "What each role may see and have done, with everything counted together.", roles, open: .Granted)?
     let they = "they are signed out for good, somebody else takes over all that was theirs to do"
@@ -76,6 +77,9 @@ priv fn lets_in(line: scope.Done) -> bool {
 @derive(std.Json, scope.Row)
 priv struct Held { member: scope.Id, role: str }
 
+@derive(Copy, std.Json, scope.Row)
+priv struct ARole { id: scope.Id, program: bool }
+
 /// A role is given by somebody else, so that nobody locks themselves out or lets themselves in.
 priv fn not_ones_own(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
@@ -85,9 +89,10 @@ priv fn not_ones_own(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
         let held = there ?? Held {
             member: scope.Id.parse(line.before("member")) ?? continue, role: line.before("role"),
         }
+        let role: Option<ARole> = scope.known_one(sql"SELECT id, program FROM role_all WHERE name = ${held.role}")?
+        let .Some(one) = role else { fail scope.Refusal.on("role", "There is no role called ${held.role}.") }
         // Whoever had one would be Scope itself, and pass by all that is checked.
-        let its_own: Vec<Named> = scope.known(sql"SELECT name FROM role_all WHERE name = ${held.role} AND program")?
-        if !its_own.is_empty() { fail scope.Refusal.on("role", "Only Scope itself has that role.") }
+        if one.program { fail scope.Refusal.on("role", "Only Scope itself has that role.") }
         if scope.Records.by().member == .Some(held.member) {
             fail scope.Refusal.new(
                 .Forbidden, "Somebody else changes your roles, so that you cannot lock yourself out."
@@ -98,6 +103,24 @@ priv fn not_ones_own(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
 }
 
 pub const MORE: str = "That role may do more than you may, so somebody who has it gives it and takes it away."
+
+/// Whoever has a role that is erased would have one that nobody can look at any more, and another with that name could
+/// open it again.
+priv fn still_held(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if !line.touched("erased") { continue }
+        let name = line.before("name")
+        let held: Vec<scope.One> = scope.known(sql"""
+            SELECT id FROM holds WHERE role = $name UNION ALL
+            SELECT id FROM pass WHERE role = $name AND (ends_at IS NULL OR ends_at > :now) LIMIT 1
+            """)?
+        if !held.is_empty() {
+            fail scope.Refusal.new(
+                .Invalid, "Somebody has that role still, or a key does. Take it away from them first."
+            )
+        }
+    }
+}
 
 // ── Somebody new ──
 
@@ -215,30 +238,20 @@ pub struct RoleSums {
 @derive(std.Json, scope.Ts)
 pub struct Roles { pub roles: Vec<RoleSums>, pub rests: Vec<str> }
 
-@derive(std.Json, scope.Row)
-priv struct Fields { kind: str, names: Vec<str> }
-
 /// It is asked the way that every call is, so what it says is what holds.
 priv fn roles(_ask: scope.Nothing) -> Roles needs { scope.Records } fails { scope.Refusal } {
-    let does = scope.holds(sql"may", "do")
     let all: Vec<RoleSums> = scope.known(sql"""
-        SELECT name, words, EXISTS (SELECT 1 FROM rights WHERE role = r.name AND kind = '*'
-          AND $does) AS "all", '[]' AS kinds,
-          (SELECT json_group_array(kind) FROM (SELECT kind FROM rights WHERE role = r.name AND kind <> '*' AND $does
-            ORDER BY kind)) AS does
+        SELECT name, words, '[]' AS kinds, 0 AS "all", (SELECT json_group_array(kind) FROM (
+          SELECT kind FROM rights WHERE role = r.name AND ${scope.holds(sql"may", "do")} ORDER BY kind)) AS does
         FROM role r WHERE NOT program ORDER BY id
         """)?
-    let fields: Vec<Fields> = scope.known(sql"""
-        SELECT kind, json_group_array(name) AS names FROM (SELECT kind, name FROM field ORDER BY id) GROUP BY kind
-        """)?
     for role in mut all {
-        for sight in scope.Records.sights(with_role([role.name.clone()]))? {
-            let hidden: Vec<str> = []
-            for of in fields {
-                if of.kind == sight.kind { hidden = of.names.filter({ name => !sight.sees.contains(name) }) }
-            }
-            role.kinds.push(RoleKind { kind: sight.kind.clone(), may: sight.may.clone(), hidden })
-        }
+        role.all = role.does.contains("*")
+        role.does.retain({ one => one != "*" })
+        role.kinds = [
+            RoleKind { kind: sight.kind.clone(), may: sight.may.clone(), hidden: sight.closed.clone() }
+            for sight in scope.Records.sights(with_role([role.name.clone()]))?
+        ]
     }
     Roles { roles: all, rests: ["role", "rights", "field", "kind"] }
 }

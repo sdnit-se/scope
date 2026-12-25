@@ -9,6 +9,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.rule("an-address-that-leads-somewhere", ["setting"], ["value"], privacy_fits)?
     b.rule("another-address-is-another-account", ["member"], ["email"], other_account)?
     b.rule("whoever-comes-back-signs-in-again", ["member"], ["left_at"], come_back)?
+    b.rule("what-let-them-in-goes-with-them", ["pass", "invitation"], ["member", "came"], gone_with_them)?
     b.rule("an-invitation-is-mailed", ["invitation"], ["email", "role", "ends_at"], invited)?
 
     b.door("GET", "/privacy", "privacy.get")
@@ -382,6 +383,14 @@ priv fn come_back(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
     for line in lines {
         if !line.is_new() && line.value("left_at").is_empty() { ended(sql"p.member = ${line.record}", "ended")? }
     }
+}
+
+/// A session or an agent without its colleague would count as a key, and an invitation as one that nobody has come by
+/// yet. So they go when the colleague is erased.
+priv fn gone_with_them(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let left = lines.filter { line => !line.is_new() && line.value("member").is_empty()
+        && line.value("came").is_empty() }
+    if !left.is_empty() { scope.Records.erase_all([line.record for line in left])? }
 }
 
 priv fn ways(_ask: scope.Nothing) -> Ways needs { scope.Records } fails { scope.Refusal } {
