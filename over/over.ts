@@ -112,6 +112,11 @@ interface Field { type: string; links: string | null; formula: boolean }
 const fields = new Map<string, Map<string, Field>>(), kinds: string[] = []
 for (const [name] of await ask("SELECT name FROM kind ORDER BY made_at, name")) { kinds.push(name!); fields.set(name!, new Map()) }
 for (const [kind, name, type, links, formula] of await ask("SELECT kind, name, type, links, (formula IS NOT NULL)::text FROM field")) fields.get(kind!)!.set(name!, { type: type!, links, formula: formula === "true" })
+// On the way back these are what the company has made in the new one, of which the old one has the places and no word yet.
+if (flag("plan")) {
+  for (const { name } of now.query<{ name: string }, []>("SELECT name FROM kind_all WHERE name GLOB 'c_*'").all()) if (!fields.has(name) && there.has(name)) { kinds.push(name); fields.set(name, new Map()) }
+  for (const one of now.query<{ kind: string; name: string; type: string; links: string | null; formula: number }, []>("SELECT kind, name, type, links, formula IS NOT NULL AS formula FROM field_all WHERE name GLOB 'c_*'").all()) { const all = fields.get(one.kind); if (all && !all.has(one.name)) all.set(one.name, { type: one.type, links: one.links, formula: !!one.formula }) }
+}
 const kept = new Set(now.query<{ name: string }, []>("SELECT name FROM kind_all").all().map((one) => one.name))
 
 // What a company has made itself gets its place here first, the way that the new program makes one.

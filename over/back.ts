@@ -40,9 +40,11 @@ const TYPES: Record<string, string> = { text: "text", prose: "text", email: "tex
 {
   const kinds = new Set((await run("SELECT name FROM kind")).map((one) => one.name)), fields = new Set((await run("SELECT kind || '.' || name AS name FROM field")).map((one) => one.name))
   const HOUSE = "id uuid PRIMARY KEY REFERENCES record ON DELETE CASCADE, made_at timestamptz NOT NULL, made_by uuid, made_via text, changed_at timestamptz, changed_by uuid, changed_via text, trashed_at timestamptz"
-  for (const { name } of all_of<{ name: string }>("SELECT name FROM kind_all WHERE name GLOB 'c_*'")) if (!kinds.has(name)) await run(`CREATE TABLE "${name}" (${HOUSE}); CREATE TRIGGER keep BEFORE INSERT OR UPDATE ON "${name}" FOR EACH ROW EXECUTE FUNCTION keep(); CREATE TRIGGER gone AFTER DELETE ON "${name}" FOR EACH ROW EXECUTE FUNCTION gone()`)
+  // Their places are made before all else and stay when this is cut off, so the next time they may be there and empty.
+  const places = new Set((await run("SELECT table_name || '.' || column_name AS name FROM information_schema.columns WHERE table_schema = 'public'")).map((one) => one.name))
+  for (const { name } of all_of<{ name: string }>("SELECT name FROM kind_all WHERE name GLOB 'c_*'")) if (!kinds.has(name) && !places.has(`${name}.id`)) await run(`CREATE TABLE "${name}" (${HOUSE}); CREATE TRIGGER keep BEFORE INSERT OR UPDATE ON "${name}" FOR EACH ROW EXECUTE FUNCTION keep(); CREATE TRIGGER gone AFTER DELETE ON "${name}" FOR EACH ROW EXECUTE FUNCTION gone()`)
   for (const one of all_of<{ kind: string; name: string; type: string; links: string | null; formula: string | null; one: number }>("SELECT kind, name, type, links, formula, one FROM field_all WHERE name GLOB 'c_*'")) {
-    if (fields.has(`${one.kind}.${one.name}`) || one.formula || one.type === "links") continue
+    if (fields.has(`${one.kind}.${one.name}`) || places.has(`${one.kind}.${one.name}`) || one.formula || one.type === "links") continue
     const type = TYPES[one.type]; if (!type) throw new Stop(`The field ${one.kind}.${one.name} is of a sort that today's does not have: ${one.type}`)
     await run(`ALTER TABLE "${one.kind}" ADD COLUMN IF NOT EXISTS "${one.name}" ${type}${one.type === "link" ? ` REFERENCES "${one.links}"(id) ON DELETE SET NULL` : one.type === "any" ? " REFERENCES record(id) ON DELETE CASCADE" : ""}`)
     if (one.type === "link" || one.type === "any") await run(`CREATE INDEX ON "${one.kind}" ("${one.name}")`)
@@ -85,13 +87,16 @@ const written = (value: unknown): string => value instanceof Raw ? value.text : 
 const kronor = (hundredths: number) => new Raw((hundredths < 0 ? "-" : "") + `${Math.trunc(Math.abs(hundredths) / 100)}.${String(Math.abs(hundredths) % 100).padStart(2, "0")}`)
 const as = (type: string, value: unknown, currency?: unknown): unknown => value === null || value === undefined ? null : type === "price" ? { amount: kronor(Number(value)), currency } : type === "bool" ? !!value : /^_|^json/.test(type) ? new Raw(String(value)) : /^(numeric|int)/.test(type) ? new Raw(String(value)) : value
 const counts: Record<string, number> = {}
+/** To whom a reply went and from whom is said by its letter here, and there by the reply too. */
+const OF_LETTER = ["recipient", "copies", "sender", "sender_name"]
+const letter_of = new Map(all_of<{ uid: string; letter: string } & Record<string, string | null>>("SELECT r.uid, (SELECT uid FROM record WHERE id = l.id) AS letter, l.recipient, l.copies, l.sender, l.sender_name FROM reply_all t JOIN record r ON r.id = t.id JOIN letter_all l ON l.id = t.letter").map((one) => [one.uid, one]))
 
 for (const kind of kinds) {
   const all = (plan[kind] ?? []).filter((one) => types.has(`${kind}.${one.column}`)), beside = [...new Set(all.map((one) => one.table))].filter((one) => one !== `${kind}_all`), quoted = (one: Goes) => `${one.table === `${kind}_all` ? "t" : `"${one.table}"`}."${one.at}"`
   const from = `FROM "${kind}_all" t JOIN record r ON r.id = t.id${beside.map((one) => ` LEFT JOIN "${one}" ON "${one}".id = t.id`).join("")}`
   // What stands beside a record can be written without a line of history, so those are looked at as well.
   const rows = all_of<Record<string, any>>(`SELECT r.uid AS "#uid", r.made AS "#made", r.changed AS "#changed", r.trashed AS "#trashed", (SELECT max(id) FROM change c WHERE c.record = r.id) AS "#line"${all.map((one, i) => `, ${one.type === "uuid" ? `(SELECT uid FROM record WHERE id = ${quoted(one)})` : quoted(one)} AS "c${i}"${one.currency ? `, ${one.table === `${kind}_all` ? "t" : `"${one.table}"`}."${one.currency}" AS "m${i}"` : ""}`).join("")} ${from}`)
-  const there = new Set((await run(`SELECT id::text AS id FROM "${kind}"`)).map((one) => one.id)), out: string[] = [], quiet: string[] = [], columns = all.map((one) => one.column)
+  const there = new Set((await run(`SELECT id::text AS id FROM "${kind}"`)).map((one) => one.id)), out: string[] = [], quiet: string[] = [], columns = [...all.map((one) => one.column), ...(kind === "reply" ? OF_LETTER : [])]
   for (const row of rows) {
     const uid = row["#uid"] as string, is_new = row["#made"] > moved.act, was_touched = is_new || row["#changed"] > moved.act || row["#trashed"] > moved.act || (row["#line"] ?? 0) >= since
     if (kind === "letter" && bare.has(uid)) continue
@@ -103,13 +108,17 @@ for (const kind of kinds) {
     if (is_new) Object.assign(it, { made_at: made_by.at, made_by: made_by.by, made_via: made_by.why ?? made_by.via })
     if (was_touched) Object.assign(it, { changed_at: changed_by.at, changed_by: changed_by.by, changed_via: changed_by.why ?? changed_by.via, trashed_at: row["#trashed"] ? acts.get(row["#trashed"])!.at : null })
     all.forEach((one, i) => { it[one.column] = as(one.type, row[`c${i}`], row[`m${i}`]) })
+    const its = kind === "reply" ? letter_of.get(uid) : undefined
+    if (its) { for (const name of OF_LETTER) it[name] = as(types.get(`reply.${name}`)!, its[name]); if (bare.has(its.letter)) it.letter = null }
+    // What a letter says is let go here once it has gone. There each has to say something, and nobody opens that of one that has gone.
+    if (kind === "letter" && is_new) it.content ??= ""
     // Where letters go is said in another way in each of the two.
     if (kind === "setting" && it.name === "mail" && mail_there?.startsWith("smtp")) { delete it.value; delete it.secret; skipped.add(uid) }
     ;(was_touched ? out : quiet).push(written(it))
     if (was_touched) { touched.add(uid); if (is_new) made.add(uid) }
   }
   // The same, unless both only write it in another way: an öre that was rounded, or a number with more digits than SQLite has.
-  const kept = (name: string) => { const type = types.get(`${kind}.${name}`), k = `k."${name}"`, n = `n."${name}"`; return type === "price" ? `CASE WHEN round((${k}).amount, 2) = (${n}).amount AND (${k}).currency = (${n}).currency THEN ${k} ELSE ${n} END` : type === "numeric" ? `CASE WHEN ${k}::float8 = ${n}::float8 THEN ${k} ELSE ${n} END` : n }
+  const kept = (name: string) => { const type = types.get(`${kind}.${name}`), k = `k."${name}"`, n = `n."${name}"`; if (kind === "letter" && name === "content" || kind === "reply" && OF_LETTER.includes(name)) return `coalesce(${n}, ${k})`; return type === "price" ? `CASE WHEN round((${k}).amount, 2) = (${n}).amount AND (${k}).currency = (${n}).currency THEN ${k} ELSE ${n} END` : type === "numeric" ? `CASE WHEN ${k}::float8 = ${n}::float8 THEN ${k} ELSE ${n} END` : n }
   const same = (name: string) => (/^json$/.test(types.get(`${kind}.${name}`)!) ? `k."${name}"::text IS DISTINCT FROM (${kept(name)})::text` : `k."${name}" IS DISTINCT FROM (${kept(name)})`)
   for (const [lines, stamps] of [[out, ["changed_at", "changed_by", "changed_via", "trashed_at"]], [quiet, []]] as const) for (let i = 0; i < lines.length; i += 2000) {
     const some = `[${lines.slice(i, i + 2000).join(",\n")}]`, changing = columns.filter((one) => one !== "id" && !(kind === "setting" && (one === "value" || one === "secret")))
@@ -127,6 +136,11 @@ for (const kind of kinds) {
 step(`${made.size} records are new, and ${touched.size - made.size} were changed`)
 
 // What only today's keeps in the record itself.
+// How a reply ended that went before Scope sent letters itself: somebody may have looked for it since.
+for (const { uid, letter } of letter_of.values()) if (bare.has(letter)) {
+  const one = one_of<{ sent_at: string | null; held: string | null; known_as: string | null }>("SELECT sent_at, held, known_as FROM letter_all l JOIN record r ON r.id = l.id WHERE r.uid = ?1 AND EXISTS (SELECT 1 FROM change c WHERE c.record = l.id AND c.id >= ?2)", letter, since)
+  if (one) await run("UPDATE reply SET ended = $2::text, known_as = coalesce($3::text, known_as) WHERE id = $1::text::uuid", uid, one.sent_at ? "sent" : one.held === "Nobody knows how it ended." ? "unsure" : "held", one.known_as)
+}
 await run("UPDATE mailed c SET email = l.recipient FROM letter l WHERE l.id = c.letter AND c.email IS NULL")
 await run("UPDATE mailed c SET email = p.email FROM person p WHERE p.id = c.person AND c.email IS NULL AND c.letter IS NULL")
 await run("UPDATE message SET outsiders = array_remove(array_prepend(answer_to, ARRAY(SELECT o ->> 'address' FROM json_array_elements(coalesce(others::json, '[]')) o)), NULL) WHERE outsiders IS NULL AND id = ANY ($1::text::uuid[])", `{${[...made].join()}}`)
@@ -173,9 +187,9 @@ if (gone_there.length) step(`${gone_there.length} were erased since`)
   for (const one of gone) { const act = acts.get(Math.floor(one.id / each))!; out.push({ id: one.id, line: JSON.stringify({ at: act.at, call: call_of(act), by: act.by, via: act.via, rule: act.why, acted: !!act.acted, kind: one.kind, record: one.uid, was: null, now: { erased: true } }) }) }
   out.sort((a, b) => a.id - b.id)
   // Begun a second time it finds all of them there.
-  const had = new Set((await run("SELECT md5(concat_ws('|', extract(epoch FROM at)::text, call, kind, record, was::text, now::text)) AS mark FROM change WHERE at >= $1::text::timestamptz", acts.get(Math.floor((out[0]?.id ?? 0) / each))?.at ?? "9999-01-01")).map((one) => one.mark))
+  const had = new Set((await run("SELECT md5(concat_ws('|', extract(epoch FROM at)::text, call, kind, record, was::text, now::text)) AS mark FROM change WHERE at >= $1::text::timestamptz", out.reduce((first, { id }) => { const { at } = acts.get(Math.floor(id / each))!; return at < first ? at : first }, "9999-01-01"))).map((one) => one.mark))
   let fresh = 0
-  for (let i = 0; i < out.length; i += 2000) fresh += (await run(`INSERT INTO change (at, call, by, via, rule, acted, kind, record, was, now) SELECT at, call, by, via, rule, acted, kind, record, nullif(was, 'null'), now FROM (SELECT x.*, nr FROM ROWS FROM (json_to_recordset($1::text::json) AS (at timestamptz, call uuid, by uuid, via text, rule text, acted boolean, kind text, record uuid, was jsonb, now jsonb)) WITH ORDINALITY x (at, call, by, via, rule, acted, kind, record, was, now, nr)) x
+  for (let i = 0; i < out.length; i += 2000) fresh += (await run(`INSERT INTO change (at, call, by, via, rule, acted, kind, record, was, now) SELECT at, call, by, via, rule, acted, kind, record, nullif(was, 'null'), now FROM (SELECT x.* FROM ROWS FROM (json_to_recordset($1::text::json) AS (at timestamptz, call uuid, by uuid, via text, rule text, acted boolean, kind text, record uuid, was jsonb, now jsonb)) WITH ORDINALITY x (at, call, by, via, rule, acted, kind, record, was, now, nr)) x
     WHERE md5(concat_ws('|', extract(epoch FROM at)::text, call, kind, record, nullif(was, 'null')::text, now::text)) <> ALL ($2::text::text[]) ORDER BY nr RETURNING 1`, `[${out.slice(i, i + 2000).map((one) => one.line).join(",\n")}]`, `{${[...had].join()}}`)).length
   step(`${fresh} lines of history`)
 }

@@ -32,7 +32,8 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       const work = new Work(chance, day.old, book, types, area)
       await work.looks()
       const takes = async (step: Parameters<Pair["does"]>[0]) => { const came = await day.does(step); steps++; if (came.lines.length) work.learns(came.lines as never, step.who) }
-      for (const flow of flows[area] ?? []) for (const step of await flow(work)) await takes(step)
+      // What a flow makes has the same ids each time, so with `back` they are for the day in the new one.
+      if (!back) for (const flow of flows[area] ?? []) for (const step of await flow(work)) await takes(step)
       for (let i = 0; i < 60; i++) { const step = await work.change(work.who()); if (step) await takes(step) }
     }
     await day.quiet()
@@ -70,13 +71,13 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
         for (let i = 0; i < 40; i++) { await takes(await work.change(work.who())); if (i % 8 === 3) await takes(work.undo(work.who())); if (i % 20 === 7) await takes(work.erase("admin")) }
       }
       await there.quiet()
-      const sent = (await moved.went()).letters, name = ({ to, raw }: Letter) => `${to.join()} ${/^subject: (.*)$/im.exec(raw)?.[1]}`
+      const sent = (await moved.tell("letters")) as Letter[], name = ({ to, raw }: Letter) => `${to.join()} ${/^subject: (.*)$/im.exec(raw)?.[1]}`
       await day.old.went()
       await beside.end(); await theirs.stop()
       say(`a day in the new one, with ${sent.length} letters: ${[...did].filter(([one]) => day.how[one] !== "reads").map(([one, n]) => `${one} ${n}`).join(", ")}`)
 
       const from = theirs.file(moved.place), url = `${postgres.url}/old?sslmode=disable`, words = [process.execPath, `${root}/over/back.ts`, from, url, `--files=${from}-files`]
-      const stands_there = () => said(["bash", "-c", `docker exec ${postgres.name} pg_dump --username postgres --data-only old | grep -v restrict | sha256sum`]), was = await stands_there()
+      const stands_there = () => said(["docker", "exec", postgres.name, "psql", "--username", "postgres", "--tuples-only", "--no-align", "old", "-c", ["record", "change", "call", "part"].map((one) => `SELECT count(*), md5(string_agg(t::text, '|' ORDER BY t::text)) FROM "${one}" t`).join(" UNION ALL ")]), was = await stands_there()
       const cut = Bun.spawn(words, { stdout: "pipe", stderr: "inherit" })
       let heard = ""
       for await (const some of cut.stdout) { heard += new TextDecoder().decode(some); if (heard.includes("lines of history")) { cut.kill("SIGKILL"); break } }
@@ -89,6 +90,8 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       await new Pair(day.old, moved, stands.clock).quiet()
       const again = (await day.old.went()).letters.map(name), twice = again.filter((one) => sent.some((it) => name(it) === one))
       if (twice.length) throw new Error(`These went twice: ${twice.join("; ")}`)
+      // Who was signed in on that day may not be so at the end of it, and here it is asked what everybody sees.
+      for (const side of [day.old, moved]) for (const who of ["admin", "seller", "colleague", "recruiter", "marketer"]) await side.signsIn(who, `${who}@scope.example.test`)
       say(`today's is awake again. ${again.length} letters that had waited have gone, and none that went before`)
     }
     const both = new Pair(day.old, moved, stands.clock)
