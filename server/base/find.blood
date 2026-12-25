@@ -127,9 +127,13 @@ priv fn object_of(parts: Vec<(str, sql.Query)>) -> sql.Query {
 
 /// The same fields of one record as JSON, as history has them.
 priv fn json_of_row(kind: Kind, names: Vec<str>, id: Id) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT ${row_as_json(kind, names)?} FROM ${kind.rows()} WHERE r.uid = ${"$id"}")?
+}
+
+priv fn row_as_json(kind: Kind, names: Vec<str>) -> sql.Query fails { Refusal } {
     let parts: Vec<(str, sql.Query)> = [("id", sql"json_quote(r.uid)")]
     for name in names { parts.push((name.clone(), kind.field(name)?.kept_as_json())) }
-    Db.ask(sql"SELECT ${object_of(parts)} FROM ${kind.rows()} WHERE r.uid = ${"$id"}")?
+    object_of(parts)
 }
 
 /// Whether the rows are best found in the register, which has an index for each kind by name and one by the last change. The table says what kind they are of, so elsewhere the

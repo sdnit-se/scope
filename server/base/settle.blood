@@ -93,20 +93,14 @@ priv fn bring(w: Work, kind: str, brings: Vec<Brought>) needs { Db, Vault, Worki
     let shape = shape(Actor.scope(), kind)?
     let path = match kind { "kind" | "role" | "setting" => "t.name", "field" => "t.kind || '.' || t.name", "rights" => "t.role || '.' || t.kind", _ => "" }
     if !path.is_empty() { for one in rows<Called>(sql"SELECT t.id, ${sql.frag(path)} AS path FROM ${sql.ident("${kind}_all")} t")? { own.insert(one.path.clone(), one.id) } }
-    for one in brings {
-        let id = own.lookup(one.path) ?? id_of("$kind:${one.path}")
-        let there = Db.ask(sql"SELECT coalesce((SELECT 'here' FROM record WHERE uid = ${"$id"}), (SELECT 'erased' FROM erased WHERE uid = ${"$id"}))")?
-        if there == "erased" { continue }
-        if there.is_empty() { better.push(Change.make(kind, id, [(name.clone(), value.clone()) for (name, value) in one.set.fields if !(value is .Null)])); continue }
-        let now: std.json.Value = decoded(json_of_row(shape, [one.0.clone() for one in one.set.fields], id)?)?
-        let history: Vec<Hand> = rows(sql"SELECT c.was, a.why IS NOT $RELEASED AS by_hand FROM (${written_in(Stretch { on: .Some([sql"SELECT $id"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC")?
-        let set: Vec<(str, std.json.Value)> = []
-        for (name, value) in one.set.fields {
-            let held = now.get(name) ?? .Null
-            let turns = turned(history, name, held)
-            let best: std.json.Value = if name == "choices" && held is .List { .. } && value is .List { .. } { decoded(std.json.encode(joined(choices_in(held), choices_in(value), turns)))? } else if turns.is_empty() { value.clone() } else { held.clone() }
-            if best != held { set.push((name.clone(), best)) }
-        }
+    let ids = [own.lookup(one.path) ?? id_of("$kind:${one.path}") for one in brings]
+    let met = met_there(shape, brings, ids)?
+    for i in 0..brings.len() {
+        let (one, id) = (brings[i].clone(), ids[i])
+        let there = met.get_cloned("$id") ?? fail Refusal.broken()
+        if there.erased { continue }
+        let .Some(now) = there.now else { better.push(Change.make(kind, id, [(name.clone(), value.clone()) for (name, value) in one.set.fields if !(value is .Null)])); continue }
+        let set = improved(id, one, now)?
         if !set.is_empty() { better.push(Change.to(kind, id, set)) }
     }
     if better.is_empty() { return }
@@ -114,6 +108,37 @@ priv fn bring(w: Work, kind: str, brings: Vec<Brought>) needs { Db, Vault, Worki
     let _ = written(w, better)?
     // What stands in a field that holds something else from now on was written for what it held before.
     if kind == "field" && better.any({ one => !one.make && (one.set ?? .Null).get_view("type").is_some() }) { left(w, "values.tidy", "{}", "types since ${w.call}", .None)? }
+}
+
+/// What stands there of something that a release brings: its values, or that somebody has erased it.
+@derive(std.Json, Row)
+priv struct Met { uid: str, erased: bool, now: Option<std.json.Value> }
+
+/// Asks for all of them at once, since each question costs an object as much as many rows.
+priv fn met_there(shape: Kind, brings: Vec<Brought>, ids: Vec<Id>) -> Map<str, Met> needs { Db } fails { Refusal } {
+    let names: Vec<str> = []
+    for one in brings { for (name, _) in one.set.fields { if !names.contains(name) { names.push(name.clone()) } } }
+    let (out, now): (Map<str, Met>, sql.Query) = (Map.new(), sql"SELECT ${row_as_json(shape, names)?} FROM ${shape.rows()} WHERE r.uid = x.value")
+    let all: Vec<Met> = rows(sql"SELECT x.value AS uid, EXISTS (SELECT 1 FROM erased e WHERE e.uid = x.value) AS erased, ($now) AS now FROM json_each(${std.json.encode(ids)}) x")?
+    for one in all { out.insert(one.uid.clone(), one.clone()) }
+    out
+}
+
+/// The fields that a release has something better for. History is only asked where something is otherwise.
+priv fn improved(id: Id, one: Brought, now: std.json.Value) -> Vec<(str, std.json.Value)> needs { Db } fails { Refusal } {
+    let (set, others): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>) = ([], [])
+    for (name, value) in one.set.fields { if (now.get(name) ?? .Null) != value { others.push((name.clone(), value.clone())) } }
+    if others.is_empty() { return set }
+    let history: Vec<Hand> = rows(sql"SELECT c.was, a.why IS NOT $RELEASED AS by_hand FROM (${written_in(Stretch { on: .Some([sql"SELECT $id"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC")?
+    for (name, value) in others {
+        let held = now.get(name) ?? .Null
+        let turns = turned(history, name, held)
+        let best: std.json.Value = if name == "choices" && held is .List { .. } && value is .List { .. } {
+            decoded(std.json.encode(joined(choices_in(held), choices_in(value), turns)))?
+        } else if turns.is_empty() { value.clone() } else { held.clone() }
+        if best != held { set.push((name.clone(), best)) }
+    }
+    set
 }
 
 /// What people have made of a field: what it held before and after each time that one of them has written it. `held` is what it holds now.

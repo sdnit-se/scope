@@ -175,11 +175,13 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
         if field.one { alone(kind, field, id, value)? }
         linked(w, field, value)?
     }
-    let record = next_number(act)?
-    let _ = Db.ask(sql"INSERT INTO record (id, uid, kind, changed) VALUES ($record, ${"$id"}, ${kind.name}, ${act.id})")?
+    let (reads, searched) = on_shape({ s => naming_and_searched(s, kind.name, .None) })?
+    let (record, name) = (next_number(act)?, called_at_first(id, set, reads)?)
+    let _ = Db.ask(sql"INSERT INTO record (id, uid, kind, name, changed) VALUES ($record, ${"$id"}, ${kind.name}, $name, ${act.id})")?
+    if name.is_some() { names_changed(kind.name) }
     put(kind, record, set, true)?
     if change.trash == .Some(true) { kind.needs("trash")?; thrown(kind, record, act.id)? }
-    kept_beside(kind, record, .None)?
+    if searched { words_kept(kind.name, record)? }
     seen_after(kind, record)?
     let now = std.json.object()
     for (name, value) in set { if value != "null" { now.push(name, if kind.field(name)?.holds is .Secret { .Bool { value: true } } else { decoded(value)? }) } }
@@ -265,7 +267,7 @@ priv fn set_down(w: Work, act: Act, kind: Kind, one: Row_of, set: Vec<(str, str)
     if trash is .Some(by) { thrown(kind, one.id, by)? }
     let n: u64 = if w.untold { 0 } else { line_written(act, one.id, was)? }
     if !act.scope { let _ = Db.ask(sql"UPDATE record SET changed = ${act.id} WHERE id = ${one.id}")? }
-    kept_beside(kind, one.id, .Some(set.clone()))?
+    kept_beside(kind, one.id, set)?
     Working.wrote(Done { n, kind: kind.name.clone(), record: uuid(one.uid)?, was: .Some(was.clone()), now: .Some(now.clone()), rule: w.rule.clone() })
 }
 
@@ -280,23 +282,35 @@ pub fn alike(one: std.json.Value, other: std.json.Value) -> bool {
 
 priv fn is_in(new: Option<Vec<(str, str)>>, name: str) -> bool { if new is .Some(some) { some.any({ one => one.0 == name }) } else { true } }
 
-/// What a record is called, and the words that it is found by, kept beside it whenever one of the fields has changed that they come from: `new`, or all of them when
-/// it was just made.
-priv fn kept_beside(kind: Kind, record: i64, new: Option<Vec<(str, str)>>) needs { Db } fails { Refusal } {
-    let (reads, searched) = on_shape({ s => naming_and_searched(s, kind.name, new) })?
+/// What a new record is called, which goes into the register with it. It is made of what is set, since nothing else is there yet.
+priv fn called_at_first(id: Id, set: Vec<(str, str)>, reads: Vec<str>) -> Option<str> fails { Refusal } {
+    let there = std.json.object()
+    there.push("id", .Str { value: "$id" })
+    for (name, value) in set { there.push(name, decoded(value)?) }
+    let name = called_by(there.finish(), reads)
+    if name.is_empty() { .None } else { .Some(name) }
+}
+
+priv fn called_by(values: std.json.Value, reads: Vec<str>) -> str {
+    let called = [read_there(values, read) for read in reads]
+    std.text.join([one.clone() for one in called if !one.is_empty()], " ")
+}
+
+/// What a record is called, and the words that it is found by, kept beside it whenever one of the fields has changed that they come from.
+priv fn kept_beside(kind: Kind, record: i64, new: Vec<(str, str)>) needs { Db } fails { Refusal } {
+    let (reads, searched) = on_shape({ s => naming_and_searched(s, kind.name, .Some(new.clone())) })?
     if !reads.is_empty() {
         let scope = shape(Actor.scope(), kind.name)?
         let id = uuid(Db.ask(sql"SELECT uid FROM record WHERE id = $record")?)?
         let from = [read.split(".")[0].clone() for read in reads if read != "id"]
         let there: std.json.Value = decoded(json_of_row(scope, from, id)?)?
-        let called = [read_there(there, read) for read in reads]
-        named_now(kind.name, record, std.text.join([one.clone() for one in called if !one.is_empty()], " "))?
-        if new.is_some() { found_by_name(kind.name, record)? }
+        named_now(kind.name, record, called_by(there, reads))?
+        found_by_name(kind.name, record)?
     }
     if searched { words_kept(kind.name, record)? }
 }
 
-/// The fields that a record is named by, when one of them is new and base names it, and whether one is new that is searched. Rows that are somebody's own or are seen with another
+/// The fields that a record is named by, when one of them is new and base names it, and whether one is new that is searched. All are when it is being made. Rows that are somebody's own or are seen with another
 /// record have no name in `record`, and one that shows what it is worked out from is named by a rule.
 priv fn naming_and_searched(s: Shape, name: str, new: Option<Vec<(str, str)>>) -> (Vec<str>, bool) {
     let .Some(kind) = s.kind(name) else { return ([], false) }
