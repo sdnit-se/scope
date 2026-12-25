@@ -82,6 +82,8 @@ const begin = async (
   { store, World } = around([deal]),
   fields = ['name', 'place'],
   of = deal,
+  /** What they do before the form is drawn. */
+  meanwhile = async () => {},
 ) => {
   store.set(pagesState, [
     {
@@ -113,6 +115,7 @@ const begin = async (
   );
   const { rerender } = render(<Panel page="none" />);
   await userEvent.click(screen.getByText('begin'));
+  await meanwhile();
   const page =
     store.get(sidePanelNavigationStackState.atom).at(-1)?.pageId ?? '';
   rerender(<Panel page={page} />);
@@ -281,6 +284,21 @@ it('has in the text of a note what somebody writes on after Enter in its name', 
       [{ set: { name: 'Möte', body: 'Gick bra. De vill ha tre.' } }],
     ]),
   );
+});
+
+it.each([
+  ['creates it', '', [[{ set: { name: 'Åkeriet' } }]]],
+  ['does not when they take it back', '{Escape}', []],
+])('%s for whoever has pressed Ctrl+Enter before the form had come', async (_, more, meant) => {
+  const changed = serve();
+  await begin(undefined, ['name', 'place'], undefined, async () => {
+    keepTyped();
+    await userEvent.keyboard(`Åkeriet{Control>}{Enter}{/Control}${more}`);
+  });
+  await screen.findByRole('textbox');
+  await new Promise((next) => setTimeout(next, 200));
+  expect(changed).toMatchObject(meant);
+  expect(changed).toHaveLength(meant.length);
 });
 
 describe('a field that does not come', () => {

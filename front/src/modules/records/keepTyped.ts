@@ -33,6 +33,8 @@ let isGiving = false;
 let isOurs = false;
 /** How often somebody has let go of what they had typed. */
 let drops = 0;
+/** Ctrl+Enter, or Alt+Enter for another one after it, that somebody has pressed after what they typed for a form that is not there yet. */
+let saved: { altKey: boolean } | undefined;
 /** Tells somebody that what they typed is saved nowhere. */
 let tell: ((letters: string) => void) | undefined;
 
@@ -169,6 +171,8 @@ const hear = (event: KeyboardEvent) => {
   const isCommand = event.ctrlKey || event.metaKey;
   const isMark = isCommand && !event.altKey && key.toLowerCase() === 'a';
   const isEdited = isEdit(event);
+  if (key === 'Enter' && (isCommand || event.altKey) && typed.length > 0)
+    saved = { altKey: event.altKey };
   if (!isMark && !letter && !isEdited && (isCommand || event.altKey)) return;
   const last = typed.at(-1);
   // Enter may also be the press that opens it, which is still held, or a second one because nothing has come yet.
@@ -245,6 +249,7 @@ const listen = () => {
 
 const rest = () => {
   if (coming.size > 0 || typed.length > 0 || isGiving) return;
+  saved = undefined;
   window.removeEventListener('keydown', hear, true);
   window.removeEventListener('paste', hearPaste, true);
   window.removeEventListener('focusin', arrive, true);
@@ -302,6 +307,9 @@ export const keepTyped = (begun = '', goesOn = false, isText = false) => {
 
   return end;
 };
+
+/** For a form that has just come: whether somebody has saved it already, and wants another one. Once it is there it hears those keys itself. */
+export const savedBefore = () => saved;
 
 /** Whether what is typed waits for something that is about to open. */
 export const isAwaited = () => coming.size > 0;

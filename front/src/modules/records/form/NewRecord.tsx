@@ -51,6 +51,7 @@ import {
   letGo,
   lettersLeft,
   opensNoBox,
+  savedBefore,
 } from '@/records/keepTyped';
 import { fieldOf, useKind } from '@/records/kinds';
 import { letterOf } from '@/records/letterOf';
@@ -240,6 +241,10 @@ const Fields = ({ form, kind, page }: FormProps) => {
 
   // While a company is looked for, or a box is on its way, nothing has the keyboard that would hear it.
   const createWaiting = useStill(create);
+  useEffect(() => {
+    const saved = savedBefore();
+    if (saved) void createWaiting(saved.altKey);
+  }, [createWaiting]);
   useEffect(() => {
     const hear = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Enter' || !isAwaited()) return;
