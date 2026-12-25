@@ -33,15 +33,19 @@ const ELSEWHERE: Record<string, string> = {
 }
 const NOWHERE: Record<string, string> = {
   "message.outsiders": "it is the one that a message answers to and the addresses in `others`, and was always filled from those", "entry.hides": "takes_away came in its place, and it was never used",
-  "mailed.email": "its letter says to whom it went",
+  "mailed.email": "its letter says to whom it went, and of one that was held back nobody needs it",
   "delivery.*": "it only said that a mail had come, and the mail is here itself", "resting.*": "no old program stands beside this one any more", "word.*": "search is made anew", "latest.*": "it is worked out anew", "once.*": "what was done once in PostgreSQL says nothing of SQLite",
   "backup.*": "it is about copies of PostgreSQL", "change.kind": "the record says it", "change.now": "it is what the next line about the field has, or what stands there now",
 }
 
+/** Records of a kind that comes along which do not: what they say is said elsewhere. That a letter arrived is a line beside it. */
+const APART: Record<string, string> = { report: "what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)" }
+const all_of = (kind: string) => (APART[kind] ? `(SELECT * FROM "${kind}" WHERE NOT (${APART[kind]}))` : `"${kind}"`)
+
 /** What has to be so for a reason above to be true. Each asks for those of which it is not. */
 const BELIEFS: [string, string, string][] = [
   ["message.outsiders", "SELECT count(*)::text FROM message WHERE EXISTS (SELECT FROM unnest(outsiders) o WHERE lower(o) IS DISTINCT FROM lower(answer_to) AND strpos(lower(coalesce(others::text, '')), lower(o)) = 0)", "messages have somebody outside who is neither the one that they answer to nor among the others"],
-  ["mailed.email", "SELECT count(*)::text FROM mailed m LEFT JOIN letter l ON l.id = m.letter WHERE m.email IS NOT NULL AND lower(l.recipient) IS DISTINCT FROM lower(m.email)", "copies of mailings say an address that no letter of theirs has"],
+  ["report.what", "SELECT count(*)::text FROM report p JOIN letter l ON l.id = p.letter WHERE p.what = 'sent' AND l.sent_at IS NULL", "letters were sent, as Amazon says, and say nothing of it themselves"],
   ["entry.hides", "SELECT count(*)::text FROM entry WHERE hides IS NOT NULL", "menu entries hide something in the way that was before"],
   ["resting.area", "SELECT count(*)::text FROM resting", "areas are still done by the old program"],
   ["mailing.goes_at", "SELECT count(*)::text FROM mailing WHERE stopped_at IS NULL AND figures IS NULL AND trashed_at IS NULL AND goes_at > now()", "mailings wait for their day, and have to be stopped first and planned again afterwards, since they are kept in another way"],
@@ -164,7 +168,7 @@ interface Rec { uid: string; kind: string; madeAt: string; madeBy: string | null
 interface Act { at: string; by: string | null; via: string | null; why: string | null; acted: boolean; uid?: string; first?: Act; whole?: string; stays?: string; n: number; id: number; many?: number; given?: number }
 interface Line { n: number; acted: boolean; act: Act; was: Record<string, Json> | null; now: Record<string, Json>; rule: boolean }
 const records = new Map<string, Rec>(), acts: Act[] = [], time = (column: string) => asked(column, "timestamptz")[0]
-for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt] of await ask(`SELECT t.id::text, ${time("made_at")}, t.made_by::text, t.made_via, ${time("changed_at")}, t.changed_by::text, t.changed_via, ${time("trashed_at")} FROM "${kind}" t`))
+for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt] of await ask(`SELECT t.id::text, ${time("made_at")}, t.made_by::text, t.made_via, ${time("changed_at")}, t.changed_by::text, t.changed_via, ${time("trashed_at")} FROM ${all_of(kind)} t`))
   if (!said(`${kind}.*`)) records.set(uid!, { uid: uid!, kind, madeAt: madeAt!, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt, id: 0, lines: [] })
 const brought = new Set(now.query<{ uid: string }, []>("SELECT uid FROM record").all().map((one) => one.uid)), outdated = new Map<string, string[]>()
 for (const [kind, name] of [["kind", "name"], ["field", "kind || '.' || name"], ["role", "name"], ["rights", "role || '.' || kind"], ["setting", "name"], ["brand", "id::text"]]) {
@@ -178,6 +182,8 @@ for (const [kind, name] of [["kind", "name"], ["field", "kind || '.' || name"], 
 const rounds = new Set(tables.get("job")?.has("every") ? now.query<{ every: string }, []>("SELECT every FROM job WHERE every IS NOT NULL").all().map((one) => one.every) : [])
 const known = new Map<string, number>()
 for (const [kind, count] of await ask("SELECT kind, count(*)::text FROM record GROUP BY 1")) known.set(kind!, Number(count))
+const apart = new Map<string, string>()
+for (const [kind, which] of Object.entries(APART)) if (there.has(kind)) for (const [id] of await ask(`SELECT id::text FROM "${kind}" WHERE ${which}`)) { apart.set(id!, kind); known.set(kind, known.get(kind)! - 1) }
 
 // A reply from before Scope sent letters itself says to whom it went. That is said by a letter now, so each of those gets one.
 interface Bare { reply: string; letter: string; subject: string | null; recipient: string; copies: string | null; sender: string; senderName: string | null; ended: string | null; knownAs: string | null; at: string }
@@ -195,6 +201,7 @@ const [, shift, share] = now.query<{ sql: string }, []>("SELECT sql FROM sqlite_
 const calls = new Map<string, Act>(), erased: [string, string, Act][] = [], left = { gone: 0, empty: 0, gaps: 0 }
 /** An act is what one hand writes in one go. When another hand has written in between, or a rule, the next is a new one, and so it is when one has
  * written as much as its numbers have room for. */
+const strangers = new Map<string, number>()
 let current: { mark: string; act: Act; many: number } | undefined
 const callers = new Map((await ask("SELECT id::text, by::text, via FROM call WHERE asked IS NOT NULL OR steps IS NOT NULL")).map(([id, by, via]) => [id!, { by, via }]))
 const act_of = (call: string | null, at: string, by: string | null, via: string | null, why: string | null, acted: boolean, n: number): Act => {
@@ -220,7 +227,7 @@ for (let after = "0"; ; ) {
     const act = act_of(call, at!, by, via, rule, acted === "true", Number(n)), next = JSON.parse(now_ ?? "{}")
     if (next.erased === true) { erased.push([record!, kind!, act]); continue }
     const it = records.get(record!)
-    if (!it) { left.gone++; continue }
+    if (!it) { if (!said(`${kind}.*`) && !apart.has(record!)) strangers.set(kind!, (strangers.get(kind!) ?? 0) + 1); left.gone++; continue }
     if (was === null && letter_of.has(record!)) next.letter = letter_of.get(record!)
     it.lines.push({ n: Number(n), acted: acted === "true", act, was: was === null ? null : JSON.parse(was), now: next, rule: rule !== null })
   }
@@ -239,6 +246,8 @@ for (const [id, at, by, via, asked, answer] of await ask(`SELECT t.id::text, ${t
 const stays = tables.get("act")!.has("stays")
 for (const [id, cause] of await ask(`SELECT c.id::text, c.cause::text FROM call c WHERE cause IS NOT NULL${stays ? "" : " AND NOT EXISTS (SELECT FROM change x WHERE x.call = c.cause)"}`)) { const act = calls.get(id!); if (act) act.whole = cause! }
 if (stays) { for (const [id] of await ask("SELECT id::text FROM call WHERE began IS NOT NULL")) { const act = calls.get(id!); if (act) act.stays = "sent" } for (const [, , act] of erased) (act.first ?? act).stays = "erased" }
+/** Lines about a record that is not there and that nobody has erased, by its kind. Somebody has taken it away past Scope. */
+if (strangers.size) step(`Lines of history lead to records that are not there, and stay behind: ${[...strangers].map(([kind, n]) => `${kind} ${n}`).join(", ")}`)
 const near = (one: string | null, other: string | null) => one !== null && other !== null && Math.abs(Date.parse(one) - Date.parse(other)) < 1_000
 for (const it of records.values()) {
   const first = it.lines.find((one) => one.was === null)
@@ -288,7 +297,7 @@ for (const kind of kinds) {
   if (said(`${kind}.*`)) continue
   const all = plan.get(kind) ?? [], picks = all.flatMap((one) => asked(one.column, one.type)), its: (string | null)[][] = []
   for (let after = "00000000-0000-0000-0000-000000000000"; ; ) {
-    const some = await ask(`SELECT t.id::text${picks.map((one) => `, ${one}`).join("")} FROM "${kind}" t WHERE t.id > '${after}' ORDER BY t.id LIMIT 5000`)
+    const some = await ask(`SELECT t.id::text${picks.map((one) => `, ${one}`).join("")} FROM ${all_of(kind)} t WHERE t.id > '${after}' ORDER BY t.id LIMIT 5000`)
     for (const row of some) {
       if (!records.has(row[0]!)) continue
       const it = records.get(row[0]!)!, state: Record<string, Json> = { trashed_at: it.trashedAt }
@@ -410,6 +419,7 @@ step("all rows written")
 
 // ── What has a place of its own ──
 
+if (tables.has("letter_delivered") && there.has("report")) { const arrived = insert("letter_delivered", ["id", "at"]); for (const [letter, at] of await ask(`SELECT t.letter::text, to_char(min(t.happened) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM report t WHERE what = 'delivered' AND letter IS NOT NULL GROUP BY 1`)) if (records.has(letter!)) arrived.run(records.get(letter!)!.id, at) }
 if (special.has("address.ways_out")) { const way = insert("way_out", ["token", "address"]); for (const [id, token] of await ask("SELECT id::text, unnest(ways_out) FROM address WHERE ways_out IS NOT NULL")) way.run(token, records.get(id!)!.id) }
 if (special.has("mailing.figures")) {
   const names = [...tables.get("mailing_result")!.keys()].filter((one) => one !== "id"), result = insert("mailing_result", ["id", ...names])
@@ -470,7 +480,7 @@ for (const [kind, { length: count }] of lax ? [] : rows) { says(`rows of ${kind}
 // Each column by itself, added up by PostgreSQL there and by SQLite here: how many have something, and a sum over all of what it is.
 for (const [kind, all] of lax ? [] : plan) for (const one of all) {
   const it = `t."${one.column}"`, at = `x."${one.at}"`, blank = /^_/.test(one.type) ? `NULLIF(cardinality(${it}), 0)` : /^json/.test(one.type) ? `NULLIF(${it}::text, '[]')` : one.type === "price" ? `(${it}).amount` : it
-  const [[filled, sum]] = await ask(`SELECT count(${blank})::text, ${one.type === "text" ? `coalesce(sum(length(${it})), 0)::text` : one.type === "numeric" ? `coalesce(round(sum(${it}), 3), 0)::text` : one.type === "price" ? `coalesce(sum(round((${it}).amount * 100)), 0)::text` : one.type === "bool" ? `count(*) FILTER (WHERE ${it})::text` : "'0'"} FROM "${kind}" t${outdated.has(kind) ? ` WHERE t.id <> ALL ('{${outdated.get(kind)!.join()}}')` : ""}`)
+  const [[filled, sum]] = await ask(`SELECT count(${blank})::text, ${one.type === "text" ? `coalesce(sum(length(${it})), 0)::text` : one.type === "numeric" ? `coalesce(round(sum(${it}), 3), 0)::text` : one.type === "price" ? `coalesce(sum(round((${it}).amount * 100)), 0)::text` : one.type === "bool" ? `count(*) FILTER (WHERE ${it})::text` : "'0'"} FROM ${all_of(kind)} t${outdated.has(kind) ? ` WHERE t.id <> ALL ('{${outdated.get(kind)!.join()}}')` : ""}`)
   const here = now.query<{ filled: number; sum: number }, []>(`SELECT count(${/^_|^json/.test(one.type) ? `nullif(${at}, '[]')` : at}) AS filled, ${one.type === "text" ? `coalesce(sum(length(${at})), 0)` : one.type === "numeric" ? `coalesce(round(sum(${at}), 3), 0)` : one.type === "price" || one.type === "bool" ? `coalesce(sum(${at}), 0)` : "0"} AS sum FROM "${one.table}" x`).get()!
   if (kind === "letter" && bare.length || kind === "reply" && one.column === "letter") continue // which have more here than there, and are held against each other one by one
   says(`${kind}.${one.column} filled`, filled, here.filled); if (Math.abs(Number(sum) - here.sum) > 0.01) says(`${kind}.${one.column} added up`, sum, here.sum)

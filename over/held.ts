@@ -1,0 +1,102 @@
+#!/usr/bin/env bun
+// Holds a company that came over against what it was, by the map of whoever laid the new database out and not by the mover's own proof: each field of
+// each record, each part of each file, each way in, all work that is left, and that nobody's call can be done twice.
+//
+//     bun over/held.ts postgres://.../scope NEW.sqlite MAP.json      the parts of files are looked for in NEW.sqlite.files
+import { Database } from "bun:sqlite"
+import { existsSync, readFileSync } from "node:fs"
+
+export type Sql = InstanceType<typeof Bun.SQL>
+type Row = (string | null)[]
+export const rows = async (sql: Sql, text: string) => (await sql.unsafe(text).values()) as Row[]
+type Map_ = Record<string, { goes: string | null; columns: Record<string, { to: string | string[] | null }> }>
+export const mapped = (layout: string) => JSON.parse(readFileSync(layout.endsWith(".json") ? layout : `${layout}/map.json`, "utf8")).old as Map_
+
+/** JSON with its numbers as they are written, its names in order and no spaces, so that two that say the same are the same text. */
+export const plainly = (text: string) => {
+  const quoted = text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (one) => (one[0] === '"' ? one : `{"\\u0000number":"${one}"}`))
+  const order = (it: unknown): unknown => (Array.isArray(it) ? it.map(order) : it && typeof it === "object" ? Object.entries(it).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, one]) => [`${name}:`, order(one)]) : it)
+  return JSON.stringify(order(JSON.parse(quoted)))
+}
+/** A moment in millionths of a second. */
+const micros = (text: string) => { const [, day, clock, part] = text.match(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)\.(\d{6})Z$/) ?? []; return day ? (BigInt(Date.parse(`${day}T${clock}Z`)) * 1000n + BigInt(part)).toString() : `no moment: ${text}` }
+
+/** What is otherwise in the new one, by the layout's map. */
+export async function held(sql: Sql, file: string, map: Map_): Promise<string[]> {
+  const db = new Database(file, { readonly: true, safeIntegers: true }), wrong: string[] = []
+  const types = new Map((await rows(sql, "SELECT table_name || '.' || column_name, udt_name FROM information_schema.columns WHERE table_schema = 'public'")).map(([path, type]) => [path!, type!]))
+  const tables = new Map<string, Set<string>>()
+  for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.set(name, new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all().map((one) => one.name)))
+  for (const [table, { goes, columns }] of Object.entries(map)) {
+    if (!goes?.endsWith("_all")) continue
+    const from = table === "report" ? `(SELECT * FROM report WHERE NOT (what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)))` : `"${table}"` // that a letter arrived stands beside it
+    const ids = new Set((await rows(sql, `SELECT id::text FROM ${from} t`)).map(([id]) => id!)), here = new Map(db.query<{ uid: string; id: bigint }, []>(`SELECT r.uid, r.id FROM "${goes}" t JOIN record r ON r.id = t.id`).all().map((one) => [one.uid, one.id]))
+    for (const id of ids) if (!here.has(id)) wrong.push(`${table} ${id} has not come along`)
+    for (const [name, { to }] of Object.entries(columns)) {
+      const type = types.get(`${table}.${name}`), path = `${table}.${name}`
+      // By what name the mail server knows it stands with its letter now, and a reply only had it when it had none.
+      if (path === "reply.known_as" || path === "mailed.email") continue
+      if (typeof to !== "string" || !type) continue
+      const [place, at] = to.split(".")
+      if (!at || place === "record" || place === "act" || name === "trashed_at" || !tables.get(place)?.has(at) || !tables.get(place)!.has("id")) continue
+      const it = `t."${name}"`, money = type === "price"
+      const text = money ? `CASE WHEN (${it}).amount IS NULL THEN NULL ELSE round((${it}).amount * 100)::text END` : type === "timestamptz" ? `CASE WHEN isfinite(${it}) THEN trim_scale(extract(epoch FROM ${it}) * 1000000)::text ELSE ${it}::text END` : type === "bool" ? `${it}::int::text` : /^_/.test(type) ? `to_json(${it})::text` : type === "numeric" ? `trim_scale(${it})::text` : `${it}::text`
+      const old = new Map((await rows(sql, `SELECT id::text, ${text}${money ? `, (${it}).currency` : ""} FROM ${from} t`)).map((row) => [row[0]!, row]))
+      const own_currency = tables.get(place)!.has(`${at}_in`) ? `"${at}_in"` : tables.get(place)!.has("currency") ? "currency" : "NULL"
+      const now = new Map(db.query<{ uid: string; it: unknown; kind: string; currency: string | null; real: string | null }, []>(`SELECT r.uid, ${type === "uuid" ? `(SELECT uid FROM record WHERE id = t."${at}")` : `t."${at}"`} AS it, typeof(t."${at}") AS kind, ${money ? own_currency : "NULL"} AS currency, CASE WHEN typeof(t."${at}") = 'real' THEN printf('%!.17g', t."${at}") END AS real FROM ${place === "letter_all" && table !== "letter" ? `"${goes}" own JOIN record r ON r.id = own.id JOIN letter_all t ON t.id = own.letter` : `"${place}" t JOIN record r ON r.id = t.id`}`).all().map((one) => [one.uid, one]))
+      for (const [id, row] of old) {
+        const then = row[1], one = now.get(id), is = one?.it ?? null, say = (why: string) => wrong.push(`${path} of ${id}: ${JSON.stringify(then)?.slice(0, 70)} there, ${typeof is === "bigint" ? is : JSON.stringify(is)?.slice(0, 70)} here${why && `, ${why}`}`)
+        const nothing = then === null || ((/^_|^json/).test(type) && then.replace(/\s/g, "") === "[]")
+        if (nothing || is === null) { if (nothing !== (is === null) && !(then !== null && String(is) === "[]")) say(""); continue }
+        if (money) { if (one!.kind !== "integer" || String(is) !== then || one!.currency !== row[2]) say(`${one!.kind} in ${one!.currency}, and ${row[2]} there`) }
+        else if (type === "numeric" || /^int/.test(type)) { if (one!.kind === "text") say("as a text"); else if (one!.kind === "integer" ? String(is) !== then : Number(is) !== Number(then)) say(one!.kind) }
+        else if (type === "timestamptz") { if (micros(String(is)) !== then) say("") }
+        else if (type === "bool") { if (String(is) !== then) say("") }
+        else if (/^_|^json/.test(type)) { let same = false; try { same = plainly(String(is)) === plainly(then) } catch { /* it is no JSON */ } if (!same) say("") }
+        else if (one!.kind !== (type === "uuid" ? "integer" : "text")) say(`as ${one!.kind}`)
+        else if (is !== then) say("")
+      }
+    }
+  }
+  for (const [letter, at] of await rows(sql, "SELECT letter::text, trim_scale(extract(epoch FROM min(happened)) * 1000000)::text FROM report WHERE what = 'delivered' AND letter IS NOT NULL GROUP BY 1")) {
+    const one = tables.has("letter_delivered") ? db.query<{ at: string }, [string]>("SELECT d.at FROM letter_delivered d JOIN record r ON r.id = d.id WHERE r.uid = ?").get(letter!) : undefined
+    if (one === null || (one && micros(one.at) !== at)) wrong.push(`the letter ${letter} arrived, and nothing says so`)
+  }
+  // Every session and key has to be known again by the same hash, and every sealed text to stand in the record it was sealed for.
+  for (const [hash, id] of await rows(sql, "SELECT hash, id::text FROM pass WHERE hash IS NOT NULL")) if (!db.query("SELECT 1 FROM pass_all p JOIN record r ON r.id = p.id WHERE p.hash = ? AND r.uid = ?").get(hash!, id!)) wrong.push(`the way in ${id} is not known any more`)
+  // Each part of each file, byte for byte.
+  for (const [id, n, sum] of await rows(sql, "SELECT record::text, n::text, encode(sha256(bytes), 'hex') FROM part")) {
+    const at = `${file}.files/${id}/${n}`
+    if (!existsSync(at)) wrong.push(`part ${n} of the file ${id} has not come along`)
+    else if (new Bun.CryptoHasher("sha256").update(readFileSync(at)).digest("hex") !== sum) wrong.push(`part ${n} of the file ${id} has other bytes`)
+  }
+  // Work that is still to be done, one by one.
+  const jobs = new Map(db.query<{ uid: string; does: string; due: string | null }, []>("SELECT uid, does, due FROM job").all().map((one) => [one.uid, one]))
+  for (const [id, timer, steps, due, trouble] of await rows(sql, "SELECT id::text, timer, steps::text, due::text, trouble FROM call WHERE steps IS NOT NULL AND answer IS NULL")) {
+    const all = JSON.parse(steps!) as { do: string }[], one = jobs.get(id!)
+    if (timer) { const it = db.query<{ due: string | null }, [string]>("SELECT due FROM job WHERE every = ?").get(timer); if (due !== null && !it) wrong.push(`the round ${timer} that is due at ${due} is forgotten`); else if (it && it.due === null) wrong.push(`the round ${timer} had failed (${trouble}), and would never come again`); continue }
+    if (!one) wrong.push(`the job ${all[0]?.do} ${id} has not come along`)
+    else if (all.length !== 1 || one.does !== all[0].do) wrong.push(`the job ${id} had ${all.map((one) => one.do)} to do, and has ${one.does}`)
+  }
+  // Whoever sends the same call once more gets the same answer, and what is done is never done again.
+  for (const [id, asked, answer, by, via] of await rows(sql, "SELECT id::text, asked, answer::text, by::text, via FROM call WHERE answer IS NOT NULL AND timer IS NULL")) {
+    const act = db.query<{ id: bigint; by: string | null; via: string | null }, [string]>("SELECT a.id, r.uid AS by, a.via FROM act a LEFT JOIN record r ON r.id = a.by WHERE a.uid = ?").get(id!)
+    if (!act) { wrong.push(`nothing says that the call ${id} was done, so it can be done again`); continue }
+    if (answer === "{}" || asked === null) continue
+    const kept = db.query<{ asked: string; said: string }, [bigint]>("SELECT asked, said FROM answer WHERE act = ?").get(act.id)
+    if (!kept || kept.asked !== asked || plainly(kept.said) !== plainly(answer!)) wrong.push(`the call ${id} does not get its answer again: ${kept ? kept.said.slice(0, 80) : "there is none"}`)
+    else if (act.via !== via || act.by !== (db.query("SELECT 1 FROM record WHERE uid = ?").get(by ?? "") ? by : null)) wrong.push(`the call ${id} is another's: ${act.by} ${act.via} here, ${by} ${via} there`)
+  }
+  db.close()
+  return wrong
+}
+
+/** One of each sort, and how many there are. */
+export const sorts = (all: string[]) => { const met = new Map<string, [string, number]>(); for (const one of all) { const mark = one.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "…").replace(/:.*/, ""); met.set(mark, [met.get(mark)?.[0] ?? one, (met.get(mark)?.[1] ?? 0) + 1]) } return [...met.values()].slice(0, 60).map(([one, n]) => `${n} times: ${one}`) }
+
+if (import.meta.main) {
+  const [from, file, map] = process.argv.slice(2), sql = new Bun.SQL(from, { max: 1 }), wrong = await held(sql, file, mapped(map))
+  await sql.close()
+  console.log(wrong.length ? `${wrong.length} things are otherwise:\n   ${sorts(wrong).join("\n   ")}` : "By the layout's map everything that was there is here.")
+  process.exit(wrong.length ? 1 : 0)
+}
