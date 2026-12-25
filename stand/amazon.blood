@@ -18,6 +18,8 @@ pub struct AmazonSetup {
     pub hidden_s: u64 = 120, pub takes: u64 = 8,
     /// How many letters it takes in a second, and how many more at once from somebody who has been quiet.
     pub rate: u64 = 14, pub burst: u64 = 300,
+    /// Whether its key may hand over many letters at once, which is a right of its own.
+    pub many: bool = true,
 }
 
 /// Letters that name it are reported on in its queue, which several sets may share. Any other letter is reported on nowhere.
@@ -296,8 +298,10 @@ priv fn letter_no(status: u16, kind: str, why: str) -> Answer { json(status, obj
 /// The same letters as at the mail server, for whoever has no line to that.
 pub fn World.letter_answers(mut w: World, asked: Asked, now: i64) -> Answer {
     if w.amazon.setup.key.is_empty() || asked.host != "email.${w.amazon.setup.zone}.amazonaws.com" { return json(502, object([("stand", text("Nobody pretends to be ${asked.host} here."))])) }
-    if asked.method != "POST" || asked.path != "/v2/email/outbound-emails" { return beyond("${asked.what()} of Amazon's mail") }
+    let many = asked.path == "/v2/email/outbound-bulk-emails"
+    if asked.method != "POST" || !many && asked.path != "/v2/email/outbound-emails" { return beyond("${asked.what()} of Amazon's mail") }
     if w.amazon.unsigned(asked, now, "ses") is .Some(no) { return letter_no(403, "UnrecognizedClientException", std.text.from_utf8_lossy(no.body)) }
+    if many { return w.takes_many(asked.sent(), now) }
     let sent = asked.sent()
     let place = sent.get_view("Destination") ?? return letter_no(400, "BadRequestException", "Nobody is to have it.")
     let to = texts_in(place, "ToAddresses")

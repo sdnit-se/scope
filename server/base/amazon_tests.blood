@@ -34,3 +34,51 @@ test "a letter goes to Amazon over the web, and only what is wrong with it is a 
         }
     }
 }
+
+priv fn one_of_many(to: str, data: str, id: str) -> str {
+    let lines = "\"ReplacementHeaders\":[{\"Name\":\"List-Unsubscribe\",\"Value\":\"<https://a.test/$id>\"}]"
+    let marks = "\"ReplacementTags\":[{\"Name\":\"letter\",\"Value\":\"$id\"}]"
+    let said = "\"ReplacementEmailContent\":{\"ReplacementTemplate\":{\"ReplacementTemplateData\":$data}}"
+    "{\"Destination\":{\"ToAddresses\":[\"$to\"]},$lines,$marks,$said}"
+}
+
+/// Two letters as `SendBulkEmail` takes them, the second to whoever stands here.
+priv fn two_letters(second: str, place: str = "page") -> Vec<u8> {
+    let says = "\"page\":\"<b>å</b>\""
+    let data = [std.json.encode("{\"subject\":\"Hej $one\",$says,\"text\":\"$one\"}") for one in ["Kim", "Bo"]]
+    let content = "{\"Subject\":\"{{subject}}\",\"Html\":\"{{$place}}\",\"Text\":\"{{text}}\"}"
+    let picture = "{\"ContentId\":\"p1\",\"ContentType\":\"image/png\",\"FileName\":\"p1.png\",\"RawContent\":\"AAEC\"}"
+    let mould = "\"DefaultContent\":{\"Template\":{\"TemplateContent\":$content,\"Attachments\":[$picture]}}"
+    let entries = "${one_of_many("kim@kund.example.test", data[0], "one")},${one_of_many(second, data[1], "two")}"
+    std.bytes.of_str("{\"FromEmailAddress\":\"CRM <crm@scope.example.test>\",$mould,\"BulkEmailEntries\":[$entries]}")
+}
+
+priv fn many_there(move body: Vec<u8>) -> str needs { Outside, std.sys.Clock } {
+    match (try hand_many(BY_WEB, "queue-secret", stamp_in(0), move body)) {
+        .Ok(.Some(all)) => std.text.join(
+            ["${one.status}${if one.message_id.is_empty() { "" } else { " with an id" }}" for one in all], ", "
+        ),
+        .Ok(.None) => "no such door",
+        .Err(e) => said_no(e),
+    }
+}
+
+test "many letters go to Amazon at once, each with its own, and a key that may not do that is told apart from a no" {
+    provide { Trying, Outside.Pretend } {
+        assert many_there(two_letters("bo@kund.example.test")) == "SUCCESS with an id, SUCCESS with an id"
+        let sent = Posted.told("GET /letters", "")?
+        assert at(sent, "1.to.0") == "bo@kund.example.test"
+            && at(sent, "1.raw").contains("List-Unsubscribe: <https://a.test/two>\r\n")
+        assert at(sent, "0.raw").contains(std.enc.base64_str("<b>å</b>", .Standard))
+            && at(sent, "0.raw").contains("Content-ID: <p1>")
+        // One that cannot be taken holds up no other.
+        assert many_there(two_letters("bo@kund.example.test", "nothing")) == "INVALID_PARAMETER, INVALID_PARAMETER"
+        for (status, comes) in [(429u16, "busy: "), (500, "unsure: "), (400, "invalid: "), (200, "unsure: ")] {
+            Posted.answers("outbound-bulk-emails", status, "{}")
+            assert many_there(two_letters("bo@kund.example.test")).starts_with(comes)
+        }
+        let _ = Posted.told("DELETE /ways", "")?
+        let _ = Posted.told("POST /amazon/many", "{\"may\":false}")?
+        assert many_there(two_letters("bo@kund.example.test")) == "no such door"
+    }
+}
