@@ -125,6 +125,105 @@ it('leaves what is typed after a Tab that waits for the answer to the next field
   await waitFor(() => expect(screen.getByLabelText('next')).toHaveValue('VD'));
 });
 
+describe('Enter before the answer', () => {
+  const leave = async (
+    goes: () => unknown,
+    how: Partial<ComponentProps<typeof Picker>> = {},
+  ) => {
+    const { World } = around([kind('company', [field('name')])]);
+    const picked = jest.fn();
+    const Shown = () => {
+      const [isOpen, setIsOpen] = useState(true);
+
+      return (
+        <>
+          {isOpen && (
+            <Focused
+              {...how}
+              onPick={(...one) => {
+                picked(...one);
+                setIsOpen(false);
+              }}
+              onMake={() => setIsOpen(false)}
+              onLeave={() => setIsOpen(false)}
+            />
+          )}
+          <button onClick={() => setIsOpen(false)}>Elsewhere</button>
+        </>
+      );
+    };
+    render(<Shown />, { wrapper: World });
+    expect(await screen.findByText('Fjordbyn')).toBeVisible();
+    await userEvent.type(screen.getByRole('textbox'), 'are{Enter}');
+    await goes();
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    return { picked };
+  };
+  const press = () => userEvent.click(screen.getByText('Elsewhere'));
+
+  const told = () => screen.queryByText(/hade inte hittats än/);
+
+  it('says what they typed when it closes before that', async () => {
+    const { picked } = await leave(press);
+    expect(await screen.findByText(/hade inte hittats än/)).toBeVisible();
+    expect(screen.getByText('are')).toBeVisible();
+    answer();
+    await new Promise((next) => setTimeout(next, 200));
+    expect(picked).not.toHaveBeenCalled();
+  });
+
+  it('leads nowhere for whoever has gone on by themselves', async () => {
+    const { World } = around([kind('company', [field('name')])]);
+    const picked = jest.fn();
+    render(
+      <>
+        {inField(picked)}
+        <button>Elsewhere</button>
+      </>,
+      { wrapper: World },
+    );
+    expect(await screen.findByText('Fjordbyn')).toBeVisible();
+    await userEvent.type(screen.getByRole('textbox'), 'are{Tab}');
+    await press();
+    await waitFor(() => {
+      answer();
+      expect(picked).toHaveBeenCalled();
+    });
+    expect(picked.mock.calls).toEqual([[HIT]]);
+  });
+
+  it.each([
+    ['Escape', () => userEvent.keyboard('{Escape}'), 0],
+    ['a press on a line', () => userEvent.click(screen.getByText('Fjordbyn')), 1],
+    ['a new one', () => userEvent.click(screen.getByText('Lägg till ny')), 0],
+  ])('is taken back with %s', async (_, goes, times) => {
+    const { picked } = await leave(goes);
+    answer();
+    await new Promise((next) => setTimeout(next, 200));
+    expect(picked).toHaveBeenCalledTimes(times);
+    expect(told()).toBeNull();
+  });
+
+  it('says nothing of a list in a panel', async () => {
+    await leave(press, { stays: true });
+    expect(told()).toBeNull();
+  });
+
+  it('is taken back with Escape after the search has failed too', async () => {
+    const { picked } = await leave(async () => {
+      jest.mocked(scope.call).mockRejectedValue(new Error('gone'));
+      await userEvent.type(screen.getByRole('textbox'), 'n{Enter}');
+      await waitFor(() =>
+        expect(screen.getByRole('textbox')).not.toHaveAttribute('aria-busy'),
+      );
+      await userEvent.keyboard('{Escape}');
+    });
+    expect(picked).not.toHaveBeenCalled();
+    expect(screen.queryByText('aren')).toBeNull();
+  });
+});
+
 it('forgets the line that somebody went to when it closes', async () => {
   const { World } = around([kind('company', [field('name')])]);
   const [onPick, onLeave] = [jest.fn(), jest.fn()];

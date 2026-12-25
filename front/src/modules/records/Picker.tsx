@@ -11,6 +11,7 @@ import {
   type Step,
 } from 'scope';
 import { Key } from 'ts-key-enum';
+import { useToast } from 'twenty-ui/components/feedback';
 import { ListItemButton } from 'twenty-ui/components/navigation';
 import { IconForbid, IconPlus } from 'twenty-ui/icon';
 import { ListItem } from 'twenty-ui/primitives/navigation';
@@ -225,12 +226,13 @@ export const Picker = ({
   without = [],
   typed = '',
   upwards,
-  onPick,
-  onMake,
+  onPick: pick,
+  onMake: make,
   onLeave,
 }: PickerProps) => {
   const all = useAtomValue(kindsState);
   const store = useStore();
+  const { enqueueToast } = useToast();
   const [words, setWords] = useState(typed);
   const { hits, isThere, asked, isFresh, sorry, whenFound, isWaiting } =
     useFound(kinds, words);
@@ -251,7 +253,7 @@ export const Picker = ({
     ...hits.filter(({ id }) => !without.includes(id) && (isLooking || !has(id))),
   ];
   const isNothing = isLooking && isFresh && shown.length === 0;
-  const makes = onMake
+  const makes = make
     ? kinds.filter((name) => {
         const kind = kindOf(all, name);
 
@@ -266,6 +268,28 @@ export const Picker = ({
         );
       })
     : [];
+
+  /** What Enter or Tab was pressed on before the answer, and where that leads. It waits, and nobody has taken it back. */
+  const meant = useRef<{ words: string; way?: Way }>(undefined);
+  const onPick: typeof pick = (...one) => {
+    meant.current = undefined;
+    pick(...one);
+  };
+  const onMake: typeof make = (...one) => {
+    meant.current = undefined;
+    make?.(...one);
+  };
+  /** Says that nothing has come of it. What is picked in a panel is for that alone, and nobody misses it afterwards. */
+  const lose = () => {
+    if (meant.current && !stays)
+      enqueueToast({
+        status: 'error',
+        children: t`What you typed had not been found yet when you went on, so it is not saved:`,
+        description: meant.current.words,
+        duration: 0,
+      });
+    meant.current = undefined;
+  };
 
   useHotkeysOnFocusedElement({
     keys: Key.Escape,
@@ -288,12 +312,38 @@ export const Picker = ({
   // It is given on once this has closed, since by then the keyboard is where it goes next, such as on the cell below.
   const isPicked = useRef(false);
   const giveOn = useRef<(isGoneOn: boolean) => void>(undefined);
-  useEffect(() => () => giveOn.current?.(isPicked.current), []);
+  useEffect(
+    () => () => {
+      giveOn.current?.(isPicked.current);
+      lose();
+    },
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  useEffect(() => {
+    if (!isWaiting) return undefined;
+    const hear = (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) {
+        // Whoever presses elsewhere has gone on by themselves, and is led nowhere.
+        if (meant.current) meant.current = { words: meant.current.words };
+      } else if (event.key === Key.Escape) meant.current = undefined;
+    };
+    window.addEventListener('keydown', hear, true);
+    window.addEventListener('pointerdown', hear, true);
+
+    return () => {
+      window.removeEventListener('keydown', hear, true);
+      window.removeEventListener('pointerdown', hear, true);
+      meant.current = undefined;
+    };
+  }, [isWaiting]);
   const pickBest = (way?: Way) => {
     if (!many) giveOn.current = keepTyped('', true);
+    meant.current = { words, way };
     whenFound((found) => {
       const best = found.find(({ id }) => !without.includes(id));
       if (!best) return;
+      const way = meant.current?.way;
       isPicked.current = true;
       onPick(best, ...(way ? [way] : []));
     });
@@ -304,7 +354,10 @@ export const Picker = ({
       key="words"
       ref={box}
       value={words}
-      onChange={({ target }) => setWords(target.value)}
+      onChange={({ target }) => {
+        lose();
+        setWords(target.value);
+      }}
       onKeyDown={(event) => {
         const { key } = event;
         const isTab = key === Key.Tab && !many && !stays;
@@ -333,6 +386,7 @@ export const Picker = ({
       }}
       autoFocus
       data-finds-nothing={isNothing ? '' : undefined}
+      aria-busy={isWaiting || undefined}
       role="combobox"
     />,
     <DropdownMenuItemsContainer key="found" hasMaxHeight isMultiSelect={many}>
