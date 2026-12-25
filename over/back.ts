@@ -171,6 +171,8 @@ if (gone_there.length) step(`${gone_there.length} were erased since`)
   const lines = all_of<Line>("SELECT c.id, r.uid, r.kind, c.was FROM change c JOIN record r ON r.id = c.record WHERE c.id >= ?1 UNION ALL SELECT id, uid, kind, NULL FROM record WHERE id >= ?1 ORDER BY 1", since)
   // What came instead is what the next line has, or what stands there now. So each record is gone through from its last line on.
   const by_record = new Map<string, Line[]>(); for (const one of lines) if (kinds.includes(one.kind) && !skipped.has(one.uid) && !bare.has(one.uid)) by_record.set(one.uid, [...(by_record.get(one.uid) ?? []), one])
+  // Today's program holds what a line left against what stands there letter by letter, so a moment is written as PostgreSQL writes one.
+  const moment = (kind: string, name: string, value: Json) => (typeof value === "string" && types.get(`${kind}.${name}`) === "timestamptz" ? value.replace(/(\.\d*?)0*Z$/, "$1").replace(/\.$|Z$/, "") + "+00:00" : value)
   const out: { id: number; line: string }[] = []
   for (const [uid, its] of by_record) {
     const kind = its[0].kind, [{ row }] = await run(`SELECT to_jsonb(t) - '{id,made_at,made_by,made_via,changed_at,changed_by,changed_via,used_at}'::text[] AS row FROM "${kind}" t WHERE id = '${uid}'`)
@@ -179,7 +181,7 @@ if (gone_there.length) step(`${gone_there.length} were erased since`)
     for (const line of its.toReversed()) {
       const act = acts.get(Math.floor(line.id / each))!, was: Record<string, Json> = {}, then: Record<string, Json> = {}
       if (line.was === null) for (const [name, value] of Object.entries(state)) { if (value !== null) then[name] = hides(name, value) }
-      else for (const [name, value] of Object.entries(JSON.parse(line.was) as Record<string, Json>)) { if (!(name in state)) continue; was[name] = hides(name, value); then[name] = hides(name, state[name]); state[name] = value }
+      else for (const [name, stood] of Object.entries(JSON.parse(line.was) as Record<string, Json>)) { if (!(name in state)) continue; const value = moment(kind, name, stood); was[name] = hides(name, value); then[name] = hides(name, state[name]); state[name] = value }
       if (line.was !== null && !Object.keys(was).length) continue
       out.push({ id: line.id, line: JSON.stringify({ at: act.at, call: call_of(act), by: act.by, via: act.via, rule: act.why, acted: !!act.acted, kind, record: uid, was: line.was === null ? null : was, now: then }) })
     }

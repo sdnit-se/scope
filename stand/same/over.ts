@@ -77,7 +77,8 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       say(`a day in the new one, with ${sent.length} letters: ${[...did].filter(([one]) => day.how[one] !== "reads").map(([one, n]) => `${one} ${n}`).join(", ")}`)
 
       const from = theirs.file(moved.place), url = `${postgres.url}/old?sslmode=disable`, words = [process.execPath, `${root}/over/back.ts`, from, url, `--files=${from}-files`]
-      const stands_there = () => said(["docker", "exec", postgres.name, "psql", "--username", "postgres", "--tuples-only", "--no-align", "old", "-c", ["record", "change", "call", "part"].map((one) => `SELECT count(*), md5(string_agg(t::text, '|' ORDER BY t::text)) FROM "${one}" t`).join(" UNION ALL ")]), was = await stands_there()
+      const asks_there = (text: string) => said(["docker", "exec", postgres.name, "psql", "--username", "postgres", "--tuples-only", "--no-align", "old", "-c", text])
+      const stands_there = () => asks_there(["record", "change", "call", "part"].map((one) => `SELECT count(*), md5(string_agg(t::text, '|' ORDER BY t::text)) FROM "${one}" t`).join(" UNION ALL ")), was = await stands_there(), until = await asks_there("SELECT max(n) FROM change")
       const cut = Bun.spawn(words, { stdout: "pipe", stderr: "inherit" })
       let heard = ""
       for await (const some of cut.stdout) { heard += new TextDecoder().decode(some); if (heard.includes("lines of history")) { cut.kill("SIGKILL"); break } }
@@ -86,6 +87,9 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       if ((await stands_there()) !== was) throw new Error("It was cut off in the middle, and something had gone back")
       say("cut off in the middle, and nothing had gone back")
       console.log(await said(words))
+      // Whoever takes something back in today's is refused when a line does not begin, letter by letter, with what the one before it left.
+      const torn = await asks_there(`SELECT kind || '.' || key || ' ' || before || ' ' || was FROM (SELECT c.n, c.kind, k.key, c.was IS NULL AS made, c.was -> k.key AS was, lag(c.n) OVER w AS last, lag(c.now -> k.key) OVER w AS before FROM change c, LATERAL (SELECT jsonb_object_keys(coalesce(c.was, '{}') || c.now) AS key) k WINDOW w AS (PARTITION BY c.record, k.key ORDER BY c.n)) x WHERE n > ${until} AND last IS NOT NULL AND NOT made AND before IS DISTINCT FROM was LIMIT 5`)
+      if (torn) throw new Error(`History does not join: ${torn}`)
       today.start(day.old.place); await Promise.all([day.old.ready(), theirs.start(moved.place)]); moved.listen()
       await new Pair(day.old, moved, stands.clock).quiet()
       const again = (await day.old.went()).letters.map(name), twice = again.filter((one) => sent.some((it) => name(it) === one))
