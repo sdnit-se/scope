@@ -7,7 +7,7 @@ priv fn google_set_up() needs { Db, Vault, Outside } fails { Refusal } {
     for name in GMAIL_CLIENTS {
         let _ = as_scope([
             Change.to("setting", id_of("setting:$name"), [to("value", "id-of-$name"), to("secret", "secret of $name")]),
-        ])?,
+        ])?
     }
 }
 
@@ -16,7 +16,11 @@ priv fn connected_to_gmail(
     by: Actor, purpose: str, account: str, changes: bool = false
 ) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     let id = new_id()
-    let _ = as_scope([Change.make("connection", id, [to("member", by.member), to("purpose", purpose), to("account", account), to("client", if purpose == "sort" { "id-of-google.client" } else { "id-of-gmail.client" }), to("changes", changes), to("key", "key to $purpose")])])?
+    let client = if purpose == "sort" { "id-of-google.client" } else { "id-of-gmail.client" }
+    let _ = as_scope([Change.make("connection", id, [
+        to("member", by.member), to("purpose", purpose), to("account", account), to("client", client),
+        to("changes", changes), to("key", "key to $purpose"),
+    ])])?
     id
 }
 
@@ -61,7 +65,7 @@ test "a colleague connects their own Gmail for one purpose at a time, and its ke
             assert comes_back(sven, url)? == "app-preferences?purpose=read&gmail=connected"
             assert Posted.posted().any({
                 one => one.contains("code_verifier=") && one.contains("client_secret=secret%20of%20gmail.client")
-                    && one.contains("redirect_uri=https%3A%2F%2Fscope.example.test%2Fauth%2Fapps%2Fcallback"),
+                    && one.contains("redirect_uri=https%3A%2F%2Fscope.example.test%2Fauth%2Fapps%2Fcallback")
             })
             let mine = asking("connection", "{}")
             assert at(tried(sven, "find", mine)?, "rows.*.account") == "sven@example.test"
