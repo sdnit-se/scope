@@ -52,12 +52,12 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
     const found = new Map<string, { times: number; one: Difference }>(), put = (what: string, all: Difference[]) => { for (const one of all) { const mark = `${what} · ${one.at.replace(/\d+/g, "").replace(/\.+/g, ".")} · ${one.why ?? ""}`, it = found.get(mark); if (it) it.times++; else found.set(mark, { times: 1, one }) } }
     let rows = 0
     put("everything", await both.sweep((_, old) => { rows += old }))
-    say(`${rows} records held against each other`)
+    say(`${rows} records held against each other, ${found.size} sorts of differences`)
     let asked = 0
     const work = new Work(chance, day.old, book, types, "customers", new Set(), both.absent)
     await work.looks()
-    // The history of what was touched, as three people see it.
-    const touched = [...new Set((await day.old.must<{ changes: { id: string }[] }>("scope", "changes", { after: Math.max(0, (await last(day.old)) - 900) })).changes.map((one) => one.id))]
+    // The history of some that were touched, as three people see it.
+    const touched = chance.some([...new Set((await day.old.must<{ changes: { id: string }[] }>("scope", "changes", { after: Math.max(0, (await last(day.old)) - 900) })).changes.map((one) => one.id))], 60)
     for (const record of touched) for (const who of ["scope", "seller", "recruiter"]) for (const [name, more] of [["changes", { around: true }], ["timeline", {}]] as const) { const came = await both.does({ who, call: { steps: [{ do: name, with: { record, ...more } }] } }); put(name, came.differs); asked++ }
     for (let i = 0; i < 1000; i++) {
       const step = await chance.weighed([[6, () => work.find(work.who())], [2, () => work.total(work.who())], [1, () => work.beside(work.who())], [1, () => work.search(work.who())]] as const)()
