@@ -595,6 +595,70 @@ test "what Amazon says of each letter counts for that one, and what it does not 
     }
 }
 
+/// What Amazon says of a bounce of this sort.
+priv fn a_bounce(letter: Id, sort: str, more: str, to: str) -> str {
+    let hit = "\"bouncedRecipients\":[{\"emailAddress\":\"$to\"}]"
+    let when = "\"timestamp\":\"2026-12-01T10:00:05Z\",\"feedbackId\":\"$sort$to\""
+    event_of(letter, "Bounce", ",\"bounce\":{$when,\"bounceType\":\"$sort\",\"bounceSubType\":\"$more\",$hit}", to)
+}
+
+test "what Amazon tells of the letters is what the mailing says of itself, once for each and in any order" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let (olga, emails) = (olga()?, ["$name@acme.example" for name in worded_list("anna bo cia dan eva")])
+            let (list, _) = listed_people(olga, emails)?
+            let mailing = uuid(pressed(olga, mail_to(olga, list, "business")?))?
+            let _ = all_done()?
+            let of = [uuid(Db.ask(sql"""
+                SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id WHERE l.recipient = $email
+                """)?)? for email in emails]
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            let whom = "\"complainedRecipients\":[{\"emailAddress\":\"${emails[2]}\"}]"
+            let complaint = "\"timestamp\":\"2026-12-01T11:00:05Z\",$whom"
+            let told: Vec<str> = [
+                event_of(of[0], "Delivery", arrived, emails[0]), a_bounce(of[1], "Permanent", "General", emails[1]),
+                event_of(of[2], "Delivery", arrived, emails[2]),
+                event_of(of[2], "Complaint", ",\"complaint\":{$complaint}", emails[2]),
+                // Dan is away, and his mail program says so. That is no bounce. Eva's mailbox is full, and that is one.
+                a_bounce(of[3], "Undetermined", "Undetermined", emails[3]),
+                event_of(of[3], "Delivery", arrived, emails[3]), a_bounce(of[4], "Transient", "MailboxFull", emails[4]),
+            ]
+            for round in 0u64..2 {
+                for i in 0..told.len() { assert amazon_tells("m$round$i", told[i])? == 200 }
+                told.reverse()
+            }
+            assert fields_of(olga, "mailing", mailing, "gone delivered bounced complained")? == "5 3 2 1"
+            assert left_out(olga, list, "business")?
+                == "anna:gets it bo:stopped cia:stopped dan:gets it eva:gets it"
+        }
+    }
+}
+
+test "while nobody hears what becomes of letters no mailing leaves, and it goes by itself once somebody does" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
+            let first = pressed(olga, mail_to(olga, list, "business")?)
+            assert all_done()? == 1 && copies(first)? == "anna:sent"
+            // That was long ago, and Amazon has said nothing of it.
+            let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
+            let second = pressed(olga, mail_to(olga, list, "business")?)
+            let _ = all_done()?
+            assert copies(second)? == "" && mail_out()?.len() == 1
+            let letter = uuid(Db.ask(sql"SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id")?)?
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(letter, "Delivery", arrived, "anna@acme.example"))? == 200
+            due_now()?
+            assert all_done()? == 1 && copies(second)? == "anna:sent"
+        }
+    }
+}
+
 /// A picture of so many bytes that lies where files do, and what a mail calls it.
 priv fn a_coast(size: u64) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..size]
