@@ -38,7 +38,13 @@ const begin = async (id: Id, letter = '') => {
  */
 export const writeOnIn = (id: Id) => {
   const text = textOf(id);
-  if (text) return text.focus();
+  if (text) {
+    // What they press before it has put its cursor waits for that.
+    const end = keepTyped('', true, true);
+    text.focus();
+
+    return end(true);
+  }
   if (isTypedOn()) return void begin(id);
   const stop = () => {
     window.removeEventListener('keydown', hear, true);

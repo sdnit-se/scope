@@ -170,8 +170,9 @@ it('puts it in an editor too, with the letter that opened it', async () => {
   keepTyped('R');
   await userEvent.keyboard('ing');
   editor.focus();
-  await Promise.resolve();
-  expect(written.mock.calls).toEqual([['insertText', false, 'Ring']]);
+  await waitFor(() =>
+    expect(written.mock.calls).toEqual([['insertText', false, 'Ring']]),
+  );
   editor.remove();
 });
 
@@ -360,6 +361,39 @@ it('marks and takes away in an editor what was marked and taken away before it c
       'move backward line',
     ]),
   );
+  editor.remove();
+  jest.restoreAllMocks();
+});
+
+it.each([
+  ['was on its way when they typed', () => void keepTyped('Hej', true)],
+  ['has just come, with nothing typed before that', () => void keepTyped('', true)],
+])('lets nobody move in an editor that %s before it has put its cursor', async (_, begin) => {
+  const did: string[] = [];
+  document.execCommand = ((does: string, _: boolean, text: string) => did.push(`${does} ${text}`)) as never;
+  jest.spyOn(document, 'getSelection').mockReturnValue({
+    isCollapsed: true,
+    modify: (...how: string[]) => void did.push(how.join(' ')),
+  } as never);
+  const editor = document.createElement('div');
+  Object.defineProperty(editor, 'isContentEditable', { value: true });
+  editor.tabIndex = 0;
+  // As ProseMirror does. What has been moved by then is where it was before.
+  editor.addEventListener('focus', () => setTimeout(() => did.push('puts its cursor'), 20));
+  document.body.append(editor);
+  begin();
+  editor.focus();
+  const arrow = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+  editor.dispatchEvent(arrow);
+  expect(arrow.defaultPrevented).toBe(true);
+  await waitFor(() => expect(did).toContain('move backward character'));
+  expect(did[0]).toBe('puts its cursor');
+  expect(did.at(-1)).toBe('move backward character');
+  await new Promise((next) => setTimeout(next, 50));
+  // Once it has, the browser moves there by itself.
+  const next = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+  editor.dispatchEvent(next);
+  expect(next.defaultPrevented).toBe(false);
   editor.remove();
   jest.restoreAllMocks();
 });
