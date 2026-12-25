@@ -288,7 +288,8 @@ const near = (one: string | null, other: string | null) => one !== null && other
 for (const it of records.values()) {
   const first = it.lines.find((one) => one.was === null)
   // A record says when it was written and its line when the call began, which may have taken its time.
-  const by_it = first && first.act.by === it.madeBy && (first.act.why ?? first.act.via) === it.madeVia && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
+  // Through what a link was made is seen nowhere but in the timeline, which goes by history.
+  const by_it = first && first.act.by === it.madeBy && ((first.act.why ?? first.act.via) === it.madeVia || it.kind === "about") && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
   // Nothing was changed before it was made, whatever a clock said, or history would be told in another order.
   const earliest = it.lines[0]?.act.at
   it.made = by_it ? first!.act : unsaid(earliest !== undefined && earliest < it.madeAt ? earliest : it.madeAt, it.madeBy, it.madeVia, first ? undefined : "untold")
@@ -386,7 +387,8 @@ step(`${[...rows.values()].reduce((sum, one) => sum + one.length, 0)} rows of ${
 // ── History ──
 
 /** A line holds only what stood there before, so each has to join on to the next. Where something was written past history, such as by the program
- * that brought the company over the last time, a line of its own says so in between. */
+ * that brought the company over the last time, a line of its own says so in between. Of what the first line of a record does not say it was made with, nobody hears
+ * today either, so that is no line: people would see it as somebody's first change of six thousand notes. */
 interface Written { act: Act; record: Rec; was: string | null; n: number; id: number }
 const written: Written[] = [], gaps = new Map<string, number>()
 const telling = (it: Rec) => { const types = fields.get(it.kind)!; return (name: string, one: Json) => told(one, name === "trashed_at" ? "time" : (types.get(name)?.type ?? "text")) }
@@ -394,7 +396,7 @@ for (const it of records.values()) {
   const tell = telling(it), state = { ...(states.get(it.uid) ?? {}) }, is_own = (name: string) => name === "trashed_at" || (name in state && name !== "used_at")
   for (const name of Object.keys(state)) state[name] = tell(name, state[name])
   for (const line of [...it.lines].reverse()) {
-    const names = Object.keys(line.was === null ? state : line.now).filter(is_own), gap: Record<string, Json> = {}, after = { ...state }
+    const names = Object.keys(line.now).filter(is_own), gap: Record<string, Json> = {}, after = { ...state }
     for (const name of names) { const then = tell(name, line.now[name] ?? null); if (!same(then, state[name])) { gap[name] = then; state[name] = then } }
     if (Object.keys(gap).length) {
       left.gaps++
@@ -418,7 +420,23 @@ const by_making = [...records.values()].sort((a, b) => a.made!.id - b.made!.id |
 if (each) {
   for (const one of written) if (one.was === null && one.record.made === one.act) one.record.id = numbered(one.act); else if (one.was !== null) one.id = numbered(one.act)
   for (const one of by_making) if (!one.id) one.id = numbered(one.made!)
+  // What is linked to something stands in the order in which the links were made, and today those of one moment stand by their id. So the numbers that such ones have got between them
+  // go to them in that order. One that was changed in the very same act keeps its own, or its history would begin before it.
+  const changed_at_once = new Set(written.filter((one) => one.was !== null && one.record.made === one.act).map((one) => one.record)), alike = new Map<string, Rec[]>()
+  for (const one of by_making) if (!changed_at_once.has(one)) { const key = `${one.made!.id} ${one.kind}`, all = alike.get(key); if (all) all.push(one); else alike.set(key, [one]) }
+  for (const all of alike.values()) if (all.length > 1) {
+    const numbers = all.map((one) => one.id).sort((a, b) => a - b); all.sort((a, b) => (a.madeAt < b.madeAt ? -1 : a.madeAt > b.madeAt ? 1 : a.uid < b.uid ? -1 : 1)).forEach((one, i) => { one.id = numbers[i] })
+  }
   by_making.sort((a, b) => a.id - b.id)
+  // The same for what one thing is linked to, when its links came moments apart: the program that brought them the last time wrote them in another order than they were made in.
+  const of_one = new Map<string, Rec[]>()
+  for (const one of records.values()) if (one.kind === "about" && one.lines.length <= 1) { const item = states.get(one.uid)?.item as string; of_one.set(item, [...(of_one.get(item) ?? []), one]) }
+  for (const all of of_one.values()) {
+    all.sort((a, b) => (a.madeAt < b.madeAt ? -1 : a.madeAt > b.madeAt ? 1 : a.uid < b.uid ? -1 : 1))
+    if (all.length < 2 || Date.parse(all.at(-1)!.madeAt) - Date.parse(all[0].madeAt) > 60_000 || all.every((one, i) => !i || all[i - 1].id < one.id)) continue
+    const places = all.map((one) => ({ id: one.id, made: one.made! })).sort((a, b) => a.id - b.id)
+    all.forEach((one, i) => { if (one.changed === one.made) one.changed = places[i].made; one.id = places[i].id; one.made = places[i].made })
+  }
 } else { by_making.forEach((one, i) => { one.id = i + 1 }); written.forEach((one, i) => { one.id = i + 1 }) }
 
 // ── Writing ──
@@ -618,7 +636,7 @@ for (const [kind, all] of plan) {
     const mine = (lines.get(it.uid) ?? []).toReversed(), theirs = it.lines.toReversed()
     let i = 0
     for (const line of theirs) {
-      const names = (line.was === null ? Object.keys(state) : Object.keys(line.now)).filter((name) => name in state && name !== "used_at")
+      const names = Object.keys(line.now).filter((name) => name in state && name !== "used_at")
       if (line.was !== null && !names.length) continue
       // Who made a record, and when, is said once now. Where its first line says it otherwise, what the record says stands, since people see that.
       if (each && line.was === null && it.made !== line.act) { made++; if (process.argv.includes("--gaps")) console.log(`   ${it.kind} ${it.uid} was made ${JSON.stringify([it.madeAt, it.madeBy, it.madeVia])}, and its first line says ${JSON.stringify([line.act.at, line.act.by, line.act.via, line.act.why])}`); continue }

@@ -137,7 +137,7 @@ for (const [what, question] of Object.entries(questions)) {
     const [a, b] = await both(name, input)
     if (!a.ok || !b.ok) { refused = `${a.ok ? "ok" : plain(a.answer.refused)} there, ${b.ok ? "ok" : plain(b.answer.refused)} here`; break }
     // The first ones work out what this key may see.
-    if (i >= 4) { ms[0].push(a.ms); ms[1].push(b.ms); const bare = (it: any) => ({ ...it, rests: undefined, clock: undefined, seen: undefined }); if (name !== "me" && name !== "kinds" && name !== "search" && plain(bare(a.answer)) !== plain(bare(b.answer))) { other++; held(what, bare(a.answer), bare(b.answer)) } }
+    if (i >= 4) { ms[0].push(a.ms); ms[1].push(b.ms); const bare = (it: any) => ({ ...it, ...(it.pictures && { pictures: it.pictures.toSorted((a: any, b: any) => (a.of < b.of ? -1 : 1)) }), rests: undefined, clock: undefined, seen: undefined }); if (name !== "me" && name !== "kinds" && name !== "search" && plain(bare(a.answer)) !== plain(bare(b.answer))) { other++; held(what, bare(a.answer), bare(b.answer)) } }
   }
   console.log(`${what.padEnd(38)} ${refused || `${Math.round(middle(ms[0]))} ms there (slow ones ${Math.round(slow(ms[0]))} ms), ${Math.round(middle(ms[1]))} ms here (slow ones ${Math.round(slow(ms[1]))} ms), otherwise ${other}`}`)
 }
