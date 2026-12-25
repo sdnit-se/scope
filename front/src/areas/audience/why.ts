@@ -14,6 +14,7 @@ export const whyNot = (why: string) =>
     said_no: t`Has said no to mailings`,
     private: t`Is a private address`,
     candidate: t`Is a candidate`,
+    trashed: t`Is in the trash`,
     closed: t`Cannot be shown to you`,
   })[why] ?? why;
 

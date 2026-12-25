@@ -15,6 +15,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     // Then it holds whoever that view shows now. Those who were picked by hand stay, and count again when this is
     // emptied.
     b.field("view", "Follows a view of people", .Link, to: "view")
+    // Whoever may not see that view, since it is a colleague's own, knows from this that there is one.
+    b.field("follows", "Follows a view", .Flag, formula: "t.view IS NOT NULL", reads: "view")
     b.field("people", "Members", .Links, to: "person", formula: scope.linking_by("listed", "list", "person"),
         reads: "listed.list listed.person")
 
@@ -144,8 +146,8 @@ pub struct AskAudience { pub list: scope.Id }
 pub struct Audience { pub name: str, pub people: Vec<Reached>, pub rests: Vec<str> }
 
 /// Somebody on a list. Each reason is one of `no_address`, `bad_address`, `twice`, `stopped`, `blocked`, `no_consent`,
-/// `said_no`, `private`, `candidate` and `closed`, which is all that is said of somebody whom you may not see, or not
-/// see that about.
+/// `said_no`, `private`, `candidate`, `trashed` and `closed`, which is all that is said of somebody whom you may not
+/// see, or not see that about.
 @derive(std.Json, scope.Ts)
 pub struct Reached {
     @std.Json(omit_empty) pub id: Option<scope.Id> = .None,
@@ -191,7 +193,9 @@ priv fn name_in(link: Option<Link>) -> Option<str> { if link is .Some(one) { one
 pub struct Listed {
     pub name: str,
     pub people: Vec<Somebody>,
-    /// How many more are on it, whom the caller may not see or who lie in the trash.
+    /// Those of them who lie in the trash.
+    pub trashed: Vec<Somebody> = [],
+    /// How many more are on it, whom the caller may not see.
     pub closed: u64,
 }
 
@@ -212,8 +216,11 @@ pub fn on_list(list: scope.Id) -> Listed needs { scope.Records } fails { scope.R
         SELECT person AS id FROM listed WHERE list = $list LIMIT ${MOST + 1}
         """)?
     if picked.len() > MOST { fail too_many() }
-    let people = if picked.is_empty() { [] } else { people_of([one.id for one in picked])? }
-    Listed { name, closed: picked.len() - people.len(), people }
+    let ids = [one.id for one in picked]
+    let people = if ids.is_empty() { [] } else { people_of(ids)? }
+    if people.len() == ids.len() { return Listed { name, people, closed: 0 } }
+    let trashed = people_in(by_id(ids), [], true)?
+    Listed { name, closed: ids.len() - people.len() - trashed.len(), people, trashed }
 }
 
 /// Those of these people who are on a list still, read with the caller's own rights. Nobody is on one that is gone.
@@ -292,13 +299,15 @@ priv fn too_many() -> scope.Refusal {
     scope.Refusal.on("people", "$most Choose a smaller list, or split this one.")
 }
 
-priv fn people_in(fits: scope.Where, order: Vec<str>) -> Vec<Somebody> needs { scope.Records } fails { scope.Refusal } {
+priv fn people_in(fits: scope.Where, order: Vec<str>, trashed: bool = false) -> Vec<Somebody>
+    needs { scope.Records } fails { scope.Refusal }
+{
     let kinds = scope.Records.kinds()?.filter { kind => kind.name == "person" }
     if kinds.is_empty() { fail scope.Refusal.new(.Forbidden, "Your role may not see people.") }
     let wanted: Vec<str> = ["name", "given", "email", "title", "company", "responsible"]
     let fields = wanted.filter { name => kinds[0].fields.any({ field => field.name == name }) }
     scope.Records.find(scope.Find {
-        kind: "person", fields: .Some(fields), fits: .Some(fits.clone()), limit: .Some(MOST),
+        kind: "person", fields: .Some(fields), fits: .Some(fits.clone()), limit: .Some(MOST), trashed,
         order: .Some(if order.is_empty() { ["name"] } else { order.clone() }),
     })?.each()?
 }
@@ -347,6 +356,10 @@ pub fn reached(listed: Listed) -> Vec<Reached> needs { scope.Records, scope.Vaul
             id: .Some(one.id), name: one.name.clone(), email: one.email.clone(), company: one.company_name(),
             newsletter: why[0][i].clone(), business: why[1][i].clone(),
         })
+    }
+    for one in listed.trashed {
+        let gone: Option<str> = .Some("trashed")
+        people.push(Reached { id: .Some(one.id), name: one.name.clone(), newsletter: gone.clone(), business: gone })
     }
     for _ in 0..listed.closed { people.push(Reached { newsletter: .Some("closed"), business: .Some("closed") }) }
     people

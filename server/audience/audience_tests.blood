@@ -153,6 +153,14 @@ test "a list follows a view with the rights of whoever asks, and one that cannot
             let view = new_id()
             let _ = tried(sven, "change", these_changes([Change.make("view", view, [to("name", "A"), to("looks", "table"), to("ask", asking("person", r#"{"where":{"field":"given","has":"ann"}}"#))]), Change.to("list", list, [to("view", view)])]))?
             assert left_out(sven, list, "business")? == "anna:gets it"
+            // Where the view is Sven's own, everybody else hears that there is one.
+            let tove = hired("Tove", ["seller"])?
+            let whose = asking("list", r#"{"fields":["view","follows"]}"#)
+            for (owner, shows) in [(sven.member, "null"), (Option<Id>.None, "A")] {
+                let _ = tried(sven, "change", these_changes([Change.to("view", view, [to("owner", owner)])]))?
+                let there = tried(tove, "find", whose)?
+                assert at(there, "rows.0.follows") == "true" && at(there, "rows.0.view").contains(shows)
+            }
             // Who fits now, and not who did.
             let _ = tried(sven, "change", these_changes([Change.to("person", people[1], [to("given", "Anna-Bo")])]))?
             assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:gets it"
@@ -170,9 +178,9 @@ test "a list follows a view with the rights of whoever asks, and one that cannot
             // Without it, those who were picked are on it again.
             let _ = tried(sven, "change", these_changes([Change.to("list", list, [to("view", std.json.Value.Null)])]))?
             assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:gets it"
-            // Somebody in the trash is on it, and gets nothing.
+            // Somebody in the trash is on it still, and gets nothing.
             let _ = tried(sven, "change", these_changes([Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }]))?
-            assert left_out(sven, list, "business")? == "anna:gets it ?:closed"
+            assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:trashed"
         }
     }
 }
