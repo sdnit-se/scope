@@ -43,7 +43,7 @@ test('a list that follows a view is counted without the groups that the view hid
   const asks = { where: { field: 'email', empty: false } };
   jest.spyOn(scope, 'call').mockResolvedValue({
     answers: [
-      { rows: [{ id: 'l', name: 'Customers', view: { id: 'v', name: 'Theirs' }, made_at: '2026-12-01' }] },
+      { rows: [{ id: 'l', name: 'Customers', view: { id: 'v', name: 'Theirs' }, follows: true, made_at: '2026-12-01' }] },
       { groups: [] },
       { rows: [{ id: 'v', ask: { kind: 'person', ...asks }, groups: { by: 'c_hired', shown: ['false'] } }] },
       { kinds: [{ name: 'person', fields: [{ name: 'c_hired', type: 'flag' }] }] },
