@@ -277,8 +277,16 @@ priv fn tested(hand: Actor, by: Actor, kind: Kind, fits: Where, mut rests: Vec<s
             _ => fail Refusal.on(path, "`has` looks in text and in lists of choices, and $path is neither."),
         })
     }
-    if fits.from is .Some(value) { parts.push(sql"$at >= ${bound(by, field, value, true)?}") }
-    if fits.before is .Some(value) { parts.push(sql"$at < ${bound(by, field, value, true)?}") }
+    // The number of a record says which act made it, so SQLite goes to those of that time and reads no others.
+    let by_number = field.name == "made_at" && field.common
+    if fits.from is .Some(value) {
+        let end = bound(by, field, value, true)?
+        parts.push(if by_number { sql"t.id >= ${first_made(end)}" } else { sql"$at >= $end" })
+    }
+    if fits.before is .Some(value) {
+        let end = bound(by, field, value, true)?
+        parts.push(if by_number { sql"t.id < ${first_made(end)}" } else { sql"$at < $end" })
+    }
     if fits.to is .Some(value) {
         if field.holds is .Time { fail Refusal.on(path, "$path is a moment, so say `before` the next one.") }
         parts.push(sql"$at <= ${bound(by, field, value)?}")

@@ -53,10 +53,16 @@ priv fn call_act(w: Work) -> i64 needs { Db, Working } fails { Refusal } {
 
 /// The last act that was over at a moment, or 0: `r.changed > ${scope.acts_until(a_week_ago)}`. Acts have no gaps and stand in the order of time, so it is found by halving, in some
 /// twenty rows, and needs no index that every call would write.
-pub fn acts_until(at: str) -> sql.Query {
+pub fn acts_until(at: str) -> sql.Query { act_found(sql"x.at <= $at") }
+
+/// The first number that a record has which was made at a moment or later. What is made from one moment to another is found so, without a look at all that was made before.
+priv fn first_made(at: sql.Query) -> sql.Query { sql"(${act_found(sql"x.at < $at")} + 1) * $ROOM" }
+
+/// The last act for which something holds that holds for all before it.
+priv fn act_found(holds: sql.Query) -> sql.Query {
     sql"""
     (WITH RECURSIVE b (low, high) AS (SELECT 0, (SELECT coalesce(max(id), 0) + 1 FROM act) UNION ALL
-        SELECT iif(x.at <= $at, x.id, low), iif(x.at <= $at, high, x.id) FROM b JOIN act x ON x.id = (low + high) / 2 WHERE high - low > 1
+        SELECT iif($holds, x.id, low), iif($holds, high, x.id) FROM b JOIN act x ON x.id = (low + high) / 2 WHERE high - low > 1
       ) SELECT max(low) FROM b)
     """
 }

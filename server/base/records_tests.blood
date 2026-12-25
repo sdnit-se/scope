@@ -44,6 +44,31 @@ test "a list, with a filter through a link and by a figure, says what it rests o
     }
 }
 
+/// How many tasks were made in a stretch of time.
+priv fn made_when(by: Actor, fits: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    at(tried(by, "total", decoded<Total>("{\"kind\":\"task\",\"where\":{\"field\":\"made_at\",$fits}}")?)?, "groups.0.count")
+}
+
+test "what was made in a stretch of time is all that was made in it, to the moment" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let moments: Vec<str> = []
+            for i in 0..12 {
+                // Three in each call, which are made at the same moment.
+                let _ = tried(sven, "change", these_changes([Change.make("task", new_id(), [to("title", "$i.$n")]) for n in 0..3]))?
+                moments.push(at(tried(sven, "find", asking("task", "{\"fields\":[\"made_at\"],\"where\":{\"field\":\"title\",\"is\":\"$i.0\"}}"))?, "rows.0.made_at"))
+            }
+            for i in 0..12 {
+                assert made_when(sven, "\"from\":\"${moments[i]}\"")? == "${(12 - i) * 3}"
+                if i > 0 { assert made_when(sven, "\"before\":\"${moments[i]}\"")? == "${i * 3}" }
+                for j in i + 1..12 { assert made_when(sven, "\"from\":\"${moments[i]}\",\"before\":\"${moments[j]}\"")? == "${(j - i) * 3}" }
+            }
+            assert made_when(sven, "\"from\":\"today-1d\"")? == "36" && made_when(sven, "\"from\":\"now+1h\"")? == ""
+        }
+    }
+}
+
 test "a link to any kind rests on the kinds that it leads to, or every open menu would ask again whatever anybody writes" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

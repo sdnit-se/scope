@@ -24,29 +24,34 @@ export const KINDS = (id: (kind: string, i: string) => string): Record<string, K
 const TEXTS: Record<string, [table: string, set: string]> = { note: ["note_text", `(id, body) SELECT ID, ${word(3)} || ' om ' || ${word(5)} || ' med kunden, och sedan ' || ${word(2)} || ' nummer ' || i || replace(printf('%0200d', i), '0', ' ord') FROM n`] }
 
 /** Numbers that are made as base makes them: the act in front, and what it wrote behind. Four of five records came with an import, and somebody wrote the others by hand. */
-const BITS = 10, PER = 5
+const BITS = 20, PER = 5
 const TOKEN = "start-kollega1"
 
 export const filled = async (it: Office) => {
   const [cols] = await it.sql("SELECT m.name AS t, c.name AS c, c.hidden AS h FROM sqlite_master m JOIN pragma_table_xinfo(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_'")
   const has = new Map<string, Set<string>>(), made = new Set<string>()
   for (const { t, c, h } of cols as { t: string; c: string; h: number }[]) { if (!has.has(t)) has.set(t, new Set()); if (h === 0) has.get(t)!.add(c); else made.add(`${t}.${c}`) }
-  const order: string[] = [], id = (kind: string, i: string) => { if (!order.includes(kind)) order.push(kind); return `(((${10_000 + order.indexOf(kind) * 10_000} + (${i}) / ${PER}) << ${BITS}) | ((${i}) % ${PER} + 1))` }
+  // Acts have no gaps and stand in the order of time, and base goes by that. So each kind has those after the ones of the kind before it.
+  const start = ((await it.sql("SELECT max(id) AS n FROM act"))[0]![0]!.n as number) + 1, begins = new Map<string, number>()
+  let next_act = start
+  for (const [kind, { n }] of Object.entries(KINDS(() => "0"))) { begins.set(kind, next_act); next_act += Math.floor(n / PER) + 1 }
+  const LINES = 15_000, lines = next_act, last = lines + LINES / PER + 1
+  const id = (kind: string, i: string) => `(((${begins.get(kind)} + (${i}) / ${PER}) << ${BITS}) | ((${i}) % ${PER} + 1))`
   const kinds = KINDS(id), n = (many: number) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${many})`
   const texts: string[] = ["PRAGMA defer_foreign_keys = ON"], left: string[] = []
+  const by = `iif(i % 5 = 0, ${id("member", "1 + i % 9")}, NULL)`
+  texts.push(`${n(last)} INSERT INTO act (id, at, by, via) SELECT i, strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now', '-' || ((${last} - i) * 1008000 / ${last - start}) || ' minutes'), ${by}, iif(i % 5 = 0, NULL, 'import') FROM n WHERE i >= ${start}`)
   for (const [kind, one] of Object.entries(kinds)) {
     const table = has.get(`${kind}_all`)
     if (!table) { left.push(kind); continue }
     const act = `(${id(kind, "i")} >> ${BITS})`, spread = { made: act, changed: act }
-    const by = kind === "member" ? "NULL" : `iif(${act} % 5 = 0, ${id("member", `1 + ${act} % 9`)}, NULL)`
-    texts.push(`${n(one.n)} INSERT OR IGNORE INTO act (id, at, by, via) SELECT ${act}, strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now', '-' || ((${one.n} - i) * 700 / ${one.n}) || ' days'), ${by}, iif(${act} % 5 = 0, NULL, 'import') FROM n`)
     const into = (name: string, set: Record<string, string>) => {
       const own = Object.entries(set).filter(([c]) => has.get(name)!.has(c) && !made.has(`${name}.${c}`))
       texts.push(`${n(one.n)} INSERT OR IGNORE INTO "${name}" (${own.map(([c]) => `"${c}"`).join(", ")}) SELECT ${own.map(([, x]) => x).join(", ")} FROM n`)
     }
     into("record", { id: id(kind, "i"), uid: `printf('0a0b0c0d-0000-4000-8${one.code}-%012d', i)`, kind: `'${kind}'`, name: one.name ?? "NULL", ...spread })
     // A link to a kind that nobody has brought yet leads to nothing.
-    into(`${kind}_all`, { id: id(kind, "i"), ...Object.fromEntries(Object.entries(one.set).filter(([, x]) => Object.keys(kinds).every((k) => has.has(`${k}_all`) || !order.includes(k) || !x.includes(`(${10_000 + order.indexOf(k) * 10_000} +`)))) })
+    into(`${kind}_all`, { id: id(kind, "i"), ...Object.fromEntries(Object.entries(one.set).filter(([, x]) => Object.keys(kinds).every((k) => has.has(`${k}_all`) || !x.includes(`(${begins.get(k)} +`)))) })
     const text = TEXTS[kind]
     if (text && has.has(text[0])) texts.push(`${n(one.n)} INSERT INTO ${text[0]} ${text[1].replace("ID", id(kind, "i"))}`)
   }
@@ -54,11 +59,13 @@ export const filled = async (it: Office) => {
   if (has.has(search)) for (const kind of ["company", "person", "deal", "note"]) texts.push(`INSERT INTO ${search} (rowid, name, text) SELECT r.id, ' ' || lower(r.name) || ' ', ${kind === "note" ? "(SELECT lower(body) FROM note_text x WHERE x.id = r.id)" : "''"} FROM record r WHERE r.kind = '${kind}'`)
   if (has.has("person_email")) texts.push("INSERT OR IGNORE INTO person_email (email, person, hash) SELECT email, id, hex(email) FROM person_all WHERE email IS NOT NULL")
   if (has.has("latest")) texts.push("INSERT OR IGNORE INTO latest (id, at, candidate) SELECT a.target, max(n.happened), 0 FROM about_all a JOIN note_all n ON n.id = a.item GROUP BY a.target")
+  // What stood there before: of a company, a person or a deal, some hundred thousand lines in a real one of which these are left since a record that is made has none.
+  const line = `(((${lines} + i / ${PER}) << ${BITS}) | (i % ${PER} + 1))`, old = `CASE i % 3 WHEN 0 THEN ${id("company", "1 + i % 380")} WHEN 1 THEN ${id("person", "1 + i % 1270")} ELSE ${id("deal", "1 + i % 152")} END`
+  if (has.has("change")) texts.push(`${n(LINES)} INSERT INTO change (id, record, was) SELECT ${line}, ${old}, json_object('city', 'Stad ' || i) FROM n`)
   // The first colleague may do everything, and is signed in as a browser is.
-  const hash = createHash("sha256").update(TOKEN).digest("hex"), first = id("member", "1"), next = (k: number) => `((9000 << ${BITS}) | ${k})`
-  texts.push("INSERT OR IGNORE INTO act (id, at, via) VALUES (9000, '2026-12-01T00:00:00.000000Z', 'start')")
+  const hash = createHash("sha256").update(TOKEN).digest("hex"), first = id("member", "1"), next = (k: number) => `((${last} << ${BITS}) | ${k})`
   const row = (k: number, kind: string, set: Record<string, string>) => {
-    const record = { id: next(k), uid: `printf('0a0b0c0d-0000-4000-8fff-%012d', ${k})`, kind: `'${kind}'`, made: "9000", changed: "9000" }, own = Object.entries(record).filter(([c]) => !made.has(`record.${c}`))
+    const record = { id: next(k), uid: `printf('0a0b0c0d-0000-4000-8fff-%012d', ${k})`, kind: `'${kind}'`, made: `${last}`, changed: `${last}` }, own = Object.entries(record).filter(([c]) => !made.has(`record.${c}`))
     texts.push(`INSERT INTO record (${own.map(([c]) => c).join(", ")}) VALUES (${own.map(([, x]) => x).join(", ")})`, `INSERT INTO ${kind}_all (id, ${Object.keys(set).join(", ")}) VALUES (${next(k)}, ${Object.values(set).join(", ")})`)
   }
   for (const [k, role] of ["seller", "recruiter", "admin"].entries()) row(k + 1, "holds", { member: first, role: `'${role}'` })
