@@ -112,7 +112,9 @@ export class Work {
       case "phones": return c.some(["+46701741000", "070-174 10 05", "08-123 45 67", "+47 22 12 34 56"], 3)
       case "web": return c.one(["nordkraft.se", "https://www.Nordkraft.se/om?x=1#a", "http://user@sub.example.test:8080/", "www.example.test", "xn--smrgs-pra0j.example", "åäö.example.test", "example.test."])
       case "money": return { amount: c.one([0, 1, 100, 1250.5, 99.99, 0.01, 1234567.89, -500, 12.345, 850000, 100000000000]), currency: c.one(["SEK", "SEK", "SEK", "EUR", "USD", "NOK"]) }
-      case "number": return c.one([0, 1, 2, 5, 0.35, 9.5e-7, -1, 1234.5678, 100, 1e6, 0.1, 33.333333333333336])
+      // What is counted is whole.
+      case "number": if (/^months_|_count$|^(people|size|days|invoices|customers|paired|unmatched|changed|failures)$/.test(field.name)) return c.one([0, 1, 2, 12, 400])
+        return c.one([0, 1, 2, 5, 0.35, 9.5e-7, -1, 1234.5678, 100, 1e6, 0.1, 33.333333333333336])
       case "flag": return c.once(2)
       case "date": return this.day()
       case "time": return this.moment()
