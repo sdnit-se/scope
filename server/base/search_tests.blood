@@ -2,7 +2,7 @@
 namespace scope
 
 /// What a search in everything finds, by name.
-priv fn finds(by: Actor, words: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "search", Search { words: words.clone() })?, "hits.*.name") }
+priv fn found_by(by: Actor, words: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "search", Search { words: words.clone() })?, "hits.*.name") }
 
 priv fn a_person(given: str, family: str, more: Vec<(str, std.json.Value)>) -> Change needs { Vault } {
     let set: Vec<(str, std.json.Value)> = [to("given", given), to("family", family)]
@@ -18,14 +18,14 @@ test "the beginnings of words find a record, and whoever has all of them comes f
             Change.make("company", hull, [to("name", "Fjell Hull"), to("domain", "fjell.example")]), a_person("Åsa", "Öberg", [to("email", "asa@fjell.example"), to("company", hull)]),
             a_person("Asar", "Ek", []), Change.make("task", new_id(), [to("title", "Fjell")]), Change.make("task", new_id(), [to("title", "Season 2024-2025")]), Change.make("task", new_id(), [to("title", "Plan B")]),
         ]))?
-        for words in ["1234", "+", "%", "", "\"", "*", "a AND", "NOT", "(", "name:"] { let _ = finds(sven, words)? }
-        for words in ["1234", "+", "%", "", "\"*\"()"] { std.test.assert_msg(finds(sven, words)? == "", "$words finds ${finds(sven, words)?}") }
-        for words in ["2024-2025", "2024 20", "2025", "2025 2024"] { std.test.assert_msg(finds(sven, words)? == "Season 2024-2025", "$words finds ${finds(sven, words)?}") }
-        for words in ["ÅSA ÖB", "ob asa", "öberg å"] { std.test.assert_msg(finds(sven, words)? == "Åsa Öberg|Asar Ek" || finds(sven, words)? == "Åsa Öberg", "$words finds ${finds(sven, words)?}") }
-        assert finds(sven, "plan b")? == "Plan B" && finds(sven, "b plan")? == "Plan B"
+        for words in ["1234", "+", "%", "", "\"", "*", "a AND", "NOT", "(", "name:"] { let _ = found_by(sven, words)? }
+        for words in ["1234", "+", "%", "", "\"*\"()"] { std.test.assert_msg(found_by(sven, words)? == "", "$words finds ${found_by(sven, words)?}") }
+        for words in ["2024-2025", "2024 20", "2025", "2025 2024"] { std.test.assert_msg(found_by(sven, words)? == "Season 2024-2025", "$words finds ${found_by(sven, words)?}") }
+        for words in ["ÅSA ÖB", "ob asa", "öberg å"] { std.test.assert_msg(found_by(sven, words)? == "Åsa Öberg|Asar Ek" || found_by(sven, words)? == "Åsa Öberg", "$words finds ${found_by(sven, words)?}") }
+        assert found_by(sven, "plan b")? == "Plan B" && found_by(sven, "b plan")? == "Plan B"
         // Who picks a company to link to is shown companies only, and nobody who has only one of two names.
         assert at(tried(sven, "search", Search { words: "fjell", kinds: .Some(["person", "company"]) })?, "hits.*.kind") == "company|person"
-        assert at(tried(sven, "search", Search { words: "asa nobody", whole: .Some(true) })?, "hits") == "[]" && finds(sven, "asa nobody")? == "Åsa Öberg|Asar Ek"
+        assert at(tried(sven, "search", Search { words: "asa nobody", whole: .Some(true) })?, "hits") == "[]" && found_by(sven, "asa nobody")? == "Åsa Öberg|Asar Ek"
     } }
 }
 
@@ -63,7 +63,7 @@ test "a slip of the finger, a name as it is heard and one written in two finds w
             std.test.assert_msg(found == first, "$words finds $found first")
         }
         // A short word and a number are looked for as they stand, and a list that somebody narrows shows only what has the words.
-        assert finds(sven, "amn")? == "" && at(tried(sven, "find", asking("person", r#"{"fields":["name"],"where":{"words":"andersosn"}}"#))?, "rows") == "[]"
+        assert found_by(sven, "amn")? == "" && at(tried(sven, "find", asking("person", r#"{"fields":["name"],"where":{"words":"andersosn"}}"#))?, "rows") == "[]"
     } }
 }
 
@@ -72,12 +72,12 @@ test "a person is found by their number however it is written, and by how it end
         let sven = hired("Sven", ["seller"])?
         let more: Vec<str> = ["08-123 456 78", "+47 22 12 34 56"]
         let _ = tried(sven, "change", these_changes([a_person("Åsa", "", [to("phone", "070-123 45 67"), to("more_phones", more)]), a_person("Bo", "", [to("phone", "073-999 88 77")]), Change.make("note", new_id(), [to("body", "Möte kl 10:00")])]))?
-        for words in ["0701234567", "070-123 45 67", "+46 70 123", "701", "+4670", "0046701", "åsa 0701", "08 123", "+4722", "4567", "45 67", "34567", "123456"] { std.test.assert_msg(finds(sven, words)? == "Åsa", "$words finds ${finds(sven, words)?}") }
-        for words in ["1234", "0702", "+4770", "567"] { std.test.assert_msg(finds(sven, words)? == "", "$words finds ${finds(sven, words)?}") }
+        for words in ["0701234567", "070-123 45 67", "+46 70 123", "701", "+4670", "0046701", "åsa 0701", "08 123", "+4722", "4567", "45 67", "34567", "123456"] { std.test.assert_msg(found_by(sven, words)? == "Åsa", "$words finds ${found_by(sven, words)?}") }
+        for words in ["1234", "0702", "+4770", "567"] { std.test.assert_msg(found_by(sven, words)? == "", "$words finds ${found_by(sven, words)?}") }
         // An hour is no number from abroad, though it ends as one begins.
-        assert finds(sven, "möte 10:00")? == "Möte kl 10:00"
+        assert found_by(sven, "möte 10:00")? == "Möte kl 10:00"
         // One has the name and the other the number, so both are there.
-        assert finds(sven, "bo 0701")? == "Bo|Åsa" || finds(sven, "bo 0701")? == "Åsa|Bo"
+        assert found_by(sven, "bo 0701")? == "Bo|Åsa" || found_by(sven, "bo 0701")? == "Åsa|Bo"
     } }
 }
 
@@ -87,13 +87,13 @@ test "a person is found by their company, also when that is called something els
         let _ = tried(sven, "change", these_changes([
             Change.make("company", fjord, [to("name", "Fjordbyn")]), Change.make("person", asa, [to("given", "Åsa"), to("company", fjord)]), a_person("Åsa", "Lund", []), Change.make("deal", new_id(), [to("name", "Two boats"), to("company", fjord), to("contact", asa)]),
         ]))?
-        assert finds(sven, "åsa fjord")? == "Åsa|Two boats|Fjordbyn|Åsa Lund" && finds(sven, "fjordbyn")? == "Fjordbyn|Åsa|Two boats"
+        assert found_by(sven, "åsa fjord")? == "Åsa|Two boats|Fjordbyn|Åsa Lund" && found_by(sven, "fjordbyn")? == "Fjordbyn|Åsa|Two boats"
         let _ = tried(sven, "change", these_changes([Change.to("company", fjord, [to("name", "Tallmo")])]))?
-        assert finds(sven, "tallmo")? == "Tallmo|Åsa|Two boats" && finds(sven, "fjordbyn")? == ""
+        assert found_by(sven, "tallmo")? == "Tallmo|Åsa|Two boats" && found_by(sven, "fjordbyn")? == ""
         let _ = tried(sven, "change", these_changes([Change { trash: .Some(true), ..Change.to("company", fjord, []) }]))?
-        assert finds(sven, "tallmo")? == ""
+        assert found_by(sven, "tallmo")? == ""
         let _ = tried(sven, "change", these_changes([Change { trash: .Some(false), ..Change.to("company", fjord, []) }, Change.to("person", asa, [to("company", std.json.Value.Null)])]))?
-        assert finds(sven, "tallmo")? == "Tallmo|Two boats"
+        assert found_by(sven, "tallmo")? == "Tallmo|Two boats"
     } }
 }
 
@@ -101,14 +101,14 @@ test "nobody finds anything by what is closed to them, and whoever may see it do
     provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
         let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
         let _ = tried(sven, "change", these_changes([a_person("Åsa", "Lund", [to("title", "Captain"), to("phone", "070-123 45 67")])]))?
-        assert finds(sven, "captain")? == "Åsa Lund" && finds(sven, "4567")? == "Åsa Lund"
+        assert found_by(sven, "captain")? == "Åsa Lund" && found_by(sven, "4567")? == "Åsa Lund"
         for field in ["title", "phone"] { let _ = as_scope([Change.to("field", id_of("field:person.$field"), [to("closed", true)])])? }
-        for words in ["captain", "0701234567", "4567", "asa captain"] { let found = finds(sven, words)?; std.test.assert_msg(found == if words == "asa captain" { "Åsa Lund" } else { "" }, "$words finds $found") }
+        for words in ["captain", "0701234567", "4567", "asa captain"] { let found = found_by(sven, words)?; std.test.assert_msg(found == if words == "asa captain" { "Åsa Lund" } else { "" }, "$words finds $found") }
         assert at(tried(sven, "search", Search { words: "asa captain", whole: .Some(true) })?, "hits") == "[]"
-        for words in ["captain", "0701234567", "4567", "lund captain"] { std.test.assert_msg(finds(olga, words)? == "Åsa Lund", "$words finds ${finds(olga, words)?}") }
+        for words in ["captain", "0701234567", "4567", "lund captain"] { std.test.assert_msg(found_by(olga, words)? == "Åsa Lund", "$words finds ${found_by(olga, words)?}") }
         // A field that is turned off is nobody's any more.
         let _ = as_scope([Change { trash: .Some(true), ..Change.to("field", id_of("field:person.title"), []) }])?
-        assert finds(olga, "captain")? == ""
+        assert found_by(olga, "captain")? == ""
     } }
 }
 
@@ -116,7 +116,7 @@ test "what the caller has opened lately comes first among those that are called 
     provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
         let (sven, berg, dahl) = (hired("Sven", ["seller"])?, new_id(), new_id())
         let _ = tried(sven, "change", these_changes([a_person("Anna", "Alm", []), Change.make("person", berg, [to("given", "Anna"), to("family", "Berg")]), Change.make("person", dahl, [to("given", "Anna"), to("family", "Dahl")])]))?
-        assert finds(sven, "ann")? == "Anna Alm|Anna Berg|Anna Dahl"
+        assert found_by(sven, "ann")? == "Anna Alm|Anna Berg|Anna Dahl"
         assert at(tried(sven, "search", Search { words: "ann", lately: .Some([dahl, berg]) })?, "hits.*.name") == "Anna Dahl|Anna Berg|Anna Alm"
         assert at(tried(sven, "search", Search { words: "anna alm", lately: .Some([dahl, berg]) })?, "hits.0.name") == "Anna Alm"
     } }
