@@ -26,12 +26,14 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   const db = new Database(file, { readonly: true, safeIntegers: true }), wrong: string[] = []
   const types = new Map((await rows(sql, "SELECT table_name || '.' || column_name, udt_name FROM information_schema.columns WHERE table_schema = 'public'")).map(([path, type]) => [path!, type!]))
   const tables = new Map<string, Set<string>>()
-  for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.set(name, new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all().map((one) => one.name)))
+  for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.set(name, new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_xinfo('${name}')`).all().map((one) => one.name)))
   for (const [table, { goes, columns }] of Object.entries(map)) {
     if (!goes?.endsWith("_all")) continue
     const from = table === "report" ? `(SELECT * FROM report WHERE NOT (what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)))` : `"${table}"` // that a letter arrived stands beside it
+    // What a release says of kinds, fields, roles, rights and settings is the new one's to say. What people have made or filled in there comes along.
+    const released = ["kind", "field", "role", "rights", "setting"].includes(table) ? new Set((await rows(sql, `SELECT id::text FROM "${table}" WHERE made_via = 'release'${table === "setting" ? " AND secret IS NULL AND (value IS NULL OR value::text IN ('null', '\"\"', '[]', '{}'))" : ""}`)).map(([id]) => id!)) : new Set<string>()
     const ids = new Set((await rows(sql, `SELECT id::text FROM ${from} t`)).map(([id]) => id!)), here = new Map(db.query<{ uid: string; id: bigint }, []>(`SELECT r.uid, r.id FROM "${goes}" t JOIN record r ON r.id = t.id`).all().map((one) => [one.uid, one.id]))
-    for (const id of ids) if (!here.has(id)) wrong.push(`${table} ${id} has not come along`)
+    for (const id of ids) if (!here.has(id) && !released.has(id)) wrong.push(`${table} ${id} has not come along`)
     for (const [name, { to }] of Object.entries(columns)) {
       const type = types.get(`${table}.${name}`), path = `${table}.${name}`
       // By what name the mail server knows it stands with its letter now, and a reply only had it when it had none.
@@ -45,6 +47,7 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
       const own_currency = tables.get(place)!.has(`${at}_in`) ? `"${at}_in"` : tables.get(place)!.has("currency") ? "currency" : "NULL"
       const now = new Map(db.query<{ uid: string; it: unknown; kind: string; currency: string | null; real: string | null }, []>(`SELECT r.uid, ${type === "uuid" ? `(SELECT uid FROM record WHERE id = t."${at}")` : `t."${at}"`} AS it, typeof(t."${at}") AS kind, ${money ? own_currency : "NULL"} AS currency, CASE WHEN typeof(t."${at}") = 'real' THEN printf('%!.17g', t."${at}") END AS real FROM ${place === "letter_all" && table !== "letter" ? `"${goes}" own JOIN record r ON r.id = own.id JOIN letter_all t ON t.id = own.letter` : `"${place}" t JOIN record r ON r.id = t.id`}`).all().map((one) => [one.uid, one]))
       for (const [id, row] of old) {
+        if (released.has(id) && (table !== "setting" || !here.has(id))) continue
         const then = row[1], one = now.get(id), is = one?.it ?? null, say = (why: string) => wrong.push(`${path} of ${id}: ${JSON.stringify(then)?.slice(0, 70)} there, ${typeof is === "bigint" ? is : JSON.stringify(is)?.slice(0, 70)} here${why && `, ${why}`}`)
         const nothing = then === null || ((/^_|^json/).test(type) && then.replace(/\s/g, "") === "[]")
         if (nothing || is === null) { if (nothing !== (is === null) && !(then !== null && String(is) === "[]")) say(""); continue }
@@ -64,11 +67,12 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   }
   // Every session and key has to be known again by the same hash, and every sealed text to stand in the record it was sealed for.
   for (const [hash, id] of await rows(sql, "SELECT hash, id::text FROM pass WHERE hash IS NOT NULL")) if (!db.query("SELECT 1 FROM pass_all p JOIN record r ON r.id = p.id WHERE p.hash = ? AND r.uid = ?").get(hash!, id!)) wrong.push(`the way in ${id} is not known any more`)
-  // Each part of each file, byte for byte.
-  for (const [id, n, sum] of await rows(sql, "SELECT record::text, n::text, encode(sha256(bytes), 'hex') FROM part")) {
-    const at = `${file}.files/${id}/${n}`
-    if (!existsSync(at)) wrong.push(`part ${n} of the file ${id} has not come along`)
-    else if (new Bun.CryptoHasher("sha256").update(readFileSync(at)).digest("hex") !== sum) wrong.push(`part ${n} of the file ${id} has other bytes`)
+  // Each file byte for byte, in parts of 1 MB from the first on, or the program would read on in the wrong place.
+  for (const [id, sum, size] of await rows(sql, "SELECT record::text, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex'), sum(length(bytes))::text FROM part GROUP BY 1")) {
+    const n = Math.max(1, Math.ceil(Number(size) / 1_048_576)), all = new Bun.CryptoHasher("sha256"), at = (i: number) => `${file}.files/${id}/${i}`
+    let good = !existsSync(at(n))
+    for (let i = 0; i < n && good; i++) { if (!existsSync(at(i))) { good = false; break } const part = readFileSync(at(i)); all.update(part); if (i < n - 1 && part.length !== 1_048_576) good = false }
+    if (!good || all.digest("hex") !== sum) wrong.push(`the file ${id} has not come along byte for byte`)
   }
   // Work that is still to be done, one by one.
   const jobs = new Map(db.query<{ uid: string; does: string; due: string | null }, []>("SELECT uid, does, due FROM job").all().map((one) => [one.uid, one]))

@@ -6,8 +6,8 @@
 // With --map=FILE it says where that goes another way than the layout's own map, with --why what stays behind and why, and with --gaps each line
 // that had to be written because something had been changed past history.
 //
-// EMPTY is a database that the new program has made and nobody has used. NEW is what comes of it. FOLDER gets the bytes of files, one for each part,
-// by the names that they have in R2. Nothing is written to PostgreSQL, and all of it is read as it stood at one moment.
+// EMPTY is a database that the new program has made and nobody has used. NEW is what comes of it. FOLDER gets the bytes of files in parts of
+// 1 MB, by the names that they have in R2. Nothing is written to PostgreSQL, and all of it is read as it stood at one moment.
 //
 // NEW gets its name when all of it is there and has been held against the old. Until then, or when something is otherwise, it is NEW.part, so it can
 // be ended at any moment and begun again.
@@ -22,7 +22,7 @@
 //
 // What is worked out is not brought: names, search, who was last in touch. The new program makes those anew when it starts with the file.
 import { Database } from "bun:sqlite"
-import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { asked, hundredths, moment, number, rounded, same, tight, told, type Json } from "./values.ts"
 
 const HOUSE = ["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"]
@@ -460,23 +460,33 @@ if (jobs.length) {
 // The program goes by this line when it asks whether it has brought its book already.
 if (tables.has("once")) now.run("DELETE FROM once WHERE name GLOB 'book *'")
 
-const folder = flag("files"), parts = tables.get("part")
+// The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.
+const folder = flag("files"), PART = 1_048_576, bytes_wrong: string[] = []
 let bytes = 0, files = 0
-if (parts) {
-  const has = ["record", "n", "size", "begins"].filter((one) => parts.has(one)), part = insert("part", has)
-  for (const [id, n, size, begins] of await ask("SELECT p.record::text, p.n::text, length(p.bytes)::text, (coalesce(sum(length(p.bytes)) OVER (PARTITION BY p.record ORDER BY p.n ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0))::text FROM part p ORDER BY p.record, p.n")) {
-    const it = records.get(id!); if (!it) continue
-    const all: Record<string, unknown> = { record: it.id, n: Number(n), size: Number(size), begins: Number(begins) }
-    part.run(...(has.map((name) => all[name]) as never[])); bytes += Number(size); files++
-    if (folder) { const [[data]] = (await old.unsafe(`SELECT bytes FROM part WHERE record = '${id}' AND n = ${n}`).values()) as Uint8Array[][]; mkdirSync(`${folder}/${id}`, { recursive: true }); writeFileSync(`${folder}/${id}/${n}`, data) }
+for (const [id, kind, size, all, sum] of await ask("SELECT p.id::text, r.kind, coalesce(f.size, c.size)::text, p.all_of_it::text, p.sum FROM (SELECT record AS id, sum(length(bytes)) AS all_of_it, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex') AS sum FROM part GROUP BY 1) p LEFT JOIN record r ON r.id = p.id LEFT JOIN file f ON f.id = p.id LEFT JOIN picture c ON c.id = p.id ORDER BY 1")) {
+  if (!records.has(id!)) { bytes_wrong.push(`${all} bytes belong to ${id}, a ${kind} that does not come along`); continue }
+  // One without a size has never come whole, and the program throws it away after some days.
+  if (size !== null && Number(size) !== Number(all)) bytes_wrong.push(`the ${kind} ${id} says that it has ${size} bytes, and ${all} are there`)
+  files++; bytes += Number(all)
+  if (!folder) continue
+  const at = `${folder}/${id}`; rmSync(at, { recursive: true, force: true }); mkdirSync(at, { recursive: true })
+  let n = 0, rest = Buffer.alloc(0)
+  for (const [part] of await ask(`SELECT n::text FROM part WHERE record = '${id}' ORDER BY n`)) {
+    const [[data]] = (await old.unsafe(`SELECT bytes FROM part WHERE record = '${id}' AND n = ${part}`).values()) as Uint8Array[][]
+    rest = Buffer.concat([rest, data])
+    while (rest.length >= PART) { writeFileSync(`${at}/${n++}`, rest.subarray(0, PART)); rest = rest.subarray(PART) }
   }
+  if (rest.length || !n) writeFileSync(`${at}/${n++}`, rest)
+  const back = new Bun.CryptoHasher("sha256"); for (let i = 0; i < n; i++) back.update(readFileSync(`${at}/${i}`))
+  if (back.digest("hex") !== sum) bytes_wrong.push(`the ${kind} ${id} has other bytes than it had`)
 }
+if (files && !folder) bytes_wrong.push(`${files} files with ${bytes} bytes stay behind, since nobody has said where they go: --files=FOLDER`)
 now.run("COMMIT")
-step(`${jobs.length} jobs, and ${files} parts of files with ${(bytes / 1048576).toFixed(1)} MB${folder ? `, in ${folder}` : ", which stay behind since no folder was named"}`)
+step(`${jobs.length} jobs, and ${files} files with ${(bytes / 1048576).toFixed(1)} MB${folder ? `, in ${folder}` : ""}`)
 
 // ── The proof ──
 
-const wrong: string[] = unread.map((name) => `the setting ${name} was filled in, and the new program has none of that name`)
+const wrong: string[] = [...bytes_wrong, ...unread.map((name) => `the setting ${name} was filled in, and the new program has none of that name`)]
 for (const [path, question, what] of BELIEFS) { const [table, column] = path.split("."); if (!there.get(table)?.has(column)) continue; const [[n]] = await ask(question); if (n !== "0") wrong.push(`${n} ${what}`) }
 const says = (what: string, there_: unknown, here: unknown) => { if (String(there_) !== String(here)) wrong.push(`${what}: ${there_} there and ${here} here`) }
 for (const one of now.query<{ table: string; rowid: number; parent: string }, []>("PRAGMA foreign_key_check").all().slice(0, 20)) wrong.push(`${one.table} ${one.rowid} leads to nothing in ${one.parent}`)

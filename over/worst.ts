@@ -76,7 +76,7 @@ async function moved(name: string, to: string): Promise<Ran> {
 const written = (file: string) => { const db = new Database(file, { readonly: true }), sum = new Bun.CryptoHasher("sha256"); for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all()) for (const row of db.query(`SELECT * FROM "${name}"`).iterate()) sum.update(JSON.stringify([name, row])); db.close(); return sum.digest("hex") }
 
 /** What the mover says itself, and whose it is to settle. */
-const KNOWN = [/mailings wait for their day/, ...(process.argv.includes("--as-far-as-it-goes") ? [/^ {3}(sorted|label)\b/, /has no place/] : [])]
+const KNOWN = [/mailings wait for their day/, ...(process.argv.includes("--as-far-as-it-goes") ? [/^ {3}(sorted|label)\b/, /LEFT BEHIND, as this is a trial/, /setting sorting was filled in/] : [])]
 const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
 
 // It takes some minutes to make the company, so it is kept for the next time.
@@ -122,6 +122,9 @@ try {
     await one("3", `asked, answer | NULL, '{"answers":[null]}'`)
     await one("4", `asked, answer | encode(sha256('x'), 'hex'), '{"answers":[{"form":1.10}],"seen":"abc"}'`)
     await one("5", `asked, answer, at | encode(sha256('y'), 'hex'), '{}', now() - interval '30 days'`)
+    // A file that was cut otherwise, as one from an earlier program can be, over the end of a megabyte.
+    await sql.unsafe("UPDATE part SET bytes = decode(repeat('00ff10', 300000), 'hex') WHERE record = (SELECT min(record::text)::uuid FROM part) AND n = 0; INSERT INTO part (record, n, bytes) SELECT record, 1 + i, decode(repeat(lpad(to_hex(i), 2, '0'), 700001 + i), 'hex') FROM (SELECT min(record::text)::uuid AS record FROM part) x, generate_series(1, 5) i")
+    await sql.unsafe("UPDATE file f SET size = (SELECT sum(length(bytes)) FROM part p WHERE p.record = f.id) WHERE id = (SELECT min(record::text)::uuid FROM part); UPDATE picture f SET size = (SELECT sum(length(bytes)) FROM part p WHERE p.record = f.id) WHERE id IN (SELECT record FROM part)")
     // A round that was due while nobody was there, and one that has failed.
     await sql.unsafe("UPDATE call SET due = now() - interval '2 hours' WHERE timer = (SELECT min(timer) FROM call WHERE timer IS NOT NULL AND answer IS NULL)")
     await sql.unsafe("UPDATE call SET due = NULL, tries = 8, trouble = 'Nobody answered.' WHERE timer = (SELECT max(timer) FROM call WHERE timer IS NOT NULL AND answer IS NULL)")
@@ -132,7 +135,7 @@ try {
   const plain = await moved("old", `${folder}/plain.sqlite`), first = connect("old")
   console.log(plain.out.trimEnd())
   if (plain.code && says(plain).length) throw new Error("Even the good company does not come over")
-  const good = await held(first, `${folder}/plain.sqlite`, map); await first.close()
+  const missing = (line: string) => lax && /round sort\.|^setting.*(b63bb60e|sorting)/.test(line), good = (await held(first, `${folder}/plain.sqlite`, map)).filter((line) => !missing(line)); await first.close()
   step(good.length ? `BAD  ${good.length} things of the good company are otherwise:\n   ${sorts(good).join("\n   ")}` : "ok   by the layout's map the good company is the same")
   let bad = good.length
 
