@@ -1,0 +1,246 @@
+#!/usr/bin/env bun
+// Brings over a company that is as bad as a real one can be, and holds what comes of it against what was there by a road of its own: the layout's
+// map, and not the mover's own proof.
+//
+//     bun over/worst.ts                 a day of work, then every kind of odd value in every column that takes it, some at a time
+//     bun over/worst.ts cut             the mover is ended at any moment, twenty times, and begun again
+//     bun over/worst.ts --seed=7 --rounds=12 --times=10
+//
+// It needs Docker and what `./same` needs. LAYOUT is a folder with layout.sql and map.json.
+import { Database } from "bun:sqlite"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { Chance } from "../stand/same/chance.ts"
+import { flows } from "../stand/same/flows.ts"
+import { Pair, tools } from "../stand/same/pair.ts"
+import { root, said, Side } from "../stand/same/side.ts"
+import { image, Postgres, Today } from "../stand/same/today.ts"
+import { Types } from "../stand/same/types.ts"
+import { Work } from "../stand/same/work.ts"
+
+const flag = (name: string, other: string) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3) ?? other
+const what = process.argv[2]?.startsWith("--") ? "" : (process.argv[2] ?? ""), seed = flag("seed", "1"), rounds = Number(flag("rounds", "8")), times = Number(flag("times", "1"))
+const folder = `${process.env.TMPDIR ?? "/tmp"}/worst-${process.pid}`, layout = process.env.LAYOUT ?? `${root}/.look`, book = JSON.parse(readFileSync(`${root}/stand/same/book.json`, "utf8"))
+mkdirSync(folder, { recursive: true })
+const began = performance.now(), step = (text: string) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${text}`)
+
+// ── What there can be ──
+
+const ERASED = "0dd0dd0d-0000-4000-8000-00000000dead"
+/** By the type of the column in PostgreSQL. Each is SQL. */
+const ODD: Record<string, string[]> = {
+  text: ["''", "' '", "'null'", "'[]'", "'{}'", "'0012'", "'1e5'", "'0x10'", "'12345678901234567890'", "'1.10'", "'true'", "'2026-12-25'", "E'a\\nb\\r\\nc\\td'", "E'\\u0001\\u001f\\u007f'", "E'\\u00a0\\u200b\\ufeffx'", "E'\\U0001F468\\u200D\\U0001F469\\u200D\\U0001F467'", "E'A\\u030angstro\\u0308m'", "'ÅÄÖ åäö ß İ ı ſ'",
+    "E'\\u202Eabc\\u202C'", "E'\\ufffd\\ufffe\\uffff'", "'\"''\\`; DROP TABLE act; --'", "'<script>&amp;'", "'%_\\%'", "repeat('å', 300000)", "E'\\u2028\\u2029'", "'  trailing  '", "'«citat»'"],
+  numeric: ["0", "-0.0", "0.1", "0.3", "1e-20", "123456789012345678901234567890", "9007199254740993", "-9007199254740993", "99999999999999.99", "100.10", "33.333333333333336", "0.12345678901234567890123", "'NaN'", "'Infinity'", "-1", "1e15"],
+  int4: ["0", "-1", "2147483647", "-2147483648"], int8: ["0", "9007199254740993", "-9223372036854775808", "9223372036854775807"],
+  bool: ["true", "false"],
+  price: ["ROW(0, 'SEK')", "ROW(-0.01, 'SEK')", "ROW(0.005, 'SEK')", "ROW(12.345, 'EUR')", "ROW(1e15, 'SEK')", "ROW(90071992547409.93, 'SEK')", "ROW(123456789012345678.91, 'SEK')", "ROW(100, 'JPY')", "ROW(NULL, 'SEK')", "ROW(5, NULL)", "ROW('NaN', 'SEK')"],
+  timestamptz: ["'infinity'", "'-infinity'", "'1900-01-01 00:00:00+00'", "'1969-12-31 23:59:59.999999+00'", "'9999-12-31 23:59:59.999999+00'", "'2026-03-29 02:30:00+01'", "'2026-10-25 02:30:00+02'", "'0044-03-15 12:00+00'", "'12026-01-01 00:00+00'", "'0044-03-15 12:00+00 BC'"],
+  date: ["'infinity'", "'1900-02-28'", "'2028-02-29'", "'9999-12-31'", "'0001-01-01'", "'12026-01-01'", "'0044-03-15 BC'"],
+  _text: ["'{}'", "'{\"\"}'", "'{a,a,a}'", "'{NULL}'", "'{a,NULL,b}'", "ARRAY['a,b','\"c\"','{d}','\\']", "ARRAY['null','1','true']", "ARRAY[E'\\U0001F600', 'ÅÄÖ']"],
+  jsonb: ["'null'", "'[]'", "'{}'", "'\"\"'", "'0'", "'false'", "'[null]'", "'{\"\": 1, \"a b\": {\"\\\"\": []}}'", "'{\"n\": 1.10, \"m\": 1e400, \"i\": 12345678901234567890}'", "'{\"__proto__\": {\"a\": 1}, \"constructor\": 2}'", "'{\"b\": 1, \"a\": 2, \"aa\": 3}'", "'[1.0, 1, 1.00]'", "'\"\\u0001\\u2028\"'", "'{\"d\": \" : , [ ] \"}'"],
+  json: ["'null'", "'[]'", "'{}'", "'[ 1,  2 ]'", "'{\"a\": 1, \"a\": 2}'", "'{\"n\": 1.10}'"],
+}
+const HOUSE = ["id", "made_at", "changed_at", "trashed_at"]
+
+// ── A company with a day behind it ──
+
+const [t, built] = await Promise.all([tools(folder), image(book.commit)])
+const pg = new Postgres(`scope-worst-${process.pid}`, folder, t.clock, t.mover)
+const pair = new Pair(new Side("old", new Today(pg, built), `${folder}/old`, t), new Side("now", new Today(pg, built), `${folder}/now`, t), t.clock)
+pair.how = Object.fromEntries(Object.entries(book.does).map(([name, does]) => [name, (does as { how: string }).how]))
+let code = 1
+const end = async (code: number) => { await pair.end().catch(() => {}); await pg.end(); rmSync(folder, { recursive: true, force: true }); process.exit(code) }
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void end(1))
+
+const connect = (name: string) => new Bun.SQL(`${pg.url}/${name}?sslmode=disable`, { max: 1 })
+type Sql = InstanceType<typeof Bun.SQL>
+type Row = (string | null)[]
+const rows = async (sql: Sql, text: string) => (await sql.unsafe(text).values()) as Row[]
+
+interface Odd { table: string; column: string; id: string; type: string; value: string }
+interface Ran { code: number; out: string }
+const empty = `${folder}/empty.sqlite`
+const mover = (name: string, to: string, more: string[] = []) => Bun.spawn(["bun", "over/over.ts", `${pg.url}/${name}?sslmode=disable`, empty, to, `--files=${to}.files`, ...more], { cwd: root, stdout: "pipe", stderr: "pipe" })
+async function moved(name: string, to: string): Promise<Ran> {
+  const child = mover(name, to), [out, sorry] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
+  return { code: await child.exited, out: out + sorry }
+}
+
+const map = JSON.parse(readFileSync(`${layout}/map.json`, "utf8")).old as Record<string, { goes: string | null; columns: Record<string, { to: string | string[] | null; how?: string; why?: string }> }>
+
+/** JSON with its numbers as they are written, its names in order and no spaces, so that two that say the same are the same text. */
+const plainly = (text: string) => {
+  const quoted = text.replace(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (one) => (one[0] === '"' ? one : `{"\\u0000number":"${one}"}`))
+  const order = (it: unknown): unknown => (Array.isArray(it) ? it.map(order) : it && typeof it === "object" ? Object.entries(it).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, one]) => [`${name}:`, order(one)]) : it)
+  return JSON.stringify(order(JSON.parse(quoted)))
+}
+/** A moment in millionths of a second. */
+const micros = (text: string) => { const [, day, clock, part] = text.match(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)\.(\d{6})Z$/) ?? []; return day ? (BigInt(Date.parse(`${day}T${clock}Z`)) * 1000n + BigInt(part)).toString() : `no moment: ${text}` }
+
+/** What is otherwise in the new one, by the layout's map. */
+async function held(sql: Sql, file: string): Promise<string[]> {
+  const db = new Database(file, { readonly: true, safeIntegers: true }), wrong: string[] = []
+  const types = new Map((await rows(sql, "SELECT table_name || '.' || column_name, udt_name FROM information_schema.columns WHERE table_schema = 'public'")).map(([path, type]) => [path!, type!]))
+  const tables = new Map<string, Set<string>>()
+  for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.set(name, new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all().map((one) => one.name)))
+  for (const [table, { goes, columns }] of Object.entries(map)) {
+    if (!goes?.endsWith("_all")) continue
+    const ids = new Set((await rows(sql, `SELECT id::text FROM "${table}"`)).map(([id]) => id!)), here = new Map(db.query<{ uid: string; id: bigint }, []>(`SELECT r.uid, r.id FROM "${goes}" t JOIN record r ON r.id = t.id`).all().map((one) => [one.uid, one.id]))
+    for (const id of ids) if (!here.has(id)) wrong.push(`${table} ${id} has not come along`)
+    for (const [name, { to }] of Object.entries(columns)) {
+      const type = types.get(`${table}.${name}`), path = `${table}.${name}`
+      if (typeof to !== "string" || !type) continue
+      const [place, at] = to.split(".")
+      if (!at || place === "record" || place === "act" || name === "trashed_at" || !tables.get(place)?.has(at) || !tables.get(place)!.has("id")) continue
+      const it = `t."${name}"`, money = type === "price"
+      const text = money ? `CASE WHEN (${it}).amount IS NULL THEN NULL ELSE round((${it}).amount * 100)::text END` : type === "timestamptz" ? `CASE WHEN isfinite(${it}) THEN trim_scale(extract(epoch FROM ${it}) * 1000000)::text ELSE ${it}::text END` : type === "bool" ? `${it}::int::text` : /^_/.test(type) ? `to_json(${it})::text` : type === "numeric" ? `trim_scale(${it})::text` : `${it}::text`
+      const old = new Map((await rows(sql, `SELECT id::text, ${text}${money ? `, (${it}).currency` : ""} FROM "${table}" t`)).map((row) => [row[0]!, row]))
+      const own_currency = tables.get(place)!.has(`${at}_in`) ? `"${at}_in"` : tables.get(place)!.has("currency") ? "currency" : "NULL"
+      const now = new Map(db.query<{ uid: string; it: unknown; kind: string; currency: string | null; real: string | null }, []>(`SELECT r.uid, ${type === "uuid" ? `(SELECT uid FROM record WHERE id = t."${at}")` : `t."${at}"`} AS it, typeof(t."${at}") AS kind, ${money ? own_currency : "NULL"} AS currency, CASE WHEN typeof(t."${at}") = 'real' THEN printf('%!.17g', t."${at}") END AS real FROM ${place === "letter_all" && table !== "letter" ? `"${goes}" own JOIN record r ON r.id = own.id JOIN letter_all t ON t.id = own.letter` : `"${place}" t JOIN record r ON r.id = t.id`}`).all().map((one) => [one.uid, one]))
+      for (const [id, row] of old) {
+        const then = row[1], one = now.get(id), is = one?.it ?? null, say = (why: string) => wrong.push(`${path} of ${id}: ${JSON.stringify(then)?.slice(0, 70)} there, ${typeof is === "bigint" ? is : JSON.stringify(is)?.slice(0, 70)} here${why && `, ${why}`}`)
+        const nothing = then === null || ((/^_|^json/).test(type) && then.replace(/\s/g, "") === "[]")
+        if (nothing || is === null) { if (nothing !== (is === null) && !(then !== null && String(is) === "[]")) say(""); continue }
+        if (money) { if (one!.kind !== "integer" || String(is) !== then || one!.currency !== row[2]) say(`${one!.kind} in ${one!.currency}, and ${row[2]} there`) }
+        else if (type === "numeric" || /^int/.test(type)) { if (one!.kind === "text") say("as a text"); else if (one!.kind === "integer" ? String(is) !== then : Number(is) !== Number(then)) say(one!.kind) }
+        else if (type === "timestamptz") { if (micros(String(is)) !== then) say("") }
+        else if (type === "bool") { if (String(is) !== then) say("") }
+        else if (/^_|^json/.test(type)) { let same = false; try { same = plainly(String(is)) === plainly(then) } catch { /* it is no JSON */ } if (!same) say("") }
+        else if (one!.kind !== (type === "uuid" ? "integer" : "text")) say(`as ${one!.kind}`)
+        else if (is !== then) say("")
+      }
+    }
+  }
+  // Every session and key has to be known again by the same hash, and every sealed text to stand in the record it was sealed for.
+  for (const [hash, id] of await rows(sql, "SELECT hash, id::text FROM pass WHERE hash IS NOT NULL")) if (!db.query("SELECT 1 FROM pass_all p JOIN record r ON r.id = p.id WHERE p.hash = ? AND r.uid = ?").get(hash!, id!)) wrong.push(`the way in ${id} is not known any more`)
+  // Each part of each file, byte for byte.
+  for (const [id, n, sum] of await rows(sql, "SELECT record::text, n::text, encode(sha256(bytes), 'hex') FROM part")) {
+    const at = `${file}.files/${id}/${n}`
+    if (!existsSync(at)) wrong.push(`part ${n} of the file ${id} has not come along`)
+    else if (new Bun.CryptoHasher("sha256").update(readFileSync(at)).digest("hex") !== sum) wrong.push(`part ${n} of the file ${id} has other bytes`)
+  }
+  // Work that is still to be done, one by one.
+  const jobs = new Map(db.query<{ uid: string; does: string; due: string | null }, []>("SELECT uid, does, due FROM job").all().map((one) => [one.uid, one]))
+  for (const [id, timer, steps, due, trouble] of await rows(sql, "SELECT id::text, timer, steps::text, due::text, trouble FROM call WHERE steps IS NOT NULL AND answer IS NULL")) {
+    const all = JSON.parse(steps!) as { do: string }[], one = jobs.get(id!)
+    if (timer) { if (trouble !== null || (due !== null && Date.parse(due) < Date.now())) wrong.push(`the round ${timer} that was due at ${due} is forgotten${trouble ? `, which had failed: ${trouble}` : ""}`); continue }
+    if (!one) wrong.push(`the job ${all[0]?.do} ${id} has not come along`)
+    else if (all.length !== 1 || one.does !== all[0].do) wrong.push(`the job ${id} had ${all.map((one) => one.do)} to do, and has ${one.does}`)
+  }
+  db.close()
+  return wrong
+}
+
+/** One of each sort, and how many there are. */
+const sorts = (all: string[]) => { const met = new Map<string, [string, number]>(); for (const one of all) { const mark = one.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "…").replace(/:.*/, ""); met.set(mark, [met.get(mark)?.[0] ?? one, (met.get(mark)?.[1] ?? 0) + 1]) } return [...met.values()].slice(0, 60).map(([one, n]) => `${n} times: ${one}`) }
+
+/** Every line of what is in a file, to hold two against each other. */
+const written = (file: string) => { const db = new Database(file, { readonly: true }), sum = new Bun.CryptoHasher("sha256"); for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all()) for (const row of db.query(`SELECT * FROM "${name}"`).iterate()) sum.update(JSON.stringify([name, row])); db.close(); return sum.digest("hex") }
+
+/** What the mover says itself, and whose it is to settle. */
+const KNOWN = [/copies of mailings say an address that no letter of theirs has/]
+const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
+
+// It takes some minutes to make the company, so it is kept for the next time.
+const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-worst`, company = `${kept}/${new Bun.CryptoHasher("sha1").update([seed, times, flag("areas", ""), flag("steps", ""), book.commit, "1"].join()).digest("hex").slice(0, 12)}.dump`
+async function made() {
+  await pair.begin()
+  const one = (await said([t.stand, "company"])).split("\n")
+  await pair.company(one)
+  for (let n = 1; n < times; n++) for (const call of one) {
+    const text = call.replaceAll("0a0b0c0d-0000-", `0a0b0c0d-00${String(n).padStart(2, "0")}-`).replaceAll(".example.test", `.n${n}.example.test`).replaceAll("@example.test", `@n${n}.example.test`).replaceAll('"website:', `"n${n}:`), got = await pair.old.do("owner", JSON.parse(text))
+    if (got.status !== 200) throw new Error(JSON.stringify(got.body))
+  }
+  const types = new Types(await said([`${built}/scope`, "types"])), chance = new Chance(seed)
+  for (const area of flag("areas", "ground,signin,customers,files,forms,intake,mailbox,mailings,recruitment,many,activity,kleer,designer,gmail,sorting").split(",").filter((one) => book.areas[one])) {
+    const work = new Work(chance, pair.old, book, types, area); await work.looks()
+    const take = async (it: Parameters<Pair["does"]>[0]) => { const came = await pair.does(it); if (came.lines?.length) work.learns(came.lines as never, it.who) }
+    for (const flow of flows[area] ?? []) for (const it of await flow(work)) await take(it)
+    for (let i = 0; i < Number(flag("steps", "40")); i++) { const it = await work.change(work.who()); if (it) await take(it) }
+  }
+  // Nobody is at work while the company moves.
+  await pair.end().catch(() => {})
+  mkdirSync(kept, { recursive: true })
+  await said(["bash", "-c", `docker exec ${pg.name} pg_dump --username postgres --format custom old > ${company}.new`]); renameSync(`${company}.new`, company)
+}
+
+try {
+  await pg.begin()
+  if (existsSync(company)) { await pg.run("CREATE DATABASE old"); await said(["bash", "-c", `docker exec --interactive ${pg.name} pg_restore --username postgres --dbname old < ${company}`]) } else await made()
+  step(`a company ${times > 1 ? `${times} times over, ` : ""}with a day behind it`)
+  const db = new Database(empty, { create: true }); db.exec(readFileSync(`${layout}/layout.sql`, "utf8")); db.close()
+
+  const plain = await moved("old", `${folder}/plain.sqlite`), first = connect("old")
+  console.log(plain.out.trimEnd())
+  if (plain.code && says(plain).length) throw new Error("Even the good company does not come over")
+  const good = await held(first, `${folder}/plain.sqlite`); await first.close()
+  step(good.length ? `BAD  ${good.length} things of the good company are otherwise:\n   ${sorts(good).join("\n   ")}` : "ok   by the layout's map the good company is the same")
+  let bad = good.length
+
+  if (what === "cut") {
+    const whole = written(`${folder}/plain.sqlite`), again = await moved("old", `${folder}/again.sqlite`)
+    if ((again.code && says(again).length) || written(`${folder}/again.sqlite`) !== whole) { bad++; step("BAD  the same company brought over twice is not the same") } else step("ok   the same company brought over twice is the same to the last value")
+    const lasts = Number(plain.out.match(/([\d.]+) s {2}the file has/)?.[1] ?? 3) * 1000 + 300, to = `${folder}/cut.sqlite`
+    for (let i = 0; i < 20; i++) {
+      const child = mover("old", to); await Bun.sleep((lasts * (i + 0.5)) / 20); child.kill("SIGKILL"); await child.exited
+      if (!existsSync(to)) continue
+      let is = ""; try { is = written(to) } catch (e) { is = (e as Error).message }
+      if (is !== whole) { bad++; step(`BAD  ended after ${((lasts * (i + 0.5)) / 20000).toFixed(1)} s it leaves a file that looks done and is not: ${is.slice(0, 80)}`) }
+    }
+    const last = await moved("old", to); if ((last.code && says(last).length) || written(to) !== whole) { bad++; step(`BAD  begun again after twenty ends it does not come out the same: ${last.out.slice(-300)}`) } else step("ok   begun again after it was ended twenty times, it comes out the same")
+  } else {
+    const columns: [string, string, string][] = []
+    const kinds = Object.entries(map).filter(([name, one]) => one.goes?.endsWith("_all") && name !== "kind" && name !== "field").map(([name]) => name)
+    { const sql = connect("old"); for (const [table, column, type] of await rows(sql, "SELECT table_name, column_name, udt_name FROM information_schema.columns WHERE table_schema = 'public' AND is_generated = 'NEVER' ORDER BY 1, ordinal_position")) if (kinds.includes(table!) && !HOUSE.includes(column!) && (ODD[type!] || column === "made_by" || column === "changed_by")) columns.push([table!, column!, type!]); await sql.close() }
+    const told = new Map<string, number>(), tell = (text: string) => { const mark = text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, "…").replace(/^([^=]*?\w+)\.\w+ of …/, "$1"); if (!told.has(mark)) step(`BAD  ${text.slice(0, 400)}`); told.set(mark, (told.get(mark) ?? 0) + 1) }
+    let took = 0, refused = 0
+    /** The good company with these values in it. What a rule would refuse today may have come in before there was the rule, or with the last mover. What
+     * the table itself refuses cannot be there. */
+    const with_these = async (all: Odd[]): Promise<Odd[]> => {
+      await pg.run("DROP DATABASE IF EXISTS worst WITH (FORCE)"); await pg.run("CREATE DATABASE worst TEMPLATE old")
+      const sql = connect("worst"), stand: Odd[] = []
+      await sql.unsafe("SET session_replication_role = replica")
+      for (const one of all) try { await sql.unsafe(`UPDATE "${one.table}" SET "${one.column}" = ${one.value} WHERE id = '${one.id}'`); stand.push(one) } catch { refused++ }
+      await sql.close()
+      return stand
+    }
+    const to = `${folder}/worst.sqlite`, ended = (one: Ran) => /^(NOT WHOLE|Everything that was there)/m.test(one.out)
+    const why = (one: Ran) => (one.out.match(/(?:STOPPED|\w*[eE]rror)[^\n]*/)?.[0] ?? one.out.slice(-200)).slice(0, 260)
+    for (let round = 0; round < rounds; round++) {
+      let odd: Odd[] = []
+      const look = connect("old")
+      for (const [table, column, type] of columns) {
+        const all = (await rows(look, `SELECT id::text FROM "${table}" ORDER BY md5(id::text || '${seed} ${round} ${column}') LIMIT 6`)).map(([id]) => id!), values = type === "uuid" ? [`'${ERASED}'`] : ODD[type]
+        for (const [i, id] of all.entries()) odd.push({ table, column, id, type, value: values[(round * all.length + i) % values.length] })
+      }
+      await look.close()
+      odd = await with_these(odd); took += odd.length
+      let came = await moved("worst", to)
+      for (let left = 30; left && !ended(came); left--) {
+        // Which one it is that stops it: the row that it names, or else by halves.
+        const said_ = why(came), [, id] = said_.match(/([0-9a-f]{8}-[0-9a-f-]{27})/) ?? []
+        let among = id ? odd.filter((one) => one.id === id) : odd
+        if (!among.length) among = odd
+        while (among.length > 1) {
+          const half = among.slice(0, among.length >> 1); await with_these(half)
+          const one = await moved("worst", to)
+          among = ended(one) ? among.slice(among.length >> 1) : half
+        }
+        const [one] = among; if (!one) { tell(`it stops, and nobody knows for what: ${said_}`); break }
+        tell(`it stops at ${one.table}.${one.column} = ${one.value.slice(0, 60)}: ${said_}`)
+        // The others like it would stop it for the same reason.
+        odd = await with_these(odd.filter((it) => !(it.type === one.type && it.value === one.value) || (it.table !== one.table && one.type === "text")))
+        came = await moved("worst", to)
+      }
+      if (ended(came)) {
+        for (const line of says(came).slice(0, 60)) tell(`it says itself: ${line.trim()}`)
+        const sql = connect("worst"); for (const line of await held(sql, to)) tell(`${came.code && says(came).length ? "" : "WITHOUT A WORD: "}${line}`); await sql.close()
+        for (const line of came.out.split("\n").filter((one) => /^Not to the last digit/.test(one))) step(`      ${line.slice(0, 400)}`)
+      }
+      step(`round ${round + 1}: ${odd.length} odd values`)
+    }
+    bad += told.size
+    step(`${took} odd values stood in the old one, and ${refused} it would not take. ${told.size} sorts of things are otherwise`)
+  }
+  code = bad ? 1 : 0
+} catch (e) { console.log(e) } finally { await end(code) }
