@@ -1,54 +1,162 @@
-/// How the database is laid out stands in `server/layout.sql`, as a new company gets it. The book makes it, so nobody writes there by hand: this test does, and fails
-/// when it was another one before. So a table or an index that comes or goes is seen in the change that brings it.
+/// How the database is laid out stands in `server/layout.sql`, as a new company gets it. The book makes it, so nobody writes
+/// there by hand: this test does, and fails when it was another one before. So a table, a field or an index that comes or
+/// goes is seen in the change that brings it.
 namespace scope
 
 @derive(std.Json, Row)
-priv struct Laid { table: str, words: Option<str>, sql: str }
+priv struct Thing { type: str, name: str, table: str, sql: str }
 
-/// Every table with its views and indexes behind it, first the floor and then what the book has made, by name.
-priv fn laid_out() -> str needs { Db } fails { Refusal } {
-    let out = "-- How a new company's database is laid out. `server/base/layout_tests.blood` writes this down: do not change it by hand.\n"
-    let before = ""
-    for one in rows<Laid>(sql"""
-        SELECT t.name AS "table", k.words, m.sql FROM (
-            SELECT name, sql, type, CASE type WHEN 'view' THEN coalesce((SELECT x.name FROM sqlite_master x WHERE x.name = m.name || '_all'), m.name) ELSE tbl_name END AS of FROM sqlite_master m WHERE sql IS NOT NULL) m
-          JOIN (SELECT m.name, m.rowid AS nr, (SELECT k.name FROM kind_all k WHERE m.name = k.name OR instr(m.name, k.name || '_') = 1 ORDER BY length(k.name) DESC LIMIT 1) AS kind FROM sqlite_master m WHERE m.type IN ('table', 'view')) t ON t.name = m.of
-          LEFT JOIN kind_all k ON t.name = k.name || '_all'
-        WHERE t.name NOT GLOB '_cf_*' AND t.name NOT GLOB 'sqlite_*' AND t.name NOT GLOB 'word_*' AND t.name NOT GLOB 'search_*'
-        ORDER BY t.name IN ('act', 'record', 'change', 'erased', 'answer', 'job', 'part', 'word', 'search', 'once', 'naming') DESC, CASE WHEN t.kind IS NULL THEN t.name ELSE t.kind END, t.name NOT GLOB '*_all', t.name, m.type = 'index', m.type = 'view', m.name
-        """)? {
-        if one.table != before { out.push("\n"); if one.words is .Some(words) { out.push("-- $words\n") } }
-        before = one.table.clone()
-        out.push(in_lines(one.sql))
-        out.push(";\n")
+/// What the comments in the floor say of each table, view and index that stands under them.
+priv fn said_of_the_floor() -> Vec<(str, str)> {
+    let (out, words): (Vec<(str, str)>, str) = ([], "")
+    for line in FLOOR.lines() {
+        let line = line.trim()
+        if line.starts_with("--") {
+            if !words.is_empty() { words.push(" ") }
+            words.push(line[2..].trim())
+        } else if line.starts_with("CREATE ") {
+            let name = line.split(" (")[0].split(" ON ")[0].split(" USING ")[0].split(" ")
+            out.push((name[name.len() - 1].clone(), std.mem.take(mut words)))
+        }
     }
     out
 }
 
-/// A table with each of its columns on a line of its own. All else is short.
-priv fn in_lines(text: str) -> str {
-    if !text.starts_with("CREATE TABLE") { return text.clone() }
-    let (out, depth, from): (str, i64, u64) = ("", 0, 0)
-    for i in 0..text.len() {
-        match text.byte(i) {
-            '(' => { depth += 1; if depth == 1 { out.push(text[from..i + 1]); out.push("\n  "); from = i + 1 } },
-            ')' => { depth -= 1; if depth == 0 { out.push(text[from..i]); out.push("\n"); from = i } },
-            ',' if depth == 1 => { out.push(text[from..i + 1]); out.push("\n  "); from = i + 2 },
-            _ => (),
+/// All there is: the floor, each kind with what stands beside it, what is worked out, and the questions that have a name.
+priv fn laid_out(book: Book) -> str needs { Db } fails { Refusal } {
+    let all = rows<Thing>(sql"""
+        SELECT type, name, tbl_name AS "table", sql FROM sqlite_master WHERE sql IS NOT NULL
+          AND substr(name, 1, 4) <> '_cf_' AND substr(name, 1, 7) <> 'sqlite_'
+          AND tbl_name NOT IN (SELECT name FROM pragma_table_list WHERE type = 'shadow') ORDER BY name
+        """)?
+    let (words, out): (Map<str, str>, str) = (Map.new(), """
+        -- How a new company's database is laid out. `server/base/layout_tests.blood` writes this: do not change it by hand.
+        -- LAYOUT.md says how it is meant.
+
+        -- ── The floor ──
+
+        """)
+    for (name, says) in said_of_the_floor() {
+        words.insert(name.clone(), says.clone())
+        out.push(table_of(all, name, says, words, book))
+    }
+    out.push("-- ── Kinds, each with what stands beside it ──\n\n")
+    let (kinds, named) = (book.shape.kinds.clone(), Set<str>.new())
+    kinds.sort_by_key { one => one.name.clone() }
+    for kind in kinds {
+        let table = "${kind.name}_all"
+        for f in book.shape.fields {
+            if f.kind != kind.name { continue }
+            let of = if f.beside.is_empty() { table.clone() } else { f.beside.clone() }
+            words.insert("$of.${f.name}", f.words.clone())
+        }
+        let _ = named.insert(table.clone())
+        out.push(table_of(all, table, kind.words, words, book))
+        for f in book.shape.fields {
+            if f.kind != kind.name || f.beside.is_empty() || !named.insert(f.beside.clone()) { continue }
+            out.push(table_of(all, f.beside, "Beside ${kind.words.lower()}.", words, book))
         }
     }
-    out.push(text[from..])
+    for f in book.shape.fields { if shown_from(f.formula ?? "") is .Some(column) { words.insert(column, f.words.clone()) } }
+    out.push("-- ── What is worked out, and what no history hears of ──\n\n")
+    for one in all {
+        if one.type != "table" || words.contains(one.name) || named.contains(one.name) { continue }
+        out.push(table_of(all, one.name, "", words, book))
+    }
+    out.push("-- ── Questions with a name ──\n\n")
+    for one in all {
+        if one.type != "view" || named.contains("${one.name}_all") { continue }
+        out.push("${in_comment(why_drawn(book, one.name))}${one.sql};\n\n")
+    }
+    "${out.trim()}\n"
+}
+
+/// A table with the view and the indexes that belong to it. Beside each column stands what the book calls it, and beside each
+/// index what it is there for.
+priv fn table_of(all: Vec<Thing>, name: str, says: str, words: Map<str, str>, book: Book) -> str {
+    let out = ""
+    for one in all {
+        if one.type != "table" || one.name != name { continue }
+        let (own, text) = without_words(one.sql)
+        out.push(in_comment(if own.is_empty() { says } else { own }))
+        out.push("${in_lines(text, name, words)};\n")
+    }
+    for one in all {
+        if one.type == "view" && "${one.name}_all" == name { out.push("${one.sql};\n") }
+    }
+    for one in all {
+        if one.type != "index" || one.table != name { continue }
+        let drawn = why_drawn(book, one.name)
+        let why = if drawn.is_empty() { words.lookup(one.name) ?? "" } else { drawn }
+        out.push("${one.sql};${if why.is_empty() { "" } else { "   -- $why" }}\n")
+    }
+    if !out.is_empty() { out.push("\n") }
     out
+}
+
+/// What an index or a question with a name is there for, as whoever drew it said.
+priv fn why_drawn(book: Book, name: str) -> str {
+    let at = book.drawn.find_index { d => d.name == name }
+    if at is .Some(i) { book.drawn[i].why.clone() } else { "" }
+}
+
+/// The table and the column that a field shows, when it only shows what was worked out.
+priv fn shown_from(formula: str) -> Option<str> {
+    let text = formula.split_once("SELECT x.") catch { NotFound => return .None }
+    let parts = text.after.replace("\"", "").split(" ")
+    if parts.len() == 8 && parts[1] == "FROM" && parts[3] == "x" { .Some("${parts[2]}.${parts[0]}") } else { .None }
+}
+
+/// What a table says of itself, and the rest of it.
+priv fn without_words(text: str) -> (str, str) {
+    let begins = text.split_once("/* ") catch { NotFound => return ("", text.clone()) }
+    let ends = begins.after.split_once(" */ ") catch { NotFound => return ("", text.clone()) }
+    (ends.before.clone(), "${begins.before}${ends.after}")
+}
+
+priv const WIDTH: u64 = 120
+
+priv fn in_comment(words: str) -> str {
+    if words.is_empty() { return "" }
+    let (out, line) = ("", "--")
+    for word in words.split(" ") {
+        if line.len() + 1 + word.len() > WIDTH { out.push("$line\n"); line = "--" }
+        line.push(" $word")
+    }
+    "$out$line\n"
+}
+
+/// Each column on a line of its own.
+priv fn in_lines(text: str, table: str, words: Map<str, str>) -> str {
+    let parts: Vec<str> = []
+    let (depth, from): (i64, u64) = (0, 0)
+    let (head, tail) = ("", "")
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '(' { depth += 1; if depth == 1 { head = text[..i].clone(); from = i + 1 } }
+        if c == ')' { depth -= 1; if depth == 0 { parts.push(text[from..i].trim().clone()); tail = text[i + 1..].clone() } }
+        if c == ',' && depth == 1 { parts.push(text[from..i].trim().clone()); from = i + 1 }
+    }
+    let out = "$head(\n"
+    for i in 0..parts.len() {
+        out.push("  ${parts[i]}${if i + 1 < parts.len() { "," } else { "" }}")
+        if words.lookup("$table.${parts[i].split(" ")[0].replace("\"", "")}") is .Some(says) { out.push("   -- $says") }
+        out.push("\n")
+    }
+    "$out)$tail"
 }
 
 test "a new company's database is laid out as server/layout.sql says" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let (now, place) = (laid_out()?, "server/layout.sql")
+            let (now, place) = (laid_out(whole_book()?)?, "server/layout.sql")
             let before = if std.sys.Fs.exists(place)? { std.sys.Fs.read_text(place)? } else { "" }
             if now == before { return }
             std.sys.write_text(place, now)?
-            std.test.assert_msg(false, "The database is laid out in another way than server/layout.sql said. It is written there now: look at the difference, and let it go along with the change.")
+            std.test.assert_msg(
+                false,
+                "The database is laid out in another way than server/layout.sql said. It is written there now: look at the difference, and let it go along with the change."
+            )
         }
     }
 }

@@ -54,7 +54,8 @@ priv struct Brought { pub kind: str, pub path: str, pub set: Values }
 /// SQL that is run once in each database, and what is made anew when its words are others: a view or an index.
 priv struct Once { pub name: str, pub text: str, pub breaks: bool }
 @derive(std.Json, Row)
-priv struct Drawn { pub what: str, pub name: str, pub text: str }
+/// `why` is the question that an index is there for.
+priv struct Drawn { pub what: str, pub name: str, pub text: str, pub why: str = "" }
 
 @derive(bind.Pack)
 priv struct Door { pub method: str, pub path: str, pub does: str }
@@ -377,12 +378,13 @@ pub struct AUnique {
     pub with_trash: bool = false,
 }
 
-/// What is walked from the other end so often that it has to be quick: `b.index("note", "happened")`. A link has one by itself.
-pub fn Book.index(mut b: Book, kind: str, fields: str, more: AnIndex = AnIndex {}) {
+/// What is looked up so often that it has to be quick, and by which question: `b.index("note", "happened", "the latest notes, and those of a month")`. Each index is a row more
+/// to write for every record in it. A link has one by itself.
+pub fn Book.index(mut b: Book, kind: str, fields: str, why: str, more: AnIndex = AnIndex {}) {
     let table: str = "${kind}_all"
     for f in b.shape.fields { if f.kind == kind && !f.beside.is_empty() && f.name == worded_list(fields)[0] { table = f.beside.clone() } }
     let only = if more.only.is_empty() { "" } else { " WHERE ${more.only}" }
-    b.draws("INDEX", "$kind.$fields", "CREATE INDEX \"$kind.$fields\" ON \"$table\" (${quoted(fields)})$only")
+    b.draws("INDEX", "$kind.$fields", "CREATE INDEX \"$kind.$fields\" ON \"$table\" (${quoted(fields)})$only", why)
 }
 
 pub struct AnIndex {
@@ -391,20 +393,22 @@ pub struct AnIndex {
     pub only: str = "",
 }
 
-/// A question that has a name of its own, for others to ask. It is made anew when its words are others.
-pub fn Book.view(mut b: Book, name: str, query: str) { b.draws("VIEW", name, "CREATE VIEW \"$name\" AS $query") }
+/// A question that has a name of its own, for others to ask: `words` says what it gives. It is made anew when it is another one.
+pub fn Book.view(mut b: Book, name: str, query: str, words: str) { b.draws("VIEW", name, "CREATE VIEW \"$name\" AS $query", words) }
 
 /// A table for what is worked out, which no history hears of and which can be made anew at any time. `id` comes first, and leads to the record that it is about.
 /// It is written by `Records.keep`.
-pub fn Book.works_out(mut b: Book, name: str, columns: str, _words: str) {
-    b.once("works out $name", "CREATE TABLE \"$name\" (id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, $columns) STRICT")
+pub fn Book.works_out(mut b: Book, name: str, columns: str, words: str) {
+    b.once("works out $name", "CREATE TABLE \"$name\" (/* $words. */ id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, $columns) STRICT")
 }
 
 /// Records are called by these fields with a space between them: `b.called("person", "given family")`. The field that shows it has the formula `scope.CALLED`. One may stand within a field of data, as `kit.name`. A name that
 /// is made in another way is kept by a rule with `Records.name`.
 pub fn Book.called(mut b: Book, kind: str, reads: str) { for one in mut b.shape.kinds { if one.name == kind { one.called = worded_list(reads) } } }
 
-priv fn Book.draws(mut b: Book, what: str, name: str, text: str) { if b.page is .List | .Names { b.drawn.push(Drawn { what: what.clone(), name: name.clone(), text: text.clone() }) } }
+priv fn Book.draws(mut b: Book, what: str, name: str, text: str, why: str = "") {
+    if b.page is .List | .Names { b.drawn.push(Drawn { what: what.clone(), name: name.clone(), text: text.clone(), why: why.clone() }) }
+}
 
 priv fn quoted(fields: str) -> str { std.text.join(["\"$one\"" for one in worded_list(fields)], ", ") }
 

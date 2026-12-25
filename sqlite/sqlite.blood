@@ -12,6 +12,7 @@ pub shareable extern service Kept {
     priv fn close(at: Handle) = "kept_close"
     priv fn ask(at: Handle, text: [u8], values: [u8], whole: i32) -> i32 = "kept_ask"
     priv fn reads(at: Handle, text: [u8]) -> i32 = "kept_reads"
+    priv fn read(at: Handle) -> i64 = "kept_read"
     priv fn left(at: Handle) -> std.ffi.CSize = "kept_left"
     priv fn size(at: Handle) -> i64 = "kept_size"
     priv fn take(at: Handle, mut into: [u8]) = "kept_take"
@@ -26,6 +27,8 @@ pub shareable service Around {
     fn ends(stays: bool) fails { host.Refused };
     /// Writes all that is there into another file, as a backup.
     fn saved(path: str) fails { host.Refused };
+    /// How many rows have been read since it was opened, as Cloudflare counts them.
+    fn read() -> u64;
 }
 
 priv const NOTHING: i32 = -1
@@ -76,6 +79,7 @@ pub layer Database.File(path: str, from: str): host.Database, Around needs { Kep
         std.text.from_utf8_lossy(taken(at)).lines()
     }
     fn begins() fails { host.Refused } { if Kept.own(at, c"BEGIN IMMEDIATE") != 0 { fail why(at) } }
+    fn read() -> u64 { Kept.read(at).to_u64() }
     fn ends(stays: bool) fails { host.Refused } { if Kept.own(at, if stays { c"COMMIT" } else { c"ROLLBACK" }) != 0 { fail why(at) } }
     fn saved(path: str) fails { host.Refused } {
         provide { std.mem.Arena } {

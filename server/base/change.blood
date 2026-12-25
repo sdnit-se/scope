@@ -380,7 +380,10 @@ priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails {
     // Asked of the very words that its index has, wherever the field stands.
     let table = "${kind.name}_all"
     for one in placed(kind.name)? { if one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
-    let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$')) AND r.uid <> ${"$id"} LIMIT 1")?
+    let same = if field.holds is .Link | .Any { sql"x.${sql.ident(field.name)} = (SELECT id FROM record WHERE uid = json_extract($value, '$$'))" } else {
+        sql"lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$'))"
+    }
+    let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE $same AND r.uid <> ${"$id"} LIMIT 1")?
     let .Some(holder) = found else { return }
     let what = field.words.lower()
     fail Refusal { code: .Taken, sentence: if holder.trashed { "A record in the trash already has that $what. Take it back instead." } else { "Another record already has that $what." }, field: .Some(field.name.clone()), record: .Some(holder.id) }

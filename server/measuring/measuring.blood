@@ -26,7 +26,6 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     let first = "(SELECT min(k.value ->> 'at') FROM json_each(t.clicks) k WHERE k.type = 'object')"
     b.field("clicked_at", "Clicked", .Time, formula: first, reads: "clicks")
     b.field("scanned_at", "A program followed its links", .Time, closed: true, program: true)
-    for field in ["note", "mailed", "address"] { b.index("measured", field) }
     b.rule("no-is-not-measured", ["consent", "person"], ["said", "not_measured"], no_ends_it)?
     b.rule("what-is-measured-is-counted", ["measured"], ["mailed", "opened_at", "clicks"], counted)?
 
@@ -133,7 +132,7 @@ priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records } fails { scope
         SELECT x.id FROM consent_all c JOIN measured_all x ON x.address = c.address WHERE c.id IN $ids AND c.said = 'no'
           AND (c.about = 'personal' AND x.mailed IS NULL OR c.about = 'measuring' AND x.note IS NULL)
         UNION SELECT x.id FROM person p JOIN person_email e ON e.person = p.id
-          JOIN address_all a ON lower(a.key) = e.hash
+          JOIN address_all a ON lower(a.key) = lower(e.hash)
           JOIN measured_all x ON x.address = a.id WHERE p.id IN $ids AND p.not_measured
         """)?
     scope.Records.erase_all([one.id for one in theirs])?

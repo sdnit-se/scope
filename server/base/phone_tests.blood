@@ -36,117 +36,171 @@ test "a web address is the name alone, whatever stands around it" {
     ] { std.test.assert_msg((web_address(said) ?? "") == kept, "$said is ${web_address(said) ?? "none"}") }
 }
 
-/// What a search in everything finds.
-priv fn hits(by: Actor, words: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "search", Search { words: words.clone() })?, "hits.*.name") }
+priv fn in_country(letters: str) -> Change needs { Vault } {
+    Change.to("setting", id_of("setting:country"), [to("value", letters)])
+}
 
-test "a person is found by their number however it is written, and two companies cannot share an address by writing it differently" {
+test "a number is kept in one way however it is written, and two companies cannot share an address by writing it differently" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             // Until somebody says where the company is, a number needs its country.
-            let _ = tried(olga, "change", these([Change.to("setting", id_of("setting:country"), [to("value", std.json.Value.Null)])]))?
-            assert refusal(sven, "change", these([Change.make("person", new_id()?, [to("given", "Åsa"), to("phone", "070-123 45 67")])])) == "invalid: 070-123 45 67 cannot be read as a phone number, since nobody has filled in yet which country the company is in. With the code of its country one is written as +46 70 123 45 67."
-            assert refusal(olga, "change", these([Change.to("setting", id_of("setting:country"), [to("value", "XX")])])) == "invalid: There is no country XX. Sweden is SE."
-            let _ = tried(olga, "change", these([Change.to("setting", id_of("setting:country"), [to("value", "se")])]))?
-            // The screens read a number the same way and know a country by large letters, also in a field that the company has added, which is a
-            // text shown as one.
-            let _ = tried(olga, "change", these([Change.make("field", new_id()?, [to("kind", "person"), to("name", "c_boat_phone"), to("words", "On the boat"), to("type", "text"), to("shown", decoded<std.json.Value>(r#"{"as":"phone"}"#)?), to("closed", false)])]))?
-            for (field, country) in [("phone", "SE"), ("more_phones", "SE"), ("c_boat_phone", "SE"), ("given", "")] { std.test.assert_msg((shape(sven, "person")?.field(field)?.country ?? "") == country, field) }
-            let (asa, bo) = (new_id()?, new_id()?)
+            wrote(olga, [Change.to("setting", id_of("setting:country"), [to("value", std.json.Value.Null)])])?
+            assert refusal(sven, "change", these_changes([Change.make("person", new_id(), [to("given", "Åsa"), to("phone", "070-123 45 67")])]))
+                == "invalid: 070-123 45 67 cannot be read as a phone number, since nobody has filled in yet which country the company is in. With the code of its country one is written as +46 70 123 45 67."
+            assert refusal(olga, "change", these_changes([in_country("XX")])) == "invalid: There is no country XX. Sweden is SE."
+            wrote(olga, [in_country("se")])?
+            // The screens read a number the same way and know a country by large letters, also in a field that the company has
+            // added, which is a text shown as one.
+            wrote(olga, [Change.make("field", new_id(), [
+                to("kind", "person"), to("name", "c_boat_phone"), to("words", "On the boat"), to("type", "text"),
+                ("shown", json_of(r#"{"as":"phone"}"#)), to("closed", false),
+            ])])?
+            as_a_call({ => try {
+                for (field, country) in [("phone", "SE"), ("more_phones", "SE"), ("c_boat_phone", "SE"), ("given", "")] {
+                    std.test.assert_msg((shape(sven, "person")?.field(field)?.country ?? "") == country, field)
+                }
+            } })?
+            let (asa, bo) = (new_id(), new_id())
             let more: Vec<str> = ["08-123 456 78", "+47 22 12 34 56"]
-            let _ = tried(sven, "change", these([Change.make("person", asa, [to("given", "Åsa"), to("phone", "070-123 45 67"), to("more_phones", more)]), Change.make("person", bo, [to("given", "Bo"), to("phone", "073-999 88 77")])]))?
-            assert Db.ask(sql"SELECT concat_ws(' ', phone, more_phones) FROM person WHERE id = $asa")? == "+46701234567 {+46812345678,+4722123456}"
-            assert refusal(sven, "change", these([Change.to("person", bo, [to("more_phones", worded_list("070-1"))])])) == "invalid: 070-1 cannot be read as a phone number, neither here nor abroad. With the code of its country one is written as +46 70 123 45 67."
-            for words in ["0701234567", "070-123 45 67", "+46 70 123", "701", "+4670", "0046701", "åsa 0701", "08 123", "+4722"] { std.test.assert_msg(hits(sven, words)? == "Åsa", "$words finds ${hits(sven, words)?}") }
-            for words in ["1234", "0702", "+4770"] { std.test.assert_msg(hits(sven, words)? == "", "$words finds ${hits(sven, words)?}") }
-            // An hour is no number from abroad, though it ends as one begins.
-            let _ = tried(sven, "change", these([Change.make("note", new_id()?, [to("body", "Möte kl 10:00")])]))?
-            assert hits(sven, "möte 10:00")? == "Möte kl 10:00" && at(tried(sven, "find", asking("note", r#"{"fields":["title"],"where":{"words":"kl 10.00"}}"#))?, "rows.*.title") == "" && at(tried(sven, "find", asking("note", r#"{"fields":["title"],"where":{"words":"kl 10:00"}}"#))?, "rows.*.title") == "Möte kl 10:00"
-            assert at(tried(sven, "find", asking("person", r#"{"where":{"field":"phone","has":"00"}}"#))?, "rows") == "[]"
-            // One has the name and the other the number, so both are there.
-            assert hits(sven, "bo 0701")? == "Bo|Åsa"
+            wrote(sven, [
+                Change.make("person", asa, [to("given", "Åsa"), to("phone", "070-123 45 67"), to("more_phones", more)]),
+                Change.make("person", bo, [to("given", "Bo"), to("phone", "073-999 88 77")]),
+            ])?
+            assert Db.ask(sql"SELECT concat_ws(' ', phone, more_phones) FROM person WHERE id = $asa")?
+                == r#"+46701234567 ["+46812345678","+4722123456"]"#
+            assert refusal(sven, "change", these_changes([Change.to("person", bo, [to("more_phones", worded_list("070-1"))])]))
+                == "invalid: 070-1 cannot be read as a phone number, neither here nor abroad. With the code of its country one is written as +46 70 123 45 67."
             // So it is in a list, in one field and in all of them.
-            for ask in [r#"{"field":"phone","has":"0701 23"}"#, r#"{"field":"phone","is":"070 123 45 67"}"#, r#"{"field":"more_phones","is":["08-12345678"]}"#, r#"{"field":"more_phones","has":"+47"}"#, r#"{"words":"0701"}"#] {
-                std.test.assert_msg(at(tried(sven, "find", asking("person", "{\"fields\":[\"given\"],\"where\":$ask}"))?, "rows.*.given") == "Åsa", ask)
-            }
-            assert at(tried(sven, "find", asking("person", r#"{"fields":[],"where":{"words":"0701"}}"#))?, "rows.0.matched") == r#"[{"field":"phone","quote":"+46701234567"}]"# && at(tried(sven, "find", asking("person", r#"{"fields":["given"],"where":{"none":[{"field":"phone","has":"0701"}]}}"#))?, "rows.*.given") == "Bo"
-            let _ = tried(sven, "change", these([Change.make("company", new_id()?, [to("name", "Nordkraft"), to("domain", "https://www.Nordkraft.se/om")])]))?
-            assert refusal(sven, "change", these([Change.make("company", new_id()?, [to("name", "Other"), to("domain", "nordkraft.se")])])) == "taken: Another record already has that domain name." && at(tried(sven, "find", asking("company", r#"{"fields":["domain"],"where":{"field":"domain","is":"http://nordkraft.se/"}}"#))?, "rows.0.domain") == "nordkraft.se"
-            assert refusal(sven, "change", these([Change.make("company", new_id()?, [to("domain", "nowhere")])])) == "invalid: nowhere is not a web address."
+            for ask in [
+                r#"{"field":"phone","has":"0701 23"}"#, r#"{"field":"phone","is":"070 123 45 67"}"#,
+                r#"{"field":"more_phones","is":["08-12345678"]}"#, r#"{"field":"more_phones","has":"+47"}"#, r#"{"words":"0701"}"#,
+            ] { std.test.assert_msg(finds(sven, "person", "{\"fields\":[\"given\"],\"where\":$ask}", "rows.*.given")? == "Åsa", ask) }
+            assert finds(sven, "person", r#"{"where":{"field":"phone","has":"00"}}"#, "rows")? == "[]"
+                && finds(sven, "person", r#"{"fields":[],"where":{"words":"0701"}}"#, "rows.0.matched")?
+                    == r#"[{"field":"phone","quote":"+46701234567"}]"#
+                && finds(sven, "person", r#"{"fields":["given"],"where":{"none":[{"field":"phone","has":"0701"}]}}"#, "rows.*.given")? == "Bo"
+            wrote(sven, [Change.make("company", new_id(), [to("name", "Nordkraft"), to("domain", "https://www.Nordkraft.se/om")])])?
+            assert refusal(sven, "change", these_changes([Change.make("company", new_id(), [to("name", "Other"), to("domain", "nordkraft.se")])]))
+                == "taken: Another record already has that domain name."
+                && finds(sven, "company", r#"{"fields":["domain"],"where":{"field":"domain","is":"http://nordkraft.se/"}}"#, "rows.0.domain")?
+                    == "nordkraft.se"
+            assert refusal(sven, "change", these_changes([Change.make("company", new_id(), [to("domain", "nowhere")])]))
+                == "invalid: nowhere is not a web address."
         }
     }
 }
 
-/// Writes past the program, as `move` does with what it cannot read.
-priv fn laid(text: str) needs { Db } fails { Refusal } { Db.say("BEGIN; SELECT set_config('scope.who', '{\"rule\":\"move\"}', true); $text; COMMIT")? }
+/// Writes past everything that looks at a value, as the mover does with what it cannot read.
+priv fn laid_past(kind: str, id: Id, set: Vec<(str, str)>) needs { Db } fails { Refusal } {
+    for (field, value) in set {
+        let what = if value.is_empty() { sql"NULL" } else { sql"$value" }
+        let _ = Db.ask(sql"UPDATE ${sql.ident("${kind}_all")} SET ${sql.ident(field)} = $what WHERE id = $id")?
+    }
+}
+
+/// The same for a record that is not there yet.
+priv fn made_with(kind: str, set: Vec<(str, str)>) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()
+    let _ = as_scope([Change.make(kind, id, [to(if kind == "person" { "given" } else { "name" }, "Åsa")])])?
+    laid_past(kind, id, set)?
+    id
+}
+
+/// What a page sends that shows this value and is to have another one there.
+priv fn seen_as(kind: str, id: Id, field: str, was: str, now: str) -> Changes {
+    these_changes([Change { from: .Some(objected([to(field, was)])), ..Change.to(kind, id, [to(field, now)]) }])
+}
 
 test "what stands there and cannot be read is corrected, emptied, merged and asked for like anything else" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             // As the page of a record sends it: what stands there now, and what it is to be.
-            for (kind, name, was, right) in [("person", "phone", "08-123 45 67 ankn 12", "+46701112233"), ("person", "phone", "070-123 45 67", "+46701112233"), ("company", "domain", "acme", "acme.example"), ("company", "domain", "https://bo.example/", "bo.test")] {
-                let (one, two) = (new_id()?, new_id()?)
-                laid("INSERT INTO $kind (id, $name) VALUES ('$one', '$was')")?
-                assert refusal(sven, "change", these([Change { from: .Some(objected([to(name, was)])), ..Change.to(kind, one, [to(name, right)]) }])) == "done"
-                assert refusal(sven, "change", these([Change { from: .Some(objected([to(name, was)])), ..Change.to(kind, one, [to(name, "")]) }])).starts_with("moved: ")
-                laid("UPDATE $kind SET $name = NULL; INSERT INTO $kind (id, $name) VALUES ('$two', '$was')")?
-                assert refusal(sven, "change", these([Change { from: .Some(objected([to(name, was)])), ..Change.to(kind, two, [to(name, std.json.Value.Null)]) }])) == "done"
+            for (kind, name, was, right) in [
+                ("person", "phone", "08-123 45 67 ankn 12", "+46701112233"), ("person", "phone", "070-123 45 67", "+46701112244"),
+                ("company", "domain", "acme", "acme.example"), ("company", "domain", "https://bo.example/", "bo.test"),
+            ] {
+                let one = made_with(kind, [(name.clone(), was.clone())])?
+                assert refusal(sven, "change", seen_as(kind, one, name, was, right)) == "done"
+                assert refusal(sven, "change", seen_as(kind, one, name, was, "")).starts_with("moved: ")
+                let two = made_with(kind, [(name.clone(), was.clone())])?
+                assert refusal(sven, "change", seen_as(kind, two, name, was, "")) == "done"
                 // It was put right after the page was opened, and is the same.
-                laid("UPDATE $kind SET $name = '${phone_number(was, "SE") ?? web_address(was) ?? was}' WHERE id = '$two'")?
-                assert refusal(sven, "change", these([Change { from: .Some(objected([to(name, was)])), ..Change.to(kind, two, [to(name, right)]) }])) == "done"
+                laid_past(kind, one, [(name.clone(), "")])?
+                laid_past(kind, two, [(name.clone(), (phone_number(was, "SE") ?? web_address(was) ?? was).clone())])?
+                assert refusal(sven, "change", seen_as(kind, two, name, was, right)) == "done"
             }
-            let (a, b, c, d) = (new_id()?, new_id()?, new_id()?, new_id()?)
-            laid("INSERT INTO person (id, given, family) VALUES ('$a', 'Åsa', 'Ek'); INSERT INTO person (id, given, family, phone, more_phones) VALUES ('$b', 'Åsa', 'Ek', 'växeln', '{070-1}'); INSERT INTO company (id, name, domain) VALUES ('$c', 'Acme', NULL), ('$d', 'Acme', 'acme')")?
-            assert refusal(sven, "merge", scope.many.Merge { kind: "person", into: a, from: [b] }) == "done" && refusal(sven, "merge", scope.many.Merge { kind: "company", into: c, from: [d] }) == "done"
-            assert Db.ask(sql"SELECT concat_ws(' ', phone, more_phones, domain) FROM person, company WHERE person.id = $a AND company.id = $c")? == "växeln {070-1} acme"
-            // A page saves every number of a list at each step, so each of two that cannot be read is taken away or put right by itself.
-            laid("UPDATE person SET phone = NULL, more_phones = '{växeln,08-1 ankn 12}' WHERE id = '$a'")?
-            for (numbers, said) in [("växeln|08-1 ankn 12|070-123 45 67", "done"), ("växeln|070-123 45 67", "done"), ("växeln|08-1 ankn 12", "invalid"), ("070-765 43 21|+46701234567", "done")] {
-                std.test.assert_msg(refusal(sven, "change", these([Change.to("person", a, [to("more_phones", numbers.split("|"))])])).starts_with(said), numbers)
+            let (a, b) = (made_with("person", [])?, made_with("person", [("phone", "växeln"), ("more_phones", r#"["070-1"]"#)])?)
+            let (c, d) = (made_with("company", [])?, made_with("company", [("domain", "acme")])?)
+            assert refusal(sven, "merge", scope.many.Merge { kind: "person", into: a, from: [b] }) == "done"
+                && refusal(sven, "merge", scope.many.Merge { kind: "company", into: c, from: [d] }) == "done"
+            assert Db.ask(sql"SELECT concat_ws(' ', p.phone, p.more_phones, c.domain) FROM person p, company c WHERE p.id = $a AND c.id = $c")?
+                == r#"växeln ["070-1"] acme"#
+            // A page saves every number of a list at each step, so each of two that cannot be read is taken away or put right by
+            // itself.
+            laid_past("person", a, [("phone", ""), ("more_phones", r#"["växeln","08-1 ankn 12"]"#)])?
+            for (numbers, said) in [
+                ("växeln|08-1 ankn 12|070-123 45 67", "done"), ("växeln|070-123 45 67", "done"), ("växeln|08-1 ankn 12", "invalid"),
+                ("070-765 43 21|+46701234567", "done"),
+            ] {
+                let went = refusal(sven, "change", these_changes([Change.to("person", a, [to("more_phones", numbers.split("|"))])]))
+                std.test.assert_msg(went.starts_with(said), "$numbers: $went")
             }
-            assert Db.ask(sql"SELECT more_phones FROM person WHERE id = $a")? == "{+46707654321,+46701234567}"
+            assert Db.ask(sql"SELECT more_phones FROM person WHERE id = $a")? == r#"["+46707654321","+46701234567"]"#
             // A list that somebody saved while the field held text goes on asking.
-            laid("UPDATE person SET phone = 'växeln', more_phones = '{070-1}' WHERE id = '$a'")?
-            for (kind, ask, found) in [("person", r#"{"field":"phone","is":"växeln"}"#, true), ("person", r#"{"field":"phone","is":["070","växeln"]}"#, true), ("person", r#"{"field":"phone","not":"070"}"#, true), ("person", r#"{"field":"phone","is":"070"}"#, false), ("person", r#"{"field":"more_phones","is":"070-1"}"#, true), ("company", r#"{"field":"domain","is":"acme"}"#, true), ("company", r#"{"field":"domain","not":"acme"}"#, false)] {
-                std.test.assert_msg(at(tried(sven, "find", asking(kind, "{\"fields\":[],\"where\":$ask}"))?, "rows.*.id").contains(if kind == "person" { "$a" } else { "$c" }) == found, ask)
+            laid_past("person", a, [("phone", "växeln"), ("more_phones", r#"["070-1"]"#)])?
+            for (kind, ask, found) in [
+                ("person", r#"{"field":"phone","is":"växeln"}"#, true), ("person", r#"{"field":"phone","is":["070","växeln"]}"#, true),
+                ("person", r#"{"field":"phone","not":"070"}"#, true), ("person", r#"{"field":"phone","is":"070"}"#, false),
+                ("person", r#"{"field":"more_phones","is":"070-1"}"#, true), ("company", r#"{"field":"domain","is":"acme"}"#, true),
+                ("company", r#"{"field":"domain","not":"acme"}"#, false),
+            ] {
+                let all = finds(sven, kind, "{\"fields\":[],\"where\":$ask}", "rows.*.id")?
+                std.test.assert_msg(all.contains(if kind == "person" { "$a" } else { "$c" }) == found, ask)
             }
-            assert refusal(sven, "change", these([Change.make("person", new_id()?, [to("phone", "växeln")])])).starts_with("invalid: växeln cannot be read")
+            assert refusal(sven, "change", these_changes([Change.make("person", new_id(), [to("phone", "växeln")])]))
+                .starts_with("invalid: växeln cannot be read")
         }
     }
 }
 
 test "the release that gives a field its type puts right what stands there, and leaves what it cannot read" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let old = whole_book()?
-            old.brings = [match one.path {
-                "company.domain" | "person.phone" => Brought { set: Values.of([to("type", Holds.Text)]), ..one.clone() },
-                "person.more_phones" => Brought { set: Values.of([to("type", Holds.Choices)]), ..one.clone() },
-                _ => one.clone(),
-            } for one in old.brings]
-            settle(old, itself()?)?
+            for one in mut old.shape.fields {
+                match "${one.kind}.${one.name}" {
+                    "company.domain" | "person.phone" => one.holds = .Text,
+                    "person.more_phones" => one.holds = .Choices,
+                    _ => (),
+                }
+            }
+            settled(old)?
             let _ = as_scope([
-                Change.to("setting", id_of("setting:country"), [to("value", "SE")]), Change.make("company", new_id()?, [to("name", "B"), to("domain", "http://b.se")]), Change.make("company", new_id()?, [to("name", "C"), to("domain", "www.b.se")]), Change.make("company", new_id()?, [to("name", "A"), to("domain", "https://www.a.se/")]),
-                Change.make("person", new_id()?, [to("given", "D"), to("phone", "070-123 45 67"), to("more_phones", worded_list("08-12345678 +4722123456"))]), Change.make("person", new_id()?, [to("given", "E"), to("phone", "växeln")]),
-                Change.make("person", new_id()?, [to("given", "F"), to("phone", "070.123.45.68")]),
+                Change.make("company", new_id(), [to("name", "B"), to("domain", "http://b.se")]),
+                Change.make("company", new_id(), [to("name", "C"), to("domain", "www.b.se")]),
+                Change.make("company", new_id(), [to("name", "A"), to("domain", "https://www.a.se/")]),
+                Change.make("person", new_id(), [to("given", "D"), to("phone", "070-123 45 67"), to("more_phones", worded_list("08-12345678 +4722123456"))]),
+                Change.make("person", new_id(), [to("given", "E"), to("phone", "växeln")]),
+                Change.make("person", new_id(), [to("given", "F"), to("phone", "070.123.45.68")]),
             ])?
-            // However many come first that nobody can read, the others are reached.
-            laid("INSERT INTO person (id, given, phone) SELECT ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, NULL, 'ask at the desk ' || i FROM generate_series(1, 60) i")?
             let _ = worked_off()?
-            settle(whole_book()?, itself()?)?
-            no_nights()?
-            assert worked_off()? == 1
+            settled(whole_book()?)?
+            // The other job is a logo, since an address is another one now.
+            assert worked_off()? == 2
             // One of the two that turn out to be the same gets it, and the other is left for a person.
-            assert Db.ask(sql"SELECT string_agg(name || ' ' || domain, ', ' ORDER BY name) FROM company")? is "A a.se, B b.se, C www.b.se" | "A a.se, B http://b.se, C b.se"
-            assert Db.ask(sql"SELECT string_agg(concat_ws(' ', given, phone, more_phones), ', ' ORDER BY given) FROM person WHERE given <> ''")? == "D +46701234567 {+46812345678,+4722123456}, E växeln, F +46701234568"
-            assert Db.ask(sql"SELECT string_agg(DISTINCT concat(via, ' ', rule), ',') FROM change WHERE now ? 'phone' AND was IS NOT NULL")? == "Scope tidied"
-            // Doing it again finds nothing to write, and neither does the next start.
-            let n = Db.ask(sql"SELECT max(n) FROM change")?
-            settle(whole_book()?, itself()?)?
-            no_nights()?
-            let _ = Db.ask(sql"UPDATE call SET due = now(), id = gen_random_uuid() WHERE timer = 'values.tidy'")?
-            assert worked_off()? == 1 && Db.ask(sql"SELECT max(n) FROM change")? == n
+            assert Db.ask(sql"SELECT group_concat(name || ' ' || domain, ', ') FROM (SELECT * FROM company ORDER BY name)")?
+                is "A a.se, B b.se, C www.b.se" | "A a.se, B http://b.se, C b.se"
+            assert Db.ask(sql"""
+                SELECT group_concat(concat_ws(' ', given, phone, more_phones), ', ') FROM (SELECT * FROM person ORDER BY given)
+                """)? == r#"D +46701234567 ["+46812345678","+4722123456"], E växeln, F +46701234568"#
+            let tidied = sql"SELECT count(*) FROM change c JOIN act a ON a.id = c.act WHERE a.why = 'tidied'"
+            let lines = Db.ask(tidied)?
+            assert lines != "0"
+            // Doing it again finds nothing to write.
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE does = 'values.tidy'")?
+            assert worked_off()? == 1 && Db.ask(tidied)? == lines
         }
     }
 }

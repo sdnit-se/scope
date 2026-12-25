@@ -30,7 +30,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     // What a search in the shared inbox looks through.
     let who = "message.thread message.sender message.sender_name message.answer_to message.answer_name"
     b.field("talk", "Everything in it", .Prose, formula: TALK, reads: "subject $who message.body reply.* letter.*")
-    b.works_out("thread_now", NOW, "How a conversation stands")
+    b.works_out("thread_now", NOW,
+        "How a conversation stands: when the latest came or went, that of theirs and of ours, the message that says who it is with and how it begins, and the reply of ours that has no end yet")
     let parts: Vec<str> = ["message", "reply", "letter"]
     let moves: Vec<str> = ["thread", "trashed_at", "sent_at", "held", "known_as"]
     b.rule("how-a-conversation-stands", parts, moves, kept_now, checks: true, keeps: true)?
@@ -56,7 +57,6 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     // Our own reply, which the shared address got a copy of.
     let tells = "thread message_id direction answer_to reply.* letter.*"
     b.field("reply", "The reply that this is", .Link, to: "reply", formula: copy_of("t"), reads: tells)
-    b.index("message", "thread")
     b.once("works out mail_mark", MARKS)
     b.rule("a-message-is-found-by-who-is-in-it", ["message"], ["message_id"], marked, checks: true, keeps: true)?
     b.rule("mail-stands-on-who-is-in-it", ["message"], ["message_id"], came_in)?
@@ -114,7 +114,7 @@ priv fn of_last(what: str) -> str {
 /// Whoever has an address: as their own, or as one more that nobody else has too.
 priv fn person_of(address: str) -> str {
     """
-    (SELECT coalesce((SELECT p.id FROM person p WHERE lower(p.email) = a.one),
+    (SELECT coalesce((SELECT p.id FROM person p WHERE lower(p.email) = lower(a.one)),
       (SELECT min(p.id) FROM person_email e JOIN person p ON p.id = e.person WHERE e.email = a.one HAVING count(*) = 1))
       FROM (SELECT $address AS one) a)
     """
@@ -219,7 +219,7 @@ priv fn in_short(words: str) -> str {
 /// What a message is found by, besides its own id: everybody in it who does not work here, by their address, and the
 /// ids of the mails before it, in brackets. All in small letters.
 priv const MARKS: str = """
-    CREATE TABLE mail_mark (id INTEGER NOT NULL REFERENCES message_all ON DELETE CASCADE, mark TEXT NOT NULL,
+    CREATE TABLE mail_mark (/* What a mail is found by: who is in it, and the ids of those before it. */ id INTEGER NOT NULL REFERENCES message_all ON DELETE CASCADE, mark TEXT NOT NULL,
       PRIMARY KEY (mark, id)) STRICT, WITHOUT ROWID;
     CREATE INDEX mail_mark_id ON mail_mark (id);
     """
@@ -266,7 +266,7 @@ priv fn stands_on(threads: Vec<scope.Id>) needs { scope.Records } fails { scope.
           JOIN person p ON p.id = ${sql.frag(person_of("k.mark"))} WHERE m.thread IN ${scope.these(threads)})
         SELECT x.thread, x.target FROM (SELECT thread, id AS target FROM who
           UNION SELECT thread, company FROM who WHERE company IS NOT NULL AND NOT candidate
-          UNION SELECT w.thread, d.id FROM who w JOIN deal d ON d.contact = w.id WHERE NOT w.candidate) x
+          UNION SELECT w.thread, d.id FROM who w CROSS JOIN deal d ON d.contact = w.id WHERE NOT w.candidate) x
         WHERE NOT EXISTS (SELECT 1 FROM about_all a WHERE a.item = x.thread AND a.target = x.target)
         """)?
     let links: Vec<scope.Change> = []

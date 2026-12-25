@@ -19,6 +19,11 @@ priv struct Work {
     more: bool = false,
 }
 
+/// The index has only what is on its way, and SQLite takes it when the question says that in the index's own words.
+priv fn on_its_way(member: scope.Id, state: str) -> Vec<One> needs { scope.Records } fails { scope.Refusal } {
+    scope.known(sql"SELECT id FROM sorted WHERE +member = $member AND ${sql.frag(UNDER_WAY)} AND state = $state")?
+}
+
 /// So many changes are made in one go.
 priv const TOGETHER: u64 = 20
 
@@ -29,7 +34,7 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
     let .Some(box) = found else { return none }
     scope.Records.acting("sorting")?
-    let lost: Vec<One> = scope.known(sql"SELECT id FROM sorted WHERE +member = ${box.member} AND state = 'going'")?
+    let lost = on_its_way(box.member, "going")?
     if !lost.is_empty() {
         now_all([one.id for one in lost], "unsure")?
         stop(box.id, "unsure")?
@@ -40,7 +45,8 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let steps: Vec<Step> = scope.known(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
           coalesce(added, '[]') AS added, coalesce("left", false) AS "left"
-        FROM sorted WHERE +member = ${box.member} AND state IN ('meant', 'undoing') ORDER BY id LIMIT ${TOGETHER + 1}
+        FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
+        ORDER BY id LIMIT ${TOGETHER + 1}
         """)?
     if steps.is_empty() { return none }
     let more = steps.len() > TOGETHER
@@ -180,7 +186,7 @@ priv fn applied(work: Work, did: Did) -> scope.Nothing needs { scope.Records } f
     let .Some(member) = work.member else { return scope.Nothing {} }
     if did.shut { scope.gmail.ended(work.connection)? }
     scope.Records.acting("sorting")?
-    let there: Vec<One> = scope.known(sql"SELECT id FROM sorted WHERE +member = $member AND state = 'going'")?
+    let there = on_its_way(member, "going")?
     let changes: Vec<scope.Change> = []
     for one in did.went {
         if !there.any({ each => each.id == one.id }) { continue }
@@ -299,7 +305,7 @@ priv fn undo(ask: UndoSorting) -> scope.Touched needs { scope.Records } fails { 
     scope.Records.acting("sorting-undone")?
     if ask.sorted.is_none() {
         // What was only meant is not done any more.
-        let meant: Vec<One> = scope.known(sql"SELECT id FROM sorted WHERE +member = ${box.member} AND state = 'meant'")?
+        let meant = on_its_way(box.member, "meant")?
         scope.Records.erase_all([one.id for one in meant])?
         stop(box.id, "")?
     }

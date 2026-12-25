@@ -17,7 +17,7 @@ priv const FLOOR: str = """
     -- Everything that is true of a record whatever its kind. The number says which act made it: a million and some for each act, in one count with the
     -- lines that it wrote. So it is never given twice, and the order of numbers is that of writing. `name` is what
     -- it is called, and nothing when its rows are somebody's own or are seen with another record. `trashed` is the act that threw it away, or 0. It stands in the table of
-    -- each kind too, and is not NULL, since SQLite looks after its own foreign keys with whole indexes alone.
+    -- each kind too, and is 0 and not NULL so that an index can say that no two are alike among those that are not thrown away.
     CREATE TABLE record (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT, made INTEGER NOT NULL GENERATED ALWAYS AS (id / 1048576) VIRTUAL REFERENCES act, changed INTEGER NOT NULL REFERENCES act, trashed INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE INDEX record_changed ON record (kind, changed);
     CREATE INDEX record_name ON record (kind, NAME_KEY, id);
@@ -26,15 +26,17 @@ priv const FLOOR: str = """
     CREATE INDEX change_record ON change (record);
     -- What is gone for good, so that it stays so when a backup from before is put back.
     CREATE TABLE erased (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, act INTEGER NOT NULL GENERATED ALWAYS AS (id / 1048576) VIRTUAL REFERENCES act) STRICT;
-    -- For a page that comes back, which asks what has been touched meanwhile.
     -- What a call asked, as a mark that says nothing, and what its operations answered.
     CREATE TABLE answer (act INTEGER PRIMARY KEY REFERENCES act, asked TEXT, said TEXT) STRICT;
+    -- Work that nobody waits for. It goes when it is done, and one that comes again (`every`) has its next time. `act` is who left it, `record` what it is about, `began` when
+    -- something was handed to somebody outside, and `due` is empty when it has been given up.
     CREATE TABLE job (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, does TEXT NOT NULL, input TEXT NOT NULL, record INTEGER REFERENCES record ON DELETE CASCADE, act INTEGER REFERENCES act, role TEXT, every TEXT UNIQUE, due TEXT, tries INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, began TEXT, trouble TEXT) STRICT;
     CREATE INDEX job_due ON job (due) WHERE due IS NOT NULL;
     CREATE INDEX job_record ON job (record);
     -- Which words stand in which part of what a record says, by the number of the record (search.blood). They come from Blood and have nothing between them but a space.
     CREATE VIRTUAL TABLE search USING fts5 (name, title, reach, more, short, company, person, marked, content = '', contentless_delete = 1, detail = column, prefix = '1 2', tokenize = 'ascii');
     CREATE VIRTUAL TABLE search_long USING fts5 (brief, text, company, person, marked, content = '', contentless_delete = 1, detail = column, tokenize = 'ascii');
+    -- What has been done once in this database, such as a table that a release brings. One that `breaks` has a program from before step aside.
     CREATE TABLE once (name TEXT PRIMARY KEY, breaks INTEGER NOT NULL) STRICT;
     """
 

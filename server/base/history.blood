@@ -41,11 +41,12 @@ priv struct Stretch {
 priv fn written_in(s: Stretch, limit: u64 = 1_000_000, newest: bool = false) -> sql.Query {
     let (parts, order): (Vec<sql.Query>, sql.Query) = ([], sql.frag(if newest { "DESC" } else { "ASC" }))
     for (table, record, was) in [("record", "id", "NULL"), ("change", "record", "was")] {
-        let tests: Vec<sql.Query> = [sql"x.id > ${s.after}"]
+        // Beside the acts, `after` would only lead SQLite to begin with everything that came after it.
+        let tests: Vec<sql.Query> = if s.acts.is_some() { [sql"true"] } else { [sql"x.id > ${s.after}"] }
         if s.before is .Some(n) { tests.push(sql"x.id < $n") }
         if s.on is .Some(all) { tests.push(sql.or_all([sql"x.${sql.ident(record)} IN ($one)" for one in all])) }
         if s.told && table == "record" { tests.push(sql"NOT EXISTS (SELECT 1 FROM act u WHERE u.id = x.id / $ROOM AND u.stays = 'untold')") }
-        let acts = if s.acts is .Some(some) { sql"json_each(${std.json.encode(some)}) y JOIN ${sql.ident(table)} x ON x.id > y.value * $ROOM AND x.id < (y.value + 1) * $ROOM" } else { sql"${sql.ident(table)} x" }
+        let acts = if s.acts is .Some(some) { sql"json_each(${std.json.encode(some)}) y CROSS JOIN ${sql.ident(table)} x ON x.id > y.value * $ROOM AND x.id < (y.value + 1) * $ROOM" } else { sql"${sql.ident(table)} x" }
         parts.push(sql"SELECT * FROM (SELECT x.id, x.${sql.ident(record)} AS record, ${sql.frag(was)} AS was FROM $acts WHERE ${sql.and_all(tests)} ORDER BY x.id $order LIMIT $limit)")
     }
     sql"SELECT * FROM (${sql.join_queries(parts, " UNION ALL ")}) ORDER BY id $order LIMIT $limit"

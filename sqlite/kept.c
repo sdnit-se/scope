@@ -35,6 +35,8 @@ struct kept {
   int within;
   // Where every question is written down with what it costs, when somebody wants to know.
   FILE *bill;
+  // How many rows have been read since it was opened, as Cloudflare counts them.
+  int64_t read;
   // Whether it is in memory, as every test has it.
   int trial;
   // While a statement is made ready: each column that it reads, as lines of `table column view`.
@@ -146,16 +148,16 @@ static char *read_whole(struct kept *k, const char *text, size_t n) {
 }
 
 // What Cloudflare would count for this question: rows read and written, by the same counters. One line for each time it is asked, without what was asked for.
-static void billed(struct kept *k, sqlite3_stmt *stmt, uint32_t rows) {
+static void billed(struct kept *k, sqlite3_stmt *stmt, int read, uint32_t rows) {
   struct ready *r = 0;
   for (int i = 0; i < SLOTS && !r; i++) if (k->ready[i].stmt == stmt) r = &k->ready[i];
-  int read = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_READ, 1), written = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_WRITTEN, 1);
+  int written = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_WRITTEN, 1);
   int steps = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 1) + sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_AUTOINDEX, 1);
   if (!r) return;
   if (!r->whole) r->whole = read_whole(k, r->text, r->length);
-  char *line = sqlite3_mprintf("%d\t%d\t%u\t%d\t%s\t%s", read, written, rows, steps, r->whole, r->text);
-  for (char *c = line; *c; c++) if (*c == '\n') *c = ' ';
-  fprintf(k->bill, "%s\n", line); fflush(k->bill); sqlite3_free(line);
+  char *line = sqlite3_mprintf("%d\t%d\t%u\t%d\t%s\t%s\n", read, written, rows, steps, r->whole, r->text);
+  for (char *c = line; c[1]; c++) if (*c == '\n') *c = ' ';
+  fputs(line, k->bill); sqlite3_free(line);
 }
 
 // A statement that is ready, or one that is made so. The one that was used longest ago makes room.
@@ -242,7 +244,9 @@ int kept_ask(struct kept *k, const char *text, size_t n, const unsigned char *va
   else if (whole) { memcpy(k->out + 4, &rows, 4); result = (int)k->length; }
   else result = nothing ? -1 : (int)k->length;
   sqlite3_reset(stmt); sqlite3_clear_bindings(stmt);
-  if (k->bill) billed(k, stmt, rows);
+  int read = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_READ, 1);
+  k->read += read;
+  if (k->bill) billed(k, stmt, read, rows);
   return result;
 }
 
@@ -254,6 +258,8 @@ int kept_reads(struct kept *k, const char *text, size_t n) {
   for (int i = 0; i < SLOTS; i++) if (k->ready[i].stmt == stmt && k->ready[i].reads) put(k, k->ready[i].reads, strlen(k->ready[i].reads));
   return (int)k->length;
 }
+
+int64_t kept_read(struct kept *k) { return k->read; }
 
 size_t kept_left(struct kept *k) { return k->length; }
 void kept_take(struct kept *k, unsigned char *into, size_t n) { memcpy(into, k->out, n < k->length ? n : k->length); if (k->room > 8388608) { free(k->out); k->out = 0; k->room = 0; } k->length = 0; }
@@ -307,7 +313,8 @@ struct kept *kept_open(const char *path) {
   if (as_an_object(k)) { kept_close(k); return 0; }
   sqlite3_set_authorizer(k->db, allowed, k);
   const char *bill = getenv("SCOPE_BILL");
-  if (bill && *bill) k->bill = fopen(bill, "a");
+  // Several tests write there at once, so each line goes in one piece.
+  if (bill && *bill && (k->bill = fopen(bill, "a"))) setvbuf(k->bill, 0, _IONBF, 0);
   return k;
 }
 
