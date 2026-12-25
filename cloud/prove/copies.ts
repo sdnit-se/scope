@@ -41,10 +41,11 @@ try {
   console.log(`     whoever wrote then waited ${Math.max(...waits)} ms at the most, and ${waits.sort((a, b) => a - b)[waits.length >> 1]} in the middle`)
   is("it is not put back again each day", !second.at(-1)!.tried, second)
 
+  // The days go by in the table alone, so it is only the table that is looked at here. Which copies may go has a test of its own.
   for (let day = 0; day < 9; day++) { const n = (await ask<Copy[]>("copies")).at(-1)!.name; await ask("later"); await until((all) => all.at(-1)!.name !== n && all.at(-1)!.ended, 60) }
   await Bun.sleep(1_000)
   const many_days = await ask<Copy[]>("copies")
-  is("after eleven days there are eight or nine, as the older ones go but for one a week", many_days.length >= 8 && many_days.length <= 9 && many_days.every((one) => one.ended), many_days)
+  is("one is made for each day", many_days.length === before + 10 && many_days.every((one) => one.ended && !one.trouble), many_days)
   is("a week later one is put back again", many_days.filter((one) => one.tried).length >= 1, many_days)
 } catch (e) { failed++; console.log("FAIL", e) } finally { if (failed) console.log(said.slice(-3_000)); await ends(); rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} did not hold` : "all of it holds")

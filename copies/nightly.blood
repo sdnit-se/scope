@@ -161,7 +161,8 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
         },
         .Files => {
             let _ = said("UPDATE copy SET files = ? WHERE name = ?", [sql.int(std.num.parse_i64(text[2..].trim()) ?? 0), sql.text(round.copy)])?
-            (.Tidy, std.text.join(gone()?, " "))
+            let _ = said("DELETE FROM copy WHERE begun < ?", [sql.int(now() - LONGEST)])?
+            (.Tidy, "${now()}")
         },
         // A copy is good for something when it has been put back once.
         .Tidy => {
@@ -180,14 +181,19 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
     .Some(host.Answer { end: .Outside(job(Round { what: next.0, copy: round.copy.clone(), n: round.n, bytes: round.bytes }, next.1)) })
 }
 
-/// The copies that may go: of those older than a week all but the first of each week, and all that are older than a month.
-priv fn gone() -> Vec<str> needs { host.Database, std.sys.Clock } fails { host.Refused } {
-    let all: Vec<str> = read(said("""
-        SELECT coalesce(json_group_array(name), '[]') FROM copy c WHERE begun < ?1 - ?3 OR ended IS NULL AND begun < ?1 - 86400000
-          OR begun < ?1 - ?2 AND EXISTS (SELECT 1 FROM copy x WHERE x.ended IS NOT NULL AND x.id < c.id AND x.begun / 604800000 = c.begun / 604800000)
-        """, [sql.int(now()), sql.int(EVERY), sql.int(LONGEST)])?)?
-    for one in all { let _ = said("DELETE FROM copy WHERE name = ?", [sql.text(one)])? }
-    all
+/// Which of these copies may go, by their names, which are the moments when they were made: of those older than a week all but the first of each week, and
+/// all that are older than a month. The table says nothing of it, since it goes back with everything else when somebody goes back in time.
+pub fn gone(names: Vec<str>, now: i64) -> Vec<str> {
+    let (out, weeks): (Vec<str>, Set<i64>) = ([], Set.new())
+    let sorted = names.clone()
+    sorted.sort()
+    for one in sorted {
+        let two = one.split_once("T") catch { NotFound => continue }
+        let at = std.time.parse_rfc3339("${two.before}T${two.after.replace("-", ":")}Z") catch { std.Malformed { .. } => continue }
+        let made = at.ns / 1_000_000
+        if made < now - LONGEST || made < now - EVERY && !weeks.insert(made / (7 * DAY)) { out.push(one.clone()) }
+    }
+    out
 }
 
 // ── Sealing ──
@@ -239,11 +245,11 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
             .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Files => std.bytes.of_str("ok ${files_copied()?}"),
             .Tidy => {
-                for copy in std.text.from_utf8_lossy(more).split(" ") {
-                    if copy.is_empty() { continue }
-                    let all = keys("r2://COPIES/db/$copy/")?
-                    if !all.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(all)))? }
-                }
+                let here = Map.new<str, Vec<str>>()
+                for key in keys("r2://COPIES/db/")? { here.push_entry(key.split("/")[1].clone(), key.clone()) }
+                let old: Vec<str> = []
+                for copy in gone(here.keys(), std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) { old.append_cloned(here.get(copy) ?? []) }
+                if !old.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(old)))? }
                 std.bytes.of_str("ok")
             },
             .Trial => {
