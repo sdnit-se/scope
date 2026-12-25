@@ -131,6 +131,7 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
 priv fn thrown(kind: Kind, record: i64, act: Act) needs { Db } fails { Refusal } {
     let _ = Db.ask(sql"UPDATE record SET trashed = ${act.id} WHERE id = $record")?
     let _ = Db.ask(sql"UPDATE ${sql.ident("${kind.name}_all")} SET trashed = ${act.id} WHERE id = $record")?
+    found_by_name(whole_shape()?, kind.name, record)?
 }
 
 /// Nobody writes what they could not then see: into a colleague's private rows, or on a record that is closed to them.
@@ -229,6 +230,7 @@ priv fn kept_beside(kind: Kind, record: i64, new: Option<Vec<(str, str)>>) needs
             let id = uuid(Db.ask(sql"SELECT uid FROM record WHERE id = $record")?)?
             let there: std.json.Value = decoded(json_of_row(scope, [one.clone() for one in from if one != "id"], id)?)?
             named_now(record, std.text.join([read_there(there, read) for read in reads if !read_there(there, read).is_empty()], " "))?
+            if new.is_some() { found_by_name(here, kind.name, record)? }
         }
     }
     if here.fields.any({ one => one.kind == kind.name && one.searched && is_in(new, one.name) }) { words_kept(here, kind.name, record)? }
@@ -238,6 +240,15 @@ priv fn kept_beside(kind: Kind, record: i64, new: Option<Vec<(str, str)>>) needs
 priv fn read_there(values: std.json.Value, path: str) -> str {
     let two = path.split_once(".") catch { NotFound => return shown(.Some(values.clone()), path) }
     shown((try values.get(two.before)).ok(), two.after)
+}
+
+/// The same by a rule, which comes after the words of the record were kept.
+priv fn named_by_rule(id: Id, name: str) needs { Db } fails { Refusal } {
+    let (record, here): (i64, Shape) = (decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?, whole_shape()?)
+    let kind = Db.ask(sql"SELECT kind FROM record WHERE id = $record")?
+    named_now(record, name)?
+    words_kept(here, kind, record)?
+    found_by_name(here, kind, record)?
 }
 
 priv fn named_now(record: i64, name: str) needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE record SET name = ${if name.is_empty() { sql"NULL" } else { sql"$name" }} WHERE id = $record")? }
@@ -346,11 +357,13 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         // What was asked and answered names it too, and what was still to be done about it is not done. The call's act stays, so nothing is done twice.
         let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM change c JOIN act a ON a.id = c.act WHERE c.record = $id)")?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.fill' AND instr(input, ${"$id"}) > 0")?
-        let _ = Db.ask(sql"DELETE FROM word WHERE rowid = $id")?
+        let _ = Db.ask(sql"DELETE FROM search WHERE rowid = $id")?
         let _ = Db.ask(sql"DELETE FROM record WHERE uid = ${"$id"}")?
         Working.wrote(Done { n: 0, kind, record: id, was: .Some(was), now: .Some(std.json.decode("{\"erased\":true}") ?? .Null), rule: w.rule.clone() })
     }
     if all.len() > 0 { Db.changed_shape() }
+    // A row that is deleted there is only marked so. The words of who is gone go when the index is put in order.
+    let _ = Db.ask(sql"INSERT INTO search (search) VALUES ('optimize')")?
 }
 
 priv fn shape_of(name: str) -> Kind needs { Db } fails { Refusal } { shape(Actor.scope(), name)? }

@@ -1,0 +1,123 @@
+/// What somebody finds who has a customer on the phone.
+namespace scope
+
+/// What a search in everything finds, by name.
+priv fn finds(by: Actor, words: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "search", Search { words: words.clone() })?, "hits.*.name") }
+
+priv fn a_person(given: str, family: str, more: Vec<(str, std.json.Value)>) -> Change needs { Vault } {
+    let set: Vec<(str, std.json.Value)> = [to("given", given), to("family", family)]
+    set.append_cloned(more)
+    Change.make("person", new_id(), set)
+}
+
+test "the beginnings of words find a record, and whoever has all of them comes first" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let sven = hired("Sven", ["seller"])?
+        let hull = new_id()
+        let _ = tried(sven, "change", these_changes([
+            Change.make("company", hull, [to("name", "Fjell Hull"), to("domain", "fjell.example")]), a_person("Åsa", "Öberg", [to("email", "asa@fjell.example"), to("company", hull)]),
+            a_person("Asar", "Ek", []), Change.make("task", new_id(), [to("title", "Fjell")]), Change.make("task", new_id(), [to("title", "Season 2024-2025")]), Change.make("task", new_id(), [to("title", "Plan B")]),
+        ]))?
+        for words in ["1234", "+", "%", "", "\"", "*", "a AND", "NOT", "(", "name:"] { let _ = finds(sven, words)? }
+        for words in ["1234", "+", "%", "", "\"*\"()"] { std.test.assert_msg(finds(sven, words)? == "", "$words finds ${finds(sven, words)?}") }
+        for words in ["2024-2025", "2024 20", "2025", "2025 2024"] { std.test.assert_msg(finds(sven, words)? == "Season 2024-2025", "$words finds ${finds(sven, words)?}") }
+        for words in ["ÅSA ÖB", "ob asa", "öberg å"] { std.test.assert_msg(finds(sven, words)? == "Åsa Öberg|Asar Ek" || finds(sven, words)? == "Åsa Öberg", "$words finds ${finds(sven, words)?}") }
+        assert finds(sven, "plan b")? == "Plan B" && finds(sven, "b plan")? == "Plan B"
+        // Who picks a company to link to is shown companies only, and nobody who has only one of two names.
+        assert at(tried(sven, "search", Search { words: "fjell", kinds: .Some(["person", "company"]) })?, "hits.*.kind") == "company|person"
+        assert at(tried(sven, "search", Search { words: "asa nobody", whole: .Some(true) })?, "hits") == "[]" && finds(sven, "asa nobody")? == "Åsa Öberg|Asar Ek"
+    } }
+}
+
+test "who is called so stands before all that speaks of them" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let sven = hired("Sven", ["seller"])?
+        let said = "Fjordbyn wrote from asa.lund@fjordbyn.test. Fjordbyn wants two boats, and Åsa Lund at Fjordbyn calls."
+        let changes: Vec<Change> = [Change.make("company", new_id(), [to("name", "Fjordbyn Hamn AB"), to("domain", "fjordbyn.test")]), a_person("Åsa", "Lund", [to("email", "asa.lund@fjordbyn.test"), to("phone", "+46701234567")]), a_person("Bo", "", [to("phone", "+46702347012")])]
+        for title in ["Ring 0701234567", "Ring 070-123 45 67", "Svara asa.lund@fjordbyn.test", "Budget 2024-2025"] { changes.push(Change.make("task", new_id(), [to("title", title), to("body", title)])) }
+        for n in 0..40 { changes.push(Change.make("note", new_id(), [to("heading", "Call $n with Fjordbyn and Åsa Lund about boats"), to("body", "$said It was in 2024 and in 2025.")])) }
+        let _ = tried(sven, "change", these_changes(changes))?
+        for (words, first) in [
+            ("fjord", "Fjordbyn Hamn AB"), ("fjordbyn", "Fjordbyn Hamn AB"), ("fjordbyn hamn ab", "Fjordbyn Hamn AB"), ("hamn fjordbyn", "Fjordbyn Hamn AB"), ("åsa lu", "Åsa Lund"), ("lund åsa", "Åsa Lund"), ("asa.lund@fjordbyn.test", "Åsa Lund"), ("asa.lund@fjord", "Åsa Lund"),
+            ("0701234567", "Åsa Lund"), ("070-123 45 67 ", "Åsa Lund"), ("070–123 45 67", "Åsa Lund"), ("2024-2025", "Budget 2024-2025"), ("@fjordbyn.test", "Fjordbyn Hamn AB"), ("fjordbyn.test", "Fjordbyn Hamn AB"), ("https://www.fjordbyn.test/om-oss", "Fjordbyn Hamn AB"),
+            ("+46 70 123 45 67", "Åsa Lund"), ("+46 (0)70 123 45 67", "Åsa Lund"), ("+46 70 234 70 12", "Bo"), ("070-234 70", "Bo"), ("svara", "Svara asa.lund@fjordbyn.test"),
+        ] {
+            let found = at(tried(sven, "search", Search { words: words.clone() })?, "hits.0.name")
+            std.test.assert_msg(found == first, "$words finds $found first")
+        }
+    } }
+}
+
+test "a slip of the finger, a name as it is heard and one written in two finds who was meant" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let sven = hired("Sven", ["seller"])?
+        let _ = tried(sven, "change", these_changes([
+            a_person("Anna", "Andersson", []), a_person("Kristina", "Lindkvist", []), a_person("Olof", "O'Brien", []), Change.make("company", new_id(), [to("name", "H&M Sverige AB")]), Change.make("company", new_id(), [to("name", "Nordkraft AB")]),
+            Change.make("company", new_id(), [to("name", "Alfa Laval AB")]), Change.make("note", new_id(), [to("heading", "Ring Anna"), to("body", "Andersonn ringde.")]),
+        ]))?
+        for (words, first) in [
+            ("andersosn", "Anna Andersson"), ("anna andresson", "Anna Andersson"), ("amna andersson", "Anna Andersson"), ("anna andets", "Anna Andersson"), ("anderson anna", "Anna Andersson"), ("christina lindqvist", "Kristina Lindkvist"), ("lindquist", "Kristina Lindkvist"),
+            ("hm", "H&M Sverige AB"), ("h&m", "H&M Sverige AB"), ("obrien", "Olof O'Brien"), ("nord kraft", "Nordkraft AB"), ("alfalaval", "Alfa Laval AB"), ("nordkarft", "Nordkraft AB"),
+        ] {
+            let found = at(tried(sven, "search", Search { words: words.clone() })?, "hits.0.name")
+            std.test.assert_msg(found == first, "$words finds $found first")
+        }
+        // A short word and a number are looked for as they stand, and a list that somebody narrows shows only what has the words.
+        assert finds(sven, "amn")? == "" && at(tried(sven, "find", asking("person", r#"{"fields":["name"],"where":{"words":"andersosn"}}"#))?, "rows") == "[]"
+    } }
+}
+
+test "a person is found by their number however it is written, and by how it ends" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let sven = hired("Sven", ["seller"])?
+        let more: Vec<str> = ["08-123 456 78", "+47 22 12 34 56"]
+        let _ = tried(sven, "change", these_changes([a_person("Åsa", "", [to("phone", "070-123 45 67"), to("more_phones", more)]), a_person("Bo", "", [to("phone", "073-999 88 77")]), Change.make("note", new_id(), [to("body", "Möte kl 10:00")])]))?
+        for words in ["0701234567", "070-123 45 67", "+46 70 123", "701", "+4670", "0046701", "åsa 0701", "08 123", "+4722", "4567", "45 67", "34567", "123456"] { std.test.assert_msg(finds(sven, words)? == "Åsa", "$words finds ${finds(sven, words)?}") }
+        for words in ["1234", "0702", "+4770", "567"] { std.test.assert_msg(finds(sven, words)? == "", "$words finds ${finds(sven, words)?}") }
+        // An hour is no number from abroad, though it ends as one begins.
+        assert finds(sven, "möte 10:00")? == "Möte kl 10:00"
+        // One has the name and the other the number, so both are there.
+        assert finds(sven, "bo 0701")? == "Bo|Åsa" || finds(sven, "bo 0701")? == "Åsa|Bo"
+    } }
+}
+
+test "a person is found by their company, also when that is called something else, thrown away or taken back" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let (sven, fjord, asa) = (hired("Sven", ["seller"])?, new_id(), new_id())
+        let _ = tried(sven, "change", these_changes([
+            Change.make("company", fjord, [to("name", "Fjordbyn")]), Change.make("person", asa, [to("given", "Åsa"), to("company", fjord)]), a_person("Åsa", "Lund", []), Change.make("deal", new_id(), [to("name", "Two boats"), to("company", fjord), to("contact", asa)]),
+        ]))?
+        assert finds(sven, "åsa fjord")? == "Åsa|Two boats|Fjordbyn|Åsa Lund" && finds(sven, "fjordbyn")? == "Fjordbyn|Åsa|Two boats"
+        let _ = tried(sven, "change", these_changes([Change.to("company", fjord, [to("name", "Tallmo")])]))?
+        assert finds(sven, "tallmo")? == "Tallmo|Åsa|Two boats" && finds(sven, "fjordbyn")? == ""
+        let _ = tried(sven, "change", these_changes([Change { trash: .Some(true), ..Change.to("company", fjord, []) }]))?
+        assert finds(sven, "tallmo")? == ""
+        let _ = tried(sven, "change", these_changes([Change { trash: .Some(false), ..Change.to("company", fjord, []) }, Change.to("person", asa, [to("company", std.json.Value.Null)])]))?
+        assert finds(sven, "tallmo")? == "Tallmo|Two boats"
+    } }
+}
+
+test "nobody finds anything by what is closed to them, and whoever may see it does" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+        let _ = tried(sven, "change", these_changes([a_person("Åsa", "Lund", [to("title", "Captain"), to("phone", "070-123 45 67")])]))?
+        assert finds(sven, "captain")? == "Åsa Lund" && finds(sven, "4567")? == "Åsa Lund"
+        for field in ["title", "phone"] { let _ = as_scope([Change.to("field", id_of("field:person.$field"), [to("closed", true)])])? }
+        for words in ["captain", "0701234567", "4567", "asa captain"] { let found = finds(sven, words)?; std.test.assert_msg(found == if words == "asa captain" { "Åsa Lund" } else { "" }, "$words finds $found") }
+        assert at(tried(sven, "search", Search { words: "asa captain", whole: .Some(true) })?, "hits") == "[]"
+        for words in ["captain", "0701234567", "4567", "lund captain"] { std.test.assert_msg(finds(olga, words)? == "Åsa Lund", "$words finds ${finds(olga, words)?}") }
+        // A field that is turned off is nobody's any more.
+        let _ = as_scope([Change { trash: .Some(true), ..Change.to("field", id_of("field:person.title"), []) }])?
+        assert finds(olga, "captain")? == ""
+    } }
+}
+
+test "what the caller has opened lately comes first among those that are called alike" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let (sven, berg, dahl) = (hired("Sven", ["seller"])?, new_id(), new_id())
+        let _ = tried(sven, "change", these_changes([a_person("Anna", "Alm", []), Change.make("person", berg, [to("given", "Anna"), to("family", "Berg")]), Change.make("person", dahl, [to("given", "Anna"), to("family", "Dahl")])]))?
+        assert finds(sven, "ann")? == "Anna Alm|Anna Berg|Anna Dahl"
+        assert at(tried(sven, "search", Search { words: "ann", lately: .Some([dahl, berg]) })?, "hits.*.name") == "Anna Dahl|Anna Berg|Anna Alm"
+        assert at(tried(sven, "search", Search { words: "anna alm", lately: .Some([dahl, berg]) })?, "hits.0.name") == "Anna Alm"
+    } }
+}
