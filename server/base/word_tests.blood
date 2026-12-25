@@ -8,11 +8,12 @@ priv fn started_with(word: str, before: str = "", reach: Reach = .World) -> str
     needs { Db, host.Crypto, std.sys.Random, Outside, std.Log }
 {
     try {
-        let key = naming_key(word, before)?
+        let it = itself()?
+        let key = naming_key(it, word, before)
         provide { Vault.Live(Words { word: word.clone(), before: before.clone(), names: key.clone() }) } {
             let book = whole_book()?
             book.reach = reach.clone()
-            as_a_call({ => try settled_with(book, key) })?
+            as_a_call({ => try settled_with(book, it, key) })?
         }
         "up"
     } catch { e => said_no(e) }
@@ -20,7 +21,7 @@ priv fn started_with(word: str, before: str = "", reach: Reach = .World) -> str
 
 /// The words in full, as `begin` has them once a database is known.
 priv fn in_full(w: Words) -> Words needs { Db, host.Crypto } fails { Refusal } {
-    Words { names: naming_key(w.word, w.before)?, ..w.clone() }
+    Words { names: naming_key(itself()?, w.word, w.before), ..w.clone() }
 }
 
 test "with a new word everything is sealed again, and a repeat is known by it all the same" {
@@ -40,11 +41,11 @@ test "with a new word everything is sealed again, and a repeat is known by it al
                 ])?
                 (one, two, "${id_of("the same cause")}", note)
             }
-            let (key, before) = (naming_key(WORD.word, "")?, Db.ask(sql"SELECT count(*), max(id) FROM change")?)
+            let (key, before) = (naming_key(itself()?, WORD.word, ""), Db.ask(sql"SELECT count(*), max(id) FROM change")?)
             assert started_with(NEXT_WORD.word, WORD.word) == "up" && started_with(NEXT_WORD.word, WORD.word) == "up"
             assert started_with(NEXT_WORD.word) == "up"
             // Every id is what it was, so the release found nothing new to bring, and history says nothing of the sealing.
-            assert naming_key(NEXT_WORD.word, "")? == key && Db.ask(sql"SELECT count(*), max(id) FROM change")? == before
+            assert naming_key(itself()?, NEXT_WORD.word, "") == key && Db.ask(sql"SELECT count(*), max(id) FROM change")? == before
             assert started_with(WORD.word) == "invalid: It is sealed with another word than SCOPE_SECRET. Give that one, and if it is to be another from now on, what it was as SCOPE_SECRET_BEFORE."
             assert started_with("a third word that is long enough as well", WORD.word).starts_with("invalid: ")
             let sealed = rows<SealedOne>(sql"SELECT id, id AS nr, secret AS sealed FROM setting_all WHERE secret IS NOT NULL")?
