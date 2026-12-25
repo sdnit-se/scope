@@ -67,6 +67,25 @@ test "a link leads to what is there, and one that leads into the trash is as emp
     }
 }
 
+test "erasing takes along what cannot be without it, also when that leads to one another" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, person, card, other) = (olga()?, new_id(), new_id(), new_id())
+            let _ = tried(olga, "change", these_changes([Change.make("kind", new_id(), [to("name", "c_card"), to("words", "Cards"), to("label", "c_text")])]))?
+            let _ = tried(olga, "change", these_changes([
+                Change.make("field", new_id(), [to("kind", "c_card"), to("name", "c_text"), to("words", "Text"), to("type", "text"), to("closed", false)]),
+                Change.make("field", new_id(), [to("kind", "c_card"), to("name", "c_of"), to("words", "Of"), to("type", "link"), to("links", "person"), to("needed", true), to("closed", false)]),
+            ]))?
+            let _ = tried(olga, "change", these_changes([
+                Change.make("person", person, [to("given", "Åsa")]), Change.make("person", other, [to("given", "Bo")]), Change.make("c_card", card, [to("c_text", "Hers"), to("c_of", person)]),
+                Change.make("about", new_id(), [to("item", card), to("target", person)]), Change.make("about", new_id(), [to("item", card), to("target", other)]),
+            ]))?
+            let _ = tried(olga, "erase", Erase { id: person })?
+            assert Db.ask(sql"SELECT (SELECT count(*) FROM person_all) || ' ' || (SELECT count(*) FROM c_card_all) || ' ' || (SELECT count(*) FROM about_all) || ' ' || (SELECT count(*) FROM record WHERE kind IN ('person', 'c_card', 'about'))")? == "1 0 0 1"
+        }
+    }
+}
+
 test "a card can be put between two others very often" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

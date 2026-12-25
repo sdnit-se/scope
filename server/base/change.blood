@@ -157,7 +157,7 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
         fail Refusal.new(.Invalid, "Say which record with `id`, or which ones with `where`.")
     }
     // The program finishes what it has begun, also on a record that somebody has thrown away meanwhile.
-    if ask.trash.is_none() && w.rule.is_none() { which.push(sql"t.trashed = 0") }
+    if ask.trash.is_none() && w.rule.is_none() { which.push(sql"NOT t.trashed") }
     if ask.set.is_none() && ask.trash.is_none() { fail Refusal.new(.Invalid, "Nothing to change: send `set`, `trash` or both.") }
     if ask.set.is_some() { kind.needs("change")? }
     if ask.trash.is_some() { kind.needs("trash")? }
@@ -358,9 +358,10 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM change c JOIN act a ON a.id = c.act WHERE c.record = $id)")?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.fill' AND instr(input, ${"$id"}) > 0")?
         let _ = Db.ask(sql"DELETE FROM search WHERE rowid = $id")?
-        let _ = Db.ask(sql"DELETE FROM record WHERE uid = ${"$id"}")?
         Working.wrote(Done { n: 0, kind, record: id, was: .Some(was), now: .Some(std.json.decode("{\"erased\":true}") ?? .Null), rule: w.rule.clone() })
     }
+    // All at once, since they may lead to one another in any way, and links are looked at when a statement ends.
+    let _ = Db.ask(sql"DELETE FROM record WHERE id IN ${these(all)}")?
     if all.len() > 0 { Db.changed_shape() }
     // A row that is deleted there is only marked so. The words of who is gone go when the index is put in order.
     let _ = Db.ask(sql"INSERT INTO search (search) VALUES ('optimize')")?

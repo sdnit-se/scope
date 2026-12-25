@@ -246,7 +246,7 @@ priv fn tested(hand: Actor, by: Actor, kind: Kind, fits: Where, mut rests: Vec<s
         let there = shape(hand, link.links ?? "")?
         let inner = Where { field: .Some(step.after.clone()), all: .None, any: .None, none: .None, words: .None, differs: .None, empty: if fits.empty == .Some(true) { .None } else { fits.empty }, ..fits.clone() }
         // What lies in the trash is not shown in a link, so nothing is found by it either, unless somebody asks whether it lies there.
-        let alive = if step.after == "trashed_at" { sql"true" } else { sql"t.trashed = 0" }
+        let alive = if step.after == "trashed_at" { sql"true" } else { sql"NOT t.trashed" }
         parts.push(link.leads_to(sql"SELECT t.id FROM ${there.rows()} WHERE $alive AND ${there.guard()} AND ${tested(hand, by, there, inner, mut rests)?}"))
         return sql.and_all(parts)
     }
@@ -636,7 +636,7 @@ priv fn grouped(hand: Actor, by: Actor, kind: Kind, path: str, per: Option<Per>,
         if !(link.holds is .Link) { fail Refusal.on(path, "${link.words} leads to no one kind, so nothing can be grouped through it.") }
         let there = shape(hand, link.links ?? "")?
         let (inner, several) = grouped(hand, by, there, step.after, per, mut rests)?
-        let key = sql"(SELECT x.key FROM (SELECT t.id, $inner AS key FROM ${there.rows()} WHERE t.trashed = 0 AND ${there.guard()}) x WHERE x.id = ${link.at()})"
+        let key = sql"(SELECT x.key FROM (SELECT t.id, $inner AS key FROM ${there.rows()} WHERE NOT t.trashed AND ${there.guard()}) x WHERE x.id = ${link.at()})"
         return (if several { sql"coalesce($key, '[null]')" } else { key }, several)
     }
     let field = kind.field(path)?

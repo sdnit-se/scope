@@ -105,15 +105,17 @@ pub fn Holds.told_as(h: Holds) -> str {
 pub fn Holds.several(h: Holds) -> bool { h is .Choices | .Emails | .Phones | .Links }
 
 /// The columns that keep a field, with what each may hold. This is the only place that says so. A name goes with the currency for money, which is kept
-/// in hundredths. A number is of any type, or 5 would come back as 5.0.
+/// in hundredths. A number is of any type, or 5 would come back as 5.0. Nothing happens by itself to a link whose
+/// record is erased: `erased` walks each of them, so that rules and history hear of it, and one that it forgets is refused here.
 priv fn columns_of(f: AFieldHere) -> Vec<(str, str)> {
     let name = f.name.clone()
     match f.holds {
-        .Money => [(name, "INTEGER"), ("${f.name}_in", "TEXT")],
+        .Money => [(name, "INTEGER"), ("${f.name}_in", "TEXT CHECK ((\"${f.name}\" IS NULL) = (\"${f.name}_in\" IS NULL))")],
         .Number => [(name, "ANY CHECK (typeof(\"${f.name}\") <> 'text')")],
         .Flag => [(name, "INTEGER CHECK (\"${f.name}\" IN (0, 1))")],
-        .Link => [(name, "INTEGER REFERENCES \"${f.links ?? ""}_all\" ON DELETE ${if f.needed { "CASCADE" } else { "SET NULL" }}")],
-        .Any => [(name, "INTEGER REFERENCES record ON DELETE CASCADE")],
+        .Link => [(name, "INTEGER REFERENCES \"${f.links ?? ""}_all\"")],
+        .Any => [(name, "INTEGER REFERENCES record")],
+        .Data | .Choices | .Emails | .Phones => [(name, "TEXT CHECK (json_valid(\"${f.name}\"))")],
         .Links | .Id => [],
         _ => [(name, "TEXT")],
     }
@@ -399,9 +401,9 @@ priv fn named_in_sql(s: Shape, sights: Vec<Sight>, guards: Map<str, str>, kind: 
     if field.links is .Some(to_kind) {
         let (Some(at), Some(there)) = (sights.find_index({ one => one.kind == to_kind }), s.kinds.find_index({ one => one.name == to_kind })) else { return ("", "") }
         let guard = guard_of(guards, to_kind)
-        return (called_in_sql(s, s.kinds[there], sights[at].sees), "o.trashed = 0 AND o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
+        return (called_in_sql(s, s.kinds[there], sights[at].sees), "NOT o.trashed AND o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
     }
-    let (named, tests): (Vec<str>, Vec<str>) = ([], ["o.trashed = 0", "o.kind IN (${std.text.join(["'$one'" for one in seen], ", ")})"])
+    let (named, tests): (Vec<str>, Vec<str>) = ([], ["NOT o.trashed", "o.kind IN (${std.text.join(["'$one'" for one in seen], ", ")})"])
     for sight in sights {
         let .Some(at) = s.kinds.find_index({ one => one.name == sight.kind }) else { continue }
         let called = called_in_sql(s, s.kinds[at], sight.sees)
