@@ -116,7 +116,10 @@ const by_hand = async (url, request, env, ctx) => {
       return Response.json({ undo })
     }
     case "emptied": await it.emptied(); return new Response(null, { status: 204 })
-    default: { const { status, said } = await it.commanded([what, ...words], comes); return new Response(said, { status }) }
+    default: {
+      const { status, said } = await it.commanded([what, ...words], comes, object !== env.OBJECT).catch((e) => { if (e.message === "elsewhere") return { status: 503, said: "elsewhere" }; throw e })
+      return new Response(said, { status })
+    }
   }
 }
 

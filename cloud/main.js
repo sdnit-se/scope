@@ -2,7 +2,7 @@
 import * as rim from "./rim.js"
 export { default } from "./door.js"
 
-const MINUTE = 60_000
+const MINUTE = 60_000, ELSEWHERE = "elsewhere"
 
 export class Company extends rim.Company {
   /** Which version the object is of, since it takes up a new one a moment after the Worker does, and in which city it stands. It writes nothing. */
@@ -41,8 +41,18 @@ export class Company extends rim.Company {
       .catch((e) => console.error(JSON.stringify({ level: "error", msg: "what was due broke off, and is tried again", why: `${e}` })))
   }
 
+  /**
+   * For half a minute after another object has become the company, the door of the version before still sends some people to this one, and whatever they wrote here would be
+   * lost. So it hangs up, and they are asked to come again.
+   */
+  met() { const { id: { name } } = this.ctx, { OBJECT } = this.env; if (OBJECT && name && name !== OBJECT && !name.startsWith("put-back-")) throw new Error(ELSEWHERE) }
+
+  /** `itself` when it is this very object that is meant, whether it is the company or not yet. */
+  commanded(words, comes, itself) { if (!itself) this.met(); return super.commanded(words, comes) }
+
   /** An object that has no alarm at all, such as one that was put back from a copy, asks the program at once when the next one shall be. */
   async fetch(request) {
+    this.met()
     if (!this.minded) {
       this.minded = true
       if ((await this.ctx.storage.getAlarm()) === null) this.wakes(Date.now())

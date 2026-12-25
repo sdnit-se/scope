@@ -27,7 +27,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; free?: boolean; object?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
+type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; free?: boolean; object?: string; left?: string[]; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -168,9 +168,12 @@ const answers = async (revision: string, seconds: number) => {
 
 const signed = (what: string) => createHmac("sha256", company.secrets.SCOPE_SECRET!).update(`scope: ${what}`).digest("hex")
 /** What only whoever put the company there may ask, and in R2 what lies at `/hands/COPIES/KEY`. */
-const at_hands = async (path: string, ask: RequestInit = {}, at = company.address) => {
+const at_hands = async (path: string, ask: RequestInit = {}, at = company.address): Promise<Response> => {
   const got = await fetch(`${at}/hands${path}`, { ...ask, headers: { "x-gate": company.secrets.GATE ?? "", "x-hands": signed("hands") }, signal: AbortSignal.timeout(900_000) })
-  if (!got.ok) throw new Error(`${got.status} ${await got.text()}`)
+  // For half a minute some of those who ask are still met by the version before, which knows of another object, and one from before all this gives a page.
+  const said = got.ok ? "" : await got.text()
+  if (said === "elsewhere" || got.headers.get("content-type")?.startsWith("text/html")) { await Bun.sleep(2_000); return at_hands(path, ask, at) }
+  if (said || !got.ok) throw new Error(`${got.status} ${said}`)
   return got
 }
 /** Has something done at the company. */
@@ -232,14 +235,15 @@ const goes = async (held = false) => {
 /** The moment it has gone back, whoever was shut out since could come in again. What keeps them out lies here until it is done, so that if this breaks off the next one does it before anybody is let in. */
 const shut_again = async () => { say(await by_hand(["restored"], { comes: company.shut })); delete company.shut; keep(company) }
 /** Has everybody go to a company that has been put into an object of its own. */
-const moves = async (object: string) => { const was = company.object; company.object = object; keep(company); await goes(); return was }
+const moves = async (object: string) => { const was = company.object; if (was) (company.left ??= []).push(was); company.object = object; keep(company); await goes(); return was }
 /** Puts a copy into an object where nothing is yet, and gives how many rows and tables it has. */
 const put_back = async (copy: string, object: string) => { const counts: { table: string; rows: number }[] = JSON.parse(await by_hand(["put-back", copy], { object })); return `${counts.reduce((sum, one) => sum + one.rows, 0)} rows of ${counts.length} tables` }
 
 if (what === "anew") {
   if (!company.gated) stop(`${name} is no trial, and nothing empties a company.`)
-  const was = await moves(await nearest())
-  if (was) await by_hand(["emptied"], { object: was })
+  await moves(await nearest())
+  // Whoever is met by the version before is still told that this one is the company.
+  for (let n = 0; company.left?.length; n++) try { await by_hand(["emptied"], { object: company.left[0]! }); company.left.shift(); keep(company) } catch (e) { if (n > 20) throw e; await Bun.sleep(3_000) }
   say(`${name} is empty.`); process.exit()
 }
 
