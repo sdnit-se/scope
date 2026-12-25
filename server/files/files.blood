@@ -56,7 +56,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { sc
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases what somebody began to send more than a day ago and never finished.", tidy,
+        "files.tidy", "Erases what somebody began to send more than a day ago and never finished, and old logos.", tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -184,15 +184,17 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
 priv struct Of { kind: str }
 
 /// The kind of a record that the caller may put a file on, or take one from: whoever may change it, and each colleague
-/// on themselves.
-priv fn on_record(id: scope.Id) -> str needs { scope.Records } fails { scope.Refusal } {
+/// on themselves. What is on a record goes into the trash after it when somebody takes back that they made it.
+priv fn on_record(id: scope.Id, trashed: bool = false) -> str needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Of> = scope.known_one(sql"SELECT kind FROM record WHERE id = $id")?
     let kind = (found ?? fail scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")).kind
     if scope.Records.by().member == .Some(id) { return kind }
     if !scope.Records.kinds()?.any({ one => one.name == kind && one.may.contains("change") }) {
         fail scope.Refusal.new(.Forbidden, "Your role may not change what that file is on.")
     }
-    if seen(kind, [id])?.is_empty() { fail scope.Refusal.new(.Unknown, "The record is gone, or closed to you.") }
+    if seen(kind, [id])?.is_empty() && (!trashed || seen(kind, [id], true)?.is_empty()) {
+        fail scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")
+    }
     kind
 }
 
@@ -207,7 +209,7 @@ priv fn may_touch(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
         let on: Option<On> = scope.known_one(
             sql"SELECT \"on\" FROM file_all WHERE id = ${line.record} AND \"on\" IS NOT NULL"
         )?
-        if on is .Some(one) { let _ = on_record(one.on)? }
+        if on is .Some(one) { let _ = on_record(one.on, true)? }
     }
     bytes_go(gone)?
 }
@@ -249,7 +251,9 @@ priv struct Shown { file: Option<scope.Id> }
 
 /// Gives a record another picture, or none. The one before is gone for good. The first link to files that a kind has
 /// says which is its picture, and so a company's own kinds have one too, once somebody has added such a link to them.
-priv fn shows(kind: str, on: scope.Id, file: Option<scope.Id>) needs { scope.Records } fails { scope.Refusal } {
+priv fn shows(
+    kind: str, on: scope.Id, file: Option<scope.Id>, stays: bool = false
+) needs { scope.Records } fails { scope.Refusal } {
     let (before, change): (Option<Shown>, scope.Change) = if kind == "setting" {
         let logo: Option<Shown> = scope.known_one(sql"""
             SELECT (SELECT id FROM record WHERE uid = s.value ->> '$$') AS file FROM setting s WHERE s.id = $on
@@ -275,7 +279,9 @@ priv fn shows(kind: str, on: scope.Id, file: Option<scope.Id>) needs { scope.Rec
         let mine: Option<On> = scope.known_one(
             sql"SELECT \"on\" FROM file_all WHERE id = $gone AND \"on\" = $on AND picture"
         )?
-        if mine.is_some() { scope.Records.erase(gone)? }
+        if mine.is_none() { return }
+        if !stays { return scope.Records.erase(gone)? }
+        let _ = scope.Records.put([scope.Change { kind: "file", id: .Some(gone), trash: .Some(true) }])?
     }
 }
 
@@ -306,7 +312,9 @@ pub struct Seen { pub pictures: Vec<Picture>, pub rests: Vec<str> }
 /// What `find` answers for each kind, so nobody learns of a picture that is closed to them.
 priv fn pictures(ask: Pictures) -> Seen needs { scope.Records } fails { scope.Refusal } {
     if ask.of.len() > 2_000 { fail scope.Refusal.on("of", "At most 2,000 records at a time.") }
-    let there: Vec<Of> = scope.known(sql"SELECT DISTINCT kind FROM record WHERE uid IN ${scope.listed(["$one" for one in ask.of])}")?
+    let there: Vec<Of> = scope.known(
+        sql"SELECT DISTINCT kind FROM record WHERE uid IN ${scope.listed(["$one" for one in ask.of])}"
+    )?
     let (out, rests): (Vec<Picture>, Vec<str>) = ([], ["file"])
     for kind in scope.Records.kinds()? {
         if !there.any({ one => one.kind == kind.name }) { continue }
@@ -428,10 +436,11 @@ priv const MARK: str = "/images/scope/mark.svg"
 
 priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("unfinished-file")?
-    let ago = scope.moment_after(scope.moment(), "-1 day")
+    let (day, week) = (scope.moment_after(scope.moment(), "-1 day"), scope.moment_after(scope.moment(), "-7 days"))
     let left: Vec<Row> = scope.known(sql"""
-        SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act a ON a.id = r.made WHERE f.type IS NULL
-          AND a.at < $ago LIMIT 500
+        SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
+          LEFT JOIN act t ON t.id = f.trashed
+        WHERE f.type IS NULL AND m.at < $day OR m.why = 'logo' AND t.at < $week LIMIT 500
         """)?
     scope.Records.erase_all([one.id for one in left])?
     scope.Nothing {}

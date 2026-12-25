@@ -154,10 +154,13 @@ test "a file has the rights of its record on every road, and is gone with it" {
             assert finds(sven, "file", "{}", "rows.*.name")? == "Om dem.txt"
                 && fetched(sven, offer).bytes == b"Hemligt pris" && fetched(rut, offer).status == 404
             wrote(sven, [Change { kind: "file", id: .Some(offer), trash: .Some(false) }])?
+            // To undo that it was made takes back all of it: that Scope said on what it is is nobody else's change.
+            let made = Db.ask(sql"SELECT a.uid FROM record r JOIN act a ON a.id = r.made WHERE r.uid = ${"$offer"}")?
+            assert undone(sven, made)? == "done" && finds(sven, "file", "{}", "rows.*.name")? == "Om dem.txt"
             let _ = tried(olga, "erase", Erase { id: deal })?
             assert stands_where("$offer")? == "erased.uid job.input" && Outside.part(offer, 0)? == b"Hemligt pris"
             // The bytes go as soon as the erasing has stayed.
-            scope_does("files.gone", scope.files.Gone { files: [offer, new_id()] })?
+            assert worked_off()? == 1
             assert (try Outside.part(offer, 0)).is_err() && fetched(rut, logo).bytes == b"Bra folk"
             // What nobody finished goes after a day.
             scope_does("files.tidy", Nothing {})?
@@ -247,6 +250,12 @@ test "a person, a colleague and the company have one picture each, and the one b
                     ).head.contains("max-age=3600,")
             let _ = tried(olga, "picture.drop", scope.files.DropPicture { of: setting })?
             assert come(nobody, "logo.get", ask).status == 302
+            // Whoever made a person does not throw them away with a picture that somebody else has given them.
+            let person = new_id()
+            let made = called(sven, "change", these_changes([Change.make("person", person, [to("given", "Åsa")])]))?
+            let face = sent_in(olga, "asa.gif", std.bytes.of_str("GIF89a asa"))?
+            let _ = tried(olga, "file.done", done_with(face, person, 10, true))?
+            assert undone(sven, at(made, "id"))?.starts_with("moved")
         }
     }
 }
@@ -257,22 +266,19 @@ priv const ICON: str = "<link href=\"img/big.gif?a=1&amp;b=2\" rel=\"apple-touch
 test "companies' logos come from their own websites, once for each address" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let olga = olga()?
-            wrote(
-                olga,
-                [
-                    Change.make("company", new_id(), [to("name", "Fjäll"), to("domain", "https://www.Fjall.test/om")]),
-                    Change.make("company", new_id(), [to("name", "Inget"), to("domain", "inget.test")]),
-                    Change.make("company", new_id(), [to("name", "Utan")]),
-                ]
-            )?
+            let sven = hired("Sven", ["seller"])?
+            let both = called(sven, "change", these_changes([
+                Change.make("company", new_id(), [to("name", "Fjäll"), to("domain", "https://www.Fjall.test/om")]),
+                Change.make("company", new_id(), [to("name", "Inget"), to("domain", "inget.test")]),
+                Change.make("company", new_id(), [to("name", "Utan")]),
+            ]))?
             // Whoever writes an address leaves the question for it, one for all that are written at once.
             assert Db.ask(sql"""
                 SELECT count(*) FROM job WHERE does = 'logos.fetch' AND every IS NULL
                   AND json_array_length(input, '$$.companies') = 2
                 """)? == "1"
             // This stood there before anybody looked at what a web address is.
-            wrote(olga, [Change.make("company", new_id(), [to("name", "Här inne")])])?
+            wrote(sven, [Change.make("company", new_id(), [to("name", "Här inne")])])?
             let _ = Db.ask(sql"UPDATE company_all SET domain = '127.0.0.1' WHERE name = 'Här inne'")?
             Posted.answers(
                 "fjall.test/",
@@ -281,6 +287,7 @@ test "companies' logos come from their own websites, once for each address" {
             )
             Posted.answers("fjall.test/img/big.gif", 200, "GIF89a big")
             Posted.answers("inget.test/", 200, "<html>")
+            assert worked_off()? == 1
             scope_does("logos.fetch", Nothing {})?
             assert Db.ask(sql"""
                 SELECT group_concat(name || ' ' || (logo IS NOT NULL) || ' ' || logo_of, ', ') FROM (SELECT *
@@ -290,13 +297,41 @@ test "companies' logos come from their own websites, once for each address" {
             assert posted.any({ one => one.contains("https://fjall.test/img/big.gif?a=1&b=2") })
                 && !posted.any({ one => one.contains("127.0.0.1") })
             assert fetched(
-                olga,
+                sven,
                 uuid(finds(
-                    olga, "company", r#"{"fields":["logo"],"where":{"field":"name","is":"Fjäll"}}"#, "rows.0.logo.id"
+                    sven, "company", r#"{"fields":["logo"],"where":{"field":"name","is":"Fjäll"}}"#, "rows.0.logo.id"
                 )?)?
             ).bytes == b"GIF89a big"
             scope_does("logos.fetch", Nothing {})?
             assert Posted.posted().len() == posted.len()
+            // Whoever corrects an address and takes that back has the address as it was, and the logo that belongs to
+            // it.
+            let which = r#"{"fields":["domain","logo"],"where":{"field":"name","is":"Fjäll"}}"#
+            let fjall = uuid(finds(sven, "company", which, "rows.0.id")?)?
+            Posted.answers("berg.test/", 200, "<link rel=icon href=/berg.gif>")
+            Posted.answers("berg.test/berg.gif", 200, "GIF89a berg")
+            let changed = called(
+                sven, "change", these_changes([Change.to("company", fjall, [to("domain", "berg.test")])])
+            )?
+            assert worked_off()? > 0
+            assert fetched(sven, uuid(finds(sven, "company", which, "rows.0.logo.id")?)?).bytes == b"GIF89a berg"
+            assert undone(sven, at(changed, "id"))? == "done"
+                && finds(sven, "company", which, "rows.0.domain")? == "fjall.test"
+            assert fetched(sven, uuid(finds(sven, "company", which, "rows.0.logo.id")?)?).bytes == b"GIF89a big"
+            // What came by itself does not keep anybody from taking back what they brought in.
+            assert undone(sven, at(both, "id"))? == "done"
+            assert Db.ask(sql"SELECT group_concat(name, ', ') FROM company")? == "Här inne"
+            // One that was replaced can be had back for a week.
+            let berg = new_id()
+            wrote(sven, [Change.make("company", berg, [to("name", "Berg"), to("domain", "berg.test")])])?
+            assert worked_off()? > 0
+            wrote(sven, [Change.to("company", berg, [to("domain", "dal.test")])])?
+            assert worked_off()? > 0 && finds(sven, "file", "{}", "rows")? == "[]"
+            scope_does("files.tidy", Nothing {})?
+            assert finds(sven, "file", r#"{"trashed":true}"#, "rows.*.name")?.contains("berg.test")
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-8 days")}")?
+            scope_does("files.tidy", Nothing {})?
+            assert finds(sven, "file", r#"{"trashed":true}"#, "rows")? == "[]"
         }
     }
 }
