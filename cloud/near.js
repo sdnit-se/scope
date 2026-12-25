@@ -3,6 +3,9 @@
 
 const said = (status, body = null) => new Response(body, { status })
 
+/** So many are copied side by side. */
+const AT_ONCE = 12
+
 /** All keys that begin with this, with how large each is. */
 export const listed = async (bucket, prefix) => {
   const all = []
@@ -33,9 +36,11 @@ export const near = async ({ env, ctx }, method, url, headers, body) => {
     }
     case "LIST": return Response.json(await listed(bucket, key))
     case "COPY": {
-      const to = new URL(headers.find(([name]) => name === "to")[1]), it = await bucket.get(key)
-      if (!it) return said(404)
-      await env[to.host].put(decodeURIComponent(to.pathname.slice(1)), it.body)
+      const to = new URL(headers.find(([name]) => name === "to")[1]), other = decodeURIComponent(to.pathname.slice(1)), one = async (rest) => { const it = await bucket.get(key + rest); if (it) await env[to.host].put(other + rest, it.body); return !!it }
+      if (!body?.length) return said((await one("")) ? 204 : 404)
+      // Many at once stand in the body, by what comes after the beginning that both addresses have. One that has gone meanwhile need not come along.
+      const rests = JSON.parse(new TextDecoder().decode(body))
+      await Promise.all(Array.from({ length: AT_ONCE }, async () => { for (let rest; (rest = rests.pop()) !== undefined; ) await one(rest) }))
       return said(204)
     }
     default: {

@@ -343,16 +343,26 @@ priv fn read_through(round: Round) needs { host.Web, host.Crypto, host.Settings 
 priv fn files_copied(now: i64) -> u64 needs { host.Web } fails { host.Refused } {
     let here = keys("r2://FILES/")?
     let to_do = due_to_files(here, [one[6..].clone() for one in keys("r2://COPIES/files/")?], keys("r2://COPIES/gone/")?, now)
-    for one in to_do.comes { let _ = asks("COPY", "r2://FILES/$one", [("to", "r2://COPIES/files/$one")], [])? }
+    all_copied("r2://FILES/", "r2://COPIES/files/", to_do.comes)?
     for one in to_do.marks { let _ = asks("PUT", "r2://COPIES/$one", [], [])? }
     if !to_do.goes.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(to_do.goes)))? }
     here.len()
 }
 
+/// These, by what comes after both beginnings, some hundred at a time.
+priv fn all_copied(from: str, to: str, all: Vec<str>) needs { host.Web } fails { host.Refused } {
+    let at = 0u64
+    while at < all.len() {
+        let end = std.num.min(at + 200, all.len())
+        let _ = asks("COPY", from, [("to", to.clone())], std.bytes.of_str(std.json.encode(std.slice.to_vec(all[at..end]))))?
+        at = end
+    }
+}
+
 /// Every file that is gone and still among the copies, back to where files lie. Whoever was erased is erased again after this, and their files with them.
 priv fn files_back() -> u64 needs { host.Web } fails { host.Refused } {
     let marks = keys("r2://COPIES/gone/")?
-    for one in marks { let _ = asks("COPY", "r2://COPIES/files/${marked(one).1}", [("to", "r2://FILES/${marked(one).1}")], [])? }
+    all_copied("r2://COPIES/files/", "r2://FILES/", [marked(one).1.clone() for one in marks])?
     if !marks.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(marks)))? }
     marks.len()
 }

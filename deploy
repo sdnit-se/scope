@@ -321,7 +321,26 @@ if (what === "look") {
   process.exit(ill.length ? 1 : 0)
 }
 if (what === "copies") { for (const { name, size } of await copies()) console.log(`${name}  ${size}`); process.exit() }
-if (what === "copy") { const start = performance.now(), copy = await by_hand(["copy"]); say(`${copy} is made, ${(await copies()).find((one) => one.name === copy)?.size}, has been put back in an object of its own${company.abroad ? ", and lies at Amazon too" : ""}, after ${Math.round((performance.now() - start) / 1000)} s.`); process.exit() }
+/** Has a copy made, and asks how it stands until it is over. The first one has to take all files along, which takes longer than any line is held open. */
+const copy_made = async () => {
+  type Last = { begun: number; whole: number | null; tried: number | null; trouble: string | null }
+  const since = Date.now() - 5_000, start = performance.now()
+  let made: string | undefined, broke: Error | undefined, told = false
+  const asked = by_hand(["copy"]).then((name) => { made = name }, (e) => { broke = e })
+  for (;;) {
+    await Promise.race([asked, Bun.sleep(3_000)])
+    if (made) return made
+    // Only what the program itself says ends it. A line that broke says nothing of the copy.
+    if (broke && /^copy: [45]\d\d /.test(broke.message)) throw broke
+    if (broke) await Bun.sleep(3_000)
+    const { copy } = (await by_hand(["look"]).then(JSON.parse, () => ({}))) as { copy?: Last }
+    if (!copy || copy.begun < since) { if (broke) throw broke; continue }
+    if (copy.whole && copy.whole >= copy.begun && !told) { told = true; say(`it is whole after ${Math.round((performance.now() - start) / 1000)} s, and its files follow. Nobody waits for that`) }
+    if (broke && copy.trouble) throw new Error(copy.trouble)
+    if (broke && copy.tried && copy.tried >= copy.begun) return (await copies())[0]!.name
+  }
+}
+if (what === "copy") { const start = performance.now(), copy = await copy_made(); say(`${copy} is made, ${(await copies()).find((one) => one.name === copy)?.size}, has been put back in an object of its own${company.abroad ? ", and lies at Amazon too" : ""}, after ${Math.round((performance.now() - start) / 1000)} s.`); process.exit() }
 if (what === "sums") { for (const { table, rows, sum } of JSON.parse(await by_hand(["sums"], words[0] ? { object: words[0] } : {}))) console.log(`${table}\t${rows}\t${sum}`); process.exit() }
 if (what === "in") {
   const who = words[0] ?? stop("Say who, by the address that they have in Scope."), until = Date.now() + Number(words[1] ?? 1) * 3_600_000

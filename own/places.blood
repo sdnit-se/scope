@@ -50,7 +50,13 @@ priv fn kept_there(ask: host.Request, folder: str, key: str) -> host.Response ne
             let to = [one.1.clone() for one in ask.head if one.0 == "to"]
             let two = to[0][5..].split_once("/") catch { NotFound => return answers(404) }
             let (.Some(other), .Some(name)) = (folder_of(two.before), key_in(two.after)) else { return answers(501) }
-            put(other, name, std.sys.Fs.read("$folder/$key")?)?
+            if ask.body.is_empty() { put(other, name, std.sys.Fs.read("$folder/$key")?)?; return answers(204) }
+            // Many at once stand in the body, by what comes after the beginning that both addresses have. One that has gone meanwhile need not come along.
+            let rests: Vec<str> = std.json.decode_bytes(ask.body) ?? []
+            for rest in rests {
+                let (.Some(from), .Some(there)) = (key_in("$key$rest"), key_in("$name$rest")) else { return answers(501) }
+                if std.sys.Fs.exists("$folder/$from")? { put(other, there, std.sys.Fs.read("$folder/$from")?)? }
+            }
             answers(204)
         },
         _ => answers(200, std.sys.Fs.read("$folder/$key")?),

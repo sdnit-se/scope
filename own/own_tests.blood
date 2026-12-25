@@ -159,6 +159,8 @@ test "what lies beside the database is reached by the same words as at Cloudflar
         assert to_it("LIST", "r2://FILES/a/").1 == r#"[{"key":"a/0","size":3},{"key":"a/1","size":3}]"# && to_it("LIST", "r2://COPIES/db/") == (200, "[]")
         let copy = near(host.Request { method: "COPY", url: "r2://FILES/a/0", head: [("to", "r2://COPIES/files/a/0")], body: [], seconds: 1 })
         assert copy.status == 204 && to_it("GET", "r2://COPIES/files/a/0") == (200, "one")
+        let many = near(host.Request { method: "COPY", url: "r2://FILES/", head: [("to", "r2://COPIES/files/")], body: std.bytes.of_str(r#"["a/1","ab/0","gone/0"]"#), seconds: 1 })
+        assert many.status == 204 && to_it("GET", "r2://COPIES/files/a/1") == (200, "two") && to_it("GET", "r2://COPIES/files/ab/0") == (200, "x")
         assert to_it("DELETE", "r2://FILES/a/", r#"["a/0","a/1","../../nothing"]"#).0 == 204 && to_it("LIST", "r2://FILES/").1.contains("ab/0")
         for key in ["../out", "%2e%2e/out", "a/../../out", "/etc/passwd"] { assert to_it("PUT", "r2://FILES/$key", "x").0 == 501 }
         assert to_it("POST", "object://company/", "[]").0 == 403

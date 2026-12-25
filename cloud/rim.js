@@ -9,6 +9,8 @@ const reads = new TextDecoder(), writes = new TextEncoder()
 const NOTHING = -1, REFUSED = -2
 const NULL = 0, WHOLE = 1, REAL = 2, TEXT = 3, BYTES = 4
 const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, BEGUN = 7, KNOWS = 8
+/** So long, in milliseconds, others wait for whoever has the object alone, and no longer: a copy is made anew tomorrow, and people work now. */
+const MOST_ALONE = 60_000
 const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3, ALONE = 4, GOES_ON = 5
 const none = new Uint8Array()
 const BROKEN = { code: "broken", sentence: "Something went wrong on the server. It has been logged." }
@@ -185,14 +187,22 @@ export class Company extends DurableObject {
   // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction. One that has to be alone
   // keeps all others waiting until it wants something for which it has not, or has ended.
   async done(kind, body) {
-    let ends, job
+    let ends, mine, job
     // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
     if (this.due === undefined) { const due = await this.ctx.storage.getAlarm(); this.due ??= due ?? 0 }
     // The object has just begun, so whatever was outside when it ended never comes back.
     if (!this.begun) { this.begun = true; this.whole(BEGUN, none) }
     try {
       for (;;) {
-        while (this.alone && !ends) await this.alone
+        while (this.alone && !ends) {
+          const theirs = this.alone
+          if (await Promise.race([theirs, scheduler.wait(MOST_ALONE).then(() => true)]) && this.alone === theirs) {
+            this.alone = undefined
+            console.error(JSON.stringify({ level: "error", msg: "somebody had the object alone for too long, and the others go on" }))
+          }
+        }
+        // It took too long, and what it had read may be of another moment than what it would read now.
+        if (ends && this.alone !== mine) { ends(); ends = undefined; kind = BROKE_OFF; body = joined(job.length, job) }
         let answer
         try { answer = this.whole(kind, body) } catch (e) {
           // When it breaks off halfway through something, it is told so once, writes that down, and nothing waits for what will not end.
@@ -201,7 +211,7 @@ export class Company extends DurableObject {
           continue
         }
         if (![GOES_OUTSIDE, ALONE, GOES_ON].includes(answer[0])) return answer
-        if (answer[0] === ALONE) this.alone ??= new Promise((go) => { ends = go })
+        if (answer[0] === ALONE) this.alone ??= mine = new Promise((go) => { ends = () => go(false) })
         // What it wants done outside without being alone, nobody has to wait for: the files of a copy take half an hour when it is the first.
         else if (answer[0] === GOES_OUTSIDE && ends) { this.alone = undefined; ends(); ends = undefined }
         job = answer.subarray(7)
@@ -211,7 +221,7 @@ export class Company extends DurableObject {
         try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
         body = joined(job.length, job, got)
       }
-    } finally { if (ends) { this.alone = undefined; ends() } }
+    } finally { if (ends) { if (this.alone === mine) this.alone = undefined; ends() } }
   }
 
   // Sets the one alarm, or none with 0. Each that is set costs a row written, and the program says after nearly every errand when it wants to be woken, so the same moment is
