@@ -100,6 +100,14 @@ export const takenAway = (all: Entry[]) => {
   return { id: one?.id, ids: one?.takes_away ?? [] };
 };
 
+/** The menu's lines by their place. Two may have the same one, and stand by their ids then, so that no menu is otherwise tomorrow than today. */
+export const inPlace = (all: Entry[]): Entry[] =>
+  all.toSorted(
+    (a, b) =>
+      (a.place ?? Number.MAX_VALUE) - (b.place ?? Number.MAX_VALUE) ||
+      (a.id < b.id ? -1 : 1),
+  );
+
 /** The menu. Until a company has arranged one it is the kinds there are. */
 export const entries = (kinds: Kind[], all: Entry[]): NavigationMenuItem[] => [
   ...(all.some(({ member }) => !member)

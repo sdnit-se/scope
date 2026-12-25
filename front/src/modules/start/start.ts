@@ -16,6 +16,7 @@ import { pagesState } from '@/records/page/pages';
 import {
   entries,
   type Entry,
+  inPlace,
   type Page,
   takenAway,
   type View,
@@ -180,6 +181,6 @@ export const start = () => {
   watch(QUESTIONS.members, ({ rows }) => ({ members: rows }));
   watch(QUESTIONS.views, ({ rows }) => ({ views: rows }));
   watch(QUESTIONS.pages, ({ rows }) => ({ pages: rows }));
-  watch(QUESTIONS.entries, ({ rows }) => ({ entries: rows }));
+  watch(QUESTIONS.entries, ({ rows }) => ({ entries: inPlace(rows) }));
   haveAsked();
 };
