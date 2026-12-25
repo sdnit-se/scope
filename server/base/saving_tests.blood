@@ -124,7 +124,10 @@ priv struct Office {
     went: Map<str, u64> = Map.new(),
 }
 
-priv fn last_of(table: str) -> i64 needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT coalesce(max(id), 0) FROM ${sql.ident(table)}")?)? }
+/// The number of what was written last, and of the last act.
+priv fn last_number() -> i64 needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT max((SELECT coalesce(max(id), 0) FROM record), (SELECT coalesce(max(id), 0) FROM change))")?)? }
+
+priv fn last_act() -> i64 needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT coalesce(max(id), 0) FROM act")?)? }
 
 /// The answer of one operation.
 priv fn Office.asks<I: std.Json>(o: Office, by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { value_at(decoded(as_a_call({ => try done(o.book, Call { steps: [step(does, input)] }, by) })?)?, "answers.0") }
@@ -248,7 +251,7 @@ priv fn Office.goes_on(mut o: Office) needs { Db, Vault, Outside } fails { Refus
         let id = call.id ?? fail Refusal.broken()
         // Whether something that it wrote is another value now, or somebody else has written there since. Of what it made that goes for every field.
         let hands: Vec<str> = [Db.ask(sql"SELECT name FROM record WHERE uid = ${"${one ?? id}"}")? for one in [o.people[whose].member, o.people[who].member]]
-        let all = lines(Actor.scope(), sql"true", 1_000_000)?
+        let all = lines(Actor.scope(), Stretch {}, 1_000_000)?
         let (new, wrote): (Set<str>, Map<str, str>) = (Set.new(), Map.new())
         for line in all { if line.call == .Some(id) {
             if line.was.is_none() { let _ = new.insert("${line.id}") }
@@ -284,9 +287,9 @@ priv fn Office.goes_on(mut o: Office) needs { Db, Vault, Outside } fails { Refus
         // An answer that was lost on the way, so it is sent again.
         if o.done.len() == o.forgot { return }
         let (whose, call) = o.done[o.forgot + o.dice.throw(o.done.len() - o.forgot)].clone()
-        let before = Db.ask(sql"SELECT max(id) FROM change")?
+        let before = last_number()?
         let again = try as_a_call({ => try done(o.book, call, o.people[whose]) })
-        assert again.is_ok() && Db.ask(sql"SELECT max(id) FROM change")? == before
+        assert again.is_ok() && last_number()? == before
     } else {
         if o.dice.throw(5) == 0 {
             let _ = o.does(0, "erase", step("erase", Erase { id: o.pick("") ?? return }))?
@@ -331,7 +334,7 @@ priv struct ALineOfIt { record: i64, was: Option<std.json.Value> }
 /// is kept by the test, so that history is not asked whether it agrees with itself.
 priv fn history_leads_back(before: Map<str, str>, after: i64) needs { Db } fails { Refusal } {
     let there = everything()?
-    for line in rows<ALineOfIt>(sql"SELECT record, was FROM change WHERE id > $after ORDER BY id DESC")? {
+    for line in rows<ALineOfIt>(sql"SELECT record, was FROM (${written_in(Stretch { after: after.to_u64() })}) ORDER BY id DESC")? {
         let .Some(was) = line.was else {
             for place in [one.clone() for one in there.keys_view()] { if place.starts_with("${line.record} ") { let _ = there.remove(place) } }
             continue
@@ -440,7 +443,7 @@ priv fn Office.opens(mut o: Office) needs { Db, Vault, Outside } fails { Refusal
 
 /// Every answer that is another one now rests on something that has changed since line `after`, so its screen has heard of it.
 priv fn Office.screens_hold(mut o: Office, after: i64, act: i64) needs { Db, Vault, Outside } fails { Refusal } {
-    let kinds = decoded<Vec<str>>(Db.ask(sql"SELECT json_group_array(DISTINCT kind) FROM (SELECT r.kind FROM change c JOIN record r ON r.id = c.record WHERE c.id > $after UNION SELECT kind FROM erased WHERE act > $act)")?)?
+    let kinds = decoded<Vec<str>>(Db.ask(sql"SELECT json_group_array(DISTINCT kind) FROM (SELECT r.kind FROM (${written_in(Stretch { after: after.to_u64() })}) c JOIN record r ON r.id = c.record UNION SELECT kind FROM erased WHERE act > $act)")?)?
     if kinds.contains("field") { o.shown = []; return }
     for i in 0..o.shown.len() {
         let now = value_at(decoded(as_a_call({ => try done(o.book, Call { steps: [o.shown[i].step.clone()] }, o.people[o.shown[i].who]) })?)?, "answers.0")
@@ -461,12 +464,12 @@ test "whatever several people do in any order, history, tables, lists and totals
         provide { Trying } {
             provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
                 let o = Office { book: whole_book()?, dice: Dice { seed }, people: [olga()?, hired("Sven", ["seller"])?, hired("Tove", ["seller"])?] }
-                let (start, first) = (everything()?, last_of("change")?)
+                let (start, first) = (everything()?, last_number()?)
                 for i in 1..=steps {
                     try {
                         if i == steps / 2 { o.sleeps()? }
                         if i % 3 == 0 { o.opens()? }
-                        let (before, after, act) = (everything()?, last_of("change")?, last_of("act")?)
+                        let (before, after, act) = (everything()?, last_number()?, last_act()?)
                         o.goes_on()?
                         history_leads_back(before, after)?
                         o.screens_hold(after, act)?

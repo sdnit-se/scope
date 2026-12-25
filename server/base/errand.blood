@@ -159,8 +159,8 @@ priv fn touched_since(head: str) -> str needs { Db } fails { Refusal } {
     if ago > AGO || ago < 0 { return "*" }
     // A line is there a moment after its page began to count.
     let since = moment_after(Db.now(), "-${ago / 1000 + 1} seconds")
+    let act = act_before(since)?
     Db.ask(sql"""
-        SELECT group_concat(kind, ' ') FROM (SELECT r.kind FROM act a JOIN change c ON c.act = a.id JOIN record r ON r.id = c.record WHERE a.at > $since
-          UNION SELECT e.kind FROM act a JOIN erased e ON e.act = a.id WHERE a.at > $since)
+        SELECT group_concat(kind, ' ') FROM (SELECT r.kind FROM (${written_in(Stretch { after: ((act + 1) * ROOM).to_u64() })}) c JOIN record r ON r.id = c.record UNION SELECT kind FROM erased WHERE act > $act)
         """)?
 }

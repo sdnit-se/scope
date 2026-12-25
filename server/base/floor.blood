@@ -10,17 +10,16 @@ priv const FLOOR: str = """
     CREATE TABLE act (id INTEGER PRIMARY KEY, uid TEXT UNIQUE, at TEXT NOT NULL, by INTEGER, via TEXT, why TEXT, acted INTEGER NOT NULL DEFAULT 0, call INTEGER REFERENCES act, whole TEXT, stays TEXT) STRICT;
     CREATE INDEX act_call ON act (call) WHERE call IS NOT NULL;
     CREATE INDEX act_whole ON act (whole) WHERE whole IS NOT NULL;
-    CREATE INDEX act_at ON act (at);
-    -- Everything that is true of a record whatever its kind. A number is never given twice, or an old line of history would show somebody else. `name` is what
+    -- Everything that is true of a record whatever its kind. The number says which act made it: a million and some for each act, in one count with the
+    -- lines that it wrote. So it is never given twice, and the order of numbers is that of writing. `name` is what
     -- it is called, and nothing when its rows are somebody's own or are seen with another record. `trashed` is the act that threw it away, or 0. It stands in the table of
     -- each kind too, and is not NULL, since SQLite looks after its own foreign keys with whole indexes alone.
-    CREATE TABLE record (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT, made INTEGER NOT NULL REFERENCES act, changed INTEGER NOT NULL REFERENCES act, trashed INTEGER NOT NULL DEFAULT 0) STRICT;
+    CREATE TABLE record (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, name TEXT, made INTEGER NOT NULL GENERATED ALWAYS AS (id / 1048576) VIRTUAL REFERENCES act, changed INTEGER NOT NULL REFERENCES act, trashed INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE INDEX record_changed ON record (kind, changed);
     CREATE INDEX record_name ON record (kind, NAME_KEY, id);
-    -- What stood there before. What came instead is what the next line about that field has, or what stands there now. A new record has a line with nothing.
-    CREATE TABLE change (id INTEGER PRIMARY KEY, act INTEGER NOT NULL REFERENCES act, record INTEGER NOT NULL REFERENCES record ON DELETE CASCADE, was TEXT) STRICT;
+    -- What stood there before. What came instead is what the next line about that field has, or what stands there now. That a record was made has no line.
+    CREATE TABLE change (id INTEGER PRIMARY KEY, act INTEGER NOT NULL GENERATED ALWAYS AS (id / 1048576) VIRTUAL REFERENCES act, record INTEGER NOT NULL REFERENCES record ON DELETE CASCADE, was TEXT NOT NULL CHECK (json_valid(was))) STRICT;
     CREATE INDEX change_record ON change (record);
-    CREATE INDEX change_act ON change (act);
     -- What is gone for good, so that it stays so when a backup from before is put back.
     CREATE TABLE erased (uid TEXT PRIMARY KEY, kind TEXT NOT NULL, act INTEGER NOT NULL) STRICT, WITHOUT ROWID;
     -- For a page that comes back, which asks what has been touched meanwhile.

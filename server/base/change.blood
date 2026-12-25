@@ -35,16 +35,49 @@ pub struct Money { pub amount: std.json.Number, pub currency: str }
 @derive(Copy)
 priv struct Act { id: i64, scope: bool }
 
-/// The act that this is written in: one for the call, and one beside it for each reason that Scope has of its own. What a job does is a part of the call that left it.
-priv fn act_of(w: Work) -> Act needs { Db } fails { Refusal } {
-    let by = sql"(SELECT id FROM record WHERE uid = ${if w.by.member is .Some(id) { "$id" } else { "" }})"
-    let first = Db.ask(sql"SELECT id FROM act WHERE uid = ${"${w.call}"}")?
-    if first.is_empty() { first = Db.ask(sql"INSERT INTO act (uid, at, by, via, whole) VALUES (${"${w.call}"}, :now, $by, ${w.by.via}, ${if w.whole is .Some(id) { sql"${"$id"}" } else { sql"(SELECT a.uid FROM job j JOIN act a ON a.id = j.act WHERE j.uid = ${"${w.call}"})" }}) RETURNING id")? }
-    if w.rule.is_none() { return Act { id: decoded(first)?, scope: false } }
-    let n: i64 = decoded(first)?
-    let beside = Db.ask(sql"SELECT max(id) FROM act WHERE call = $n AND why = ${w.rule} AND acted = ${w.acted}")?
-    if beside.is_empty() { beside = Db.ask(sql"INSERT INTO act (at, by, via, why, acted, call) VALUES (:now, $by, ${w.by.via}, ${w.rule}, ${w.acted}, $n) RETURNING id")? }
-    Act { id: decoded(beside)?, scope: true }
+/// The act of the whole call, and whether it is new. What a job does is a part of the call that left it.
+priv fn call_noted(w: Work) -> (i64, bool) needs { Db } fails { Refusal } {
+    let there = Db.ask(sql"SELECT id FROM act WHERE uid = ${"${w.call}"}")?
+    if !there.is_empty() { return (decoded(there)?, false) }
+    let whole = if w.whole is .Some(id) { sql"${"$id"}" } else { sql"(SELECT a.uid FROM job j JOIN act a ON a.id = j.act WHERE j.uid = ${"${w.call}"})" }
+    (decoded(Db.ask(sql"INSERT INTO act (uid, at, by, via, whole) VALUES (${"${w.call}"}, :now, ${it(w.by.member)}, ${w.by.via}, $whole) RETURNING id")?)?, true)
+}
+
+/// The same while the call is at work, which others of its acts lead to. It is there already in the second part of a call that reached outside in between, and nothing more is written in it then.
+priv fn call_act(w: Work) -> i64 needs { Db, Working } fails { Refusal } {
+    if Working.pen() is .Some(pen) { return pen.call }
+    let (call, new) = call_noted(w)?
+    if new { Working.takes(Pen { call, act: call, rule: .None, acted: false }) }
+    call
+}
+
+/// The last act that was over at a moment. Acts stand in the order of time, so it is found from the end, and needs no index.
+priv fn act_before(at: str) -> i64 needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT coalesce((SELECT id FROM act WHERE at <= $at ORDER BY id DESC LIMIT 1), 0)")?)? }
+
+/// The act that this is written in. What one hand writes in one go is one act, and when another has written in between, the first begins a new one: so whatever was written later has a
+/// higher number.
+priv fn act_of(w: Work) -> Act needs { Db, Working } fails { Refusal } {
+    let (call, scope) = (call_act(w)?, w.rule.is_some())
+    if Working.pen() is .Some(pen) && pen.rule == w.rule && pen.acted == w.acted { return Act { id: pen.act, scope } }
+    let act: i64 = decoded(Db.ask(sql"INSERT INTO act (at, by, via, why, acted, call) VALUES (:now, ${it(w.by.member)}, ${w.by.via}, ${w.rule}, ${w.acted}, $call) RETURNING id")?)?
+    Working.takes(Pen { call, act, rule: w.rule.clone(), acted: w.acted })
+    Act { id: act, scope }
+}
+
+/// How many records and lines there is room for in one act. The number of each says which act it was, and none is ever given twice, since acts are never erased.
+pub const ROOM: i64 = 1_048_576
+
+priv fn next_number(act: Act) -> i64 needs { Working } fails { Refusal } {
+    let nr = Working.counted()
+    if nr >= ROOM { fail Refusal.new(.Invalid, "That is too much for one call. Do it in parts.") }
+    act.id * ROOM + nr
+}
+
+/// One more line of history: what stood there before.
+priv fn line_written(act: Act, record: i64, was: std.json.Value) -> u64 needs { Db, Working } fails { Refusal } {
+    let n = next_number(act)?
+    let _ = Db.ask(sql"INSERT INTO change (id, record, was) VALUES ($n, $record, ${std.json.encode(was)})")?
+    n.to_u64()
 }
 
 priv fn written(w: Work, changes: Vec<Change>) -> u64 needs { Db, Vault, Working } fails { Refusal } {
@@ -116,16 +149,16 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
         if field.one { alone(kind, field, id, value)? }
         linked(w, field, value)?
     }
-    let record: i64 = decoded(Db.ask(sql"INSERT INTO record (uid, kind, made, changed) VALUES (${"$id"}, ${kind.name}, ${act.id}, ${act.id}) RETURNING id")?)?
+    let record = next_number(act)?
+    let _ = Db.ask(sql"INSERT INTO record (id, uid, kind, changed) VALUES ($record, ${"$id"}, ${kind.name}, ${act.id})")?
     put(kind, record, set, true)?
     if change.trash == .Some(true) { kind.needs("trash")?; thrown(kind, record, act.id)? }
-    let n: u64 = if w.untold { 0 } else { decoded(Db.ask(sql"INSERT INTO change (act, record) VALUES (${act.id}, $record) RETURNING id")?)? }
     kept_beside(kind, record, .None)?
     seen_after(kind, record)?
     let now = std.json.object()
     for (name, value) in set { if value != "null" { now.push(name, if kind.field(name)?.holds is .Secret { .Bool { value: true } } else { decoded(value)? }) } }
     if change.trash == .Some(true) { now.push("trashed_at", .Str { value: Db.now() }) }
-    Working.wrote(Done { n, kind: kind.name.clone(), record: id, was: .None, now: .Some(now.finish()), rule: w.rule.clone() })
+    Working.wrote(Done { n: record.to_u64(), kind: kind.name.clone(), record: id, was: .None, now: .Some(now.finish()), rule: w.rule.clone() })
 }
 
 /// Into the trash with the act that did it, or back out with 0.
@@ -358,7 +391,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         let was: std.json.Value = decoded(json_of_row(whole, [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()], id)?)?
         let _ = Db.ask(sql"INSERT INTO erased (uid, kind, act) VALUES (${"$id"}, $kind, ${act.id}) ON CONFLICT (uid) DO NOTHING")?
         // What was asked and answered names it too, and what was still to be done about it is not done. The call's act stays, so nothing is done twice.
-        let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM change c JOIN act a ON a.id = c.act WHERE c.record = $id)")?
+        let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM (SELECT act FROM change WHERE record = $id UNION SELECT made FROM record WHERE id = $id) x JOIN act a ON a.id = x.act)")?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.fill' AND instr(input, ${"$id"}) > 0")?
         let _ = Db.ask(sql"DELETE FROM search WHERE rowid = $id")?
         Working.wrote(Done { n: 0, kind, record: id, was: .Some(was), now: .Some(std.json.decode("{\"erased\":true}") ?? .Null), rule: w.rule.clone() })

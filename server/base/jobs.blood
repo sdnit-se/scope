@@ -7,11 +7,11 @@ priv const TRIES: u64 = 8
 priv const AWAY_TRIES: u64 = 80
 
 /// Leaves an operation to be done. The same `why` never leaves it twice.
-priv fn left(w: Work, does: str, input: str, why: str, when: Option<str>, about: Option<Id> = .None) needs { Db, Vault } fails { Refusal } {
+priv fn left(w: Work, does: str, input: str, why: str, when: Option<str>, about: Option<Id> = .None) needs { Db, Vault, Working } fails { Refusal } {
     if !w.leaves.contains(" $does ") { fail Refusal.new(.Broken, "$does cannot be left to be done: there is no such operation, or it changes and sends nothing.") }
     let uid = "${id_of(why)}"
     if !Db.ask(sql"SELECT 1 FROM job WHERE uid = $uid UNION ALL SELECT 1 FROM act WHERE uid = $uid")?.is_empty() { return }
-    let act = act_of(Work { rule: .None, ..w.clone() })?.id
+    let act = call_act(w)?
     let _ = Db.ask(sql"""
         INSERT INTO job (uid, does, input, record, act, role, due)
         VALUES ($uid, $does, $input, ${it(about)}, $act, ${w.by.lesser()}, ${when ?? Db.now()})
@@ -115,7 +115,7 @@ priv fn has_gone_out(job: str) needs { Db } fails { Refusal } {
 priv fn job_gone(book: Book, job: Due, next: str) needs { Db, Vault } fails { Refusal } {
     has_gone_out(job.uid)?
     let _ = if next.is_empty() {
-        let _ = act_of(worked(book, whoever_left(job) ?? Actor.scope(), .Some(uuid(job.uid)?)))?
+        let _ = call_noted(worked(book, whoever_left(job) ?? Actor.scope(), .Some(uuid(job.uid)?)))?
         Db.ask(sql"DELETE FROM job WHERE uid = ${job.uid}")?
     } else {
         Db.ask(sql"""
@@ -153,5 +153,5 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
 }
 
 priv fn calls_forgotten() needs { Db } fails { Refusal } {
-    let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE said <> '{}' AND act IN (SELECT id FROM act WHERE at < ${sooner(Db.now(), 7)})")?
+    let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE said <> '{}' AND act <= ${act_before(sooner(Db.now(), 7))?}")?
 }

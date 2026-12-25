@@ -23,11 +23,33 @@ pub struct Told {
 @derive(std.Json, Row)
 priv struct ALine { n: u64, at: str, kind: str, record: i64, id: Id, call: Option<str>, who: Option<str>, via: Option<str>, rule: Option<str>, was: Option<std.json.Value> }
 
-/// Lines of history as they stand, with who wrote them. A rule and a reason of Scope's own are acts beside that of the call.
-priv const LINES: sql.Query = sql"""
-    SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
-    FROM change c JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record
-    """
+/// A part of all that was ever written.
+priv struct Stretch {
+    after: u64 = 0,
+    before: Option<u64> = .None,
+    /// On the records that any of these questions gives.
+    on: Option<Vec<sql.Query>> = .None,
+    /// By these acts.
+    acts: Option<Vec<i64>> = .None,
+}
+
+/// What was written, in the order that it was: `id`, `record`, and `was` of a line, which a record that was made has none of, since its own number says when and by whom.
+priv fn written_in(s: Stretch, limit: u64 = 1_000_000, newest: bool = false) -> sql.Query {
+    let (parts, order): (Vec<sql.Query>, sql.Query) = ([], sql.frag(if newest { "DESC" } else { "ASC" }))
+    for (table, record, was) in [("record", "id", "NULL"), ("change", "record", "was")] {
+        let tests: Vec<sql.Query> = [sql"x.id > ${s.after}"]
+        if s.before is .Some(n) { tests.push(sql"x.id < $n") }
+        if s.on is .Some(all) { tests.push(sql.or_all([sql"x.${sql.ident(record)} IN ($one)" for one in all])) }
+        let acts = if s.acts is .Some(some) { sql"json_each(${std.json.encode(some)}) y JOIN ${sql.ident(table)} x ON x.id > y.value * $ROOM AND x.id < (y.value + 1) * $ROOM" } else { sql"${sql.ident(table)} x" }
+        parts.push(sql"SELECT * FROM (SELECT x.id, x.${sql.ident(record)} AS record, ${sql.frag(was)} AS was FROM $acts WHERE ${sql.and_all(tests)} ORDER BY x.id $order LIMIT $limit)")
+    }
+    sql"SELECT * FROM (${sql.join_queries(parts, " UNION ALL ")}) ORDER BY id $order LIMIT $limit"
+}
+
+/// All acts of a call.
+priv fn acts_in(call: Id) -> Vec<i64> needs { Db } fails { Refusal } {
+    decoded(Db.ask(sql"WITH c AS (SELECT id FROM act WHERE uid = ${"$call"}) SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id)")?)?
+}
 
 /// What some records of a kind hold now, field by field, each with its number.
 priv fn values_now(kind: Kind, which: sql.Query) -> Vec<(i64, Map<str, std.json.Value>)> needs { Db } fails { Refusal } {
@@ -46,8 +68,12 @@ priv fn values_now(kind: Kind, which: sql.Query) -> Vec<(i64, Map<str, std.json.
 
 /// History, without the fields that `by` may not see, the lines that then say nothing, and the records that are closed to them. A line says what stood there before, so what
 /// came instead is found by going back from what stands there now: the lines of each record are read from the last one.
-priv fn lines(by: Actor, which: sql.Query, limit: u64 = 1_000, newest: bool = false) -> Vec<Told> needs { Db } fails { Refusal } {
-    let found: Vec<ALine> = rows(sql"$LINES WHERE $which ORDER BY c.id ${sql.frag(if newest { "DESC" } else { "ASC" })} LIMIT $limit")?
+priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = false) -> Vec<Told> needs { Db } fails { Refusal } {
+    // A rule and a reason of Scope's own are acts beside that of the call.
+    let found: Vec<ALine> = rows(sql"""
+        SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
+        FROM (${written_in(which, limit, newest)}) c JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record ORDER BY c.id ${sql.frag(if newest { "DESC" } else { "ASC" })}
+        """)?
     let (records, kinds): (Vec<i64>, Vec<str>) = ([], [])
     for one in found { if !records.contains(one.record) { records.push(one.record) }; if !kinds.contains(one.kind) { kinds.push(one.kind.clone()) } }
     let told: Map<u64, (Option<std.json.Value>, Option<std.json.Value>)> = Map.new()
@@ -61,18 +87,17 @@ priv fn lines(by: Actor, which: sql.Query, limit: u64 = 1_000, newest: bool = fa
             let (record, state) = (there.0, there.1.clone())
             for line in rows<Before>(sql"SELECT id AS n, was FROM change WHERE record = $record AND id >= $first ORDER BY id DESC")? {
                 let (was, now) = (std.json.object(), std.json.object())
-                let names = if line.was is .Some(before) { keys_of(before) } else { [one.clone() for one in state.keys_view()] }
-                for field in names {
-                    let after = state.lookup(field) ?? .Null
-                    let sees = kind.fields.any({ one => one.name == field })
-                    if line.was is .Some(before) {
-                        let held = before.get(field) ?? .Null
-                        if sees { was.push(field, held); now.push(field, after) }
-                        state.insert(field.clone(), held)
-                    } else if sees && !(after is .Null) { now.push(field, after) }
+                for field in keys_of(line.was) {
+                    let held = line.was.get(field) ?? .Null
+                    if kind.fields.any({ one => one.name == field }) { was.push(field, held); now.push(field, state.lookup(field) ?? .Null) }
+                    state.insert(field.clone(), held)
                 }
-                if line.was.is_none() || now.keys.len() > 0 { told.insert(line.n, (if line.was.is_some() { .Some(was.finish()) } else { .None }, .Some(now.finish()))) }
+                if now.keys.len() > 0 { told.insert(line.n, (.Some(was.finish()), .Some(now.finish()))) }
             }
+            if record.to_u64() < first { continue }
+            let now = std.json.object()
+            for (field, value) in state.entries() { if !(value is .Null) && kind.fields.any({ one => one.name == field }) { now.push(field, value) } }
+            told.insert(record.to_u64(), (.None, .Some(now.finish())))
         }
     }
     let out: Vec<Told> = []
@@ -84,7 +109,7 @@ priv fn lines(by: Actor, which: sql.Query, limit: u64 = 1_000, newest: bool = fa
 }
 
 @derive(std.Json, Row)
-priv struct Before { n: u64, was: Option<std.json.Value> }
+priv struct Before { n: u64, was: std.json.Value }
 
 /// What this call has written, as far as `by` may see it.
 priv fn just_written(w: Work, by: Actor, all: Vec<Done>) -> Vec<Told> needs { Db } fails { Refusal } {
@@ -117,13 +142,13 @@ priv fn seen_of(kind: Kind, values: Option<std.json.Value>) -> Option<std.json.V
 pub struct Since { @std.Json(omit_empty) pub after: Option<u64> = .None, @std.Json(omit_empty) pub before: Option<u64> = .None, @std.Json(omit_empty) pub record: Option<Id> = .None, pub around: bool = false }
 
 priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusal } {
-    let which: Vec<sql.Query> = [sql"c.id > ${ask.after ?? 0}"]
-    if ask.before is .Some(n) { which.push(sql"c.id < $n") }
+    let on: Option<Vec<sql.Query>> = .None
     if ask.record is .Some(id) {
-        if !ask.around { which.push(sql"c.record = $id") } else {
+        let others: Vec<sql.Query> = [sql"SELECT $id"]
+        if ask.around {
             // Only through links that they see, or somebody could ask round a record that is closed to them. What concerns recruitment and was therefore taken off a
             // customer is not told there either.
-            let (about, others): (Vec<Kind>, Vec<sql.Query>) = (shapes(by, "about")?, [sql"SELECT $id"])
+            let about = shapes(by, "about")?
             if !about.is_empty() {
                 let through = sql"FROM ${about[0].rows()} WHERE t.target = $id AND ${about[0].guard()} AND (NOT t.trashed OR NOT EXISTS (SELECT 1 FROM apart a WHERE a.item = t.item))"
                 others.push(sql"SELECT t.id $through")
@@ -131,11 +156,10 @@ priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusa
             }
             // The records of each kind that are on this one, such as its files.
             for kind in whole_shape()?.kinds { if kind.on().len() == 1 { others.push(sql"SELECT y.id FROM ${sql.ident("${kind.name}_all")} y WHERE y.${sql.ident(kind.on()[0])} = $id") } }
-            let all: Vec<sql.Query> = [sql"c.record IN ($one)" for one in others]
-            which.push(sql.or_all(all))
         }
+        on = .Some(others)
     }
-    lines(by, sql.and_all(which), 1_000, ask.before.is_some())?
+    lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on }, 1_000, ask.before.is_some())?
 }
 
 @derive(std.Json, Row)

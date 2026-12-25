@@ -102,7 +102,16 @@ priv service Working {
     /// That `put` was refused after it had written something, so the call has to be done again, knowing this.
     fn spoiled(put: u64, why: Refusal);
     fn again() -> Option<Vec<Unput>>;
+    /// The act that is written in now, and the next one.
+    fn pen() -> Option<Pen>;
+    fn takes(pen: Pen);
+    /// How many things have been written with this pen, with the one that comes now.
+    fn counted() -> i64;
 }
+
+/// What one hand writes in one go is one act. `call` is the act of the whole call.
+@derive(Eq)
+priv struct Pen { call: i64, act: i64, rule: Option<str>, acted: bool }
 
 /// A `put` that is refused at once when the call is done again.
 @derive(Eq, std.Json)
@@ -129,9 +138,12 @@ pub layer Working.Live(move work: Work): Working {
         done.with({ mut d => { if d.unput.is_none() { d.unput = .Some(known.clone()) }; if d.unput is .Some(all) { let more = all.clone(); more.push(Unput { put, why: why.clone() }); d.unput = .Some(more) } } })
     }
     fn again() -> Option<Vec<Unput>> { done.with({ d => d.unput.clone() }) }
+    fn pen() -> Option<Pen> { done.with({ d => d.pen.clone() }) }
+    fn takes(pen: Pen) { done.with({ mut d => { d.pen = .Some(pen.clone()); d.count = 0 } }) }
+    fn counted() -> i64 { done.with({ mut d => { d.count += 1; d.count } }) }
 }
 
-priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None }
+priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None, pen: Option<Pen> = .None, count: i64 = 0 }
 
 /// Every row the program needs to know, by the names of its columns.
 pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, false)?)? }
