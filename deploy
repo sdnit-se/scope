@@ -6,11 +6,15 @@
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
 //     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
+//     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
+//                                   to it, with a profile of the `aws` program that may do that
 //     ./deploy crm restore [COPY]   puts one back, the newest unless told, beside what is there now, and then has everybody go there
 //     ./deploy crm undo TIME        has all of it be as it was at a moment of the last 30 days, such as 2026-12-25T10:00:00Z, and says how to go back.
 //                                   Cloudflare lands up to half a minute earlier than that
 //     ./deploy crm bring FILE [FOLDER]   the company that is in this file of SQLite, from another server or from over/over.ts, with its files. The word that it
 //                                   was sealed with goes along as SCOPE_SECRET. What was there before stays beside it, and does nothing any more
+//     ./deploy crm bring FOLDER [COPY]   the same from what `aws s3 sync s3://BUCKET/crm FOLDER` has fetched, when the account here is lost. The first `./deploy` in another account
+//                                   has to be given SCOPE_SECRET then, the word in NAME.json, which opens all of it
 //     ./deploy crm do WORDS         what `scope WORDS` does on a server of one's own, such as: do key Kim owner
 //     ./deploy crm --here 8800      the same thing on this machine, with nobody's account, at http://localhost:8800
 //     ./deploy build                only builds, which another machine may do. What has not changed is not built again.
@@ -26,10 +30,10 @@
 // What a company is called, where it lies and the words that open it are kept in ~/.config/scope/NAME.json. KEEP THAT FILE: without the word in it neither
 // what is sealed in the database nor a backup can be opened, by anybody.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createHash, createHmac, randomBytes } from "node:crypto"
+import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; free?: boolean; object?: string; left?: string[]; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
+type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -43,7 +47,7 @@ process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRe
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || !["", "back", "in", "shut", "copy", "copies", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || !["", "back", "in", "shut", "copy", "copies", "abroad", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -159,7 +163,7 @@ if (!it) {
   // It is never put into the account that happens to be signed in.
   const all: { id: string; name: string }[] = await asked("accounts", "list"), one = all.find((one) => one.name === account)
   if (!one) stop(`Say which account it goes into, with --account and one of these: ${all.map((one) => `"${one.name}"`).join(", ")}`)
-  it = { name, account: one!.id, accountName: one!.name, address: address ?? "", jurisdiction: "eu", files: false, gated, ...(free && { free }), ...(profile && { profile }), secrets: { SCOPE_SECRET: randomBytes(32).toString("hex"), ...(gated && { GATE: randomBytes(16).toString("hex") }) }, made: false }
+  it = { name, account: one!.id, accountName: one!.name, address: address ?? "", jurisdiction: "eu", files: false, gated, ...(free && { free }), ...(profile && { profile }), secrets: { SCOPE_SECRET: process.env.SCOPE_SECRET || randomBytes(32).toString("hex"), ...(gated && { GATE: randomBytes(16).toString("hex") }) }, made: false }
   if ((await asked("workers", "list")).some((one: { name: string }) => one.name === name)) stop(`There is something called ${name} in ${it.accountName} already, and this did not make it. Take another name.`)
   keep(it)
 } else if (account && account !== it.accountName) stop(`${name} lies in ${it.accountName}, and stays there.`)
@@ -265,6 +269,36 @@ if (what === "anew") {
   for (let n = 0; company.left?.length; n++) try { await by_hand(["emptied"], { object: company.left[0]! }); company.left.shift(); keep(company) } catch (e) { if (n > 20) throw e; await Bun.sleep(3_000) }
   if (company.files) await Promise.all((["FILES", "COPIES"] as const).map((bucket) => at_hands(`/${bucket}`, { method: "DELETE" })))
   say(`${name} is empty.`); process.exit()
+}
+
+if (what === "abroad") {
+  // As `STAYS` in copies/abroad.blood has it. What somebody writes over there stays beside the new one for a week, so that whoever breaks in here cannot spoil it.
+  const [bucket, by] = words, zone = "eu-north-1", user = `${name}-abroad`
+  if (!bucket || !by) stop("Say which bucket, and with which profile of `aws` it is made.")
+  const aws = async (...command: string[]) => run(["aws", "--profile", by!, "--region", zone, "--output", "json", ...command]), lifecycle = { Rules: [{ ID: "a month", Status: "Enabled", Filter: { Prefix: "" }, Expiration: { Days: 30 }, NoncurrentVersionExpiration: { NoncurrentDays: 7 }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }, { ID: "marks", Status: "Enabled", Filter: { Prefix: "" }, Expiration: { ExpiredObjectDeleteMarker: true } }] }
+  if (await aws("s3api", "head-bucket", "--bucket", bucket!).then(() => false, () => true)) { await aws("s3api", "create-bucket", "--bucket", bucket!, "--create-bucket-configuration", `LocationConstraint=${zone}`); say(`made the bucket ${bucket}`) }
+  else if (!company.abroad?.includes(`@${bucket}.`) && (await aws("s3api", "list-objects-v2", "--bucket", bucket!, "--max-items", "1")).includes('"Key"')) stop(`There is something in ${bucket} already, and it would lose all of it within a month. Take another name.`)
+  await aws("s3api", "put-public-access-block", "--bucket", bucket!, "--public-access-block-configuration", "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true")
+  await aws("s3api", "put-bucket-versioning", "--bucket", bucket!, "--versioning-configuration", "Status=Enabled")
+  await aws("s3api", "put-bucket-lifecycle-configuration", "--bucket", bucket!, "--lifecycle-configuration", JSON.stringify(lifecycle))
+  if (!company.secrets.ABROAD_SECRET) {
+    await aws("iam", "create-user", "--user-name", user)
+    await aws("iam", "put-user-policy", "--user-name", user, "--policy-name", "adds-and-lists", "--policy-document", JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "s3:PutObject", Resource: `arn:aws:s3:::${bucket}/${name}/*` }, { Effect: "Allow", Action: "s3:ListBucket", Resource: `arn:aws:s3:::${bucket}`, Condition: { StringLike: { "s3:prefix": `${name}/*` } } }] }))
+    const { AccessKey: key } = JSON.parse(await aws("iam", "create-access-key", "--user-name", user))
+    company.abroad = `https://${key.AccessKeyId}@${bucket}.s3.${zone}.amazonaws.com/${name}`; company.secrets.ABROAD_SECRET = key.SecretAccessKey; keep(company)
+  }
+  await goes(); say(`Each copy goes to ${bucket} as well, from the next night on. Nothing opens it but the word in ${file}, so keep that where neither Cloudflare nor Amazon is.`); process.exit()
+}
+
+if (what === "bring" && words[0] && existsSync(`${words[0]}/db`)) {
+  const [folder, some] = words, start = performance.now(), copy = some ?? readdirSync(`${folder}/db`).filter((one) => existsSync(`${folder}/db/${one}/whole`)).sort().pop() ?? stop("There is no whole copy in it."), word = createHmac("sha256", company.secrets.SCOPE_SECRET!).update("scope: copies").digest()
+  const there = new Map((await listed("FILES")).map((one) => [one.key, one.size])), files = existsSync(`${folder}/files`) ? files_in(`${folder}/files`).map((one) => one.slice(1)) : []
+  const opened = (key: string) => { const all = readFileSync(`${folder}/files/${key}`), it = createDecipheriv("aes-256-gcm", word, all.subarray(0, 12)); it.setAAD(Buffer.from(`files/${key}`)); it.setAuthTag(all.subarray(-16)); return Buffer.concat([it.update(all.subarray(12, -16)), it.final()]) }
+  const sends = [...readdirSync(`${folder}/db/${copy}`).map((one) => async () => at_hands(`/COPIES/db/${copy}/${one}`, { method: "PUT", body: readFileSync(`${folder}/db/${copy}/${one}`) })), ...files.map((key) => async () => { const bytes = opened(key); if (there.get(key) !== bytes.length) await at_hands(`/FILES/${key}`, { method: "PUT", body: bytes }) })]
+  await Promise.all(Array.from({ length: 12 }, async () => { for (let one; (one = sends.pop()); ) await one() }))
+  const object = await nearest(), rows = await put_back(copy, object)
+  say(await by_hand(["restored"], { object })); const was = await moves(object)
+  say(`${copy} is the company now, ${rows} and ${files.length} parts of files, after ${Math.round((performance.now() - start) / 1000)} s.${was ? ` What was there before stays in ${was}, and does nothing any more.` : ""}`); process.exit()
 }
 
 if (what === "bring") {

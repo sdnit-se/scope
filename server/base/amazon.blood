@@ -6,34 +6,14 @@ namespace scope
 pub struct AmazonKey { pub id: str, pub secret: str, pub stamp: str }
 
 /// The question with a signature over all of it. Its address is `https://PLACE.ZONE.amazonaws.com/…` without anything
-/// after a `?`. `service` is what Amazon calls it when it signs, such as `sqs`. What is signed is sent in the open
-/// anyway, so Blood's own arithmetic does: a wrong signature is refused.
+/// after a `?`. `service` is what Amazon calls it when it signs, such as `sqs`.
 pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
-    let parts = ask.url.splitn("/", 4)
-    let bits = (parts.get(2) ?? "").split(".")
-    if parts[0] != "https:" || parts.len() < 4 || bits.len() < 4 || key.stamp.len() != 16 {
-        fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.")
-    }
-    let (day, place) = (key.stamp[..8].clone(), "${key.stamp[..8]}/${bits[1]}/$service/aws4_request")
-    let head = ask.head.clone()
-    head.push(Header { name: "x-amz-date", value: key.stamp.clone() })
-    let all = [(one.name.lower(), one.value.trim().clone()) for one in head]
-    all.push(("host", parts[2].clone()))
-    all.sort_by { a, b => a.0.cmp(b.0) }
-    let names = std.text.join([one.0.clone() for one in all], ";")
-    let lines = std.text.join(["${one.0}:${one.1}\n" for one in all], "")
-    let body = std.enc.hex_str(std.crypto.sha256(ask.body))
-    let whole = "${http.method_name(ask.method)}\n/${parts[3]}\n\n$lines\n$names\n$body"
-    let sealed: Vec<u8> = std.bytes.of_str("AWS4${key.secret}")
-    for one in [day, bits[1].clone(), service.clone(), "aws4_request"] {
-        sealed = std.slice.to_vec(std.crypto.hmac_sha256(sealed, one))
-    }
-    let mark = std.enc.hex_str(std.crypto.hmac_sha256(
-        sealed, "AWS4-HMAC-SHA256\n${key.stamp}\n$place\n${std.enc.hex_str(std.crypto.sha256(whole))}"
-    ))
-    let said = "AWS4-HMAC-SHA256 Credential=${key.id}/$place, SignedHeaders=$names, Signature=$mark"
-    head.push(Header { name: "authorization", value: said })
-    Ask { head, ..ask }
+    let zone = amazon.zone_of(ask.url) ?? ""
+    let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
+    let by = amazon.Key { id: key.id.clone(), secret: key.secret.clone(), stamp: key.stamp.clone() }
+    let lines = amazon.signed(http.method_name(ask.method), ask.url, head, ask.body, zone, service, by) ?? []
+    if zone.is_empty() || lines.is_empty() || !ask.url.starts_with("https:") { fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.") }
+    Ask { head: [Header { name: one.0.clone(), value: one.1.clone() } for one in lines], ..ask }
 }
 
 /// As much as is kept of what a mail server says. Amazon names the address that it does not like at the end of two

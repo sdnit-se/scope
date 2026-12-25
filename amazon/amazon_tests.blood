@@ -1,0 +1,22 @@
+namespace amazon
+
+priv fn mark_of(lines: Option<Vec<(str, str)>>) -> str {
+    let all = lines ?? []
+    if all.is_empty() { return "" }
+    all[all.len() - 1].1.split("Signature=")[1].clone()
+}
+
+test "it is the signature that Amazon's own pages give for these questions" {
+    // From "Signature Calculations for the Authorization Header", GET Object, PUT Object and GET Bucket (List Objects).
+    let key = Key { id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", stamp: "20130524T000000Z" }
+    let (at, none): (str, [u8; 0]) = ("https://examplebucket.s3.amazonaws.com", [])
+    assert mark_of(signed("GET", "$at/test.txt", [("Range", "bytes=0-9")], none, "us-east-1", "s3", key)) == "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+    let put: Vec<(str, str)> = [("Date", "Fri, 24 May 2013 00:00:00 GMT"), ("x-amz-storage-class", "REDUCED_REDUNDANCY")]
+    assert mark_of(signed("PUT", "$at/test%24file.text", put, "Welcome to Amazon S3.", "us-east-1", "s3", key)) == "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"
+    assert mark_of(signed("GET", "$at/?max-keys=2&prefix=J", [], none, "us-east-1", "s3", key)) == "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+}
+
+test "the zone stands in the address" {
+    assert zone_of("https://email.eu-north-1.amazonaws.com/v2") == .Some("eu-north-1") && zone_of("https://some-bucket.s3.eu-north-1.amazonaws.com/") == .Some("eu-north-1")
+    assert zone_of("https://example.com/") is .None && signed("GET", "nowhere", [], "", "z", "s3", Key { id: "", secret: "", stamp: "20130524T000000Z" }) is .None
+}

@@ -34,7 +34,7 @@ priv struct Round {
 }
 
 @derive(Copy, Eq, Show, std.Json)
-priv enum What { Page, Whole, Files, Tidy, Trial, Fetch, Bring }
+priv enum What { Page, Whole, Files, Abroad, Tidy, Trial, Fetch, Bring }
 
 priv const MARK: str = "copies:"
 
@@ -164,7 +164,7 @@ priv fn name_of(copy: str, n: u64) -> str {
 
 /// What comes after a round that went well. Nothing when all of it is over.
 priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
-    needs { host.Database, host.Crypto, host.Alarm, std.sys.Clock, std.sys.Random, host.Settings } fails { host.Refused }
+    needs { host.Database, host.Crypto, host.Alarm, std.sys.Clock, std.sys.Random, host.Settings, std.Log } fails { host.Refused }
 {
     let .Some(bytes) = got else { fail host.Refused { why: .Wrong, said: "it broke off" } }
     if round.what is .Fetch { return .Some(fetched(round, bytes)?) }
@@ -183,7 +183,16 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
         .Files => {
             let _ = said("UPDATE copy SET files = ? WHERE name = ?", [sql.int(std.num.parse_i64(text[2..].trim()) ?? 0), sql.text(round.copy)])?
             let _ = said("DELETE FROM copy WHERE begun < ?", [sql.int(now() - LONGEST)])?
-            (.Tidy, "${now()}")
+            if abroad().is_some() { (.Abroad, "${now()}") } else { (.Tidy, "${now()}") }
+        },
+        // What goes wrong there is written down, and the rest of the night goes on. Tomorrow it is looked again what is missing.
+        .Abroad => {
+            let left = std.num.parse_u64(text[2..].trim()) ?? 0
+            if text.starts_with("ok no: ") {
+                std.Log.error("nothing went abroad", [.Str("copy", round.copy), .Str("why", text[7..].clone())])
+                let _ = said("UPDATE copy SET trouble = ? WHERE name = ?", [sql.text(text[7..].clone()), sql.text(round.copy)])?
+            }
+            if left > 0 { (.Abroad, "${now()}") } else { (.Tidy, "${now()}") }
         },
         // A copy is good for something when it has been put back once.
         .Tidy => {
@@ -226,11 +235,15 @@ priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Rando
     let packed: Vec<u8> = []
     let scratch = std.compress.deflate.CompressScratch.new()
     let _ = std.compress.gzip.compress_level_with_scratch_into(text, 3, mut scratch, mut packed)
+    sealed_bytes(at, packed)
+}
+
+priv fn sealed_bytes(at: str, bytes: [u8]) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } {
     let nonce = std.sys.Random.bytes(12) catch { std.os.Errno { .. } => [] }
     // Without chance there is no seal.
     assert nonce.len() == 12
     let out = nonce.clone()
-    out.append_copy(host.Crypto.seal(key(), nonce, at, packed))
+    out.append_copy(host.Crypto.seal(key(), nonce, at, bytes))
     out
 }
 
@@ -261,13 +274,17 @@ priv fn keys(place: str) -> Vec<str> needs { host.Web } fails { host.Refused } {
     [one.key.clone() for one in all]
 }
 
-priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.Crypto, host.Settings } {
+priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.Crypto, host.Settings, std.sys.Clock, std.sys.Random } {
     let done: Result<Vec<u8>, host.Refused> = try {
         match round.what {
             .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Files => std.bytes.of_str("ok ${files_copied(std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0)?}"),
             .Bring => std.bytes.of_str("ok ${files_back()?}"),
+            .Abroad => match abroad() {
+                .Some(it) => std.bytes.of_str(match try sent_abroad(it, round.copy, std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) { .Ok(left) => "ok $left", .Err(e) => "ok no: ${e.said}" }),
+                .None => std.bytes.of_str("ok 0"),
+            },
             .Tidy => {
                 let here = Map.new<str, Vec<str>>()
                 for key in keys("r2://COPIES/db/")? { here.push_entry(key.split("/")[1].clone(), key.clone()) }

@@ -1,0 +1,37 @@
+/// Signature Version 4.
+namespace amazon
+
+/// What signs, and when that is, as `20261224T053000Z`. Amazon takes no signature that is some minutes old.
+pub struct Key { pub id: str, pub secret: str, pub stamp: str }
+
+/// The lines that go along with a question, the signature last, or nothing when it cannot be signed. `url` has what stands after its `?` in the order of the
+/// names, written as an address wants it. `zone` is such as `eu-north-1`, and `service` what Amazon calls it when it signs, such as `sqs`. All that is signed goes
+/// out in the open anyway, so Blood's own arithmetic does: a wrong signature is refused.
+pub fn signed(method: str, url: str, head: Vec<(str, str)>, body: [u8], zone: str, service: str, key: Key) -> Option<Vec<(str, str)>> {
+    let parts = url.splitn("/", 4)
+    if parts.len() < 4 || !(parts[0] is "https:" | "http:") || key.stamp.len() != 16 { return .None }
+    let (path, query) = match try parts[3].split_once("?") { .Ok(two) => (two.before.clone(), two.after.clone()), .Err(_) => (parts[3].clone(), "") }
+    let hash = std.enc.hex_str(std.crypto.sha256(body))
+    let out = head.clone()
+    out.push(("x-amz-date", key.stamp.clone()))
+    // Where files lie they want to be told what the body comes to, beside the signature over it.
+    if service == "s3" { out.push(("x-amz-content-sha256", hash.clone())) }
+    let all = [(one.0.lower(), one.1.trim().clone()) for one in out]
+    all.push(("host", parts[2].clone()))
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let names = std.text.join([one.0.clone() for one in all], ";")
+    let lines = std.text.join(["${one.0}:${one.1}\n" for one in all], "")
+    let whole = "$method\n/$path\n$query\n$lines\n$names\n$hash"
+    let place = "${key.stamp[..8]}/$zone/$service/aws4_request"
+    let sealed: Vec<u8> = std.bytes.of_str("AWS4${key.secret}")
+    for one in [key.stamp[..8].clone(), zone.clone(), service.clone(), "aws4_request"] { sealed = std.slice.to_vec(std.crypto.hmac_sha256(sealed, one)) }
+    let mark = std.enc.hex_str(std.crypto.hmac_sha256(sealed, "AWS4-HMAC-SHA256\n${key.stamp}\n$place\n${std.enc.hex_str(std.crypto.sha256(whole))}"))
+    out.push(("authorization", "AWS4-HMAC-SHA256 Credential=${key.id}/$place, SignedHeaders=$names, Signature=$mark"))
+    .Some(out)
+}
+
+/// The zone in an address such as `https://email.eu-north-1.amazonaws.com/..` or `https://BUCKET.s3.eu-north-1.amazonaws.com/..`.
+pub fn zone_of(url: str) -> Option<str> {
+    let bits = (url.splitn("/", 4).get(2) ?? "").split(".")
+    if bits.len() >= 4 && bits[bits.len() - 2] == "amazonaws" { .Some(bits[bits.len() - 3].clone()) } else { .None }
+}

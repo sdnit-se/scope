@@ -143,3 +143,17 @@ test "a file that is gone stays among the copies for as long as somebody can go 
     let back = due_to_files(["a/0", "b/0"], ["a/0", "b/0"], ["gone/100/b/0"], 140 * day)
     assert back.goes == ["gone/100/b/0"] && back.marks.is_empty() && back.comes.is_empty()
 }
+
+test "what is missing abroad is sent, and what lies there is sent again before the bucket lets go of it" {
+    let page = "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>crm/files/a/0</Key><LastModified>2026-12-25T01:40:00.000Z</LastModified><Size>9</Size></Contents><Contents><Key>crm/db/x/whole</Key><LastModified>2026-12-26T01:40:00.000Z</LastModified></Contents><NextContinuationToken>1ueG/x=</NextContinuationToken></ListBucketResult>"
+    let (some, more) = listed(page)
+    assert more == "1ueG/x=" && some == [Lies { key: "crm/files/a/0", day: 20_812 }, Lies { key: "crm/db/x/whole", day: 20_813 }]
+    assert listed("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>").0.is_empty()
+
+    let files = ["files/$i/0" for i in 0u64..100]
+    let there = [Lies { key: one.clone(), day: 1_000 } for one in files]
+    assert to_send(files, [], 1_000).len() == 100 && to_send(files, there, 1_000 + AGAIN).is_empty()
+    // They go again over a week, and each before it is lost.
+    let nights = [to_send(files, there, 1_001 + AGAIN + night).len() for night in 0i64..8]
+    assert nights[0] > 0 && nights[0] < 40 && nights[6] == 100 && AGAIN + 7 < STAYS
+}

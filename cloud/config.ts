@@ -17,6 +17,8 @@ export type Place = {
   free?: boolean
   /** What the object is called. It stands for good where it first came to be, so it is chosen among several. */
   object?: string
+  /** Where its copies go besides, `https://KEY@BUCKET.s3.ZONE.amazonaws.com/FOLDER`. The secret of that key is `ABROAD_SECRET`. */
+  abroad?: string
   /** While a company goes back in time, so that nothing leaves and nobody writes before it has been put in order. */
   held?: boolean
   account?: string
@@ -36,7 +38,7 @@ const HEADERS = `/*
 /** A number of its own for each limit, since those of one account that have the same number count together. */
 const numbered = (name: string, n: number) => `${(Number(BigInt(Bun.hash(name)) % 100_000_000n) + 1) * 10 + n}`
 
-export const worker = ({ name, address, jurisdiction, files = true, gated, free, object, held, vars = {} }: Place, revision: string) => {
+export const worker = ({ name, address, jurisdiction, files = true, gated, free, abroad, object, held, vars = {} }: Place, revision: string) => {
   const { hostname } = new URL(address), text = (value: string) => ({ type: "text", value })
   const limit = (n: number, limit: number) => ({ type: "rate-limit", namespace: numbered(name, n), simple: { limit, period: 10 } })
   const bucket = (what: string) => ({ type: "r2", name: `${name}-${what}`, ...(jurisdiction && { jurisdiction }) })
@@ -51,13 +53,13 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, free,
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
       SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries({ ...(gated && { SCOPE_OUTSIDE: "nowhere" }), ...vars }).map(([key, value]) => [key, text(value)])),
-      SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }),
+      SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }), ...(abroad && { ABROAD: text(abroad), ABROAD_SECRET: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
     // Everybody may have the front end's files, but for those of a trial.
     ...(gated && { assets: { runWorkerFirst: true } }),
     // A night with Kleer reads for minutes, and what it reads takes some time to go through.
-    ...(!free && { limits: { cpuMs: 300_000 } }),
+    ...(!free && { limits: { cpuMs: 300_000, subrequests: 100_000 } }),
     // Only the lines that the program writes, which name nobody. What Cloudflare would write by itself has addresses in it, and lies outside the EU.
     observability: { enabled: true, redactQueryString: true, logs: { invocationLogs: false } },
   }
