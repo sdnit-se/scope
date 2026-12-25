@@ -219,7 +219,7 @@ priv struct Weight { bytes: u64 }
 /// What each of these weighs, and nothing for one that is gone.
 priv fn weights(all: Vec<scope.Id>) -> Vec<u64> needs { scope.Records } fails { scope.Refusal } {
     if all.is_empty() { return [] }
-    let found: Vec<Weight> = scope.known(sql"""
+    let found: Vec<Weight> = scope.known_unseen("Only what they weigh comes out.", sql"""
         SELECT coalesce(f.size, p.size, 0) AS bytes FROM json_each(${std.json.encode(all)}) o
         LEFT JOIN record r ON r.uid = o.value LEFT JOIN file_all f ON f.id = r.id LEFT JOIN picture_all p ON p.id = r.id
         ORDER BY o.key
@@ -270,7 +270,7 @@ pub fn pictures_of(html: str) -> Vec<Picture> needs { scope.Records } fails { sc
     }
     if names.is_empty() { return [] }
     let there = scope.listed(names)
-    let asks = sql"SELECT id, sha, type FROM picture WHERE sha IN $there AND size IS NOT NULL ORDER BY sha"
+    let asks = sql"SELECT id, sha, type FROM picture WHERE lower(sha) IN $there AND size IS NOT NULL ORDER BY sha"
     let shown: Vec<Shown> = scope.known_unseen("Whoever has the page has its pictures.", asks)?
     [Picture { of: one.id, cid: one.sha.clone(), kind: one.type.clone() } for one in shown]
 }

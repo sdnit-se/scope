@@ -595,6 +595,53 @@ test "what Amazon says of each letter counts for that one, and what it does not 
     }
 }
 
+/// A picture of so many bytes that lies where files do, and what a mail calls it.
+priv fn a_coast(size: u64) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..size]
+    let (picture, sha) = (new_id(), std.enc.hex_str(std.crypto.sha256(bytes)))
+    let _ = as_scope([Change.make("picture", picture, [
+        to("name", "Coast"), to("sha", sha), to("type", "image/png"), to("size", size),
+    ])])?
+    for n in 0..parts_of(size) {
+        let end = std.num.min((n + 1) * PART_OF_FILE, size)
+        Outside.keep_part(picture, n, std.slice.to_vec(bytes.view_of()[n * PART_OF_FILE..end]))?
+    }
+    sha
+}
+
+priv fn image_of(sha: str) -> str { "{\"id\":\"i\",\"type\":\"image\",\"src\":\"$sha\",\"width\":100}" }
+
+test "the pictures in it leave once for all, either way, and more than mail servers take stand in the way" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let (list, _) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
+            let sha = a_coast(PART_OF_FILE + 10)?
+            let whole = in_base64_of([(i % 251).to_u8() for i in 0..PART_OF_FILE + 10])
+            for many in ["true", "false"] {
+                let _ = Posted.told("POST /amazon/many", "{\"may\":$many}")?
+                let mail = mail_to(olga, list, "business", "${heading("p", "Hej")},${image_of(sha)}")?
+                assert at(looked(sven, mail)?, "stops") == "[\"customers\"]" && pressed(olga, mail).len() == 36
+                let _ = all_done()?
+            }
+            let all = mail_out()?
+            assert all.len() == 4
+            for one in all {
+                let raw = at(one, "raw").replace("\r\n", "\n")
+                assert raw.contains("Content-ID: <$sha>") && page_in(raw).contains("src=\"cid:$sha\"")
+                let lines = raw.split("Content-ID: <$sha>")[1].split("\n\n")[1].split("\n--")[0].replace("\n", "")
+                assert lines == whole
+            }
+            let heavy = mail_to(olga, list, "business", image_of(a_coast(5_242_881)?))?
+            assert at(looked(olga, heavy)?, "stops") == "[\"heavy\"]"
+            assert pressed(olga, heavy).starts_with("invalid: The pictures in it weigh more than 5 MB together")
+        }
+    }
+}
+
+priv fn in_base64_of(bytes: Vec<u8>) -> str { std.enc.base64_str(bytes, .Standard) }
+
 test "a key that may not hand over many at once sends them one after another" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
