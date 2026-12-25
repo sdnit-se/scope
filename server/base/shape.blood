@@ -328,7 +328,9 @@ priv fn guarded(s: Shape, c: Caller, kind: AKindHere) -> str {
     if kind.mine is .Some(mine) { tests.push("(t.\"$mine\" IS NULL OR t.\"$mine\" = $me)") }
     if !kind.on().is_empty() {
         let there = std.text.join(["t.\"$end\" IS NOT NULL" for end in kind.on()], " AND ")
-        tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $me)")
+        // What a key has made is nobody's, and only those who are nobody see it.
+        let hand = if me == "0" { "NULL" } else { me.clone() }
+        tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $hand)")
         for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, c, "o")}))") }
     }
     if tests.is_empty() { "true" } else { paired(tests, " AND ") }
