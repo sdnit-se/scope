@@ -173,11 +173,15 @@ for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, c
 /** Settings that somebody has filled in and that the new program has none of by that name, with what came instead. Any other of them is told of, or a key
  * or an address would be gone without a word. */
 const SETTINGS_GONE: Record<string, string> = {}
+/** Figures of mailings that no program shows. The first Scope counted them, and the next one brought them along unread. */
+const FIGURES_GONE = ["failed", "skipped"]
 const filled = new Set(there.has("setting") ? (await ask("SELECT name FROM setting WHERE trashed_at IS NULL AND (secret IS NOT NULL OR value IS NOT NULL AND value::text NOT IN ('null', '\"\"', '[]', '{}'))")).map(([name]) => name!) : []), unread: string[] = []
-const brought = new Set(now.query<{ uid: string }, []>("SELECT uid FROM record").all().map((one) => one.uid)), outdated = new Map<string, string[]>()
-for (const [kind, name] of [["kind", "name"], ["field", "kind || '.' || name"], ["role", "name"], ["rights", "role || '.' || kind"], ["setting", "name"], ["brand", "id::text"]]) {
+// They are known by name. Their ids are made with a key that comes from the word that Scope was first started with, and the empty one may have had another.
+const outdated = new Map<string, string[]>()
+for (const [kind, name] of [["kind", "name"], ["field", "kind || '.' || name"], ["role", "name"], ["rights", "role || '.' || kind"], ["setting", "name"], ["brand", "'the one there is'"]]) {
+  const brought = new Set(tables.has(`${kind}_all`) ? now.query<{ called: string }, []>(`SELECT ${name} AS called FROM "${kind}_all"`).all().map((one) => one.called) : [])
   for (const [uid, called, own] of await ask(`SELECT id::text, ${name}, (${/^(kind|field)$/.test(kind) ? "name LIKE 'c\\_%'" : "made_via IS DISTINCT FROM 'release'"})::text FROM "${kind}"`)) {
-    if (own === "true" || brought.has(uid!) || !records.delete(uid!)) continue
+    if (own === "true" || brought.has(called!) || !records.delete(uid!)) continue
     outdated.set(kind, [...(outdated.get(kind) ?? []), uid!])
     if (kind === "setting" && filled.has(called!) && !SETTINGS_GONE[called!]) unread.push(called!)
     if (process.argv.includes("--why")) console.log(`   left there: the ${kind} ${called}, which no release has any more`)
@@ -267,11 +271,24 @@ for (const it of records.values()) {
 }
 // Those that wrote stand in the order in which they wrote. By the clock, one that had waited for its turn would stand before what it found there.
 // The others come in between them by the clock.
-const wrote = acts.filter((one) => one.n >= 0).sort((a, b) => a.n - b.n), silent = acts.filter((one) => one.n < 0).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-acts.length = 0
-for (const one of wrote) { while (silent.length && silent[0].at < one.at) acts.push(silent.shift()!); acts.push(one) }
-acts.push(...silent)
-acts.forEach((one, i) => { one.id = i + 1 })
+const in_order = () => {
+  const wrote = acts.filter((one) => one.n >= 0).sort((a, b) => a.n - b.n), silent = acts.filter((one) => one.n < 0).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+  acts.length = 0
+  for (const one of wrote) { while (silent.length && silent[0].at < one.at) acts.push(silent.shift()!); acts.push(one) }
+  acts.push(...silent)
+  acts.forEach((one, i) => { one.id = i + 1 })
+}
+in_order()
+// Clocks differ, and history that came from an earlier program was written in another order than it happened. A record is made before anything is changed
+// in it all the same, so where the making would stand after that, it gets an act of its own just before.
+for (const it of records.values()) {
+  const first = it.lines[0]?.act
+  if (!first || it.made!.id <= first.id) continue
+  const made: Act = { at: it.madeAt < first.at ? it.madeAt : first.at, by: it.madeBy, via: it.madeVia, why: null, acted: false, n: first.n - 0.75, id: 0 }
+  if (it.changed === it.made) it.changed = made
+  it.made = made; acts.push(made)
+}
+in_order()
 step(`${records.size} records, ${acts.length} acts and ${erased.length} that were erased. ${answers.length} calls get their answer again. ${[...outdated].map(([kind, all]) => `${all.length} of ${kind}`).join(", ") || "Nothing"} came with a release and is in none any more`)
 
 // ── What each record holds ──
@@ -428,12 +445,15 @@ if (tables.has("letter_delivered") && there.has("report")) { const arrived = ins
 if (special.has("address.ways_out")) { const way = insert("way_out", ["token", "address"]); for (const [id, token] of await ask("SELECT id::text, unnest(ways_out) FROM address WHERE ways_out IS NOT NULL")) way.run(token, records.get(id!)!.id) }
 if (special.has("mailing.figures")) {
   const names = [...tables.get("mailing_result")!.keys()].filter((one) => one !== "id"), result = insert("mailing_result", ["id", ...names])
+  let unshown = 0
   const came = new Map((await ask(CAME_OF)).map(([id, figures]) => [id!, JSON.parse(figures!) as Record<string, Json>]))
   for (const [id, figures, counted] of await ask("SELECT id::text, figures::text, counted::text FROM mailing WHERE coalesce(figures, counted) IS NOT NULL OR EXISTS (SELECT FROM mailed c WHERE c.mailing = mailing.id AND c.letter IS NOT NULL)")) {
-    const all = { ...came.get(id!), ...JSON.parse(counted ?? "{}"), ...JSON.parse(figures ?? "{}") } as Record<string, Json>, odd = Object.keys(all).filter((one) => !names.includes(one))
+    const all = { ...came.get(id!), ...JSON.parse(counted ?? "{}"), ...JSON.parse(figures ?? "{}") } as Record<string, Json>, odd = Object.keys(all).filter((one) => !names.includes(one) && !FIGURES_GONE.includes(one))
+    if (Object.keys(all).some((one) => FIGURES_GONE.includes(one) && all[one])) unshown++
     if (odd.length) throw new Stop(`The figures of the mailing ${id} have ${odd.join(", ")}, which nobody has given a place`)
     result.run(records.get(id!)!.id, ...(names.map((one) => { const it = all[one] ?? null; return it !== null && typeof it === "object" ? JSON.stringify(it) : it }) as never[]))
   }
+  if (unshown) step(`Of ${unshown} mailings the first Scope had also counted ${FIGURES_GONE.join(" and ")}, which nobody can see today, and that stays behind`)
 }
 if (tables.has("naming")) { now.run("DELETE FROM naming"); for (const [key, word] of await ask("SELECT key, word FROM naming")) insert("naming", ["key", "word"]).run(key, word) }
 if (tables.has("self") && there.has("naming")) for (const [key, word] of await ask("SELECT key, word FROM naming")) { const self = insert("self", ["name", "value"]); now.run("DELETE FROM self WHERE name IN ('key', 'word')"); self.run("key", key); if (word) self.run("word", word) }

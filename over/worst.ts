@@ -109,7 +109,8 @@ try {
   const words = (file: string, secret = SECRET) => ({ SCOPE_DATABASE: file, SCOPE_FILES: `${file}.files`, SCOPE_SECRET: secret, SCOPE_ADDRESS: HOME, SCOPE_OUTSIDE: "nowhere" })
   const own = process.env.SCOPE_OWN ? `${root}/${process.env.SCOPE_OWN}` : `${folder}/own`
   if (!process.env.SCOPE_OWN) await said([`${root}/try`, "program", "own", own])
-  await said([own, "settle"], words(empty))
+  // With another word than the company's, as whoever makes it may have.
+  await said([own, "settle"], words(empty, "another word, that the empty one was made with"))
   { const db = new Database(empty); db.run("PRAGMA wal_checkpoint(TRUNCATE)"); db.run("PRAGMA journal_mode = DELETE"); db.close() }
 
   // What is under way when nobody may write any more, and no day of a trial leaves behind.

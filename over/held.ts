@@ -29,6 +29,7 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) tables.set(name, new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_xinfo('${name}')`).all().map((one) => one.name)))
   for (const [table, { goes, columns }] of Object.entries(map)) {
     if (!goes?.endsWith("_all")) continue
+    if (!tables.has(goes)) { wrong.push(`${table} has no place in the new program`); continue }
     const from = table === "report" ? `(SELECT * FROM report WHERE NOT (what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)))` : `"${table}"` // that a letter arrived stands beside it
     // What a release says of kinds, fields, roles, rights and settings is the new one's to say. What people have made or filled in there comes along.
     const released = ["kind", "field", "role", "rights", "setting"].includes(table) ? new Set((await rows(sql, `SELECT id::text FROM "${table}" WHERE made_via = 'release'${table === "setting" ? " AND secret IS NULL AND (value IS NULL OR value::text IN ('null', '\"\"', '[]', '{}'))" : ""}`)).map(([id]) => id!)) : new Set<string>()
