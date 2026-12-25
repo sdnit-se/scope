@@ -290,6 +290,8 @@ it.each([
   ['creates it', '', [[{ set: { name: 'Åkeriet' } }]]],
   ['does not when they take it back', '{Escape}', []],
   ['does not when they have typed on, which may be for the next one', 'Varvet', []],
+  ['does not when they have saved the next one too', 'Varvet{Control>}{Enter}{/Control}', []],
+  ['creates it once when they have pressed that twice', '{Control>}{Enter}{/Control}', [[{ set: { name: 'Åkeriet' } }]]],
 ])('%s for whoever has pressed Ctrl+Enter before the form had come', async (_, more, meant) => {
   const changed = serve();
   await begin(undefined, ['name', 'place'], undefined, async () => {
