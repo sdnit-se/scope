@@ -27,7 +27,8 @@ const holds = (at: string) => {
   const db = new Database(file(own))
   try {
     const tables = (db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search*' ORDER BY name").all() as { name: string }[]).map((one) => one.name)
-    const rows = Object.fromEntries(tables.filter((one) => !["once", "self"].includes(one)).map((one) => [one, Object.values(db.query(`SELECT count(*) AS n, total(rowid) AS sum FROM "${one}"`).get() as object).join(" ")]))
+    const has_number = new Set((db.query("SELECT name FROM pragma_table_list WHERE NOT wr").all() as { name: string }[]).map((one) => one.name))
+    const rows = Object.fromEntries(tables.filter((one) => !["once", "self"].includes(one)).map((one) => [one, Object.values(db.query(`SELECT count(*) AS n, ${has_number.has(one) ? "total(rowid)" : "0"} AS sum FROM "${one}"`).get() as object).join(" ")]))
     return { rows, onces: (db.query("SELECT group_concat(name, '|') AS all_of FROM (SELECT name FROM once ORDER BY name)").get() as { all_of: string }).all_of, layout: (db.query("SELECT group_concat(sql, char(10)) AS it FROM (SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB '_cf_*' ORDER BY type, name)").get() as { it: string }).it, whole: (db.query("PRAGMA integrity_check(1)").get() as { integrity_check: string }).integrity_check, loose: db.query("PRAGMA foreign_key_check").all().length }
   } finally { db.close() }
 }
@@ -44,7 +45,8 @@ let it = await office(now!, undefined, { port, keeps: kept })
 await it.ask("/graphql")
 const { cookie } = await filled(it)
 await it.sql(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${LINES / 100}) INSERT INTO act (at, via) SELECT strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now'), 'import' FROM n`)
-await it.sql(`WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${LINES - 1}) INSERT INTO change (id, record, was) SELECT ((SELECT max(id) FROM act) - i / 100) * 1048576 + i % 100 + 1000, (SELECT id FROM company_all WHERE id >= 0 ORDER BY id LIMIT 1 OFFSET i % 380), json_object('city', 'Stad ' || i, 'street', 'Gatan ' || i) FROM n`)
+await it.sql(`WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${LINES - 1}), c AS (SELECT id, row_number() OVER (ORDER BY id) - 1 AS k, count(*) OVER () AS many FROM company_all), a AS (SELECT max(id) AS last FROM act)
+  INSERT INTO change (id, record, was) SELECT (a.last - n.i / 100) * 1048576 + n.i % 100 + 1000, c.id, json_object('city', 'Stad ' || n.i, 'street', 'Gatan ' || n.i) FROM n CROSS JOIN a JOIN c ON c.k = n.i % c.many`)
 const said = (await asks(cookie, list)).said
 await stops(it)
 const before = holds(kept), bytes = Bun.file(file(kept)).size
