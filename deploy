@@ -9,6 +9,7 @@
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
 //     ./deploy crm front            writes down the word with which a server of ours that stands before it says who asks, in x-scope-front, beside x-real-ip
+//     ./deploy crm --held           stands there and lets nobody in, until --open
 //     ./deploy crm look             how it stands. Ends with 1 when somebody should see to something, and says what, so that a timer elsewhere can ask it
 //     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
 //     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
@@ -39,7 +40,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; world?: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
+type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; held?: boolean; world?: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -47,7 +48,7 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), world = has("world"), costs = has("costs"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), world = has("world"), costs = has("costs"), holds = has("held"), opens = has("open"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
@@ -217,6 +218,8 @@ if (home?.account !== it.account) home = undefined
 if (address) it.address = address
 if (another && !it.also?.includes(another)) it.also = [...(it.also ?? []), another]
 it.address ||= it.here ?? ""
+if (holds) it.held = true
+if (opens) delete it.held
 const company = it, at_home = () => company.here ?? company.address, versions = async () => (await asked("workers", "deployments", "list", "--worker", name)) as { created_on: string; versions: { version_id: string; percentage: number }[] }[]
 /** Gives everybody a version at once. The object begins anew with it, and who asks just then is asked for again by `door.js`. */
 const live = (version: string) => cf("workers", "deployments", "create", "--worker", name, "--strategy", "percentage", "--versions", JSON.stringify([{ version_id: version, percentage: 100 }]), "--durable-objects-code-update-mode", "immediate")
@@ -226,7 +229,7 @@ const answers = async (revision: string, seconds: number) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(500)) {
     const said: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)
     // Any address does that is the program's own: whether there is something at it or not, somebody has to stand up and say so.
-    if (said?.revision === revision && said.object === revision) return (await fetch(`${at_home()}/readyz`, { headers: { "x-gate": company.secrets.GATE ?? "" } }).then((r) => r.status, () => 500)) < 500
+    if (said?.revision === revision && said.object === revision) return !!company.held || (await fetch(`${at_home()}/readyz`, { headers: { "x-gate": company.secrets.GATE ?? "" } }).then((r) => r.status, () => 500)) < 500
   }
   return false
 }
@@ -253,6 +256,9 @@ const copies = async () => { const all = await listed("COPIES"); return all.filt
  * 2026, 3 of 24 were in the same city, 2 ms away, and the others up to 57. Every call of everybody goes there and back, so it is worth to try some.
  */
 const nearest = async () => {
+  // Whoever asks for a name before it is there is told for half an hour that there is none. So this asks for it at Cloudflare first.
+  const { hostname } = new URL(at_home()), known = async () => ((await fetch(`https://cloudflare-dns.com/dns-query?name=${hostname}&type=A`, { headers: { accept: "application/dns-json" } }).then((r) => r.json())) as { Answer?: unknown[] }).Answer?.length
+  for (let n = 0; n < 60 && !(await known().catch(() => undefined)); n++) await Bun.sleep(2_000)
   type One = { name: string; place: string; ms: number }
   let best: One | undefined
   for (let n = 0; n < 12 && !(best && best.ms < 8); n++) {
@@ -327,11 +333,11 @@ const before = company.made ? (await versions())[0]?.versions[0]?.version_id : u
 const secrets = `${shelf}/secrets.json`
 let older = 0
 /** Puts this version there and has everybody go to it. With `held` nobody gets in and nothing leaves until the next one. */
-const goes = async (held = false) => {
+const goes = async (held = !!company.held) => {
   // Until its first version is there nobody knows what address Cloudflare gives it.
   const also = [...new Set([...(company.here ? [company.here] : []), ...(company.also ?? [])])].filter((one) => one !== company.address)
   const one = laid(shelf, { ...company, held, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules)
-  if (company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, at_home(), { "x-gate": company.secrets.GATE ?? "" })
+  if (company.made && company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, at_home(), { "x-gate": company.secrets.GATE ?? "" })
   writeFileSync(secrets, JSON.stringify(company.secrets), { mode: 0o600 })
   try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision}${held ? ", held still" : ""}`) } finally { rmSync(secrets, { force: true }) }
   if (company.object) await live((await versions())[0]!.versions[0]!.version_id)
