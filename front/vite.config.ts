@@ -86,7 +86,8 @@ const firstPage = (): PluginOption => ({
       const partOf = (file: string) => {
         const all = Object.values(bundle);
         const one = all.find(
-          (it) => it.type === 'chunk' && it.facadeModuleId?.endsWith(file),
+          (it) =>
+            it.type === 'chunk' && it.moduleIds.some((id) => id.endsWith(file)),
         );
         if (one?.type !== 'chunk')
           throw new Error(`${file} is in no part of its own`);
@@ -124,6 +125,104 @@ const firstPage = (): PluginOption => ({
         injectTo: 'head' as const,
       }));
     },
+  },
+});
+
+/**
+ * What is needed together is one file, since each file is a question of its own to a server far away. The first of these that needs a module, also
+ * by way of others, has it. What few open is in none of them, and is fetched when they do.
+ */
+const TOGETHER: Record<string, string[]> = {
+  start: ['index.tsx'],
+  main: ['main.tsx'],
+  words: ['areas/swedish.ts'],
+  list: ['pages/object-record/RecordIndexPage.tsx'],
+  menu: [
+    'modules/navigation-menu-item/display/dnd/providers/NavigationMenuItemDndKitProvider.tsx',
+    'modules/navigation-menu-item/display/sections/workspace/components/WorkspaceSection.tsx',
+    'modules/navigation-menu-item/display/sections/favorites/components/FavoritesSectionDispatcher.tsx',
+  ],
+  record: [
+    'pages/object-record/RecordShowPage.tsx',
+    'modules/side-panel/components/SidePanelRouter.tsx',
+    'modules/activities/timeline/Timeline.tsx',
+    'modules/activities/notes/Notes.tsx',
+    'modules/activities/tasks/Tasks.tsx',
+    'areas/files/Files.tsx',
+    'areas/inbox/InboxPage.tsx',
+    'modules/ui/input/components/internal/date/components/DatePicker.tsx',
+    'modules/ui/field/input/components/CurrencyChoice.tsx',
+    'modules/object-record/record-field/ui/meta-types/input/components/PhonesFieldPhoneInput.tsx',
+    'modules/lists/Board.tsx',
+    'modules/lists/Calendar.tsx',
+  ],
+  editor: ['modules/records/WrittenInput.tsx', 'modules/records/page/ProseBlock.tsx'],
+};
+
+/** Of these a page takes a few out of thousands, so what of them it needs is not to be seen from what it imports. */
+const PICKED_FROM = /\/node_modules\/(@tabler\/icons-react\/dist\/esm\/icons|date-fns|libphonenumber-js)\//;
+/** What the icons rest on, and all else rests on the icons. */
+const BELOW = /\/node_modules\/(react\/|@tabler\/icons-react\/dist\/esm\/(createReactComponent|defaultAttributes)\.)/;
+
+/** All else is somebody else's, also what the bundler adds of its own. It never needs anything of ours. */
+const OURS = ['src/', '../server/client/'].map((one) => path.resolve(import.meta.dirname, one) + path.sep);
+
+type Graph = { getModuleInfo: (id: string) => { importedIds: string[] } | null };
+
+/** Which of those files a module is in. Somebody else's code is apart from ours, since it stays the same from one release to the next. */
+const together = () => {
+  let files: Map<string, string> | undefined;
+  const read = (graph: Graph) => {
+    const all = new Map<string, string>();
+    for (const [name, begins] of Object.entries(TOGETHER)) {
+      const next = begins.map((one) => path.resolve(import.meta.dirname, 'src', one));
+      for (const one of next)
+        if (graph.getModuleInfo(one) === null)
+          throw new Error(`${one} is not in the program, and is said to be in the file ${name}`);
+      while (next.length > 0) {
+        const id = next.pop() as string;
+        if (all.has(id) || PICKED_FROM.test(id)) continue;
+        all.set(id, name === 'start' || OURS.some((folder) => id.startsWith(folder)) ? name : `${name}-libs`);
+        next.push(...(graph.getModuleInfo(id)?.importedIds ?? []));
+      }
+    }
+
+    return all;
+  };
+
+  return (id: string, graph: Graph) => (files ??= read(graph)).get(id) ?? null;
+};
+
+/** Two files that need each other cannot both be there first, and then nothing starts. The browser says so, and the build otherwise not. */
+const noCircles = (): PluginOption => ({
+  name: 'no-circles',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const done = new Set<string>();
+    const needs = (from: string, to: string) => {
+      const [one, other] = [bundle[from], bundle[to]];
+      if (one?.type !== 'chunk' || other?.type !== 'chunk') return [];
+
+      return one.moduleIds.flatMap((id) =>
+        (this.getModuleInfo(id)?.importedIds ?? [])
+          .filter((it) => other.moduleIds.includes(it))
+          .map((it) => `   ${id} needs ${it}`),
+      );
+    };
+    const walk = (name: string, way: string[]) => {
+      if (way.includes(name)) {
+        const circle = [...way.slice(way.indexOf(name)), name];
+        const why = circle.slice(1).map((to, at) => needs(circle[at], to)[0]);
+        throw new Error(
+          `These files need each other: ${circle.join(' -> ')}\n${why.join('\n')}`,
+        );
+      }
+      const part = bundle[name];
+      if (done.has(name) || part?.type !== 'chunk') return;
+      for (const next of part.imports) walk(next, [...way, name]);
+      done.add(name);
+    };
+    for (const name of Object.keys(bundle)) walk(name, []);
   },
 });
 
@@ -219,6 +318,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       buildVersionFilePlugin(),
       firstPage(),
+      noCircles(),
       packedToo(),
       react({
         // Keeps the English text in the code, so that one that no catalogue has yet is shown and not its id.
@@ -307,6 +407,21 @@ export default defineConfig(({ mode }) => {
       outDir: 'build',
       sourcemap: VITE_BUILD_SOURCEMAP === 'true' ? 'hidden' : false,
       chunkSizeWarningLimit: Infinity,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              // Each of them has all that it needs already, in itself or in those before it.
+              { name: 'react', test: BELOW, priority: 2 },
+              { debugName: 'together', name: together(), priority: 1, includeDependenciesRecursively: false },
+              // Whoever takes a few of these gets few. The smallest of them go along with others, as far as that makes no circle.
+              { name: 'icons', test: /\/@tabler\/icons-react\/dist\/esm\/icons\//, priority: 1, entriesAware: true, entriesAwareMergeThreshold: 60_000 },
+              { name: 'dates', test: /\/node_modules\/date-fns\/(?!locale\/)/, priority: 1, entriesAware: true, entriesAwareMergeThreshold: 6_000 },
+              { name: 'numbers', test: /\/node_modules\/libphonenumber-js\//, priority: 1, entriesAware: true, entriesAwareMergeThreshold: 6_000 },
+            ],
+          },
+        },
+      },
     },
 
     envPrefix: 'REACT_APP_',
