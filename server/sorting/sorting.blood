@@ -85,6 +85,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.rule("disconnected-sorts-nothing", ["connection"], ["over_at"], gone)?
 }
 
+priv const UNDER_WAY: str = "state IN ('meant', 'undoing', 'going')"
 priv const NEEDS: str = "It needs a Gmail that is connected."
 /// Each of these goes by `box_of` or by the member who asks, and what a preview says of a sender goes through `may`.
 priv const OWN: str = "Only the mailbox, the labels and the mail of whoever asks are looked at."
@@ -121,7 +122,9 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     )
     b.field("place", "Position in the mailbox", .Text, formula: "SELECT x.place $PLACE", reads: PLACED)
     b.field("checked_at", "Checked", .Time, formula: "SELECT x.checked_at $PLACE", reads: PLACED)
-    b.field("told_until", "Gmail tells of new mail until", .Time, formula: "SELECT x.watched_until $PLACE", reads: PLACED)
+    b.field(
+        "told_until", "Gmail tells of new mail until", .Time, formula: "SELECT x.watched_until $PLACE", reads: PLACED
+    )
 
     b.kind("label", "Labels in Gmail", single: "Label in Gmail", mine: "member", whose: "member")
     b.field("member", "Whose", .Link, to: "member", needed: true, fixed: true)
@@ -157,7 +160,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("source", "Came by", .Choice, choices: std.text.join(SOURCES, ", "), program: true)
     b.field("state", "State", .Choice, choices: std.text.join(STATES, ", "), program: true)
     // What is on its way is little, and all else is asked for by whose it is.
-    b.index("sorted", "state")
+    b.index("sorted", "state", only: UNDER_WAY)
     b.index("sorted", "message")
 }
 
@@ -484,6 +487,7 @@ priv fn come_so_far(box: Box, found: Found) needs { scope.Records } fails { scop
     scope.Records.keep("sorting_place", ["id", "place", "checked_at", "watched_until"], [
         [sql.int(box.nr), sql.text(place), sql.text(scope.moment()), told],
     ])?
+    scope.Records.table_changed("sorting_place")?
     if box.failures > 0 { said_of(box.id, [scope.to("failures", 0u64)])? }
     // Where Gmail does not call, each look leaves the next.
     if found.more { look_later(box.id, "")? } else if found.until.is_empty() { look_later(box.id, "5 minutes")? }

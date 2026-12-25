@@ -20,7 +20,9 @@ test "a website form and its task are one thing, and one that nobody answers for
             let _ = worked_off()?
             assert whats(sven)? == "Åsa" && whats(olga)?.split("|").contains("Kim")
             // Whoever is given the task has the form too.
-            let task = uuid(Db.ask(sql"SELECT task FROM submission WHERE outside_id = 'visit-0001'")?)?
+            let task = uuid(Db.ask(sql"""
+                SELECT r.uid FROM submission s JOIN record r ON r.id = s.task WHERE s.outside_id = 'visit-0001'
+                """)?)?
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("owner", tove.member)])]))?
             assert whats(sven)? == "" && whats(tove)? == "Åsa" && inbox_item(tove, "Åsa")?.kind == "submission"
             // When she leaves, it goes back to the one who answers for the form, and when he leaves too, to those who
@@ -41,7 +43,9 @@ test "what is held comes to whoever answers for the form, and what nobody has ma
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (website()?, olga()?)
-            let _ = tried(olga, "change", these_changes([Change.to("field", id_of("field:person.title"), [to("needed", true)])]))?
+            let _ = tried(
+                olga, "change", these_changes([Change.to("field", id_of("field:person.title"), [to("needed", true)])])
+            )?
             let _ = visit_with(submission("visit-cecilia", "site:contact", r#"{"email":"cecilia@example.test"}"#))?
             let _ = worked_off()?
             assert at(tried(sven, "inbox", Nothing {})?, "items.*.kind") == "submission"
@@ -62,8 +66,77 @@ test "what I left to be done and could not be waits for me and nobody else" {
             assert whats(sven)? == "letter.send" && inbox_item(sven, "letter.send")?.state == "unsure"
                 && whats(tove)? == ""
             // What nobody left comes to whoever can mend how Scope is set up.
-            let _ = Db.ask(sql"INSERT INTO call (id, via, steps, due, trouble) VALUES (gen_random_uuid(), 'a door', '[{\"do\":\"form.sort\"}]', NULL, 'It would not')")?
+            let uid = "${new_id()}"
+            let _ = Db.ask(sql"""
+                INSERT INTO job (uid, does, input, tries, trouble) VALUES ($uid, 'form.sort', '{}', 8, 'It would not')
+                """)?
             assert whats(olga()?)? == "form.sort" && whats(sven)? == "letter.send"
+        }
+    }
+}
+
+/// Somebody has clicked on these in a mail that `by` has written to an address, the first an hour ago and each after it
+/// later.
+priv fn clicked(by: Actor, address: str, links: Vec<str>) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let (note, place, clicks): (Id, Id, Vec<str>) = (new_id(), new_id(), [])
+    for i in 0..links.len() {
+        clicks.push("{\"link\":\"${links[i]}\",\"at\":\"${moment_after(Db.now(), "-${60 - i} minutes")}\"}")
+    }
+    let _ = tried(by, "change", these_changes([
+        Change.make("note", note, [to("heading", "Email: An offer"), to("sort", "email")]),
+    ]))?
+    let _ = as_scope([
+        Change.make("address", place, [to("key", address_key(address))]),
+        Change.make("measured", new_id(), [
+            to("note", note), to("address", place),
+            to("clicks", decoded<std.json.Value>("[${std.text.join(clicks, ",")}]")?),
+        ]),
+    ])?
+    // The mail went before anybody clicked in it.
+    let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-2 hours")} WHERE id = (SELECT made FROM record WHERE uid = ${"$note"})")?
+    note
+}
+
+test "whoever clicks in a mail of mine waits for me until I have written something about them, and for nobody else" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (boats, kim) = (new_id(), new_id())
+            let _ = tried(tove, "change", these_changes([
+                Change.make("company", boats, [to("name", "Boats")]),
+                Change.make("person", kim, [to("given", "Kim"), to("email", "kim@boats.test"), to("company", boats)]),
+            ]))?
+            let note = clicked(sven, "kim@boats.test", ["https://a.test", "https://b.test"])?
+            let one = inbox_item(sven, "An offer")?
+            assert one.kind == "click" && one.id == note && one.about == "Kim · Boats" && one.person == .Some(kim)
+                && one.state == "https://b.test" && one.facts == "2" && !one.late
+            assert whats(tove)? == "" && whats(olga()?)? == ""
+            // What a colleague writes about them is no answer of mine.
+            let _ = tried(tove, "change", these_changes([
+                Change.make("note", new_id(), [to("body", "Met")]),
+            ]))?
+            assert whats(sven)? == "An offer"
+            // Set aside it is there again when its time has come, whatever I have written since.
+            let what = "click:$note"
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what, until: .Some(hours(1)) })?
+            let (mine, link) = (new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("note", mine, [to("body", "Called"), to("sort", "call")]),
+                Change.make("about", link, [to("item", mine), to("target", kim)]),
+            ]))?
+            assert whats(sven)? == "" && inbox_item(sven, "An offer")?.until.is_some()
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: "click:$note", until: .Some(hours(-1)) })?
+            assert whats(sven)? == "An offer"
+            let _ = Db.ask(sql"DELETE FROM mark_all")?
+            assert whats(sven)? == ""
+            // And what I have thrown away was never written.
+            let _ = tried(
+                sven, "change", these_changes([Change { kind: "note", id: .Some(mine), trash: .Some(true) }])
+            )?
+            assert whats(sven)? == "An offer"
+            // A week later nobody has to be reminded any more.
+            let _ = Db.ask(sql"UPDATE measured_all SET clicks = replace(clicks, ${Db.now()[..8]}, '2020-01-')")?
+            assert whats(sven)? == ""
         }
     }
 }

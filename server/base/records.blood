@@ -36,6 +36,8 @@ pub service Records {
     /// The rows of a table that the book says is worked out, each with its record's id first: what stands there of these records is replaced, and nothing hears of it. A row
     /// with the id alone only takes away.
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
+    /// Open pages with a figure that names this table in its `reads` ask again. It says nothing of whose row it was.
+    fn table_changed(table: str) fails { Refusal };
     /// What a record is called, for a kind whose name is made in a way of its own.
     fn name(id: Id, name: str) fails { Refusal };
     /// Writes down one of the few things that Scope knows of itself, under its name and over what stood there. History does not hear of it, and `remembered` reads it.
@@ -294,6 +296,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         led(w, from, into)?
     }
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
+    fn table_changed(table: str) fails { Refusal } { let _ = at_home()?; Db.touches([table.clone()], false) }
     fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; named_by_rule(id, name)? }
     fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }
     fn size() -> u64 { Db.size() }
@@ -361,8 +364,6 @@ priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Workin
 /// Replaces what a table that is worked out says of these records, each of which may have several rows there.
 priv fn worked_out(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) needs { Db } fails { Refusal } {
     if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() { fail Refusal.new(.Broken, "$table is no table that is worked out.") }
-    // Only a figure that names the table in its `reads` rests on it, so nobody else asks again.
-    Db.touches([table.clone()], false)
     for row in rows { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE ${sql.ident(columns[0])} = ${row[0]}")? }
     for row in rows {
         if row.len() > 1 { let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})")? }

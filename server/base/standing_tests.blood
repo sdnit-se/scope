@@ -97,13 +97,13 @@ test "an open window hears which kinds were touched, and is hung up on when some
             assert has_done(me, "change", fjall, true).0 == 200 && has_done(me, "find", asking("company", "{}")).0 == 200
             let wrong = these_changes([Change.make("company", company, [to("nothing", "Fjäll")])])
             assert has_done(me, "change", wrong).0 == 400 && Window.heard() == ""
-            assert has_done(me, "change", fjall).0 == 200 && Window.heard() == "company"
+            assert has_done(me, "change", fjall).0 == 200 && Window.heard() == "company company.brief"
             // Somebody new shuts nobody out.
             let new = these_changes([
                 Change.make("member", bo, [to("given", "Bo"), to("email", "bo@example.test")]),
                 Change.make("holds", role, [to("member", bo), to("role", "seller")]),
             ])
-            assert has_done(me, "change", new).0 == 200 && Window.heard() == "member holds"
+            assert has_done(me, "change", new).0 == 200 && Window.heard() == "member member.brief holds holds.brief"
             // A page that comes back is told what it has missed, or to ask for everything again.
             let missed = comes_to("GET /live?ago=5000", me)
             assert missed.0 == 101 && ["company", "holds", "member"].all({ kind => missed.1.split(" ").contains(kind) })
@@ -113,6 +113,31 @@ test "an open window hears which kinds were touched, and is hung up on when some
             assert comes_to("POST /do", "Content-Type: text/plain\r\n$me", "{\"steps\":[]}").0 == 415
             assert comes_to("POST /auth/out", me).0 == 200 && Window.heard() == "bye"
             assert comes_to("GET /live", me).0 == 401
+        }
+    }
+}
+
+test "a window can tell long text that saves itself from all else, and hears nothing of whose it is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole } {
+            let (me, note, mark) = (
+                her_session(), uuid("11111111-1111-4111-8111-111111111111")?, uuid("22222222-2222-4222-8222-222222222222")?
+            )
+            let mine = uuid(at(json_of(has_done(me, "me", Nothing {}).1), "answers.0.member"))?
+            for (change, hears) in [
+                (Change.make("note", note, [to("body", "Boats")]), "note note.brief"),
+                (Change.to("note", note, [to("body", "Boats and harbours")]), "note"),
+                (Change.to("note", note, [to("body", "Boats"), to("heading", "Harbours")]), "note note.brief"),
+                (Change { kind: "note", id: .Some(note), trash: .Some(true) }, "note note.brief"),
+                (Change.make("mark", mark, [to("member", mine), to("what", "x")]), "mark mark.brief"),
+            ] {
+                assert has_done(me, "change", these_changes([change.clone()])).0 == 200
+                let heard = Window.heard()
+                std.test.assert_msg(heard == hears, "$hears: $heard")
+            }
+            let missed = comes_to("GET /live?ago=5000", me).1.split(" ")
+            for word in ["note", "note.brief", "mark"] { assert missed.contains(word) }
+            assert !missed.any({ word => word.contains("$mine") })
         }
     }
 }
