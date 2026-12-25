@@ -81,14 +81,13 @@ priv fn lay_picture(begun: Begun) -> Laid needs { scope.Outside } fails { scope.
     scope.Outside.keep_part(begun.waits, begun.ask.part, bytes)?
     let all: Vec<u8> = []
     for n in 0..begun.ask.parts {
-        // One that is not there yet comes later, and finds this one.
-        all.append_move(
-            if n == begun.ask.part {
-                bytes.clone()
-            } else {
-                scope.Outside.part(begun.waits, n) catch { _ => return Laid {} }
+        let part = if n == begun.ask.part { bytes.clone() } else {
+            // One that is not there yet comes later, and finds this one.
+            scope.Outside.part(begun.waits, n) catch {
+                e => { if e.code is .Unknown { return Laid {} }; fail e.clone() }
             }
-        )
+        }
+        all.append_move(move part)
     }
     scope.Outside.drop_file(begun.waits)?
     if all.len() > LARGEST_PICTURE { fail scope.Refusal.on("data", "A picture is 5 MB at most.") }

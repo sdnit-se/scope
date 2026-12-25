@@ -7,56 +7,72 @@ priv fn picture_bytes(length: u64) -> Vec<u8> {
     out
 }
 
+priv fn hash_of(bytes: Vec<u8>) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+/// Sends one part of a picture, `each` bytes long, and gives what is said to it, or why not.
+priv fn adds(by: Actor, bytes: Vec<u8>, sha: str, each: u64, part: u64, name: Option<str> = .None) -> str
+    needs { Db, Vault, Outside }
+{
+    let data = std.enc.base64_str(bytes.slice(part * each, std.num.min((part + 1) * each, bytes.len())), .Standard)
+    let parts = (bytes.len() + each - 1) / each
+    let ask = scope.designer.AddPicture { sha: sha.clone(), name: name.clone(), part, parts, data }
+    match (try tried(by, "picture.add", ask)) {
+        .Ok(said) => "${at(said, "whole")} ${at(said, "name")}",
+        .Err(e) => said_no(e),
+    }
+}
+
+/// What anybody gets who asks for the picture with this hash.
+priv fn shown_picture(sha: str) -> str needs { Db, Vault, Outside } {
+    let visit = Visit { method: "GET", names: [sha.clone()], query: "", head: "", content: "" }
+    let came = come(Actor.nobody("picture.show"), "picture.show", visit)
+    if came.status == 200 { "200 ${came.kind} ${hash_of(came.bytes)}" } else { "${came.status}" }
+}
+
 test "a picture comes in parts, is there once whatever it is called, and is shown to anybody who has its address" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
-            let bytes = picture_bytes(20_000)
-            let sha = Db.ask(
-                sql"SELECT encode(sha256(decode(${std.enc.base64_str(bytes, .Standard)}, 'base64')), 'hex')"
-            )?
-            let halves = [
-                std.enc.base64_str(bytes.view_of()[..9_000], .Standard),
-                std.enc.base64_str(bytes.view_of()[9_000..], .Standard),
-            ]
-            let ask = scope.designer.AddPicture {
-                sha: sha.clone(), name: .Some("Kusten.png"), part: 1, parts: 2, data: halves[1].clone(),
-            }
-            assert at(tried(sven, "picture.add", ask)?, "whole") == "false" && shown_picture(sha)? == "404"
-            assert at(
-                tried(
-                    sven, "picture.add", scope.designer.AddPicture { part: 0, data: halves[0].clone(), ..ask.clone() }
-                )?,
-                "whole"
-            ) == "true" && shown_picture(sha)? == "200 image/png 20000"
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            // Larger than one part of a file, and sent in others than it lies in.
+            let bytes = picture_bytes(1_500_000)
+            let sha = hash_of(bytes)
+            assert adds(sven, bytes, sha, 600_000, 2, .Some("Kusten.png")) == "false Kusten.png"
+            assert adds(sven, bytes, sha, 600_000, 0, .Some("Kusten.png")) == "false Kusten.png"
+            // Until all of it has come nobody knows of it.
+            assert shown_picture(sha) == "404" && count(sql"SELECT 1 FROM picture")? == "0"
+            assert adds(sven, bytes, sha, 600_000, 1, .Some("Kusten.png")) == "true Kusten.png"
+            assert shown_picture(sha) == "200 image/png $sha" && shown_picture(sha.upper()) == "200 image/png $sha"
             // Somebody has it under another name, and it is the one that is there.
-            assert at(
-                tried(
-                    hired("Tove", ["seller"])?, "picture.add",
-                    scope.designer.AddPicture { name: .Some("Other"), part: 0, data: "", ..ask.clone() }
-                )?,
-                "name"
-            ) == "Kusten.png" && count(sql"SELECT 1 FROM picture")? == "1"
-            assert at(tried(sven, "find", asking("picture", "{}"))?, "rows.0.size") == "20000"
-            let text = std.enc.base64_str("<svg onload=alert(1)>", .Standard)
-            let odd = Db.ask(sql"SELECT encode(sha256(decode($text, 'base64')), 'hex')")?
-            assert refusal(
-                sven, "picture.add", scope.designer.AddPicture { sha: odd, name: .None, part: 0, parts: 1, data: text }
-            ).starts_with("invalid: Only PNG and JPEG")
-            assert refusal(
-                sven, "picture.add",
-                scope.designer.AddPicture {
-                    sha: "0".repeat(64), name: .None, part: 0, parts: 1, data: std.enc.base64_str(bytes, .Standard),
-                }
-            ) == "invalid: The picture did not come whole. Try again." && shown_picture("0".repeat(64))? == "404"
+            assert adds(tove, bytes, sha, 600_000, 0, .Some("Other")) == "true Kusten.png"
+            let there = tried(sven, "find", asking("picture", r#"{"fields":["name","size","type"]}"#))?
+            assert at(there, "rows.*.name") == "Kusten.png" && at(there, "rows.0.size") == "1500000"
+            // One that was cut out of another gets the first name that somebody gives it.
+            let cut = picture_bytes(300)
+            assert adds(sven, cut, hash_of(cut), 600_000, 0).starts_with("true ")
+            assert adds(tove, cut, hash_of(cut), 600_000, 0, .Some("Logo")) == "true Logo"
+            assert adds(sven, cut, hash_of(cut), 600_000, 0, .Some("Mine")) == "true Logo"
         }
     }
 }
 
-priv fn shown_picture(sha: str) -> str needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
-    let reply = run(
-        working_book()?,
-        .Visit { does: "picture.show", method: "GET", names: [sha.clone()], query: "", head: "", body: [] }
-    )
-    if reply.status == 200 { "200 ${reply.kind} ${reply.body.len()}" } else { "${reply.status}" }
+test "what is no picture, came broken or is too large is refused, and nothing of it stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (drawing, bytes, wrong) = (std.bytes.of_str("<svg onload=alert(1)>"), picture_bytes(900), "0".repeat(64))
+            assert adds(sven, drawing, hash_of(drawing), 600_000, 0).starts_with("invalid: Only PNG and JPEG")
+            assert adds(sven, bytes, wrong, 600, 0).starts_with("false")
+            assert adds(sven, bytes, wrong, 600, 1) == "invalid: The picture did not come whole. Try again."
+            assert shown_picture(wrong) == "404" && count(sql"SELECT 1 FROM picture_all")? == "0"
+            // Its parts are gone too, so the next try begins from the beginning.
+            assert adds(sven, bytes, wrong, 600, 1).starts_with("false")
+            assert adds(sven, bytes, "abc", 600, 0) == "invalid: That is no SHA-256 in hex."
+            let large = picture_bytes(5_242_881)
+            for part in 0u64..5 { assert adds(sven, large, hash_of(large), 1_000_000, part).starts_with("false") }
+            assert adds(sven, large, hash_of(large), 1_000_000, 5) == "invalid: A picture is 5 MB at most."
+            assert refusal(hired("Nils", ["newcomer"])?, "picture.add", scope.designer.AddPicture {
+                sha: wrong, part: 0, parts: 1, data: "",
+            }).starts_with("forbidden")
+        }
+    }
 }

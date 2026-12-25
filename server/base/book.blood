@@ -38,7 +38,7 @@ priv enum Walk { List, Names, Run, Take, Send, Keep, Follow }
 
 /// An operation as it stands in the list.
 priv struct Does {
-    pub name: str, pub words: str, pub how: How, pub open: Open, pub every: str, pub harmless: bool, pub trials: bool, pub types: str,
+    pub name: str, pub words: str, pub how: How, pub open: Open, pub every: str, pub harmless: bool, pub keeps: bool, pub trials: bool, pub types: str,
     /// What can be sent to it: only what it needs, and all it takes.
     pub example: str, pub full: str,
     pub untried: str,
@@ -387,6 +387,8 @@ pub struct AnOperation {
     /// For one that sends: to send twice does no harm, as when it only reads. If it is cut off it is simply done again, and nobody
     /// has to look.
     pub harmless: bool = false,
+    /// For one that asks: at its end it writes down what came, so it is no look, and it cannot be shown first.
+    pub keeps: bool = false,
     /// Whether it can be asked with `trial`, and then only writes down what it would do. A trial is done also while its area rests, since the
     /// old program still does the work itself.
     pub trials: bool = false,
@@ -406,7 +408,7 @@ pub fn Book.writes<I: std.Json + Ts, O: std.Json + Ts>(mut b: Book, name: str, w
 }
 
 /// An operation that asks somebody outside while whoever wants to know waits, for ten seconds at most. `take` decides what is
-/// asked and `keep` makes the answer of what came. Both may look in Scope and neither may write.
+/// asked and `keep` makes the answer of what came. Both may look in Scope and neither may write, but for a `keep` of one that `keeps`.
 pub fn Book.asks<I: std.Json + Ts, M: std.Json, R: std.Json, O: std.Json + Ts>(mut b: Book, name: str, words: str,
     take: I -> M from {} fails E, send: M -> R from {} fails E, keep: (M, R) -> O from {} fails E, more: AnOperation = AnOperation {}) fails { Refusal, E }
 {
@@ -462,11 +464,11 @@ pub fn Book.door(mut b: Book, method: str, path: str, does: str) {
 /// Writes the operation down, or says whether it is the one to run now.
 priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more: AnOperation) -> bool {
     if b.page is .List | .Names {
-        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), area: b.speaks.clone() }
+        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), area: b.speaks.clone() }
         if b.page is .List {
             Ts.declare<I>(mut b.known)
             Ts.declare<O>(mut b.known)
-            does.types = "{ with: ${Ts.ts<I>()}, gives: ${if how is .Sends { "null" } else { Ts.ts<O>() }}, writes: ${how is .Writes | .Sends} }"
+            does.types = "{ with: ${Ts.ts<I>()}, gives: ${if how is .Sends { "null" } else { Ts.ts<O>() }}, writes: ${how is .Writes | .Sends || more.keeps} }"
             does.example = Ts.example<I>("", false)
             does.full = Ts.example<I>("", true)
         }

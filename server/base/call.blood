@@ -61,6 +61,7 @@ priv fn done(book: Book, call: Call, by: Actor, inside: bool = false) -> str nee
             if call.steps.len() != 1 { fail Refusal.new(.Invalid, "${step.name} asks somebody outside, so it goes alone.") }
             let w = worked(book, by, call.id)
             if inside { return sent(book, w, step, does.how is .Sends && !does.harmless)? }
+            if does.keeps && call.preview { fail Refusal.new(.Invalid, "${step.name} asks somebody outside and writes down what came, so it cannot be shown first.") }
             return std.json.encode(Answer { id: w.call, answers: "[${beyond_here(book, w, step.name, step.input)?}]", changes: [], later: [], seen: .None })
         }
         if !(does.how is .Reads) { how = .Writes }
@@ -243,6 +244,6 @@ priv fn went_out(w: Work, move run: Book) -> str needs { Db, Vault, Outside } fa
 
 /// Runs one part of an operation for somebody who comes to a door.
 priv fn looked_first(book: Book, w: Work, run: Book) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let writes = book.operation(run.want) is .Some(does) && does.how is .Writes | .Sends
+    let writes = book.operation(run.want) is .Some(does) && (does.keeps || does.how is .Writes | .Sends)
     closed(try { part_done(book, w, run.clone(), writes)? }, true)?
 }
