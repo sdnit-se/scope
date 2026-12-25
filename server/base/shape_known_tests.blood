@@ -1,0 +1,94 @@
+/// What a program knows of kinds, fields and rights without reading them: its book, and one row about what stands here otherwise.
+namespace scope
+
+/// All that a shape says, in an order of its own.
+priv fn line_by_line(s: Shape) -> str {
+    let all = ["${one.0} ${one.1}" for one in s.lines()]
+    all.sort()
+    std.text.join(all, "\n")
+}
+
+/// As a program is that has just been started: it has its book and nothing else.
+priv fn wakes() needs { Db } { Db.keep({ mut k => { k.here = .None; k.asked = false; k.changed = false; k.callers = Map.new() } }) }
+
+/// Whoever goes on and whoever has just been started know what the rows say.
+priv fn is_known(after: str) needs { Db } fails { Refusal } {
+    for woken in [false, true] {
+        if woken { wakes() }
+        // Nobody asks but in an errand, which begins by forgetting what the one before may have changed and taken back.
+        let (known, said) = (line_by_line(as_a_call({ => try whole_shape() })?), line_by_line(shape_there()?))
+        if known == said { continue }
+        let (lines, others) = (known.lines(), said.lines())
+        for one in lines { if !others.contains(one) { let _ = dbg("after $after, woken $woken, only known: $one") } }
+        for one in others { if !lines.contains(one) { let _ = dbg("after $after, woken $woken, only in the rows: $one") } }
+        assert false
+    }
+}
+
+test "whoever has just been started knows all that somebody has made of kinds, fields and rights" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            is_known("nothing")?
+            // The book as it is brought is what the program knows by itself.
+            assert itself()?.shape == r#"{"shape":{"kinds":[],"fields":[],"roles":[],"rights":[]},"gone":[],"country":"SE"}"#
+            let (kind, field, role, right) = (new_id(), new_id(), new_id(), new_id())
+            let boat: Vec<(str, std.json.Value)> = [to("name", "c_boat"), to("words", "Boats"), to("label", "c_name")]
+            wrote(olga, [Change.make("kind", kind, boat), Change.make("field", field, [to("kind", "c_boat"), to("name", "c_name"), to("words", "Name"), to("type", "text")])])?
+            is_known("a kind of their own")?
+            assert shape(olga, "c_boat")?.field("c_name")?.words == "Name"
+            wrote(olga, [Change.make("role", role, [to("name", "sailor"), to("words", "Sailor")])])?
+            wrote(olga, [Change.make("rights", right, [to("role", "sailor"), to("kind", "c_boat"), to("may", words_of("see"))])])?
+            is_known("a role of their own")?
+            wrote(olga, [Change.to("field", id_of("field:company.name"), [to("words", "Called")])])?
+            is_known("other words for a field of the book")?
+            assert shape(olga, "company")?.field("name")?.words == "Called"
+            let more = called(olga, "change", these_changes([Change.to("rights", right, [to("may", words_of("see make"))])]))?
+            is_known("another right")?
+            let _ = tried(olga, "undo", Undo { call: uuid(at(more, "id"))? })?
+            is_known("a right that is taken back")?
+            wrote(olga, [binned("field", field), binned("kind", kind)])?
+            is_known("the trash")?
+            wakes()
+            assert (try shape(olga, "c_boat")).is_err()
+            let _ = tried(olga, "erase", std.json.decode<std.json.Value>("{\"id\":\"$kind\"}")?)?
+            is_known("a kind that is erased")?
+            let shipped = uuid(Db.ask(sql"SELECT r.uid FROM record r JOIN rights t ON t.id = r.id WHERE t.role = 'seller' LIMIT 1")?)?
+            let _ = tried(olga, "erase", std.json.decode<std.json.Value>("{\"id\":\"$shipped\"}")?)?
+            is_known("a right of the book that is erased")?
+        }
+    }
+}
+
+test "what was refused or only shown is not remembered of the shape" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let before = line_by_line(whole_shape()?)
+            let named = Change.to("field", id_of("field:company.name"), [to("words", "Called")])
+            let _ = calls(olga, Call { steps: [step("change", these_changes([named.clone()]))], preview: true })?
+            is_known("a preview")?
+            let wrong = Change.make("company", new_id(), [to("nothing_like_it", "x")])
+            assert refusal(olga, "change", these_changes([named, wrong])).starts_with("invalid")
+            is_known("a refusal")?
+            assert line_by_line(whole_shape()?) == before
+        }
+    }
+}
+
+test "a number without its code is of the country that the company is in, also when that has just been said" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            assert shape(olga, "person")?.field("phone")?.country == .Some("SE")
+            let moved = called(olga, "change", these_changes([Change.to("setting", id_of("setting:country"), [to("value", "NO")])]))?
+            assert shape(olga, "person")?.field("phone")?.country == .Some("NO")
+            wakes()
+            assert shape(olga, "person")?.field("phone")?.country == .Some("NO") && country_here()? == "NO"
+            let _ = tried(olga, "undo", Undo { call: uuid(at(moved, "id"))? })?
+            assert country_here()? == "SE"
+            wakes()
+            assert country_here()? == "SE"
+        }
+    }
+}

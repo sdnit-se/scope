@@ -21,19 +21,9 @@ priv service Db {
     fn size() -> u64;
     /// This call has written something of these kinds, and somebody who is let in now may be out after it. The windows that are open hear of it when it stays.
     fn touches(kinds: Vec<str>, shuts: bool);
-    /// What there is and who may do what, as the book has it and as this company has changed it, and what of it somebody sees.
-    fn shape() -> Option<Shape>;
-    fn keep_shape(shape: Shape);
-    fn seen(who: str) -> Option<Vec<str>>;
-    fn seen_kind(who: str, name: str) -> Option<Kind>;
-    fn keep_seen(who: str, kinds: Vec<Kind>);
-    /// What only the book says of fields and of how records are called, for as long as the program stands.
-    fn places() -> Vec<AFieldHere>;
-    fn calls(kind: str) -> Option<Calls>;
-    fn keep_book(places: Vec<AFieldHere>, calls: Vec<Calls>);
-    /// Forgets it, since this very call has changed it. It is read anew each time from here on, and once more when the next call begins, since this
-    /// one may still be taken back.
-    fn changed_shape();
+    /// Lends what is known of kinds, fields and rights, to look at or to know more afterwards.
+    fn look(at: ShapeKnown -> ());
+    fn keep(more: (mut ShapeKnown) -> ());
 }
 
 /// How a call ends for what it has written: it stays, it goes, or it goes and the call is done again from the beginning, knowing this.
@@ -41,7 +31,8 @@ priv service Db {
 priv enum Ending { Stays, Goes, Again(Vec<Unput>) }
 
 /// What a program keeps for as long as it stands.
-pub struct Memory { priv last: i64 = 0, priv changed: bool = false, priv shape: Option<Shape> = .None, priv seen: Map<str, Vec<Kind>> = Map.new(), priv places: Vec<AFieldHere> = [], priv calls: Vec<Calls> = [], priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays,
+pub struct Memory {
+    priv last: i64 = 0, priv shape: ShapeKnown = ShapeKnown {}, priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays,
     priv touched: Vec<str> = [], priv shuts: bool = false,
 }
 
@@ -58,15 +49,8 @@ pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, s
     fn writes() -> u64 { memory.with({ k => k.writes }) }
     fn size() -> u64 { host.Database.size() }
     fn touches(kinds: Vec<str>, shuts: bool) { memory.with({ mut k => touch(mut k, kinds, shuts) }) }
-    fn shape() -> Option<Shape> { memory.with({ k => k.shape.clone() }) }
-    fn keep_shape(shape: Shape) { memory.with({ mut k => k.shape = .Some(shape.clone()) }) }
-    fn seen(who: str) -> Option<Vec<str>> { memory.with({ k => names_seen(k, who) }) }
-    fn seen_kind(who: str, name: str) -> Option<Kind> { memory.with({ k => kind_seen(k, who, name) }) }
-    fn keep_seen(who: str, kinds: Vec<Kind>) { memory.with({ mut k => see(mut k, who, kinds) }) }
-    fn places() -> Vec<AFieldHere> { memory.with({ k => k.places.clone() }) }
-    fn calls(kind: str) -> Option<Calls> { memory.with({ k => called_how(k, kind) }) }
-    fn keep_book(places: Vec<AFieldHere>, calls: Vec<Calls>) { memory.with({ mut k => { k.places = places.clone(); k.calls = calls.clone() } }) }
-    fn changed_shape() { memory.with({ mut k => { k.changed = true; k.shape = .None; k.seen = Map.new() } }) }
+    fn look(at: ShapeKnown -> ()) { memory.with({ k => at(k.shape) }) }
+    fn keep(more: (mut ShapeKnown) -> ()) { memory.with({ mut k => more(mut k.shape) }) }
 }
 
 /// A question as SQLite takes it.
@@ -98,7 +82,7 @@ priv fn call_begun(memory: std.sync.Mutex<Memory>, now: i64, knows: Vec<Unput>) 
         k.ending = .Stays
         k.touched = []
         k.shuts = false
-        if std.mem.replace(mut k.changed, false) { k.shape = .None; k.seen = Map.new() }
+        k.shape.begins()
     } })
 }
 
@@ -107,32 +91,9 @@ priv fn touch(mut k: Memory, kinds: Vec<str>, shuts: bool) {
     k.shuts = k.shuts || shuts
 }
 
-priv fn see(mut k: Memory, who: str, kinds: Vec<Kind>) {
-    if k.seen.len() >= MOST_SEEN { k.seen = Map.new() }
-    k.seen.insert(who.clone(), kinds.clone())
-}
-
-priv fn names_seen(k: Memory, who: str) -> Option<Vec<str>> {
-    let kinds: Vec<Kind> = k.seen.lookup(who)?
-    .Some([one.name.clone() for one in kinds])
-}
-
-priv fn kind_seen(k: Memory, who: str, name: str) -> Option<Kind> {
-    let .Some(kinds) = k.seen.get_view(who) else { return .None }
-    let at = kinds.find_index({ one => one.name == name })?
-    .Some(kinds[at].clone())
-}
-
-priv fn called_how(k: Memory, kind: str) -> Option<Calls> {
-    let at = k.calls.find_index({ one => one.kind == kind })?
-    .Some(k.calls[at].clone())
-}
-
 /// What an object at Cloudflare takes.
 priv const MOST_VALUES: u64 = 100
 priv const LONGEST_ASKED: u64 = 100_000
-/// How many different callers are remembered: colleagues, and agents that were let in with less.
-priv const MOST_SEEN: u64 = 64
 
 priv const ZONE_HERE: str = "SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'"
 

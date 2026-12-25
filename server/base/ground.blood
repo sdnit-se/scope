@@ -237,7 +237,8 @@ priv fn runs_all(roles: Vec<str>) -> bool needs { Db } fails { Refusal } {
     for name in ["kind", "field", "role", "rights", "holds"] {
         let seen = shapes(by, name)?
         if seen.is_empty() || !["see", "make", "change"].all({ one => seen[0].may.contains(one) }) { return false }
-        for field in whole_shape()?.fields { if field.kind == name && field.formula.is_none() && !field.program && !field.name.starts_with("c_") && !seen[0].fields.any({ one => one.name == field.name && one.sets }) { return false } }
+        let needed = on_shape({ s => if s.kind(name) is .Some(it) { [f.name.clone() for f in s.of(it) if f.formula.is_none() && !f.program && !f.name.starts_with("c_")] } else { [] } })?
+        if !needed.all({ field => seen[0].fields.any({ one => one.name == field && one.sets }) }) { return false }
     }
     true
 }

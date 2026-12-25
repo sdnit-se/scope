@@ -88,9 +88,9 @@ priv fn gone_through(w: Work, asked: Vec<i64>, acts: Vec<i64>) -> (Vec<Back>, Ve
     let rooted: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(DISTINCT coalesce(a.call, a.id)) FROM act a WHERE a.id IN ${numbers(asked)} AND (a.why IS NULL OR a.acted) AND a.id IN (SELECT c.id / $ROOM FROM (${written_in(Stretch { acts: .Some(asked.clone()) })}) c)")?)?
     let whole = !rooted.is_empty()
     let touched: Vec<Reached> = rows(sql"SELECT r.id, r.uid, r.kind, min(c.id) AS first FROM (${written_in(Stretch { acts: .Some(acts.clone()) })}) c JOIN record r ON r.id = c.record GROUP BY r.id ORDER BY max(c.id) DESC")?
-    let (backs, records, fields): (Vec<Back>, Vec<Returns>, Vec<AFieldHere>) = ([], [], whole_shape()?.fields.clone())
+    let (backs, records, fields): (Vec<Back>, Vec<Returns>, Vec<(str, str)>) = ([], [], on_shape({ s => [(f.kind.clone(), f.name.clone()) for f in s.fields if f.program] })?)
     for one in touched {
-        let (kind, filled_in) = (shape_of(one.kind)?, [field.name.clone() for field in fields if field.kind == one.kind && field.program])
+        let (kind, filled_in) = (shape_of(one.kind)?, [of.1.clone() for of in fields if of.0 == one.kind])
         let lines: Vec<Past> = rows(sql"""
             SELECT c.id AS n, c.was, a.id IN $ours AS ours, a.by, a.why, a.acted, a.id AS act, coalesce(a.call, a.id) AS call
             FROM (${written_in(Stretch { after: (one.first - 1).to_u64(), on: .Some([sql"SELECT ${one.id}"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC
@@ -235,7 +235,7 @@ priv fn put_back(w: Work, act: Act, records: Vec<Returns>) needs { Db, Vault, Wo
         if !free.is_empty() { put(kind, records[i].row.id, free, false)? }
     }
     for i in order { set_down(w, act, records[i].kind, records[i].row, all[i].set, all[i].trash, all[i].was, all[i].now)? }
-    if records.any({ one => FIRST.contains(one.kind.name) }) { Db.changed_shape() }
+    if records.any({ one => is_of_shape(one.kind.name) }) { shape_changed()? }
     // Only now, since a choice may have come back with the records that had it.
     for i in order { if !records[i].made { still_chosen(records[i], all[i].set)? } }
 }

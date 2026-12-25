@@ -93,11 +93,19 @@ priv fn written(w: Work, changes: Vec<Change>) -> u64 needs { Db, Vault, Working
         let at = kinds.find_index({ kind => kind.name == change.kind }) ?? { kinds.push(shape(hand(w), change.kind)?); kinds.len() - 1 }
         touched += if change.make { made(w, act, kinds[at], change)?; 1 } else { changed(w, act, kinds[at], change)? } catch { e => fail Refusal { record: if e.record.is_some() { e.record } else { change.id }, ..e.clone() } }
     }
-    if changes.any({ one => FIRST.contains(one.kind) }) { Db.changed_shape() }
+    if w.rule != .Some(RELEASED) && changes.any({ one => is_of_shape(one.kind) }) { shape_changed()? }
     touched
 }
 
+priv fn shape_changed() needs { Db } fails { Refusal } {
+    otherwise_kept() catch { e => fail Refusal.new(.Invalid, "The kinds and fields could not be read after this: ${e.sentence}") }
+    Db.keep({ mut k => k.forgets() })
+}
+
 priv const FIRST: Vec<str> = ["kind", "field", "role", "rights"]
+
+/// Whether a program knows records of this kind by heart: what there is, who may do what, and where the company is.
+priv fn is_of_shape(kind: str) -> bool { kind == "setting" || FIRST.contains(kind) }
 
 /// The columns that a value fills, with what goes into each.
 priv fn put_in(field: Field, value: str) -> Vec<(str, sql.Query)> fails { Refusal } {
@@ -116,10 +124,10 @@ priv fn put_in(field: Field, value: str) -> Vec<(str, sql.Query)> fails { Refusa
 
 /// Writes these fields of a record into its table, and into those beside it.
 priv fn put(kind: Kind, record: i64, set: Vec<(str, str)>, new: bool) needs { Db } fails { Refusal } {
-    let (places, tables): (Vec<AFieldHere>, Vec<(str, Vec<(str, sql.Query)>)>) = (Db.places(), [("${kind.name}_all", [])])
+    let (places, tables): (Vec<AFieldHere>, Vec<(str, Vec<(str, sql.Query)>)>) = (placed(kind.name)?, [("${kind.name}_all", [])])
     for (name, value) in set {
         let table = "${kind.name}_all"
-        for one in places { if one.kind == kind.name && one.name == name && !one.beside.is_empty() { table = one.beside.clone() } }
+        for one in places { if one.name == name && !one.beside.is_empty() { table = one.beside.clone() } }
         let at = tables.find_index({ one => one.0 == table }) ?? { tables.push((table, [])); tables.len() - 1 }
         tables[at].1.append_move(put_in(kind.field(name)?, value)?)
     }
@@ -134,18 +142,23 @@ priv fn put(kind: Kind, record: i64, set: Vec<(str, str)>, new: bool) needs { Db
     }
 }
 
+/// The fields of a kind that stand beside its table, or that a new record has when nobody says.
+priv fn placed(kind: str) -> Vec<AFieldHere> needs { Db } fails { Refusal } {
+    on_shape({ s => if s.kind(kind) is .Some(it) { [one.clone() for one in s.of(it) if !one.beside.is_empty() || !one.given.is_empty()] } else { [] } })?
+}
+
 /// A new record. It is in the register first, and then in the table of its kind.
 priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, Working } fails { Refusal } {
     kind.needs("make")?
     let .Some(id) = change.id else { fail Refusal.on("id", "Choose a new UUID for the record you make.") }
     let set = cleaned(w, kind, change)?
-    let places = Db.places()
+    let places = placed(kind.name)?
     for field in kind.fields {
         if set.any({ one => one.0 == field.name }) { continue }
         let usual = [one.value.clone() for one in field.choices ?? [] if one.is_given()]
         if !usual.is_empty() { set.push((field.name.clone(), if field.holds is .Choices { std.json.encode(usual) } else { std.json.encode(usual[0]) })) } else if field.needed { fail Refusal.on(field.name, "${field.words} is needed.") }
         for one in places {
-            if one.kind != kind.name || one.name != field.name { continue }
+            if one.name != field.name { continue }
             if one.given == "me" && w.by.in_person() && w.rule.is_none() && w.by.member is .Some(me) { set.push((field.name.clone(), std.json.encode(me))) }
             if one.given is "yes" | "no" { set.push((field.name.clone(), if one.given == "yes" { "true" } else { "false" })) }
             if one.given == "first" { set.push((field.name.clone(), Db.ask(sql"SELECT coalesce(min(${sql.ident(field.name)}), 0) - 1 FROM ${sql.ident(kind.name)}")?)) }
@@ -172,7 +185,7 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
 priv fn thrown(kind: Kind, record: i64, by: i64) needs { Db } fails { Refusal } {
     let _ = Db.ask(sql"UPDATE record SET trashed = $by WHERE id = $record")?
     let _ = Db.ask(sql"UPDATE ${sql.ident("${kind.name}_all")} SET trashed = $by WHERE id = $record")?
-    found_by_name(whole_shape()?, kind.name, record)?
+    found_by_name(kind.name, record)?
 }
 
 /// Nobody writes what they could not then see: into a colleague's private rows, or on a record that is closed to them.
@@ -263,22 +276,29 @@ priv fn is_in(new: Option<Vec<(str, str)>>, name: str) -> bool { if new is .Some
 /// What a record is called, and the words that it is found by, kept beside it whenever one of the fields has changed that they come from: `new`, or all of them when
 /// it was just made.
 priv fn kept_beside(kind: Kind, record: i64, new: Option<Vec<(str, str)>>) needs { Db } fails { Refusal } {
-    let here = whole_shape()?
-    let at = here.kinds.find_index({ one => one.name == kind.name }) ?? fail Refusal.broken()
-    if here.kinds[at].mine.is_none() && here.kinds[at].on().is_empty() {
-        let calls = Db.calls(kind.name)
-        let reads: Vec<str> = if calls is .Some(how) { how.reads.clone() } else { [here.kinds[at].label.clone()] }
-        let from = [read.split(".")[0].clone() for read in reads]
-        // One that shows what it is worked out from is named by a rule.
-        if from.any({ name => is_in(new, name) }) && from.all({ name => name == "id" || here.fields.any({ one => one.kind == kind.name && one.name == name && one.formula.is_none() }) }) {
-            let scope = shape(Actor.scope(), kind.name)?
-            let id = uuid(Db.ask(sql"SELECT uid FROM record WHERE id = $record")?)?
-            let there: std.json.Value = decoded(json_of_row(scope, [one.clone() for one in from if one != "id"], id)?)?
-            named_now(record, std.text.join([read_there(there, read) for read in reads if !read_there(there, read).is_empty()], " "))?
-            if new.is_some() { found_by_name(here, kind.name, record)? }
-        }
+    let (reads, searched) = on_shape({ s => naming_and_searched(s, kind.name, new) })?
+    if !reads.is_empty() {
+        let scope = shape(Actor.scope(), kind.name)?
+        let id = uuid(Db.ask(sql"SELECT uid FROM record WHERE id = $record")?)?
+        let from = [read.split(".")[0].clone() for read in reads if read != "id"]
+        let there: std.json.Value = decoded(json_of_row(scope, from, id)?)?
+        let called = [read_there(there, read) for read in reads]
+        named_now(record, std.text.join([one.clone() for one in called if !one.is_empty()], " "))?
+        if new.is_some() { found_by_name(kind.name, record)? }
     }
-    if here.fields.any({ one => one.kind == kind.name && one.searched && is_in(new, one.name) }) { words_kept(here, kind.name, record)? }
+    if searched { words_kept(kind.name, record)? }
+}
+
+/// The fields that a record is named by, when one of them is new and base names it, and whether one is new that is searched. Rows that are somebody's own or are seen with another
+/// record have no name in `record`, and one that shows what it is worked out from is named by a rule.
+priv fn naming_and_searched(s: Shape, name: str, new: Option<Vec<(str, str)>>) -> (Vec<str>, bool) {
+    let .Some(kind) = s.kind(name) else { return ([], false) }
+    let fields = s.of(kind)
+    let reads: Vec<str> = if kind.called.is_empty() { [kind.label.clone()] } else { kind.called.clone() }
+    // One may stand within a field that holds data.
+    let from = [read.split(".")[0].clone() for read in reads]
+    let named = kind.mine.is_none() && kind.on().is_empty() && from.any({ one => is_in(new, one) }) && from.all({ one => one == "id" || fields.any({ f => f.name == one && f.formula.is_none() }) })
+    (if named { reads } else { [] }, fields.any({ f => f.searched && is_in(new, f.name) }))
 }
 
 /// What stands in a field, or at a place within one that holds data: `kit.name`.
@@ -289,11 +309,11 @@ priv fn read_there(values: std.json.Value, path: str) -> str {
 
 /// What a rule says that a record is called. It comes after the words of the record were kept.
 priv fn named_by_rule(id: Id, name: str) needs { Db } fails { Refusal } {
-    let (record, here): (i64, Shape) = (decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?, whole_shape()?)
+    let record: i64 = decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?
     let kind = Db.ask(sql"SELECT kind FROM record WHERE id = $record")?
     named_now(record, name)?
-    words_kept(here, kind, record)?
-    found_by_name(here, kind, record)?
+    words_kept(kind, record)?
+    found_by_name(kind, record)?
 }
 
 priv fn named_now(record: i64, name: str) needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE record SET name = ${if name.is_empty() { sql"NULL" } else { sql"$name" }} WHERE id = $record")? }
@@ -336,7 +356,7 @@ priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails {
     if value == "null" { return }
     // Asked of the very words that its index has, wherever the field stands.
     let table = "${kind.name}_all"
-    for one in Db.places() { if one.kind == kind.name && one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
+    for one in placed(kind.name)? { if one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
     let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$')) AND r.uid <> ${"$id"} LIMIT 1")?
     let .Some(holder) = found else { return }
     let what = field.words.lower()
@@ -391,9 +411,11 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     }
     // What leads to others goes before what it leads to.
     all.reverse()
+    let touched_shape = false
     for id in all {
         let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
         if kind.is_empty() { continue }
+        if is_of_shape(kind) { touched_shape = true }
         let whole = shape_of(kind)?
         let was: std.json.Value = decoded(json_of_row(whole, [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()], id)?)?
         let _ = Db.ask(sql"INSERT INTO erased (uid, kind, act) VALUES (${"$id"}, $kind, ${act.id}) ON CONFLICT (uid) DO NOTHING")?
@@ -405,7 +427,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     }
     // All at once, since they may lead to one another in any way, and links are looked at when a statement ends.
     let _ = Db.ask(sql"DELETE FROM record WHERE id IN ${these(all)}")?
-    if all.len() > 0 { Db.changed_shape() }
+    if touched_shape { shape_changed()? }
     // A row that is deleted there is only marked so. The words of who is gone go when the index is put in order.
     let _ = Db.ask(sql"INSERT INTO search (search) VALUES ('optimize')")?
     stays_done(act, "erased")?
@@ -413,7 +435,10 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
 
 /// The fields that may lead to a record of a kind, each with the table that it stands in.
 priv fn may_lead_to(kind: str) -> Vec<(AFieldHere, str)> needs { Db } fails { Refusal } {
-    [(one.clone(), if one.beside.is_empty() { "${one.kind}_all" } else { one.beside.clone() }) for one in whole_shape()?.fields if one.formula.is_none() && (one.holds is .Any || one.holds is .Link && one.links == .Some(kind.clone()))]
+    on_shape({ s => [
+        (one.clone(), if one.beside.is_empty() { "${one.kind}_all" } else { one.beside.clone() }) for one in s.fields
+        if one.formula.is_none() && (one.holds is .Any || one.holds is .Link && one.links == .Some(kind.clone()))
+    ] })?
 }
 
 /// What leads to one of these records by this field, in the trash too.

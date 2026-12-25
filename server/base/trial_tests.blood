@@ -34,7 +34,7 @@ priv service Turned {
 
 /// Every call is an errand of the host: it is begun, it stays or goes, and one that has to be done again is.
 pub layer Db.Tried: Db, Turned needs { host.Database, sqlite.Around, std.sys.Clock, std.Log } {
-    let memory: std.sync.Mutex<Memory> = std.sync.Mutex.new(Memory.empty())
+    let memory: std.sync.Mutex<Memory> = trial_memory()
     let turned: std.sync.Mutex<Option<i64>> = std.sync.Mutex.new(Option<i64>.None)
 
     fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
@@ -56,15 +56,15 @@ pub layer Db.Tried: Db, Turned needs { host.Database, sqlite.Around, std.sys.Clo
     fn writes() -> u64 { memory.with({ k => k.writes }) }
     fn touches(kinds: Vec<str>, shuts: bool) { memory.with({ mut k => touch(mut k, kinds, shuts) }) }
     fn size() -> u64 { host.Database.size() }
-    fn shape() -> Option<Shape> { memory.with({ k => k.shape.clone() }) }
-    fn keep_shape(shape: Shape) { memory.with({ mut k => k.shape = .Some(shape.clone()) }) }
-    fn seen(who: str) -> Option<Vec<str>> { memory.with({ k => names_seen(k, who) }) }
-    fn seen_kind(who: str, name: str) -> Option<Kind> { memory.with({ k => kind_seen(k, who, name) }) }
-    fn keep_seen(who: str, kinds: Vec<Kind>) { memory.with({ mut k => see(mut k, who, kinds) }) }
-    fn places() -> Vec<AFieldHere> { memory.with({ k => k.places.clone() }) }
-    fn calls(kind: str) -> Option<Calls> { memory.with({ k => called_how(k, kind) }) }
-    fn keep_book(places: Vec<AFieldHere>, calls: Vec<Calls>) { memory.with({ mut k => { k.places = places.clone(); k.calls = calls.clone() } }) }
-    fn changed_shape() { memory.with({ mut k => { k.changed = true; k.shape = .None; k.seen = Map.new() } }) }
+    fn look(at: ShapeKnown -> ()) { memory.with({ k => at(k.shape) }) }
+    fn keep(more: (mut ShapeKnown) -> ()) { memory.with({ mut k => more(mut k.shape) }) }
+}
+
+/// A program is born with the shape of its book, and a test has the one that the company was made of.
+priv fn trial_memory() -> std.sync.Mutex<Memory> needs { host.Database } {
+    // Where the company is only being made there is no such table yet, and its book is read there anyhow.
+    let text: Option<str> = host.Database.text("SELECT value FROM self WHERE name = 'trial'", []) ?? Option<str>.None
+    std.sync.Mutex.new(Memory { shape: ShapeKnown { book: std.json.decode(text ?? "{}") ?? Shape {} } })
 }
 
 /// Has something done as one call, as often as it asks for that.
@@ -97,6 +97,7 @@ priv fn trial() -> str needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept }
             // Whatever is repeated waits for ten years, or a round that comes just now would be counted among what a test has left to be done.
             let _ = Db.ask(sql"UPDATE job SET due = '2099' || substr(due, 5) WHERE every IS NOT NULL")?
         } }) catch { e => { let _ = dbg("nobody can be hired: ${said_no(e)}"); fail e.clone() } }
+        let _ = Db.ask(sql"INSERT INTO self (name, value) VALUES ('trial', ${std.json.encode(book.shape)})")?
         let making = "$place.${std.hash.fnv1a("${new_id()}")}"
         sqlite.Around.saved(making)?
         std.sys.Fs.rename(making, place)?

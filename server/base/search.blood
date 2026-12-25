@@ -20,9 +20,9 @@ priv const LONG: u64 = 40
 // ── What is kept ──
 
 /// Writes down the words of a record that has just been written, for whoever searches.
-priv fn words_kept(shape: Shape, kind: str, record: i64) needs { Db } fails { Refusal } {
-    let fields: Vec<AFieldHere> = [one.clone() for one in shape.fields if one.kind == kind && one.searched && (one.formula.is_none() || !one.beside.is_empty())]
-    let read: Vec<sql.Query> = [name_in(shape, kind)]
+priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
+    let (name_at, fields) = on_shape({ s => (name_in(s, kind), searched_in(s, kind)) })?
+    let read: Vec<sql.Query> = [name_at]
     for one in fields {
         let at = if one.beside.is_empty() { sql"t.${sql.ident(one.name)}" } else { sql"(SELECT x.${sql.ident(one.name)} FROM ${sql.ident(one.beside)} x WHERE x.id = t.id)" }
         read.push(if one.holds is .Link { sql"(SELECT o.name FROM record o WHERE o.id = $at AND o.trashed = 0)" } else { at })
@@ -49,21 +49,27 @@ priv fn words_kept(shape: Shape, kind: str, record: i64) needs { Db } fails { Re
 }
 
 /// Those that are found by what this record is called, when it is called something else now, or is thrown away or taken back.
-priv fn found_by_name(shape: Shape, kind: str, record: i64) needs { Db } fails { Refusal } {
-    for one in shape.fields {
-        if !one.searched || !(one.holds is .Link) || (one.links ?? "") != kind { continue }
-        for id in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${one.kind}_all")} WHERE ${sql.ident(one.name)} = $record")?)? { words_kept(shape, one.kind, id)? }
+priv fn found_by_name(kind: str, record: i64) needs { Db } fails { Refusal } {
+    let from = on_shape({ s => [(one.kind.clone(), one.name.clone()) for one in s.fields if one.searched && one.holds is .Link && (one.links ?? "") == kind] })?
+    for (of, field) in from {
+        let leads = Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")} WHERE ${sql.ident(field)} = $record")?
+        for id in decoded<Vec<i64>>(leads)? { words_kept(of, id)? }
     }
+}
+
+/// The fields of a kind that are searched and stand in a table.
+priv fn searched_in(s: Shape, kind: str) -> Vec<AFieldHere> {
+    let .Some(it) = s.kind(kind) else { return [] }
+    [one.clone() for one in s.of(it) if one.searched && (one.formula.is_none() || !one.beside.is_empty())]
 }
 
 priv fn is_reach(holds: Holds) -> bool { holds is .Email | .Emails | .Phone | .Phones | .Web }
 
 /// What a record is called. One that is somebody's own or is seen with another has no name in the register.
 priv fn name_in(shape: Shape, kind: str) -> sql.Query {
-    let at = shape.kinds.find_index({ one => one.name == kind }) ?? 0
-    let its: view AKindHere = shape.kinds[at]
+    let .Some(its) = shape.kind(kind) else { return sql"NULL" }
     if its.mine.is_none() && its.on().is_empty() { return sql"r.name" }
-    if shape.fields.any({ one => one.kind == kind && one.name == its.label && one.formula.is_none() }) { sql"t.${sql.ident(its.label)}" } else { sql"NULL" }
+    if shape.of(its).any({ one => one.name == its.label && one.formula.is_none() }) { sql"t.${sql.ident(its.label)}" } else { sql"NULL" }
 }
 
 /// The numbers backwards: whoever knows how one ends knows how this begins. No word looks so.
@@ -86,36 +92,32 @@ priv fn kind_word(kind: str) -> str { kind.replace("_", "0") }
 priv struct Finder { kinds: Vec<str>, called: str, open: str, closed: Vec<str> = [], reach: Vec<str> = [], leads: Vec<str> = [] }
 
 priv fn finder(by: Actor, only: Option<Vec<str>>) -> Finder needs { Db } fails { Refusal } {
-    let s = whole_shape()?
-    let sights = sights(s, by)
-    let (seen, me): (Vec<str>, str) = ([one.kind.clone() for one in sights], if by.member is .Some(id) { Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")? } else { "" })
-    if me.is_empty() { me = "0" }
-    let guards: Map<str, str> = Map.new()
+    let (who, out) = (introduced(by)?, Finder { kinds: [], called: "", open: "" })
+    Db.look({ k => { if k.callers.get_view(who) is .Some(c) { out = finder_of(k.now(), c, only) } } })
+    out
+}
+
+priv fn finder_of(s: Shape, c: Caller, only: Option<Vec<str>>) -> Finder {
     let out = Finder { kinds: [], called: "", open: "" }
-    let there: Vec<Sight> = []
-    for sight in sights {
-        let at = s.kinds.find_index({ one => one.name == sight.kind }) ?? 0
-        let kind: view AKindHere = s.kinds[at]
+    for sight in c.sights {
+        let .Some(kind) = s.kind(sight.kind) else { continue }
         // Whoever does not see what it is called is not shown it either.
-        if !sight.sees.contains(kind.label) || only is .Some(some) && !some.contains(kind.name) { continue }
-        out.kinds.push(kind.name.clone())
-        guards.insert(kind.name.clone(), guarded(s, kind, by, me, seen))
-        there.push(Sight { kind: sight.kind.clone(), may: [], sees: sight.sees.clone(), sets: Set.new() })
+        if sight.sees.contains(kind.label) && !(only is .Some(some) && !some.contains(kind.name)) { out.kinds.push(kind.name.clone()) }
     }
     if out.kinds.is_empty() { return out }
     for one in s.fields {
-        if !one.searched || !out.kinds.contains(one.kind) || !sights.any({ sight => sight.kind == one.kind && sight.sees.contains(one.name) }) { continue }
+        if !one.searched || !out.kinds.contains(one.kind) || !c.sees(one.kind, one.name) { continue }
         if one.holds is .Link {
             // By its name is found what leads there, for those who see that too.
-            let .Some(at) = s.kinds.find_index({ kind => kind.name == (one.links ?? "") }) else { continue }
-            if sights.any({ sight => sight.kind == s.kinds[at].name && sight.sees.contains(s.kinds[at].label) }) { out.leads.push(marked_by(one.kind, one.name)) }
+            let .Some(to) = s.kind(one.links ?? "") else { continue }
+            if c.sees(to.name, to.label) { out.leads.push(marked_by(one.kind, one.name)) }
         } else if one.closed || one.trashed {
             out.closed.push(marked_by(one.kind, one.name))
             if is_reach(one.holds) { out.reach.push(marked_by(one.kind, one.name)) }
         }
     }
     let any = AFieldHere { kind: "", name: "", words: "", icon: .None, description: .None, holds: .Any, links: .None, choices: .None, goes_by: .None, shown: .None, formula: .None, reads: .None, one: false, closed: false, needed: false, fixed: false, program: false, searched: false }
-    let (called, open) = named_in_sql(s, there, guards, s.kinds[0], any, out.kinds)
+    let (called, open) = named_in_sql(s, c, s.kinds[0], any, .Some(out.kinds.clone()))
     Finder { called, open, ..out }
 }
 
@@ -149,7 +151,7 @@ priv struct Candidate { id: i64, uid: str, kind: str, name: str }
 priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } {
     // Of an address on the web the name counts, whatever somebody has copied with it.
     let web: Option<str> = if ask.words.contains("@") { .None } else { web_address(ask.words) }
-    let sought = meant_by(web ?? ask.words, whole_shape()?.country)
+    let sought = meant_by(web ?? ask.words, country_here()?)
     if sought.is_empty() { return Hits { hits: [] } }
     let who = finder(by, ask.kinds)?
     if who.kinds.is_empty() { return Hits { hits: [] } }

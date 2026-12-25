@@ -54,9 +54,6 @@ priv struct Once { pub name: str, pub text: str, pub breaks: bool }
 @derive(std.Json, Row)
 priv struct Drawn { pub what: str, pub name: str, pub text: str }
 
-/// How a kind is called whose name is made of several fields.
-pub struct Calls { kind: str, reads: Vec<str> }
-
 @derive(bind.Pack)
 priv struct Door { pub method: str, pub path: str, pub does: str }
 
@@ -95,7 +92,6 @@ pub struct Book {
     priv brings: Vec<Brought>,
     priv onces: Vec<Once>,
     priv drawn: Vec<Drawn>,
-    priv calls: Vec<Calls>,
     priv doors: Vec<Door>,
     priv rules: Vec<Follows>,
     priv goes_by: Vec<GoesBy>,
@@ -103,7 +99,7 @@ pub struct Book {
 }
 
 pub fn Book.open(page: Walk, of: str = "", want: str = "", input: str = "", taken: str = "", news: Vec<Done> = []) -> Book {
-    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", does: [], shape: Shape { kinds: [], fields: [], roles: [], rights: [] }, brings: [], onces: [], drawn: [], calls: [], doors: [], rules: [], goes_by: [], known: Known.new() }
+    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", does: [], shape: Shape {}, brings: [], onces: [], drawn: [], doors: [], rules: [], goes_by: [], known: Known.new() }
 }
 
 /// What there is and what there is to do, without the types: all that a call needs. A program reads it once, when it starts.
@@ -118,7 +114,9 @@ priv fn read_through(page: Walk, address: str, reach: Reach) -> Book needs { Db,
     book.own_first()
     book.tell_choices()
     if fault_in(book) is .Some(fault) { fail Refusal.new(.Broken, "The book does not hold together: $fault.") }
-    Db.keep_book([one.clone() for one in book.shape.fields if !one.beside.is_empty() || !one.given.is_empty()], book.calls)
+    book.shape.ordered()
+    // Which book holds is said when the database is brought to it. Until then it is the first that was read.
+    Db.keep({ mut k => { if k.book.kinds.is_empty() { k.goes_by(book.shape) } } })
     book
 }
 
@@ -399,7 +397,7 @@ pub fn Book.works_out(mut b: Book, name: str, columns: str, _words: str) {
 
 /// Records are called by these fields with a space between them: `b.called("person", "given family")`. The field that shows it has the formula `scope.CALLED`. One may stand within a field of data, as `kit.name`. A name that
 /// is made in another way is kept by a rule with `Records.name`.
-pub fn Book.called(mut b: Book, kind: str, reads: str) { if b.page is .List | .Names { b.calls.push(Calls { kind: kind.clone(), reads: worded_list(reads) }) } }
+pub fn Book.called(mut b: Book, kind: str, reads: str) { for one in mut b.shape.kinds { if one.name == kind { one.called = worded_list(reads) } } }
 
 priv fn Book.draws(mut b: Book, what: str, name: str, text: str) { if b.page is .List | .Names { b.drawn.push(Drawn { what: what.clone(), name: name.clone(), text: text.clone() }) } }
 

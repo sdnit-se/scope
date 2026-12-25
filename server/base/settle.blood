@@ -6,32 +6,27 @@ priv const RELEASED: str = "release"
 
 /// Brings the database to this release. It is all or nothing, like every call.
 priv fn settle(book: Book) needs { Db, Vault, std.Log } fails { Refusal } {
-    if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'record'")?.is_empty() { say(FLOOR.replace("NAME_KEY", (sorted_as(sql.frag("name")).build(.Sqlite) catch { _ => fail Refusal.broken() }).0))? }
+    // The same book brings the same, so a program that begins anew has nothing to do.
+    let (mark, it): (str, Itself) = (if book.mark.is_empty() { "${brought_by(book)}" } else { book.mark.clone() }, itself()?)
+    if it.book == mark { return shape_is(it.shape)? }
+    if it.book.is_empty() { say(FLOOR.replace("NAME_KEY", (sorted_as(sql.frag("name")).build(.Sqlite) catch { _ => fail Refusal.broken() }).0))? }
     let newer = Db.ask(sql"SELECT name FROM once WHERE breaks AND name NOT IN ${listed([one.name.clone() for one in book.onces])} LIMIT 1")?
     if !newer.is_empty() { fail Refusal.new(.Invalid, "This database has been taken over by a newer Scope, which has done \"$newer\".") }
-    // The same book brings the same, so a program that starts again has nothing to do.
-    let mark = "book ${if book.mark.is_empty() { "${brought_by(book)}" } else { book.mark.clone() }}"
-    let same = !Db.ask(sql"SELECT 1 FROM once WHERE name = $mark")?.is_empty()
-    if same { return }
-    Db.changed_shape()
-    if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(whole_shape()?.fields, book.shape.fields)? }
+    if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(shape_there()?.fields, book.shape.fields)? }
     tables_made(book.shape.kinds, book.shape.fields)?
     for one in book.onces { once(one)? }
     // What describes kinds, fields and rights is itself of kinds that stand there, so to begin with the book's own word is taken for it.
-    Db.changed_shape()
-    Db.keep_shape(book.shape)
+    Db.keep({ mut k => k.goes_by(book.shape) })
     provide { Working.Live(Work { rule: .Some(RELEASED), acted: true, ..worked(book, Actor.scope(), .None) }) } {
         let w = Working.now()
         bring(w, "kind", [Brought { kind: "kind", path: one.name.clone(), set: kind_as_values(one) } for one in book.shape.kinds])?
-        Db.keep_shape(book.shape)
         bring(w, "field", [Brought { kind: "field", path: "${one.kind}.${one.name}", set: field_as_values(one) } for one in book.shape.fields])?
-        Db.keep_shape(book.shape)
         bring(w, "role", [Brought { kind: "role", path: one.name.clone(), set: Values.of([to("name", one.name), to("words", one.words), to("program", one.program)]) } for one in book.shape.roles])?
-        Db.keep_shape(book.shape)
         // A role that somebody has erased needs no rights.
         let roles: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM role_all")?)?
         bring(w, "rights", [Brought { kind: "rights", path: "${one.role}.${one.kind}", set: Values.of([to("role", one.role), to("kind", one.kind), to("may", one.may), to("opens", one.opens)]) } for one in book.shape.rights if roles.contains(one.role)])?
-        Db.changed_shape()
+        otherwise_kept()?
+        Db.keep({ mut k => k.forgets() })
         let shape = whole_shape()?
         tables_made(shape.kinds, shape.fields)?
         let drawn = drawn_by_fields(shape.fields, book.drawn)
@@ -41,13 +36,13 @@ priv fn settle(book: Book) needs { Db, Vault, std.Log } fails { Refusal } {
         let kinds: Vec<str> = []
         for one in book.brings { if !kinds.contains(one.kind) { kinds.push(one.kind.clone()) } }
         for kind in kinds { bring(w, kind, [one.clone() for one in book.brings if one.kind == kind])? }
-        Db.changed_shape()
+        otherwise_kept()?
+        Db.keep({ mut k => k.forgets() })
         for kind in shape.kinds { can_be_read(kind.name)? }
         figures_say_what_they_read(whole_shape()?)?
         timers(book)?
     }
-    let _ = Db.ask(sql"DELETE FROM once WHERE name GLOB 'book *'")?
-    let _ = Db.ask(sql"INSERT INTO once (name, breaks) VALUES ($mark, false)")?
+    keep_of_itself("book", mark)?
 }
 
 priv fn optional(name: str, text: Option<str>) -> (str, std.json.Value) { (name.clone(), if text is .Some(one) { .Str { value: one.clone() } } else { .Null }) }
