@@ -289,6 +289,7 @@ it('has in the text of a note what somebody writes on after Enter in its name', 
 it.each([
   ['creates it', '', [[{ set: { name: 'Åkeriet' } }]]],
   ['does not when they take it back', '{Escape}', []],
+  ['does not when they have typed on, which may be for the next one', 'Varvet', []],
 ])('%s for whoever has pressed Ctrl+Enter before the form had come', async (_, more, meant) => {
   const changed = serve();
   await begin(undefined, ['name', 'place'], undefined, async () => {
@@ -296,6 +297,7 @@ it.each([
     await userEvent.keyboard(`Åkeriet{Control>}{Enter}{/Control}${more}`);
   });
   await screen.findByRole('textbox');
+  await waitFor(() => expect(changed).toHaveLength(meant.length));
   await new Promise((next) => setTimeout(next, 200));
   expect(changed).toMatchObject(meant);
   expect(changed).toHaveLength(meant.length);

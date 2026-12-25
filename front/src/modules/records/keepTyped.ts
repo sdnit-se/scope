@@ -33,8 +33,8 @@ let isGiving = false;
 let isOurs = false;
 /** How often somebody has let go of what they had typed. */
 let drops = 0;
-/** Ctrl+Enter, or Alt+Enter for another one after it, that somebody has pressed after what they typed for a form that is not there yet. */
-let saved: { altKey: boolean } | undefined;
+/** Whether Ctrl+Enter was the last that somebody has pressed. The form that it is for may not be there yet. */
+let isSaved = false;
 /** Tells somebody that what they typed is saved nowhere. */
 let tell: ((letters: string) => void) | undefined;
 
@@ -171,8 +171,7 @@ const hear = (event: KeyboardEvent) => {
   const isCommand = event.ctrlKey || event.metaKey;
   const isMark = isCommand && !event.altKey && key.toLowerCase() === 'a';
   const isEdited = isEdit(event);
-  if (key === 'Enter' && (isCommand || event.altKey) && typed.length > 0)
-    saved = { altKey: event.altKey };
+  if (key === 'Enter' && isCommand && typed.length > 0) isSaved = true;
   if (!isMark && !letter && !isEdited && (isCommand || event.altKey)) return;
   const last = typed.at(-1);
   // Enter may also be the press that opens it, which is still held, or a second one because nothing has come yet.
@@ -203,6 +202,8 @@ const hear = (event: KeyboardEvent) => {
   )
     typed.push(pressed);
   else return;
+  // What comes after it may be for the next one.
+  isSaved = false;
   event.preventDefault();
   event.stopImmediatePropagation();
 };
@@ -210,6 +211,7 @@ const hear = (event: KeyboardEvent) => {
 const hearPaste = (event: ClipboardEvent) => {
   if (isWritten(event.target) && typed.length === 0 && !isGiving) return drop();
   typed.push(...(event.clipboardData?.getData('text') ?? '').split(''));
+  isSaved = false;
   event.preventDefault();
   event.stopImmediatePropagation();
 };
@@ -249,7 +251,7 @@ const listen = () => {
 
 const rest = () => {
   if (coming.size > 0 || typed.length > 0 || isGiving) return;
-  saved = undefined;
+  isSaved = false;
   window.removeEventListener('keydown', hear, true);
   window.removeEventListener('paste', hearPaste, true);
   window.removeEventListener('focusin', arrive, true);
@@ -308,8 +310,8 @@ export const keepTyped = (begun = '', goesOn = false, isText = false) => {
   return end;
 };
 
-/** For a form that has just come: whether somebody has saved it already, and wants another one. Once it is there it hears those keys itself. */
-export const savedBefore = () => saved;
+/** For a form that has just come: whether somebody has saved it already. Once it is there it hears that itself. */
+export const isSavedBefore = () => isSaved;
 
 /** Whether what is typed waits for something that is about to open. */
 export const isAwaited = () => coming.size > 0;
