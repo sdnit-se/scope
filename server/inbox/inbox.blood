@@ -141,12 +141,16 @@ priv fn Asked.sees(mut a: Asked, name: str, fields: str) -> Option<scope.Kind> {
     let at = a.open.find_index({ one => one.name == name })?
     let kind = a.open[at].clone()
     let has = scope.words_of(fields).all({ one => kind.fields.any({ each => each.name == one }) })
-    if !has || a.by.member.is_none() {
-        a.missing.push(name.clone())
-        return .None
-    }
+    if !has || a.by.member.is_none() { return .None }
     a.rests_on(name)
     .Some(kind)
+}
+
+/// The same for a kind that the inbox is made of. When not all of it is open to me, the inbox says that it is missing.
+priv fn Asked.shows(mut a: Asked, name: str, fields: str) -> Option<scope.Kind> {
+    let kind = a.sees(name, fields)
+    if kind.is_none() && a.open.any({ one => one.name == name }) { a.missing.push(name.clone()) }
+    kind
 }
 
 priv fn Asked.rests_on(mut a: Asked, kinds: str) { for kind in scope.words_of(kinds) { a.rests.push("${kind}.brief") } }
@@ -176,7 +180,7 @@ priv fn Asked.set_aside(a: Asked, kind: str) -> Vec<str> {
 /// All of a kind that is mine: what I have set aside or dismissed, and 500 of what else waits, so that no number of
 /// dismissed ones hides another.
 priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records } fails { scope.Refusal } {
-    let .Some(kind) = a.sees(asks.kind, asks.fields) else { return [] }
+    let .Some(kind) = a.shows(asks.kind, asks.fields) else { return [] }
     let (away, zone, about) = (a.put_away(asks.kind), a.by.zone.clone(), sql"NULL")
     if !asks.about.is_empty() {
         let link = kind.field(asks.about)?
@@ -318,7 +322,7 @@ priv fn nobodys(x: str) -> str {
 /// answers for waits for everybody who can put that right, and so does one that nobody has made sense of for some
 /// minutes. A job application waits as one. `came` gets the tasks that came with them.
 priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
-    let .Some(kind) = a.sees("submission", "sender source state received form task") else { return [] }
+    let .Some(kind) = a.shows("submission", "sender source state received form task") else { return [] }
     a.rests_on("form task member")
     let mends = a.open.any({ one => one.name == "form" && one.may.contains("change") })
     let (me, away, minutes) = (scope.it(a.by.member), a.put_away("submission"), scope.moment_after(a.now, "-5 minutes"))
