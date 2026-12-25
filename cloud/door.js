@@ -32,13 +32,13 @@ export default {
 }
 
 const met = async (request, env, ctx) => {
-  const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
+  const url = new URL(request.url), address = asks_from(request, env)
   // A company has one address that is its own. Any other leads there, but for what `./deploy` asks. A browser would keep that for good if it were not told otherwise.
   const own = new URL(env.SCOPE_ADDRESS), leads = env.OBJECT && url.hostname !== own.hostname && !/^\/(version|hands|readyz)(\/|$)/.test(url.pathname)
   if (leads || (url.protocol === "http:" && own.protocol === "https:")) return new Response(null, { status: 308, headers: { location: `${own.origin}${url.pathname}${url.search}`, "cache-control": "no-store" } })
   if (url.pathname === "/in") return comes_in(url, env, ctx)
-  // A phone asks for the name and the sign on its home screen without saying who it is.
-  if (env.GATE && !opened(request, env) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
+  // A phone asks for the name and the sign on its home screen without saying who it is, and where the world is open, so do Amazon and a website, each with a word of its own.
+  if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
@@ -108,11 +108,18 @@ const let_in = (env) => goes_to_the_page(cookie(env, "gate", env.GATE, YEAR))
 
 /** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
 const signs = (env, what, given) => {
+  if (!given) return false
   const word = createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
   // One letter may be several bytes, and then the two are not of one length.
   const [one, other] = [given ?? "", word].map((text) => Buffer.from(text))
   return one.length === other.length && timingSafeEqual(one, other)
 }
+
+/**
+ * Where somebody asks from. While another server of ours stands before this one, all of them come from there, and it says in `x-real-ip` who it was. Anybody can write such a
+ * line, so it counts only with the word that both know, `./deploy NAME front`.
+ */
+const asks_from = (request, env) => (signs(env, "front", request.headers.get(`${OURS}front`)) && request.headers.get("x-real-ip")) || (request.headers.get("cf-connecting-ip") ?? "")
 
 /** A link that `./deploy` has made for a colleague, for as long as it says: into a new company, or for whoever has lost every other way. */
 const comes_in = async (url, env, ctx) => {

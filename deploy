@@ -8,6 +8,7 @@
 //     ./deploy crm                  a new version. --address gives it another address of its own, and --also one more that leads there. When it does not answer, the one before comes back by itself
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
+//     ./deploy crm front            writes down the word with which a server of ours that stands before it says who asks, in x-scope-front, beside x-real-ip
 //     ./deploy crm look             how it stands. Ends with 1 when somebody should see to something, and says what, so that a timer elsewhere can ask it
 //     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
 //     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
@@ -46,13 +47,13 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), world = has("world"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), world = has("world"), costs = has("costs"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -175,11 +176,13 @@ if (name === "home") {
   if (zone.status !== "active") stop(`${zone.name} is not active yet. It is when its name servers are Cloudflare's.`)
   const on = ["--zone", zone.id], entries: { name: string }[] = await asked("dns", "records", "list", ...on)
   if (!entries.some((one) => one.name === `${THROUGH}.${zone.name}`)) await cf("dns", "records", "create", ...on, "--body", JSON.stringify({ type: "AAAA", name: THROUGH, content: "100::", proxied: true, ttl: 1, comment: "Names that lie elsewhere come through this one. The Worker answers." }))
-  await cf("custom-hostnames", "fallback-origin", "update", ...on, "--origin", `${THROUGH}.${zone.name}`)
+  const theirs = await cf("custom-hostnames", "fallback-origin", "update", ...on, "--origin", `${THROUGH}.${zone.name}`).then(() => true, (e) => { if (/SSL for SaaS/.test(e.message)) return false; throw e })
   // Programs come as well as people: Amazon, a website, somebody's script. None of them can solve a riddle, and nothing may write in what goes out.
   for (const [setting, value] of Object.entries({ always_use_https: "on", min_tls_version: "1.2", browser_check: "off", security_level: "essentially_off", email_obfuscation: "off", rocket_loader: "off" })) await cf("zones", "settings", "edit", setting, ...on, "--body", JSON.stringify({ value })).catch((e) => say(`${setting} stays as it is: ${e.message.split("\n").pop()}`))
   mkdirSync(kept, { recursive: true, mode: 0o700 }); writeFileSync(`${kept}/home.json`, JSON.stringify({ zone: zone.name, id: zone.id, account: zone.account.id, ...(profile && { profile }) }, null, 2), { mode: 0o600 })
-  say(`A new company is NAME.${zone.name} from now on.`); process.exit()
+  say(`A new company is NAME.${zone.name} from now on.`)
+  if (!theirs) say(`Names that lie with somebody else cannot lead here yet: press "Enable" under SSL/TLS, Custom Hostnames, for ${zone.name} in Cloudflare's dashboard, and do this again. A hundred of them cost nothing.`)
+  process.exit()
 }
 /** Whether a name lies with somebody else, and so comes through the home. */
 const lies_elsewhere = (host: string) => !!home && !host.endsWith(".workers.dev") && host !== home.zone && !host.endsWith(`.${home.zone}`) && !own_zones!.some((zone) => host === zone || host.endsWith(`.${zone}`))
@@ -189,7 +192,11 @@ type Named = { hostname: string; status: string; ownership_verification?: Proof;
 /** Has Cloudflare know such a name and get a certificate for it, and gives what is still to be written where it lies. Nothing when all of it is done. */
 const proven = async (host: string): Promise<Proof[]> => {
   const on = ["--zone", home!.id], look = async () => ((await asked("custom-hostnames", "list", ...on, "--hostname", host)) as Named[]).find((one) => one.hostname === host)
-  if (!(await look())) await cf("custom-hostnames", "create", ...on, "--hostname", host, "--ssl-method", "txt", "--ssl-type", "dv", "--ssl-settings-min-tls-version", "1.2")
+  if (!(await look())) {
+    // From the 101st on each costs 0.10 dollar a month.
+    if (!costs && ((await asked("custom-hostnames", "list", ...on, "--per-page", "100")) as Named[]).length >= 100) stop(`${home!.zone} has a hundred names from elsewhere, and each one more costs 0.10 dollar a month. Say --costs when that is meant.`)
+    await cf("custom-hostnames", "create", ...on, "--hostname", host, "--ssl-method", "txt", "--ssl-type", "dv", "--ssl-settings-min-tls-version", "1.2")
+  }
   for (let n = 0; ; n++) {
     const it = await look(), records = it?.ssl?.validation_records?.filter((one) => one.txt_name) ?? []
     if (it?.status === "active" && it.ssl?.status === "active") return []
@@ -272,6 +279,7 @@ if (what === "back") {
   await live(before!); say(`${name} is as it was before.`); process.exit()
 }
 if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
+if (what === "front") { writeFileSync(`${kept}/${name}.front`, signed("front"), { mode: 0o600 }); say(`It is in ${kept}/${name}.front.`); process.exit() }
 if (what === "look") {
   const ill: string[] = [], since = performance.now(), hours = (ms: number) => (Date.now() - ms) / 3_600_000, HOUR = 3_600_000
   const door: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(20_000) }).then((r) => r.json(), (e) => ({ trouble: `${e}` })), took = Math.round(performance.now() - since)
