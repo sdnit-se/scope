@@ -15,7 +15,9 @@ import {
 import {
   type CsvPreviewData,
   fetchCsvPreview,
+  PREVIEW_ROWS,
 } from '@/file/utils/fetchCsvPreview';
+import { textOf } from '@/file/utils/textOf';
 
 const StyledContainer = styled.div`
   background: ${themeCssVariables.background.secondary};
@@ -64,6 +66,12 @@ const StyledText = styled.pre`
   user-select: text;
   white-space: pre-wrap;
   word-break: break-word;
+`;
+
+const StyledNote = styled.p`
+  color: ${themeCssVariables.font.color.tertiary};
+  font-size: ${themeCssVariables.font.size.sm};
+  margin: ${themeCssVariables.spacing[3]};
 `;
 
 const StyledTable = styled.table`
@@ -159,7 +167,7 @@ const Read = <T,>({
 const text = async (address: string) => {
   const answer = await fetch(address);
   if (!answer.ok) throw new Error(`${answer.status}`);
-  const whole = await answer.text();
+  const whole = textOf(await answer.arrayBuffer());
   return whole.length > LARGEST_TEXT
     ? `${whole.slice(0, LARGEST_TEXT)}\n…`
     : whole;
@@ -197,25 +205,35 @@ const shown = (file: KeptFile, sorry: () => void) => {
   if (type === 'text/csv')
     return (
       <Read<CsvPreviewData> file={file} sorry={sorry} read={fetchCsvPreview}>
-        {({ headers, rows }) => (
-          <StyledTable>
-            <thead>
-              <tr>
-                {headers.map((header, column) => (
-                  <th key={column}>{header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  {row.map((cell, column) => (
-                    <td key={column}>{cell}</td>
+        {({ headers, rows, more }) => (
+          <>
+            {more && (
+              <StyledNote>
+                <Trans>
+                  Only the first {PREVIEW_ROWS} rows are shown here. Download
+                  the file to see all of them.
+                </Trans>
+              </StyledNote>
+            )}
+            <StyledTable>
+              <thead>
+                <tr>
+                  {headers.map((header, column) => (
+                    <th key={column}>{header}</th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </StyledTable>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={index}>
+                    {row.map((cell, column) => (
+                      <td key={column}>{cell}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </StyledTable>
+          </>
         )}
       </Read>
     );

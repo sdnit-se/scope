@@ -1,9 +1,11 @@
 import { fetchCsvPreview } from '@/file/utils/fetchCsvPreview';
 
-const mockFetch = (text: string) => {
+const mockFetch = (text: string | Uint8Array) => {
+  const { buffer } =
+    typeof text === 'string' ? new TextEncoder().encode(text) : text;
   global.fetch = jest.fn(() =>
     Promise.resolve({
-      text: () => Promise.resolve(text),
+      arrayBuffer: () => Promise.resolve(buffer),
     } as unknown as Response),
   );
 };
@@ -77,5 +79,24 @@ describe('fetchCsvPreview', () => {
 
     expect(result.headers).toEqual(['Name']);
     expect(result.rows).toHaveLength(50);
+    expect(result.more).toBe(true);
+  });
+
+  it('should not promise more where there is none', async () => {
+    mockFetch(['Name', ...Array.from({ length: 50 }, (_, i) => `${i}`)].join('\n'));
+
+    const result = await fetchCsvPreview('https://example.com/just.csv');
+
+    expect(result.rows).toHaveLength(50);
+    expect(result.more).toBe(false);
+  });
+
+  it('should read the letters of an older Excel', async () => {
+    mockFetch(Uint8Array.from('F\xf6retag;Ort\n\xc5kers;Sk\xf6vde', (c) => c.charCodeAt(0)));
+
+    const result = await fetchCsvPreview('https://example.com/old.csv');
+
+    expect(result.headers).toEqual(['Företag', 'Ort']);
+    expect(result.rows).toEqual([['Åkers', 'Skövde']]);
   });
 });

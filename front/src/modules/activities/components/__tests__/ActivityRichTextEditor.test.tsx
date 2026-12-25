@@ -183,3 +183,45 @@ it('says of a file that was still on its way when the text was closed that it di
   await sending;
   expect(await screen.findByText(/offert\.pdf var fortfarande på väg/)).toBeVisible();
 });
+
+it('has a picture of its own for one that was copied from another text, and leaves that one where it is', async () => {
+  const { heard, row, editor } = await open(textOf(line('Se bilden')));
+  await waitFor(() => expect(editor().isInitialized).toBe(true));
+  // It stands on another note, and its bytes are fetched and sent anew.
+  jest.spyOn(scope, 'find').mockImplementation((async (
+    _: string,
+    { trashed }: { trashed?: boolean },
+  ) => ({
+    rows: trashed
+      ? []
+      : [{ id: FILE, name: 'bild.png', on: { id: 'another', name: '' } }],
+  })) as unknown as typeof scope.find);
+  jest.spyOn(scope, 'make').mockResolvedValue(undefined as never);
+  jest.spyOn(scope, 'change').mockImplementation((async (changes: Change[]) => {
+    heard.push(...changes);
+  }) as unknown as typeof scope.change);
+  const sent = jest.fn(async (_address: string) => ({
+    ok: true,
+    blob: async () => new Blob(['GIF89a']),
+  }));
+  const before = global.fetch;
+  global.fetch = sent as unknown as typeof fetch;
+  act(() => {
+    editor().commands.insertContentAt(0, {
+      type: 'image',
+      attrs: { src: `/file/${FILE}` },
+    });
+  });
+  await waitFor(() => {
+    expect(String(row.blocks)).toMatch(/\/file\/[0-9a-f-]{36}/);
+    expect(String(row.blocks)).not.toContain(FILE);
+  });
+  global.fetch = before;
+  const [[from], [to]] = sent.mock.calls;
+  expect(from).toBe(`/file/${FILE}`);
+  expect(String(row.blocks)).toContain(to.replace(/\/0$/, ''));
+  // Whatever is thrown away is on this very note.
+  for (const { kind, trash, where } of heard)
+    if (kind === 'file' && trash !== undefined)
+      expect(where).toMatchObject({ all: [{}, { field: 'on', is: row.id }] });
+});

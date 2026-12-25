@@ -21,7 +21,13 @@ import { AdvancedTextEditorBlockHandle } from '@/advanced-text-editor/components
 import { useAdvancedTextEditor } from '@/advanced-text-editor/hooks/useAdvancedTextEditor';
 import { getStorableEditorDocument } from '@/advanced-text-editor/utils/getStorableEditorDocument';
 import { serializeJsonContentAsAdvancedTextEditorDocument } from '@/advanced-text-editor/utils/serializeJsonContentAsAdvancedTextEditorDocument';
-import { fileAddress, keepWithText, sendFile } from '@/file/files';
+import {
+  fileAddress,
+  keepWithText,
+  ownFiles,
+  sendFile,
+  withFiles,
+} from '@/file/files';
 import { useMentionSearch } from '@/mention/hooks/useMentionSearch';
 import { RICH_TEXT_FIELD_EDITOR_GLOBAL_HOTKEYS_CONFIG } from '@/object-record/record-field/ui/meta-types/input/constants/RichTextFieldEditorGlobalHotkeysConfig';
 import { RICH_TEXT_FIELD_EDITOR_PROFILE } from '@/object-record/record-field/ui/meta-types/input/constants/RichTextFieldEditorProfile';
@@ -51,6 +57,23 @@ const KEPT_AFTER = 250;
 /** The text the way the editor keeps it, or as plain text with marks when nothing but that was written. */
 const textOf = (one: { blocks?: string; body?: string } | Row) =>
   String(one.blocks || one.body || '');
+
+/** Has the pictures and files in a text be these in place of those. */
+const pointTo = (editor: Editor, own: Map<string, Id>) =>
+  editor.commands.command(({ tr }) => {
+    tr.doc.descendants((node, at) => {
+      const attrs = Object.fromEntries(
+        Object.entries(node.attrs).map(([name, value]) => [
+          name,
+          typeof value === 'string' ? withFiles(value, own) : value,
+        ]),
+      );
+      if (Object.keys(attrs).some((name) => attrs[name] !== node.attrs[name]))
+        tr.setNodeMarkup(at, undefined, attrs);
+    });
+
+    return true;
+  });
 
 type WritingProps = {
   kind: 'note' | 'task';
@@ -107,7 +130,12 @@ const Writing = ({ kind: name, row, onLeave }: WritingProps) => {
       );
       if (blocks === last.current) return;
       // The words are safe without this, and a file that stays is only one too many in the list.
-      keepWithText(last.current, blocks).catch(() => undefined);
+      keepWithText(last.current, blocks, id).catch(() => undefined);
+      ownFiles(last.current, blocks, id)
+        .then((own) => {
+          if (own.size > 0 && !editor.isDestroyed) pointTo(editor, own);
+        })
+        .catch(() => undefined);
       last.current = blocks;
       written.current.add(blocks);
       const words = wordsOf(id)?.words;
