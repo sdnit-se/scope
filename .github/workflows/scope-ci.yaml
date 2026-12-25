@@ -1,174 +1,39 @@
 name: Scope CI
 
-# GitHub runs pull_request and pull_request_target for anyone's fork of a public repository; push needs write access. `merge_group` is the queue in
-# front of main: it tries the very commit that main becomes. So a branch has only its rules checked before it goes there, in scope-rules.yaml. One
-# called try/... is tried whole, for whoever wants to know without landing.
+# Everybody pushes to `cloud` at once and no queue stands before it, so each push is told what it broke. What holds can go live as it is: the check of
+# what stands at Cloudflare builds it the way `./deploy` does, tries that very build in Cloudflare's own runtime and leaves it with the run. Whoever
+# brings it there takes it from here and builds nothing. A branch called try/... is checked the same, for whoever wants to know before.
+# GitHub runs pull_request for anyone's fork of a public repository; push needs write access.
 on:
   push:
-    branches: [main, cloud, 'try/**']
-    tags: ['**']
-  merge_group:
+    branches: [cloud, 'try/**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# On main and `cloud` one run goes on and only the newest waits. On main it looks at all that came since the last run that held.
+# On `cloud` one run goes on and only the newest waits, which has in it all that came before.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/cloud' }}
-
-env:
-  IMAGE: ghcr.io/${{ github.repository }}
-  # What the image is made of.
-  PATHS: workspace.blood package.lock server move stand front
+  cancel-in-progress: ${{ github.ref != 'refs/heads/cloud' }}
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      attestations: read
-      contents: read
-    outputs:
-      programs: ${{ steps.affected.outputs.programs }}
-      image: ${{ steps.affected.outputs.image }}
-      tag: ${{ steps.signed.outputs.tag }}
-      digest: ${{ steps.signed.outputs.digest }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
-          sparse-checkout: .github
-      - id: since
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow scope-ci.yaml --branch main --event push --status success --limit 1 --json headSha,createdAt \
-              --jq '.[] | "since=\(.headSha)", "keep=\((.createdAt | fromdate / 1200 | floor) < (now / 1200 | floor))"'
-          else echo "since=${BEFORE:-origin/main}"; fi | tee -a "$GITHUB_OUTPUT"
-      - id: affected
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          GIT_REF: ${{ github.ref }}
-          SINCE: ${{ steps.since.outputs.since }}
-          KEEP: ${{ steps.since.outputs.keep }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, subprocess
-
-          # The image is Scope whole: the server, the front end that it serves, `move` and `stand`. Its build sees nothing outside these.
-          IMAGE = os.environ["PATHS"].split()
-
-          # What has a check.sh of its own in its folder, and the paths that each is made from.
-          BLOOD = ("try", "workspace.blood", "package.lock", "blood-lint.json")
-          PROGRAMS = {
-              "front": ("front/", "server/client/"),
-              "move": ("move/base/", "move/prove/", "move/main.blood", "move/check.sh", "move/package.blood", *BLOOD),
-              "server": ("server/base/", "server/client/", "server/letters/", "server/prove/", "stand/smtp.blood", "stand/amazon.blood", "server/main.blood", "server/check.sh", "server/package.blood", *BLOOD),
-              "stand": ("stand/", "start", "front/look.ts", "front/browser.ts", *BLOOD),
-          }
-          # What a change beside these can break is seen by one part of their checks. The queue tries all of `move` and the server then, or main
-          # would be the first to.
-          FITS = {"front": ("types", ("server/",)), "move": ("tests", ("server/", "move/")), "server": ("tests", ("server/", "stand/"))}
-          # A check that takes long is shared by several machines, and each is told which part is its own.
-          PARTS = {"move": ["tests", "trials"], "server": ["tests", "trials"]}
-
-          def emit(programs=PROGRAMS, image=True, fits=()):
-              parts = {name: PARTS.get(name, [""]) if name in programs else [FITS[name][0]] for name in PROGRAMS if name in programs or name in fits}
-              print(f"programs={json.dumps([{'program': name, **({'part': part} if part else {})} for name in parts for part in parts[name]])}")
-              print(f"image={'true' if image else 'false'}")
-
-          if os.environ["EVENT_NAME"] == "workflow_dispatch" or not os.environ["SINCE"] or not os.environ["GIT_REF"].startswith("refs/heads/"):
-              emit()
-              raise SystemExit(0)
-
-          if os.environ["GIT_REF"] == "refs/heads/cloud":
-              # Everybody pushes there at once and no queue stands before it, so each push is told whether the screens still fit the server.
-              emit((), False, {"front"})
-              raise SystemExit(0)
-
-          try:
-              files = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{os.environ['SINCE']}...HEAD"], capture_output=True, text=True, check=True).stdout.splitlines()
-          except subprocess.CalledProcessError:
-              emit()
-              raise SystemExit(0)
-
-          if os.environ["GIT_REF"] == "refs/heads/main":
-              # The queue has tried this very commit. What lands on main can go live, so an image is built and signed whenever it changes. What is
-              # tried once more is for the caches, which only main leaves to all: the types each time, and the rest every twenty minutes.
-              emit(PROGRAMS if os.environ["KEEP"] == "true" else (), any(f"{path}/".startswith(f"{one}/") for path in files for one in IMAGE), {"front"})
-              raise SystemExit(0)
-
-          programs, fits, image = set(), set(), False
-          for path in files:
-              # An image that is packed or tried otherwise is tried before it lands.
-              image = image or path.startswith(("server/Dockerfile", "server/verify-image.sh"))
-              # A test is tried by the tests alone.
-              if path.endswith("_tests.blood") and path.startswith(FITS["move"][1]):
-                  fits.add(path.split("/")[0])
-                  continue
-              if os.environ["EVENT_NAME"] == "merge_group":
-                  programs.update({"server/": ("move", "server"), "move/": ("move",)}.get(path[:path.find("/") + 1], ()))
-              touched = {name for name, made_from in PROGRAMS.items() if path.startswith(made_from)}
-              fitted = {name for name, (_, beside) in FITS.items() if path.startswith(beside)}
-              programs |= touched
-              fits |= fitted
-              if touched or fitted:
-                  continue
-              if not (path.endswith((".md", ".gitignore")) or path.startswith(("blood/compiler/", ".github/workflows/blood.yaml"))):
-                  programs.update(PROGRAMS)
-
-          emit(programs, image, fits)
-          PY
-          cat "$GITHUB_OUTPUT"
-      - name: Look for a signed image of the same files
-        id: signed
-        if: steps.affected.outputs.image == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag=tree-$(xargs git ls-tree HEAD -- <<< "$PATHS" | sha256sum | cut -c1-40)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          if digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE:$tag") &&
-            gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/scope-ci.yaml" --deny-self-hosted-runners --format json |
-              jq -e --arg name "$IMAGE:$tag" 'any(.[].verificationResult.statement.subject[]; .name == $name)' >&2; then
-            echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
-          else echo "No signed image $IMAGE:$tag, so this run builds it"; fi
-
-      # When something falls out of the queue GitHub tries all behind it anew, and lets what they had begun run on.
-      - if: github.event_name == 'merge_group'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run list --repo "$GITHUB_REPOSITORY" --event merge_group --limit 40 --json databaseId,headBranch,status \
-            --jq ".[] | select(.status != \"completed\" and .databaseId < $GITHUB_RUN_ID and (.headBranch | startswith(\"${GITHUB_REF_NAME%-*}-\"))) | .databaseId" |
-            xargs -rtn1 gh run cancel --repo "$GITHUB_REPOSITORY" || true
-
   rules:
     uses: ./.github/workflows/scope-rules.yaml
 
-  check-program:
-    name: check (${{ join(matrix.*, ' ') }})
-    if: needs.changes.outputs.programs != '[]'
-    needs: changes
+  check:
+    name: check (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      # The first that fails in the queue ends the others, since all that stands behind it waits to start over.
-      fail-fast: ${{ github.event_name == 'merge_group' }}
+      fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.programs) }}
+        # Each is a folder with a check.sh of its own.
+        part: [server, front, cloud, own]
     env:
       # Blood 0.0.23 with our patches, from blood.yaml: it says in a minute what it refuses, and goes back to a folder in seconds. The builders'
       # machine takes the one that stands here too.
@@ -178,134 +43,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.14
-          working_directory: ${{ matrix.program }}
           install_args: bun node
       - run: |
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD"
           echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      # The types that the screens are written against, from whichever of the front end's checks met this server first.
-      - id: types
-        if: matrix.program == 'front'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/scope-try/types
-          key: types-${{ env.BLOOD_SHA256 }}-${{ hashFiles('try', 'workspace.blood', 'package.lock', 'blood-lint.json', 'server/**/*.blood', '!server/**/*_tests.blood') }}
-      # And whether the tests of the front end's packages held with these files, which seldom change.
-      - if: matrix.program == 'front' && matrix.part != 'types'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/scope-try/*-*
-          key: packages-${{ hashFiles('try', 'workspace.blood', 'package.lock', 'blood-lint.json', 'front/packages/**', 'front/bun.lock', 'front/tsconfig.base.json') }}
-      # What Blood has worked out and compiled. All go on from what `main` has kept. It keeps a new one every twenty minutes, since an older one
-      # saves little on a busy day, and makes it from nothing, or it would grow each time. Whoever needs no more than the server built takes what
-      # the trials of `move` have left.
-      - run: printf '%s\n' "STORE=$STORE-$BLOOD_SHA256-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
-        env:
-          STORE: ${{ (matrix.program == 'front' || join(matrix.*, '-') == 'server-trials') && 'move-trials' || join(matrix.*, '-') }}
+          printf '%s\n' "KEPT=${{ matrix.part }}-$BLOOD_SHA256-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
+      - if: matrix.part == 'cloud'
+        run: command -v wasm-ld || { sudo apt-get update -qq && sudo apt-get install -qq -y --no-install-recommends lld > /dev/null; }
+      # What Blood has worked out and compiled. All go on from what `cloud` has kept, which keeps a new one every twenty minutes.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref != 'refs/heads/main' && steps.types.outputs.cache-hit != 'true'
         with:
           path: &kept |
             ~/.cache/scope-stores
-            ~/.cache/blood
+            ~/.cache/scope-built
             ~/.cache/scope-try
-          key: ${{ env.STORE }}${{ env.TURN }}
-          restore-keys: ${{ env.STORE }}
-      - run: ${{ matrix.program }}/check.sh ${{ matrix.part }}
-      - if: github.ref == 'refs/heads/main' && startsWith(env.STORE, join(matrix.*, '-')) && !cancelled()
+            ~/.cache/blood
+          key: ${{ env.KEPT }}${{ env.TURN }}
+          restore-keys: ${{ env.KEPT }}
+      - run: ${{ matrix.part }}/check.sh
+      - if: matrix.part == 'cloud'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build
+          # As `./deploy build` leaves them. It knows by their marks what each was made of.
+          path: |
+            cloud/build
+            server/client/scope.ts
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+      - if: github.ref == 'refs/heads/cloud' && !cancelled()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *kept
-          key: ${{ env.STORE }}${{ env.TURN }}
-
-  image:
-    if: needs.changes.outputs.image == 'true' && !needs.changes.outputs.digest
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - name: Build the image from its files alone
-        run: |
-          read -ra paths <<< "$PATHS"
-          mkdir context && git archive HEAD -- "${paths[@]}" | tar -x -C context
-          docker buildx create --use --driver-opt image=docker.io/moby/buildkit:v0.25.1@sha256:79cc6476ab1a3371c9afd8b44e7c55610057c43e18d9b39b68e2b0c2475cc1b6
-          docker buildx build --build-arg SCOPE_REVISION="$GITHUB_SHA" --provenance=false \
-            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" --label org.opencontainers.image.revision="$GITHUB_SHA" \
-            --file context/server/Dockerfile --output type=oci,dest=image.tar context
-          docker buildx rm
-      - name: Check the image and start it
-        run: |
-          image=$(podman pull -q oci-archive:image.tar)
-          podman image inspect "$image" | jq -e --arg commit "$GITHUB_SHA" --arg source "https://github.com/$GITHUB_REPOSITORY" '.[0].Config | {User, Labels},
-            ((.User | test("^[1-9]")) and .Labels["org.opencontainers.image.source"] == $source and .Labels["org.opencontainers.image.revision"] == $commit)'
-          server/verify-image.sh "$image" "$GITHUB_SHA" "$RUNNER_TEMP/logs"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: image
-          path: image.tar
-          compression-level: 0
-          retention-days: 7
-          overwrite: true
-      - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: image-logs
-          path: ${{ runner.temp }}/logs
-          overwrite: true
-
-  # The one check that main asks for. A check that was not needed counts as held, and one that timed out counts as cancelled.
-  holds:
-    if: always()
-    needs: [changes, rules, check-program, image]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
-
-  publish:
-    # An image that was there already gets the name of this commit too.
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.image == 'true' && !failure() && !cancelled()
-    needs: [changes, rules, image]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: production
-    permissions:
-      packages: write
-      id-token: write
-      attestations: write
-    env:
-      TAG: ${{ needs.changes.outputs.tag }}
-      SIGNED: ${{ needs.changes.outputs.digest }}
-    steps:
-      - if: ${{ !env.SIGNED }}
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: image
-      - id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          if [ -z "$SIGNED" ]; then
-            skopeo copy --preserve-digests --digestfile digest oci-archive:image.tar "docker://$IMAGE:$TAG"
-          fi
-          echo "digest=${SIGNED:-$(< digest)}" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE }}:${{ env.TAG }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-      - name: Name the signed image after this commit
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: skopeo copy --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$GITHUB_SHA"
+          key: ${{ env.KEPT }}${{ env.TURN }}

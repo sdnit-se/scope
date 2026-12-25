@@ -384,9 +384,10 @@ priv fn hear(visit: scope.Visit) -> Reading needs { scope.Records, scope.Vault }
     let secret = scope.secret_of("gmail.topic") catch { scope.Refusal { code: .Unset, .. } => fail nothing, _ => ? }
     let word = scope.Vault.open(secret)?
     if word.len() < 20 || !std.crypto.ct_eq(std.bytes.of_str(word), std.bytes.of_str(visit.names[0])) { fail nothing }
-    let called: Called = std.json.decode_bytes(visit.bytes()) catch { _ => return Reading {} }
+    // What cannot be read has no news for us.
+    let called: Called = std.json.decode_bytes(visit.bytes()) catch { std.json.Bad { .. } => return Reading {} }
     let news: News = std.json.decode_bytes(scope.mail.from_base64(std.bytes.of_str(called.message.data))) catch {
-        _ => return Reading {},
+        std.json.Bad { .. } => return Reading {},
     }
     let found: Option<Box> = scope.known_one(boxes(
         sql"c.account = ${news.account.lower()} AND c.sorts AND c.ended_at IS NULL"
