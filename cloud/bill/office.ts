@@ -46,6 +46,17 @@ try {
     for (let n = 0; n < 10; n++) await how()
     for (const [does, one] of Object.entries((await it.bill()).bill)) day.bill[`${what}${does === "change" ? "" : ` (${does})`}`] = one
   }
+  // The copy of a night. The last one was made yesterday, so the next call wakes whoever makes it.
+  const copies = async () => (await it.sql("SELECT ended, bytes, pages FROM copy ORDER BY id DESC LIMIT 1"))[0]![0] as { ended: number | null; bytes: number; pages: number }
+  await it.sql("UPDATE copy SET begun = begun - 172800000, ended = coalesce(ended, begun) - 172800000")
+  const before = (await it.sql("SELECT count(*) AS n FROM copy"))[0]![0]!.n as number
+  await does({ do: "change", with: { changes: [{ kind: "company", id: id("00c", 8), set: { city: "Kväll" } }] } })
+  for (let n = 0; n < 600 && !(((await it.sql("SELECT count(*) AS n FROM copy"))[0]![0]!.n as number) > before && (await copies()).ended); n++) await Bun.sleep(100)
+  const night = await it.bill(), made = await copies()
+  const whole = { calls: 1, read: 0, written: 0, asked: 0, questions: {} as Record<string, { times: number; read: number; written: number }> }
+  for (const [what, one] of Object.entries(night.bill)) if (what !== "change") { whole.read += one.read; whole.written += one.written; whole.asked += one.asked; Object.assign(whole.questions, one.questions) }
+  day.bill["the copy of a night"] = whole; day.files.a += night.files.a; day.files.b += night.files.b; day.requests += night.requests
+  console.log(`The copy of a night: ${made.ended ? `${(made.bytes / 1e6).toFixed(1)} MB in ${made.pages} pages` : "never ended"}, ${night.files.a} written to R2.`)
   await Bun.write(out, JSON.stringify(day))
   await Bun.write(out.replace(".json", "-begun.json"), JSON.stringify(begun))
   console.log(`${asked} questions of the day asked.${left.length ? ` Not there yet: ${left.join(", ")}.` : ""}`)

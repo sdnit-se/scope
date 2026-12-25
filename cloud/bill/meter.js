@@ -19,9 +19,12 @@ for (const how of ["log", "warn", "error"]) {
   }
 }
 
+/** R2 counts what writes and lists as one class, and what reads as another. */
+const poured = (bucket) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => { if (["put", "list", "createMultipartUpload"].includes(name)) files.a++; else if (["get", "head"].includes(name)) files.b++; return it[name](...all) } })
+
 export class Company extends real.Company {
   constructor(ctx, env) {
-    super(ctx, env)
+    super(ctx, { ...env, FILES: poured(env.FILES), COPIES: poured(env.COPIES) })
     begun++
     const { storage } = ctx, { sql } = storage, of = (all, more) => new Proxy(all, { get: (it, name) => name in more ? more[name] : typeof it[name] === "function" ? it[name].bind(it) : it[name] })
     const exec = (text, ...values) => { const cursor = sql.exec(text, ...values); this.open?.push([text, cursor]); return cursor }
@@ -66,9 +69,6 @@ const entered = (name, open) => {
     one.written += cursor.rowsWritten; its.written += cursor.rowsWritten
   }
 }
-
-/** R2 counts what writes and lists as one class, and what reads as another. */
-const poured = (bucket) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => { if (["put", "list", "createMultipartUpload"].includes(name)) files.a++; else if (["get", "head"].includes(name)) files.b++; return it[name](...all) } })
 
 export default {
   async fetch(request, env, ctx) {
