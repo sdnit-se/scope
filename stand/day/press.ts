@@ -163,6 +163,7 @@ async function hunt(who: string, wide: number) {
   page.on("response", async (one) => {
     if (one.status() < 400) return
     const body = await one.text().catch(() => "")
+    if (one.status() === 401 && tells) console.log(`${who} ${wide} ${here}: 401 ${one.url().replace(origin, "")} ${body.slice(0, 200)}`)
     if (one.status() === 401) return // It is told by the page where one signs in, which is looked for after each press.
     // Where a screen asks for more than it needs, it goes on without. Nobody pressed anything for that.
     if (/"do":"alike"/.test(one.request().postData() ?? "") || /There is no kind of record called/.test(body) && /"do":"find"/.test(one.request().postData() ?? "")) return
@@ -184,12 +185,14 @@ async function hunt(who: string, wide: number) {
     }
     return false
   }
-  const enters = async () => { await page.goto(`${process.env.CONTROL}/in?pass=${await lets_in(who)}&to=${encodeURIComponent(origin)}`, { waitUntil: "commit" }); await page.waitForFunction(() => document.querySelector("#root")?.textContent, undefined, { timeout: 30_000 }).catch(() => {}); await rests() }
+  /** Until Scope stands there itself, and not what the page says when nobody comes. */
+  const drawn = () => page.waitForFunction(() => { const root = document.querySelector("#root"); return root?.textContent && !root.querySelector(".nobody-came") }, undefined, { timeout: 30_000 }).catch(() => {})
+  const enters = async () => { await page.goto(`${process.env.CONTROL}/in?pass=${await lets_in(who)}&to=${encodeURIComponent(origin)}`, { waitUntil: "commit" }); await drawn(); await rests() }
   const out_of_it = async () => (await page.getByRole("button", { name: /Google/ }).count().catch(() => 0)) > 0 || !page.url().startsWith(origin)
   const go = async (to: string) => {
     events = []; refused = []
     await page.goto(to, { waitUntil: "commit" }).catch(() => page.goto(to, { waitUntil: "commit" })).catch((e) => fault("UNREACHED", String(e.message)))
-    await page.waitForFunction(() => document.querySelector("#root")?.textContent, undefined, { timeout: 30_000 }).catch(() => {})
+    await drawn()
     await rests()
     if (await out_of_it()) { await enters(); await page.goto(to, { waitUntil: "commit" }).catch(() => {}); await rests() }
   }
