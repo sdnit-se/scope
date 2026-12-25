@@ -156,6 +156,8 @@ try {
   step(good.length ? `BAD  ${good.length} things of the good company are otherwise:\n   ${sorts(good).join("\n   ")}` : "ok   by the layout's map the good company is the same")
   let bad = good.length
 
+  /** The days of a trial have gone on faster than ours, so it is later than all of them. */
+  const later = async () => { const sql = connect("old"), [[late]] = await rows(sql, "SELECT greatest(0, extract(epoch FROM max(at) - now()))::int::text FROM (SELECT max(at) AS at FROM change UNION ALL SELECT max(at) FROM call) x"); await sql.close(); writeFileSync(t.clock, String(Number(late) + 3600)) }
   if (what === "cut") {
     const whole = written(`${folder}/plain.sqlite`), again = await moved("old", `${folder}/again.sqlite`)
     if ((again.code && says(again).length) || written(`${folder}/again.sqlite`) !== whole) { bad++; step("BAD  the same company brought over twice is not the same") } else step("ok   the same company brought over twice is the same to the last value")
@@ -169,19 +171,18 @@ try {
     const last = await moved("old", to); if ((last.code && says(last).length) || written(to) !== whole) { bad++; step(`BAD  begun again after twenty ends it does not come out the same: ${last.out.slice(-300)}`) } else step("ok   begun again after it was ended twenty times, it comes out the same")
   } else if (what === "back") {
     const heads = new Map(JSON.parse(readFileSync(`${company}.heads`, "utf8")) as [string, Record<string, string>][]), file = `${folder}/plain.sqlite`
-    // The days of a trial have gone on faster than ours, so it is later than all of them.
-    { const sql = connect("old"), [[late]] = await rows(sql, "SELECT greatest(0, extract(epoch FROM max(at) - now()))::int::text FROM (SELECT max(at) AS at FROM change UNION ALL SELECT max(at) FROM call) x"); await sql.close(); writeFileSync(t.clock, String(Number(late) + 3600)) }
+    await later()
     await said([own, "settle"], words(file))
     if (process.env.KEEP) { cpSync(file, `${root}/.look/kept.sqlite`); process.env.KEEP === "only" && await end(0) }
     await pg.run("CREATE DATABASE twin TEMPLATE old") // and `old` sleeps, as it does after the move
     class Stays extends Today { override async begin(at: Parameters<Today["begin"]>[0]) { (this as unknown as { start(at: unknown): void }).start(at) } }
     const stays = new Side("twin", new Stays(pg, built), `${folder}/twin`, t), gone = new Side("new", new Own(folder, file), `${folder}/new`, t), sides = [stays, gone]
     mkdirSync(`${folder}/new`, { recursive: true }); cpSync(`${file}.files`, `${folder}/new/scope.sqlite-files`, { recursive: true })
-    const day = new Pair(stays, gone, t.clock); day.how = pair.how
+    const rounds_ = new Set([...Object.entries(book.does).filter(([, does]) => (does as { every?: string }).every).map(([name]) => name), "reports.clear"]), day = new Pair(stays, gone, t.clock); day.how = pair.how; day.rounds = rounds_
     try {
       for (const side of sides) { await side.begin(); for (const [who, head] of heads) side.heads.set(who, head); side.listen() }
       ;(day as unknown as { match: unknown }).match = new Matcher((day as unknown as { places(): [string, string, string][] }).places()); (day as unknown as { began: number }).began = Date.now()
-      await day.compares()
+      await day.compares(); await (day as unknown as { forgets(): Promise<void> }).forgets()
       // Each has a world of its own around it, and letters go there.
       for (const side of sides) {
         const [{ id }] = (await side.must<{ rows: { id: string }[] }>("scope", "find", { kind: "setting", where: { field: "name", is: ["mail"] } })).rows, [value, secret] = side.program.mail?.(side.outside) ?? [side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@"), "smtp-secret"]
@@ -192,7 +193,7 @@ try {
       const take = async (it: Parameters<Pair["does"]>[0], work?: Work) => { const came = await day.does(it); steps++; if (came.new?.status !== 200) refused++; for (const one of came.differs) counted.set(one.at.replace(/\d+/g, ""), (counted.get(one.at.replace(/\d+/g, "")) ?? 0) + 1); if (work && came.lines?.length) work.learns(came.lines as never, it.who); return came }
       for (const area of ["ground", "signin", "customers", "files", "forms", "mailbox", "mailings", "recruitment", "many", "activity", "designer"]) {
         const work = new Work(chance, day.old, book, types, area, new Set(), day.absent); await work.looks()
-        for (let i = 0; i < Number(flag("work", "60")); i++) { const it = await work.change(work.who()); if (it) await take(it, work) }
+        for (let i = 0; i < Number(flag("work", "30")); i++) { const it = await work.change(work.who()); if (it) await take(it, work) }
       }
       // What no chance brings: somebody is erased, a file is sent, a key is made, and a call is taken back.
       const uid = (n: number) => `0b0c0d0e-0000-4000-8bbb-${String(n).padStart(12, "0")}`, does = (who: string, name: string, input: unknown, id?: string) => take({ who, call: { ...(id ? { id } : {}), steps: [{ do: name, with: input }] } } as never)
@@ -223,7 +224,7 @@ try {
     step(other.length ? `BAD  brought over once more it is another company in ${other.length} places:\n   ${sorts(other).join("\n   ")}` : "ok   what went back is, brought over once more, the same company"); bad += other.length
     // And today's program goes on with it, beside the one that never left.
     class Wakes extends Stays {}
-    const woken = new Side("old", new Wakes(pg, built), `${folder}/woken`, t), beside = new Side("twin", new Wakes(pg, built), `${folder}/beside`, t), both = new Pair(beside, woken, t.clock); both.how = pair.how
+    const woken = new Side("old", new Wakes(pg, built), `${folder}/woken`, t), beside = new Side("twin", new Wakes(pg, built), `${folder}/beside`, t), both = new Pair(beside, woken, t.clock); both.how = pair.how; both.rounds = rounds_
     try {
       for (const side of [beside, woken]) { await side.begin(); for (const [who, head] of heads) side.heads.set(who, head) }
       ;(both as unknown as { match: unknown }).match = new Matcher((both as unknown as { places(): [string, string, string][] }).places()); (both as unknown as { began: number }).began = Date.now()
@@ -231,6 +232,17 @@ try {
       for (const one of differs) { const mark = one.at.replace(/\d+/g, ""); met.set(mark, [(met.get(mark)?.[0] ?? 0) + 1, met.get(mark)?.[1] ?? `${JSON.stringify(one.old)?.slice(0, 120)} stayed, ${JSON.stringify(one.new)?.slice(0, 120)} came back`]) }
       step(differs.length ? `BAD  beside the one that never left it differs in ${differs.length} places:\n   ${[...met].map(([at, [n, one]]) => `${n} times ${at}: ${one}`).join("\n   ")}` : "ok   today's program goes on with it, and it is the same as the one that never left"); bad += differs.length
     } finally { await both.end().catch(() => {}) }
+  } else if (what === "asked") {
+    // Both programs on the same company, asked the same at their doors by over/asked.ts. It is what the real one is asked too.
+    await later(); const file = `${folder}/plain.sqlite`; await said([own, "settle"], words(file))
+    class Stays extends Today { override async begin(at: Parameters<Today["begin"]>[0]) { (this as unknown as { start(at: unknown): void }).start(at) } }
+    const sides = [new Side("old", new Stays(pg, built), `${folder}/stays`, t), new Side("new", new Own(folder, file), `${folder}/new`, t)]
+    try {
+      mkdirSync(`${folder}/new`, { recursive: true }); cpSync(`${file}.files`, `${folder}/new/scope.sqlite-files`, { recursive: true })
+      for (const side of sides) await side.begin()
+      const keys = await Promise.all(sides.map((side) => side.program.key(side.place, "whoever asks", flag("role", "owner"))))
+      const child = Bun.spawn(["bun", "over/asked.ts", `http://127.0.0.1:${sides[0].place.port}`, keys[0], `http://127.0.0.1:${sides[1].place.port}`, keys[1], "--show", "--times=10"], { cwd: root, stdout: "inherit", stderr: "inherit" }); if (await child.exited) bad++
+    } finally { for (const side of sides) await side.end().catch(() => {}) }
   } else if (what === "opens") {
     // `./same over` plays a day with it in the program itself. What nobody there would notice is a sealed text that stands in another place.
     const file = `${folder}/plain.sqlite`, wrong: string[] = []

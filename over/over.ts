@@ -132,7 +132,7 @@ for (const [kind, all] of fields) for (const [name, field] of all) if (name.star
 interface Goes { column: string; type: string; table: string; at: string; holds?: Field; is?: string }
 const plan = new Map<string, Goes[]>(), special = new Set<string>(), nowhere: [string, string][] = [], lost: string[] = []
 const said = (path: string) => NOWHERE[path] ?? NOWHERE[`${path.split(".")[0]}.*`]
-if (lax) for (const [kind, all] of fields) for (const [name, field] of all) {
+for (const [kind, all] of fields) for (const [name, field] of all) {
   // A figure there that has a column of its own here.
   const path = `${kind}.${name}`, place = [`${kind}_all`, ...(beside.get(kind) ?? [])].find((one) => tables.get(one)?.has(name) && !tables.get(one)!.get(name)!.made)
   if (!field.formula || !place || said(`${kind}.*`) || there.get(kind)?.has(name) || ELSEWHERE[path] || !tables.has(`${kind}_all`)) continue
