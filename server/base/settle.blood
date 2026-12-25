@@ -9,12 +9,17 @@ priv fn settle(book: Book, it: Itself) needs { Db, Vault, std.Log } fails { Refu
     // The same book brings the same, so a program that begins anew has nothing to do.
     let mark = if book.mark.is_empty() { "${brought_by(book)}" } else { book.mark.clone() }
     if it.book == mark { return shape_is(it.shape)? }
-    if !it.laid { say(FLOOR.replace("NAME_KEY", (sorted_as(sql.frag("name")).build(.Sqlite) catch { _ => fail Refusal.broken() }).0))? }
+    let steps = [one.clone() for one in book.onces if one.floor]
+    if !it.laid {
+        say(FLOOR.replace("NAME_KEY", (sorted_as(sql.frag("name")).build(.Sqlite) catch { _ => fail Refusal.broken() }).0))?
+        for one in steps { let _ = Db.ask(sql"INSERT INTO once (name, breaks) VALUES (${one.name}, ${one.breaks})")? }
+    }
     let newer = Db.ask(sql"SELECT name FROM once WHERE breaks AND name NOT IN ${listed([one.name.clone() for one in book.onces])} LIMIT 1")?
     if !newer.is_empty() { fail Refusal.new(.Invalid, "This database has been taken over by a newer Scope, which has done \"$newer\".") }
+    floor_brought(steps)?
     if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(shape_there()?.fields, book.shape.fields)? }
     tables_made(book.shape.kinds, book.shape.fields)?
-    for one in book.onces { once(one)? }
+    for one in book.onces { if !one.floor { once(one)? } }
     // What describes kinds, fields and rights is itself of kinds that stand there, so to begin with the book's own word is taken for it.
     Db.keep({ mut k => k.goes_by(book.shape) })
     provide { Working.Live(Work { rule: .Some(RELEASED), acted: true, ..worked(book, Actor.scope(), .None) }) } {
@@ -65,11 +70,33 @@ priv fn brought_by(book: Book) -> u64 {
     for one in book.shape.roles { all.push("${one.name} ${one.words} ${one.program}") }
     for one in book.shape.rights { all.push("${one.role} ${one.kind} ${std.text.join(one.may, " ")} ${std.text.join(one.opens, " ")}") }
     for one in book.brings { all.push("${one.kind} ${one.path} ${one.set.text()}") }
-    for one in book.onces { all.push("${one.name} ${one.breaks} ${one.text}") }
+    for one in book.onces { all.push("${one.name} ${one.breaks} ${one.floor} ${one.takes} ${one.text}") }
     for one in book.drawn { all.push("${one.name} ${one.text}") }
     for one in book.does { all.push("${one.name} ${one.every}") }
     all.push(FLOOR.clone())
     std.hash.fnv1a(std.text.join(all, "\n"))
+}
+
+/// Does what the floor still lacks, and makes sure that nothing has gone by it which was not meant to: SQLite says nothing when a step takes a company along.
+priv fn floor_brought(steps: Vec<Once>) needs { Db, std.Log } fails { Refusal } {
+    let done: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM once")?)?
+    let left = steps.filter { one => !done.contains(one.name) }
+    if left.is_empty() { return }
+    let before = rows_there()?
+    for one in left { once(one)? }
+    let after = rows_there()?
+    for (table, many) in before {
+        let now = for one in after { if one.0 == table { break one.1 } } else { 0 }
+        if now < many && !left.any({ one => worded_list(one.takes).contains(table) }) { fail Refusal.new(.Broken, "After \"${std.text.join([one.name.clone() for one in left], "\", \"")}\" $table has $now rows of $many, so none of it is done.") }
+    }
+    let loose = Db.ask(sql"SELECT \"table\" || ' to ' || parent FROM pragma_foreign_key_check LIMIT 1")?
+    if !loose.is_empty() { fail Refusal.new(.Broken, "After \"${left[left.len() - 1].name}\" a link from $loose leads nowhere, so none of it is done.") }
+}
+
+/// How many rows each table has, but for those of the search and of Cloudflare.
+priv fn rows_there() -> Vec<(str, i64)> needs { Db } fails { Refusal } {
+    let tables: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search*'")?)?
+    [(one.clone(), decoded<i64>(Db.ask(sql.frag("SELECT count(*) FROM \"$one\""))?)?) for one in tables]
 }
 
 priv fn once(one: Once) needs { Db, std.Log } fails { Refusal } {

@@ -1,0 +1,132 @@
+/// How a floor changes under a company that stands on it.
+namespace scope
+
+/// What a layout says, whoever laid it: each table with its columns in the order of their names, since a column that came later stands last, and without what is only a way of writing.
+priv fn sorted_layout(layout: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in statements(layout) {
+        let words = std.text.join(one.replace("\"", "").split(" ").filter { word => !word.is_empty() }, " ").replace("( ", "(").replace(" )", ")")
+        if !words.starts_with("CREATE TABLE") { out.push(words); continue }
+        let parts = in_lines(words).lines()
+        let columns = [(line.trim().strip_suffix(",") ?? line.trim()).clone() for line in parts.slice(1, parts.len() - 1)]
+        columns.sort()
+        out.push("${parts[0]} ${std.text.join(columns, ", ")} ${parts[parts.len() - 1]}")
+    }
+    out.sort()
+    out
+}
+
+/// The layout with what had been done once when it was written down.
+priv fn laid_with_onces() -> str needs { Db } fails { Refusal } {
+    "${laid_out()?}\n${Db.ask(sql"SELECT group_concat('INSERT INTO once (name, breaks) VALUES (' || quote(name) || ', ' || breaks || ');', char(10)) FROM (SELECT * FROM once ORDER BY name)")?}\n"
+}
+
+test "a company that stood on the first layout has the same one after this release as a new company" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (new, place) = (laid_with_onces()?, "server/layout.first.sql")
+            if !std.sys.Fs.exists(place)? {
+                std.sys.write_text(place, new)?
+                std.test.assert_msg(false, "The layout that the first companies stand on is written into $place now. Let it go along with the change.")
+            }
+            let first = std.sys.Fs.read_text(place)?
+            provide { sqlite.Database.File("", ""), Db.Tried, Outside.Nobody } {
+                as_a_call({ => try { say(first)?; keep_of_itself("book", "the first")? } })?
+                settled(whole_book()?)?
+                let (there, all) = (sorted_layout(laid_with_onces()?), sorted_layout(new))
+                let lacks = std.text.join(all.filter { one => !there.contains(one) }, "\n")
+                let has = std.text.join(there.filter { one => !all.contains(one) }, "\n")
+                std.test.assert_msg(lacks.is_empty() && has.is_empty(), "A new company is laid out in another way than one that has been there since the first release. Say with `b.floor` how those get there. If no real company stands on it yet, delete $place and run this twice.\nThey lack:\n$lacks\nand have instead:\n$has")
+            }
+        }
+    }
+}
+
+/// A book that changes the floor in every way there is.
+priv fn book_with_steps() -> Book needs { Vault, Outside, Db } fails { Refusal } {
+    let book = whole_book()?
+    book.floor("how much a record weighs", """
+        ALTER TABLE record ADD COLUMN weight INTEGER NOT NULL DEFAULT 0 CHECK (weight >= 0);
+        UPDATE record SET weight = length(kind);
+        CREATE INDEX record_weight ON record (weight) WHERE weight > 5;
+        ALTER TABLE person_all RENAME COLUMN title TO called;
+        ALTER TABLE person_all RENAME COLUMN called TO title;
+        """)
+    book.floor("a job knows its lane", """
+        CREATE TABLE job_new (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE, does TEXT NOT NULL, input TEXT NOT NULL CHECK (input <> 'never'), record INTEGER REFERENCES record ON DELETE CASCADE, act INTEGER REFERENCES act, role TEXT, every TEXT UNIQUE, due TEXT, tries INTEGER NOT NULL DEFAULT 0, away INTEGER NOT NULL DEFAULT 0, began TEXT, trouble TEXT, lane TEXT) STRICT;
+        INSERT INTO job_new (id, uid, does, input, record, act, role, every, due, tries, away, began, trouble) SELECT id, uid, does, input, record, act, role, every, due, tries, away, began, trouble FROM job;
+        DROP TABLE job;
+        ALTER TABLE job_new RENAME TO job;
+        CREATE INDEX job_due ON job (due) WHERE due IS NOT NULL;
+        CREATE INDEX job_record ON job (record);
+        """, breaks: true)
+    book
+}
+
+/// Everything in every table, as one mark for each of them.
+priv fn all_rows() -> str needs { Db } fails { Refusal } {
+    let out: Vec<str> = []
+    for (table, many) in rows_there()? {
+        let columns = [sql"quote(${sql.ident(one.name)})" for one in rows<Column>(sql"SELECT $table AS \"table\", name FROM pragma_table_info($table) WHERE name NOT IN ('weight', 'lane')")?]
+        out.push("$table $many ${std.hash.fnv1a(Db.ask(sql"SELECT group_concat(one, char(10)) FROM (SELECT concat_ws('|', ${sql.join_queries(columns, ", ")}) AS one FROM ${sql.ident(table)} ORDER BY 1)")?)}")
+    }
+    out.sort()
+    std.text.join(out, "\n")
+}
+
+test "a step that breaks off at any statement leaves the company as it was, and the next start does it whole and once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (company, deal) = deal_with_company(sven, "Acme")?
+            let _ = tried(sven, "change", these_changes([Change.to("deal", deal, [to("stage", "won")]), Change.make("person", new_id(), [to("given", "Åsa"), to("title", "Mate"), to("company", company)])]))?
+            let (book, before, laid, tried_at) = (book_with_steps()?, all_rows()?, laid_out()?, 0u64)
+            for at_statement in 0u64..100_000 {
+                // The steps come first, so each statement there is tried, and of the many that follow some.
+                if at_statement > 260 && at_statement % 97 != 0 { continue }
+                let went = provide { Db.Mortal(at_statement) } { (try settled(book)).is_ok() }
+                if went { break }
+                tried_at += 1
+                assert all_rows()? == before && laid_out()? == laid
+            }
+            assert tried_at > 100
+            assert Db.ask(sql"SELECT sum(weight = length(kind)) = count(*) FROM record")? == "1" && Db.ask(sql"SELECT count(*) FROM pragma_table_info('job') WHERE name = 'lane'")? == "1"
+            assert at(tried(sven, "find", asking("person", r#"{"fields":["name","title","company"]}"#))?, "rows.0.title") == "Mate" && at(tried(sven, "find", asking("deal", r#"{"fields":["stage"]}"#))?, "rows.0.stage") == "won"
+            // The history of what was there goes on.
+            assert at(tried(sven, "changes", Since { record: .Some(deal) })?, "changes.1.was.stage") == "proposal" && undone(sven, last_call(deal)?)? == "done"
+            let after = all_rows()?
+            settled(book)?
+            assert all_rows()? == after
+            // An older program does not know what a job is now, and says so.
+            assert (try settled(whole_book()?)) is .Err(e) && e.sentence.contains("taken over by a newer Scope")
+        }
+    }
+}
+
+test "a step that would take something along without saying so is not done, and one that leaves a link to nothing neither" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let _ = deal_with_company(sven, "Acme")?
+            let before = all_rows()?
+            for (name, text, takes, why) in [
+                // SQLite empties a table before it goes, with all that leads there. That it does not get so far is owed to the views, which name the table.
+                ("record anew", "PRAGMA defer_foreign_keys = ON;\nCREATE TABLE record_new AS SELECT id, uid, kind, name, changed, trashed FROM record;\nDROP TABLE record;\nALTER TABLE record_new RENAME TO record;", "", "Something went wrong"),
+                // What goes along with the deals nobody has said.
+                ("no deals", "DELETE FROM record WHERE kind = 'deal';", "record", "deal_all has 0 rows of 1"),
+                ("no jobs", "DELETE FROM job;", "", "job has 0 rows of"),
+                ("an act less", "PRAGMA defer_foreign_keys = ON;\nDELETE FROM act WHERE id = (SELECT max(changed) FROM record);", "act", "leads nowhere"),
+            ] {
+                let book = whole_book()?
+                book.floor(name, text, takes: takes.clone())
+                let went = try settled(book)
+                let said = if went is .Err(e) { e.sentence.clone() } else { "done" }
+                std.test.assert_msg(said.contains(why), "$name: $said")
+                assert all_rows()? == before
+            }
+            let book = whole_book()?
+            book.floor("no jobs", "DELETE FROM job WHERE every IS NULL;", takes: "job")
+            settled(book)?
+        }
+    }
+}
