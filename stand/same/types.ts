@@ -6,7 +6,7 @@ export class Types {
   readonly choices = new Map<string, string[]>()
   readonly does = new Map<string, { with: string; gives: string; writes: boolean }>()
 
-  constructor(text: string) {
+  constructor(readonly text: string) {
     for (const [, name, inside] of text.matchAll(/^export interface (\w+) \{\n([^]*?)^\}/gm)) {
       if (name === "Operations") { for (const [, does, takes, gives, writes] of inside.matchAll(/^ {2}"([^"]+)": \{ with: (.+?), gives: (.+?), writes: (true|false) \}/gm)) this.does.set(does, { with: takes, gives, writes: writes === "true" }) } else if (name !== "Kinds") this.rows.set(name, [...inside.matchAll(/^ {2}(\w+)(\??): (.+)$/gm)].map(([, name, may, type]) => ({ name, optional: may === "?", type })))
     }

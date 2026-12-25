@@ -9,6 +9,7 @@
 //     ./same teeth                         whether faults that are made on purpose are found, each of them
 //     ./same again FILE                    the steps in a file, such as one that a difference left in .look/same, with all that is answered
 //     ./same again kleer:0                 the same for a flow, by its area and its place there
+//     ./same table DIR [WHO]               one table of all runs in the folders of DIR, by area, as Markdown
 //
 // `--with=today` holds today's Scope against itself, which finds what is wrong with this and not with a server. .look/same gets everything that
 // differed, each with the fewest steps that show it, and what was never met.
@@ -35,12 +36,13 @@ const areas = wanted.length ? wanted : Object.keys(book.areas), seed = flag("see
 const out = flag("out") ?? `${root}/.look/same`, began = performance.now(), many = replay ? 1 : Number(flag("pairs") ?? 8)
 /** What there is to do: an area on its own is parted into as many days as there are pairs. */
 const tasks = areas.flatMap((area) => Array.from({ length: Math.max(1, Math.floor(many / areas.length)) }, (_, part) => ({ area, part })))
-rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true })
 const folder = `${process.env.TMPDIR ?? "/tmp"}/same-${process.pid}`
+if (plain[0] === "table") { console.log((await import("./table.ts")).table(plain[1], book, never, plain[2])); process.exit(0) }
 if (plain[0] === "over") process.exit(await (await import("./over.ts")).over(plain.slice(1).map((one) => one.replace(/^server\/|\/$/g, "")), book, seed, folder))
 if (plain[0] === "teeth") process.exit(await (await import("./bent.ts")).teeth())
+rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true })
 
-interface Found { mark: string; step: Step; before: Step[]; one: Difference; times: number; few?: Step[]; came?: Came }
+interface Found { mark: string; area: string; step: Step; before: Step[]; one: Difference; times: number; few?: Step[]; came?: Came }
 const found = new Map<string, Found>(), notes = new Map<string, { times: number; first: string }>()
 
 async function start(name: string): Promise<{ pair: Pair; end: () => Promise<void> }> {
@@ -56,7 +58,7 @@ async function start(name: string): Promise<{ pair: Pair; end: () => Promise<voi
   await pair.begin()
   await pair.company(company ??= (await said([stands.stand, "company"])).split("\n"))
   begun ??= pair.first
-  for (const [step, came] of pair.first) for (const one of came.differs) { const it = `the company is made: ${mark(step, one)}`; if (meant(it)) continue; const there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [], one, times: 1, came, few: [step] }) }
+  for (const [step, came] of pair.first) for (const one of came.differs) { const it = `the company is made: ${mark(step, one)}`; if (meant(it)) continue; const there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, area: "", step, before: [], one, times: 1, came, few: [step] }) }
   return { pair, end: async () => { await pair.end(); await postgres.end() } }
 }
 const lacks = new Set<string>(), broke = new Map<string, number>()
@@ -89,7 +91,7 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     if (cut && came.differs.length && work.ids(cut).some((id) => pair.match.own(id))) return
     if (pair.unknown) { pair.unknown = false; if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() } return }
     if (!came.differs.length) { if (!pair.looks(step) || step.as) before.push(step); return }
-    for (const one of came.differs) { const it = mark(step, one), there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [...before], one, times: 1, came }) }
+    for (const one of came.differs) { const it = mark(step, one), there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, area, step, before: [...before], one, times: 1, came }) }
     // After something was written in two ways nothing that follows says anything.
     if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() }
   }
@@ -98,11 +100,11 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     let came: Came
     try { came = await pair.does(step) } catch (e) {
       const it = `the trial itself broke off: ${String(e).slice(0, 200)}`
-      if (!found.has(it)) found.set(it, { mark: it, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
+      if (!found.has(it)) found.set(it, { mark: it, area, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
       before = []; await pair.again(); await work.looks()
       return
     }
-    if (came.missing) found.set(`${area} ${came.missing}`, { mark: `A step of ${area} has nothing to go on: ${came.missing}`, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
+    if (came.missing) found.set(`${area} ${came.missing}`, { area, mark: `A step of ${area} has nothing to go on: ${came.missing}`, step, before: [...before], one: { at: "", old: undefined, new: undefined }, times: 1 })
     else await take(step, came)
   }
   for (const [i, flow] of (flows[area] ?? []).entries()) if (i % Math.max(1, Math.floor(many / areas.length)) === part) for (const step of await flow(work)) await go(step)
@@ -175,6 +177,7 @@ const tried = new Set<Found>()
 try {
   const types = new Types(await said([`${await image(book.commit)}/scope`, "types"]))
   const seen = new Seen(book, types), left = [...tasks]
+  const done: Record<string, number> = {}
   let steps = 0
   if (replay) {
     const { pair, end } = await start("again"), [flow, at = "0"] = replay.split(":")
@@ -189,7 +192,7 @@ try {
     for (let task = left.shift(), first = true; task && !over; task = left.shift(), first = false) {
       if (!first) await pair.again()
       const n = await day(pair, task, seen, types)
-      steps += n
+      steps += n; done[task.area] = (done[task.area] ?? 0) + n
       if (areas.length > 1) console.log(`${task.area}: ${n} steps`)
     }
     // Whoever is done first begins to look for the fewest steps.
@@ -208,6 +211,9 @@ try {
   for (const [step, came] of begun ?? []) seen.takes(step, came)
   const missing = seen.missing(areas, never), total = (name: string) => missing[name].length
   writeFileSync(`${out}/never-met.json`, JSON.stringify(missing, null, 1)); writeFileSync(`${out}/met.json`, JSON.stringify([...seen.all].sort(), null, 1)); writeFileSync(`${out}/notes.json`, JSON.stringify(Object.fromEntries(notes), null, 1))
+  // For the table of many days: see table.ts.
+  writeFileSync(`${out}/run.json`, JSON.stringify({ with: against, seed, commit: flag("commit") ?? "", at: new Date().toISOString(), took: Math.round((performance.now() - began) / 1000), areas: done, met: [...seen.all].sort(), differs: all.map((it) => ({ area: it.area, mark: it.mark, times: it.times, steps: it.few?.length, who: it.step.who, last: shown(it.few?.at(-1)?.call?.steps ?? it.step.call?.steps ?? it.step.visit ?? "", 400), at: it.one.at, old: shown(it.one.old, 200), new: shown(it.one.new, 200) })) }))
+  writeFileSync(`${out}/types.txt`, types.text)
   console.log(`\n${steps} steps in ${Math.round((performance.now() - began) / 1000)} s, seed ${seed}. ${found.size ? `${found.size} differences, in .look/same` : "Everything was the same"}.`)
   console.log(`Never met: ${Object.keys(missing).map((name) => `${total(name)} ${name}`).join(", ")}. The list is .look/same/never-met.json.`)
   const slow = [...times].filter(([, one]) => one.n > 4).sort(([, x], [, y]) => y.all - x.all).slice(0, args.includes("--times") ? 40 : 0)

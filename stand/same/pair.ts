@@ -130,6 +130,12 @@ export class Pair {
     const kinds = await this.both((side) => side.must<{ kinds: { name: string; fields: { name: string; type: string }[] }[] }>("scope", "kinds"))
     for (const all of kinds) all.kinds = all.kinds.filter((one) => !this.absent.has(one.name)).map((one) => ({ ...one, fields: one.fields.filter((field) => !this.absent.has(`${one.name}.${field.name}`)) }))
     const differs = this.match.differs(kinds[0].kinds, kinds[1].kinds, "kinds")
+    // Scope itself sees all. A figure is hidden from whoever may not see what it is worked out from, so what each role sees is held against each other too.
+    for (const who of ["seller", "colleague", "recruiter", "marketer", "admin", "owner", "key of seller", "key of admin"]) {
+      const eyes = await this.both((side) => side.must<typeof kinds[0]>(who, "kinds"))
+      const [a, b] = eyes.map(({ kinds }) => kinds.filter((one) => !this.absent.has(one.name)).map((one) => ({ name: one.name, may: (one as any).may, fields: one.fields.filter((field) => !this.absent.has(`${one.name}.${field.name}`)).map((field) => ({ name: field.name, sets: (field as any).sets })) })))
+      differs.push(...this.match.differs(a, b, `as ${who}: kinds`))
+    }
     const all = async (side: Side, kind: string, fields: string[], trashed: boolean) => {
       const out: { id: string }[] = []
       for (let after: string | undefined; ; after = out.at(-1)!.id) { const { rows } = await side.must<{ rows: { id: string }[] }>("scope", "find", { kind, fields, trashed, limit: 500, after }); out.push(...rows); if (rows.length < 500) return out }
@@ -282,7 +288,11 @@ export class Pair {
       // Of a round that comes by itself the pages hear whenever it was in trouble for a moment.
       const but = (all: Set<string>) => [...all].filter((one) => one !== "job").sort().join()
       if (performance.now() - since > 400 && but(this.old.news) === but(this.now.news) && heard.every((one) => this.old.news.has(one))) break
-      if (performance.now() - since > 1_500) { differs.push({ at: "news", old: [...this.old.news].sort().join(" "), new: [...this.now.news].sort().join(" ") }); break }
+      if (performance.now() - since > 1_500) { 
+        const only = (mine: Set<string>, theirs: Set<string>, sign: string) => [...mine].filter((one) => !theirs.has(one)).sort().map((one) => `${sign}${one}`)
+        differs.push({ at: "news", old: [...this.old.news].sort().join(" "), new: [...this.now.news].sort().join(" "), of: [...only(this.old.news, this.now.news, "-"), ...only(this.now.news, this.old.news, "+")].join(" ") })
+        break
+      }
     }
     this.old.news.clear(); this.now.news.clear()
     const [a, b] = await this.both((side) => side.went())

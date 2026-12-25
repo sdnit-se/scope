@@ -27,7 +27,7 @@ class InAnObject implements Program {
   private async start(at: Place) {
     // It is a process of its own, so that its clock can be moved, and so that it can be stopped at once.
     this.running = Bun.spawn([process.execPath, `${import.meta.dir}/object-runs.ts`, await program(this.folder), `${at.folder}/kept`, String(at.port), at.env.SCOPE_OUTSIDE, HOME], { cwd: root, env: { ...process.env, LD_PRELOAD: at.env.LD_PRELOAD, CLOCK: at.env.CLOCK, SCOPE_SECRET: SECRET }, stdin: "pipe", stdout: "pipe", stderr: Bun.file(`${at.folder}/log`) as never })
-    for (const since = performance.now(); performance.now() - since < 60_000; await wait(20)) if ((await fetch(`http://127.0.0.1:${at.port}/version`).catch(() => undefined))?.ok) return
+    for (const since = performance.now(); performance.now() - since < 300_000; await wait(20)) if ((await fetch(`http://127.0.0.1:${at.port}/version`).catch(() => undefined))?.ok) return
     throw new Error(`The object does not answer. See ${at.folder}/log`)
   }
   private async stop() { this.running?.kill("SIGTERM"); await this.running?.exited }

@@ -48,6 +48,13 @@ test("a row that is missing is named, and one that says something else says what
   expect(it.differs(rows, [{ ...rows[1], city: "Umea" }, rows[0]])).toContainEqual({ at: ".1.city", old: "Umeå", new: "Umea" })
 })
 
+test("rows that say something else are held to their order too, and a difference says which field it is about", () => {
+  const kinds = (...fields: [string, boolean][]) => ({ kinds: [{ name: "deal", fields: fields.map(([name, sets]) => ({ name, sets })) }] })
+  const all = new Matcher().differs(kinds(["name", true], ["stage", true], ["id", true], ["made_at", true]), kinds(["stage", false], ["name", true], ["made_at", true], ["id", true]))
+  expect(all.map((one) => `${one.why ?? ""}[${one.of}]`)).toEqual(["[deal.stage]", "They stand in another order.[deal]"])
+  expect(new Matcher().differs(kinds(["name", true], ["id", true], ["made_at", true]), kinds(["name", true], ["made_at", true], ["id", true]))).toEqual([])
+})
+
 test("what is packed is unpacked, and what is random is matched", () => {
   const it = new Matcher(), packed = (text: string) => Buffer.from(text).toString("base64")
   expect(it.differs(packed(`Hello, this is ${id(1)}`), packed(`Hello, this is ${id(2)}`))).toEqual([])

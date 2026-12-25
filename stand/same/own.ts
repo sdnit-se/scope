@@ -22,7 +22,7 @@ export class Own implements Program {
 
   async start(at: Place) {
     this.running = Bun.spawn([await program(this.folder), "serve"], { env: { ...process.env, ...this.env(at) }, stdout: "ignore", stderr: Bun.file(`${at.folder}/log`) })
-    for (const since = performance.now(); performance.now() - since < 30_000; await wait(5)) {
+    for (const since = performance.now(); performance.now() - since < 300_000; await wait(5)) {
       if (this.running.exitCode !== null) throw new Error(`The new one ended as soon as it had begun: ${(await Bun.file(`${at.folder}/log`).text()).slice(-1500)}`)
       if ((await fetch(`http://127.0.0.1:${at.port}/readyz`).catch(() => undefined))?.ok) return
     }

@@ -98,10 +98,10 @@ export class Side {
   }
 
   async ready() {
-    for (const since = performance.now(); performance.now() - since < 60_000; await wait(10)) {
+    for (const since = performance.now(); performance.now() - since < 300_000; await wait(10)) {
       if ((await fetch(`http://127.0.0.1:${this.place.port}/${this.program.up ?? "readyz"}`).catch(() => undefined))?.status === 200) return this.listen()
     }
-    throw new Error(`${this.name} did not come up in a minute. See ${this.folder}/log`)
+    throw new Error(`${this.name} did not come up in five minutes. See ${this.folder}/log`)
   }
 
   /** Goes back to what `keep` kept, and the world outside begins again too. */

@@ -2,7 +2,7 @@
 // A moment of the run may be a little later in one of them. Rows that are equal in what they are sorted by may stand in any order among each other.
 // Everything else is a difference, down to the words of a refusal.
 
-export interface Difference { at: string; old: unknown; new: unknown; why?: string }
+export interface Difference { at: string; old: unknown; new: unknown; why?: string; /** Which kind, field, job or line of history it is about, where the answer says so. */ of?: string }
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MOMENT = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d(?::?\d\d)?)?$/
@@ -10,6 +10,8 @@ const MAILED = /^\w{3}, \d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d [+-]\d{4}$/
 const PARTS = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d(?::?\d\d)?)?|\w{3}, \d{1,2} \w{3} \d{4} \d\d:\d\d:\d\d [+-]\d{4}|(?<![\w.])1[5-9]\d{8}(?:\d{3})?(?![\w.])|[A-Za-z0-9_\-+/=~.]{20,})/
 /** How far apart the same moment may be in the two: they are asked at once, and one may be slower. */
 const APART = 2_500
+
+const IN_EVERY_KIND = new Set(["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"])
 
 type Row = Record<string, unknown>
 const isRow = (one: unknown): one is Row => typeof one === "object" && one !== null && !Array.isArray(one)
@@ -86,6 +88,7 @@ export class Matcher {
     const mark = this.made.length, out: Difference[] = []
     this.walk(a, b, at, rules, out)
     if (out.length) this.back(mark)
+    for (const one of out) { const of = about(one.old === undefined ? b : a, one, at); if (of) one.of = of }
     return out
   }
 
@@ -213,14 +216,15 @@ export class Matcher {
         const mine = byId(a[i]), j = mine === undefined ? undefined : others.find((j) => { const its = byId(b[j]); return typeof its === "string" && typeof mine === "string" && this.there(mine) === its })
         if (j === undefined) continue
         this.walk(a[i], b[j], `${at}.${i}`, rules, out)
-        alone.splice(alone.indexOf(i), 1); others.splice(others.indexOf(j), 1)
+        pairs.push([i, j]); alone.splice(alone.indexOf(i), 1); others.splice(others.indexOf(j), 1)
       }
-      for (const i of alone.slice(0, 5)) out.push({ at: `${at}.${i}`, old: a[i], new: undefined, why: "Only the old one has it." })
-      for (const j of others.slice(0, 5)) out.push({ at: `${at}.${j}`, old: undefined, new: b[j], why: "Only the new one has it." })
-      if (alone.length + others.length > 10) out.push({ at, old: a.length, new: b.length, why: `${alone.length} are only in the old one, and ${others.length} only in the new one.` })
+      for (const i of alone) out.push({ at: `${at}.${i}`, old: a[i], new: undefined, why: "Only the old one has it." })
+      for (const j of others) out.push({ at: `${at}.${j}`, old: undefined, new: b[j], why: "Only the new one has it." })
     }
     if (rules.loose?.(plain) || /(^|\.)(rests|may|roles)$/.test(plain)) return
     if (plain.endsWith("hits")) { this.note("search puts those of equal rank in another order", plain); if (pairs.some(([i, j]) => i === 0 && j !== 0)) this.note("search puts another one first", plain); return }
+    // What every record has comes after a kind's own fields, and among each other today's had them by chance.
+    if (plain.endsWith("fields")) { const own = pairs.filter(([i]) => !(isRow(a[i]) && IN_EVERY_KIND.has(String(a[i].name)))); pairs.splice(0, pairs.length, ...own) }
     pairs.sort((x, y) => x[0] - y[0])
     for (let k = 1, high = pairs[0]; k < pairs.length; k++) {
       if (pairs[k][1] > high[1]) { high = pairs[k]; continue }
@@ -257,3 +261,24 @@ export function key(row: unknown, name: string): unknown {
 }
 
 const brief = (list: unknown[], by?: string[]) => list.slice(0, 12).map((one) => (isRow(one) ? Object.fromEntries(Object.entries(one).filter(([name]) => ["id", "name", ...(by ?? []).map((one) => one.replace(/^-/, ""))].includes(name))) : one))
+
+const ANY_ID = /[0-9a-f]{8}-[0-9a-f-]{27}|[A-Za-z0-9_-]{24,}|\d{3,}/g
+/** What a difference is about, by the names that are met on the way to it. */
+function about(root: unknown, { at, old, new: now, why }: Difference, from: string): string {
+  const out: string[] = [], alone = why?.startsWith("Only") ? (old ?? now) : undefined
+  let value = root, list = from.split(/[. ]/).at(-1) ?? ""
+  for (const part of at.slice(from ? from.length + 1 : 0).split(".").filter(Boolean)) {
+    value = Array.isArray(value) ? value[Number(part)] : isRow(value) ? value[part] : undefined
+    if (!/^\d+$/.test(part)) { list = part; continue }
+    if (/^(rests|reads|matched)$/.test(list) && typeof value === "string") out.push(value)
+    if (!isRow(value)) continue
+    const fields = value === alone ? Object.keys({ ...(isRow(value.was) ? value.was : {}), ...(isRow(value.now) ? value.now : {}) }).sort().join(",") : ""
+    if (/^(kinds|fields|kind|setting|role)$/.test(list)) out.push(String(value.name))
+    else if (list === "field") out.push(`${value.kind}.${value.name}`)
+    else if (list === "rights") out.push(`${(value.role as Row)?.name ?? value.role}.${value.kind}`)
+    else if (/^(history|changes)$/.test(list)) out.push([value.kind, value.rule ?? "", fields].filter(Boolean).join(" "))
+    else if (list === "jobs") out.push(String(value.does))
+    else if (list === "outside") out.push(String(value.what).replace(/^(\w+ )[^/ ]*\.example\.(test|com)\//, "$1a website/").replace(ANY_ID, "…"))
+  }
+  return out.join(".")
+}
