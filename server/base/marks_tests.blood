@@ -1,0 +1,240 @@
+/// Records with a mark of its own in every field, so that of whatever stands in an answer somebody can say where it
+/// comes from and whether whoever asked may see that.
+namespace scope
+
+/// A text that stands in one field of one record and nowhere else.
+pub struct Mark { text: str, record: Id, kind: str, field: str, secret: bool }
+
+pub struct Marks {
+    /// The records of each kind that an example is filled in with, in the order in which that is done.
+    ids: Map<str, Vec<Id>>, all: Vec<Mark>, by_text: Map<str, u64>,
+}
+
+pub fn Marks.of(m: Marks, kind: str) -> Vec<Id> { m.ids.lookup(kind) ?? [] }
+pub fn Marks.kinds(m: Marks) -> Vec<str> { m.ids.keys() }
+
+pub fn Marks.has(mut m: Marks, kind: str, id: Id) {
+    let some = m.of(kind)
+    if !some.contains(id) { some.push(id) }
+    m.ids.insert(kind.clone(), some)
+}
+
+pub fn Marks.add(mut m: Marks, one: Mark) {
+    if one.text.is_empty() { return }
+    m.by_text.insert(one.text.clone(), m.all.len())
+    m.all.push(one.clone())
+}
+
+/// Writes past the rules, some of which would send letters.
+priv fn written_past_the_rules(book: Book, changes: Vec<Change>) needs { Db, Vault } fails { Refusal } {
+    as_a_call({ => try {
+        let w = Work { rule: .Some("trial"), acted: true, ..worked(book, Actor.scope(), .None) }
+        provide { Working.Live(w.clone()) } { let _ = written(w, changes)? }
+    } }) catch { e => { let _ = dbg("${changes[0].kind}: ${said_no(e)} (${e.field ?? ""})"); fail e.clone() } }
+}
+
+/// A value for a field that has the number `n` in it, and how it is known again in an answer. What has choices holds
+/// one of those, which many have, so it is no mark.
+priv fn value_with(field: Field, n: u64) -> Option<(std.json.Value, str)> {
+    let (word, number, tel) = ("mark${n}x", 7_000_000_000 + n, "46${70_000_000 + n}")
+    let day = "${2100 + n / 336}-${two_digits(n / 28 % 12 + 1)}-${two_digits(n % 28 + 1)}"
+    let choices = field.choices ?? []
+    let (text, mark): (str, str) = match field.holds {
+        .Choice if !choices.is_empty() => (std.json.encode(choices[0].value), ""),
+        .Choices if !choices.is_empty() => ("[${std.json.encode(choices[0].value)}]", ""),
+        .Text | .Prose | .Secret | .Choice => ("\"$word\"", word),
+        .Choices => ("[\"$word\"]", word),
+        .Email => ("\"$word@example.test\"", word),
+        .Emails => ("[\"$word@example.test\"]", word),
+        .Web => ("\"$word.example.test\"", word),
+        .Phone => ("\"+$tel\"", tel),
+        .Phones => ("[\"+$tel\"]", tel),
+        .Number => ("$number", "$number"),
+        .Money => ("{\"amount\":$number,\"currency\":\"SEK\"}", "$number"),
+        .Date => ("\"$day\"", day),
+        .Time => ("\"${day}T04:05:06Z\"", "${day}T04"),
+        .Flag => ("true", ""),
+        .Data => ("{\"it\":\"$word\"}", word),
+        _ => return .None,
+    }
+    .Some((std.json.decode(text) ?? .Null, mark))
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The kinds that say who may do what, and those whose records cannot be made up.
+priv const NOT_MARKED: Vec<str> = ["kind", "field", "role", "rights", "holds", "member"]
+
+/// Three records of every kind with a mark in every field that can hold one, the third of them in the trash. Each has
+/// been written twice, so that history has marks too that stand nowhere else.
+priv fn marked(book: Book) -> Marks needs { Db, Vault, Outside } fails { Refusal } {
+    let m = Marks { ids: Map.new(), all: [], by_text: Map.new() }
+    for id in [olga()?.member, hired("Mona", [])?.member, hired("Mina", [])?.member] { if id is .Some(one) { m.has("member", one) } }
+    let kinds = in_turn(shapes(Actor.scope())?.filter { kind => !NOT_MARKED.contains(kind.name) })?
+    for round in 0u64..3 { for kind in kinds { made_with_marks(mut m, book, kind, round)? } }
+    works_out_marked(mut m)?
+    m
+}
+
+/// The fields of a kind that somebody writes, with values that have marks. Links stay as they are.
+priv fn values_marked(mut m: Marks, kind: Kind, id: Id, again: bool) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    for field in kind.fields {
+        if field.common || field.reads.is_some() || again && field.fixed { continue }
+        let .Some((value, text)) = value_with(field, m.all.len()) else { continue }
+        out.push((field.name.clone(), value))
+        m.add(Mark { text, record: id, kind: kind.name.clone(), field: field.name.clone(), secret: field.holds is .Secret })
+    }
+    out
+}
+
+priv fn made_with_marks(mut m: Marks, book: Book, kind: Kind, round: u64) needs { Db, Vault } fails { Refusal } {
+    let id = new_id()
+    let set = values_marked(mut m, kind, id, false)
+    for field in kind.fields {
+        if field.common || field.reads.is_some() || !(field.holds is .Link | .Any) { continue }
+        // One of any kind leads to another kind each time, and so also to what few may see.
+        let some: Vec<Id> = if field.holds is .Any { m.anything() } else { m.of(field.links ?? "") }
+        if some.is_empty() { continue }
+        let nr = if field.holds is .Any { (m.all.len() * 7 + set.len()) % some.len() } else { round % some.len() }
+        set.push(to(field.name, some[nr]))
+    }
+    written_past_the_rules(book, [Change.make(kind.name, id, set)])?
+    let more = values_marked(mut m, kind, id, true)
+    if !more.is_empty() { written_past_the_rules(book, [Change.to(kind.name, id, more)])? }
+    if round == 2 { written_past_the_rules(book, [Change { trash: .Some(true), ..Change.to(kind.name, id, []) }])? }
+    m.has(kind.name, id)
+}
+
+pub fn Marks.anything(m: Marks) -> Vec<Id> {
+    let out: Vec<Id> = []
+    for kind in m.kinds() { out.append_cloned(m.of(kind)) }
+    out
+}
+
+@derive(std.Json, Row)
+priv struct Keeps { table: str, name: str, type: str, leads: Option<str> }
+
+/// What is worked out has marks too, for the first two records of each kind of which a figure shows it.
+priv fn works_out_marked(mut m: Marks) needs { Db } fails { Refusal } {
+    let columns: Vec<Keeps> = rows(sql"""
+        SELECT substr(o.name, 11) AS "table", c.name, c.type,
+          (SELECT f."table" FROM pragma_foreign_key_list(substr(o.name, 11)) f WHERE f."from" = c.name) AS leads
+        FROM once o JOIN pragma_table_info(substr(o.name, 11)) c
+        WHERE o.name GLOB 'works out *' AND c.name <> 'id'
+          AND EXISTS (SELECT 1 FROM pragma_table_info(substr(o.name, 11)) i WHERE i.name = 'id')
+        """)?
+    for table in once_each([one.table.clone() for one in columns]) {
+        for kind in shapes(Actor.scope())? {
+            let figures = [f.clone() for f in kind.fields if f.reads.is_some() && !f.common && (f.formula ?? "").contains(table)]
+            if figures.is_empty() { continue }
+            for id in m.of(kind.name).slice(0, std.num.min(2, m.of(kind.name).len())) {
+                let (names, values): (Vec<sql.Query>, Vec<sql.Query>) = ([sql"id"], [sql"$id"])
+                for one in columns {
+                    if one.table != table { continue }
+                    names.push(sql.ident(one.name))
+                    values.push(kept_with_mark(mut m, one, figures, id) catch { e => { let _ = dbg("$table.${one.name}: ${said_no(e)}"); fail e.clone() } })
+                }
+                as_a_call({ => try Db.ask(sql"""
+                    INSERT OR IGNORE INTO ${sql.ident(table)} (${sql.join_queries(names, ", ")}) VALUES (${sql.join_queries(values, ", ")})
+                    """) }) catch { e => { let _ = dbg("$table: ${said_no(e)}"); fail e.clone() } }
+            }
+        }
+    }
+}
+
+/// A value for a column of what is worked out, of the type that the figure has which shows it.
+priv fn kept_with_mark(mut m: Marks, one: Keeps, figures: Vec<Field>, id: Id) -> sql.Query fails { Refusal } {
+    if one.leads is .Some(table) {
+        let some = m.of(table.strip_suffix("_all") ?? table)
+        return if some.is_empty() { sql"NULL" } else { sql"${some[0]}" }
+    }
+    if one.name.ends_with("_in") { return sql"'SEK'" }
+    let shows = figures.find_index { f => (f.holds is .Money | .Number | .Flag) == (one.type != "TEXT") && ((f.formula ?? "").contains(".${one.name}") || (f.formula ?? "").contains("\"${one.name}\"")) }
+    let plain = Field.plain(one.name, one.name, if one.type == "TEXT" { .Text } else { .Number })
+    let field = if shows is .Some(at) { Field { name: "it", choices: .None, ..figures[at].clone() } } else { plain }
+    let .Some((value, text)) = value_with(field, m.all.len()) else { return sql"0" }
+    m.add(Mark { text, record: id, kind: one.table.clone(), field: one.name.clone(), secret: false })
+    put_in(field, std.json.encode(value))?[0].1.clone()
+}
+
+/// Each kind after those that a record of it cannot be without.
+priv fn in_turn(kinds: Vec<Kind>) -> Vec<Kind> fails { Refusal } {
+    let (out, there): (Vec<Kind>, Vec<str>) = ([], ["member"])
+    while out.len() < kinds.len() {
+        let before = out.len()
+        for kind in kinds {
+            if there.contains(kind.name) { continue }
+            let lacks = kind.fields.any { f => f.needed && f.holds is .Link && !there.contains(f.links ?? "") }
+            if !lacks { out.push(kind.clone()); there.push(kind.name.clone()) }
+        }
+        if out.len() == before { fail Refusal.new(.Broken, "Some kinds cannot be without each other.") }
+    }
+    out
+}
+
+// ── Who may see it ──
+
+/// What somebody may see, as the rights say it, and which records they may see at all.
+pub struct Eyes { by: Actor, sights: Vec<Sight>, shape: Shape, known: Map<str, bool> }
+
+priv fn eyes_of(by: Actor) -> Eyes needs { Db } fails { Refusal } {
+    let shape = whole_shape()?
+    Eyes { by: by.clone(), sights: sights(shape, by), shape, known: Map.new() }
+}
+
+/// Whether somebody may see a record at all: they see its kind, it is nobody else's, and they may see all that it is seen
+/// with, however long that way is. It goes by nothing that the server goes by but the rights.
+pub fn Eyes.opens(mut e: Eyes, id: Id) -> bool needs { Db } fails { Refusal } {
+    if e.known.lookup("$id") is .Some(said) { return said }
+    let name = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
+    let kind = e.shape.kinds[e.shape.kinds.find_index({ one => one.name == name }) ?? return false].clone()
+    let open = e.sights.any { one => one.kind == name }
+    if open && kind.mine is .Some(mine) {
+        let whose = Db.ask(sql"SELECT r.uid FROM ${sql.ident("${name}_all")} t JOIN record r ON r.id = t.${sql.ident(mine)} WHERE t.id = $id")?
+        open = whose.is_empty() || e.by.member is .Some(me) && whose == "$me"
+    }
+    if open {
+        let ends: Vec<Id> = []
+        for end in kind.on() {
+            let there = Db.ask(sql"SELECT r.uid FROM ${sql.ident("${name}_all")} t JOIN record r ON r.id = t.${sql.ident(end)} WHERE t.id = $id")?
+            if there.is_empty() { open = false } else { ends.push(uuid(there)?) }
+        }
+        for end in ends { open = open && e.opens(end)? }
+    }
+    e.known.insert("$id", open)
+    open
+}
+
+/// The marks that somebody may not see.
+pub fn Eyes.shut(mut e: Eyes, m: Marks) -> Set<str> needs { Db } fails { Refusal } {
+    let (shut, shown): (Set<str>, Map<str, bool>) = (Set.new(), Map.new())
+    for mark in m.all {
+        let path = "${mark.kind}.${mark.field}"
+        let sees = shown.lookup(path) ?? {
+            let kind = e.sights.find_index { one => one.kind == mark.kind }
+            let is_kind = e.shape.kinds.any { one => one.name == mark.kind }
+            let read = Read { table: mark.kind.clone(), column: mark.field.clone(), within: "" }
+            let said = if is_kind { kind is .Some(at) && e.sights[at].sees.contains(mark.field) } else { a_figure_shows(e.by, read)? }
+            shown.insert(path, said)
+            said
+        }
+        // A secret is closed to everybody.
+        if mark.secret || !sees || !e.opens(mark.record)? { let _ = shut.insert(mark.text.clone()) }
+    }
+    shut
+}
+
+/// Every mark that stands in a text. A mark is a word, a number or a day, so only those are looked at.
+priv fn marks_in(m: Marks, text: str) -> Vec<Mark> {
+    let bytes: [u8] = text
+    let (out, from): (Vec<Mark>, u64) = ([], 0)
+    for at in 0..bytes.len() + 1 {
+        if at < bytes.len() && in_a_mark(bytes[at]) { continue }
+        if at - from >= 6 && m.by_text.lookup(text[from..at]) is .Some(nr) { out.push(m.all[nr].clone()) }
+        from = at + 1
+    }
+    out
+}
+
+priv fn in_a_mark(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == 'T' || c == '-' }
