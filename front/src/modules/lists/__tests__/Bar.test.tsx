@@ -26,6 +26,7 @@ const deal = kind('deal', [
   field('firm', { type: 'link', links: 'company' }),
   field('made_by', { type: 'link', links: 'member', common: true }),
   field('closes', { type: 'date' }),
+  field('sent', { type: 'time' }),
 ]);
 
 /** The buttons above a list, with what the list asks for. */
@@ -94,6 +95,15 @@ it('opens a test that counts its days from today without a day, and gives it one
   await userEvent.click(await screen.findByText('null'));
   expect(asked.where).toEqual({ field: 'closes', from: '2027-01-15' });
   expect(screen.getByText('2027-01-15')).toBeVisible();
+});
+
+it('has a day chosen when what was some days from today is to be on a day', async () => {
+  const asked = start({ field: 'sent', from: '-90d' });
+  await userEvent.click(screen.getByText('≥ -90d'));
+  await userEvent.click(await screen.findByText('Från och med'));
+  await userEvent.click(await screen.findByText('Är'));
+  await userEvent.click(await screen.findByText('null'));
+  expect(asked.where).toEqual({ field: 'sent', from: '2027-01-15', before: '2027-01-16' });
 });
 
 it.each([['main', true], ['side-panel', false]] as const)('has the search beside the buttons where there is room, in the %s', (type, isBeside) => {
