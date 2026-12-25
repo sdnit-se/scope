@@ -14,9 +14,10 @@ export class Company extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url), head = Object.fromEntries(request.headers), body = new Uint8Array(await request.arrayBuffer())
     // Something is due that nobody does.
-    if (url.pathname === "/live") { if (!this.restless) { this.restless = true; this.wakes(Date.now()) } return Response.json(this.times ?? 0) }
+    if (url.pathname === "/readyz") { if (!this.restless) { this.restless = true; this.wakes(Date.now()) } return Response.json(this.times ?? 0) }
     if (url.pathname === "/healthz") return Response.json(this.sql.exec("SELECT line FROM heard ORDER BY id").toArray().map((one) => JSON.parse(one.line)))
     this.sql.exec("INSERT INTO heard (line) VALUES (?)", JSON.stringify({ method: request.method, path: url.pathname, head, size: body.length }))
+    if (head.authorization === "Bearer none") return Response.json({ code: "signed-out" }, { status: 401 })
     if (url.pathname === "/do" && url.search === "?falls") {
       const times = (await this.ctx.storage.get(head["x-scope-call"])) ?? 0
       await this.ctx.storage.put(head["x-scope-call"], times + 1)

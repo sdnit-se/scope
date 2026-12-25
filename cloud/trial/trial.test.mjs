@@ -26,6 +26,10 @@ test("a request goes in and an answer comes out with status, headers and body", 
   const got = await it.ask("/echo", { method: "POST", body: "å".repeat(100_000), headers: { "x-one": "1" } })
   assert.equal(got.status, 201); assert.match(got.headers["x-head"], /^\d+$/); assert.equal(got.text, "å".repeat(100_000))
 })
+test("what somebody wrote does not become a line of its own in the head of an answer", async () => {
+  const { headers } = await it.ask("/split")
+  assert.equal(headers["x-scope-pours"], undefined); assert.equal(headers["x-two"], undefined); assert.match(headers["x-one"], /^1 .*x-two: 2$/)
+})
 test("one instance serves everybody, and what an errand took is free again", async () => {
   const before = it.instances(), body = "x".repeat(1_000_000)
   for (let i = 0; i < 100; i++) assert.equal((await text("/echo", { method: "POST", body })).length, body.length)

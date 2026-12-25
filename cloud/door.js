@@ -7,6 +7,8 @@ import PATHS from "./paths.js"
 
 /** The largest input that is not a file, and the parts that a file comes and lies in. Both are the program's own numbers, in `gate.blood` and `records.blood`. */
 const LARGEST = 1_310_720, PART = 1_048_576
+/** The largest that comes from whoever has not said who they are: what Amazon tells of a letter is a quarter of a megabyte at the most. */
+const SMALL = 524_288
 const SENT = /^\/file\/[^/]+\/\d+$/
 /** Lines between this and the object, which nobody else may write or see. */
 const OURS = "x-scope-", CALL = `${OURS}call`, POURS = `${OURS}pours`, TAKES = `${OURS}takes`, HAS = `${OURS}has`
@@ -44,9 +46,9 @@ const met = async (request, env, ctx) => {
   // In a trial the files of the front end come this way too, or anybody would get them.
   if (!ours && env.GATE) { const file = await env.ASSETS.fetch(request); if (file.status !== 404) return file }
 
-  const known = /__Host-twenty-session=/.test(request.headers.get("cookie")) || request.headers.has("authorization")
   // Nobody shuts the others out: strangers have a limit of their own, each by where they come from.
-  const turn = await (known ? env.EACH : env.STRANGERS)?.limit({ key: from(address) })
+  const who = carried(request, url), place = from(address), known = who !== undefined && (taken_lately.has(who) || !(refused.get(place) > Date.now()))
+  const turn = await (known ? env.EACH : env.STRANGERS)?.limit({ key: place })
   if (turn && !turn.success) return no(429, "busy", "That is more than one address may ask for at once. Try again in a moment.", { "retry-after": "10" })
 
   if (!ours) return missing(url, request, env)
@@ -58,14 +60,33 @@ const met = async (request, env, ctx) => {
   headers.set(CALL, crypto.randomUUID())
   const ask = { url, method: request.method, headers }
   if (url.pathname === "/version") return Response.json({ revision: env.REVISION, ...(await company(env, ctx).stands()) })
-  if (request.headers.get("upgrade") === "websocket") return company(env, ctx).fetch(new Request(request, { headers }))
-  if (request.method === "POST" && SENT.test(url.pathname)) return taken(request, env, ctx, ask)
+  // Only news come by a line of their own. Whatever else is asked for like that is answered as always, or the lines that are ours would go along.
+  if (url.pathname === "/live") {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return no(426, "invalid", "News come by a WebSocket.", { upgrade: "websocket" })
+    return heard(who, place, await company(env, ctx).fetch(new Request(request, { headers })), env)
+  }
+  if (request.method === "POST" && SENT.test(url.pathname)) return heard(who, place, await taken(request, env, ctx, ask), env, true)
 
-  const body = request.body && (await whole(request))
+  const body = request.body && (await whole(request, who === undefined ? SMALL : LARGEST))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  await heard(who, place, answer, env, url.pathname.startsWith("/file/"))
   if (env.GATE && answer.status === 404 && url.pathname === "/do") return not_yet(answer)
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
+}
+
+/** The sessions and keys that the object has let in lately, and until when an address is a stranger's that has come with too many that it has not. */
+const taken_lately = new Set(), refused = new Map()
+/** What somebody shows who asks for what is not for everybody. Elsewhere it does not matter what they carry, and there they are a stranger like any other. */
+const carried = (request, { pathname }) => (/^\/(do|mcp|live|scope\.ts|file\/.*|assets\/.*)$/.test(pathname) ? request.headers.get("authorization") ?? /(?:^|; )(?:__Host-)?twenty-session=([^;]+)/.exec(request.headers.get("cookie"))?.[1] : undefined)
+/** Anybody can write a key that is none, and to find that out costs the object as much as an answer. So those count as a stranger's. A `file` says only that it is not there. */
+const heard = async (who, place, answer, env, file = false) => {
+  if (who === undefined) return answer
+  if (answer.status === 200 && !file) { if (taken_lately.size > 10_000) taken_lately.clear(); taken_lately.add(who) }
+  if (answer.status === 401) taken_lately.delete(who)
+  else if (answer.status !== 404 || !file || taken_lately.has(who)) return answer
+  if (!((await env.STRANGERS?.limit({ key: place }))?.success ?? true)) { if (refused.size > 10_000) refused.clear(); refused.set(place, Date.now() + 10_000) }
+  return answer
 }
 
 /** While some areas are still on their way here, the screens ask a trial for what it does not know yet, and whoever looks at it is told so. */
@@ -86,7 +107,9 @@ const let_in = (env) => goes_to_the_page(cookie(env, "gate", env.GATE, YEAR))
 /** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
 const signs = (env, what, given) => {
   const word = createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
-  return given?.length === word.length && timingSafeEqual(Buffer.from(given), Buffer.from(word))
+  // One letter may be several bytes, and then the two are not of one length.
+  const [one, other] = [given ?? "", word].map((text) => Buffer.from(text))
+  return one.length === other.length && timingSafeEqual(one, other)
 }
 
 /** A link that `./deploy` has made for a colleague, for as long as it says: into a new company, or for whoever has lost every other way. */
@@ -168,13 +191,13 @@ const asked = async (env, ctx, { url, ...ask }, again) => {
   }
 }
 
-/** The body in one piece, or `false` when it is too large. */
-const whole = async (request) => {
-  if (Number(request.headers.get("content-length")) > LARGEST) return false
+/** The body in one piece, or `false` when it is more than `most`. */
+const whole = async (request, most) => {
+  if (Number(request.headers.get("content-length")) > most) return false
   const parts = []
   let size = 0
   for await (const part of request.body) {
-    if ((size += part.length) > LARGEST) return false
+    if ((size += part.length) > most) return false
     parts.push(part)
   }
   return new Blob(parts).arrayBuffer()

@@ -39,7 +39,9 @@ try {
   is("and none of them goes out", ![...asks.headers.keys()].some((one) => one.startsWith("x-scope-")) && asks.headers.has("strict-transport-security"))
   is("too much is refused before the object hears of it", (await fetch(`${at}/do`, { method: "POST", body: "x".repeat(1_400_000) })).status === 413 && (await heard()).length === 2)
   const stream = new ReadableStream({ start: (c) => { for (let i = 0; i < 30; i++) c.enqueue(new Uint8Array(65_536)); c.close() } })
+  is("a stranger is heard for less than that", (await fetch(`${at}/webhooks/messaging/amazon/x`, { method: "POST", body: "x".repeat(600_000) })).status === 413 && (await heard()).length === 2)
   is("also when nobody says how much it is", (await fetch(`${at}/do`, { method: "POST", body: stream, duplex: "half" } as any)).status === 413)
+  is("nobody hears the lines that are ours by asking for a line of news", !(await fetch(`${at}/file/big`, { headers: { upgrade: "websocket", connection: "upgrade" } }).then((r) => [...r.headers.keys()], () => [])).some((one) => one.startsWith("x-scope-")) && (await fetch(`${at}/live`)).status === 426)
   const falls = await fetch(`${at}/do?falls`, { method: "POST", body: "{}" })
   is("a call is made again when the object goes away under it, by the same name", falls.status === 200 && (await falls.json() as any).times === 2, falls.status)
 
@@ -62,7 +64,7 @@ try {
   const stops = new AbortController(), left = await fetch(`${at}/file/big`, { signal: stops.signal }); await left.body!.getReader().read(); stops.abort()
 
   // ── What is due for ever ──
-  const woken = async () => Number(await (await fetch(`${at}/live`)).text())
+  const woken = async () => Number(await (await fetch(`${at}/readyz`)).text())
   let times = await woken(), was = -1
   for (const end = Date.now() + 90_000; times !== was && Date.now() < end; ) { was = times; await Bun.sleep(1_500); times = await woken() }
   is("an object that is woken all the time sleeps for a minute at last", times === was && times >= 3_000 && times < 3_010, [was, times])
@@ -71,6 +73,11 @@ try {
   const many = await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))
   is("a stranger who asks for too much is told to wait", many.includes(429) && many.includes(200), many.filter((one) => one === 429).length)
   is("and somebody who is signed in is not", (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie: "__Host-twenty-session=abc" } })).status === 200)
+  const wrong: number[] = [], key_that_is_none = () => fetch(`${at}/do`, { method: "POST", body: "{}", headers: { authorization: "Bearer none" } }).then((r) => r.status)
+  for (let n = 0; n < 20; n++) wrong.push(...(await Promise.all(Array.from({ length: 50 }, key_that_is_none))))
+  is("whoever comes with keys that are none is a stranger", wrong.filter((one) => one === 401).length < 700 && wrong.includes(429), wrong.filter((one) => one === 401).length)
+  is("and whoever has come in from there goes on", (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie: "__Host-twenty-session=abc" } })).status === 200)
+  is("a key makes nobody less of a stranger where none is asked for", (await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}", headers: { authorization: "x" } }).then((r) => r.status)))).includes(429))
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
 
   // ── By hand ──
@@ -78,7 +85,7 @@ try {
   const hand = (words: string[], word = signed("hands")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
   const key = await hand(["key", "Kim", "owner"])
   is("whoever put the company here has the program do something", key.status === 200 && (await key.text()) === "key Kim owner and this")
-  is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403)
+  is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403 && (await hand(["key"], "é".repeat(64))).status === 403)
   await shelf("COPIES/db/one/00001", { method: "PUT", body: "a page" })
   is("a copy is laid there by hand, and taken again", (await (await shelf("COPIES/db/one/00001")).text()) === "a page" && JSON.stringify(await (await shelf("COPIES")).json()) === '[{"key":"db/one/00001","size":6}]')
   is("and nothing empties a company", (await shelf("COPIES", { method: "DELETE" })).status === 405 && (await shelf("COPIES/db/one/00001")).status === 200)

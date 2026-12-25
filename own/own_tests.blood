@@ -114,6 +114,11 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
                         let ends = "Host: x\r\nConnection: close\r\n"
                         let echo = asked_over(port, "POST /echo HTTP/1.1\r\n${ends}X-Scope-Call: mine\r\nContent-Length: 5\r\n\r\nhello")?
                         assert echo.starts_with("HTTP/1.1 201") && echo.contains("text/plain") && echo.ends_with("4 5")
+                        // However it is written, nobody else writes a line of ours.
+                        for odd in [" X-Scope-Call: mine", "\tX-Scope-Call: mine", "X-Scope-Call : mine", "X-One: 1\rX-Scope-Call: mine"] {
+                            let got = asked_over(port, "POST /echo HTTP/1.1\r\n$ends$odd\r\nContent-Length: 5\r\n\r\nhello")?
+                            std.test.assert_msg(got.starts_with("HTTP/1.1 400") || got.ends_with("4 5"), "$odd: $got")
+                        }
                         // A website may call the two lines that it signs with as we call ours.
                         let signs = "X-Scope-Key: site-1\r\nx-scope-signature: v1=ab\r\n"
                         assert asked_over(port, "GET /signed HTTP/1.1\r\n$ends$signs\r\n")?.ends_with("site-1 v1=ab")
