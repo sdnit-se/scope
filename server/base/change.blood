@@ -220,10 +220,10 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
     }
     // The program finishes what it has begun, also on a record that somebody has thrown away meanwhile.
     if ask.trash.is_none() && w.rule.is_none() { which.push(sql"NOT t.trashed") }
-    if ask.set.is_none() && ask.trash.is_none() { fail Refusal.new(.Invalid, "Nothing to change: send `set`, `trash` or both.") }
     if ask.set.is_some() { kind.needs("change")? }
     if ask.trash.is_some() { kind.needs("trash")? }
     let set = cleaned(w, kind, ask)?
+    if set.is_empty() && ask.trash.is_none() { fail Refusal.new(.Invalid, "Nothing to change: send `set`, `trash` or both.") }
     let found: Vec<Row_of> = rows(sql"SELECT r.id, r.uid, t.trashed <> 0 AS trashed FROM ${kind.rows()} WHERE ${sql.and_all(which)} ORDER BY r.id")?
     if found.is_empty() && ask.id.is_some() { fail Refusal.new(.Unknown, "That record is gone, in the trash, or closed to you.") }
     let names = [one.0.clone() for one in set]

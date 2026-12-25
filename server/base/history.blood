@@ -99,7 +99,7 @@ priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = fals
             if record.to_u64() < first { continue }
             let now = std.json.object()
             for (field, value) in state.entries() { if !(value is .Null) && kind.fields.any({ one => one.name == field }) { now.push(field, value) } }
-            told.insert(record.to_u64(), (.None, .Some(now.finish())))
+            told.insert(record.to_u64(), (.None, said_at_all(now.finish())))
         }
     }
     let out = erasures(by, which, limit, newest)?
@@ -150,9 +150,15 @@ priv fn just_written(w: Work, by: Actor, all: Vec<Done>) -> Vec<Told> needs { Db
         // What an erased record was is for the rules that follow, and for nobody else.
         let (was, now) = (if line.touched("erased") { Option<std.json.Value>.None } else { seen_of(kind, line.was) }, seen_of(kind, line.now))
         if line.was.is_some() && now.is_none() { continue }
+        if line.is_new() { now = said_at_all(now ?? .Null) }
         out.push(Told { n: line.n, at: Db.now(), kind: line.kind.clone(), id: line.record, call: .Some(w.call), who: some_text(who), via: by.via.clone(), rule: line.rule.clone(), was, now })
     }
     out
+}
+
+/// What a new record was made with, or nothing when nobody wrote anything in it.
+priv fn said_at_all(values: std.json.Value) -> Option<std.json.Value> {
+    if values is .Object { keys, .. } && keys.len() > 0 { .Some(values.clone()) } else { .None }
 }
 
 priv fn seen_of(kind: Kind, values: Option<std.json.Value>) -> Option<std.json.Value> {
