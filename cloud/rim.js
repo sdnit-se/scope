@@ -183,7 +183,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) { super(ctx, env); ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")) }
 
   // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction. One that has to be alone
-  // keeps all others waiting until it has ended.
+  // keeps all others waiting until it wants something for which it has not, or has ended.
   async done(kind, body) {
     let ends, job
     // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
@@ -202,6 +202,8 @@ export class Company extends DurableObject {
         }
         if (![GOES_OUTSIDE, ALONE, GOES_ON].includes(answer[0])) return answer
         if (answer[0] === ALONE) this.alone ??= new Promise((go) => { ends = go })
+        // What it wants done outside without being alone, nobody has to wait for: the files of a copy take half an hour when it is the first.
+        else if (answer[0] === GOES_OUTSIDE && ends) { this.alone = undefined; ends(); ends = undefined }
         job = answer.subarray(7)
         if (answer[0] === GOES_ON) { kind = BACK; body = joined(job.length, job); continue }
         const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })

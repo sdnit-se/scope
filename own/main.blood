@@ -38,7 +38,7 @@ pub layer Turn.One: Turn {
 }
 
 /// An errand from its beginning to its end: a transaction, and when it wants something done outside, that and another transaction. While the
-/// world is asked nobody waits for it, unless it has to be alone. A program that breaks off ends this process with whatever was not finished,
+/// world is asked nobody waits for it, unless it has to be alone, and then until it wants something for which it has not. A program that breaks off ends this process with whatever was not finished,
 /// and whoever watches over it starts it again.
 priv fn carried_out(errand: host.Errand) -> host.Answer needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } {
     let (now, mine, alone): (host.Errand, bool, bool) = (errand.clone(), false, false)
@@ -46,7 +46,8 @@ priv fn carried_out(errand: host.Errand) -> host.Answer needs { Program, Turn, L
     loop {
         if !mine { Turn.begins(); mine = true }
         let answer = transacted(now)
-        alone = alone || answer.end is .Alone(_)
+        // What it wants done outside without being alone, nobody has to wait for, such as the files of a copy.
+        alone = answer.end is .Alone(_) || alone && !(answer.end is .Outside(_))
         if !alone { Turn.ends(); mine = false }
         match answer.end {
             .Stays | .Goes => return answer,
