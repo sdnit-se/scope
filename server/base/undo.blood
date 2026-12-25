@@ -144,7 +144,9 @@ priv fn gone_through(
 
 /// Goes back through the history of one record, from what stands there now, so that `state` always says what a line has
 /// made of a field when it is its turn.
-priv fn followed_back(u: Undoing, one: Reached, of: u64, mut lines: Vec<Back>) -> Returns needs { Db } fails { Refusal } {
+priv fn followed_back(u: Undoing, one: Reached, of: u64, mut lines: Vec<Back>) -> Returns
+    needs { Db } fails { Refusal }
+{
     let kind = shape_of(one.kind)?
     let on_it = written_in(Stretch { after: (one.first - 1).to_u64(), on: .Some([sql"SELECT ${one.id}"]) })
     let history: Vec<Past> = rows(sql"""
@@ -218,7 +220,9 @@ priv fn is_sealed(kind: Kind, name: str) -> bool {
 }
 
 /// What a record holds now in all fields that any of these lines names.
-priv fn held_now(kind: Kind, one: Reached, lines: Vec<Past>) -> Map<str, std.json.Value> needs { Db } fails { Refusal } {
+priv fn held_now(kind: Kind, one: Reached, lines: Vec<Past>) -> Map<str, std.json.Value>
+    needs { Db } fails { Refusal }
+{
     let names: Vec<str> = []
     for line in lines { if line.was is .Some(was) { names.append_move(keys_of(was)) } }
     // A field that has been erased since holds nothing.
@@ -352,12 +356,15 @@ priv fn becomes(act: Act, one: Returns) -> Becomes needs { Db } fails { Refusal 
 priv fn put_back(w: Work, act: Act, records: Vec<Returns>) needs { Db, Vault, Working } fails { Refusal } {
     let all = [becomes(act, one)? for one in records]
     let order: Vec<u64> = [i for i in 0..all.len() if (all[i].trash ?? 0) != 0]
-    order.append_move([i for i in 0..all.len() if (all[i].trash ?? 0) == 0 && (all[i].trash.is_some() || !all[i].set.is_empty())])
+    for i in 0..all.len() {
+        if (all[i].trash ?? 0) == 0 && (all[i].trash.is_some() || !all[i].set.is_empty()) { order.push(i) }
+    }
+    let alone: Map<str, Vec<str>> = Map.new()
     for i in order {
         let kind: view Kind = records[i].kind
-        if !order.any({ other => other != i && records[other].kind.name == kind.name }) { continue }
-        let one_has = not_shared(kind)?
-        let free = [(pair.0.clone(), "null") for pair in all[i].set if one_has.contains(pair.0)]
+        if !alone.contains(kind.name) { alone.insert(kind.name.clone(), not_shared(kind)?) }
+        let one_has = alone.lookup(kind.name) ?? []
+        let free = [(pair.0.clone(), "null") for pair in all[i].set if order.len() > 1 && one_has.contains(pair.0)]
         if !free.is_empty() { put(kind, records[i].row.id, free, false)? }
     }
     for i in order {
@@ -392,7 +399,8 @@ priv fn not_shared(kind: Kind) -> Vec<str> needs { Db } fails { Refusal } {
         SELECT json_group_array(sql) FROM sqlite_master
           WHERE type = 'index' AND tbl_name = ${"${kind.name}_all"} AND sql LIKE 'CREATE UNIQUE%'
         """)?)?
-    [field.name.clone() for field in kind.fields if field.one || kept.any({ one => one.split(" ON ")[1].contains("\"${field.name}\"") })]
+    let shared = std.text.join([one.split(" ON ")[1].clone() for one in kept], " ")
+    [field.name.clone() for field in kind.fields if field.one || shared.contains("\"${field.name}\"")]
 }
 
 /// A choice that has been taken away since is not given to anybody again.

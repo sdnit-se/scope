@@ -27,17 +27,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     }
     b.rule("back-is-a-record-of-its-own", MERGED, ["trashed_at"], stands_alone)?
     b.right("seller", "merge", "do")
-    b.writes(
-        "merge",
-        "Makes one record of several that are the same. A value that the first one lacks comes from the others, in their order, and what can hold several holds all of them. A yes of any is a yes.",
-        merge,
-        open: .Granted
-    )?
-    b.reads(
-        "alike",
-        "Records of a kind that may be the same: people by name, address, phone or LinkedIn, companies by name or LinkedIn. Companies that belong to each other are different ones.",
-        alike
-    )?
+    b.writes("merge", MERGES, merge, open: .Granted)?
+    b.reads("alike", MAY_BE_ONE, alike)?
     // What somebody has said of two that only seem to be the same, so that they are not named again.
     b.kind("unlike", "Pairs that are not the same", single: "Pair that is not the same", label: "id", whose: "nobody")
     b.field("one", "One of them", .Any, needed: true)
@@ -45,6 +36,14 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.right("seller", "unlike", "see make trash")
     about_one(mut b)?
 }
+
+priv const MERGES: str = "Makes one record of several that are the same. $IT_TAKES A yes of any is a yes."
+priv const IT_TAKES: str = "A value that the first one lacks comes from the others, in their order, and $ALL_OF_THEM."
+priv const ALL_OF_THEM: str = "what can hold several holds all of them"
+priv const MAY_BE_ONE: str = "Records of a kind that may be the same: $PEOPLE_BY, $COMPANIES_BY $ARE_TWO"
+priv const PEOPLE_BY: str = "people by name, address, phone or LinkedIn"
+priv const COMPANIES_BY: str = "companies by name or LinkedIn."
+priv const ARE_TWO: str = "Companies that belong to each other are different ones."
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
@@ -231,8 +230,9 @@ priv const SIGNS: Vec<(str, str, str)> = [
 priv const MANY_HAVE: u64 = 4
 priv const MOST_PAIRS: u64 = 200
 
+/// A record by its number, since nearly all of them are like nobody, and what it says to each sign.
 @derive(std.Json, scope.Row)
-priv struct Says { id: scope.Id, says: std.json.Value }
+priv struct Says { nr: i64, says: Vec<std.json.Value> }
 
 /// At most 200 pairs, those with the most in common first. Nobody is told by what two are alike when they may not see
 /// it.
@@ -240,29 +240,35 @@ priv fn alike(ask: Alike) -> Pairs needs { scope.Records } fails { scope.Refusal
     let kinds = scope.Records.kinds()?.filter { kind => kind.name == ask.kind }
     let signs = SIGNS.filter { sign => sign.0 == ask.kind && kinds.any({ kind => sees(kind, sign) }) }
     if signs.is_empty() { fail scope.Refusal.on("kind", "Records of the kind ${ask.kind} cannot be told alike.") }
-    let have: Map<str, Vec<str>> = Map.new()
-    for (_, sign, fields) in signs {
-        let parts = [sql"${if one.starts_with("more_") { sql"json(${sql.ident(one)})" } else { sql.ident(one) }}" for one in fields.split(" ")]
-        for one in scope.known<Says>(sql"""
-            SELECT id, json_array(${sql.join_queries(parts, ", ")}) AS says FROM ${sql.ident(ask.kind)} ORDER BY id
-            """)? {
-            for mark in scope.once_each(marks_in(sign, one.says)) { have.push_entry("$sign $mark", "${one.id}") }
+    let have: Map<str, Vec<i64>> = Map.new()
+    let each = [sql"json_array(${sql.join_queries([as_json(one) for one in sign.2.split(" ")], ", ")})" for sign in signs]
+    for one in scope.known<Says>(sql"""
+        SELECT id AS nr, json_array(${sql.join_queries(each, ", ")}) AS says FROM ${sql.ident(ask.kind)} ORDER BY id
+        """)? {
+        for i in 0..signs.len() {
+            let sign = signs[i].1.clone()
+            for mark in scope.once_each(marks_in(sign, one.says[i])) { have.push_entry("$sign $mark", one.nr) }
         }
     }
-    let apart = kept_apart(ask.kind)?
-    let found: Map<str, Vec<str>> = Map.new()
+    let (apart, found): (Set<str>, Map<str, Vec<str>>) = (kept_apart(ask.kind)?, Map.new())
     for key in have.keys_view() {
-        let ids = have.lookup(key) ?? []
-        if ids.len() < 2 || ids.len() > MANY_HAVE { continue }
-        for i in 0..ids.len() {
-            for j in i + 1..ids.len() {
-                let pair = if ids[i] < ids[j] { "${ids[i]} ${ids[j]}" } else { "${ids[j]} ${ids[i]}" }
-                if apart.contains(pair) || ask.id is .Some(id) && !pair.contains("$id") { continue }
-                found.push_entry(pair, key.split(" ")[0].clone())
+        let all = have.lookup(key) ?? []
+        if all.len() < 2 || all.len() > MANY_HAVE { continue }
+        for i in 0..all.len() {
+            for j in i + 1..all.len() {
+                let pair = "${all[i]} ${all[j]}"
+                if !apart.contains(pair) { found.push_entry(pair, key.split(" ")[0].clone()) }
             }
         }
     }
-    Pairs { pairs: named(kinds[0], found)?, rests: [ask.kind.clone(), "unlike"] }
+    let pairs = named(kinds[0], found)?
+    if ask.id is .Some(id) { pairs.retain({ pair => pair.one == id || pair.other == id }) }
+    pairs.truncate(MOST_PAIRS)
+    Pairs { pairs, rests: [ask.kind.clone(), "unlike"] }
+}
+
+priv fn as_json(field: str) -> sql.Query {
+    if field.starts_with("more_") { sql"json(${sql.ident(field)})" } else { sql.ident(field) }
 }
 
 priv fn sees(kind: scope.Kind, sign: (str, str, str)) -> bool {
@@ -304,14 +310,13 @@ priv fn bare(address: str) -> str {
 }
 
 @derive(Copy, std.Json, scope.Row)
-priv struct Two { one: scope.Id, other: scope.Id }
+priv struct Two { one: i64, other: i64 }
 
 /// Pairs that are two whatever they have in common: those that somebody has said it of, and companies that belong to
-/// one another or to the same one.
+/// one another or to the same one. The lower number comes first.
 priv fn kept_apart(kind: str) -> Set<str> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Two> = scope.known_unseen(
-        "It only leaves out pairs that somebody has said are two.", sql"SELECT one, other FROM unlike"
-    )?
+    let why = "It only leaves out pairs that somebody has said are two."
+    let all: Vec<Two> = scope.known_unseen(why, sql"SELECT one, other FROM unlike")?
     if kind == "company" {
         all.append_move(scope.known(sql"""
             SELECT id AS one, parent AS other FROM company WHERE parent IS NOT NULL
@@ -319,25 +324,27 @@ priv fn kept_apart(kind: str) -> Set<str> needs { scope.Records } fails { scope.
             """)?)
     }
     let out: Set<str> = Set.new()
-    for pair in all {
-        let (a, b) = ("${pair.one}", "${pair.other}")
-        let _ = out.insert(if a < b { "$a $b" } else { "$b $a" })
-    }
+    for pair in all { let _ = out.insert("${std.num.min(pair.one, pair.other)} ${std.num.max(pair.one, pair.other)}") }
     out
 }
 
-/// The way each is called in every list, so somebody without a name by their address.
+@derive(std.Json, scope.Row)
+priv struct Numbered { nr: i64, id: scope.Id }
+
+/// These pairs, the way each is called in every list, so somebody without a name by their address.
 priv fn named(kind: scope.Kind, found: Map<str, Vec<str>>) -> Vec<Pair>
     needs { scope.Records } fails { scope.Refusal }
 {
-    let ids: Vec<str> = []
-    for pair in found.keys_view() { ids.append_move(pair.split(" ")) }
-    ids = scope.once_each(ids)
-    let (names, label): (Map<str, str>, Vec<str>) = (
-        Map.new(), [one.name.clone() for one in kind.fields if one.name == kind.label]
-    )
-    for from in 0..(ids.len() + 999) / 1_000 {
-        let some = ids.slice(from * 1_000, std.num.min(from * 1_000 + 1_000, ids.len()))
+    let (all, ids, names): (Vec<str>, Map<str, scope.Id>, Map<str, str>) = ([], Map.new(), Map.new())
+    for pair in found.keys_view() { all.append_move(pair.split(" ")) }
+    let numbers = sql"(SELECT value FROM json_each(${"[${std.text.join(scope.once_each(all), ",")}]"}))"
+    for one in scope.known<Numbered>(sql"SELECT id AS nr, id FROM record WHERE id IN $numbers")? {
+        ids.insert("${one.nr}", one.id)
+    }
+    let label = [one.name.clone() for one in kind.fields if one.name == kind.label]
+    let there = ids.values()
+    for from in 0..(there.len() + 999) / 1_000 {
+        let some = there.slice(from * 1_000, std.num.min(from * 1_000 + 1_000, there.len()))
         let these = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", some).1) }
         let ask = scope.Find {
             kind: kind.name.clone(), fields: .Some(label.clone()), fits: .Some(these), limit: .Some(1_000)
@@ -348,12 +355,15 @@ priv fn named(kind: scope.Kind, found: Map<str, Vec<str>>) -> Vec<Pair>
     }
     let out: Vec<Pair> = []
     for pair in found.keys_view() {
-        let (two, why) = (pair.split(" "), scope.once_each(found.lookup(pair) ?? []))
+        let two = [ids.lookup(one) ?? fail scope.Refusal.broken() for one in pair.split(" ")]
+        if "${two[0]}" > "${two[1]}" { two.reverse() }
+        let why = scope.once_each(found.lookup(pair) ?? [])
         why.sort()
-        let ends = [scope.Id.parse(id) catch { _ => fail scope.Refusal.broken() } for id in two]
-        out.push(Pair { one: ends[0], other: ends[1], names: [names.lookup(id) ?? "" for id in two], why })
+        out.push(Pair { one: two[0], other: two[1], names: [names.lookup("$id") ?? "" for id in two], why })
     }
-    out.sort_by_key({ one => (MOST_PAIRS - one.why.len(), one.names[0].clone(), one.names[1].clone()) })
-    out.truncate(MOST_PAIRS)
+    out.sort_by { a, b =>
+        if a.why.len() != b.why.len() { b.why.len().cmp(a.why.len()) }
+        else if a.names[0] != b.names[0] { a.names[0].cmp(b.names[0]) } else { a.names[1].cmp(b.names[1]) }
+    }
     out
 }
