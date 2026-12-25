@@ -214,7 +214,7 @@ priv fn tested(hand: Actor, by: Actor, kind: Kind, fits: Where, mut rests: Vec<s
     for one in fits.none ?? [] { parts.push(sql"(${tested(hand, by, kind, one, mut rests)?}) IS NOT TRUE") }
     if fits.words is .Some(text) {
         let ways = [one.fits.clone() for one in places_of(hand, kind, text, mut rests)?]
-        parts.push(if ways.is_empty() { sql"false" } else { sql.or_all(ways) })
+        parts.push(if ways.is_empty() { sql"false" } else { one_of(ways) })
     }
     let .Some(path) = fits.field else { return if parts.is_empty() { sql"true" } else { sql.and_all(parts) } }
     if (try path.split_once(".")).ok() is .Some(step) {
@@ -272,6 +272,12 @@ pub fn Field.leads_to(f: Field, these: sql.Query) -> sql.Query {
     let turned: Option<(str, str, str)> = if parts.len() == 5 && f.formula == .Some(linking(parts[1], parts[3])) { .Some((parts[1].clone(), "id", parts[3].clone())) } else if parts.len() == 7 && f.formula == .Some(linking_by(parts[3], parts[5], parts[1])) { .Some((parts[3].clone(), parts[1].clone(), parts[5].clone())) } else { .None }
     let .Some((kind, there, here)) = turned else { return sql"EXISTS (SELECT 1 FROM json_each(${f.at()}) l WHERE l.value IN ($these))" }
     sql"t.id IN (SELECT o.${sql.ident(here)} FROM ${sql.ident(kind)} o WHERE o.${sql.ident(there)} IN ($these))"
+}
+
+/// Whether one of these is so, joined two by two like `paired`: there may be a test for each field, and one may be deep itself.
+priv fn one_of(ways: Vec<sql.Query>) -> sql.Query {
+    let half = ways.len() / 2
+    if half < 2 { sql.or_all(ways) } else { sql"(${one_of(ways.slice(0, half))} OR ${one_of(ways.slice(half, ways.len()))})" }
 }
 
 /// Whether there is nothing in it, as an answer shows it: a link to what lies in the trash is empty.

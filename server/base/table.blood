@@ -122,8 +122,9 @@ priv fn column_changed(shape: Shape, line: Done) needs { Db } fails { Refusal } 
     let (of, name) = (touched_kind(line)?, Db.ask(sql"SELECT name FROM field_all WHERE id = ${line.record}")?)
     if !line.value("trashed_at").is_empty() { not_the_name(shape, of, name, "turned off")? }
     if line.value("one") == "false" { for one in rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND instr(name, ${"$of.$name:"}) = 1")? { let _ = Db.ask(sql"DROP INDEX ${sql.ident(one.name)}")? } }
-    // Who may find by its words is said beside each of them.
-    if line.touched("searched") || line.touched("closed") || line.touched("trashed_at") { for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")}")?)? { words_kept(shape, of, one)? } }
+    // Who may find by its words is said beside each of them. One that was erased in the same call is no more.
+    let sought = !of.is_empty() && (line.touched("searched") || (line.touched("closed") || line.touched("trashed_at")) && shape.fields.any({ f => f.kind == of && f.name == name && f.searched }))
+    if sought { for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")}")?)? { words_kept(shape, of, one)? } }
 }
 
 /// Erasing a field that the company added takes its column along, and erasing a kind its records and its table. What comes with a

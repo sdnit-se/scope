@@ -301,7 +301,7 @@ priv fn guarded(s: Shape, kind: AKindHere, by: Actor, me: str, seen: Vec<str>) -
         tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $me)")
         for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, "o", me, seen)}))") }
     }
-    if tests.is_empty() { "true" } else { std.text.join(tests, " AND ") }
+    if tests.is_empty() { "true" } else { paired(tests, " AND ") }
 }
 
 /// Whether somebody may see the record `r` at all, whatever its kind, as far as that kind and whose it is say.
@@ -309,7 +309,13 @@ priv fn open_record(s: Shape, r: str, me: str, seen: Vec<str>) -> str {
     let kinds = std.text.join(["'$one'" for one in seen], ", ")
     let tests: Vec<str> = ["$r.kind IN ($kinds)"]
     for kind in s.kinds { if kind.mine is .Some(mine) && seen.contains(kind.name) { tests.push("($r.kind <> '${kind.name}' OR NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me))") } }
-    std.text.join(tests, " AND ")
+    paired(tests, " AND ")
+}
+
+/// Many tests joined two by two, since SQLite takes no question that is more than a hundred deep, and each one more in a row is one deeper.
+priv fn paired(tests: Vec<str>, by: str) -> str {
+    let half = tests.len() / 2
+    if half < 2 { std.text.join(tests, by) } else { "(${paired(tests.slice(0, half), by)})$by(${paired(tests.slice(half, tests.len()), by)})" }
 }
 
 /// The shape as it is now.
@@ -403,7 +409,7 @@ priv fn named_in_sql(s: Shape, sights: Vec<Sight>, guards: Map<str, str>, kind: 
         let guard = guard_of(guards, sight.kind)
         if !guard.is_empty() { tests.push("(o.kind <> '${sight.kind}' OR $guard)") }
     }
-    ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", std.text.join(tests, " AND "))
+    ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", paired(tests, " AND "))
 }
 
 pub fn Kind.needs(k: Kind, right: str) fails { Refusal } {
