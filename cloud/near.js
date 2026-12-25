@@ -4,7 +4,7 @@
 const said = (status, body = null) => new Response(body, { status })
 
 /** All keys that begin with this, with how large each is. */
-const listed = async (bucket, prefix) => {
+export const listed = async (bucket, prefix) => {
   const all = []
   let cursor
   do { const some = await bucket.list({ prefix, cursor }); for (const { key, size } of some.objects) all.push({ key, size }); cursor = some.truncated ? some.cursor : undefined } while (cursor)

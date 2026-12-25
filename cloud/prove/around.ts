@@ -11,7 +11,7 @@ const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) f
 const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.replace(/\/[^/]*$/, ""), { recursive: true }); writeFileSync(`${dir}/front/${file}`, text) }
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
-const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "rim.js": `${here}/company.js` }
+const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "rim.js": `${here}/company.js` }
 const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
 let it = await begins()
 try {
@@ -67,11 +67,18 @@ try {
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
 
   // ── By hand ──
-  const hand = (words: string[], word = createHmac("sha256", "a word").update("scope: hands").digest("hex")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
+  const signed = (what: string) => createHmac("sha256", "a word").update(`scope: ${what}`).digest("hex"), shelf = (path: string, ask: RequestInit = {}, word = signed("hands")) => fetch(`${at}/hands/${path}`, { ...ask, headers: { "x-hands": word } })
+  const hand = (words: string[], word = signed("hands")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
   const key = await hand(["key", "Kim", "owner"])
   is("whoever put the company here has the program do something", key.status === 200 && (await key.text()) === "key Kim owner and this")
   is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403)
-  is("which copies there are", (await (await hand(["copies"])).text()) === "[]")
+  await shelf("COPIES/db/one/00001", { method: "PUT", body: "a page" })
+  is("a copy is laid there by hand, and taken again", (await (await shelf("COPIES/db/one/00001")).text()) === "a page" && JSON.stringify(await (await shelf("COPIES")).json()) === '[{"key":"db/one/00001","size":6}]')
+  is("by nobody else, and nowhere else", (await shelf("COPIES", {}, "x".repeat(64))).status === 403 && (await shelf("ASSETS/index.html")).status === 404 && (await shelf("COPIES/none")).status === 404)
+  const link = (who: string, until: number, proof = signed(`in ${who} ${until}`)) => fetch(`${at}/in?${new URLSearchParams({ who, until: `${until}`, proof })}`, { redirect: "manual" }), soon = Date.now() + 60_000
+  const comes = await link("kim@example.com", soon)
+  is("a link lets in whom it was made for", comes.status === 303 && comes.headers.get("location") === "/" && /twenty-session=in kim@example.com; Path=\/; .*HttpOnly/.test(comes.headers.get("set-cookie") ?? ""), [...comes.headers])
+  is("for as long as it says, and nobody else", (await link("kim@example.com", Date.now() - 1)).status === 403 && (await link("eve@example.com", soon, signed(`in kim@example.com ${soon}`))).status === 403 && (await link("kim@example.com", soon + 1, signed(`in kim@example.com ${soon}`))).status === 403)
   await it.ends(); it = await begins({ held: true })
   is("while a company goes back in time nobody gets in", (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 503 && (await hand(["key"])).status === 200)
 
@@ -80,6 +87,10 @@ try {
   const shut = await fetch(`${at}/do`, { method: "POST", body: "{}" }), opens = await fetch(`${at}/gate/sesame`, { redirect: "manual" }), cookie = opens.headers.get("set-cookie")?.split(";")[0] ?? ""
   is("nobody comes in without the word", shut.status === 403 && (await fetch(`${at}/gate/other`)).status === 403)
   is("whoever has the address with the word in it does", opens.status === 303 && (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie } })).status === 200, [opens.status, cookie])
+  is("the front end's own files are behind it too", (await fetch(`${at}/assets/index-one.js`)).status === 403 && (await fetch(`${at}/releases.json`)).status === 403)
+  const mine = await fetch(`${at}/assets/index-one.js`, { headers: { cookie } })
+  is("and whoever has it gets them as anywhere", mine.status === 200 && mine.headers.get("cache-control") === "public, max-age=31536000, immutable" && (await fetch(`${at}/assets/index-old.js`, { headers: { cookie } })).status === 404, [mine.status, ...mine.headers])
+  is("a colleague's link opens a trial as well", (await link("kim@example.com", soon)).headers.getSetCookie().some((one) => one.startsWith(cookie)))
 } catch (e) { failed++; console.log("FAIL", e); console.log(said.slice(-3_000)) } finally { await it.ends(); rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} did not hold` : "all of it holds")
 process.exit(failed ? 1 : 0)

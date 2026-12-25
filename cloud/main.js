@@ -18,9 +18,10 @@ export class Company extends rim.Company {
   }
   anew() { this.ctx.abort("it begins anew") }
 
-  /** Ends an object that a copy was tried in. */
+  /** Ends an object that a copy was tried in, or one that a trial has left. Of a company nothing goes away like this. */
   async emptied() {
-    if (!this.ctx.id.name.startsWith("put-back-")) throw new Error("This is no object for trials.")
+    const { id: { name } } = this.ctx
+    if (!name.startsWith("put-back-") && !(this.env.GATE && name !== this.env.OBJECT)) throw new Error("This is no object for trials.")
     this.scope = this.due = undefined
     await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll()
   }

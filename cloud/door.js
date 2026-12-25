@@ -2,6 +2,7 @@
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
 // has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
 import { createHmac, timingSafeEqual } from "node:crypto"
+import { listed } from "./near.js"
 import PATHS from "./paths.js"
 
 /** The largest input that is not a file, and the parts that a file comes and lies in. Both are the program's own numbers, in `gate.blood` and `records.blood`. */
@@ -29,14 +30,16 @@ export default {
 const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
   if (url.protocol === "http:" && env.SCOPE_ADDRESS?.startsWith("https:")) return Response.redirect(`${env.SCOPE_ADDRESS}${url.pathname}${url.search}`, 308)
-  if (env.GATE && !(await opened(url, request, env))) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
-  if (url.pathname === "/hands" && request.method === "POST") return by_hand(request, env, ctx)
+  if (url.pathname === "/in") return comes_in(url, env, ctx)
+  if (env.GATE && !opened(request, env)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
+  if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
-  if (url.pathname === "/command" && request.method === "POST") return commanded(request, env, ctx)
   const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
+  // In a trial the files of the front end come this way too, or anybody would get them.
+  if (!ours && env.GATE) { const file = await env.ASSETS.fetch(request); if (file.status !== 404) return file }
 
   const known = /__Host-twenty-session=/.test(request.headers.get("cookie")) || request.headers.has("authorization")
   // Nobody shuts the others out: strangers have a limit of their own, each by where they come from.
@@ -61,46 +64,58 @@ const met = async (request, env, ctx) => {
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
 }
 
-/**
- * Whoever put Scope here has the word that everything in it is sealed with, and could do anything with it. With that they have it make the first key, or let in
- * somebody who has lost every way: `["key", NAME, ROLE]` as JSON, and behind the first line what is to go along.
- */
-const commanded = async (request, env, ctx) => {
-  const [given, word] = await Promise.all([request.headers.get("x-scope-secret") ?? "", env.SCOPE_SECRET].map((text) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))))
-  if (!crypto.subtle.timingSafeEqual(given, word)) return no(404, "unknown", "There is nothing at this address.")
-  const [first, ...rest] = (await request.text()).split("\n"), { status, said } = await company(env, ctx).commanded(JSON.parse(first), rest.join("\n"))
-  return new Response(said, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } })
-}
+const YEAR = 31_536_000
+/** Kept by a browser for this address alone. No other site can set it, and no script can read it. */
+const cookie = (env, name, value, seconds) => `${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "__Host-"}${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "; Secure"}`
+const goes_to_the_page = (...cookies) => new Response(null, { status: 303, headers: [["location", "/"], ["cache-control", "no-store"], ["referrer-policy", "no-referrer"], ...cookies.map((one) => ["set-cookie", one])] })
 
 // A trial has a word before it. Whoever comes by the address with the word in it has it as a cookie from then on.
-const opened = async (url, request, env) => new RegExp(`(^|; )__Host-gate=${env.GATE}(;|$)`).test(request.headers.get("cookie") ?? "") || request.headers.get("x-gate") === env.GATE
-const let_in = (env) => new Response(null, { status: 303, headers: { location: "/", "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": `__Host-gate=${env.GATE}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax` } })
+const opened = (request, env) => new RegExp(`(^|; )(__Host-)?gate=${env.GATE}(;|$)`).test(request.headers.get("cookie") ?? "") || request.headers.get("x-gate") === env.GATE
+const let_in = (env) => goes_to_the_page(cookie(env, "gate", env.GATE, YEAR))
+
+/** What only somebody can know who has the word that Scope was put here with. The word itself never travels. */
+const signs = (env, what, given) => {
+  const word = createHmac("sha256", env.SCOPE_SECRET).update(`scope: ${what}`).digest("hex")
+  return given?.length === word.length && timingSafeEqual(Buffer.from(given), Buffer.from(word))
+}
+
+/** A link that `./deploy` has made for a colleague, for as long as it says: into a new company, or for whoever has lost every other way. */
+const comes_in = async (url, env, ctx) => {
+  const [who, until, proof] = ["who", "until", "proof"].map((name) => url.searchParams.get(name) ?? "")
+  if (!env.OBJECT || !signs(env, `in ${who} ${until}`, proof) || !(Date.now() < Number(until))) return no(403, "forbidden", "This link holds no longer. Ask whoever gave it to you for a new one.")
+  const { status, said } = await company(env, ctx).commanded(["in", who])
+  if (status !== 200) return new Response(said, { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+  return goes_to_the_page(cookie(env, "twenty-session", said.trim(), YEAR / 2), ...(env.GATE ? [cookie(env, "gate", env.GATE, YEAR)] : []))
+}
 
 const objects = ({ JURISDICTION: where }, { exports: { Company } }) => (where ? Company.jurisdiction(where) : Company)
 const company = (env, ctx) => objects(env, ctx).getByName(env.OBJECT)
 
 /**
  * What `./deploy` has done here, and whoever else has the word that the company was put here with: what the program does when it is told so at a server's own keyboard,
- * and what only Cloudflare can do.
+ * what only Cloudflare can do, and what lies in R2, as `/hands/COPIES/KEY`.
  */
-const by_hand = async (request, env, ctx) => {
-  const word = createHmac("sha256", env.SCOPE_SECRET).update("scope: hands").digest("hex"), given = request.headers.get("x-hands") ?? ""
-  if (given.length !== word.length || !timingSafeEqual(Buffer.from(given), Buffer.from(word))) return no(403, "forbidden", "That is not the word that Scope was put here with.")
+const by_hand = async (url, request, env, ctx) => {
+  if (!signs(env, "hands", request.headers.get("x-hands"))) return no(403, "forbidden", "That is not the word that Scope was put here with.")
+  const [, , place, ...parts] = url.pathname.split("/"), key = parts.map(decodeURIComponent).join("/")
+  if (place) {
+    const bucket = ["FILES", "COPIES"].includes(place) && env[place]
+    if (!bucket) return no(404, "unset", "R2 is not switched on in the account at Cloudflare.")
+    if (!key) return Response.json(await listed(bucket, ""))
+    if (request.method === "PUT") { await bucket.put(key, request.body); return new Response(null, { status: 204 }) }
+    const it = await bucket.get(key)
+    return it ? new Response(it.body, { headers: { "cache-control": "no-store" } }) : no(404, "unknown", "There is nothing of that name.")
+  }
   const { words: [what, ...words], comes, object = env.OBJECT } = await request.json(), it = object && objects(env, ctx).getByName(object)
   switch (what) {
     case "candidates": return candidates(env, ctx)
-    // Those that are whole, the newest first. Nobody has to be awake for it.
-    case "copies": {
-      const all = []
-      for (let cursor; ; ) { const some = await env.COPIES.list({ prefix: "db/", cursor }); all.push(...some.objects); if (!some.truncated) break; cursor = some.cursor }
-      return Response.json(all.filter(({ key }) => key.endsWith("/whole")).map(({ key }) => { const name = key.split("/")[1]; return { name, bytes: all.reduce((sum, one) => sum + (one.key.startsWith(`db/${name}/`) ? one.size : 0), 0) } }).reverse())
-    }
     // To any moment of the last thirty days. What it answers with leads back again.
     case "back-to": {
       const undo = await it.backTo(words[0])
       await it.anew().catch(() => {})
       return Response.json({ undo })
     }
+    case "emptied": await it.emptied(); return new Response(null, { status: 204 })
     default: { const { status, said } = await it.commanded([what, ...words], comes); return new Response(said, { status }) }
   }
 }

@@ -13,6 +13,8 @@ export type Place = {
   files?: boolean
   /** Whether nobody comes in without the word in `GATE`. */
   gated?: boolean
+  /** Whether the account has Cloudflare's free plan, which gives no more time than it gives everybody. */
+  free?: boolean
   /** What the object is called. It stands for good where it first came to be, so it is chosen among several. */
   object?: string
   /** While a company goes back in time, so that nothing leaves and nobody writes before it has been put in order. */
@@ -34,7 +36,7 @@ const HEADERS = `/*
 /** A number of its own for each limit, since those of one account that have the same number count together. */
 const numbered = (name: string, n: number) => `${(Number(BigInt(Bun.hash(name)) % 100_000_000n) + 1) * 10 + n}`
 
-export const worker = ({ name, address, jurisdiction, files = true, gated, object, held, vars = {} }: Place, revision: string) => {
+export const worker = ({ name, address, jurisdiction, files = true, gated, free, object, held, vars = {} }: Place, revision: string) => {
   const { hostname } = new URL(address), text = (value: string) => ({ type: "text", value })
   const limit = (n: number, limit: number) => ({ type: "rate-limit", namespace: numbered(name, n), simple: { limit, period: 10 } })
   const bucket = (what: string) => ({ type: "r2", name: `${name}-${what}`, ...(jurisdiction && { jurisdiction }) })
@@ -52,8 +54,10 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, objec
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
+    // Everybody may have the front end's files, but for those of a trial.
+    ...(gated && { assets: { runWorkerFirst: true } }),
     // A night with Kleer reads for minutes, and what it reads takes some time to go through.
-    limits: { cpuMs: 300_000 },
+    ...(!free && { limits: { cpuMs: 300_000 } }),
     // Only the lines that the program writes, which name nobody. What Cloudflare would write by itself has addresses in it, and lies outside the EU.
     observability: { enabled: true, redactQueryString: true, logs: { invocationLogs: false } },
   }

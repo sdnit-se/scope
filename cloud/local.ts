@@ -14,7 +14,7 @@ export const started = async (at: string, { port = 0, keeps, secrets = {}, says 
   const it = new Miniflare({
     host: "127.0.0.1", port, telemetry: { enabled: false }, ...(keeps && { resourcePersistencePath: keeps }),
     log: new (class extends Log { override log(line: string) { says(`${line}\n`) } })(LogLevel.INFO), handleStructuredLogs: ({ message }) => says(`${message}\n`),
-    workers: [{ config: { ...config, env, assets: { directory: `${one}/assets`, hasUserWorker: true }, manifest: { mainModule: manifest.mainModule, modules } }, dev: { stripCfConnectingIp: false } }],
+    workers: [{ config: { ...config, env, assets: { ...config.assets, directory: `${one}/assets`, hasUserWorker: true }, manifest: { mainModule: manifest.mainModule, modules } }, dev: { stripCfConnectingIp: false } }],
   } as ConstructorParameters<typeof Miniflare>[0])
   return { address: (await it.ready).origin, ends: () => it.dispose() }
 }

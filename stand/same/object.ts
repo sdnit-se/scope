@@ -1,5 +1,5 @@
 // The new Scope as Cloudflare runs it: the real modules in workerd on this machine, with the object's own database in a folder.
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomUUID } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs"
 import { HOME, root, said, SECRET, wait, type Place, type Program } from "./side.ts"
 
@@ -38,7 +38,7 @@ class InAnObject implements Program {
   async key(at: Place, name: string, role: string) {
     // A question that is answered comes first: what one that is refused has begun is taken back, the laying out of the database too.
     await this.knock(at)
-    const got = await fetch(`http://127.0.0.1:${at.port}/command`, { method: "POST", headers: { "x-scope-secret": SECRET }, body: JSON.stringify(["key", name, role]) }), text = (await got.text()).trim()
+    const got = await fetch(`http://127.0.0.1:${at.port}/hands`, { method: "POST", headers: { "x-hands": createHmac("sha256", SECRET).update("scope: hands").digest("hex") }, body: JSON.stringify({ words: ["key", name, role] }) }), text = (await got.text()).trim()
     if (got.ok && text) return text
     return await this.past_the_door(at, name, role)
   }
