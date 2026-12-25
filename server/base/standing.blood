@@ -133,4 +133,26 @@ pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web, std.Log } {
     }
     fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
     fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } { fail Refusal.new(.Unset, "Mail leaves here through Amazon's door for the web.") }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
+    fn drop_file(file: Id) fails { Refusal } {
+        let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
+        if there.is_empty() { return }
+        let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
+    }
+}
+
+@derive(std.Json)
+priv struct Lies { key: str }
+
+/// Asks for something where the files lie, which stands beside whatever Scope stands on.
+priv fn near(method: str, key: str, body: Vec<u8>) -> Vec<u8> needs { host.Web } fails { Refusal } {
+    let ask = host.Request { method: method.clone(), url: "r2://FILES/$key", head: [], body: body.clone(), seconds: 60 }
+    let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Busy, "The files cannot be reached.") }
+    match got.status {
+        some if some >= 200 && some < 300 => got.body,
+        404 => fail Refusal.new(.Unknown, "That part of the file is not there."),
+        501 => fail no_place(),
+        _ => fail Refusal.new(.Busy, "The files cannot be reached."),
+    }
 }

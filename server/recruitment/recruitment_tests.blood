@@ -257,21 +257,6 @@ priv fn notes_about(by: Actor, record: Id) -> str needs { Db, Vault, Outside } f
     at(tried(by, "sealed.read", scope.recruitment.ReadSealed { about: record })?, "notes.*.text")
 }
 
-/// Every column of every table that has this text in it somewhere.
-priv fn stands_where(text: str) -> str needs { Db } fails { Refusal } {
-    let out: Vec<str> = []
-    let all: Vec<Column> = rows(sql"""
-        SELECT m.name AS "table", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
-        WHERE m.type = 'table' AND m.name NOT LIKE 'word%'
-        """)?
-    for one in all {
-        if Db.ask(sql"""
-            SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(${sql.ident(one.name)}, $text) > 0 LIMIT 1
-            """)? == "1" { out.push("${one.table}.${one.name}") }
-    }
-    std.text.join(out, " ")
-}
-
 test "a confidential note is read by those who hold the role and may open what it is about, and stands nowhere else" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

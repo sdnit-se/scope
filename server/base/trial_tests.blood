@@ -142,6 +142,21 @@ priv fn binned(kind: str, id: Id) -> Change { Change { kind: kind.clone(), id: .
 /// What somebody finds, at `path` in the answer: `finds(sven, "task", r#"{"fields":["title"]}"#, "rows.*.title")`.
 priv fn finds(by: Actor, kind: str, more: str, path: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "find", asking(kind, more))?, path) }
 
+/// Every column of every table that has this text in it somewhere.
+priv fn stands_where(text: str) -> str needs { Db } fails { Refusal } {
+    let out: Vec<str> = []
+    let all: Vec<Column> = rows(sql"""
+        SELECT m.name AS "table", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND substr(m.name, 1, 4) NOT IN ('word', '_cf_')
+        """)?
+    for one in all {
+        if Db.ask(sql"""
+            SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(${sql.ident(one.name)}, $text) > 0 LIMIT 1
+            """)? == "1" { out.push("${one.table}.${one.name}") }
+    }
+    std.text.join(out, " ")
+}
+
 /// The same with the whole answer: what changed, what was left to be done, and what it `seen`s.
 priv fn called<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { calls(by, Call { steps: [step(does, input)] })? }
 
@@ -239,6 +254,7 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
     let world: std.sync.Mutex<stand.World> = trial_world()?
     let bag: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     let luck: std.sync.Mutex<Luck> = std.sync.Mutex.new(Luck.Taken)
+    let files: std.sync.Mutex<Map<str, Vec<u8>>> = std.sync.Mutex.new(Map.new())
 
     fn web(ask: Ask) -> Got fails { Refusal } {
         // A link that the world gave leads to the world, which has no name here: `https:///host/path`.
@@ -263,6 +279,19 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
             .Gone => fail away(),
             .Unknown => fail Refusal.new(.Unsure, "The line broke."),
         }
+    }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } {
+        let found: Option<Vec<u8>> = files.with({ all => all.lookup("$file/$n") })
+        found ?? fail Refusal.new(.Unknown, "That part of the file is not there.")
+    }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } {
+        files.with({ mut all => all.insert("$file/$n", bytes.clone()) })
+    }
+    fn drop_file(file: Id) fails { Refusal } {
+        files.with({ mut all => {
+            let gone = [key.clone() for key in all.keys_view() if key.starts_with("$file/")]
+            for key in gone { let _ = all.remove(key) }
+        } })
     }
     fn posted() -> Vec<str> { bag.with({ all => all.clone() }) }
     fn next(way: Luck) { luck.with({ mut l => l = way }) }

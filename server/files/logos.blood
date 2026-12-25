@@ -1,52 +1,98 @@
-/// Companies' logos. Scope asks each company's own website once and keeps what it gets, so nobody outside learns who the customers are.
+/// Companies' logos. Scope asks each company's own website once and keeps what it gets, so nobody outside learns who
+/// the customers are.
 namespace scope.files
+
+/// An address that somebody has written is asked at once, some companies at a time.
+priv const ASKED_AT_ONCE: u64 = 10
+priv const ASKED_AT_NIGHT: u64 = 50
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Wanted {
+    /// All that have none yet when nobody is named, which is for what went wrong.
+    pub companies: Vec<scope.Id> = [],
+}
+
+priv fn logo_wanted(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let (ids, from): (Vec<scope.Id>, u64) = ([line.record for line in lines if !line.value("domain").is_empty()], 0)
+    while from < ids.len() {
+        let some = ids.slice(from, std.num.min(from + ASKED_AT_ONCE, ids.len()))
+        scope.later("logos.fetch", Wanted { companies: some }, "logos:${scope.Records.fresh()?}")?
+        from += ASKED_AT_ONCE
+    }
+}
 
 @derive(std.Json)
 priv struct Without { companies: Vec<Company> }
 
+/// A company, and the file that its logo is to be.
 @derive(std.Json)
-priv struct Company { id: scope.Id, domain: str }
+priv struct Company { id: scope.Id, domain: str, file: scope.Id }
 
-/// An empty `picture` says that there was none to be had.
+@derive(std.Json, scope.Row)
+priv struct Lacks { id: scope.Id, domain: str }
+
+/// Without a type there was none to be had.
 @derive(std.Json)
 priv struct Fetched { logos: Vec<Fetch> }
 
 @derive(std.Json)
-priv struct Fetch { company: scope.Id, domain: str, type: str, picture: str }
+priv struct Fetch { company: scope.Id, domain: str, file: scope.Id, type: str, size: u64 }
 
 /// Those whose address is another than the one that was asked last.
-priv fn without_logo(_ask: scope.Nothing) -> Without needs { scope.Records } fails { scope.Refusal } {
-    Without { companies: scope.known(sql"SELECT id, domain FROM company WHERE domain IS NOT NULL AND logo_of IS DISTINCT FROM domain AND trashed_at IS NULL ORDER BY made_at DESC LIMIT 10")? }
+priv fn without_logo(ask: Wanted) -> Without needs { scope.Records } fails { scope.Refusal } {
+    let which = if ask.companies.is_empty() { sql"true" } else { sql"id IN ${scope.these(ask.companies)}" }
+    let lack: Vec<Lacks> = scope.known(sql"""
+        SELECT id, domain FROM company WHERE $which AND domain IS NOT NULL AND logo_of IS NOT domain ORDER BY id DESC
+          LIMIT $ASKED_AT_NIGHT
+        """)?
+    Without {
+        companies: [Company { id: one.id, domain: one.domain.clone(), file: scope.Records.fresh()? } for one in lack],
+    }
 }
 
-priv fn fetch_logos(ask: Without) -> Fetched needs { scope.Outside } {
-    Fetched { logos: [logo_of(company) for company in ask.companies] }
+priv fn fetch_logos(ask: Without) -> Fetched needs { scope.Outside } fails { scope.Refusal } {
+    let logos: Vec<Fetch> = []
+    for company in ask.companies {
+        let (type, bytes) = logo_of(company)
+        if !type.is_empty() { scope.Outside.keep_part(company.file, 0, bytes)? }
+        logos.push(
+            Fetch { company: company.id, domain: company.domain.clone(), file: company.file, type, size: bytes.len() }
+        )
+    }
+    Fetched { logos }
 }
 
 priv const LARGEST_LOGO: u64 = 262_144
 priv const LONGEST_TAG: u64 = 4_096
 
-priv fn logo_of(company: Company) -> Fetch needs { scope.Outside } {
-    let none = Fetch { company: company.id, domain: company.domain.clone(), type: "", picture: "" }
-    let .Some(host) = scope.web_address(company.domain) else { return none }
+/// What it is and its bytes, or nothing.
+priv fn logo_of(company: Company) -> (str, Vec<u8>) needs { scope.Outside } {
+    let .Some(host) = scope.web_address(company.domain) else { return ("", []) }
     for start in ["https://$host/", "https://www.$host/"] {
         let .Some((page, body)) = got(start) else { continue }
         for address in icons_in(page, std.text.from_utf8_lossy(body)) {
             let .Some((_, bytes)) = got(address) else { continue }
             let type = what_it_is("", bytes) ?? ""
-            if (PICTURES.contains(type) || type == "image/x-icon") && bytes.len() <= LARGEST_LOGO { return Fetch { type, picture: std.enc.base64_str(bytes, .Standard), ..none } }
+            if (PICTURES.contains(type) || type == "image/x-icon")
+                && bytes.len() <= LARGEST_LOGO { return (type, bytes) }
         }
-        return none
+        return ("", [])
     }
-    none
+    ("", [])
 }
 
-/// What is at an address, and which address that was in the end. Somebody else has said where to look, so nothing that only this machine
-/// can reach is asked, wherever it leads.
+/// What is at an address, and which address that was in the end. Somebody else has said where to look, so nothing that
+/// only this machine can reach is asked, wherever it leads.
 priv fn got(address: str) -> Option<(str, Vec<u8>)> needs { scope.Outside } {
     let at = address.clone()
     for _ in 0u64..5 {
-        let got = scope.Outside.web(scope.Ask { stranger: true, seconds: 8, ..scope.Ask.get(at, [one_line("user-agent", "Scope"), one_line("accept", "*/*")]) }) catch { scope.Refusal { .. } => return .None }
+        let got = scope.Outside.web(
+            scope.Ask {
+                stranger: true, seconds: 8,
+                ..scope.Ask.get(at, [one_line("user-agent", "Scope"), one_line("accept", "*/*")])
+            }
+        ) catch { scope.Refusal { .. } => return .None }
         if got.good() { return if got.body.is_empty() { .None } else { .Some((at, got.body.clone())) } }
         if !(got.status is 301 | 302 | 303 | 307 | 308) { return .None }
         at = led_to(at, got.header("location") ?? return .None)
@@ -63,21 +109,28 @@ priv fn led_to(page: str, address: str) -> str {
     let parts = page.split("/")
     let home = "https://${if parts.len() > 2 { parts[2].clone() } else { "" }}"
     if text.starts_with("/") { return "$home$text" }
-    let path = if (try std.text.rsplit_once(page.split("?")[0], "/")).ok() is .Some(pair) && parts.len() > 3 { pair.before.clone() } else { home }
+    let path = if (try std.text.rsplit_once(page.split("?")[0], "/")).ok() is .Some(pair)
+        && parts.len() > 3 { pair.before.clone() } else { home }
     "$path/$text"
 }
 
-/// The pictures that a page calls its icon, the best one first: the one for phones is large and has no transparent edge. Where every
-/// browser looks comes last.
+/// The pictures that a page calls its icon, the best one first: the one for phones is large and has no transparent
+/// edge. Where every browser looks comes last.
 priv fn icons_in(page: str, html: str) -> Vec<str> {
     let (found, at): (Vec<(u64, str)>, u64) = ([], 0)
-    // Bit by bit, since a page that has been made to be large would be too much for a cell all in pieces.
+    // Bit by bit, since a page that has been made to be large would be too much all in pieces.
     while (try html.find_from("<", at)).ok() is .Some(start) {
         at = start + 1
-        if !html[at..html.floor_char_boundary(std.num.min(at + 5, html.len()))].eq_ignore_ascii_case("link ") { continue }
-        let tag = html[at..html.floor_char_boundary(std.num.min(at + LONGEST_TAG, html.len()))].clone().split("<")[0].clone()
+        if !html[at..html.floor_char_boundary(std.num.min(at + 5, html.len()))].eq_ignore_ascii_case("link ") {
+            continue
+        }
+        let end = html.floor_char_boundary(std.num.min(at + LONGEST_TAG, html.len()))
+        let tag = html[at..end].clone().split("<")[0].clone()
         let (sort, address) = (said_by(tag, "rel").lower(), said_by(tag, "href"))
-        if address.is_empty() || !sort.split(" ").any({ one => one is "icon" | "apple-touch-icon" | "apple-touch-icon-precomposed" }) { continue }
+        if address.is_empty()
+            || !sort.split(" ").any({ one => one is "icon" | "apple-touch-icon" | "apple-touch-icon-precomposed" }) {
+            continue
+        }
         let size = std.num.parse_u64(said_by(tag, "sizes").lower().split("x")[0]) ?? 16
         found.push((if sort.starts_with("apple") { 1_000 + size } else { size }, led_to(page, address)))
     }
@@ -100,17 +153,23 @@ priv fn said_by(tag: str, name: str) -> str {
 
 priv fn keep_logos(_ask: Without, got: Fetched) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("logo")?
+    let orphans: Vec<scope.Id> = []
     for one in got.logos {
-        let there: Vec<Row> = scope.known(sql"SELECT id FROM company WHERE id = ${one.company}")?
-        if there.is_empty() { continue }
-        let bytes = std.enc.base64_decode_vec(one.picture, .Standard) ?? []
-        let logo: Option<scope.Id> = if bytes.is_empty() { .None } else { .Some(scope.Records.fresh()?) }
+        if scope.known<Row>(sql"SELECT id FROM company_all WHERE id = ${one.company}")?.is_empty() {
+            orphans.push(one.file)
+            continue
+        }
+        let logo: Option<scope.Id> = if one.type.is_empty() { .None } else { .Some(one.file) }
         if logo is .Some(id) {
-            let _ = scope.Records.put([scope.Change.make("file", id, [scope.to("name", "${scope.web_address(one.domain) ?? "logo"}"), scope.to("on", one.company), scope.to("type", one.type), scope.to("size", bytes.len()), scope.to("picture", true)])])?
-            scope.Records.store(id, 0, bytes)?
+            let set: Vec<(str, std.json.Value)> = [
+                scope.to("name", scope.web_address(one.domain) ?? "logo"), scope.to("on", one.company),
+                scope.to("type", one.type), scope.to("size", one.size), scope.to("picture", true),
+            ]
+            let _ = scope.Records.put([scope.Change.make("file", id, set)])?
         }
         shows("company", one.company, logo)?
         let _ = scope.Records.put([scope.Change.to("company", one.company, [scope.to("logo_of", one.domain)])])?
     }
+    bytes_go(orphans)?
     scope.Nothing {}
 }

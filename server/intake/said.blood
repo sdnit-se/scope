@@ -6,7 +6,11 @@ pub fn filled_in(body: std.json.Value) -> (std.json.Value, Vec<str>) {
     let (said, withheld): (std.json.ObjectBuilder, Vec<str>) = (std.json.object(), [])
     match body.get_view("fields") {
         .Some(.Object { keys, values }) => for i in 0..keys.len() {
-            if is_ours(keys.get(i)) { withheld.push(keys.get(i).clone()) } else { said.push(keys.get(i), values.get(i).clone()) }
+            if is_ours(keys.get(i)) {
+                withheld.push(keys.get(i).clone())
+            } else {
+                said.push(keys.get(i), values.get(i).clone())
+            }
         },
         .Some(.Null) | .None => (),
         .Some(other) => said.push("fields", other.to_owned()),
@@ -15,10 +19,12 @@ pub fn filled_in(body: std.json.Value) -> (std.json.Value, Vec<str>) {
     (said.finish(), withheld)
 }
 
-/// Marks that a page puts into its own form: whom it follows, what keeps robots out and what shows that the form is its own.
+/// Marks that a page puts into its own form: whom it follows, what keeps robots out and what shows that the form is its
+/// own.
 priv fn is_ours(name: str) -> bool {
     let low = name.lower()
     if low is "hs_context" | "hutk" | "form_token" | "honeypot" | "trap" | "visitorid" | "visitor_id" { return true }
     if !std.bytes.of_str(low).all({ c => std.text.is_ascii_alnum(c) || c == '_' }) { return false }
-    low.contains("captcha") || low.starts_with("csrf") || low.ends_with("nonce") || low.starts_with("hs_") && low.ends_with("token")
+    low.contains("captcha") || low.starts_with("csrf") || low.ends_with("nonce")
+        || low.starts_with("hs_") && low.ends_with("token")
 }
