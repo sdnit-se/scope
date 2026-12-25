@@ -38,7 +38,7 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
 
     const empty = `${folder}/empty.sqlite`, file = `${folder}/moved.sqlite`
     await said([own, "settle"], { SCOPE_DATABASE: empty, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" })
-    console.log(await said([process.execPath, `${root}/over/over.ts`, `${postgres.url}/old?sslmode=disable`, empty, file, `--files=${folder}/files`, "--as-far-as-it-goes"]))
+    console.log(await said([process.execPath, `${root}/over/over.ts`, `${postgres.url}/old?sslmode=disable`, empty, file, `--files=${folder}/files`]))
     say("moved")
     await said([own, "settle"], { SCOPE_DATABASE: file, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" })
     await said(["cp", file, `${root}/.look/moved.sqlite`])
