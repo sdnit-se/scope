@@ -1,18 +1,24 @@
 /// The search of everything, and the words that it finds by.
 ///
-/// `search` has a row for each record that can be found, with the record's number, and says which words stand in which column of it. No text is kept there and
-/// no order of words, so it takes a quarter of the room of the texts. `name` is what a record is called, and once more run together, so that somebody who writes
-/// "hm" finds H&M. `reach` has addresses, numbers and names on the web, `more` the other short texts and `text` the long ones. `marked` has what not
-/// everybody may find by: the words of a field that is closed or turned off, and the name of what a field leads to. The mark of its field stands before each of them, so
-/// that whoever looks asks only for those of fields that they see.
+/// The table `search` has a row for each record that can be found, with the record's number, and says which words stand in which column of it. No text is kept there and no
+/// order of words, so it takes a quarter of the room of the texts. `name` is what somebody, a company or a deal is called, and once more run together, so that whoever writes "hm" finds H&M.
+/// `title` is what other records are called, after what they say. `reach` has addresses, numbers and names on the web, `more` the other short texts of what has a name and `short` those of
+/// what has none. `company` and `person` are what the company or the person is called that a record leads to, for whoever may see that. `marked` has what else not everybody may find by: the
+/// words of a field that is closed or turned off, with the mark of the field before each of them, so that whoever looks asks only for those of fields that they see.
+///
+/// A record with a long text has a row in `search_long` too, with that and with all the rest as `brief`. Common words stand in most long texts, and whoever looks for a name
+/// need not walk through those.
 namespace scope
 
 /// Records that are called by a name of their own, as those are that a company has added. Others are called after what they say, and stand below these.
 priv const NAMED: Vec<str> = ["person", "company", "deal"]
 priv fn own_name(kind: str) -> bool { NAMED.contains(kind) || kind.starts_with("c_") }
 
-/// How many are looked at more closely for each step on the way. With four times as many the first ten are the same.
-priv const LOOKED_AT: u64 = 500
+/// How many are looked at more closely for each step on the way, the newest ones. With six times as many the first ten are the same.
+priv const LOOKED_AT: u64 = 300
+/// The same of what has only some of the words, or has them in a long text.
+priv const FEW: u64 = 60
+priv const ENOUGH: u64 = 10
 
 /// A text with more words than this is a long one.
 priv const LONG: u64 = 40
@@ -31,21 +37,34 @@ priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
     if said.is_empty() { return }
     let texts: Vec<str> = decoded(said)?
     let name = plain(texts[0])
-    let (reach, more, long, marked): (str, str, str, str) = ("", "", "", "")
+    let (reach, short, long, marked, company, person): (str, str, str, str, str, str) = ("", "", "", "", "", "")
     for i in 0..fields.len() {
         let words = plain(texts[i + 1])
         if words.is_empty() { continue }
         let one: view AFieldHere = fields[i]
-        if one.closed || one.trashed || one.holds is .Link {
+        let leads = if one.holds is .Link { one.links ?? "" } else { "" }
+        if one.closed || one.trashed || !(leads is "" | "company" | "person") {
             for word in words.trim().split(" ") { marked.push("${marked_by(kind, one.name)}$word ") }
             if one.holds is .Phone | .Phones { for word in ends_in(words) { marked.push("${marked_by(kind, one.name)}$word ") } }
-        } else if is_reach(one.holds) {
+        } else if leads == "company" { company.push(words) } else if leads == "person" { person.push(words) } else if is_reach(one.holds) {
             reach.push(words)
             for word in ends_in(words) { reach.push("$word ") }
-        } else if words.count(" ") > LONG { long.push(words) } else if !name.contains(words) { more.push(words) }
+        } else if words.count(" ") > LONG { long.push(words) } else if !name.contains(words) { short.push(words) }
     }
-    if name.count(" ") is 3 | 4 | 5 | 6 { name.push("${name.replace(" ", "")} ") }
-    let _ = Db.ask(sql"INSERT OR REPLACE INTO search (rowid, kind, name, reach, more, text, marked) VALUES ($record, ${kind_word(kind)}, $name, $reach, $more, $long, $marked)")?
+    let brief = "$name$short$reach"
+    let own = own_name(kind)
+    if own && name.count(" ") is 3 | 4 | 5 | 6 { name.push("${name.replace(" ", "")} ") }
+    let columns = if own { sql"name, more" } else { sql"title, short" }
+    let _ = Db.ask(sql"INSERT OR REPLACE INTO search (rowid, $columns, reach, company, person, marked) VALUES ($record, $name, $short, $reach, $company, $person, $marked)")?
+    let _ = Db.ask(if long.is_empty() { sql"DELETE FROM search_long WHERE rowid = $record" } else { sql"INSERT OR REPLACE INTO search_long (rowid, brief, text, company, person, marked) VALUES ($record, $brief, $long, $company, $person, $marked)" })?
+}
+
+/// Takes the words of these records away for good. A row that is deleted there is only marked so, until the index is put in order.
+priv fn words_gone(records: Vec<i64>) needs { Db } fails { Refusal } {
+    for table in ["search", "search_long"] {
+        let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE rowid IN (SELECT value FROM json_each(${std.json.encode(records)}))")?
+        let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.ident(table)}) VALUES ('optimize')")?
+    }
 }
 
 /// Those that are found by what this record is called, when it is called something else now, or is thrown away or taken back.
@@ -89,122 +108,157 @@ priv fn ends_in(words: str) -> Vec<str> {
 /// What stands before each word of a field that not everybody may find by. No two fields have the same.
 priv fn marked_by(kind: str, field: str) -> str { "m${std.hash.fnv1a("$kind.$field")}x" }
 
-/// A kind as one word.
-priv fn kind_word(kind: str) -> str { kind.replace("_", "0") }
-
 // ── What somebody may find ──
 
-/// The records that somebody may find at all, and by which of the marked words: of closed fields that are open to them, those among these that say how somebody is
-/// reached, and of what fields lead to.
-priv struct Finder { kinds: Vec<str>, called: str, open: str, closed: Vec<str> = [], reach: Vec<str> = [], leads: Vec<str> = [] }
+/// The records that somebody may find at all, and what they may find them by: which of the columns `company` and `person`, and the marks of closed fields that are open to them, with those among
+/// these that say how somebody is reached. What has a name in the register is there for all who see its kind. Of the others `open` tells who does, and `called` how they are called. `near` are the
+/// kinds in which a name that nearly fits is looked for.
+pub struct Finder { kinds: Vec<str>, called: str = "", open: str = "", closed: Vec<str> = [], reach: Vec<str> = [], leads: str = "", near: Vec<str> = [] }
 
 priv fn finder(by: Actor, only: Option<Vec<str>>) -> Finder needs { Db } fails { Refusal } {
-    let (who, out) = (introduced(by)?, Finder { kinds: [], called: "", open: "" })
-    Db.look({ k => { if k.callers.get_view(who) is .Some(c) { out = finder_of(k.now(), c, only) } } })
-    out
+    let (who, key) = (introduced(by)?, std.text.join(only ?? ["*"], " "))
+    let out: Option<Finder> = .None
+    Db.look({ k => { if k.callers.get_view(who) is .Some(c) { out = c.finders.lookup(key) } } })
+    if out is .Some(known) { return known.clone() }
+    let new = Finder { kinds: [] }
+    Db.look({ k => { if k.callers.get_view(who) is .Some(c) { new = finder_of(k.now(), c, only) } } })
+    Db.keep({ mut k => { let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => c.finders.insert(key.clone(), new.clone()) }) } })
+    new
 }
 
 priv fn finder_of(s: Shape, c: Caller, only: Option<Vec<str>>) -> Finder {
-    let out = Finder { kinds: [], called: "", open: "" }
+    let (out, apart, leads): (Finder, Vec<str>, Vec<str>) = (Finder { kinds: [] }, [], [])
     for sight in c.sights {
         let .Some(kind) = s.kind(sight.kind) else { continue }
         // Whoever does not see what it is called is not shown it either.
-        if sight.sees.contains(kind.label) && !(only is .Some(some) && !some.contains(kind.name)) { out.kinds.push(kind.name.clone()) }
+        if !sight.sees.contains(kind.label) || only is .Some(some) && !some.contains(kind.name) { continue }
+        out.kinds.push(kind.name.clone())
+        if own_name(kind.name) && !taken_out(s.of(kind), kind.label) { out.near.push(kind.name.clone()) }
+        let other = s.of(kind).any({ one => one.name == kind.label && !shown_word(one.shown, "or").is_empty() })
+        if kind.mine.is_some() || !kind.on().is_empty() || other { apart.push(kind.name.clone()) }
     }
-    if out.kinds.is_empty() { return out }
     for one in s.fields {
         if !one.searched || !out.kinds.contains(one.kind) || !c.sees(one.kind, one.name) { continue }
         if one.holds is .Link {
             // By its name is found what leads there, for those who see that too.
             let .Some(to) = s.kind(one.links ?? "") else { continue }
-            if c.sees(to.name, to.label) { out.leads.push(marked_by(one.kind, one.name)) }
+            if !c.sees(to.name, to.label) { continue }
+            if one.closed || one.trashed || !(to.name is "company" | "person") { out.closed.push(marked_by(one.kind, one.name)) } else { leads.push(to.name.clone()) }
         } else if one.closed || one.trashed {
             out.closed.push(marked_by(one.kind, one.name))
             if is_reach(one.holds) { out.reach.push(marked_by(one.kind, one.name)) }
         }
     }
+    out.leads = std.text.join([" $one" for one in once_each(leads)], "")
+    if apart.is_empty() { return out }
     let any = AFieldHere { kind: "", name: "", words: "", icon: .None, description: .None, holds: .Any, links: .None, choices: .None, goes_by: .None, shown: .None, formula: .None, reads: .None, one: false, closed: false, needed: false, fixed: false, program: false, searched: false }
-    let (called, open) = named_in_sql(s, c, s.kinds[0], any, .Some(out.kinds.clone()))
+    let (called, open) = named_in_sql(s, c, s.kinds[0], any, .Some(apart))
     Finder { called, open, ..out }
 }
 
 // ── What is asked for ──
 
-/// Where a word may stand: columns, and marks of fields.
-priv struct Within { columns: str, marks: Vec<str> }
+/// Where a word may stand: the columns of a table, and marks of fields. And whether it has to be there `whole`, or may be the beginning of one.
+priv struct Within { table: str = "search", columns: str, marks: Vec<str> = [], whole: bool = false }
 
-/// One word as FTS5 is asked for it, wherever it may stand and in all the forms that may be meant by it. One or two letters begin a word in half of all long texts,
-/// which says nothing, so they are looked for in short ones.
+/// One word as FTS5 is asked for it, wherever it may stand and in all the forms that may be meant by it.
 priv fn asked_in(m: Meant, place: Within) -> str {
-    let columns = if place.columns.ends_with(" text") && m.forms.all({ form => form.char_count() < 3 }) { place.columns[..place.columns.len() - 5].clone() } else { place.columns.clone() }
-    let ways: Vec<str> = ["{$columns} : (${asked_as(m, "")})"]
-    if !place.marks.is_empty() { ways.push("marked : (${std.text.join([asked_as(m, one) for one in place.marks], " OR ")})") }
+    let end = if place.whole { "\"" } else { "\"*" }
+    let ways: Vec<str> = ["{${place.columns}} : (${asked_as(m, "", end)})"]
+    if !place.marks.is_empty() { ways.push("marked : (${std.text.join([asked_as(m, one, end) for one in place.marks], " OR ")})") }
     "(${std.text.join(ways, " OR ")})"
 }
 
-priv fn asked_as(m: Meant, mark: str) -> str {
-    let ways = ["\"$mark$form\"*" for form in m.forms]
-    if !m.apart.is_empty() { ways.push("(${std.text.join(["\"$mark$part\"*" for part in m.apart], " AND ")})") }
+priv fn asked_as(m: Meant, mark: str, end: str) -> str {
+    let ways = ["\"$mark$form$end" for form in m.forms]
+    if !m.apart.is_empty() { ways.push("(${std.text.join(["\"$mark$part$end" for part in m.apart], " AND ")})") }
     std.text.join(ways, " OR ")
 }
 
-/// A record on its way into the answer. `near` is how far it is from what was written, and nothing for one that has the words themselves.
-@derive(std.Json)
-priv struct Candidate { id: i64, uid: str, kind: str, name: str }
-
 /// What has these words, or the beginnings of them, the best first. It is looked for step by step, and once there is enough nothing more is asked: whose number or
-/// address it is, what is called so, which people, companies and deals have the words in what else is known of them, who is called nearly so, what has the words anywhere, and
-/// last what has only some of them.
+/// address it is, who is called so, which people, companies and deals have the words in what else is known of them, who is called nearly so, what else has them, and last
+/// what has all of them but one.
 priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } {
+    let who = finder(by, ask.kinds)?
     // Of an address on the web the name counts, whatever somebody has copied with it.
     let web: Option<str> = if ask.words.contains("@") { .None } else { web_address(ask.words) }
     let sought = meant_by(web ?? ask.words, country_here()?)
-    if sought.is_empty() { return Hits { hits: [] } }
-    let who = finder(by, ask.kinds)?
-    if who.kinds.is_empty() { return Hits { hits: [] } }
+    if sought.is_empty() || who.kinds.is_empty() { return Hits { hits: [] } }
     let answer = Answered { hits: [], known: Set.new(), limit: std.num.min(ask.limit ?? 20, 200) }
     let run = std.text.join([one.forms[0].clone() for one in sought], "")
-    let lately = ["$one" for one in ask.lately ?? []]
-    let marks = who.closed.clone()
-    marks.append_cloned(who.leads)
-    let (named, short, all) = (Within { columns: "name", marks: who.leads.clone() }, Within { columns: "name reach more", marks: marks.clone() }, Within { columns: "name reach more text", marks })
+    let asked = Asked { sought: sought.clone(), run, lately: ["$one" for one in ask.lately ?? []], web: web.is_some() }
     let digits = std.bytes.of_str(ask.words).filter({ c => std.text.is_ascii_digit(c) }).len()
+    let (known, other) = (Within { columns: "name reach more${who.leads}", marks: who.closed.clone() }, Within { columns: "title reach short", marks: who.closed.clone() })
 
-    if web.is_some() || ask.words.contains("@") || digits > 6 { answer.takes(who.having(everywhere(sought, Within { columns: "reach", marks: who.reach.clone() }))?, { one => order_of(one, sought, run, lately, web.is_some()) })? }
-    // Somebody may write in two words what is called by one.
-    if !answer.is_full() { answer.takes(who.having("(${everywhere(sought, named)})${if sought.len() > 1 && run.len() > 3 { " OR (name : \"$run\"*)" } else { "" }}")?, { one => order_of(one, sought, run, lately, false) })? }
-    let nobody = !answer.hits.any({ hit => own_name(hit.kind) })
-    let slips = sought.any({ one => one.apart.is_empty() && slips_allowed(one.forms[0]) > 0 })
-    if !answer.is_full() { answer.takes(who.only(own_name).having(everywhere(sought, short))?, { one => order_of(one, sought, run, lately, false) })? }
-    // Who is called nearly so stands before what only speaks of the words, unless somebody is called just so.
-    if nobody && slips && !answer.is_full() { answer.nearly(who, sought)? }
-    if !answer.is_full() { answer.takes(who.having(everywhere(sought, all))?, { one => order_of(one, sought, run, lately, false) })? }
-    if !nobody && slips && !answer.is_full() { answer.nearly(who, sought)? }
-    if !(ask.whole ?? false) && sought.len() > 1 && !answer.is_full() {
-        let (some, count): (Vec<Candidate>, Map<i64, u64>) = ([], Map.new())
-        for one in sought { for hit in who.having(asked_in(one, short))? {
-            let n = count.lookup(hit.id) ?? 0
-            count.insert(hit.id, n + 1)
-            if n == 0 { some.push(hit.clone()) }
-        } }
-        answer.takes(some, { one => (9 - std.num.min(count.lookup(one.id) ?? 0, 8), order_of(one, sought, run, lately, false).1, order_of(one, sought, run, lately, false).2) })?
+    if web.is_some() || ask.words.contains("@") || digits > 6 { answer.takes(having(who, sought, Within { columns: "reach", marks: who.reach.clone() })?, { one => order_of(one, asked) })? }
+    // Whoever is reached so is who was meant, and nobody is called so.
+    let reached = !answer.hits.is_empty()
+    let nobody = !reached
+    let slips = nobody && sought.any({ one => one.apart.is_empty() && slips_allowed(one.forms[0]) > 0 })
+    if nobody {
+        let named = having(who, sought, Within { columns: "name" })?
+        // Somebody may write in two words what is called by one.
+        if sought.len() > 1 && asked.run.len() > 3 { named.append_move(having(who, [Meant { forms: [asked.run.clone()] }], Within { columns: "name" })?) }
+        nobody = named.is_empty()
+        answer.takes(named, { one => order_of(one, asked) })?
+        if !answer.is_full() { answer.takes(having(who, sought, known)?, { one => order_of(one, asked) })? }
+    }
+    // Who is called nearly so stands before what only speaks of the words. When somebody is called just so, it may still be one who sounds the same.
+    if slips && nobody && !answer.is_full() { answer.nearly(who, asked, false)? }
+    // One or two letters begin a word in half of all long texts, which says nothing. So they are not looked for there.
+    let telling: Vec<Meant> = sought.filter { one => one.forms.any({ form => form.char_count() > 2 }) }
+    let long = Within { table: "search_long", columns: "brief text${who.leads}", marks: who.closed.clone() }
+    if !answer.is_full() {
+        // Who is reached so has been found, and what else has the address or the number has all of it.
+        let others = having(who, sought, Within { whole: reached, ..other.clone() })?
+        if telling.len() == sought.len() { others.append_move(in_long(who, telling, Within { whole: reached, ..long.clone() })?) }
+        answer.takes(others, { one => order_of(one, asked) })?
+    }
+    if slips && !nobody && !answer.is_full() { answer.nearly(who, asked, true)? }
+    if !reached && !(ask.whole ?? false) && sought.len() is 2 | 3 | 4 | 5 && !answer.is_full() {
+        // Of two words each may be the one that was right, and of more all but one. What says nothing is left out first.
+        let less: Vec<Vec<Meant>> = []
+        if sought.len() > 2 && telling.len() < sought.len() { less.push(telling.clone()) } else { for i in 0..sought.len() { less.push(sought.clone()); let _ = try less[i].remove(i) } }
+        let some: Vec<Candidate> = []
+        for words in less {
+            if words.is_empty() { continue }
+            some.append_move(having(who, words, known, FEW)?)
+            some.append_move(having(who, words, other, FEW)?)
+        }
+        if !telling.is_empty() && telling.len() < sought.len() { some.append_move(in_long(who, telling, long)?) }
+        answer.takes(some, { one => order_of(one, asked) })?
     }
     Hits { hits: answer.hits }
 }
 
-priv fn everywhere(sought: Vec<Meant>, place: Within) -> str { std.text.join([asked_in(one, place) for one in sought], " AND ") }
+/// A record on its way into the answer.
+@derive(std.Json)
+priv struct Candidate { id: i64, uid: str, kind: str, name: str }
 
-/// The same, among kinds like these only.
-priv fn Finder.only(f: Finder, which: str -> bool) -> Finder { Finder { kinds: f.kinds.filter(which), ..f.clone() } }
+/// The newest long texts that have the words, first those that have them just so. All words with the same beginning have to be put together before the first is known, and common
+/// words have many.
+priv fn in_long(f: Finder, sought: Vec<Meant>, place: Within) -> Vec<Candidate> needs { Db } fails { Refusal } {
+    let found = having(f, sought, Within { whole: true, ..place.clone() }, FEW)?
+    if found.len() < ENOUGH && !place.whole { having(f, sought, place, FEW)? } else { found }
+}
 
-/// The records that fit, the newest first.
-priv fn Finder.having(f: Finder, words: str) -> Vec<Candidate> needs { Db } fails { Refusal } {
-    if f.kinds.is_empty() { return [] }
-    let kinds = std.text.join(["\"${kind_word(one)}\"" for one in f.kinds], " OR ")
-    decoded(Db.ask(sql"""
-        SELECT json_group_array(json_object('id', o.id, 'uid', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})) FROM (
-          SELECT o.* FROM search JOIN record o ON o.id = search.rowid WHERE search MATCH ${"kind : ($kinds) AND ($words)"} AND ${sql.frag(f.open)} ORDER BY search.rowid DESC LIMIT $LOOKED_AT) o
+/// What somebody looks for: the words, all of them run together, what they have opened lately, and whether it is an address on the web.
+priv struct Asked { sought: Vec<Meant>, run: str, lately: Vec<str>, web: bool }
+
+/// The records that have all of the words there, the newest first. The question is the same for everybody, since a long one takes longer to read than to answer. What has no name in the register
+/// is looked at once more, by the rights of whoever asks.
+priv fn having(f: Finder, sought: Vec<Meant>, place: Within, most: u64 = LOOKED_AT) -> Vec<Candidate> needs { Db } fails { Refusal } {
+    let (at, words) = (sql.ident(place.table), std.text.join([asked_in(one, place) for one in sought], " AND "))
+    let found: Vec<Candidate> = decoded(Db.ask(sql"""
+        SELECT json_group_array(json_object('id', id, 'uid', uid, 'kind', kind, 'name', coalesce(name, ''))) FROM (
+          SELECT o.id, o.uid, o.kind, o.name FROM $at CROSS JOIN record o ON o.id = $at.rowid WHERE $at MATCH $words AND o.trashed = 0 AND o.kind IN ${listed(f.kinds)} ORDER BY $at.rowid DESC LIMIT $most)
         """)?)?
+    let nameless: Vec<i64> = [one.id for one in found if one.name.is_empty()]
+    if nameless.is_empty() || f.open.is_empty() { return found }
+    let known: Map<i64, str> = Map.new()
+    for one in decoded<Vec<Candidate>>(Db.ask(sql"SELECT json_group_array(json_object('id', o.id, 'uid', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})) FROM json_each(${std.json.encode(nameless)}) j CROSS JOIN record o ON o.id = j.value WHERE ${sql.frag(f.open)}")?)? { known.insert(one.id, one.name.clone()) }
+    for one in mut found { if one.name.is_empty() { one.name = known.lookup(one.id) ?? "" } }
+    found
 }
 
 /// The answer as it grows.
@@ -220,7 +274,7 @@ priv fn Answered.takes(mut a: Answered, found: Vec<Candidate>, order: Candidate 
         let (group, less, name) = order(found[i])
         some.push((group, less, name, i))
     }
-    some.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }).then_with({ => x.3.cmp(y.3) }) }
+    some.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }).then_with({ => found[y.3].id.cmp(found[x.3].id) }) }
     for one in some {
         if a.is_full() { return }
         let hit: view Candidate = found[one.3]
@@ -234,14 +288,14 @@ priv fn Answered.takes(mut a: Answered, found: Vec<Candidate>, order: Candidate 
 /// then what belongs to one that has them, and then what is only called after what it says, or a customer would stand below the hundred notes that speak
 /// of them. What is called just that and nothing else is best, next what the caller has opened lately, and then what has more of its name in what was
 /// written. Of two that fit as well the newest note comes first, and people stand by their names.
-priv fn order_of(one: Candidate, sought: Vec<Meant>, run: str, lately: Vec<str>, web: bool) -> (u64, u64, str) {
+priv fn order_of(one: Candidate, asked: Asked) -> (u64, u64, str) {
     let (words, own) = (plain(one.name), own_name(one.kind))
     let kind = NAMED.find_index({ name => name == one.kind }) ?? if one.kind == "note" { 3 } else if one.kind == "task" { 4 } else { 5 }
-    if web { return (if one.kind == "company" { 0 } else { 1 + kind }, 0, words) }
-    let fits = fits_of(words.trim().split(" "), sought, run)
+    if asked.web { return (if one.kind == "company" { 0 } else { 1 + kind }, 0, words) }
+    let fits = fits_of(words.trim().split(" "), asked.sought, asked.run)
     let group: u64 = if !own { 2 } else if fits.all { 0 } else { 1 }
-    let seen = lately.find_index({ id => id == one.uid }) ?? 99
-    let less = ((((if fits.share == 1_000 && fits.whole == sought.len() && !fits.joined { 0 } else { 1 }) * 100 + std.num.min(seen, 99)) * 2 + (if fits.joined { 1 } else { 0 })) * 1_001 + 1_000 - fits.share) * 100 + 99 - std.num.min(fits.whole, 99)
+    let seen = asked.lately.find_index({ id => id == one.uid }) ?? 99
+    let less = ((((if fits.share == 1_000 && fits.whole == asked.sought.len() && !fits.joined { 0 } else { 1 }) * 100 + std.num.min(seen, 99)) * 2 + (if fits.joined { 1 } else { 0 })) * 1_001 + 1_000 - fits.share) * 100 + 99 - std.num.min(fits.whole, 99)
     (group, (less * 2 + (if fits.begins { 0 } else { 1 })) * 6 + kind, if own { words } else { "" })
 }
 
@@ -266,44 +320,65 @@ priv fn begins(m: Meant, word: str) -> bool { m.forms.any({ form => word.starts_
 
 // ── What is called nearly so ──
 
-/// A word that is looked for, as it is heard, with the letters that are in it.
-priv struct Heard { word: Meant, sound: Vec<u8>, letters: u64, most: u64, last: bool }
+/// A word that is looked for, as it is heard, with the letters that are in it. It may have so many slips, or none but what is heard as the same.
+priv struct Heard { word: Meant, sound: Vec<u8>, letters: u64, most: u64, sounds: bool, last: bool }
 
 /// Takes those whose name nearly fits, for a slip of the finger and for a name that somebody has only heard.
-priv fn Answered.nearly(mut a: Answered, who: Finder, sought: Vec<Meant>) needs { Db } fails { Refusal } {
-    let kinds = who.kinds.filter(own_name)
-    let names = Db.ask(sql"SELECT group_concat(o.id || char(31) || o.name, char(30)) FROM record o WHERE o.kind IN ${listed(kinds)} AND o.trashed = 0 AND o.name <> ''")?
+priv fn Answered.nearly(mut a: Answered, who: Finder, asked: Asked, alike: bool) needs { Db } fails { Refusal } {
+    let names = names_of(who.near)?
     let far: Map<i64, u64> = Map.new()
-    for (id, slips) in nearest(names, sought) { if !a.known.contains(id) && far.len() < LOOKED_AT { far.insert(id, slips) } }
-    a.takes(who.these(far.keys())?, { one => (far.lookup(one.id) ?? 0, NAMED.find_index({ name => name == one.kind }) ?? 9, plain(one.name)) })?
+    for (id, slips) in nearest(names, asked.sought, alike) { if !a.known.contains(id) && far.len() < LOOKED_AT { far.insert(id, slips) } }
+    a.takes(decoded(Db.ask(sql"SELECT json_group_array(json_object('id', id, 'uid', uid, 'kind', kind, 'name', name)) FROM record WHERE id IN (SELECT value FROM json_each(${std.json.encode(far.keys())}))")?)?, { one => (far.lookup(one.id) ?? 0, NAMED.find_index({ name => name == one.kind }) ?? 9, plain(one.name)) })?
 }
 
-/// Those of the names in which every word that is looked for begins one, or nearly so, and how far each is from that, the nearest first and none that is much further. Before
-/// each name stands a number and char 31, and between two of them char 30.
-priv fn nearest(names: str, sought: Vec<Meant>) -> Vec<(i64, u64)> {
+@derive(std.Json)
+priv struct Named { ids: Vec<i64>, names: Vec<str> }
+
+/// What all records of these kinds are called, for `nearest`. It is kept until one of them is called something else, comes or goes.
+priv fn names_of(kinds: Vec<str>) -> str needs { Db } fails { Refusal } {
+    let (key, out): (str, Option<str>) = (std.text.join(kinds, " "), .None)
+    Db.look({ k => out = k.names.lookup(key) })
+    if out is .Some(names) { return names.clone() }
+    let (all, names): (Named, str) = (decoded(Db.ask(sql"SELECT json_object('ids', json_group_array(o.id), 'names', json_group_array(o.name)) FROM record o WHERE o.kind IN ${listed(kinds)} AND o.trashed = 0 AND o.name <> ''")?)?, "")
+    for i in 0..all.ids.len() { names.push("${all.ids[i]}${plain(all.names[i])}\n") }
+    // What this very call has changed may still be taken back.
+    Db.keep({ mut k => { if !k.renamed { k.names.insert(key.clone(), names.clone()) } } })
+    names
+}
+
+/// Whoever writes a name, throws a record away or erases one says so here.
+priv fn names_changed(kind: str) needs { Db } { if own_name(kind) { Db.keep({ mut k => { k.names = Map.new(); k.renamed = true } }) } }
+
+/// Those of the names in which every word that is looked for begins one, or nearly so, and how far each is from that, the nearest first and none that is much further. Each
+/// name is a line as `plain` writes it, after its number.
+priv fn nearest(names: str, sought: Vec<Meant>, alike: bool = false) -> Vec<(i64, u64)> {
     let heard: Vec<Heard> = []
     for one in sought {
         let (word, sound): (str, Vec<u8>) = (one.forms[0].clone(), [])
         sounded(word, mut sound)
-        heard.push(Heard { word: one.clone(), letters: letters_in(sound), sound, most: if one.apart.is_empty() { slips_allowed(word) } else { 0 }, last: heard.len() + 1 == sought.len() })
+        heard.push(Heard { word: one.clone(), letters: if one.forms.len() == 1 { letters_in(sound) } else { 0 }, sound, most: if one.apart.is_empty() && !alike { slips_allowed(word) } else { 0 }, sounds: one.apart.is_empty() && slips_allowed(word) > 0, last: heard.len() + 1 == sought.len() })
     }
     let (found, rows, sound): (Vec<(i64, u64)>, Rows, Vec<u8>) = ([], new_rows(), [])
-    let (at, least): (u64, u64) = (0, std.u64.MAX)
-    while at < names.len() {
-        let (mid, end) = (names.find_byte_in(at, names.len(), 31), names.find_byte_in(at, names.len(), 30))
-        if mid < end && how_far(plain(names[mid + 1..end]), heard, mut rows, mut sound) is .Some(n) {
-            least = std.num.min(least, n)
-            found.push((std.num.parse_i64(names[at..mid]) ?? 0, n))
+    let text: [u8] = names
+    let heard_as = heard_letters()
+    let (from, letters, least): (u64, u64, u64) = (0, 0, std.u64.MAX)
+    for at in 0..text.len() {
+        let c = text[at]
+        if c != '\n' { letters |= heard_as[c.to_u64()]; continue }
+        // Nearly every name lacks more letters than there may be slips, and need not be looked at any closer.
+        if heard.all({ one => (one.letters & ~letters).popcount() <= one.most }) {
+            let mid = names.find_byte_in(from, at, ' ')
+            if how_far(names[mid..at], heard, mut rows, mut sound) is .Some(n) {
+                least = std.num.min(least, n)
+                found.push((std.num.parse_i64(names[from..mid]) ?? 0, n))
+            }
         }
-        at = end + 1
+        from = at + 1
+        letters = 0
     }
     found.retain({ one => one.1 <= least + SLIP })
     found.sort_by { x, y => x.1.cmp(y.1) }
     found
-}
-
-priv fn Finder.these(f: Finder, ids: Vec<i64>) -> Vec<Candidate> needs { Db } fails { Refusal } {
-    decoded(Db.ask(sql"SELECT json_group_array(json_object('id', o.id, 'uid', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})) FROM json_each(${std.json.encode(ids)}) j CROSS JOIN record o ON o.id = j.value WHERE ${sql.frag(f.open)}")?)?
 }
 
 /// What one slip counts beside the letters that are still to come.
@@ -320,7 +395,7 @@ priv fn how_far(name: str, heard: Vec<Heard>, mut rows: Rows, mut sound: Vec<u8>
             let word: view str = name[at..end]
             at = end + 1
             if begins(one.word, word) { best = 0; continue }
-            if one.most == 0 { continue }
+            if !one.sounds { continue }
             sounded(word, mut sound)
             // Each letter that the other has not is a slip.
             if (one.letters & ~letters_in(sound)).popcount() > one.most { continue }

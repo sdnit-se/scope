@@ -376,10 +376,13 @@ pub struct ShapeKnown {
     /// Whether this very call has changed it. Then it is asked again when the next one begins, since this one may still be taken back.
     priv changed: bool = false,
     priv callers: Map<str, Caller> = Map.new(),
+    /// What people, companies and deals are called, by the kinds, for search. While this call has `renamed` one of them nothing is kept, for the same reason.
+    priv names: Map<str, str> = Map.new(),
+    priv renamed: bool = false,
 }
 
 /// Somebody who asks, with the kinds that they have asked for as they see them. `me` is their number, since whose rows are theirs stands so in a question.
-pub struct Caller { is_scope: bool, me: str, sights: Vec<Sight>, kinds: Map<str, Kind> = Map.new() }
+pub struct Caller { is_scope: bool, me: str, sights: Vec<Sight>, kinds: Map<str, Kind> = Map.new(), finders: Map<str, Finder> = Map.new() }
 
 pub fn Caller.sees(c: Caller, kind: str, field: str) -> bool { c.sights.any({ one => one.kind == kind && one.sees.contains(field) }) }
 
@@ -395,11 +398,15 @@ pub fn ShapeKnown.goes_by(mut k: ShapeKnown, book: Shape) {
     k.here = .None
     k.asked = true
     k.callers = Map.new()
+    k.names = Map.new()
 }
 
 pub fn ShapeKnown.forgets(mut k: ShapeKnown) { k.here = .None; k.asked = false; k.changed = true; k.callers = Map.new() }
 
-pub fn ShapeKnown.begins(mut k: ShapeKnown) { if std.mem.replace(mut k.changed, false) { k.here = .None; k.asked = false; k.callers = Map.new() } }
+pub fn ShapeKnown.begins(mut k: ShapeKnown) {
+    k.renamed = false
+    if std.mem.replace(mut k.changed, false) { k.here = .None; k.asked = false; k.callers = Map.new() }
+}
 
 /// The kind of this name as somebody sees it, or all that they see. Each is worked out when it is asked for, since few ask for more than some.
 priv fn ShapeKnown.told_to(mut k: ShapeKnown, who: str, name: str) -> Vec<Kind> {
