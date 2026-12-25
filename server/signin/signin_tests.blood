@@ -85,6 +85,9 @@ test "nobody comes in who is not a colleague, invited, or at one of the company'
             assert refusal(olga, "change", these([Change.make("invitation", new_id()?, [to("email", "x@else.test"), to("role", "king")])])) == "invalid: There is no role called king."
             let nils = who_is(session_from(through_google("nils@else.test", "g-4")?))?
             assert Db.ask(sql"SELECT concat_ws(' ', given, family, language, (SELECT string_agg(role, ',') FROM holds h WHERE h.member = m.id), (SELECT came = m.id FROM invitation)) FROM member m WHERE id::text = $nils")? == "Nils Ny sv-SE recruiter t"
+            // Whoever is erased does not come back by it either.
+            assert refusal(olga, "erase", Erase { id: uuid(nils)? }) == "done" && count(sql"SELECT FROM invitation")? == "0"
+            assert goes_to(through_google("nils@else.test", "g-4")?).contains("sorry=That%20address")
             // A domain counts once it is proven.
             let _ = as_scope([Change.make("domain", new_id()?, [to("name", "firm.test")])])?
             assert goes_to(through_google("kim@firm.test", "g-5")?).contains("sorry")
