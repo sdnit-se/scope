@@ -374,3 +374,54 @@ it('begins a new line in a text that opens later than its Enter was typed', asyn
     ),
   );
 });
+
+describe('a box that takes long', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const write = (text: string) => [...text].forEach((letter) => press(letter));
+  const pass = (seconds: number) =>
+    act(() => jest.advanceTimersByTimeAsync(seconds * 1_000));
+  const comes = async () => {
+    render(<input autoFocus />);
+    await pass(1);
+
+    return screen.getByRole('textbox');
+  };
+
+  it('has all of what somebody was still writing when the time was up', async () => {
+    const tell = jest.fn();
+    const stop = whenDropped(tell);
+    keepTyped();
+    write('Nät i ');
+    await pass(15);
+    write('Um');
+    await pass(15);
+    write('eå');
+    expect(await comes()).toHaveValue('Nät i Umeå');
+    expect(tell).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('has all of it also after the page has stood still', async () => {
+    keepTyped();
+    write('Nät i ');
+    // What was to happen in that time comes at once, before the keys that were pressed in it.
+    jest.setSystemTime(Date.now() + 60_000);
+    act(() => void jest.advanceTimersToNextTimer());
+    write('Umeå');
+    expect(await comes()).toHaveValue('Nät i Umeå');
+  });
+
+  it('has nothing of it when nobody has written for long, and they are told all of it', async () => {
+    const tell = jest.fn();
+    const stop = whenDropped(tell);
+    keepTyped();
+    write('Nät i ');
+    await pass(15);
+    write('Umeå');
+    await pass(25);
+    expect(tell.mock.calls).toEqual([['Nät i Umeå']]);
+    expect(await comes()).toHaveValue('');
+    stop();
+  });
+});
