@@ -92,6 +92,7 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
       say(`today's is awake again. ${again.length} letters that had waited have gone, and none that went before`)
     }
     const both = new Pair(day.old, moved, stands.clock)
+    both.match.byMaking = true
     await both.compares()
     if (both.absent.size) console.log(`Left out, since the new one has not got it: ${[...both.absent].join(", ")}`)
 

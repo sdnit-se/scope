@@ -34,6 +34,8 @@ export class Matcher {
   readonly long: [number, number][] = []
   /** Moments of the old one's that somebody may ask about, and what they are in the other. */
   private times = new Map<string, string>()
+  /** In a company that was brought over, `id` goes by when something was made, and in today's by an order that means nothing. It only parts equal rows. */
+  byMaking = false
   /** Lines of history, by their numbers. */
   private lines = new Map<number, number>()
   /** What differs and does not count, with how often and where it was seen first. */
@@ -206,7 +208,7 @@ export class Matcher {
     for (const [i, j] of pairs) this.walk(a[i], b[j], `${at}.${i}`, rules, out)
     // Those of a total stand in the order of what they are known by, which may be such an id.
     const known = (x: unknown) => isRow(x) && ["key", "then"].some((name) => this.own(isRow(x[name]) ? x[name] : x[name]))
-    const equal = (x: unknown, y: unknown) => plain.endsWith("groups") ? known(x) || known(y) : by !== undefined && by.every((name) => { if (/^-?id$/.test(name)) return this.own(x) || this.own(y); if (name === "kind" && isRow(x) && x.rule) return true; const [one, other] = [key(x, name), key(y, name)]; return one !== undefined && other !== undefined && this.same(one, other, at, {}) })
+    const equal = (x: unknown, y: unknown) => plain.endsWith("groups") ? known(x) || known(y) : by !== undefined && by.every((name) => { if (/^-?id$/.test(name)) return this.byMaking || this.own(x) || this.own(y); if (name === "kind" && isRow(x) && x.rule) return true; const [one, other] = [key(x, name), key(y, name)]; return one !== undefined && other !== undefined && this.same(one, other, at, {}) })
     // At the edge of a list that is cut off, one of several equal ones may stand here and another there.
     const edge = by && a.length === b.length && alone.length && equal(a.at(-1), b.at(-1)) && alone.every((i) => equal(a[i], a.at(-1))) && others.every((j) => equal(b[j], b.at(-1)))
     if (edge) this.note("which of several equal rows is the last of a list that is cut off", plain)
@@ -280,6 +282,7 @@ function about(root: unknown, { at, old, new: now, why }: Difference, from: stri
     else if (list === "field") out.push(`${value.kind}.${value.name}`)
     else if (list === "rights") out.push(`${(value.role as Row)?.name ?? value.role}.${value.kind}`)
     else if (/^(history|changes)$/.test(list)) out.push([value.kind, value.rule ?? "", fields].filter(Boolean).join(" "))
+    else if (list === "entries") out.push(`${value.kind} ${value.did}`)
     else if (list === "jobs") out.push(String(value.does))
     else if (list === "outside") out.push(String(value.what).replace(/^(\w+ )[^/ ]*\.example\.(test|com)\//, "$1a website/").replace(ANY_ID, "…"))
   }

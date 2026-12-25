@@ -36,6 +36,7 @@ export class Own implements Program {
   async again(at: Place) { await this.stop(); this.copied(`${this.file(at)}.kept`, this.file(at)); await this.start(at) }
   async key(at: Place, name: string, role: string) { return await this.has(at, "key", name, role) }
   async session(at: Place, email: string) { return await this.has(at, "in", email) }
+  async wakes(at: Place) { await this.stop(); await this.start(at) }
   async end() { await this.stop() }
 }
 export default (folder: string): Program => new Own(folder)

@@ -22,6 +22,8 @@ export interface Program {
   /** What is there now is what `again` goes back to. */
   keep(at: Place): Promise<void>
   again(at: Place): Promise<void>
+  /** Starts it again as it stands. One that sleeps until the next thing is due does not notice that a trial has moved its clock. */
+  wakes?(at: Place): Promise<void>
   /** Makes a key for a role on the server itself. */
   key(at: Place, name: string, role: string): Promise<string>
   /** A session for a colleague, where they cannot sign in yet. */
@@ -114,6 +116,9 @@ export class Side {
 
   async keep() { this.listening?.abort(); await this.program.keep(this.place) }
 
+  /** The clock has been moved. */
+  async wakes() { if (this.program.wakes) { this.listening?.abort(); await this.program.wakes(this.place); await this.ready() } }
+
   async end() { this.listening?.abort(); this.stand?.kill(); await this.program.end(this.place) }
 
   /** Has a page open that hears all that is touched. A server of ours says apart when more than long text was, as `KIND.brief`. */
@@ -130,9 +135,11 @@ export class Side {
       // When somebody may have been let in or shut out it says `bye`, and a page comes back and asks what it has not heard meanwhile.
       const open = (ago: number, tries: number) => {
         const line = new WebSocket(`ws://127.0.0.1:${this.place.port}/live?ago=${ago}`, { headers: { ...head, origin: HOME } } as never), ends = () => line.close()
-        let since = performance.now(), heard = false
-        line.onmessage = ({ data }) => { heard = true; since = performance.now(); if (data === "bye") line.close(); else if (data !== "pong") says(String(data)) }
-        line.onclose = () => { stop.signal.removeEventListener("abort", ends); if (!stop.signal.aborted && tries < 5) setTimeout(() => { if (!stop.signal.aborted) open(Math.round(performance.now() - since), heard ? 0 : tries + 1) }, 10 + tries * 200) }
+        let since = performance.now(), heard = false, left = false
+        // It does not wait until the old line has closed, which may take ten seconds.
+        const back = () => { if (left) return; left = true; stop.signal.removeEventListener("abort", ends); if (!stop.signal.aborted && tries < 5) setTimeout(() => { if (!stop.signal.aborted) open(Math.round(performance.now() - since), heard ? 0 : tries + 1) }, 10 + tries * 200) }
+        line.onmessage = ({ data }) => { heard = true; since = performance.now(); if (data === "bye") { line.close(); back() } else if (data !== "pong") says(String(data)) }
+        line.onclose = back
         stop.signal.addEventListener("abort", ends)
       }
       open(0, 0)

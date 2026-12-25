@@ -55,6 +55,7 @@ class InAnObject implements Program {
   }
   /** A session for a colleague, for as long as nobody can be asked outside. */
   async session(at: Place, email: string) { return await this.past_the_door(at, "", "", email) }
+  async wakes(at: Place) { await this.stop(); await this.start(at) }
   async end() { await this.stop() }
 }
 export default (folder: string): Program => new InAnObject(folder)
