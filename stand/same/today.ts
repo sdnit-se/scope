@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { said, wait, type Place, type Program } from "./side.ts"
 
-const POSTGRES = "docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8"
+export const POSTGRES = "docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8"
 const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-same`
 
 /** The program out of the image of that commit, once for this machine. */
@@ -31,13 +31,16 @@ export class Postgres {
     await said(["docker", "run", "--detach", "--rm", "--name", this.name, "--publish", "127.0.0.1::5432", "--memory", "3g", "--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", "CLOCK=/clock/clock",
       "--volume", `${this.clock.replace(/\/[^/]*$/, "")}:/clock:ro`, "--volume", `${this.mover}:/clock.so:ro`, "--volume", `${this.folder}/preload:/etc/ld.so.preload:ro`, POSTGRES,
       "postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "synchronous_commit=off", "-c", "wal_level=minimal", "-c", "max_wal_senders=0", "-c", "autovacuum=off", "-c", "max_connections=200", "-c", "shared_buffers=256MB"])
+    await this.reached()
+  }
+  protected async reached() {
     this.url = `postgres://postgres@${await said(["docker", "port", this.name, "5432"])}`
     for (;;) { if (await said(["docker", "exec", this.name, "pg_isready", "--quiet", "--host", "127.0.0.1", "--username", "postgres"]).then(() => true, () => false)) break; await wait(50) }
     this.sql = new Bun.SQL(`${this.url}/postgres?sslmode=disable`, { max: 1 })
   }
   /** What a company that has been there for a while has: PostgreSQL knows how much of what there is, and does not guess. */
   async analyze(name: string) { const sql = new Bun.SQL(`${this.url}/${name}?sslmode=disable`, { max: 1 }); await sql.unsafe("VACUUM ANALYZE"); await sql.close() }
-  async run(text: string) { await this.sql.unsafe(text) }
+  async run(text: string) { return await this.sql.unsafe(text) }
   async end() { await this.sql?.close().catch(() => {}); await said(["docker", "rm", "--force", "--volumes", this.name]).catch(() => {}) }
 }
 
