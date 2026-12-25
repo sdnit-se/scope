@@ -51,7 +51,7 @@ priv fn round_of(job: [u8]) -> Option<(Round, u64)> {
     let from = MARK.len() + 4
     if job.len() < from || std.text.from_utf8_lossy(job[..MARK.len()]) != MARK { return .None }
     let end = from + job[from - 4].to_u64() + job[from - 3].to_u64() * 256 + job[from - 2].to_u64() * 65_536
-    let round: Round = std.json.decode(std.text.from_utf8_lossy(job[from..end])) catch { _ => return .None }
+    let round: Round = std.json.decode(std.text.from_utf8_lossy(job[from..end])) catch { std.json.Bad { .. } => return .None }
     .Some((round, end))
 }
 
@@ -77,7 +77,7 @@ pub layer host.Alarm.WithCopies: host.Alarm needs { host.Alarm, host.Database, s
 /// When the next copy is to be made. A company that has none yet gets its first at once.
 priv fn due() -> i64 needs { host.Database, std.sys.Clock, Copied } {
     if !Copied.anywhere() { return now() + 365 * DAY }
-    let last = host.Database.text("SELECT begun || ' ' || (ended IS NOT NULL) FROM copy ORDER BY id DESC LIMIT 1", []) catch { _ => return now() }
+    let last = host.Database.text("SELECT begun || ' ' || (ended IS NOT NULL) FROM copy ORDER BY id DESC LIMIT 1", []) catch { host.Refused { .. } => return now() }
     let .Some(line) = last else { return now() }
     let parts = line.split(" ")
     let begun = std.num.parse_i64(parts[0]) ?? 0

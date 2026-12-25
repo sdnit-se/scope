@@ -30,7 +30,7 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), program = told("program") ?? "cloud/trial", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), tries = told("program"), program = tries ?? "cloud/trial", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
@@ -75,6 +75,10 @@ const build = async () => {
     }).then(async () => part("front", await screens(), async () => {
       await run(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
       await run(["bun", "run", "build", "--outDir", `${built}/front`, "--emptyOutDir"], { cwd: `${root}/front` })
+    }).catch((e) => {
+      // A trial of the program goes on with the screens that there were, and nothing else does.
+      if (!tries || !existsSync(`${built}/front/index.html`)) throw e
+      say("the screens cannot be built just now, so those of before go along")
     })),
   ])
   return createHash("sha256").update(made + program + (await screens()) + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
