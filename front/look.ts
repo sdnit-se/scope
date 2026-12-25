@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 
 import { type Request } from 'playwright-core';
 
-import { comes_in, launch, phone, settle } from './browser.ts';
+import { launch, phone, settle } from './browser.ts';
 
 const args = process.argv.slice(2);
 const said = (name: string, usual: string) => {
@@ -84,7 +84,7 @@ if (session !== '')
     },
   ]);
 else if (as !== 'nobody')
-  await mine.request.get(comes_in(as), {
+  await mine.request.get(`${process.env.CONTROL}/in?pass=start-${as}&to=/`, {
     maxRedirects: 0,
   });
 

@@ -7,17 +7,18 @@
 //     ./start company anew -- stand/day/moving.ts --times=50 --only=sorted    the ways that have this in their name
 //     ./start company anew -- stand/day/moving.ts --browser=webkit       in Safari, or `firefox`: see front/browser.ts
 import type { BrowserContext, Page } from "playwright-core"
-import { comes_in, launch, settle } from "../../front/browser.ts"
+import { launch, settle } from "../../front/browser.ts"
 import { apart } from "./apart.ts"
 import { blind, wait } from "./hands.ts"
+import { as_scope, reads } from "./scope.ts"
 
 const origin = process.env.SCREENS!
 if (!process.env.IN_MOVING) {
   await Bun.$`bun install --silent --frozen-lockfile`.cwd(import.meta.dir)
-  process.exit(await apart(`${origin} ${process.env.SCOPE_DATABASE_URL}`, { IN_MOVING: "yes" }))
+  process.exit(await apart(origin, { IN_MOVING: "yes" }))
 }
 const said = (name: string) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3)
-const times = Number(said("times") ?? 2), only = new RegExp(said("only") ?? "."), browser = await launch(said("browser")), sql = new Bun.SQL(process.env.SCOPE_DATABASE_URL!, { max: 4 })
+const times = Number(said("times") ?? 2), only = new RegExp(said("only") ?? "."), browser = await launch(said("browser"))
 
 type Act = (name: string, input: object) => Promise<any>
 /** What the page saw: whom each text was meant for, what stood under each press shortly before, and whether it had stood there for a while. */
@@ -57,7 +58,7 @@ const today = new Date().toISOString().slice(0, 10)
 /** Somebody's own browser, in which they are signed in, and what they do without its page. */
 async function enters(who: string) {
   const context = await browser.newContext({ baseURL: origin, locale: "sv-SE", timezoneId: "Europe/Stockholm", viewport: { width: 1440, height: 900 } })
-  await context.request.get(comes_in(who), { maxRedirects: 0 })
+  await context.request.get(`${process.env.CONTROL}/in?pass=start-${who}&to=/`, { maxRedirects: 0 })
   const act: Act = async (name, input) => {
     const said = await (await context.request.post("/do", { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] }, headers: { origin } })).json()
     if (!said.answers) throw new Error(JSON.stringify(said))
@@ -78,7 +79,7 @@ async function met(answer: number, contexts: BrowserContext[], ends: (() => unkn
   const [{ context, act: own }, { context: others, act }] = [await enters("seller"), await enters("colleague")]
   contexts.push(context, others)
   await settle(context)
-  const page = await context.newPage(), { id: seller } = await own("profile", {}), run = Array.from({ length: 6 }, letter).join("")
+  const page = await context.newPage(), { id: seller, given, family } = await own("profile", {}), called = [given, family].filter(Boolean).join(" "), run = Array.from({ length: 6 }, letter).join("")
   page.setDefaultTimeout(8_000)
   await page.addInitScript(SEES)
   if (answer > 0) await page.route("**/do", async (one) => { await wait(answer); await one.continue().catch(() => {}) })
@@ -114,17 +115,19 @@ async function met(answer: number, contexts: BrowserContext[], ends: (() => unkn
       const saw = await page.evaluate(() => (window as any).saw as Saw)
       for (const end of ends) await end()
       await wait(1_500 + 6 * answer)
-      const is = (await sql`SELECT id FROM deal WHERE name LIKE ${`%${run}%`} OR id IN ${sql(mine)}`).map(({ id }: { id: string }) => id)
-      const stored: { record: string; now: Record<string, any> | null }[] = await sql`SELECT record, now FROM change WHERE kind = 'deal' AND by = ${seller} AND record IN ${sql(is)} ORDER BY n`
-      return { ...saw, refused, has: (test: (now: Record<string, any>) => boolean) => stored.filter(({ now }) => now && test(now)).map(({ record }) => record) }
+      const is = (await reads<{ uid: string }>(`SELECT uid FROM record WHERE kind = 'deal' AND (instr(name, '${run}') > 0 OR uid IN (${mine.map((id) => `'${id}'`)}))`)).map(({ uid }) => uid)
+      const stored: { n: number; record: string; now: Record<string, any> }[] = []
+      for (const record of is) for (const { n, who, now } of (await as_scope("changes", { record })).changes) if (who === called && now) stored.push({ n, record, now })
+      stored.sort((a, b) => a.n - b.n)
+      return { ...saw, refused, has: (test: (now: Record<string, any>) => boolean) => stored.filter(({ now }) => test(now)).map(({ record }) => record) }
     },
   }
 }
 
-/** How often a text went where it was meant to and how often to another record. The rest went to nobody: the server refused it and said why, the row had just come under the pointer, or it was lost without a word. */
+/** How often a text went where it was meant to and how often to another record. The rest went to nobody: the server refused it and said why, the row had just come under the pointer or had just gone from there, or it was lost without a word. */
 const none = { right: 0, wrong: 0, refused: 0, moved: 0, lost: 0 }, counts = new Map<string, typeof none>()
 const judge = (way: string, text: string, aim: string | undefined, has: string[], refused: Set<string>, isSettled = true) => {
-  const what = has.some((id) => id !== aim) ? "wrong" : has.length ? "right" : refused.has(aim ?? "") ? "refused" : isSettled ? "lost" : "moved", was = counts.get(way) ?? none
+  const what = has.some((id) => id !== aim) ? "wrong" : has.length ? "right" : refused.has(aim ?? "") ? "refused" : isSettled && aim ? "lost" : "moved", was = counts.get(way) ?? none
   counts.set(way, { ...was, [what]: was[what] + 1 })
   if (what === "wrong" || what === "lost") console.log(`${way}: ${what}: ${text} was meant for ${aim} and went to ${has.join(", ") || "nobody"}`)
 }
@@ -233,7 +236,7 @@ await Promise.all([0, 1, 2].map(async () => {
     await WAYS[name](way, name, answer).catch((error) => console.log(`${way}: stopped: ${(error as Error).message.slice(0, 300)}`))
   }
 }))
-await browser.close(); await sql.close()
+await browser.close()
 const says = ({ right, wrong, refused, moved, lost }: typeof none) => `${right} where they were meant to go, ${wrong} to another record, ${refused} refused since others had thrown it away or written there, ${moved} for nobody since the row had just come there, ${lost} lost`
 for (const [way, one] of [...counts].sort(([a], [b]) => a.localeCompare(b))) console.log(`${way}: ${says(one)}`)
 const all = [...counts.values()].reduce((sum, { right, wrong, refused, moved, lost }) => ({ right: sum.right + right, wrong: sum.wrong + wrong, refused: sum.refused + refused, moved: sum.moved + moved, lost: sum.lost + lost }), none)

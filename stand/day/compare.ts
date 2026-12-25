@@ -27,6 +27,9 @@ const DEAL = /deal of it$|wins a deal$|change (a|the same) deal|at \/object\/opp
  * under "Fler" or as soon as it holds something. A name that is not among them is a field that is lost. */
 const EMPTY = `För|Via|Ägare före importen|Id före importen|Förfallet, med moms|Obetalt, med moms|Förmedlat i (?:år|fjol)|Fakturerat i fjol|Fakturerat per månad|Senaste (?:faktura|aktivitet|beställning)|Fakturerat (?:i år|på tre månader)|Betalar efter dagar|Trend|Vad Kleer senast sa om kunden|Dotterbolag|Tjänster|Jobbansökningar|Konto|Konsulter|Konto opportunities|Talangpool|Underkonsult \\(gammal\\)|Ansvarig|Fakturerat sedan den vanns|Uppgift för uppföljningen|Ärendet avslutat|Webbformulär|Hur länge den sparas`
 
+/** Whether the day is held against one of this program, as from before a change that nobody is to see. Then nothing is meant to be otherwise. */
+export const SAME = process.argv.includes("--same")
+
 /**
  * Differences that are meant, with the reason. Each fits a line as `screens` and `stored` write it, on the steps that `step` fits. `instead` is
  * what the other program must say on the same page for the reason to be true, so that the rule hides nothing once that is gone.
@@ -238,7 +241,7 @@ export const UNKNOWN: [page: RegExp, why: string][] = [
   [/^recruiter (at \/object\/(opportunity|note|websiteForm)\/|at \/forms$|is refused the deals$)/, "Whoever may not see something reads that there is no such page"],
 ]
 /** Whether a line counts, on a step, beside what the other program says there. */
-const counts = (step: string, other = "") => (line: string) => !MEANT.some(([meant, , only, instead]) => {
+const counts = (step: string, other = "") => (line: string) => SAME || !MEANT.some(([meant, , only, instead]) => {
   const found = meant.exec(line)
   return found && (!only || only.test(step)) && (!instead || other.includes(instead(found)))
 })

@@ -1,130 +1,215 @@
 #!/usr/bin/env bun
-// Starts a whole Scope to look at it, with the pretended world of `stand` around it. It says where it is and how to get in, and all of it ends when it does.
-// What was written stays in .blood/start for the next time.
+// Starts Scope to look at it: a server of one's own with its database in a file, and the pretended world of `stand` around it. It says where they
+// are and how to get in, and all of it ends when it does. What was written stays in .blood/start for the next time.
 //
 //     ./start                 nobody works here yet
-//     ./start company         an invented company, and a way in for everybody
+//     ./start company         a whole invented company, and a way in for everybody
 //     ./start company anew    the same as it was at first
-//     ./start company own     as a server of one's own. Else it stands in Cloudflare's own runtime as in the real one: an object with its database in it, the door
-//                             before it, the front end's files, and the files that people send in a stand-in for R2
-//     ./start company -- front/look.ts /objects/companies      has a command done while it runs, and this one says what a page looks like. When it runs already, in another
-//                                                               window, the command is done with that one, in seconds. If the server has changed since, that begins again first
-//     ./start company -- ask '{"steps":[...]}'                 asks its server as the owner, and `sql "SELECT ..."` a copy of its database
-//     ./start company -- at '2027-01-31 23:59:30'              makes it that time in Stockholm for all of it, and time goes on from there. `at now` takes it back
+//     ./start company object  in Cloudflare's own runtime and not as a server of one's own. It has a folder of its own, and takes `anew` too
+//     ./start company watch   with screens that change while you write, for somebody who sits before them. It takes ten times the memory
 //
-// START_PORT is its port, which each worktree otherwise has one of its own for.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+//     ./start company -- front/look.ts /objects/companies     has a command done with it, and ends. This one says what a page looks like. When it
+//                                                              runs already, in another window, the command is done with that one, in seconds
+//     ./start company -- ask '{"steps":[{"do":"kinds"}]}'     asks its server, as the owner
+//     ./start company -- sql 'SELECT count(*) FROM deal'      reads its database
+//     ./start company -- at '2027-01-31 23:59:30'             makes it that time in Stockholm for all of it, and time goes on from there. `at now`
+//                                                              takes it back. A Scope that starts begins at the time it had
+//
+// The server and the screens are those of this folder as they are now. When something has changed since, it is built and taken up before the next
+// command. COMPANY=FILE begins with that database in place of the invented company, and with the files in FILE-files. START_PORT is the port, which each folder otherwise has one
+// of its own for.
+import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { object, own, run, world, type Scope } from "./stand/scopes.ts"
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { at_hands, past_the_door } from "./stand/day/scope.ts"
 
-const root = import.meta.dir, words = process.argv.slice(2), dash = words.indexOf("--"), command = dash < 0 ? [] : words.splice(dash).slice(1)
-const takes = (word: string) => { const at = words.indexOf(word); return at >= 0 && words.splice(at, 1).length > 0 }
-const what = takes("company") ? "company" : "nobody", kind = takes("own") ? own : object, anew = takes("anew"); takes("nobody")
-if (words.length) { console.error("It is: ./start [nobody | company] [own] [anew] [-- COMMAND]"); process.exit(1) }
-process.chdir(root)
-const at = `${root}/.blood/start/${what}${kind === own ? "-own" : ""}`, up = `${at}/up.json`, clock = `${at}/clock`, SECRET = "a word that keeps nothing secret here"
-/** One that runs, for whoever wants something done with it. */
-type Up = { pid: number; mark: string; env: Record<string, string>; owner: string; database: string }
-const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
-const runs = (): Up | undefined => { const it = existsSync(up) ? (JSON.parse(readFileSync(up, "utf8")) as Up) : undefined; return it && alive(it.pid) ? it : undefined }
+const root = import.meta.dir, cut = process.argv.indexOf("--"), command = cut < 0 ? [] : process.argv.slice(cut + 1)
+const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), [anew, watch, object] = ["anew", "watch", "object"].map((one) => hows.includes(one))
+if (!["nobody", "company"].includes(what) || hows.length !== [anew, watch, object].filter(Boolean).length) { console.error("It is: ./start [nobody | company] [anew | watch] [object] [-- COMMAND]"); process.exit(1) }
+const place = `${root}/.blood/start`, at = `${place}/${what}${object ? "-object" : ""}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
+const cache = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-screens`
+mkdirSync(at, { recursive: true }); mkdirSync(cache, { recursive: true })
+if (!existsSync(clock)) writeFileSync(clock, "0")
 
-const asked = async ({ env, owner }: Pick<Up, "env" | "owner">, body: string) => {
-  const got = await fetch(`${env.SCREENS}/do`, { method: "POST", headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" }, body }), said = await got.text()
-  if (!got.ok) throw new Error(`${got.status} ${said}`)
-  return said
-}
-type Row = { id: string; name: string; email: string }
-const found = async (it: Pick<Up, "env" | "owner">, kind: string, ...fields: string[]) =>
-  (JSON.parse(await asked(it, JSON.stringify({ steps: [{ do: "find", with: { kind, fields, limit: 1000 } }] }))) as { answers: { rows: Row[] }[] }).answers[0]!.rows
-
-const does = async (it: Up): Promise<number> => {
-  const [first, ...rest] = command as [string, ...string[]]
-  if (first === "ask") { console.log(await asked(it, rest[0]!)); return 0 }
-  if (first === "at") {
-    writeFileSync(clock, rest[0] === "now" ? "0" : `${Number(await run(["date", "-d", rest[0]!, "+%s"], { TZ: "Europe/Stockholm" })) - Math.floor(Date.now() / 1000)}`)
-    await Bun.sleep(200); return 0
-  }
-  if (first === "sql") {
-    // The one that runs goes on writing meanwhile, so it is a copy that is read.
-    const copy = `${at}/copy.sqlite`; for (const end of ["", "-wal"]) { rmSync(copy + end, { force: true }); if (existsSync(it.database + end)) cpSync(it.database + end, copy + end) }
-    console.log(await run(["sqlite3", "-box", copy, rest[0]!])); return 0
-  }
-  return await Bun.spawn(command, { env: { ...process.env, ...it.env }, stdio: ["inherit", "inherit", "inherit"] }).exited
+const wait = (ms: number) => new Promise((go) => setTimeout(go, ms))
+const sha256 = (of: string | Uint8Array) => createHash("sha256").update(of).digest("hex")
+/** Runs something and gives what it says, or ends with that. */
+const said = async (line: string[], { env = {}, cwd = root }: { env?: Record<string, string>; cwd?: string } = {}) => {
+  const it = Bun.spawn(line, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" })
+  const [out, sorry] = await Promise.all([new Response(it.stdout).text(), new Response(it.stderr).text()])
+  if (await it.exited) throw new Error(`${line.slice(0, 4).join(" ")}: ${out.slice(-3000)}${sorry.slice(-3000)}`)
+  return out.trim()
 }
 
-const one = runs()
-if (one && anew) { process.kill(one.pid); while (alive(one.pid)) await Bun.sleep(50) } else if (one) {
-  if (!command.length) { console.error("It has been started already."); process.exit(1) }
-  const mark = await kind.build()
-  if (mark !== one.mark) {
-    console.error("Something has changed, so the one that runs begins again.")
-    process.kill(one.pid, "SIGUSR1")
-    while (runs()?.mark !== mark) await Bun.sleep(100)
-  }
-  process.exit(await does(runs()!))
+// ── What is done with one that runs ──
+
+type Up = { env: Record<string, string>; server: string; owner: string }
+const asked = async ({ server, owner }: Up, body: string) => {
+  const got = await fetch(`${server}/do`, { method: "POST", headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" }, body }), text = await got.text()
+  if (!got.ok) throw new Error(`${text}\n${body.slice(0, 300)}`)
+  return text
 }
-if (anew) rmSync(at, { recursive: true, force: true })
-mkdirSync(at, { recursive: true }); if (!existsSync(clock)) writeFileSync(clock, "0")
+const does = async (up: Up): Promise<number> => {
+  const [first, ...rest] = command
+  if (first === "ask") { console.log(await asked(up, rest[0])); return 0 }
+  if (first === "sql") { for (const row of object ? (await past_the_door<object>(up.server, rest[0])).map(Object.values) : new Database(database, { readonly: true }).query(rest[0]).values()) console.log(row.join("\t")); return 0 }
+  if (first === "at") { writeFileSync(clock, `${Number(await said(["date", "-d", rest[0], "+%s"], { env: { TZ: "Europe/Stockholm" } })) - Math.floor(Date.now() / 1000)}`); return 0 }
+  const it = Bun.spawn([existsSync(`${root}/${first}`) ? `${root}/${first}` : first, ...rest], { cwd: root, env: { ...process.env, ...up.env }, stdio: ["inherit", "inherit", "inherit"] })
+  return await it.exited
+}
 
-const said: string[] = [], says = (line: string) => { said.push(line); if (said.length > 5_000) said.splice(0, 1_000); writeFileSync(`${at}/log`, said.join("")) }
-const [mark, , mover] = await Promise.all([kind.build(), run(["./try", "program", "stand", `${at}/stand`]), run(["./try", "clock"])])
-// A port of its own for each worktree, or two that begin at once would take the same.
-const free = (port: number): number => { try { Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true); return port } catch { return free(port + 1) } }
-const port = free(Number(process.env.START_PORT ?? 10_000 + (createHash("sha1").update(at).digest().readUInt16BE() % 4_000) * 2)), address = `http://localhost:${port}`, cert = `${at}/cert.pem`
-const around = await world({ folder: at, program: `${at}/stand`, address, cert, clock: { mover, file: clock } }), control = around.doors.control.replace("127.0.0.1", "localhost")
-const place = { folder: `${at}/scope`, port, says, env: { SCOPE_ADDRESS: address, SCOPE_SECRET: SECRET, SCOPE_OUTSIDE: around.outside, SSL_CERT_FILE: cert, LD_PRELOAD: mover, CLOCK: clock } }
-let scope: Scope | undefined
-const ends = async (code: number) => { rmSync(up, { force: true }); await Promise.allSettled([scope?.ends(), around.ends()]); process.exit(code) }
-process.on("SIGINT", () => void ends(0)); process.on("SIGTERM", () => void ends(0))
+// Whoever has this has the folder, until its process ends, however it ends.
+const lock = new Database(`${at}/lock`)
+const mine = () => { try { lock.run("BEGIN EXCLUSIVE"); return true } catch { return false } }
+for (let told = false, since = Date.now(); !mine(); await wait(200)) {
+  const there = existsSync(`${at}/up`) ? readFileSync(`${at}/up`, "utf8") : ""
+  if (there && anew) await fetch(there, { method: "DELETE" }).catch(() => {})
+  else if (there && !command.length) { console.log("It has been started already."); process.exit(1) }
+  else if (there) {
+    // For as long as the line is open the other one stays.
+    const line = await fetch(there).catch(() => undefined)
+    if (line?.ok) { const { value } = await line.body!.getReader().read(); process.exit(await does(JSON.parse(new TextDecoder().decode(value)))) }
+  }
+  if (!told && Date.now() - since > 2_000) { told = true; console.error("This waits for the one that runs here.") }
+}
 
-// What is done while it runs finds all of it by these. `WAYS` has a session for each colleague, by the beginning of their address.
+// ── What is built ──
+
+const program = async (name: string, file: string) => { await said(["./try", "program", name, file]); return sha256(readFileSync(file)) }
+/** The program as `./deploy` builds it for an object, with its book in it. */
+const module = async () => {
+  await said(["npm", "install", "--silent", "--no-audit", "--no-fund", "--prefix", "cloud"])
+  await said(["./try", "blood", "build", "cloud/scope", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "--strip-blame", "-o", `${place}/scope.wasm`], { env: { BLOOD_WASM_LD: `${root}/cloud/wasm-ld` } })
+  const mark = sha256(readFileSync(`${place}/scope.wasm`))
+  await said(["node", "cloud/ready.mjs", `${place}/scope.wasm`])
+  return mark
+}
+/** The front end as it is now, as a folder for the server to give out. What one worktree has built another takes. */
+const screens = async (): Promise<string> => {
+  await said(["./try", "types", `${place}/scope`])
+  await said(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
+  if (watch) return ""
+  const files = (await said(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "front", "server/client"])).split("\0").filter((one) => one && existsSync(`${root}/${one}`))
+  const built = `${cache}/${sha256([...files, "server/client/scope.ts"].map((one) => `${one} ${sha256(readFileSync(`${root}/${one}`))}`).join("\n")).slice(0, 16)}`
+  if (!existsSync(built)) {
+    console.error("The front end has changed and is built, which takes half a minute.")
+    const making = `${cache}/making-${process.pid}`
+    await said(["bun", "run", "build", "--outDir", making, "--emptyOutDir"], { cwd: `${root}/front` })
+    if (existsSync(built)) rmSync(making, { recursive: true }); else renameSync(making, built)
+    const age = (one: string) => statSync(`${cache}/${one}`).mtimeMs
+    for (const old of readdirSync(cache).sort((a, b) => age(b) - age(a)).slice(6)) rmSync(`${cache}/${old}`, { recursive: true, force: true })
+  }
+  utimesSync(built, new Date(), new Date())
+  return built
+}
+
+// ── Starting ──
+
+// What was only half made is made from the beginning.
+if (anew || !existsSync(`${at}/made`)) for (const one of readdirSync(at)) if (!one.startsWith("lock")) rmSync(`${at}/${one}`, { recursive: true, force: true })
+rmSync(`${at}/up`, { force: true })
+const running = new Set<Bun.Subprocess>()
+const ends = async (code: number): Promise<never> => { rmSync(`${at}/up`, { force: true }); for (const one of running) one.kill(); await Promise.all([...running].map((one) => one.exited)); process.exit(code) }
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void ends(1))
+process.on("unhandledRejection", (e) => { console.error(e instanceof Error ? e.message : e); void ends(1) })
+
+const free = async (from: number) => { for (let port = from; ; port++) if (await new Promise((good) => { const it = createServer().once("error", () => good(false)).listen(port, "127.0.0.1", () => it.close(() => good(true))) })) return port }
+// Ports of its own for each folder, or two that start at once would take the same. Those that a machine gives away by itself begin at 32768.
+const mark = parseInt(sha256(at).slice(0, 6), 16), port = await free(Number(process.env.START_PORT ?? 10_000 + (mark % 4_000) * 2)), server = `http://localhost:${port}`
+// People, letters and whoever sends somebody back all come to the screens, which pass on what is the server's.
+const front = watch ? await free(18_500 + (mark % 1_400)) : port, home = `http://localhost:${front}`
+
+const [built, mover] = await Promise.all([program("own", `${place}/scope`), said(["./try", "clock"]), program("stand", `${place}/stand`)])
+let now = built + (object ? await module() : "") + (await screens())
+const moved = { LD_PRELOAD: mover, CLOCK: clock }, begun = existsSync(`${at}/made`), time = readFileSync(clock, "utf8")
+// While a company is made its clock is right.
+if (!begun) writeFileSync(clock, "0")
+
+const world = readFileSync(`${root}/stand/world.json`, "utf8").replaceAll("localhost:8791", `localhost:${front}`).replace('"tells": ""', `"tells": "${server}/webhooks/messaging/resend"`)
+writeFileSync(`${at}/world.json`, world)
+const stand = Bun.spawn([`${place}/stand`, `${at}/world.json`], { env: { ...process.env, ...moved }, stdout: "pipe", stderr: Bun.file(`${at}/stand.log`) }); running.add(stand)
+const outside = new TextDecoder().decode((await stand.stdout.getReader().read()).value), doors = JSON.parse(outside.replaceAll("127.0.0.1", "localhost"))
+
 const env: Record<string, string> = {
-  SCREENS: address, CONTROL: control, OUTSIDE: JSON.stringify(around.doors), CLOCK: clock, MOVER: mover, SSL_CERT_FILE: cert, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: address, WAYS: "{}",
-  ...(existsSync(`${process.env.HOME}/work/browsers`) && { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? `${process.env.HOME}/work/browsers` }),
+  ...moved, SCOPE_DATABASE: database, SCOPE_SECRET: "a word that keeps nothing secret here", SCOPE_ADDRESS: home, SCOPE_LISTEN: `127.0.0.1:${port}`, SCOPE_OUTSIDE: doors.http, SCOPE_FRONT: now.slice(object ? 128 : 64),
 }
-let owner = ""
-const stands = (mark: string) => writeFileSync(up, JSON.stringify({ pid: process.pid, mark, env, owner, database: kind.database(place) } satisfies Up))
-
-/** The invented company, call by call as it was made, and what the servers outside know Scope by. A call that comes to nothing is told of, and the others are made. */
-const made = async () => {
-  const left: string[] = [], tries = (body: string) => asked({ env, owner }, body).catch((e: Error) => { left.push(`${e.message.slice(0, 300)}\n    ${body.slice(0, 300)}`) })
-  const change = (kind: string, id: string, set: object, make = false) => ({ kind, id, ...(make && { make }), set }), changes = (...all: object[]) => tries(JSON.stringify({ steps: [{ do: "change", with: { changes: all } }] }))
-  if (what === "company") {
-    for (const call of (await run([`${at}/stand`, "company"])).split("\n")) await tries(call)
-    await changes(change("mailbox", "5c0be000-0000-4000-8000-000000000002", { name: "Info", address: "info@scope.example.test", forwards_to: "ch_0123456789ab@in.example.test" }, true))
+const scope = (...words: string[]) => (object ? at_hands(server, env.SCOPE_SECRET, words) : said([`${place}/scope`, ...words], { env }))
+let serving: Bun.Subprocess
+const serve = async () => {
+  serving = Bun.spawn(object ? [process.execPath, `${root}/stand/same/object-runs.ts`, `${place}/scope.wasm`, `${at}/kept`, `${port}`, doors.http, home] : [`${place}/scope`, "serve"], { env: { ...process.env, ...env }, stdout: "ignore", stderr: Bun.file(`${at}/log`) }); running.add(serving)
+  while (!(await fetch(`${server}/${object ? "version" : "readyz"}`).catch(() => undefined))?.ok) {
+    if (serving.exitCode !== null) throw new Error(`The server ended as soon as it had begun:\n${readFileSync(`${at}/log`, "utf8").slice(-3000)}\nWhat was kept may be from a program that nobody has released: ./start ${what} anew`)
+    await wait(20)
   }
-  const names = new Map((await found({ env, owner }, "setting", "name")).map((one) => [one.name, one.id])), queue = "https://sqs.eu-north-1.amazonaws.com/111122223333"
-  const settings: [name: string, value: unknown, secret?: string][] = [
-    ["google.client", "scope.apps.googleusercontent.com", "google-secret"], ["gmail.client", "scope.apps.googleusercontent.com", "google-secret"], ["sorting", "acc", "clef-token"],
-    ["mail", "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"], ["mail.from", "crm@scope.example.test"], ["mail.senders", ["scope.example.test"]], ["mail.set", "letters"],
-    ["reports.queue", [`${queue}/letters-events`, `${queue}/mailings-events`]], ["reports.key", "AKIAEXAMPLEQUEUE", "queue-secret"], ["mailings.domains", ["scope.example.test"]],
-    ["resend", "stand", "re_example"], ["resend.domain", "in.example.test"], ["delivery.key", "stand", "whsec_c2VjcmV0"], ["kleer", "4711", "kleer-key"], ["country", "SE"],
-  ]
-  for (const [name, value, secret] of settings) await changes(change("setting", names.get(name) ?? name, { value, ...(secret && { secret }) }))
+}
+if (!begun && process.env.COMPANY) {
+  copyFileSync(process.env.COMPANY, database)
+  if (existsSync(`${process.env.COMPANY}-files`)) cpSync(`${process.env.COMPANY}-files`, `${database}-files`, { recursive: true })
+}
+await serve()
+// The first question of all has the database laid out.
+if (object) await fetch(`${server}/.well-known/oauth-protected-resource`)
+// A browser whose clock is moved from outside waits in circles, so a command gets MOVER and not LD_PRELOAD. SCOPE is the program itself.
+const { LD_PRELOAD, SCOPE_DATABASE, ...told } = env, up: Up = { server, owner: await scope("key", "look", "owner"), env: { ...told, ...(!object && { SCOPE_DATABASE, SCOPE: `${place}/scope` }), SCOPE_SERVER: server, MOVER: LD_PRELOAD, SCREENS: home, CONTROL: doors.control, OUTSIDE: outside } }
+if (existsSync(`${process.env.HOME}/work/browsers`)) up.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH ?? `${process.env.HOME}/work/browsers`
+const act = async (name: string, input: object) => JSON.parse(await asked(up, JSON.stringify({ steps: [{ do: name, with: input }] }))).answers[0]
+
+/** What the servers outside know Scope by. */
+const SETTINGS: [string, unknown, string?][] = [
+  ["zone", "Europe/Stockholm"], ["country", "SE"], ["google.client", "scope.apps.googleusercontent.com", "google-secret"], ["gmail.client", "scope.apps.googleusercontent.com", "google-secret"], ["sorting", "acc", "clef-token"],
+  ["mail", "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"], ["mail.from", "crm@scope.example.test"], ["mail.senders", ["scope.example.test"]], ["mail.set", "letters"],
+  ["mailings.domains", ["scope.example.test"]], ["resend", "stand", "re_example"], ["resend.domain", "in.example.test"], ["delivery.key", "stand", "whsec_c2VjcmV0"], ["kleer", "4711", "kleer-key"],
+]
+type Colleague = { name: string; email: string }
+const colleagues = async (): Promise<Colleague[]> => (await act("find", { kind: "member", fields: ["name", "email"], where: { field: "left_at", empty: true }, order: ["made_at"], limit: 100 })).rows
+if (!begun) {
+  if (what === "company" && !process.env.COMPANY) for (const call of (await said([`${place}/stand`, "company"])).split("\n")) await asked(up, call)
+  const there = new Map((await act("find", { kind: "setting", fields: ["name"], limit: 1000 })).rows.map((one: { id: string; name: string }) => [one.name, one.id]))
+  await act("change", { changes: SETTINGS.map(([name, value, secret]) => ({ kind: "setting", id: there.get(name), set: { value, ...(secret && { secret }) } })) })
   // What the website signs with here: the key is called `website`, and its secret is `start-website`.
-  await changes(change("setting", "5c0be000-0000-4000-8000-000000000001", { name: "form.key.website", secret: "start-website" }, true))
-  writeFileSync(`${at}/left`, left.join("\n")); writeFileSync(`${at}/made`, "")
-  if (left.length) console.error(`${left.length} calls came to nothing. They stand in ${at}/left`)
-}
-const begins = async (mark: string): Promise<{ name: string; who: string; pass: string }[]> => {
-  scope = await kind.begin(place)
-  try { owner = await scope.commanded(["key", "look", "owner"]) } catch (e) {
-    if (!existsSync(`${at}/made`)) throw e
-    console.error(`This program cannot go on from what was kept, so all of it is made anew: ${(e as Error).message}`)
-    await scope.ends(); rmSync(place.folder, { recursive: true, force: true }); rmSync(`${at}/made`)
-    return await begins(mark)
+  if (!there.has("form.key.website")) await act("change", { changes: [{ kind: "setting", id: "5c0be000-0000-4000-8000-000000000001", make: true, set: { name: "form.key.website", secret: "start-website" } }] })
+  // A company that comes along may have one already.
+  if (!(await act("find", { kind: "mailbox", fields: ["name"], limit: 1 })).rows.length) await act("change", { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "ch_0123456789ab@in.example.test" } }] })
+  // Everybody's way in is a session that is called after the beginning of their own address, which a company that comes along may have already.
+  for (const { email } of await colleagues()) {
+    const named = `UPDATE OR IGNORE pass_all SET hash = '${sha256(`start-${email.split("@")[0].toLowerCase()}`)}' WHERE hash = '${sha256(await scope("in", email))}'`
+    if (object) { await past_the_door(server, named); continue }
+    const file = new Database(database)
+    file.run("PRAGMA busy_timeout = 5000"); file.run(named); file.close()
   }
-  if (!existsSync(`${at}/made`)) await made()
-  const ways = await Promise.all((what === "company" ? await found({ env, owner }, "member", "name", "email") : []).map(async ({ name, email }) => ({ name, who: email.split("@")[0]!.toLowerCase(), pass: await scope!.commanded(["in", email]).catch(() => "") })))
-  env.WAYS = JSON.stringify(Object.fromEntries(ways.map(({ who, pass }) => [who, pass])))
-  stands(mark)
-  return ways.filter(({ pass }) => pass)
+  writeFileSync(`${at}/made`, ""); writeFileSync(clock, time)
+}
+if (watch) {
+  running.add(Bun.spawn(["bun", "run", "start"], { cwd: `${root}/front`, env: { ...process.env, VITE_HOST: "127.0.0.1", REACT_APP_SERVER_BASE_URL: server, REACT_APP_PORT: `${front}` }, stdout: Bun.file(`${at}/screens`), stderr: Bun.file(`${at}/screens`) }))
+  while (!(await fetch(home).catch(() => undefined))?.ok) await wait(100)
 }
 
-try {
-  const ways = await begins(mark)
-  if (command.length) await ends(await does(runs()!))
-  process.on("SIGUSR1", async () => { rmSync(up, { force: true }); await scope!.ends(); await begins(await kind.build()) })
-  console.log(`\n${address}   ${kind.what}   owner: ${owner}   the world outside is told what to do at ${control}\n`)
-  for (const { name, pass } of ways) console.log(`${control}/in?pass=${pass}&to=${address}   ${name}`)
-} catch (e) { console.error(e instanceof Error ? e.message : e); console.error(said.join("").slice(-3_000)); await ends(1) }
+// ── While it runs ──
+
+let guests = 0, renewing: Promise<void> | undefined
+/** Takes up what has been written since, unless somebody is at work with the one that runs. */
+const renewed = async () => {
+  const built = (await program("own", `${place}/scope`)) + (object ? await module() : ""), front = await screens()
+  if (built + front === now) return
+  console.error("It has changed, so it starts again.")
+  now = built + front; env.SCOPE_FRONT = front; running.delete(serving); serving.kill(); await serving.exited; await serve()
+}
+const line = Bun.serve({
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+  async fetch(request) {
+    if (request.method === "DELETE") { setTimeout(() => void ends(0)); return new Response() }
+    if (!guests && !command.length) await (renewing ??= renewed().finally(() => { renewing = undefined }))
+    guests++
+    return new Response(new ReadableStream({ start(it) { it.enqueue(new TextEncoder().encode(JSON.stringify(up))) }, cancel() { guests-- } }))
+  },
+})
+writeFileSync(`${at}/up`, `http://127.0.0.1:${line.port}`)
+if (command.length) {
+  const code = await does(up)
+  while (guests) await wait(100)
+  await ends(code)
+}
+console.log(`${outside.trim()}\n\n${home}   the server: ${server}   owner: ${up.owner}`)
+if (what === "company") for (const { name, email } of await colleagues()) console.log(`${doors.control}/in?pass=start-${email.split("@")[0].toLowerCase()}&to=${home}   ${name}`)
+for (;;) { const one = serving; await one.exited; if (one === serving && running.has(one)) { console.error(readFileSync(`${at}/log`, "utf8").slice(-2000)); await ends(1) } }

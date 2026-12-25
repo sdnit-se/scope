@@ -19,6 +19,7 @@ import { launch, phone as phones, settle } from "../../front/browser.ts"
 import { apart } from "./apart.ts"
 import { grow } from "./arranged.ts"
 import { wait } from "./hands.ts"
+import { as_scope, by_hand, reads } from "./scope.ts"
 
 const args = process.argv.slice(2), said = (name: string, usual = "") => args.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3) ?? usual
 const root = `${import.meta.dir}/../..`, out = `${root}/.look/press`, origin = process.env.SCREENS!, tells = args.includes("--tells")
@@ -26,37 +27,36 @@ const [seed, most, only] = [Number(said("seed", "1")), Number(said("most", "60")
 
 if (!process.env.IN_PRESS) {
   await Bun.$`bun install --silent --frozen-lockfile`.cwd(import.meta.dir)
-  process.exit(await apart(`${origin} ${process.env.SCOPE_DATABASE_URL}`, { IN_PRESS: "yes" }))
+  process.exit(await apart(origin, { IN_PRESS: "yes" }))
 }
 mkdirSync(out, { recursive: true })
-const sql = new Bun.SQL(process.env.SCOPE_DATABASE_URL!, { max: 4 })
 
 /** Everybody by the beginning of their address, with the role they hold. */
 const ROLES: Record<string, string | undefined> = { admin: "admin", seller: "seller", recruiter: "recruiter", marketer: "owner", newcomer: "newcomer", waiting: undefined }
 
-/** Has everybody work here with the role that they had at first. Whoever presses on the pages for colleagues lets some go, and gives others roles. */
-async function as_at_first() {
-  await sql.begin(async (tx) => {
-    await tx`SELECT set_config('scope.who', '{"via":"press"}', true)`
-    await tx`UPDATE member SET left_at = NULL, trashed_at = NULL WHERE split_part(email, '@', 1) IN ${sql(Object.keys(ROLES))} AND (left_at IS NOT NULL OR trashed_at IS NOT NULL)`
-    await tx`DELETE FROM second WHERE member IN (SELECT id FROM member WHERE split_part(email, '@', 1) IN ${sql(Object.keys(ROLES))})`
-    for (const [who, role] of Object.entries(ROLES)) {
-      await tx`UPDATE holds SET trashed_at = now() WHERE member IN (SELECT id FROM member WHERE split_part(email, '@', 1) = ${who}) AND trashed_at IS NULL AND role IS DISTINCT FROM ${role ?? null}`
-      if (role) await tx`INSERT INTO holds (id, member, role) SELECT gen_random_uuid(), id, ${role} FROM member m WHERE split_part(email, '@', 1) = ${who} AND NOT EXISTS (SELECT FROM holds WHERE member = m.id AND role = ${role} AND trashed_at IS NULL)`
-    }
-  })
-}
+type Kept = { uid: string; id: number; trashed: number; email: string; left_at: string | null; member: number; role: string }
+const all_of = (kind: string) => reads<Kept>(`SELECT r.uid, t.* FROM "${kind}_all" t JOIN record r ON r.id = t.id`)
+let putting = Promise.resolve()
+/** Has everybody work here with the role that they had at first, one after another of those who press. Whoever presses on the pages for colleagues
+ * lets some go, and gives others roles. */
+const as_at_first = () => (putting = putting.catch(() => {}).then(async () => {
+  const [members, held, seconds] = await Promise.all(["member", "holds", "second"].map(all_of)), changes: object[] = []
+  for (const [who, role] of Object.entries(ROLES)) {
+    const one = members.find(({ email }) => email === `${who}@scope.example.test`), id = one?.uid ?? crypto.randomUUID(), theirs = held.filter((it) => it.member === one?.id && !it.trashed)
+    if (!one) changes.push({ kind: "member", id, make: true, set: { given: who[0].toUpperCase() + who.slice(1), email: `${who}@scope.example.test`, zone: "Europe/Stockholm" } })
+    if (one?.trashed) changes.push({ kind: "member", id, trash: false })
+    if (one?.left_at) changes.push({ kind: "member", id, set: { left_at: null } })
+    for (const it of theirs) if (it.role !== role) changes.push({ kind: "holds", id: it.uid, trash: true })
+    if (role && !theirs.some((it) => it.role === role)) changes.push({ kind: "holds", id: crypto.randomUUID(), make: true, set: { member: id, role } })
+    for (const it of seconds) if (one && it.member === one.id && !it.trashed) changes.push({ kind: "second", id: it.uid, trash: true })
+  }
+  if (changes.length) await as_scope("change", { changes })
+}))
 
 /** Has somebody work here and gives them a new session. */
 async function lets_in(who: string): Promise<string> {
-  const email = `${who}@scope.example.test`, pass = `press-${who}-${crypto.randomUUID()}`
-  await sql.begin(async (tx) => {
-    await tx`SELECT set_config('scope.who', '{"via":"press"}', true)`
-    await tx`INSERT INTO member (id, given, email, zone) SELECT gen_random_uuid(), initcap(${who}), ${email}, 'Europe/Stockholm' WHERE NOT EXISTS (SELECT FROM member WHERE email = ${email})`
-    await tx`INSERT INTO pass (id, hash, member) SELECT gen_random_uuid(), encode(sha256(convert_to(${pass}, 'UTF8')), 'hex'), id FROM member WHERE email = ${email}`
-  })
   await as_at_first()
-  return pass
+  return by_hand("in", `${who}@scope.example.test`)
 }
 
 /** The words of the screens, by which a text that nobody has translated is known. Each area has a file of its own. */
@@ -193,12 +193,16 @@ async function hunt(who: string, wide: number) {
     await rests()
     if (await out_of_it()) { await enters(); await page.goto(to, { waitUntil: "commit" }).catch(() => {}); await rests() }
   }
-  const [{ n: from }] = await sql`SELECT coalesce(max(n), 0) AS n FROM change`; let line = Number(from)
-  const [{ id: me } = { id: "" }] = (await lets_in(who), await sql`SELECT id FROM member WHERE email = ${`${who}@scope.example.test`}`)
+  await as_at_first()
+  const me = (await all_of("member")).find(({ email }) => email === `${who}@scope.example.test`)!
+  // What somebody made and what they changed stand in one count. Of what was changed it is kept what stood there before.
+  type Line = { n: number; kind: string; name: string | null; why: string | null; was: string | null }
+  let [{ n: line }] = await reads<{ n: number }>("SELECT coalesce(max(id), 0) * 1048576 AS n FROM act")
   const stored = async () => {
-    const all = await sql`SELECT n, kind, rule, was, now FROM change WHERE n > ${line} AND by = ${me} ORDER BY n`
-    if (all.length) line = Number(all.at(-1).n)
-    return all.filter((one: any) => !["pass", "measured"].includes(one.kind)).map((one: any) => `${one.kind}${one.rule ? ` by ${one.rule}` : ""} ${one.was ? "" : "new "}${JSON.stringify(one.now).slice(0, 160)}`) as string[]
+    const all = await reads<Line>(`SELECT c.id AS n, r.kind, r.name, a.why, c.was FROM change c JOIN act a ON a.id = c.act JOIN record r ON r.id = c.record WHERE c.id > ${line} AND a.by = ${me.id}
+      UNION ALL SELECT r.id, r.kind, r.name, a.why, NULL FROM record r JOIN act a ON a.id = r.made WHERE r.id > ${line} AND a.by = ${me.id} ORDER BY 1`)
+    if (all.length) line = all.at(-1)!.n
+    return all.filter((one) => !["pass", "measured"].includes(one.kind)).map((one) => `${one.was ? "" : "new "}${one.kind} ${one.name ?? ""}${one.why ? ` by ${one.why}` : ""}${one.was ? `, which had ${one.was.slice(0, 160)}` : ""}`)
   }
   /** What there is to say about the page after something was done. */
   const judge = async (did: string, had = "") => {
@@ -214,15 +218,18 @@ async function hunt(who: string, wide: number) {
   await enters()
   if (await out_of_it()) return void (await fault("OUT", "cannot get in"), await browser.close())
   // Where to go: the kinds that the menus lead to, one record of each kind, the pages that take a kind or a record, and every link on the way.
-  const kinds = (await sql`SELECT name FROM kind ORDER BY name`).map((one: any) => one.name as string), queue: string[] = ["/"]
+  const kinds = (await reads<{ name: string }>("SELECT name FROM kind ORDER BY name")).map((one) => one.name), queue: string[] = ["/"]
+  /** The id of one of a kind, so many from the last one. */
+  const one_of = async (kind: string, after: number) => (await reads<{ uid: string }>(`SELECT uid FROM record WHERE kind = '${kind}' AND NOT trashed ORDER BY uid DESC LIMIT 1 OFFSET ${after}`))[0]?.uid
   const many = (kind: string) => (kind === "company" ? "companies" : kind === "person" ? "people" : /[^aeiou]y$/.test(kind) ? kind.replace(/y$/, "ies") : /(s|x|ch)$/.test(kind) ? `${kind}es` : `${kind}s`)
   for (const kind of ["company", "person", "deal", "task", "note", "application", "opening", "list", "form", "dashboard", "assignment", "month", "mailing", "thread", "consent", "submission"]) {
     queue.push(`/objects/${many(kind)}`)
-    if (kinds.includes(kind)) for (const { id } of await sql.unsafe(`SELECT id FROM "${kind}" WHERE trashed_at IS NULL ORDER BY id DESC LIMIT 1 OFFSET 2`)) queue.push(`/object/${kind}/${id}`)
+    const third = kinds.includes(kind) && (await one_of(kind, 2))
+    if (third) queue.push(`/object/${kind}/${third}`)
   }
-  const [a] = await sql`SELECT (SELECT id FROM person WHERE trashed_at IS NULL ORDER BY id DESC LIMIT 1) AS person, (SELECT id FROM application WHERE trashed_at IS NULL ORDER BY id DESC LIMIT 1) AS application, (SELECT id FROM list LIMIT 1) AS list, (SELECT id FROM company ORDER BY id LIMIT 1 OFFSET 9) AS company`
+  const a = { person: await one_of("person", 0), application: await one_of("application", 0), list: await one_of("list", 0), company: await one_of("company", 9) }
   queue.push("/inbox", "/forms", "/mailbox", "/shebang/news", "/shebang/mail", "/shebang/mail/new", "/access", "/recruitment/moves", `/recruitment/notes/${a.application}`, `/recruitment/case/${a.application}`, `/recruitment/answers/${a.application}`, `/new-deal/${a.person}`, "/doubles/person", "/doubles/company", "/import/person", "/import/company", "/import/deal", `/all-about/${a.person}`, `/mail/write/${a.person}`, `/mail/log/${a.company}`, `/forms/of/${a.person}`, `/audience/consent/${a.person}`, `/audience/stop/${a.person}`, `/audience/members/${a.list}`, `/audience/source/${a.list}`, "/audience/add",
-    ...["profile", "experience", "app-preferences", "mail-sorting", "trash", "everything", "kleer", "members", "members#roles", `members/${me}`, "members/roles/seller", "general", "objects", "objects/new", "objects/companies", "objects/people", "objects/companies/new-field/select", "objects/companies/new-field/configure?fieldType=SELECT", "objects/companies/name", "mailings", "operations", "set-up", "layout", "communications", "developers", "developers#keys"].map((one) => `/settings/${one}`), "/not/there")
+    ...["profile", "experience", "app-preferences", "mail-sorting", "trash", "everything", "kleer", "members", "members#roles", `members/${me.uid}`, "members/roles/seller", "general", "objects", "objects/new", "objects/companies", "objects/people", "objects/companies/new-field/select", "objects/companies/new-field/configure?fieldType=SELECT", "objects/companies/name", "mailings", "operations", "set-up", "layout", "communications", "developers", "developers#keys"].map((one) => `/settings/${one}`), "/not/there")
   const seen = new Map<string, number>(), done = new Map<string, number>(), groups = new Map<string, number>(), everywhere = new Map<string, number>()
   const adds = (to: string) => { const at = bare(to.split("?")[0]); if (/^\/(?!\/)/.test(to) && !/^\/(auth|file|files|logout|version)/.test(to) && !seen.has(at) && queue.length < 400 && !queue.some((one) => bare(one.split("?")[0]) === at)) queue.push(to) }
 
@@ -322,5 +329,4 @@ const foreign = [...texts].filter(([one]) => english.has(one) && !swedish.has(on
 console.log(`\n${faults.size} kinds of fault:`)
 for (const { line, many, whose } of faults.values()) console.log(`${many} × ${line.split("\n")[0]}   [${[...whose].join(", ")}]`)
 console.log(`\nEnglish, where there is a Swedish word:\n${foreign.map(([one, at]) => `  ${one}   (${at})`).join("\n")}\n\nPerhaps English:\n${maybe.map(([one, at]) => `  ${one.slice(0, 160)}   (${at})`).join("\n")}`)
-await sql.close()
 process.exit(faults.size || foreign.length ? 1 : 0)
