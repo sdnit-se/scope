@@ -150,7 +150,10 @@ priv fn kept_with_mark(mut m: Marks, one: ColumnKept, figures: Vec<Field>, id: I
         return if some.is_empty() { sql"NULL" } else { sql"${some[0]}" }
     }
     if one.name.ends_with("_in") { return sql"'SEK'" }
-    let shows = figures.find_index { f => (f.holds is .Money | .Number | .Flag) == (one.type != "TEXT") && ((f.formula ?? "").contains(".${one.name}") || (f.formula ?? "").contains("\"${one.name}\"")) }
+    // The figure that gives the column whole tells what stands there, and not one that takes something out of it.
+    let whole = figures.find_index { f => (f.formula ?? "").contains(".${one.name} FROM") }
+    let part = figures.find_index { f => (f.holds is .Money | .Number | .Flag) == (one.type != "TEXT") && ((f.formula ?? "").contains(".${one.name}") || (f.formula ?? "").contains("\"${one.name}\"")) }
+    let shows = if whole.is_some() { whole } else { part }
     let plain = Field.plain(one.name, one.name, if one.type == "TEXT" { .Text } else { .Number })
     let field = if shows is .Some(at) { Field { name: "it", choices: .None, ..figures[at].clone() } } else { plain }
     let .Some((value, text)) = value_with(field, m.all.len()) else { return sql"0" }
