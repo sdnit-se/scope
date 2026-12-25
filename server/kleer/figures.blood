@@ -1,5 +1,5 @@
-/// What every record should say when it goes by the books. Here is no more than reckoning: nothing is read but what is given, and nothing is
-/// written.
+/// What every record should say when it goes by the books. Here is no more than reckoning: nothing is read but what is
+/// given, and nothing is written.
 namespace scope.kleer
 
 // ── Which customer is which company ──
@@ -25,8 +25,8 @@ priv struct Pairs {
     unpaired: Vec<Unpaired>,
 }
 
-/// By the number that stands on a company, or else by a name that only one has. Two that fit are none: nobody guesses. `customers` and
-/// `names` are the names of both as they compare.
+/// By the number that stands on a company, or else by a name that only one has. Two that fit are none: nobody guesses.
+/// `customers` and `names` are the names of both as they compare.
 priv fn paired(books: Books, customers: Vec<str>, companies: Vec<Company>, names: Vec<str>) -> Pairs {
     let (by_number, by_name): (Map<str, Vec<u64>>, Map<str, Vec<u64>>) = (Map.new(), Map.new())
     for i in 0..companies.len() {
@@ -35,27 +35,35 @@ priv fn paired(books: Books, customers: Vec<str>, companies: Vec<Company>, names
         if !names[i].is_empty() { by_name.push_entry(names[i].clone(), i) }
     }
     let last: Map<u64, str> = Map.new()
-    for invoice in books.invoices { for one in [invoice.payer, invoice.customer] { if invoice.on > (last.lookup(one) ?? "") { last.insert(one, invoice.on.clone()) } } }
+    for invoice in books.invoices {
+        for one in [invoice.payer, invoice.customer] {
+            if invoice.on > (last.lookup(one) ?? "") { last.insert(one, invoice.on.clone()) }
+        }
+    }
     let pairs = Pairs { of: Map.new(), numbers: [one.numbers.clone() for one in companies], unpaired: [] }
     for i in 0..books.customers.len() {
         let one: view Named = books.customers[i]
         let .Some(on) = last.lookup(one.id) else { continue }
         let found = by_number.lookup("${one.id}") ?? by_name.lookup(customers[i]) ?? []
         if found.len() != 1 {
-            pairs.unpaired.push(Unpaired { number: one.id, name: one.name.clone(), last: on, fits: [companies[at].id for at in found] })
+            let fits = [companies[at].id for at in found]
+            pairs.unpaired.push(Unpaired { number: one.id, name: one.name.clone(), last: on, fits })
             continue
         }
         pairs.of.insert(one.id, found[0])
         // It holds from now on, also when one of them gets another name.
         if !pairs.numbers[found[0]].contains("${one.id}") { pairs.numbers[found[0]].push("${one.id}") }
     }
-    // One that is gone from the list, and stands on invoices still, is whoever has its number. What it was invoiced does not go with it.
+    // One that is gone from the list, and stands on invoices still, is whoever has its number. What it was invoiced
+    // does not go with it.
     let listed: Set<u64> = Set.new()
     for one in books.customers { listed.insert(one.id) }
     for number in last.keys() {
         if listed.contains(number) { continue }
         let found = by_number.lookup("$number") ?? []
-        if found.len() == 1 { pairs.of.insert(number, found[0]) } else { pairs.unpaired.push(Unpaired { number, name: "$number", last: last.lookup(number) ?? "", fits: [companies[at].id for at in found] }) }
+        if found.len() == 1 { pairs.of.insert(number, found[0]); continue }
+        let fits = [companies[at].id for at in found]
+        pairs.unpaired.push(Unpaired { number, name: "$number", last: last.lookup(number) ?? "", fits })
     }
     pairs
 }
@@ -63,13 +71,17 @@ priv fn paired(books: Books, customers: Vec<str>, companies: Vec<Company>, names
 /// What a customer is called here, or else in Kleer.
 priv fn name_of(number: u64, books: Books, pairs: Pairs, companies: Vec<Company>) -> str {
     if pairs.of.lookup(number) is .Some(at) && !companies[at].name.is_empty() { return companies[at].name.clone() }
-    if books.customers.find_index({ one => one.id == number }) is .Some(at) { books.customers[at].name.clone() } else { "$number" }
+    let .Some(at) = books.customers.find_index({ one => one.id == number }) else { return "$number" }
+    books.customers[at].name.clone()
 }
 
 // ── What a company has been invoiced ──
 
 /// One side of a company's business: what it bought, or what it passed on as a broker.
-priv struct Side { any: bool = false, this_year: i64 = 0, last_year: i64 = 0, others: std.BTreeSet<str> = std.BTreeSet.new() }
+priv struct Side {
+    any: bool = false, this_year: i64 = 0, last_year: i64 = 0,
+    others: std.BTreeSet<str> = std.BTreeSet.new(),
+}
 
 @derive(Copy)
 priv struct Owed { sum: i64 = 0, count: u64 = 0 }
@@ -86,8 +98,8 @@ priv struct Tally {
 
 priv struct Billed { on: str, sells: str, sum: i64 }
 
-/// The figures of every company, in the order of the list. What an invoice is for counts on the customer, and once more, apart, on the
-/// broker that it went through. What is owed counts on whoever got the invoice.
+/// The figures of every company, in the order of the list. What an invoice is for counts on the customer, and once
+/// more, apart, on the broker that it went through. What is owed counts on whoever got the invoice.
 priv fn tallied(books: Books, pairs: Pairs, companies: Vec<Company>, day: str) -> Vec<Tally> {
     let all: Vec<Tally> = [Tally {} for _ in companies]
     for invoice in books.invoices {
@@ -97,7 +109,8 @@ priv fn tallied(books: Books, pairs: Pairs, companies: Vec<Company>, day: str) -
             if through { all[at].bought.others.insert(name_of(invoice.payer, books, pairs, companies)) }
             if invoice.on > all[at].last { all[at].last = invoice.on.clone() }
             for row in invoice.rows {
-                if !row.sells.is_empty() && invoice.on >= years_before(day, 2) { all[at].buys.insert(row.sells.clone()) }
+                let lately = invoice.on >= years_before(day, 2)
+                if lately && !row.sells.is_empty() { all[at].buys.insert(row.sells.clone()) }
                 all[at].rows.push(Billed { on: invoice.on.clone(), sells: row.sells.clone(), sum: row.sum })
             }
         }
@@ -127,23 +140,28 @@ priv fn Tally.owe(mut t: Tally, invoice: Invoice, day: str) {
             if t.overdue_since.is_empty() || invoice.due < t.overdue_since { t.overdue_since = invoice.due.clone() }
         }
     }
-    if !invoice.paid.is_empty() && invoice.paid >= years_before(day, 1) && invoice.paid <= day { t.waits.push(day_number(invoice.paid) - day_number(invoice.on)) }
+    if invoice.paid.is_empty() || invoice.paid < years_before(day, 1) || invoice.paid > day { return }
+    t.waits.push(day_number(invoice.paid) - day_number(invoice.on))
 }
 
 /// What was invoiced from `first` to `last` months ago.
 priv fn Tally.between(t: Tally, day: str, first: i64, last: i64) -> i64 {
     let sum: i64 = 0
-    for row in t.rows { if month_of(day) - month_of(row.on) >= first && month_of(day) - month_of(row.on) <= last { sum += row.sum } }
+    for row in t.rows {
+        let ago = month_of(day) - month_of(row.on)
+        if ago >= first && ago <= last { sum += row.sum }
+    }
     sum
 }
 
-/// What a night came to for a company, as `company_books` keeps it. Money is in hundredths of a krona. `said` is what Kleer said when the kind of
-/// customer was last written.
+/// What a night came to for a company, as `company_books` keeps it. Money is in hundredths of a krona. `said` is what
+/// Kleer said when the kind of customer was last written.
 @derive(std.Json, scope.Row)
 priv struct Figures {
     id: i64, said: Option<str> = .None,
-    invoiced_this_year: Option<i64> = .None, invoiced_last_year: Option<i64> = .None, invoiced_three_months: Option<i64> = .None,
-    trend: Option<f64> = .None, last_invoice: Option<str> = .None, buys: Option<Vec<str>> = .None, invoiced_via: Option<str> = .None,
+    invoiced_this_year: Option<i64> = .None, invoiced_last_year: Option<i64> = .None,
+    invoiced_three_months: Option<i64> = .None, trend: Option<f64> = .None, last_invoice: Option<str> = .None,
+    buys: Option<Vec<str>> = .None, invoiced_via: Option<str> = .None,
     brokered_this_year: Option<i64> = .None, brokered_last_year: Option<i64> = .None, brokered_for: Option<str> = .None,
     unpaid: Option<i64> = .None, unpaid_count: Option<u64> = .None,
     overdue: Option<i64> = .None, overdue_count: Option<u64> = .None, overdue_since: Option<str> = .None,
@@ -152,18 +170,24 @@ priv struct Figures {
 
 priv fn figures(nr: i64, t: Tally, day: str) -> Figures {
     let (recent, before) = (t.between(day, 1, 3), t.between(day, 13, 15))
+    let (bought, brokered) = (t.bought.any, t.brokered.any)
     Figures {
         id: nr, said: .None,
-        invoiced_this_year: when(t.bought.any, t.bought.this_year), invoiced_last_year: when(t.bought.any, t.bought.last_year),
+        invoiced_this_year: when(bought, t.bought.this_year),
+        invoiced_last_year: when(bought, t.bought.last_year),
         invoiced_three_months: when(!t.rows.is_empty(), recent),
         // The change since the same months a year ago, with two decimals.
         trend: when(before > 0, std.f64.round((recent - before).to_f64() / before.to_f64() * 100.0) / 100.0),
-        last_invoice: filled(t.last), buys: when(!t.buys.is_empty(), t.buys.to_vec_cloned()), invoiced_via: filled(joined(t.bought.others)),
-        brokered_this_year: when(t.brokered.any, t.brokered.this_year), brokered_last_year: when(t.brokered.any, t.brokered.last_year),
+        last_invoice: filled(t.last),
+        buys: when(!t.buys.is_empty(), t.buys.to_vec_cloned()),
+        invoiced_via: filled(joined(t.bought.others)),
+        brokered_this_year: when(brokered, t.brokered.this_year),
+        brokered_last_year: when(brokered, t.brokered.last_year),
         brokered_for: filled(joined(t.brokered.others)),
         unpaid: when(t.unpaid.count > 0, t.unpaid.sum), unpaid_count: when(t.unpaid.count > 0, t.unpaid.count),
         overdue: when(t.overdue.count > 0, t.overdue.sum), overdue_count: when(t.overdue.count > 0, t.overdue.count),
-        overdue_since: filled(t.overdue_since), pays_after: middle(t.waits),
+        overdue_since: filled(t.overdue_since),
+        pays_after: middle(t.waits),
     }
 }
 
@@ -171,13 +195,14 @@ priv fn figures(nr: i64, t: Tally, day: str) -> Figures {
 @derive(std.Json)
 priv struct KindOfCustomer { customer: Option<str>, kleer_said: Option<str> }
 
-/// The kind of customer, when Kleer says something else than it did. Until then a seller's choice stands, and somebody who is only wanted as
-/// a customer never becomes a former one.
-priv fn kind_of_customer(now: KindOfCustomer, last: str, day: str) -> Option<KindOfCustomer> {
+/// The kind of customer, which is another one when Kleer says something else than it did. Until then a seller's choice
+/// stands, and somebody who is only wanted as a customer never becomes a former one.
+priv fn kind_of_customer(now: KindOfCustomer, last: str, day: str) -> KindOfCustomer {
     let current = last >= years_before(day, 1)
     let said = "${if current { "CURRENT" } else { "FORMER" }} $last"
-    if last.is_empty() || now.kleer_said == .Some(said.clone()) || !current && now.customer == .Some("desired") { return .None }
-    .Some(KindOfCustomer { customer: .Some(if current { "current" } else { "former" }), kleer_said: .Some(said) })
+    let wanted = !current && now.customer == .Some("desired")
+    if last.is_empty() || now.kleer_said == .Some(said.clone()) || wanted { return now.clone() }
+    KindOfCustomer { customer: .Some(if current { "current" } else { "former" }), kleer_said: .Some(said) }
 }
 
 /// The middle one, or the mean of the two in the middle.
@@ -207,7 +232,10 @@ priv fn joined(some: std.BTreeSet<str>) -> str {
 // ── Who works where ──
 
 /// One consultant's work for a customer in one project.
-priv struct Assignment { key: str, customer: u64, who: str, role: str, area: str, area_from: str, via: std.BTreeSet<u64>, months: std.BTreeSet<str> }
+priv struct Assignment {
+    key: str, customer: u64, who: str, role: str, area: str = "", area_from: str = "",
+    via: std.BTreeSet<u64> = std.BTreeSet.new(), months: std.BTreeSet<str> = std.BTreeSet.new(),
+}
 
 /// In the order of their keys. The area is that of the latest row that says one.
 priv fn assignments_in(books: Books) -> Vec<Assignment> {
@@ -216,7 +244,8 @@ priv fn assignments_in(books: Books) -> Vec<Assignment> {
         for row in invoice.rows {
             let .Some(work) = row.worked else { continue }
             let key = "${invoice.customer}:${work.project}:${work.who.lower()}"
-            let one = found.get_cloned(key) ?? Assignment { key: key.clone(), customer: invoice.customer, who: work.who.clone(), role: work.role.clone(), area: "", area_from: "", via: std.BTreeSet.new(), months: std.BTreeSet.new() }
+            let (who, role) = (work.who.clone(), work.role.clone())
+            let one = found.get_cloned(key) ?? Assignment { key: key.clone(), customer: invoice.customer, who, role }
             if !work.area.is_empty() && work.month >= one.area_from {
                 one.area = work.area.clone()
                 one.area_from = work.month.clone()
@@ -229,8 +258,8 @@ priv fn assignments_in(books: Books) -> Vec<Assignment> {
     [pair.1.clone() for pair in found.entries_cloned()]
 }
 
-/// Until when it was invoiced, for how many months in a row, and what that says: three months in a row and then none may be the end of it, and
-/// three months without any is.
+/// Until when it was invoiced, for how many months in a row, and what that says: three months in a row and then none
+/// may be the end of it, and three months without any is.
 priv struct Standing { last: str, run: i64, state: str }
 
 priv fn standing(months: std.BTreeSet<str>, day: str) -> Standing {
@@ -238,7 +267,8 @@ priv fn standing(months: std.BTreeSet<str>, day: str) -> Standing {
     let (at, run): (i64, i64) = (month_of(last), 0)
     while months.contains(month_text(at - run)) { run += 1 }
     let silent = invoiced_until(day) - at
-    Standing { last, run, state: if silent >= 3 { "ended" } else if silent > 0 && run >= 3 { "may_have_ended" } else { "ongoing" } }
+    let state = if silent >= 3 { "ended" } else if silent > 0 && run >= 3 { "may_have_ended" } else { "ongoing" }
+    Standing { last, run, state }
 }
 
 /// The latest month that should have been invoiced by now: the last one, or until the 15th the one before.
@@ -259,4 +289,6 @@ priv fn month_text(month: i64) -> str {
 /// The same day some years before. 29 February comes after 28 February and before 1 March, also where there is none.
 priv fn years_before(day: str, years: i64) -> str { "${number(day[..4]) - years}${day[4..]}" }
 
-priv fn day_number(day: str) -> i64 { std.time.days_from_civil(std.time.parse_date(day) catch { std.Malformed { .. } => return 0 }) }
+priv fn day_number(day: str) -> i64 {
+    std.time.days_from_civil(std.time.parse_date(day) catch { std.Malformed { .. } => return 0 })
+}
