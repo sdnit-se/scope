@@ -30,7 +30,7 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   for (const [table, { goes, columns }] of Object.entries(map)) {
     if (!goes?.endsWith("_all")) continue
     if (!tables.has(goes)) { wrong.push(`${table} has no place in the new program`); continue }
-    const from = table === "report" ? `(SELECT * FROM report WHERE NOT (what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)))` : `"${table}"` // that a letter arrived stands beside it
+    const from = table === "mailed" ? `(SELECT * FROM mailed WHERE NOT (letter IS NULL AND held IS NULL AND trashed_at IS NULL AND mailing IN (SELECT id FROM mailing WHERE stopped_at IS NULL AND figures IS NULL)))` : table === "report" ? `(SELECT * FROM report WHERE NOT (what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)))` : `"${table}"` // that a letter arrived stands beside it
     // What a release says of kinds, fields, roles, rights and settings is the new one's to say. What people have made or filled in there comes along.
     const released = ["kind", "field", "role", "rights", "setting"].includes(table) ? new Set((await rows(sql, `SELECT id::text FROM "${table}" WHERE made_via = 'release'${table === "setting" ? " AND secret IS NULL AND (value IS NULL OR value::text IN ('null', '\"\"', '[]', '{}'))" : ""}`)).map(([id]) => id!)) : new Set<string>()
     const ids = new Set((await rows(sql, `SELECT id::text FROM ${from} t`)).map(([id]) => id!)), here = new Map(db.query<{ uid: string; id: bigint }, []>(`SELECT r.uid, r.id FROM "${goes}" t JOIN record r ON r.id = t.id`).all().map((one) => [one.uid, one.id]))
@@ -69,7 +69,7 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   // Every session and key has to be known again by the same hash, and every sealed text to stand in the record it was sealed for.
   for (const [hash, id] of await rows(sql, "SELECT hash, id::text FROM pass WHERE hash IS NOT NULL")) if (!db.query("SELECT 1 FROM pass_all p JOIN record r ON r.id = p.id WHERE p.hash = ? AND r.uid = ?").get(hash!, id!)) wrong.push(`the way in ${id} is not known any more`)
   // Each file byte for byte, in parts of 1 MB from the first on, or the program would read on in the wrong place.
-  for (const [id, sum, size] of await rows(sql, "SELECT record::text, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex'), sum(length(bytes))::text FROM part GROUP BY 1")) {
+  for (const [id, sum, size] of await rows(sql, "SELECT record::text, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex'), sum(length(bytes))::text FROM part WHERE record NOT IN (SELECT id FROM file WHERE type IS NULL UNION ALL SELECT id FROM picture WHERE size IS NULL) GROUP BY 1")) {
     const n = Math.max(1, Math.ceil(Number(size) / 1_048_576)), all = new Bun.CryptoHasher("sha256"), at = (i: number) => `${file}.files/${id}/${i}`
     let good = !existsSync(at(n))
     for (let i = 0; i < n && good; i++) { if (!existsSync(at(i))) { good = false; break } const part = readFileSync(at(i)); all.update(part); if (i < n - 1 && part.length !== 1_048_576) good = false }
@@ -80,9 +80,16 @@ export async function held(sql: Sql, file: string, map: Map_): Promise<string[]>
   for (const [id, timer, steps, due, trouble] of await rows(sql, "SELECT id::text, timer, steps::text, due::text, trouble FROM call WHERE steps IS NOT NULL AND answer IS NULL")) {
     const all = JSON.parse(steps!) as { do: string }[], one = jobs.get(id!)
     if (timer) { const it = db.query<{ due: string | null }, [string]>("SELECT due FROM job WHERE every = ?").get(timer); if (due !== null && !it) wrong.push(`the round ${timer} that is due at ${due} is forgotten`); else if (it && it.due === null) wrong.push(`the round ${timer} had failed (${trouble}), and would never come again`); continue }
+    if (/^mailing\./.test(all[0]?.do)) continue // held below, by who has not got it yet
     if (!one) wrong.push(`the job ${all[0]?.do} ${id} has not come along`)
     else if (all.length !== 1 || one.does !== all[0].do) wrong.push(`the job ${id} had ${all.map((one) => one.do)} to do, and has ${one.does}`)
   }
+  // A mailing goes to all that it still has to go to, to each once, and to nobody else.
+  const goes = db.query<{ input: string }, []>("SELECT input FROM job WHERE does = 'mailing.send'").all().map((one) => JSON.parse(one.input) as { mailing: string; to: { key: string }[] }).flatMap((one) => one.to.map((it) => `${one.mailing} ${it.key}`)), twice = goes.length - new Set(goes).size
+  const due = (await rows(sql, `SELECT DISTINCT c.mailing || ' ' || lower(a.key) FROM mailed c JOIN mailing m ON m.id = c.mailing AND m.stopped_at IS NULL AND m.figures IS NULL JOIN address a ON a.id = c.address LEFT JOIN letter l ON l.id = c.letter
+    WHERE c.held IS NULL AND c.trashed_at IS NULL AND (c.letter IS NULL OR (l.sent_at IS NULL AND l.held IS NULL AND l.handed_at IS NULL))`)).map(([one]) => one!)
+  if (twice) wrong.push(`${twice} would get a mailing twice`)
+  for (const one of due) if (!goes.includes(one)) wrong.push(`the mailing ${one} is not to go any more to somebody who has not got it`)
   // Whoever sends the same call once more gets the same answer, and what is done is never done again.
   for (const [id, asked, answer, by, via] of await rows(sql, "SELECT id::text, asked, answer::text, by::text, via FROM call WHERE answer IS NOT NULL AND timer IS NULL")) {
     const act = db.query<{ id: bigint; by: string | null; via: string | null }, [string]>("SELECT a.id, r.uid AS by, a.via FROM act a LEFT JOIN record r ON r.id = a.by WHERE a.uid = ?").get(id!)

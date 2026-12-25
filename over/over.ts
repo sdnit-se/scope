@@ -28,7 +28,7 @@ import { asked, hundredths, moment, number, rounded, same, tight, told, type Jso
 const HOUSE = ["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"]
 /** Columns whose place has another name, or that need more than their type says. What does it stands in `special`. */
 const ELSEWHERE: Record<string, string> = {
-  "company.kleer_said": "company_books.said", "address.ways_out": "way_out", "mailing.figures": "mailing_result", "mailing.counted": "mailing_result", "pass.used_at": "pass_used.at",
+  "company.kleer_said": "company_books.said", "connection.place": "sorting_place.place", "connection.checked_at": "sorting_place.checked_at", "address.ways_out": "way_out", "mailing.figures": "mailing_result", "mailing.counted": "mailing_result", "pass.used_at": "pass_used.at",
   "reply.recipient": "letter_all", "reply.copies": "letter_all", "reply.sender": "letter_all", "reply.sender_name": "letter_all", "reply.ended": "letter_all", "reply.known_as": "letter_all",
 }
 const NOWHERE: Record<string, string> = {
@@ -39,7 +39,9 @@ const NOWHERE: Record<string, string> = {
 }
 
 /** Records of a kind that comes along which do not: what they say is said elsewhere. That a letter arrived is a line beside it. */
-const APART: Record<string, string> = { report: "what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)" }
+// Those that a mailing still has to go to stand in its jobs, and get their line when it goes. One that has a line and no letter counts as having got it.
+const ALIVE = "SELECT id FROM mailing WHERE stopped_at IS NULL AND figures IS NULL"
+const APART: Record<string, string> = { mailed: `letter IS NULL AND held IS NULL AND trashed_at IS NULL AND mailing IN (${ALIVE})`, report: "what = 'sent' OR (what = 'delivered' AND letter IS NOT NULL)" }
 const all_of = (kind: string) => (APART[kind] ? `(SELECT * FROM "${kind}" WHERE NOT (${APART[kind]}))` : `"${kind}"`)
 
 /** What has to be so for a reason above to be true. Each asks for those of which it is not. */
@@ -48,7 +50,6 @@ const BELIEFS: [string, string, string][] = [
   ["report.what", "SELECT count(*)::text FROM report p JOIN letter l ON l.id = p.letter WHERE p.what = 'sent' AND l.sent_at IS NULL", "letters were sent, as Amazon says, and say nothing of it themselves"],
   ["entry.hides", "SELECT count(*)::text FROM entry WHERE hides IS NOT NULL", "menu entries hide something in the way that was before"],
   ["resting.area", "SELECT count(*)::text FROM resting", "areas are still done by the old program"],
-  ["mailing.goes_at", "SELECT count(*)::text FROM mailing WHERE stopped_at IS NULL AND figures IS NULL AND trashed_at IS NULL AND goes_at > now()", "mailings wait for their day, and have to be stopped first and planned again afterwards, since they are kept in another way"],
   ["call.answer", "SELECT count(*)::text FROM call WHERE began IS NOT NULL AND began::text = '{}' AND answer IS NULL AND due IS NOT NULL", "jobs have been begun outside and nobody knows how they ended, so somebody has to look first"],
 ]
 
@@ -464,16 +465,51 @@ if (tables.get("job")!.has("every")) {
   const round = insert("job", ["uid", "does", "input", "every", "due"])
   for (const [id, timer, due] of await ask(`SELECT DISTINCT ON (timer) t.id::text, t.timer, ${time("due")} FROM call t WHERE timer IS NOT NULL AND answer IS NULL AND due IS NOT NULL ORDER BY timer, t.due`)) if (rounds.has(timer!)) round.run(id, timer, "{}", timer, due)
 }
+/** What can wait here under the same name and with the same words. */
+const SAME_JOBS = ["form.sort", "gmail.end", "letter.send", "mail.fetch", "mail.find", "mail.send", "measuring.forget", "reply.send", "reports.clear", "reports.fetch", "sort.apply", "sort.names", "sort.read"]
+const MAILING_JOBS = ["mailing.draw", "mailing.fill", "mailing.send"], jobs_wrong: string[] = []
 const jobs = await ask(`SELECT t.id::text, t.via, t.role, t.cause::text, t.steps::text, ${time("due")}, t.tries::text, t.away::int::text, t.began::text, t.trouble, ${time("at")}, t.by::text FROM call t WHERE steps IS NOT NULL AND answer IS NULL AND timer IS NULL ORDER BY at, id`)
-if (jobs.length) {
-  const columns = tables.get("job")!, has = ["uid", "does", "input", "record", "act", "role", "due", "tries", "away", "began", "trouble"].filter((one) => columns.has(one)), job = insert("job", has)
-  let n = acts.length
-  for (const [uid, via, role, cause, steps, due, tries, away, began_, trouble, at, by] of jobs) {
-    const [one] = JSON.parse(steps!) as { do: string; with?: Record<string, Json> }[], about = Object.values(one.with ?? {}).find((id): id is string => typeof id === "string" && records.has(id))
-    let left_by = cause ? calls.get(cause)?.id : undefined
-    if (!left_by) { left_by = ++n; act_written({ id: n, at, by: member(by), via, acted: 0 }) }
-    const all: Record<string, unknown> = { uid, does: one.do, input: JSON.stringify(one.with ?? {}), record: about ? records.get(about)!.id : null, act: left_by, role, due, tries: Number(tries), away: Number(away), began: columns.get("began")?.type === "INTEGER" ? (began_ ? 1 : 0) : began_, trouble }
-    job.run(...(has.map((name) => all[name]) as never[]))
+const job_has = ["uid", "does", "input", "record", "act", "role", "due", "tries", "away", "began", "trouble"].filter((one) => tables.get("job")!.has(one)), job = insert("job", job_has)
+const waits = (all: Record<string, unknown>) => job.run(...(job_has.map((name) => all[name] ?? null) as never[]))
+let next_act = acts.length, waiting = 0
+/** The act of whoever left it, with whose rights it is done. */
+const left_by = (cause: string | null, at: string, by: string | null, via: string | null) => {
+  const act = cause ? calls.get(cause)?.id : undefined; if (act) return act
+  act_written({ id: ++next_act, at, by: member(by), via, acted: 0 }); return next_act
+}
+const mailings = new Map<string, { by: number; role: string | null; filled: string[]; due: string | null; trouble: string | null; tries: number }>()
+for (const [uid, via, role, cause, steps, due, tries, away, began_, trouble, at, by] of jobs) {
+  const [one, ...more] = JSON.parse(steps!) as { do: string; with?: Record<string, Json> }[]
+  if (MAILING_JOBS.includes(one.do) && began_ === null) {
+    // Today a mailing waits as a line for each and a job that draws them, here as jobs that say to whom. The first that wants to do something says when.
+    const mailing = (one.with!.mailing as string | undefined) ?? (await ask(`SELECT mailing::text FROM mailed WHERE letter = '${one.with!.letter}'`))[0]?.[0]
+    if (!mailing) { jobs_wrong.push(`${one.do} ${uid} waits, and leads to no mailing`); continue }
+    const it = mailings.get(mailing) ?? { by: left_by(cause, at!, by, via), role, filled: [], due: null, trouble: null, tries: 0 }
+    if (one.do === "mailing.fill") it.filled.push(...(one.with!.people as string[])); else if (due !== null && (it.due === null || due < it.due)) it.due = due
+    if (due === null) { it.trouble = trouble; it.tries = Number(tries) }
+    mailings.set(mailing, it); continue
+  }
+  if (more.length || !SAME_JOBS.includes(one.do)) jobs_wrong.push(`the job ${uid} waits to do ${[one, ...more].map((it) => it.do).join(" and ")}, which the new program does not know that way`)
+  const about = Object.values(one.with ?? {}).find((id): id is string => typeof id === "string" && records.has(id))
+  waits({ uid, does: one.do, input: JSON.stringify(one.with ?? {}), record: about ? records.get(about)!.id : null, act: left_by(cause, at!, by, via), role, due, tries: Number(tries), away: Number(away), began: tables.get("job")!.get("began")?.type === "INTEGER" ? (began_ ? 1 : 0) : began_, trouble }); waiting++
+}
+if (there.has("mailed")) {
+  // As fast as letters may leave: `pace` in letters/bulk.blood.
+  const [[pause]] = await ask("SELECT coalesce((SELECT value #>> '{}' FROM setting WHERE name = 'mail.pause' AND value IS NOT NULL), '0.1')"), slow = Number(pause), many = slow * 50 <= 30 ? 50 : Math.max(1, Math.floor(30 / slow))
+  for (const [mailing, goes_at] of await ask(`SELECT t.id::text, ${time("goes_at")} FROM mailing t WHERE id IN (${ALIVE}) ORDER BY id`)) {
+    const left = await ask(`SELECT c.person::text, lower(a.key) FROM mailed c JOIN address a ON a.id = c.address LEFT JOIN letter l ON l.id = c.letter WHERE c.mailing = '${mailing}' AND c.held IS NULL AND c.trashed_at IS NULL
+      AND (c.letter IS NULL OR l.sent_at IS NULL AND l.held IS NULL AND EXISTS (SELECT FROM call j WHERE j.steps -> 0 -> 'with' ->> 'letter' = c.letter::text AND j.answer IS NULL AND j.began IS NULL)) ORDER BY c.id`)
+    const it = mailings.get(mailing!)
+    if (it?.filled.length) left.push(...(await ask(`SELECT p.id::text, encode(sha256(convert_to(lower(btrim(p.email)), 'UTF8')), 'hex') FROM person p WHERE p.id IN (${[...new Set(it.filled)].map((one) => `'${one}'`).join(", ")}) AND p.email IS NOT NULL ORDER BY p.id`)))
+    const to = [...new Map(left.map(([person, key]) => [key!, { ...(person ? { person } : {}), key: key! }])).values()]
+    if (!to.length) continue
+    if (!it) { jobs_wrong.push(`the mailing ${mailing} still has to go to ${to.length}, and no job of it waits`); continue }
+    const from = it.due ?? goes_at!
+    for (let i = 0; i * many < to.length; i++) {
+      const at = new Date(Date.parse(from) + Math.round(i * slow * 1000 * many)).toISOString().replace("Z", "000Z"), hex = new Bun.CryptoHasher("sha256").update(`the part ${i} of ${mailing}`).digest("hex")
+      waits({ uid: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`, does: "mailing.send", input: JSON.stringify({ mailing, to: to.slice(i * many, (i + 1) * many) }), record: records.get(mailing!)!.id, act: it.by, role: it.role, due: it.due === null && it.trouble ? null : at, tries: it.tries, away: 0, trouble: it.trouble }); waiting++
+    }
+    step(`The mailing ${mailing} still goes to ${to.length}, from ${from} on`)
   }
 }
 
@@ -482,10 +518,12 @@ now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.
 const folder = flag("files"), PART = 1_048_576, bytes_wrong: string[] = []
-let bytes = 0, files = 0
-for (const [id, kind, size, all, sum] of await ask("SELECT p.id::text, r.kind, coalesce(f.size, c.size)::text, p.all_of_it::text, p.sum FROM (SELECT record AS id, sum(length(bytes)) AS all_of_it, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex') AS sum FROM part GROUP BY 1) p LEFT JOIN record r ON r.id = p.id LEFT JOIN file f ON f.id = p.id LEFT JOIN picture c ON c.id = p.id ORDER BY 1")) {
+let bytes = 0, files = 0, on_their_way = 0
+for (const [id, kind, size, under_way, all, sum] of await ask("SELECT p.id::text, r.kind, coalesce(f.size, c.size)::text, (f.id IS NOT NULL AND f.type IS NULL OR c.id IS NOT NULL AND c.size IS NULL)::text, p.all_of_it::text, p.sum FROM (SELECT record AS id, sum(length(bytes)) AS all_of_it, encode(sha256(string_agg(bytes, ''::bytea ORDER BY n)), 'hex') AS sum FROM part GROUP BY 1) p LEFT JOIN record r ON r.id = p.id LEFT JOIN file f ON f.id = p.id LEFT JOIN picture c ON c.id = p.id ORDER BY 1")) {
   if (!records.has(id!)) { bytes_wrong.push(`${all} bytes belong to ${id}, a ${kind} that does not come along`); continue }
-  // One without a size has never come whole, and the program throws it away after some days.
+  // One that was on its way when nobody could write any more does not go on, since the program looks at how a file begins while that part comes. It
+  // knows that something has come, so whoever sends it hears that not all has, and sends it again.
+  if (under_way === "true") { if (kind === "file" && tables.has("sent")) insert("sent", ["id", "parts"]).run(records.get(id!)!.id, "[0]"); on_their_way++; continue }
   if (size !== null && Number(size) !== Number(all)) bytes_wrong.push(`the ${kind} ${id} says that it has ${size} bytes, and ${all} are there`)
   files++; bytes += Number(all)
   if (!folder) continue
@@ -502,11 +540,12 @@ for (const [id, kind, size, all, sum] of await ask("SELECT p.id::text, r.kind, c
 }
 if (files && !folder) bytes_wrong.push(`${files} files with ${bytes} bytes stay behind, since nobody has said where they go: --files=FOLDER`)
 now.run("COMMIT")
-step(`${jobs.length} jobs, and ${files} files with ${(bytes / 1048576).toFixed(1)} MB${folder ? `, in ${folder}` : ""}`)
+step(`${waiting} jobs, and ${files} files with ${(bytes / 1048576).toFixed(1)} MB${folder ? `, in ${folder}` : ""}${on_their_way ? `. ${on_their_way} were on their way, and have to be sent again` : ""}`)
 
 // ── The proof ──
 
-const wrong: string[] = [...bytes_wrong, ...unread.map((name) => `the setting ${name} was filled in, and the new program has none of that name`)]
+const await_mail = there.has("setting") ? await ask("SELECT value #>> '{}' FROM setting WHERE name = 'mail' AND value IS NOT NULL") : []
+const wrong: string[] = [...jobs_wrong, ...bytes_wrong, ...unread.map((name) => `the setting ${name} was filled in, and the new program has none of that name`)]
 for (const [path, question, what] of BELIEFS) { const [table, column] = path.split("."); if (!there.get(table)?.has(column)) continue; const [[n]] = await ask(question); if (n !== "0") wrong.push(`${n} ${what}`) }
 const says = (what: string, there_: unknown, here: unknown) => { if (String(there_) !== String(here)) wrong.push(`${what}: ${there_} there and ${here} here`) }
 for (const one of now.query<{ table: string; rowid: number; parent: string }, []>("PRAGMA foreign_key_check").all().slice(0, 20)) wrong.push(`${one.table} ${one.rowid} leads to nothing in ${one.parent}`)
@@ -570,6 +609,10 @@ now.run("VACUUM"); now.close(); await old.close()
 { const all = openSync(making, "r+"); fsyncSync(all); closeSync(all) }
 step(`the file has ${(Bun.file(making).size / 1048576).toFixed(1)} MB`)
 for (const [path, why] of nowhere) if (process.argv.includes("--why")) console.log(`   left there: ${path}, since ${why}`)
+if (there.has("setting")) {
+  const [[mail]] = (await_mail.length ? await_mail : [[null]])
+  if (mail && !/^https:/.test(mail)) console.log("TO DO, or no letter leaves: the setting `mail` was an SMTP server. Here it is Amazon's door for the web, https://KEY@email.REGION.amazonaws.com, with that key's own secret, which cannot be had from the password for SMTP.")
+}
 if (rounded.length) console.log(`Not to the last digit, ${rounded.length} times: ${rounded.slice(0, 10).join("; ")}`)
 if (wrong.length) { console.log(`NOT WHOLE. ${wrong.length} things are otherwise:\n   ${wrong.slice(0, 40).join("\n   ")}\nIt stays ${making}`); process.exit(1) }
 renameSync(making, to)

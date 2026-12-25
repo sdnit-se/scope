@@ -76,7 +76,7 @@ async function moved(name: string, to: string): Promise<Ran> {
 const written = (file: string) => { const db = new Database(file, { readonly: true }), sum = new Bun.CryptoHasher("sha256"); for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all()) for (const row of db.query(`SELECT * FROM "${name}"`).iterate()) sum.update(JSON.stringify([name, row])); db.close(); return sum.digest("hex") }
 
 /** What the mover says itself, and whose it is to settle. */
-const KNOWN = [/mailings wait for their day/, ...(process.argv.includes("--as-far-as-it-goes") ? [/^ {3}(sorted|label)\b/, /LEFT BEHIND, as this is a trial/, /setting sorting was filled in/] : [])]
+const KNOWN: RegExp[] = [...(process.argv.includes("--as-far-as-it-goes") ? [/^ {3}(sorted|label)\b/, /LEFT BEHIND, as this is a trial/, /setting sorting was filled in/] : [])]
 const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
 
 // It takes some minutes to make the company, so it is kept for the next time.
@@ -117,7 +117,7 @@ try {
   {
     const sql = connect("old"), one = (uid: string, more: string) => sql.unsafe(`INSERT INTO call (id, via, ${more.split(" | ")[0]}) VALUES ('0a0b0c0d-0000-4000-8ccc-${uid.padStart(12, "0")}', 'Scope', ${more.split(" | ")[1]})`)
     await sql.unsafe("SET session_replication_role = replica")
-    await one("1", `steps, due | '[{"do":"logos.fetch","with":{}}]', now() + interval '3 days'`)
+    await one("1", `steps, due | '[{"do":"mail.find","with":{"note":"0a0b0c0d-0000-4000-800c-000000000002"}}]', now() + interval '3 days'`)
     await one("2", `steps, due, tries, trouble | '[{"do":"letter.send","with":{"letter":"0a0b0c0d-0000-4000-800c-000000000001"}}]', NULL, 8, 'It was refused.'`)
     // One that is done and wrote nothing, one of a website that has just been answered, and one of more than a week ago.
     await one("3", `asked, answer | NULL, '{"answers":[null]}'`)
