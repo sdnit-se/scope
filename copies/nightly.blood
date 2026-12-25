@@ -16,6 +16,11 @@ priv const LATER: i64 = 3_600_000
 priv const EVERY: i64 = 7 * DAY
 priv const LONGEST: i64 = 30 * DAY
 
+/// The last one that was begun, when one was whole, and when one was put back.
+priv const LAST: str = """
+    SELECT json_object('begun', max(begun), 'whole', (SELECT max(ended) FROM copy), 'tried', (SELECT max(tried) FROM copy), 'bytes', bytes, 'files', files, 'trouble', trouble) FROM copy
+    """
+
 priv const MADE: str = """
     CREATE TABLE IF NOT EXISTS copy (id INTEGER PRIMARY KEY, name TEXT NOT NULL, begun INTEGER NOT NULL, ended INTEGER, pages INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
       files INTEGER NOT NULL DEFAULT 0, tried INTEGER, trouble TEXT) STRICT
@@ -113,6 +118,11 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
             if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } }
             // Files that have gone since the moment that the company goes back to are there again before anybody asks for one.
             if words[0] == "files-back" && words.len() == 1 { return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, [])) } }
+            // How the program stands, and how it stands with its copies.
+            if words[0] == "look" && words.len() == 1 {
+                let (answer, made) = (rest(errand)?, host.Database.text(LAST, []) ?? .None)
+                return if answer.status == 200 { host.Answer { body: std.bytes.of_str("{\"scope\":${std.text.from_utf8_lossy(answer.body)},\"copy\":${made ?? "null"}}"), ..answer } } else { answer }
+            }
             if words[0] == "copy" && words.len() == 1 { return begun(true) catch { e => refused(e.said) } }
         },
         _ => (),

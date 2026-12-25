@@ -8,6 +8,7 @@
 //     ./deploy crm                  a new version. --address gives it another address of its own, and --also one more that leads there. When it does not answer, the one before comes back by itself
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
+//     ./deploy crm look             how it stands. Ends with 1 when somebody should see to something, and says what, so that a timer elsewhere can ask it
 //     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
 //     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
 //                                   to it, with a profile of the `aws` program that may do that
@@ -23,7 +24,8 @@
 //     ./deploy build                only builds, which another machine may do. What has not changed is not built again.
 //                                   With --screens the front end alone, and with --quick a program for looking at here, in a seventh of the time and three times as large
 //
-// With --gated it is a trial: nobody comes in without the address that is printed at the end or a link by `in`, which holds for as long as it says, and nothing leaves it.
+// With --gated it is a trial: nobody comes in without the address that is printed at the end or a link by `in`, which holds for as long as it says, and nothing leaves it unless it was
+// made with --world.
 // `./deploy crm shut` makes every such address and link void, and whoever has come by one is out. `./deploy crm anew` empties it. For trials too, --program puts another program there than Scope itself, such as cloud/prove, --main other JavaScript than cloud/main.js, and --beside one more file of it.
 //
 // What only a person can do: have an account, press "Allow" once (`cloud/node_modules/.bin/cf auth login`), and take the paid plan, 5 dollars a month, and R2
@@ -36,7 +38,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
+type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; world?: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -44,13 +46,13 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), another = told("also")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), world = has("world"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -200,7 +202,7 @@ if (!it) {
   // It is never put into the account that happens to be signed in.
   const all: { id: string; name: string }[] = await asked("accounts", "list"), one = all.find((one) => one.name === account)
   if (!one) stop(`Say which account it goes into, with --account and one of these: ${all.map((one) => `"${one.name}"`).join(", ")}`)
-  it = { name, account: one!.id, accountName: one!.name, address: address ?? "", ...(home?.account === one!.id && { here: `https://${name}.${home.zone}` }), jurisdiction: "eu", files: false, gated, ...(free && { free }), ...(profile && { profile }), secrets: { SCOPE_SECRET: process.env.SCOPE_SECRET || randomBytes(32).toString("hex"), ...(gated && { GATE: randomBytes(16).toString("hex") }) }, made: false }
+  it = { name, account: one!.id, accountName: one!.name, address: address ?? "", ...(home?.account === one!.id && { here: `https://${name}.${home.zone}` }), jurisdiction: "eu", files: false, gated, ...(gated && world && { world }), ...(free && { free }), ...(profile && { profile }), secrets: { SCOPE_SECRET: process.env.SCOPE_SECRET || randomBytes(32).toString("hex"), ...(gated && { GATE: randomBytes(16).toString("hex") }) }, made: false }
   if ((await asked("workers", "list")).some((one: { name: string }) => one.name === name)) stop(`There is something called ${name} in ${it.accountName} already, and this did not make it. Take another name.`)
   keep(it)
 } else if (account && account !== it.accountName) stop(`${name} lies in ${it.accountName}, and stays there.`)
@@ -270,6 +272,32 @@ if (what === "back") {
   await live(before!); say(`${name} is as it was before.`); process.exit()
 }
 if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
+if (what === "look") {
+  const ill: string[] = [], since = performance.now(), hours = (ms: number) => (Date.now() - ms) / 3_600_000, HOUR = 3_600_000
+  const door: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(20_000) }).then((r) => r.json(), (e) => ({ trouble: `${e}` })), took = Math.round(performance.now() - since)
+  if (!door.object || door.object !== door.revision) ill.push(door.trouble ?? `the door is ${door.revision} and the company ${door.object || "does not answer"}`)
+  const { scope, copy } = JSON.parse(await by_hand(["look"]).catch((e) => (ill.push(`the program does not answer: ${e.message}`), "{}")))
+  say(`${name} is ${door.revision}, in ${door.place}, and answers in ${took} ms`)
+  if (scope) {
+    say(`the database has ${(scope.bytes / 1e6).toFixed(0)} MB of the 10,000 that an object holds. Copies: ${copy?.whole ? `the last ${hours(copy.whole).toFixed(0)} hours ago, put back for a trial ${copy.tried ? `${(hours(copy.tried) / 24).toFixed(0)} days ago` : "never"}` : "none yet"}`)
+    if (scope.bytes > 8e9) ill.push("the database is nearly full")
+    if (scope.late) ill.push(`${scope.late} jobs should have begun more than ten minutes ago`)
+    if (scope.unsure.length) ill.push(`nobody knows whether these were done, so somebody has to look: ${scope.unsure.join(", ")}`)
+    if (scope.stopped.length && !(company.gated && !company.world)) ill.push(`these gave up and wait for somebody: ${scope.stopped.join(", ")}`)
+    if (company.files) { if (!copy?.whole || hours(copy.whole) > 26) ill.push("there is no copy of the last night"); if (copy?.trouble) ill.push(`the last copy: ${copy.trouble}`); if (copy?.whole && hours(copy.tried ?? copy.begun) > 8 * 24) ill.push("no copy has been put back for more than a week") }
+  }
+  if (company.files) { const all = [...(await listed("FILES")), ...(await listed("COPIES"))]; say(`R2 has ${megabytes(all)}`); if (all.reduce((sum, one) => sum + one.size, 0) > 9e9) ill.push("R2 has more than 9 GB, and over 10 it costs") }
+  // What Cloudflare itself has counted, which also sees an object that nobody asks and that never sleeps.
+  const counted: { data: { type: string; status: string; n: number }[] } | undefined = await cf("sql", "query", `SELECT invocationType AS type, status, sum(sampleInterval) AS n FROM events.durableObjectsInvocations WHERE scriptName = '${name}' GROUP BY type, status`, "--time-since", new Date(Date.now() - HOUR).toISOString().slice(0, 19) + "Z").then(JSON.parse).catch(() => undefined)
+  if (counted) {
+    const many = (holds: (one: { type: string; status: string }) => boolean) => counted.data.filter(holds).reduce((sum, one) => sum + Number(one.n), 0), alarms = many((one) => one.type === "alarm"), asks = many((one) => one.type !== "alarm"), broke = many((one) => one.status !== "success")
+    say(`in the last hour it was asked ${asks} times and woke by itself ${alarms} times`)
+    if (alarms > 600) ill.push(`it wakes itself all the time: ${alarms} times in an hour`)
+    if (broke) ill.push(`${broke} calls broke off in the last hour`)
+  }
+  for (const one of ill) say(`SEE TO IT: ${one}`)
+  process.exit(ill.length ? 1 : 0)
+}
 if (what === "copies") { for (const { name, size } of await copies()) console.log(`${name}  ${size}`); process.exit() }
 if (what === "copy") { say(`${await by_hand(["copy"])} is made.`); process.exit() }
 if (what === "in") {

@@ -17,6 +17,8 @@ export type Place = {
   files?: boolean
   /** Whether it is a trial: nobody comes in without the word in `GATE`, and nothing leaves it, no letter and no question to anybody's server. */
   gated?: boolean
+  /** A trial of the world itself, from which things do leave. */
+  world?: boolean
   /** Whether the account has Cloudflare's free plan, which gives no more time than it gives everybody. */
   free?: boolean
   /** What the object is called. It stands for good where it first came to be, so it is chosen among several. */
@@ -42,7 +44,7 @@ const HEADERS = `/*
 /** A number of its own for each limit, since those of one account that have the same number count together. */
 const numbered = (name: string, n: number) => `${(Number(BigInt(Bun.hash(name)) % 100_000_000n) + 1) * 10 + n}`
 
-export const worker = ({ name, address, also = [], through, jurisdiction, files = true, gated, free, abroad, object, held, vars = {} }: Place, revision: string) => {
+export const worker = ({ name, address, also = [], through, jurisdiction, files = true, gated, world, free, abroad, object, held, vars = {} }: Place, revision: string) => {
   const names = [address, ...also].map((one) => new URL(one).hostname), theirs = through?.names ?? [], domains = names.filter((one) => !one.endsWith(".workers.dev") && !theirs.includes(one)), text = (value: string) => ({ type: "text", value })
   const limit = (n: number, limit: number) => ({ type: "rate-limit", namespace: numbered(name, n), simple: { limit, period: 10 } })
   const bucket = (what: string) => ({ type: "r2", name: `${name}-${what}`, ...(jurisdiction && { jurisdiction }) })
@@ -56,7 +58,7 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
       EACH: limit(1, 3_000),
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
-      SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries({ ...(gated && { SCOPE_OUTSIDE: "nowhere" }), ...vars }).map(([key, value]) => [key, text(value)])),
+      SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries({ ...(gated && !world && { SCOPE_OUTSIDE: "nowhere" }), ...vars }).map(([key, value]) => [key, text(value)])),
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }), ...(abroad && { ABROAD: text(abroad), ABROAD_SECRET: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },

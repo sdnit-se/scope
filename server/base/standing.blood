@@ -273,8 +273,18 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
         "restored" if words.len() == 1 => restored(book, comes)?,
         "anew" if words.len() == 1 => made_anew(book)?,
         "backup" if words.len() == 2 => backed_up(words[1])?,
-        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, in EMAIL, settle, anew, types, backup BYTES, erased, or restored < WHAT ERASED SAID."),
+        "look" if words.len() == 1 => looked()?,
+        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, in EMAIL, settle, anew, look, types, backup BYTES, erased, or restored < WHAT ERASED SAID."),
     }
+}
+
+/// How it stands, for whoever watches over it from outside. It is figures and the names of operations, and says nothing of anybody.
+priv fn looked() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT json_object('bytes', ${Db.size()}, 'late', count(*) FILTER (WHERE state = 'waiting' AND due < ${moment_after(Db.now(), "-10 minutes")}),
+          'unsure', json_group_array(DISTINCT does) FILTER (WHERE state = 'unsure'), 'stopped', json_group_array(DISTINCT does) FILTER (WHERE state = 'stopped'))
+        FROM (SELECT does, due, ${sql.frag(JOB_STATE)} AS state FROM job)
+        """)?
 }
 
 /// Makes a key for a role, or a session for a colleague, and gives it once. It is how somebody with the database gets in the first time.
