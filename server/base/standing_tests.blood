@@ -1,0 +1,138 @@
+/// All of Scope as whoever carries it asks it, one errand at a time: what an open window hears of it, and when it is
+/// hung up on.
+namespace scope
+
+/// What the windows have heard since somebody last asked.
+priv service Window { fn heard() -> str; }
+
+pub layer Windows.Heard: host.Windows, Window {
+    let all: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+
+    fn tell(what: str) { all.with({ mut a => a.push(what.clone()) }) }
+    fn hang_up() { all.with({ mut a => a.push("bye") }) }
+    fn heard() -> str { std.text.join(all.with({ mut a => std.mem.take(mut a) }), "|") }
+}
+
+pub layer Kept.Trial: host.Kept {
+    let box: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn kept() -> u64 { box.load(.Acquire) }
+    fn keep(number: u64) { box.store(number, .Release) }
+}
+
+pub layer Settings.Trial: host.Settings {
+    fn setting(name: str) -> Option<str> {
+        match name { "SCOPE_SECRET" => .Some(WORD.word.clone()), "SCOPE_OUTSIDE" => .Some("nowhere"), _ => .None }
+    }
+}
+
+pub layer Web.Nobody: host.Web {
+    fn ask(_request: host.Request) -> host.Response fails { host.Lost } { fail host.Lost.Before }
+    fn rest(_milliseconds: u64) {}
+}
+
+pub layer Alarm.Silent: host.Alarm {
+    fn at(_moment: i64) {}
+    fn never() {}
+}
+
+priv bundle Whole = { Windows.Heard, Kept.Trial, Settings.Trial, Web.Nobody, Alarm.Silent }
+
+/// One errand, begun and ended as its carrier does it.
+priv fn carried(what: host.What) -> host.Answer
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    let _ = (try sqlite.Around.begins()).is_ok()
+    let answer = answered(host.Errand { what: what.clone() })
+    let _ = (try sqlite.Around.ends(!(answer.end is .Goes | .Again(_)))).is_ok()
+    answer
+}
+
+/// What somebody is answered who comes to an address with this line in the header.
+priv fn comes_to(what: str, head: str, body: str = "") -> (u16, str)
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    let answer = carried(.Asked { head: "$what HTTP/1.1\r\nHost: x\r\n$head\r\n\r\n", body: std.bytes.of_str(body) })
+    (answer.status, std.text.from_utf8_lossy(answer.body))
+}
+
+/// The same for whoever has something done.
+priv fn has_done<I: std.Json>(head: str, does: str, input: I, preview: bool = false) -> (u16, str)
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    comes_to("POST /do", head, std.json.encode(Call { steps: [step(does, input)], preview }))
+}
+
+/// Olga's session, as somebody gets it who has the word that Scope was put here with.
+priv fn her_session() -> str
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    let said = carried(.Commanded { words: ["in", "olga@example.test"], comes: "" }).body
+    "Cookie: $SESSION=${std.text.from_utf8_lossy(said)}"
+}
+
+test "an open window hears which kinds were touched, and is hung up on when somebody is shut out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole } {
+            let me = her_session()
+            assert Window.heard() == "" && has_done("", "me", Nothing {}).0 == 401
+            let (company, bo, role) = (
+                uuid("11111111-1111-4111-8111-111111111111")?, uuid("22222222-2222-4222-8222-222222222222")?,
+                uuid("33333333-3333-4333-8333-333333333333")?
+            )
+            // Whoever only looks, tries or is refused changes nothing for anybody.
+            let fjall = these_changes([Change.make("company", company, [to("name", "Fjäll")])])
+            assert has_done(me, "change", fjall, true).0 == 200 && has_done(me, "find", asking("company", "{}")).0 == 200
+            let wrong = these_changes([Change.make("company", company, [to("nothing", "Fjäll")])])
+            assert has_done(me, "change", wrong).0 == 400 && Window.heard() == ""
+            assert has_done(me, "change", fjall).0 == 200 && Window.heard() == "company"
+            // Somebody new shuts nobody out.
+            let new = these_changes([
+                Change.make("member", bo, [to("given", "Bo"), to("email", "bo@example.test")]),
+                Change.make("holds", role, [to("member", bo), to("role", "seller")]),
+            ])
+            assert has_done(me, "change", new).0 == 200 && Window.heard() == "member holds"
+            // A page that comes back is told what it has missed, or to ask for everything again.
+            let missed = comes_to("GET /live?ago=5000", me)
+            assert missed.0 == 101 && ["company", "holds", "member"].all({ kind => missed.1.split(" ").contains(kind) })
+            assert comes_to("GET /live?ago=86400000", me).1 == "*" && comes_to("GET /live?ago=5000", "").0 == 401
+            let taken = these_changes([Change { kind: "holds", id: .Some(role), trash: .Some(true) }])
+            assert has_done(me, "change", taken).0 == 200 && Window.heard() == "bye"
+            assert comes_to("POST /auth/out", me).0 == 200 && Window.heard() == "bye"
+            assert comes_to("GET /live", me).0 == 401
+        }
+    }
+}
+
+test "what a door has written stays, although it answers that something is wrong" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole } {
+            let agent = "{\"client_name\":\"Claude\",\"redirect_uris\":[\"http://localhost/x\"]}"
+            let client = at(json_of(comes_to("POST /oauth/register", "", agent).1), "client_id")
+            let proof = "p".repeat(43)
+            let yes = has_done(her_session(), "agent.let", scope.agents.AgentLet {
+                client_id: client.clone(), redirect_uri: "http://localhost/x", code_challenge_method: "S256",
+                code_challenge: std.enc.base64_str(host.Crypto.digest(.Sha256, proof), .UrlNoPad),
+            })
+            let code = query_of(at(json_of(yes.1), "answers.0.to"), "code")
+            let form = "grant_type=authorization_code&code=$code&client_id=$client&code_verifier=$proof"
+            let token = at(json_of(comes_to("POST /oauth/token", "", form).1), "access_token")
+            let its = "Authorization: Bearer $token"
+            assert has_done(its, "me", Nothing {}).0 == 200
+            // Whoever comes with the code once more is refused, and the token that it had given ends.
+            assert comes_to("POST /oauth/token", "", form).0 == 400 && has_done(its, "me", Nothing {}).0 == 401
+        }
+    }
+}

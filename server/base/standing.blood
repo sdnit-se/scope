@@ -20,7 +20,7 @@ pub fn answered(errand: host.Errand) -> host.Answer
 }
 
 priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
-    needs { host.Database, host.Crypto, host.Alarm, host.Web, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
 {
     if errand.what is .Ready { return host.Answer {} }
     // The types are read from the book alone, so that they can be written where there is no database.
@@ -32,7 +32,13 @@ priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
     it.memory = memory.into_inner()
     // What brought the database up goes with an errand that is refused, so the next one has to begin again.
     if begins && answer.end is .Goes | .Again { it.begun = false }
+    if !(answer.end is .Goes | .Again) { windows_told(it.memory) }
     answer
+}
+
+/// Those that are open hear which kinds were touched, or are hung up on, come again and are asked who they are.
+priv fn windows_told(k: Memory) needs { host.Windows } {
+    if k.shuts { host.Windows.hang_up() } else if !k.touched.is_empty() { host.Windows.tell(std.text.join(k.touched, " ")) }
 }
 
 /// The book that this program is, the same for whoever starts it. No area looks at an address or a setting while it only writes itself down.
@@ -247,7 +253,7 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
         "settle" if words.len() == 1 => "The database is this release's.",
         "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
         "in" if words.len() == 2 => {
-            let member = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE m.email = ${words[1].lower()} AND m.left_at IS NULL")?
+            let member = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${words[1].lower()} AND m.left_at IS NULL")?
             if member.is_empty() { fail Refusal.new(.Unknown, "Nobody who works here has the address ${words[1]}.") }
             way_in(book, [to("member", member)])?
         },

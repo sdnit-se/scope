@@ -19,6 +19,8 @@ priv service Db {
     fn writes() -> u64;
     /// How many bytes all of it takes.
     fn size() -> u64;
+    /// This call has written something of these kinds, and somebody who is let in now may be out after it. The windows that are open hear of it when it stays.
+    fn touches(kinds: Vec<str>, shuts: bool);
     /// What there is and who may do what, as the book has it and as this company has changed it, and what of it somebody sees.
     fn shape() -> Option<Shape>;
     fn keep_shape(shape: Shape);
@@ -39,7 +41,9 @@ priv service Db {
 priv enum Ending { Stays, Goes, Again(Vec<Unput>) }
 
 /// What a program keeps for as long as it stands.
-pub struct Memory { priv last: i64 = 0, priv changed: bool = false, priv shape: Option<Shape> = .None, priv seen: Map<str, Vec<Kind>> = Map.new(), priv places: Vec<AFieldHere> = [], priv calls: Vec<Calls> = [], priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays }
+pub struct Memory { priv last: i64 = 0, priv changed: bool = false, priv shape: Option<Shape> = .None, priv seen: Map<str, Vec<Kind>> = Map.new(), priv places: Vec<AFieldHere> = [], priv calls: Vec<Calls> = [], priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays,
+    priv touched: Vec<str> = [], priv shuts: bool = false,
+}
 
 pub fn Memory.empty() -> Memory { Memory {} }
 
@@ -53,6 +57,7 @@ pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, s
     fn now() -> str { moment_text(memory.with({ k => k.last })) }
     fn writes() -> u64 { memory.with({ k => k.writes }) }
     fn size() -> u64 { host.Database.size() }
+    fn touches(kinds: Vec<str>, shuts: bool) { memory.with({ mut k => touch(mut k, kinds, shuts) }) }
     fn shape() -> Option<Shape> { memory.with({ k => k.shape.clone() }) }
     fn keep_shape(shape: Shape) { memory.with({ mut k => k.shape = .Some(shape.clone()) }) }
     fn seen(who: str) -> Option<Vec<str>> { memory.with({ k => names_seen(k, who) }) }
@@ -91,8 +96,15 @@ priv fn call_begun(memory: std.sync.Mutex<Memory>, now: i64, knows: Vec<Unput>) 
         k.last = std.num.max(now, k.last + 1)
         k.knows = knows.clone()
         k.ending = .Stays
+        k.touched = []
+        k.shuts = false
         if std.mem.replace(mut k.changed, false) { k.shape = .None; k.seen = Map.new() }
     } })
+}
+
+priv fn touch(mut k: Memory, kinds: Vec<str>, shuts: bool) {
+    for kind in kinds { if !k.touched.contains(kind) { k.touched.push(kind.clone()) } }
+    k.shuts = k.shuts || shuts
 }
 
 priv fn see(mut k: Memory, who: str, kinds: Vec<Kind>) {

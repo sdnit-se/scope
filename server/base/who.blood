@@ -84,3 +84,14 @@ priv fn still(by: Actor, job: bool) -> Actor needs { Db } fails { Refusal } {
     if job && by.member is .Some(id) { return Actor { narrow: by.narrow.clone(), ..colleague(id, by.via ?? "")? } }
     by.clone()
 }
+
+/// Whether somebody who is let in now may be out after this, or see less: a way in that has ended, a colleague who is gone, a role or a right that was
+/// changed or taken away. What is new shuts nobody out.
+priv fn shuts_out(line: Done) -> bool {
+    match line.kind {
+        "pass" => !line.is_new() && ["ends_at", "role", "trashed_at"].any({ field => line.touched(field) }),
+        "member" => ["left_at", "trashed_at", "erased"].any({ field => line.touched(field) }),
+        "holds" | "role" | "rights" => !line.is_new(),
+        _ => false,
+    }
+}

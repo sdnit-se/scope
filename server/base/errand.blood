@@ -83,7 +83,7 @@ priv fn first_of(book: Book, errand: Errand, mut said: Said) -> First needs { Db
         .Listen { head } => {
             // A browser opens this line for any page that asks, cookie and all, so the page has to be ours, as for what writes.
             let _ = caller(book, head, "POST")?
-            .Replied(Reply { status: 101, ..ok("") })
+            .Replied(Reply { status: 101, ..ok(touched_since(head)?) })
         },
         .Visit { does, method, names, query, head, body } => {
             said.what = does.clone()
@@ -147,3 +147,20 @@ priv fn session_in(head: str, plain: bool) -> Option<str> { cookie_in(head, SESS
 
 /// Whoever comes to a door may be somebody we know, and need not be.
 priv fn visitor(book: Book, head: str, method: str, does: str) -> Actor needs { Db, Vault } { caller(book, head, method) catch { Refusal { .. } => Actor.nobody(does) } }
+
+/// Longer ago than this a page had better ask for everything again than be told what has been touched since: ten minutes.
+priv const AGO: i64 = 600_000
+
+/// The kinds that were touched while a page did not hear, which says how many milliseconds that was: `/live?ago=1500`. It is the first that it is told.
+priv fn touched_since(head: str) -> str needs { Db } fails { Refusal } {
+    let query = head.lines()[0].split(" ")[1].split("?")
+    if query.len() < 2 { return "" }
+    let ago = std.num.parse_i64(std.url.query_param(query[1], "ago") ?? "") ?? AGO + 1
+    if ago > AGO || ago < 0 { return "*" }
+    // A line is there a moment after its page began to count.
+    let since = moment_after(Db.now(), "-${ago / 1000 + 1} seconds")
+    Db.ask(sql"""
+        SELECT group_concat(kind, ' ') FROM (SELECT r.kind FROM act a JOIN change c ON c.act = a.id JOIN record r ON r.id = c.record WHERE a.at > $since
+          UNION SELECT e.kind FROM act a JOIN erased e ON e.act = a.id WHERE a.at > $since)
+        """)?
+}
