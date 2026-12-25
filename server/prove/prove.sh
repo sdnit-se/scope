@@ -23,7 +23,7 @@ if [ "${GITHUB_REF:-}" = refs/heads/main ]; then ./try blood build scope.main -o
 case "a slow world, an upgrade while people work" in *"${1:-}"*)
   mkdir "$WORK/later"; cp -R --reflink=auto try workspace.blood package.lock blood-lint.json move server stand "$WORK/later"
   stores=$(./try stores) later=$("$WORK/later/try" stores)
-  if [ -e "$stores/scope" ]; then mkdir -p "$later"; cp -R --reflink=auto "$stores"/{of,scope} "$later"; fi
+  if [ -e "$stores/builds" ]; then mkdir -p "$later"; cp -R --reflink=auto "$stores"/builds{,.of} "$later"; fi
   ( cd "$WORK/later"; git init -q; cp server/prove/next.txt server/next.blood
     sed -i 's|^    b.area("ground", ground)?|&\n    b.area("next", next_release)?|' server/main.blood
     sed -i 's|"Street", .Text|"Street and number", .Text|' server/customers/customers.blood

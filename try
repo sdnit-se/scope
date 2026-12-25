@@ -130,41 +130,56 @@ tried() {
 program() {
   local bad=0
   if [ "$1" = move ]; then for_move; fi
-  store "$1" # `lint` moves its point on.
-  if [ -n "${TRIALS:-}" ]; then "${moved[@]}" blood test --slowest 6 "$1"; return; fi
-  blood lint "$1" & # That also checks what no test reaches, such as `main`.
-  blood test --slowest 6 "$1" || bad=1
+  if [ -n "${TRIALS:-}" ]; then tests --slowest 6 "$1"; return; fi
+  ( store builds; blood lint "$1" ) & # That also checks what no test reaches, such as `main`.
+  tests --slowest 6 "$1" || bad=1
   wait $! || bad=1
   return $bad
 }
 
-# Blood goes on only from what it did last in a store, so each thing that is asked has a store of its own, and those that ask different things go
-# side by side. It refuses one inside the worktree, so they lie beside each other in ~/.cache/scope-stores, and go when their worktree has gone.
+# What Blood has worked out lies in two stores for each worktree, one for the tests and one for all else, since what a build accepts would take the ground
+# from under a test that runs. Blood refuses a store inside the worktree, so they lie in ~/.cache/scope-stores and go with it. A new worktree begins with
+# a copy of what another had.
 store() {
-  local one where; export BLOOD_DB=$stores/$1; mkdir -p "$stores"; exec 8>"$stores.lock"; flock 8
-  # In a store of another Blood or of other packages it begins again in every run.
-  if ! cat package.lock - <<< "$version" | cmp --quiet - "$stores/of"; then rm -rf "$stores"; mkdir "$stores"; cat package.lock - <<< "$version" > "$stores/of"; fi
-  echo "$PWD" > "$stores/worktree"; exec 8>&-
-  for one in "${stores%/*}"/*/worktree; do if read -r where 2>/dev/null < "$one" && [ ! -d "$where" ]; then rm -rf "${one%/*}"{,.lock} || true; fi; done
-  exec 9>"$BLOOD_DB.lock"; flock -n 9 || { echo "The same is under way in this worktree already ($1), and this waits for it." >&2; flock 9; }
-  rm -rf .blood/stores # where they lay up to Blood 0.0.22
+  local one where of; export BLOOD_DB=$stores/$1; mkdir -p "$stores"
+  for one in "${stores%/*}"/*/worktree; do if read -r where 2>/dev/null < "$one" && [ ! -d "$where" ]; then rm -rf "${one%/*}" || true; fi; done
+  exec 9>"$BLOOD_DB.lock"; flock -n 9 || { echo "Something else that needs the same is under way in this worktree, and this waits for it." >&2; flock 9; }
+  echo "$PWD" > "$stores/worktree"
+  # In a store of another Blood or of other packages it would begin again in every run.
+  of=$(cat package.lock workspace.blood - <<< "$version" | sha1sum | cut -c1-12) first=$built/$1-$of.tar
+  if [ "$(cat "$BLOOD_DB.of" 2>/dev/null)" != "$of" ]; then
+    rm -rf "$BLOOD_DB" "$BLOOD_DB.at"; if [ -e "$first" ]; then touch "$first"; tar -xf "$first" -C "$stores"; fi
+    echo "$of" > "$BLOOD_DB.of"
+  fi
+  # What it has compiled piles up with each change, and most of that lies in ~/.cache/blood too.
+  if [ -d "$BLOOD_DB/k2-objects" ] && [ "$(du -sm "$BLOOD_DB/k2-objects" | cut -f1)" -gt 800 ]; then rm -rf "$BLOOD_DB"/k2-objects/{object_receipt,o*.o}; fi
   blood pkg fetch > /dev/null
 }
 
-# Tests go on from the last check of everything in their store and do not move it on, and Blood keeps what it has worked out for them only when that
-# check was of the files as they are. So their store begins as a copy of one where everything has just been checked, and does so again when much has
-# been written since, as after taking in main. A new worktree has that one from another.
-checked_store() {
-  store "$1"; local all=$stores from; from=$built/whole-$(tr -dc a-z0-9 <<< "$version").tar
-  if [ -e "$BLOOD_DB.began" ] && [ "$(find server move stand -name '*.blood' ! -name '*_tests.blood' -cnewer "$BLOOD_DB.began" | wc -l)" -le 5 ]; then return; fi
-  touch "$BLOOD_DB.began"; exec 8>"$all/whole.lock"; flock 8
-  [ -e "$all/whole" ] || [ ! -e "$from" ] || tar -xf "$from" -C "$all"
-  # What does not hold is said by whatever was asked, if that is any of it.
-  if blood --db "$all/whole" check &> "$all/said" && [ -z "$(find "$from" -mmin -60 2>/dev/null)" ]; then tar -cf "$from.$$" -C "$all" whole; mv "$from.$$" "$from"; fi
-  rm -rf "$BLOOD_DB"; cp -r "$all/whole" "$BLOOD_DB"; exec 8>&-
-  # Each is some hundred megabytes, so only those stay that were asked for last.
-  ls -t "$all"/*.lock | tail -n +9 | while read -r one; do rm -rf "${one%.lock}"*; done
+# Tests go on from what was accepted last and work out what has changed since, each time anew, which is quick while it is little. So when it has become
+# much, as after taking in main, the whole is checked and accepted once more. That makes the next test work out everything, so it is not done sooner.
+tests() {
+  local now much='' bad=0; store tests
+  now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
+  if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
+    # What does not hold is said by the test itself, if it is any of it, and is not looked for again each time.
+    echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+  fi
+  # With 1 it also gets ready the tests that stand beside these.
+  BLOOD_TEST_COHORT=${much:+1} "${moved[@]}" blood test "$@" || bad=$?
+  # Without this file, which Blood only writes for a test that runs alone, 0.0.23 trusts nothing here once more has been accepted.
+  if [ -d "$BLOOD_DB/k2-tests/bundle" ]; then [ -e "$BLOOD_DB/k2-tests/bundle/HEAD" ] || : > "$BLOOD_DB/k2-tests/bundle/HEAD"; fi
+  if [ -n "$much" ] && [ $bad = 0 ]; then keep tests || true; fi
+  return $bad
 }
+
+# For the next worktree. Machine code is left out, as Blood finds it in ~/.cache/blood, but for what it made of C, which it keeps nowhere else.
+keep() (
+  cd "$stores"
+  { find "$1" -path "$1/test-runs" -prune -o -path "$1/k2-objects/*" ! -name '*.o.rcpt' -prune -o -type f -print; echo "$1.at"
+    for one in "$1"/k2-objects/*.o.rcpt; do if [ -e "$one" ]; then echo "${one%.rcpt}"; fi; done; } > "$1.files"
+  tar -cf "$first.$$" -T "$1.files" && mv "$first.$$" "$first"
+)
 
 if [ "${1:-}" = postgres ]; then postgres "${2:-19}"; exit; fi
 if [ "${1:-}" = stores ]; then echo "$stores"; exit; fi
@@ -193,7 +208,7 @@ case "${1:-}" in
   "") for one in */package.blood; do ./try "${one%/*}"; done ;;
   program)
     entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); as_it_is() { echo "$built/$2-$(made_of "$2/*.blood" $([ "$2" != own ] || echo 'server/*.blood' 'sqlite/*' 'cloud/host/*.blood') ':!*_tests.blood')"; }; one=$(as_it_is "$@")
-    if [ ! -e "$one" ]; then store "${entry%.main}"; fi
+    if [ ! -e "$one" ]; then store builds; fi
     if [ ! -e "$one" ]; then
       blood build --dev "$entry" -o "$one.$$"
       # Somebody may have gone on writing meanwhile.
@@ -205,15 +220,15 @@ case "${1:-}" in
     program=${2:-.blood/types}; mkdir -p .blood; [ $# = 2 ] || ./try program own "$program"
     "$program" types > "$types.$$"; mv "$types.$$" "$types"; cp "$types" server/client/scope.ts
     find "$kept/types" -type f -mtime +3 -delete ;;
-  blood) store "$(grep -oE '[a-z]+\.main' <<< "$*" | head -1 | cut -d. -f1 | grep . || echo any)"; exec "$@" ;;
+  blood) store builds; exec "$@" ;;
   beside) for_move; "${@:2}" ;;
   *)
     if [[ $1 = */* ]] && [ ! -e "$1" ]; then echo "There is no $1." >&2; exit 1; fi
     if [[ $1 = move/* ]]; then for_move; fi
     if [ $# = 1 ] && [ -e "$1/package.blood" ]; then tried "$1"; exit; fi
-    folder=$1; if [ -f "$1" ]; then folder=${1%/*}; fi; if [ $# != 1 ] || [ -f "$1" ]; then folder+=-some; fi; checked_store "${folder//\//-}"
     if [ $# = 1 ] && [ -d "$1" ]; then
-      rights=(); if [[ $1 = server/* && $1 != server/base* ]]; then rights=(server/base/rights_tests.blood); fi # Each area says there what the roles may do.
-      "${moved[@]}" blood test "$1" "${rights[@]}"; echo "These were the tests in $1. ./try ${1%%/*} runs all that may have changed, and so does the pipeline."
-    else "${moved[@]}" blood test "$@"; fi ;;
+      # Each area says in this one what the roles may do.
+      rights=server/base/rights_tests.blood; if [[ $1 != server/* || $1 = server/base* ]] || grep -q "\"$rights\"" server/package.blood; then rights=; fi
+      tests "$1" ${rights:+"$rights"}; echo "These were the tests in $1. ./try ${1%%/*} runs all that may have changed, and so does the pipeline."
+    else tests "$@"; fi ;;
 esac
