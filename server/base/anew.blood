@@ -15,6 +15,7 @@ priv fn next_of(kind: str, after: i64) -> Vec<Numbered> needs { Db } fails { Ref
 }
 
 priv fn made_anew(book: Book) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    laid_for_words()?
     shape_changed()?
     let kinds: Vec<str> = [kind.name.clone() for kind in whole_shape()?.kinds]
     let count: u64 = 0
@@ -40,6 +41,17 @@ priv fn names_anew(name: str) -> u64 needs { Db } fails { Refusal } {
             count += 1
             if reads.is_empty() { continue }
             named_now(name, one.id, called_by(decoded(json_of_row(kind, from, uuid(one.uid)?)?)?, reads))?
+        }
+    }
+}
+
+/// Neither Cloudflare nor a copy takes along those tables by which SQLite searches, and without them nothing can be
+/// written that is ever searched for.
+priv fn laid_for_words() needs { Db } fails { Refusal } {
+    for one in statements(FLOOR) {
+        if !one.starts_with("CREATE VIRTUAL TABLE ") { continue }
+        if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = ${one.split(" ")[3]}")?.is_empty() {
+            let _ = Db.ask(sql.frag(one))?
         }
     }
 }

@@ -38,12 +38,10 @@ test "what is worked out is the same when it is made again from nothing" {
                 for text in ["UPDATE record SET name = NULL", "DELETE FROM latest", "DELETE FROM person_email"] {
                     let _ = Db.ask(sql.frag(text))?
                 }
-                for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM record")?)? {
-                    let _ = Db.ask(sql"DELETE FROM search WHERE rowid = $one")?
-                    let _ = Db.ask(sql"DELETE FROM search_long WHERE rowid = $one")?
-                }
+                // A copy has no tables to search in, since SQLite makes them of others that nobody may write.
+                for text in ["DROP TABLE search", "DROP TABLE search_long"] { let _ = Db.ask(sql.frag(text))? }
             } })?
-            assert !what_is_beside()?.contains("Bygg") && !finds_words(olga, "taket")?.contains("$note")
+            assert !what_is_beside()?.contains("Bygg") && (try finds_words(olga, "taket")).is_err()
             // One that has come over from elsewhere says so, and then it is done before anybody is let in, and once.
             let _ = Db.ask(sql"INSERT INTO self (name, value) VALUES ('unmade', '1')")?
             let _ = as_a_call({ => try { settled_with(whole_book()?, itself()?, WORD.names)? } })?
