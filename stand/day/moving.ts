@@ -7,7 +7,7 @@
 //     ./start company anew -- stand/day/moving.ts --times=50 --only=sorted    the ways that have this in their name
 //     ./start company anew -- stand/day/moving.ts --browser=webkit       in Safari, or `firefox`: see front/browser.ts
 import type { BrowserContext, Page } from "playwright-core"
-import { launch, settle } from "../../front/browser.ts"
+import { comes_in, launch, settle } from "../../front/browser.ts"
 import { apart } from "./apart.ts"
 import { blind, wait } from "./hands.ts"
 
@@ -57,7 +57,7 @@ const today = new Date().toISOString().slice(0, 10)
 /** Somebody's own browser, in which they are signed in, and what they do without its page. */
 async function enters(who: string) {
   const context = await browser.newContext({ baseURL: origin, locale: "sv-SE", timezoneId: "Europe/Stockholm", viewport: { width: 1440, height: 900 } })
-  await context.request.get(`${process.env.CONTROL}/in?pass=start-${who}&to=/`, { maxRedirects: 0 })
+  await context.request.get(comes_in(who), { maxRedirects: 0 })
   const act: Act = async (name, input) => {
     const said = await (await context.request.post("/do", { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] }, headers: { origin } })).json()
     if (!said.answers) throw new Error(JSON.stringify(said))

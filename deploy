@@ -13,7 +13,8 @@
 //                                   was sealed with goes along as SCOPE_SECRET. What was there before stays beside it, and does nothing any more
 //     ./deploy crm do WORDS         what `scope WORDS` does on a server of one's own, such as: do key Kim owner
 //     ./deploy crm --here 8800      the same thing on this machine, with nobody's account, at http://localhost:8800
-//     ./deploy build                only builds, which another machine may do. What has not changed is not built again
+//     ./deploy build                only builds, which another machine may do. What has not changed is not built again.
+//                                   With --screens the front end alone, and with --quick a program for looking at here, in a seventh of the time and three times as large
 //
 // With --gated it is a trial: nobody comes in without the address that is printed at the end or a link by `in`, which holds for as long as it says, and nothing leaves it.
 // `./deploy crm shut` makes every such address and link void, and whoever has come by one is out. `./deploy crm anew` empties it. For trials too, --program puts another program there than Scope itself, such as cloud/prove, --main other JavaScript than cloud/main.js, and --beside one more file of it.
@@ -36,7 +37,7 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), free = has("free"), screensOnly = has("screens"), quick = has("quick"), tries = told("program"), program = tries ?? "cloud/scope", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
@@ -73,9 +74,12 @@ const build = async () => {
   // The screens are written against what the server says it does, which most changes to it leave as it was.
   const said = `${root}/server/client/scope.ts`, screens = async () => (await made_of("front", "server/client")) + createHash("sha256").update(existsSync(said) ? readFileSync(said) : "").digest("hex").slice(0, 12)
   await Promise.all([
-    part("program", made + program, () => run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "--strip-blame", "-o", `${built}/scope.wasm`], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })
+    !screensOnly && part(quick ? "quick" : "program", made + program, async () => {
+      const file = `${built}/${quick ? "quick" : "scope"}.wasm`, how = quick ? ["--dev"] : ["--opt", "z", "--lto", "full", "--strip-blame"]
+      await run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", ...how, "-o", file], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })
       // What it needs whoever will ask is made now, and not by the first who asks after a pause. It does the same without.
-      .then(() => run(["node", `${cloud}/ready.mjs`, `${built}/scope.wasm`]).catch((e) => say(`it will take a little longer to wake: ${e.message.split("\n").pop()}`)))),
+      await run(["node", `${cloud}/ready.mjs`, file]).catch((e) => say(`it will take a little longer to wake: ${e.message.split("\n").pop()}`))
+    }),
     part("types", types, () => run(["./try", "types"])).catch((e) => {
       // While the server comes over to its new ground it cannot always say what it does, and the screens stand as they stood.
       if (!existsSync(said)) throw e

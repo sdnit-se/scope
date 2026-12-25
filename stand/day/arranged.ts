@@ -7,6 +7,8 @@
 //     bun stand/day/arranged.ts write                 writes arranged.json anew, which the server's own tests read
 //
 // What a company calls its own does not stand here, only what the program itself names.
+import { comes_in } from "../../front/browser.ts"
+
 type Fields = { fields: string[] | null; title?: string }
 type Block = { type: string; title?: string; rest?: "more" | "shown"; groups?: Fields[]; more?: string[]; field?: string; looks?: "cards" | "table" | "editor"; only?: "phone" | "screen"; columns?: { field: string; width: number }[] }
 export type Act = (name: string, input: object) => Promise<any>
@@ -102,7 +104,7 @@ export async function arrange(act: Act) {
 
 /** Does it in the Scope that `start` has, as its administrator. */
 export async function grow() {
-  const [cookie] = (await fetch(`${process.env.CONTROL}/in?pass=start-admin&to=/`, { redirect: "manual" })).headers.getSetCookie().map((one) => one.split(";")[0])
+  const [cookie] = (await fetch(comes_in("admin"), { redirect: "manual" })).headers.getSetCookie().map((one) => one.split(";")[0])
   await arrange(async (name, input) => {
     const answer = await fetch(`${process.env.SCREENS}/do`, { method: "POST", headers: { cookie, origin: process.env.SCREENS!, "content-type": "application/json" }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: name, with: input }] }) })
     if (!answer.ok) throw new Error(await answer.text())

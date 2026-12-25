@@ -32,6 +32,10 @@ const playwright = async (version: string) => {
   return { at, all, version: version || (await Bun.file(`${at}/package.json`).json()).version };
 };
 
+/** Has a browser come in as a colleague, who is known by the beginning of their address, or as one who is known by a session. */
+export const comes_in = (who: string, to = '/') =>
+  `${process.env.CONTROL}/in?pass=${JSON.parse(process.env.WAYS ?? '{}')[who] ?? who}&to=${encodeURIComponent(to)}`;
+
 export const launch = async (
   named = 'chromium',
   options: LaunchOptions = {},

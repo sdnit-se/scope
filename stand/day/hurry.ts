@@ -7,7 +7,7 @@
 //     ./start company anew -- stand/day/hurry.ts --answer=1000        on a line that takes a second for each answer
 //     ./start company anew -- stand/day/hurry.ts --cpu=6              on a machine that is six times slower, in Chromium
 import type { BrowserContext, Page } from "playwright-core"
-import { launch, settle } from "../../front/browser.ts"
+import { comes_in, launch, settle } from "../../front/browser.ts"
 import { apart } from "./apart.ts"
 import { grow } from "./arranged.ts"
 import { blind, wait } from "./hands.ts"
@@ -28,7 +28,7 @@ let held = 0, lost = 0
 /** Somebody's own browser, in which they are signed in. */
 async function lets_in(who: string) {
   const context = await browser.newContext({ baseURL: origin, locale: "sv-SE", timezoneId: "Europe/Stockholm", viewport: { width: 1440, height: 900 } })
-  await context.request.get(`${process.env.CONTROL}/in?pass=start-${who}&to=/`, { maxRedirects: 0 })
+  await context.request.get(comes_in(who), { maxRedirects: 0 })
   return context
 }
 const acts = (context: BrowserContext) => async (name: string, input: object) => (await (await context.request.post("/do", { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] }, headers: { origin } })).json()).answers[0]
