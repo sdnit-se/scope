@@ -2,7 +2,8 @@
 namespace scope
 
 priv service Db {
-    /// The first column of the first row, or nothing when there is no row or no value. `:now` in a question is the moment of this call.
+    /// The first column of the first row, or nothing when there is no row or no value. `:now` in a question is the moment of this call, and `:today` the day that it is
+    /// then where the company is.
     fn ask(query: sql.Query) -> str fails { Refusal };
     /// A call begins, and it may have been done before and `know` from then what will be refused. All that it asks and writes happens at one moment, which is later
     /// than that of any call before it.
@@ -62,7 +63,10 @@ pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, s
 
 priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { host.Database, std.Log } fails { Refusal } {
     let (text, values) = query.build(.Sqlite) catch { e => fail logged("a question cannot be written", std.text.show(e)) }
-    if text.contains(":now") { text = at_this_moment(text, mut values, moment_text(memory.with({ k => k.last }))) }
+    let (now, says): (str, Vec<(str, str)>) = (moment_text(memory.with({ k => k.last })), [])
+    if text.contains(":now") { says.push((":now", now.clone())) }
+    if text.contains(":today") { says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now))) }
+    if !says.is_empty() { text = with_said(text, mut values, says) }
     if values.len() > MOST_VALUES || text.len() > LONGEST_ASKED { fail Refusal.new(.Invalid, "That is too much for one question. Ask for less at a time.") }
     if !text.trim().starts_with("SELECT") { memory.with({ mut k => k.writes += 1 }) }
     host.Database.text(text, values) catch { e => fail not_done(e, text) } ?? ""
@@ -104,21 +108,29 @@ priv const LONGEST_ASKED: u64 = 100_000
 /// How many different callers are remembered: colleagues, and agents that were let in with less.
 priv const MOST_SEEN: u64 = 64
 
-/// `:now` becomes one more value, and the others get their numbers, or SQLite would count on from it.
-priv fn at_this_moment(text: str, mut values: Vec<sql.Val>, now: str) -> str {
-    values.push(sql.text(now))
+priv const ZONE_HERE: str = "SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'"
+
+/// Such as `:now` becomes one more value, and the others get their numbers, or SQLite would count on from it.
+priv fn with_said(text: str, mut values: Vec<sql.Val>, says: Vec<(str, str)>) -> str {
     let bytes: [u8] = text
+    let first = values.len() + 1
+    for one in says { values.push(sql.text(one.1)) }
     let (out, from, at, nr): (str, u64, u64, u64) = ("", 0, 0, 0)
     while at < bytes.len() {
         let c = bytes[at]
         if c == '\'' || c == '"' {
             at += 1
             while at < bytes.len() && bytes[at] != c { at += 1 }
-        } else if c == '?' || c == ':' && text[at..].starts_with(":now") {
-            out.push(text[from..at])
-            if c == '?' { nr += 1 } else { at += 3 }
-            out.push("?${if c == '?' { nr } else { values.len() }}")
+        } else if c == '?' {
+            nr += 1
+            out.push("${text[from..at]}?$nr")
             from = at + 1
+        } else if c == ':' {
+            for i in 0..says.len() {
+                if !text[at..].starts_with(says[i].0) { continue }
+                out.push("${text[from..at]}?${first + i}")
+                from = at + says[i].0.len()
+            }
         }
         at += 1
     }

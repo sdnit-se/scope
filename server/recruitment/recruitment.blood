@@ -1,8 +1,10 @@
-/// Recruitment: what there is to apply for, who has applied, who counts as a candidate, how long a case is kept, and what only a few may
-/// read. Moving an application is a change of `stage`, so who moved it and when is its history, and when a case was closed is read there.
+/// Recruitment: what there is to apply for, who has applied, who counts as a candidate, how long a case is kept, and
+/// what only a few may read. Moving an application is a change of `stage`, so who moved it and when is its history.
+/// When a case was closed is written down as it happens.
 ///
-/// What is confidential is for those who hold the role `confidential`, which is given to people by name. The star of an owner or an
-/// administrator covers neither the notes nor what an applicant wrote, and those who hold the role must also be let in to the application.
+/// What is confidential is for those who hold the role `confidential`, which is given to people by name. The star of an
+/// owner or an administrator covers neither the notes nor what an applicant wrote, and those who hold the role must
+/// also be let in to the application.
 namespace scope.recruitment
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -18,56 +20,66 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("company", "Company", .Link, to: "company")
     b.field("owner", "Owner", .Link, to: "member")
     b.field("state", "Status", .Choice, choices: "draft=Draft, open=Open now, closed=Closed")
-    b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "opening"), reads: "application.opening")
-    b.field("place", "Place", .Number)
+    b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "opening"),
+        reads: "application.opening")
+    b.field("place", "Place", .Number, given: "first")
 
     b.kind("application", "Applications", single: "Application", whose: "person")
     b.field("name", "Name", .Text)
     b.field("person", "Person", .Link, to: "person")
     b.field("opening", "Job", .Link, to: "opening")
     b.field("stage", "Stage", .Choice, choices: "$OPEN_STAGES, hired=Hired, lost=Lost")
-    b.field("place", "Place", .Number)
+    b.goes_by("application.stage", "hired lost", "A case that is hired or lost is closed, and its time begins to run.")
+    b.field("place", "Place", .Number, given: "first")
     b.field("owner", "Owner", .Link, to: "member")
     // The next review and its task are one thing in two places, which `reviewed` and `task_moved` keep the same.
     b.field("review", "Next review", .Time)
     b.field("review_task", "Follow-up task", .Link, to: "task", program: true)
+    b.index("application", "review_task")
     b.field("why_not", "Why not?", .Choice, choices: "not_a_fit=Not a fit, not_now=Not now, declined=Declined")
-    // Only for one that was closed before it came here, and then only when somebody knows the day. What is seen here goes before it.
+    // Only for one that was closed before it came here, and then only when somebody knows the day. What is seen here
+    // goes before it.
     b.field("closed_on", "Case closed on (from source)", .Date)
     // The history of a case that began here is whole. Of one that came from elsewhere somebody has to say so.
     b.field("confirmed_at", "Stage history confirmed", .Time, program: true)
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
-    for kind in ["opening", "application"] { b.stands_first(kind) }
-    b.once("case", CASE)
-    b.field("closed_at", "Case closed", .Time, formula: "CASE WHEN t.confirmed_at IS NOT NULL THEN case_closed(t.id, t.stage, t.closed_on) END", reads: "stage closed_on confirmed_at")
-    b.field("kept_until", "Evidence kept until", .Date, formula: "(SELECT u FROM case_state(t.id, t.stage, t.closed_on, t.confirmed_at) x (s, u))", reads: KEPT)
-    b.field("keeping", "Retention", .Choice, choices: KEEPING, formula: "(SELECT s FROM case_state(t.id, t.stage, t.closed_on, t.confirmed_at) x (s, u))", reads: KEPT)
+    b.field("closed_at", "Case closed", .Time, program: true)
+    b.field(
+        "kept_until", "Evidence kept until", .Date, formula: "substr(${ends("t")}, 1, 10)", reads: "closed_at setting.*"
+    )
+    b.field("keeping", "Retention", .Choice, choices: KEEPING, formula: keeping("t"),
+        reads: OF_A_CASE.replace("application.", ""))
 
     b.more("company")
-    b.field("openings", "Jobs", .Links, to: "opening", formula: scope.linking("opening", "company"), reads: "opening.company")
+    b.field(
+        "openings", "Jobs", .Links, to: "opening", formula: scope.linking("opening", "company"),
+        reads: "opening.company"
+    )
 
     b.more("person")
-    b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "person"), reads: "application.person")
-    b.field("candidate", "Candidate status", .Choice, choices: "warm_up=To warm up, not_ready=Not ready, hot_lead=Hot lead, disqualified=Disqualified")
+    b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "person"),
+        reads: "application.person")
+    b.field("candidate", "Candidate status", .Choice,
+        choices: "warm_up=To warm up, not_ready=Not ready, hot_lead=Hot lead, disqualified=Disqualified")
     // Where candidates come from is a company's own, so it has no choices until somebody gives it some.
     b.field("came_from", "How did the candidate come in? (recruitment)", .Choice)
     b.field("pool_consent", "Talent pool consent given", .Date)
     b.field("pool_evidence", "Talent pool consent evidence", .Text)
-    b.field("pool_until", "Talent pool consent expires", .Date, formula: "CASE WHEN t.pool_consent <= ${scope.TODAY} THEN (t.pool_consent + interval '1 year')::date END", reads: "pool_consent setting.* clock.*")
-    b.field("pool", "Talent pool", .Choice, choices: "in=In the talent pool, expired=The year is over: ask again or erase, review=No reason to keep it: ask or erase", formula: POOL, reads: "pool_consent candidate came_from known_as application.person application.stage application.closed_on application.confirmed_at hold.held setting.* clock.*")
+    b.field("pool_until", "Talent pool consent expires", .Date, reads: "pool_consent setting.* clock.*",
+        formula: "CASE WHEN t.pool_consent <= :today THEN $A_YEAR_ON END")
+    b.field("pool", "Talent pool", .Choice, choices: POOLS, formula: POOL,
+        reads: "pool_consent candidate came_from known_as application.person $OF_A_CASE")
     b.goes_by("person.known_as", "recruitment", "It is what makes somebody a candidate, whom no mailing is sold to.")
-    b.goes_by("application.stage", "hired lost", "A case that is hired or lost is closed, and its time begins to run.")
-    b.once("candidate", CANDIDATE)
-    b.once("a source makes no candidate", BY_WHAT_THEY_ARE)
-    b.once("latest", scope.customers.LATEST_KEPT)
+    b.view("candidate", CANDIDATE)
+    b.view("apart", APART)
 
-    b.setting("recruitment.months", "How many months a closed case is kept, from 1 to 120, once somebody who knows the law has said so. Without it nothing is erased", .Number)
+    b.setting("recruitment.months", MONTHS_ARE, .Number)
     b.rule("months-that-can-be", ["setting"], ["value"], months_fit, checks: true)?
-    b.rule("stages-are-known", ["application"], ["stage"], stages_known)?
+    b.rule("stages-are-known", ["application"], ["stage", "closed_on"], stages_known)?
     b.rule("review-has-its-task", ["application"], ["review", "owner"], reviewed)?
     b.rule("task-has-its-review", ["task"], ["state", "due"], task_moved)?
-    b.rule("what-is-held-stays", ["application"], ["person"], held_stays, checks: true)?
-    b.rule("goes-with-its-person", ["application", "submission"], ["person"], gone_along)?
+    b.rule("what-is-held-stays", ["application", "sealed", "submission"], ["person"], held_stays, checks: true)?
+    b.rule("goes-with-its-person", ["application", "submission"], ["person", "application"], gone_along)?
     b.reads("application.moves", "The latest changes of stage, of every application.", moves)?
 
     b.kind("sealed", "Confidential notes", single: "Confidential note", label: "made_at", on: "about")
@@ -75,179 +87,316 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("about", "Application or person", .Any, needed: true)
     b.field("text", "Text", .Secret, needed: true, fixed: true)
     b.field("written", "First written", .Time, fixed: true)
-    b.once("sealed.about", "CREATE INDEX sealed_about ON sealed (about); $HELD")
+    b.index("sealed", "about")
     // An empty line goes before a star, so nobody has these but the role that they are for.
-    for what in ["sealed", "sealed.read", "sealed.erase", "case.confirm", "application.answers"] { for role in ["owner", "admin"] { b.right(role, what, "") } }
+    for what in ["sealed", "sealed.read", "sealed.erase", "case.confirm", "application.answers"] {
+        for role in ["owner", "admin"] { b.right(role, what, "") }
+    }
     b.right("confidential", "sealed", "see make")
-    for does in ["sealed.read", "sealed.erase", "case.confirm", "application.answers"] { b.right("confidential", does, "do") }
+    for does in ["sealed.read", "sealed.erase", "case.confirm", "application.answers"] {
+        b.right("confidential", does, "do")
+    }
     b.rule("a-note-fits-its-case", ["sealed"], ["about"], note_fits)?
     b.reads("sealed.read", "The confidential notes about an application or a person.", notes_read, open: .Granted)?
-    b.writes("sealed.erase", "Erases a confidential note for good.", note_erased, open: .Granted, untried: "It takes the id of a confidential note.")?
-    b.writes("case.confirm", "Says that the stages of a case from before are all there, so that it can be erased when its time is over.", case_confirmed, open: .Granted)?
+    b.writes("sealed.erase", "Erases a confidential note for good.", note_erased, open: .Granted,
+        untried: "It takes the id of a confidential note.")?
+    b.writes("case.confirm", CONFIRMS, case_confirmed, open: .Granted)?
     b.reads("application.answers", "What an applicant wrote on the website.", answers, open: .Granted)?
-    b.writes("cases.over", "Erases what is confidential in the cases whose time is over, and tells somebody to erase the rest.", cases_over, open: .Inside, every: "03:17")?
+    b.writes("cases.over", OVER, cases_over, open: .Inside, every: "03:17")?
 }
 
 /// The stages of a case that is open. The one that is on hold is too.
-pub const OPEN_STAGES: str = "application=Application, interview=Interview 1, second_interview=Interview 2, technical_interview=Technical interview, reference=References, offer=Offer, on_hold=On hold"
-priv const KEEPING: str = "open=Kept while it is open, held=On legal hold, check=Somebody has to look at it, unset=Kept: nobody has said for how long, kept=Kept as evidence, over=Its time is over: erase it"
-priv const KEPT: str = "stage closed_on confirmed_at hold.held setting.* clock.*"
+pub const OPEN_STAGES: str = "$INTERVIEWS, reference=References, offer=Offer, on_hold=On hold"
+priv const INTERVIEWS: str = "application=Application, interview=Interview 1, $LATER_INTERVIEWS"
+priv const LATER_INTERVIEWS: str = "second_interview=Interview 2, technical_interview=Technical interview"
 
-/// When a case was closed, and what that means for how long it is kept. The day is when its history last goes from an open stage to a
-/// closed one. When it does not say, it is the day that somebody has written. Without a day, without a period, during a hold and before a
-/// case from elsewhere has been confirmed its time is never over.
-priv const CASE: str = """
-    CREATE FUNCTION is_closed(stage text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$$$ SELECT stage IN ('hired', 'lost') IS TRUE $$$$;
-    CREATE FUNCTION case_closed(one uuid, stage_now text, said date) RETURNS timestamptz LANGUAGE sql STABLE AS $$$$
-      WITH line AS (SELECT nr, at, was, now, lag(now, 1, was) OVER (ORDER BY nr) AS before FROM (SELECT row_number() OVER (ORDER BY at, n) AS nr, at, was ->> 'stage' AS was, now ->> 'stage' AS now FROM change WHERE record = one AND now ? 'stage') x)
-      SELECT CASE WHEN is_closed(stage_now) THEN coalesce((SELECT max(at) FROM line WHERE nr = (SELECT max(nr) FROM line WHERE is_closed(now) AND was IS NOT NULL AND NOT is_closed(was) AND nr > (SELECT coalesce(max(nr), 0) FROM line WHERE NOT is_closed(now)))
-          AND (SELECT now FROM line ORDER BY nr DESC LIMIT 1) = stage_now AND NOT EXISTS (SELECT FROM line WHERE was IS DISTINCT FROM before)), said::timestamp AT TIME ZONE 'UTC') END $$$$;
-    CREATE FUNCTION case_months() RETURNS int LANGUAGE sql STABLE AS $$$$ SELECT CASE WHEN jsonb_typeof(value) = 'number' AND (value #>> '{}') ~ '^[0-9]{1,3}$$' AND (value #>> '{}')::int BETWEEN 1 AND 120 THEN (value #>> '{}')::int END FROM setting WHERE name = 'recruitment.months' AND trashed_at IS NULL $$$$;
-    CREATE FUNCTION case_state(one uuid, stage text, said date, confirmed timestamptz, OUT state text, OUT until date) LANGUAGE sql STABLE AS $$$$
-      SELECT CASE WHEN EXISTS (SELECT FROM hold h WHERE h.held = one AND h.trashed_at IS NULL) THEN 'held' WHEN NOT is_closed(stage) THEN 'open' WHEN confirmed IS NULL OR closed IS NULL THEN 'check' WHEN months IS NULL THEN 'unset' WHEN ends > now() THEN 'kept' ELSE 'over' END, ends::date
-      FROM (SELECT closed, months, closed + make_interval(months => months) AS ends FROM (SELECT case_closed(one, stage, said) AS closed, case_months() AS months) x) x $$$$
-    """
+priv const KEEPING: str = "$STILL_KEPT, check=Somebody has to look at it, over=Its time is over: erase it"
+priv const STILL_KEPT: str = "open=Kept while it is open, held=On legal hold, $CLOSED_AND_KEPT"
+priv const CLOSED_AND_KEPT: str = "unset=Kept: nobody has said for how long, kept=Kept as evidence"
+priv const POOLS: str = "in=In the talent pool, expired=The year is over: ask again or erase, $NO_REASON"
+priv const NO_REASON: str = "review=No reason to keep it: ask or erase"
+/// What says how long a case is kept.
+priv const OF_A_CASE: str = "application.stage application.closed_at hold.held setting.* clock.*"
 
-/// Who is a candidate, for everybody who has to know, such as `WHERE NOT is_candidate(p.id)`: what is written about one never comes to a
-/// company, and no mailing is sold to them. Any of these is enough but for `came_from`, and an application counts in the trash too. A note or
-/// task is `apart` when it is linked to a candidate, to a deal about recruitment, or to anything else than people, companies and deals.
-priv const CANDIDATE: str = """
-    CREATE VIEW candidate AS SELECT id FROM person WHERE candidate IS NOT NULL OR came_from IS NOT NULL OR 'recruitment' = ANY (known_as) UNION ALL SELECT person FROM application WHERE person IS NOT NULL;
-    CREATE FUNCTION is_candidate(one uuid) RETURNS boolean LANGUAGE sql STABLE AS $$$$ SELECT EXISTS (SELECT FROM candidate WHERE id = one) $$$$;
-    CREATE VIEW apart AS SELECT a.item FROM about a JOIN record r ON r.id = a.target WHERE a.trashed_at IS NULL AND CASE r.kind WHEN 'company' THEN false
-      WHEN 'person' THEN EXISTS (SELECT FROM candidate c WHERE c.id = r.id) WHEN 'deal' THEN EXISTS (SELECT FROM deal d WHERE d.id = r.id AND d.sort = 'recruitment') ELSE true END
-    """
-/// How somebody came in does not make them a candidate. Customers and brokers were found on LinkedIn too, and what a seller writes about one
-/// belongs to their company.
-priv const BY_WHAT_THEY_ARE: str = """
-    CREATE OR REPLACE VIEW candidate AS SELECT id FROM person WHERE candidate IS NOT NULL OR 'recruitment' = ANY (known_as) UNION ALL SELECT person FROM application WHERE person IS NOT NULL
-    """
-/// A yes holds for a year. Without one there has to be a case that is still kept, or there is no reason to know a candidate, or somebody of
-/// whom it is written how they came in as one.
-priv const POOL: str = """
-    CASE WHEN t.pool_consent <= ${scope.TODAY} THEN CASE WHEN t.pool_consent + interval '1 year' > ${scope.TODAY} THEN 'in' ELSE 'expired' END
-      WHEN t.pool_consent IS NOT NULL OR (t.came_from IS NOT NULL OR is_candidate(t.id)) AND NOT EXISTS (SELECT FROM application a WHERE a.person = t.id AND a.trashed_at IS NULL AND (case_state(a.id, a.stage, a.closed_on, a.confirmed_at)).state <> 'over') THEN 'review' END
-    """
+priv const MONTHS_ARE: str = "How many months a closed case is kept, from 1 to 120, $BY_LAW. $WITHOUT"
+priv const BY_LAW: str = "once somebody who knows the law has said so"
+priv const WITHOUT: str = "Without it nothing is erased"
+priv const CONFIRMS: str = "Says that the stages of a case from before are all there, $SO_THAT."
+priv const SO_THAT: str = "so that it can be erased when its time is over"
+priv const OVER: str = "Erases what is confidential in the cases whose time is over, and $TELLS."
+priv const TELLS: str = "tells somebody to erase the rest"
 
-@derive(Copy, std.Json)
-priv struct Here { id: scope.Id }
+/// Until when a case is kept, for a row of applications, or nothing while nobody knows. A month from the 31st is on the
+/// last day that the other month has.
+priv fn ends(a: str) -> str {
+    let at = "$a.closed_at"
+    "(strftime('%Y-%m-%dT%H:%M:%S', substr($at, 1, 19), $MONTHS || ' months', 'floor') || substr($at, 20))"
+}
+priv const MONTHS: str = "(SELECT value ->> '$$' FROM setting WHERE lower(name) = 'recruitment.months')"
 
-priv fn months_fit(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let wrong: Vec<Here> = scope.known(sql"SELECT id FROM setting WHERE name = 'recruitment.months' AND value IS NOT NULL AND trashed_at IS NULL AND case_months() IS NULL")?
-    if !wrong.is_empty() && lines.any({ line => line.record == wrong[0].id }) { fail scope.Refusal.on("value", "A closed case is kept for 1 to 120 whole months.") }
+/// How long it is kept. While nobody knows when it was closed, or for how long, and while it is on hold, its time is
+/// never over.
+priv fn keeping(a: str) -> str {
+    """
+    CASE WHEN EXISTS (SELECT 1 FROM hold h WHERE h.held = $a.id) THEN 'held'
+      WHEN $a.stage IS NULL OR $a.stage NOT IN ('hired', 'lost') THEN 'open' WHEN $a.closed_at IS NULL THEN 'check'
+      WHEN $MONTHS IS NULL THEN 'unset' WHEN ${ends(a)} > :now THEN 'kept' ELSE 'over' END
+    """
 }
 
-/// What began here, or was closed here, has a history that nobody needs to look through.
+/// Who is a candidate, for everybody who has to know: `EXISTS (SELECT 1 FROM candidate c WHERE c.id = p.id)`. What is
+/// written about one never comes to a company, and no mailing is sold to them. How somebody came in does not make them
+/// one, since customers were found on LinkedIn too, and an application counts in the trash too.
+priv const CANDIDATE: str = """
+    SELECT id FROM person WHERE candidate IS NOT NULL OR instr(known_as, '"recruitment"') > 0
+      UNION ALL SELECT person FROM application_all WHERE person IS NOT NULL
+    """
+/// A note or a task is `apart` when it is linked to a candidate, to a deal about recruitment, or to anything else than
+/// people, companies and deals.
+priv const APART: str = """
+    SELECT a.item FROM about a JOIN record r ON r.id = a.target WHERE CASE r.kind WHEN 'company' THEN false
+      WHEN 'person' THEN EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
+      WHEN 'deal' THEN EXISTS (SELECT 1 FROM deal d WHERE d.id = r.id AND d.sort = 'recruitment') ELSE true END
+    """
+
+priv const A_YEAR_ON: str = "date(t.pool_consent, '+1 year', 'floor')"
+/// A yes holds for a year. Without one there has to be a case that is still kept, or there is no reason to know a
+/// candidate, or somebody of whom it is written how they came in as one.
+priv const POOL: str = """
+    CASE WHEN t.pool_consent <= :today THEN iif($A_YEAR_ON > :today, 'in', 'expired')
+      WHEN t.pool_consent IS NOT NULL
+        OR (t.came_from IS NOT NULL OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = t.id)) AND NOT EXISTS
+          (SELECT 1 FROM application a WHERE a.person = t.id AND ${keeping("a")} <> 'over') THEN 'review' END
+    """
+
+priv fn ids(lines: Vec<scope.Done>) -> sql.Query { scope.these([line.record for line in lines]) }
+
+priv fn months_fit(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let wrong: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM setting WHERE id IN ${ids(lines)} AND name = 'recruitment.months'
+          AND NOT (json_type(value) = 'integer' AND value ->> '$$' BETWEEN 1 AND 120)
+        """)?
+    if !wrong.is_empty() { fail scope.Refusal.on("value", "A closed case is kept for 1 to 120 whole months.") }
+}
+
+// ── When a case was closed ──
+
+@derive(std.Json, scope.Row)
+priv struct Closing { stage: Option<str>, closed_on: Option<str>, closed_at: Option<str>, confirmed_at: Option<str> }
+
+/// Writes down when a case goes from an open stage to a closed one, since its time runs from then. What began here, or
+/// was closed here, has a history that nobody needs to look through. Of one that was closed already when it came there
+/// is only the day that somebody has written.
 priv fn stages_known(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let changes: Vec<scope.Change> = []
-    for line in lines { if line.is_new() || is_closed(line.value("stage")) && !line.before("stage").is_empty() && !is_closed(line.before("stage")) { changes.push(scope.Change.to("application", line.record, [scope.to("confirmed_at", scope.moment()?)])) } }
-    let _ = scope.Records.put(changes)?
+    for line in lines {
+        let found: Option<Closing> = scope.known_one(sql"""
+            SELECT stage, closed_on, closed_at, confirmed_at FROM application_all WHERE id = ${line.record}
+            """)?
+        let .Some(one) = found else { continue }
+        let (was, now) = (line.before("stage"), Option.Some(scope.moment()))
+        let closes = !was.is_empty() && !is_closed(was) && is_closed(line.value("stage"))
+        if closes || line.is_new() && line.touched("stage") { one.confirmed_at = now.clone() }
+        // What was only a day that somebody had written is what they write now.
+        let written = one.closed_at.is_none() || one.closed_at == since(line.before("closed_on"))
+        if written { one.closed_at = since(one.closed_on ?? "") }
+        if closes { one.closed_at = now }
+        if !is_closed(one.stage ?? "") || one.confirmed_at.is_none() { one.closed_at = .None }
+        closing_kept(line.record, one)?
+    }
+}
+
+priv fn closing_kept(id: scope.Id, one: Closing) needs { scope.Records } fails { scope.Refusal } {
+    let (confirmed, closed) = (scope.to("confirmed_at", one.confirmed_at), scope.to("closed_at", one.closed_at))
+    let _ = scope.Records.put([scope.Change.to("application", id, [confirmed, closed])])?
 }
 
 priv fn is_closed(stage: str) -> bool { stage is "hired" | "lost" }
 
+/// The moment that a written day stands for.
+priv fn since(day: str) -> Option<str> {
+    if day.is_empty() { .None } else { .Some(scope.moment_in("UTC", day, "00:00")) }
+}
+
+/// Of a case from before, when it last left an open stage is read out of its history, this once.
+priv fn case_confirmed(ask: ThisCase) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let_in(ask.application)?
+    scope.Records.acting("case-confirmed")?
+    let found: Option<Closing> = scope.known_one(sql"""
+        SELECT a.stage, a.closed_on, :now AS confirmed_at,
+          (SELECT m.at FROM change c JOIN act m ON m.id = c.act WHERE c.record = a.id
+            AND c.was ->> '$$.stage' NOT IN ('hired', 'lost') ORDER BY c.id DESC LIMIT 1) AS closed_at
+        FROM application a WHERE a.id = ${ask.application}
+        """)?
+    let one = found ?? fail scope.Refusal.broken()
+    if one.closed_at.is_none() { one.closed_at = since(one.closed_on ?? "") }
+    if !is_closed(one.stage ?? "") { one.closed_at = .None }
+    closing_kept(ask.application, one)?
+    scope.Nothing {}
+}
+
 // ── The next review ──
 
 /// An application and the task to review it, as they are now.
-@derive(std.Json)
-priv struct Reviewed { review: Option<str>, owner: Option<scope.Id>, person: Option<scope.Id>, task: Option<scope.Id>, state: str, same: bool, theirs: Option<scope.Id>, trashed: bool, swedish: bool }
+@derive(std.Json, scope.Row)
+priv struct Reviewed {
+    review: Option<str>, owner: Option<scope.Id>, person: Option<scope.Id>, swedish: bool,
+    task: Option<scope.Id>, state: str, same: bool, theirs: Option<scope.Id>, trashed: bool,
+}
 
-/// A day to review an application gives its owner one task for that day, and a new day moves it. The task names nobody, since more people
-/// see tasks than applications. One that somebody has thrown away reminds nobody of that day again. It is in the language of the owner, or of
-/// whoever writes the day where there is none.
+/// A day to review an application gives its owner one task for that day, and a new day moves it. The task names nobody,
+/// since more people see tasks than applications. One that somebody has thrown away reminds nobody of that day again.
+/// It is in the language of the owner, or of whoever writes the day where there is none.
 priv fn reviewed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
         let found: Option<Reviewed> = scope.known_one(sql"""
-            SELECT a.review, a.owner, a.person, k.id AS task, coalesce(k.state, '') AS state, k.due IS NOT DISTINCT FROM a.review AS same, k.owner AS theirs, k.trashed_at IS NOT NULL AS trashed, coalesce(m.language LIKE 'sv%', false) AS swedish
-            FROM application a LEFT JOIN task k ON k.id = a.review_task LEFT JOIN member m ON m.id = coalesce(a.owner, ${scope.Records.by().member}) WHERE a.id = ${line.record}
+            SELECT a.review, a.owner, a.person, coalesce(m.language LIKE 'sv%', false) AS swedish, k.id AS task,
+              coalesce(k.state, '') AS state, k.due IS a.review AS same, k.owner AS theirs,
+              coalesce(k.trashed, 0) <> 0 AS trashed
+            FROM application_all a LEFT JOIN task_all k ON k.id = a.review_task
+              LEFT JOIN member m ON m.id = coalesce(a.owner, ${scope.it(scope.Records.by().member)})
+            WHERE a.id = ${line.record}
             """)?
         let .Some(one) = found else { continue }
-        let live = one.task.is_some() && !one.trashed && one.state != "done"
-        if one.task is .Some(task) && live {
-            if one.review.is_none() { let _ = scope.Records.put([scope.Change.to("task", task, [scope.to("state", "done")])])?; continue }
-            let set: Vec<(str, std.json.Value)> = [scope.to("due", one.review)]
-            // Somebody else may have been given the task by hand, and that stands until the application has a new owner.
-            if line.touched("owner") || one.theirs.is_none() { set.push(scope.to("owner", one.owner)) }
-            let _ = scope.Records.put([scope.Change.to("task", task, set)])?
+        if one.task is .Some(task) && !one.trashed && one.state != "done" {
+            if one.review.is_none() {
+                let _ = scope.Records.put([scope.Change.to("task", task, [scope.to("state", "done")])])?
+                continue
+            }
+            // Somebody else may have been given the task by hand, and that stands until the application has a new one.
+            let owner = if line.touched("owner") || one.theirs.is_none() { one.owner } else { one.theirs }
+            set_in(task, scope.to("due", one.review), scope.to("owner", owner))?
             continue
         }
         if one.review.is_none() || !line.touched("review") || one.trashed && one.same { continue }
         if one.task is .Some(task) && one.same {
-            let _ = scope.Records.put([scope.Change.to("task", task, [scope.to("state", "todo"), scope.to("owner", one.owner)])])?
+            set_in(task, scope.to("state", "todo"), scope.to("owner", one.owner))?
             continue
         }
+        let title = if one.swedish { "Följ upp ansökan" } else { "Follow up an application" }
         let task = scope.Records.fresh()?
-        let changes: Vec<scope.Change> = [scope.Change.make("task", task, [scope.to("title", if one.swedish { "Följ upp ansökan" } else { "Follow up an application" }), scope.to("due", one.review), scope.to("owner", one.owner), scope.to("state", "todo")])]
-        for target in [Option.Some(line.record), one.person] { if target is .Some(there) { changes.push(scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", task), scope.to("target", there)])) } }
-        changes.push(scope.Change.to("application", line.record, [scope.to("review_task", task)]))
-        let _ = scope.Records.put(changes)?
+        told_to_do(task, one.owner, title, "", one.review, [Option.Some(line.record), one.person])?
+        let _ = scope.Records.put([scope.Change.to("application", line.record, [scope.to("review_task", task)])])?
     }
 }
 
-/// A task that is ticked off empties the day, and one that is moved or unticked moves it. Taking the day from the task alone does nothing.
-priv fn task_moved(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let tasks = scope.listed(["${line.record}" for line in lines])
-    let moved: Vec<Moved> = scope.known(sql"""
-        SELECT a.id, CASE WHEN k.state IS DISTINCT FROM 'done' THEN k.due END AS review FROM application a JOIN task k ON k.id = a.review_task
-        WHERE k.id = ANY ($tasks::uuid[]) AND (k.state = 'done' OR k.due IS NOT NULL) AND a.review IS DISTINCT FROM CASE WHEN k.state IS DISTINCT FROM 'done' THEN k.due END
-        """)?
-    let _ = scope.Records.put([scope.Change.to("application", one.id, [scope.to("review", one.review)]) for one in moved])?
+priv fn set_in(task: scope.Id, one: (str, std.json.Value), other: (str, std.json.Value))
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let _ = scope.Records.put([scope.Change.to("task", task, [one.clone(), other.clone()])])?
 }
 
-@derive(std.Json)
-priv struct Moved { id: scope.Id, review: Option<str> }
+/// A new task about these records.
+priv fn told_to_do(
+    task: scope.Id, owner: Option<scope.Id>, title: str, body: str, due: Option<str>, about: Vec<Option<scope.Id>>
+) needs { scope.Records } fails { scope.Refusal } {
+    let set: Vec<(str, std.json.Value)> = [scope.to("title", title), scope.to("body", body), scope.to("owner", owner)]
+    set.append_move([scope.to("due", due), scope.to("state", "todo")])
+    let changes: Vec<scope.Change> = [scope.Change.make("task", task, set)]
+    for one in about {
+        let .Some(target) = one else { continue }
+        let link = scope.Records.fresh()?
+        changes.push(scope.Change.make("about", link, [scope.to("item", task), scope.to("target", target)]))
+    }
+    let _ = scope.Records.put(changes)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Moved { id: scope.Id, was: Option<str>, review: Option<str> }
+
+/// A task that is ticked off empties the day, and one that is moved or unticked moves it. Taking the day from the task
+/// alone does nothing.
+priv fn task_moved(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let theirs: Vec<Moved> = scope.known(sql"""
+        SELECT a.id, a.review AS was, iif(k.state = 'done', NULL, k.due) AS review
+        FROM application_all a JOIN task k ON k.id = a.review_task
+        WHERE k.id IN ${ids(lines)} AND (k.state = 'done' OR k.due IS NOT NULL)
+        """)?
+    for one in theirs {
+        if one.review == one.was { continue }
+        let _ = scope.Records.put([scope.Change.to("application", one.id, [scope.to("review", one.review)])])?
+    }
+}
 
 // ── What only a few may read ──
 
-/// Every case that decides over what stands on a record `t.about`: the application itself, or all those of a person. In the trash too.
-priv fn cases_of(record: sql.Query) -> sql.Query { sql"(SELECT a.id, (case_state(a.id, a.stage, a.closed_on, a.confirmed_at)).state FROM application a WHERE a.id = $record OR a.person = $record)" }
-
-/// Nobody erases what belongs to a case that is on hold, in `psql` either: not a note about it or about its person, nor what the applicant
-/// wrote. The case itself is held by `hold`.
-priv const HELD: str = """
-    CREATE FUNCTION case_is_held() RETURNS trigger LANGUAGE plpgsql AS $$$$
-    DECLARE it uuid := coalesce(to_jsonb(OLD) ->> 'about', to_jsonb(OLD) ->> 'application');
-    BEGIN
-      IF EXISTS (SELECT FROM hold h JOIN application a ON a.id = h.held WHERE h.trashed_at IS NULL AND it IN (a.id, a.person)) THEN
-        RAISE EXCEPTION USING ERRCODE = 'SCOPE', MESSAGE = 'This case is on legal hold, so nothing of it is erased until the hold is lifted.'; END IF;
-      RETURN OLD;
-    END $$$$;
-    CREATE TRIGGER held BEFORE DELETE ON sealed FOR EACH ROW EXECUTE FUNCTION case_is_held();
-    CREATE TRIGGER held BEFORE DELETE ON submission FOR EACH ROW EXECUTE FUNCTION case_is_held()
-    """
-
-/// Its person stays too, or the notes about them would go with them.
+/// Nobody erases what belongs to a case that is on hold: not a note about it or about its person, nor what the
+/// applicant wrote. The case itself is held by `hold`. Its person stays too, or the notes about them would go with
+/// them.
 priv fn held_stays(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
-        if !line.before("person").is_empty() && !scope.known<Here>(sql"SELECT id FROM hold WHERE held = ${line.record} AND trashed_at IS NULL")?.is_empty() { fail scope.Refusal { code: .Forbidden, record: .Some(line.record), ..scope.Refusal.on("person", "This case is on legal hold, so its person stays as it is until the hold is lifted.") } }
+        let gone = line.touched("erased")
+        if line.kind == "application" {
+            if gone || line.before("person").is_empty() || !held(line.record)? { continue }
+            let sentence = "This case is on legal hold, so its person stays as it is until the hold is lifted."
+            fail scope.Refusal { code: .Forbidden, record: .Some(line.record), ..scope.Refusal.on("person", sentence) }
+        }
+        let of = line.before(if line.kind == "sealed" { "about" } else { "application" })
+        if gone && (try scope.Id.parse(of)) is .Ok(case) && held(case)? { fail scope.Refusal.new(.Invalid, HELD) }
     }
 }
 
-/// Whoever is erased takes along their applications and what they sent from the website, since both say who they are, and with a submission
-/// goes what was made of it: the note, the task and the mail that say the same.
+priv const HELD: str = "This case is on legal hold, so nothing of it is erased until the hold is lifted."
+
+/// Whether an application is on hold, or one of a person's.
+priv fn held(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    !scope.known<scope.One>(sql"""
+        SELECT h.id FROM hold h JOIN application_all a ON a.id = h.held WHERE a.id = $id OR a.person = $id LIMIT 1
+        """)?.is_empty()
+}
+
+/// Whoever is erased takes along their applications and what they sent from the website, since both say who they are,
+/// and an application what was written in its form. With a submission goes what was made of it: the note, the task and
+/// the mail that say the same.
 priv fn gone_along(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
-        if line.before("person").is_empty() || !line.value("person").is_empty() { continue }
-        if scope.known<Here>(sql"SELECT r.id FROM record r WHERE r.id = ${line.record} AND NOT EXISTS (SELECT FROM record p WHERE p.id::text = ${line.before("person")})")?.is_empty() { continue }
-        let made: Vec<str> = ["${scope.Records.id_for("submission:${line.record}:note")?}", "${scope.Records.id_for("submission:${line.record}:letter")?}"]
-        let along: Vec<Here> = scope.known(sql"SELECT id FROM record WHERE id = ANY (${scope.listed(made)}::uuid[]) UNION SELECT task FROM submission WHERE id = ${line.record} AND task IS NOT NULL")?
-        for one in along { scope.Records.erase(one.id)? }
-        scope.Records.erase(line.record)?
+        for link in ["person", "application"] {
+            let .Ok(led_to) = try scope.Id.parse(line.before(link)) else { continue }
+            if !line.value(link).is_empty() || is_there(led_to)? || !is_there(line.record)? { continue }
+            let made: Vec<scope.Id> = [scope.Records.id_for("submission:${line.record}:${one}")? for one in MADE]
+            let along: Vec<scope.One> = scope.known(sql"""
+                SELECT id FROM record WHERE id IN ${scope.these(made)}
+                  UNION SELECT task FROM submission_all WHERE id = ${line.record} AND task IS NOT NULL
+                """)?
+            for one in along { scope.Records.erase(one.id)? }
+            scope.Records.erase(line.record)?
+        }
     }
 }
+
+priv const MADE: Vec<str> = ["note", "letter"]
+
+priv fn is_there(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    !scope.known<scope.One>(sql"SELECT id FROM record WHERE id = $id")?.is_empty()
+}
+
+/// Whether the time is over of every case that decides over what stands on a record: of the application itself, or of
+/// all those of a person, in the trash too. It is NULL where there is no case, since then nobody has said that it goes.
+priv fn all_over(record: str) -> sql.Query {
+    let cases = "application_all a WHERE a.id = $record OR a.person = $record"
+    sql.frag("(SELECT min(${keeping("a")} = 'over') FROM $cases)")
+}
+
+@derive(std.Json, scope.Row)
+priv struct New { kind: str, late: bool, ended: bool }
 
 /// A note is about an application or a person, and nothing is added to a case whose time is over.
 priv fn note_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
         if !line.is_new() { continue }
-        let fits: Vec<Here> = scope.known(sql"SELECT s.id FROM sealed s JOIN record r ON r.id = s.about WHERE s.id = ${line.record} AND r.kind IN ('application', 'person')")?
-        if fits.is_empty() { fail scope.Refusal.on("about", "A confidential note is about an application or a person.") }
-        let late: Vec<Here> = scope.known(sql"SELECT s.id FROM sealed s WHERE s.id = ${line.record} AND (s.written > now() OR s.written < '1990-01-01')")?
-        if !late.is_empty() { fail scope.Refusal.on("written", "A note was first written on a day that has been.") }
-        let over: Vec<Here> = scope.known(sql"SELECT s.id FROM sealed s WHERE s.id = ${line.record} AND (SELECT bool_and(state = 'over') FROM ${cases_of(sql"s.about")} c)")?
-        if !over.is_empty() { fail scope.Refusal.new(.Forbidden, "The time that this case is kept is over, so nothing is added to it. Open it again if it goes on.") }
+        let found: Option<New> = scope.known_one(sql"""
+            SELECT r.kind, coalesce(s.written NOT BETWEEN '1990-01-01' AND :now, false) AS late,
+              coalesce(${all_over("s.about")}, false) AS ended
+            FROM sealed_all s JOIN record r ON r.id = s.about WHERE s.id = ${line.record}
+            """)?
+        let one = found ?? fail scope.Refusal.broken()
+        if !(one.kind is "application" | "person") { fail scope.Refusal.on("about", ABOUT) }
+        if one.late { fail scope.Refusal.on("written", "A note was first written on a day that has been.") }
+        if one.ended { fail scope.Refusal.new(.Forbidden, "$ENDED. Open it again if it goes on.") }
     }
 }
+
+priv const ABOUT: str = "A confidential note is about an application or a person."
+priv const ENDED: str = "The time that this case is kept is over, so nothing is added to it"
 
 @derive(Copy, std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
@@ -276,16 +425,30 @@ priv struct Found { id: scope.Id, made_at: str, made_by: Option<By>, written: Op
 @derive(std.Json)
 priv struct By { name: Option<str> }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Text { text: str }
 
-/// They are found with the rights of whoever asks, so somebody who is not let in to the application finds none.
+/// The records of a kind for which this holds, the latest first, found with the rights of whoever asks.
+priv fn seen(kind: str, field: str, id: scope.Id, fields: Vec<str> = [], trashed: bool = false) -> scope.Found
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let fits = scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) }
+    let order: Vec<str> = ["-made_at"]
+    scope.Records.find(scope.Find {
+        kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(fits), order: .Some(order), limit: .Some(2_000),
+        trashed,
+    })?
+}
+
+/// Somebody who is not let in to the application finds none.
 priv fn notes_read(ask: ReadSealed) -> Notes needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let found = scope.Records.find(scope.question("{\"kind\":\"sealed\",\"fields\":[\"made_at\",\"made_by\",\"written\"],\"where\":{\"field\":\"about\",\"is\":\"${ask.about}\"},\"order\":[\"-made_at\"],\"limit\":2000}")?)?
+    let found = seen("sealed", "about", ask.about, ["made_at", "made_by", "written"])?
     let notes: Vec<Note> = []
     for one in found.each<Found>()? {
-        let sealed: Vec<Text> = scope.known(sql"SELECT text FROM sealed WHERE id = ${one.id}")?
-        notes.push(Note { id: one.id, text: scope.Vault.open(scope.Secret.found(sealed[0].text, "sealed.text:${one.id}"))?, made_at: one.made_at.clone(), by: if one.made_by is .Some(who) { who.name.clone() } else { .None }, written: one.written.clone() })
+        let sealed: Option<Text> = scope.known_one(sql"SELECT text FROM sealed WHERE id = ${one.id}")?
+        let text = scope.Vault.open(scope.Secret.found((sealed ?? continue).text, "sealed.text:${one.id}"))?
+        let by: Option<str> = if one.made_by is .Some(who) { who.name.clone() } else { .None }
+        notes.push(Note { id: one.id, text, made_at: one.made_at.clone(), by, written: one.written.clone() })
     }
     Notes { notes, rests: found.rests }
 }
@@ -295,8 +458,9 @@ priv fn notes_read(ask: ReadSealed) -> Notes needs { scope.Records, scope.Vault 
 pub struct EraseNote { pub note: scope.Id }
 
 priv fn note_erased(ask: EraseNote) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let found: Vec<Here> = scope.Records.find(scope.question("{\"kind\":\"sealed\",\"fields\":[],\"where\":{\"field\":\"id\",\"is\":\"${ask.note}\"}}")?)?.each()?
-    if found.is_empty() { fail scope.Refusal.new(.Unknown, "That note is gone, or closed to you.") }
+    if seen("sealed", "id", ask.note)?.rows == "[]" {
+        fail scope.Refusal.new(.Unknown, "That note is gone, or closed to you.")
+    }
     scope.Records.acting("confidential-note")?
     scope.Records.erase(ask.note)?
     scope.Nothing {}
@@ -308,15 +472,9 @@ pub struct ThisCase { pub application: scope.Id }
 
 /// The application, when the caller is let in to it.
 priv fn let_in(id: scope.Id, trashed: bool = false) needs { scope.Records } fails { scope.Refusal } {
-    let found: Vec<Here> = scope.Records.find(scope.question("{\"kind\":\"application\",\"fields\":[],\"where\":{\"field\":\"id\",\"is\":\"$id\"},\"trashed\":$trashed}")?)?.each()?
-    if found.is_empty() { fail scope.Refusal.new(.Unknown, "That application is gone, or closed to you.") }
-}
-
-priv fn case_confirmed(ask: ThisCase) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let_in(ask.application)?
-    scope.Records.acting("case-confirmed")?
-    let _ = scope.Records.put([scope.Change.to("application", ask.application, [scope.to("confirmed_at", scope.moment()?)])])?
-    scope.Nothing {}
+    if seen("application", "id", id, [], trashed)?.rows == "[]" {
+        fail scope.Refusal.new(.Unknown, "That application is gone, or closed to you.")
+    }
 }
 
 @derive(std.Json, scope.Ts)
@@ -335,56 +493,100 @@ pub struct Answered {
     pub withheld: Vec<str>,
 }
 
+@derive(std.Json, scope.Row)
+priv struct Came { received: str, form: Option<str>, body: std.json.Value }
+
 priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.Refusal } {
     // What somebody wrote is theirs to be told also when their application is in the trash.
     if (try let_in(ask.application)).is_err() { let_in(ask.application, true)? }
-    let found: Option<Answered> = scope.known_one(sql"""
-        SELECT s.received, (SELECT name FROM form f WHERE f.id = s.form) AS form, split_part(s.body ->> 'pageUrl', '?', 1) AS page, filled_in(s.body) AS said,
-          array(SELECT k FROM jsonb_object_keys(CASE WHEN jsonb_typeof(s.body -> 'fields') = 'object' THEN s.body -> 'fields' ELSE '{}' END) k WHERE NOT filled_in(s.body) ? k ORDER BY k) AS withheld
-        FROM submission s WHERE s.application = ${ask.application} ORDER BY s.received LIMIT 1
+    let found: Option<Came> = scope.known_one(sql"""
+        SELECT s.received, (SELECT name FROM record WHERE id = s.form) AS form, w.body
+        FROM submission_all s JOIN submission_said w ON w.id = s.id
+        WHERE s.application = ${ask.application} ORDER BY s.received LIMIT 1
         """)?
-    Answers { answers: found, rests: ["application", "submission"] }
+    let answers: Option<Answered> = .None
+    if found is .Some(one) {
+        let (said, withheld) = scope.intake.filled_in(one.body)
+        let url = scope.text_of(one.body.get("pageUrl") ?? .Null)
+        let page: Option<str> = if url.is_empty() { .None } else { .Some(url.split("?")[0].clone()) }
+        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld })
+    }
+    Answers { answers, rests: ["application", "submission"] }
 }
 
 @derive(std.Json, scope.Ts)
 pub struct Moves { pub moves: Vec<Move>, pub rests: Vec<str> }
 
-@derive(std.Json, scope.Ts)
-pub struct Move { pub n: u64, pub at: str, pub application: scope.Id, pub name: Option<str>, pub was: Option<str>, pub now: Option<str>, pub who: Option<str> }
+@derive(std.Json, scope.Ts, scope.Row)
+pub struct Move {
+    pub n: u64, pub at: str, pub application: scope.Id, pub name: Option<str>, pub was: Option<str>,
+    pub now: Option<str>, pub who: Option<str>,
+}
 
-/// History is read from its beginning, so the latest of it takes a question of its own. Whoever may not see a stage gets nothing.
+/// History is read from its beginning, so the latest of it takes a question of its own. Whoever may not see a stage
+/// gets nothing. A line says what stood there before, so what came instead is what the next one of that application
+/// says, or what stands there now, and its first stage is what the first one says.
 priv fn moves(_ask: scope.Nothing) -> Moves needs { scope.Records } fails { scope.Refusal } {
-    let sees = scope.Records.kinds()?.any { kind => kind.name == "application" && kind.fields.any({ field => field.name == "stage" }) && kind.fields.any({ field => field.name == "name" }) }
-    if !sees { return Moves { moves: [], rests: ["application"] } }
+    let seen: Vec<str> = []
+    for kind in scope.Records.kinds()? {
+        if kind.name == "application" { for field in kind.fields { seen.push(field.name.clone()) } }
+    }
+    if !seen.contains("stage") || !seen.contains("name") { return Moves { moves: [], rests: ["application"] } }
     Moves { rests: ["application"], moves: scope.known(sql"""
-        SELECT c.n, c.at, c.record AS application, a.name, c.was ->> 'stage' AS was, c.now ->> 'stage' AS now, coalesce((SELECT concat_ws(' ', m.given, m.family) FROM member m WHERE m.id = c.by), c.via) AS who
-        FROM change c JOIN application a ON a.id = c.record WHERE c.kind = 'application' AND c.now ? 'stage' AND a.trashed_at IS NULL ORDER BY c.at DESC, c.n DESC LIMIT 200
+        WITH line AS (SELECT r.id AS n, r.made AS act, a.id AS record, NULL AS was
+            FROM application a JOIN record r ON r.id = a.id
+          UNION ALL SELECT c.id, c.act, a.id, c.was ->> '$$.stage' FROM application a JOIN change c ON c.record = a.id
+            WHERE json_type(c.was, '$$.stage') IS NOT NULL),
+          step AS (SELECT l.*, a.name, iif(lead(l.n) OVER w IS NULL, a.stage, lead(l.was) OVER w) AS now
+            FROM line l JOIN application a ON a.id = l.record WINDOW w AS (PARTITION BY l.record ORDER BY l.act, l.n))
+        SELECT s.n, m.at, s.record AS application, s.name, s.was, s.now,
+          coalesce((SELECT name FROM record WHERE id = m.by), m.via) AS who
+        FROM step s JOIN act m ON m.id = s.act WHERE s.was IS NOT s.now ORDER BY s.act DESC, s.n DESC LIMIT 200
         """)? }
 }
 
 // ── When the time is over ──
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Over { id: scope.Id, owner: Option<scope.Id>, until: str, swedish: bool }
 
-/// Each night. All of it is one transaction, and nobody writes meanwhile, so no hold can come between the decision and the deed.
+@derive(Copy, std.Json, scope.Row)
+priv struct Known { n: u64 }
+
+/// Each night. All of it is one call, and nobody writes meanwhile, so no hold can come between the decision and the
+/// deed. The notes of a case go, and those of a person when no case of theirs is kept any longer, and what the
+/// applicant wrote goes with them.
 priv fn cases_over(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("retention")?
-    // The notes of a case, and those of a person when no case of theirs is kept any longer. Without a case nobody has said that they go.
-    let gone: Vec<Here> = scope.known(sql"SELECT s.id FROM sealed s WHERE (SELECT bool_and(c.state = 'over') FROM ${cases_of(sql"s.about")} c)")?
-    // What the applicant wrote goes with them.
-    gone.append_move(scope.known(sql"SELECT s.id FROM submission s JOIN application a ON a.id = s.application WHERE (case_state(a.id, a.stage, a.closed_on, a.confirmed_at)).state = 'over'")?)
+    let is_over = sql"${sql.frag(keeping("a"))} = 'over'"
+    let gone: Vec<scope.One> = scope.known(sql"""
+        SELECT s.id FROM sealed_all s WHERE ${all_over("s.about")}
+          UNION ALL SELECT s.id FROM submission_all s JOIN application_all a ON a.id = s.application WHERE $is_over
+        """)?
     for one in gone { scope.Records.erase(one.id)? }
     let over: Vec<Over> = scope.known(sql"""
-        SELECT a.id, m.id AS owner, x.until, coalesce(m.language LIKE 'sv%', false) AS swedish FROM application a CROSS JOIN LATERAL case_state(a.id, a.stage, a.closed_on, a.confirmed_at) x LEFT JOIN member m ON m.id = a.owner AND m.left_at IS NULL AND m.trashed_at IS NULL
-        WHERE x.state = 'over' AND a.trashed_at IS NULL
+        SELECT a.id, m.id AS owner, substr(${sql.frag(ends("a"))}, 1, 10) AS until,
+          coalesce(m.language LIKE 'sv%', false) AS swedish
+        FROM application a LEFT JOIN member m ON m.id = a.owner AND m.left_at IS NULL WHERE $is_over
         """)?
     for one in over {
-        // Once for each time that a case is over.
+        // Once for each time that a case is over, also when somebody has erased the task.
         let task = scope.Records.id_for("case-over:${one.id}:${one.until}")?
-        if !scope.known<Here>(sql"SELECT record AS id FROM change WHERE record = $task LIMIT 1")?.is_empty() { continue }
-        let (title, body) = if one.swedish { ("Radera en ansökan vars tid är ute", "Radera ansökan, och personen också om det inte finns något annat skäl att ha den kvar.") } else { ("Erase an application whose time is over", "Erase the application, and the person too unless there is another reason to keep it.") }
-        let _ = scope.Records.put([scope.Change.make("task", task, [scope.to("title", title), scope.to("body", body), scope.to("owner", one.owner), scope.to("due", scope.moment()?), scope.to("state", "todo")]), scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", task), scope.to("target", one.id)])])?
+        let was: Vec<Known> = scope.known(sql"""
+            SELECT 1 AS n FROM record WHERE uid = ${"$task"} UNION ALL SELECT 1 FROM erased WHERE uid = ${"$task"}
+            """)?
+        if !was.is_empty() { continue }
+        let (title, body) = if one.swedish { ERASE_SV } else { ERASE }
+        told_to_do(task, one.owner, title, body, .Some(scope.moment()), [Option.Some(one.id)])?
     }
     scope.Nothing {}
 }
+
+priv const ERASE: (str, str) = (
+    "Erase an application whose time is over",
+    "Erase the application, and the person too unless there is another reason to keep it.",
+)
+priv const ERASE_SV: (str, str) = (
+    "Radera en ansökan vars tid är ute",
+    "Radera ansökan, och personen också om det inte finns något annat skäl att ha den kvar.",
+)
