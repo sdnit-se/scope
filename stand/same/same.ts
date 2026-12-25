@@ -61,11 +61,14 @@ async function start(name: string): Promise<{ pair: Pair; end: () => Promise<voi
   await pair.begin()
   await pair.company(company ??= (await said([stands.stand, "company"])).split("\n"))
   begun ??= pair.first
-  for (const [step, came] of pair.first) for (const one of came.differs) { const it = `the company is made: ${mark(step, one)}`, there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [], one, times: 1, came, few: [step] }) }
+  for (const [step, came] of pair.first) for (const one of came.differs) { const it = `the company is made: ${mark(step, one)}`; if (meant(it)) continue; const there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [], one, times: 1, came, few: [step] }) }
   return { pair, end: async () => { await pair.end(); await postgres.end() } }
 }
 const lacks = new Set<string>(), broke = new Map<string, number>()
 let company: string[] | undefined, begun: Pair["first"] | undefined
+/** What is otherwise on purpose, with the reason. A line that fits nothing in a whole run is one too many, and is named. */
+const MEANT = (JSON.parse(readFileSync(`${import.meta.dir}/meant.json`, "utf8")) as [string, string][]).map(([like, why]) => ({ like: new RegExp(like), why, times: 0 }))
+const meant = (it: string) => { const one = MEANT.find(({ like }) => like.test(it)); if (one) one.times++; return !!one }
 /** What is each server's own, such as how many bytes its database takes. */
 const OWN = /^production\.look · answers#\.(bytes|backup)/
 /** How long each operation took, for how many of them. */
@@ -88,7 +91,7 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     times.set(what, { n: spent.n + 1, all: spent.all + came.ms, old: spent.old + (came.old?.ms ?? 0), new: spent.new + (came.new?.ms ?? 0) })
     seen.takes(step, came)
     if (came.lines.length) work.learns(came.lines as never, step.who)
-    came.differs = came.differs.filter((one) => !OWN.test(mark(step, one)))
+    came.differs = came.differs.filter((one) => !OWN.test(mark(step, one)) && !meant(mark(step, one)))
     // Where the ids of a kind are each server's own, nobody can say what comes after one of them.
     const cut = step.call?.steps.length === 1 && (step.call.steps[0].do === "beside" ? (step.call.steps[0].with as any).list?.kind : step.call.steps[0].do === "find" && ((step.call.steps[0].with as any).after || (step.call.steps[0].with as any).skip || (step.call.steps[0].with as any).limit) ? (step.call.steps[0].with as any).kind : undefined)
     if (cut && came.differs.length && work.ids(cut).some((id) => pair.match.own(id))) return
@@ -216,6 +219,8 @@ try {
   console.log(`Never met: ${Object.keys(missing).map((name) => `${total(name)} ${name}`).join(", ")}. The list is .look/same/never-met.json.`)
   const slow = [...times].filter(([, one]) => one.n > 4).sort(([, x], [, y]) => y.all - x.all).slice(0, args.includes("--times") ? 40 : 0)
   for (const [what, one] of slow) console.log(`${what}: ${one.n} times, ${Math.round(one.all / one.n)} ms with all that is looked at, ${Math.round(one.old / one.n)} in the old one and ${Math.round(one.new / one.n)} in the new one`)
+  for (const { why, times } of MEANT) if (times) console.log(`Meant, ${times} times: ${why}.`)
+  if (!wanted.length && against !== "today") for (const { like, times } of MEANT) if (!times) console.log(`Nothing fits this line of meant.json any more: ${like.source}`)
   for (const what of lacks) console.log(`Lacking: ${what}.`)
   for (const [name, n] of broke) console.log(`The ${name} one broke off ${n} times and did it when it was asked again.`)
   if (notes.size) console.log(`Differs and does not count: ${[...notes].map(([what, one]) => `${what} (${one.times}, first at ${shown(one.first, 90)})`).join("; ")}.`)
