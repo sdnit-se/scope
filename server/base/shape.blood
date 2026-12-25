@@ -323,24 +323,39 @@ priv fn sights(s: Shape, by: Actor) -> Vec<Sight> {
 /// closed to them. Every reading and every writing carries it.
 priv fn guarded(s: Shape, c: Caller, kind: AKindHere) -> str {
     if c.is_scope { return "true" }
-    let (me, seen): (str, Vec<str>) = (c.me.clone(), [one.kind.clone() for one in c.sights])
-    let tests: Vec<str> = []
+    let (me, tests): (str, Vec<str>) = (c.me.clone(), [])
     if kind.mine is .Some(mine) { tests.push("(t.\"$mine\" IS NULL OR t.\"$mine\" = $me)") }
     if !kind.on().is_empty() {
         let there = std.text.join(["t.\"$end\" IS NOT NULL" for end in kind.on()], " AND ")
         tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $me)")
-        for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, "o", me, seen)}))") }
+        for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, c, "o")}))") }
     }
     if tests.is_empty() { "true" } else { paired(tests, " AND ") }
 }
 
-/// Whether somebody may see the record `r` at all, whatever its kind, as far as that kind and whose it is say.
-priv fn open_record(s: Shape, r: str, me: str, seen: Vec<str>) -> str {
-    let kinds = std.text.join(["'$one'" for one in seen], ", ")
-    let tests: Vec<str> = ["$r.kind IN ($kinds)"]
-    for kind in s.kinds { if kind.mine is .Some(mine) && seen.contains(kind.name) { tests.push("($r.kind <> '${kind.name}' OR NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me))") } }
-    paired(tests, " AND ")
+/// Whether somebody may see the record `r` at all, whatever its kind: they see that kind, it is nobody else's, and so on for what it is seen with itself, all the way
+/// up. A file on a message goes by the conversation. Nothing is seen with a record that has several ends, such as a link. It is one CASE, since SQLite counts how
+/// deep a question is once for each that stands within another.
+priv fn open_record(s: Shape, c: Caller, r: str) -> str {
+    if c.is_scope { return "true" }
+    let here = [one.clone() for one in s.kinds if one.on().len() < 2 && c.sights.any({ sight => sight.kind == one.name })]
+    let hung = [one.clone() for one in here if one.on().len() == 1]
+    let open = open_by_itself(here, r, c.me)
+    if hung.is_empty() { return open }
+    let (names, ways) = (quoted_names(hung), ["WHEN '${one.name}' THEN (SELECT \"${one.on()[0]}\" FROM \"${one.name}_all\" WHERE id = q.id)" for one in hung])
+    let up = "SELECT $r.id UNION SELECT CASE q.kind ${std.text.join(ways, " ")} END FROM up JOIN record q ON q.id = up.id WHERE q.kind IN ($names)"
+    let shut = "SELECT 1 FROM up LEFT JOIN record q ON q.id = up.id WHERE ${open_by_itself(here, "q", c.me)} IS NOT TRUE"
+    "CASE WHEN $r.kind IN ($names) THEN NOT EXISTS (WITH RECURSIVE up (id) AS ($up) $shut) ELSE $open END"
 }
+
+priv fn open_by_itself(kinds: Vec<AKindHere>, r: str, me: str) -> str {
+    let ways: Vec<str> = []
+    for kind in kinds { if kind.mine is .Some(mine) { ways.push("WHEN '${kind.name}' THEN NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me)") } }
+    let plain = "$r.kind IN (${quoted_names([one.clone() for one in kinds if one.mine.is_none()])})"
+    if ways.is_empty() { plain } else { "(CASE $r.kind ${std.text.join(ways, " ")} ELSE $plain END)" }
+}
+
+priv fn quoted_names(kinds: Vec<AKindHere>) -> str { std.text.join(["'${one.name}'" for one in kinds], ", ") }
 
 /// Many tests joined two by two, since SQLite takes no question that is more than a hundred deep, and each one more in a row is one deeper.
 priv fn paired(tests: Vec<str>, by: str) -> str {
@@ -584,19 +599,19 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
     }
     if field.links is .Some(to_kind) {
         let (Some(at), Some(there)) = (c.sights.find_index({ one => one.kind == to_kind }), s.kind(to_kind)) else { return ("", "") }
-        let guard = guard_of(s, c, there)
+        let guard = if !c.is_scope && there.on().len() == 1 { open_record(s, c, "o") } else { guard_of(s, c, there) }
         return (called_in_sql(s, there, c.sights[at].sees), "NOT o.trashed AND o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
     }
-    let (named, tests): (Vec<str>, Vec<str>) = ([], ["NOT o.trashed", "o.kind IN (${std.text.join(["'${one.kind}'" for one in c.sights if only.is_none() || (only ?? []).contains(one.kind)], ", ")})"])
+    let named: Vec<str> = []
     for sight in c.sights {
         if only is .Some(some) && !some.contains(sight.kind) { continue }
         let .Some(there) = s.kind(sight.kind) else { continue }
         let called = called_in_sql(s, there, sight.sees)
         if called != "o.name" { named.push("WHEN '${sight.kind}' THEN $called") }
-        let guard = guard_of(s, c, there)
-        if !guard.is_empty() { tests.push("(o.kind <> '${sight.kind}' OR $guard)") }
     }
-    ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", paired(tests, " AND "))
+    let seen = std.text.join(["'${one.kind}'" for one in c.sights if only.is_none() || (only ?? []).contains(one.kind)], ", ")
+    let open = "NOT o.trashed AND o.kind IN ($seen) AND ${open_record(s, c, "o")}"
+    ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", open)
 }
 
 pub fn Kind.needs(k: Kind, right: str) fails { Refusal } {

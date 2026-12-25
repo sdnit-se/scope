@@ -65,11 +65,18 @@ priv fn searched_in(s: Shape, kind: str) -> Vec<AFieldHere> {
 
 priv fn is_reach(holds: Holds) -> bool { holds is .Email | .Emails | .Phone | .Phones | .Web }
 
-/// What a record is called. One that is somebody's own or is seen with another has no name in the register.
+/// What a record is called, unless nobody is to find it by that. One that is somebody's own or is seen with another has no name in the register.
 priv fn name_in(shape: Shape, kind: str) -> sql.Query {
     let .Some(its) = shape.kind(kind) else { return sql"NULL" }
+    if taken_out(shape.of(its), its.label) { return sql"NULL" }
     if its.mine.is_none() && its.on().is_empty() { return sql"r.name" }
     if shape.of(its).any({ one => one.name == its.label && one.formula.is_none() }) { sql"t.${sql.ident(its.label)}" } else { sql"NULL" }
+}
+
+/// Whether the field that a kind is called by has been taken out of the search, and all that it is made of.
+priv fn taken_out(fields: [AFieldHere], label: str) -> bool {
+    let made_of: Vec<str> = for one in fields { if one.name == label && one.formula.is_some() { break one.sources() } } else { [label.clone()] }
+    !(label == "id" || fields.any({ one => one.searched && made_of.contains(one.name) }))
 }
 
 /// The numbers backwards: whoever knows how one ends knows how this begins. No word looks so.
