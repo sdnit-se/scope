@@ -1,4 +1,4 @@
-import { plain } from '@/activities/plain';
+import { headOf, plain } from '@/activities/plain';
 
 test('a text is shown by its words, line by line, whoever wrote the marks', () => {
   expect(
@@ -29,4 +29,16 @@ test('a text is shown by its words, line by line, whoever wrote the marks', () =
       '**From:** a@x.example\\\n**Logged from:** Gmail\n\n---\n\nHi Kim\\\nIs it ready?\n\n---\n\nSven',
     ),
   ).toEqual(['Hi Kim', 'Is it ready?', 'Sven']);
+});
+
+test('an address in a mail that was kept stands there without the marks that make it a link', () => {
+  const body =
+    '**From:** Ola Ek \\<<ola@new.test>\\>\\\n**To:** <kim@x.example>, Eva\\\n**Logged from:** Gmail\n\n---\n\n' +
+    'See (<https://x.example/a?b=1>) or \\<this\\>\\\n<https://x.example/unsubscribe> <kim@x.example>';
+
+  expect(plain(body)).toEqual([
+    'See (https://x.example/a?b=1) or <this>',
+    'https://x.example/unsubscribe kim@x.example',
+  ]);
+  expect(headOf(body)).toEqual(['Ola Ek → kim@x.example, Eva']);
 });

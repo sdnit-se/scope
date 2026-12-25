@@ -50,6 +50,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("role", "Role", .Text, needed: true)
     b.field("ends_at", "Ends", .Time)
     b.field("came", "Who came", .Link, to: "member", program: true)
+    b.rule("an-invitation-goes-with-whoever-came-by-it", ["invitation"], ["came"], came_by_it)?
     b.rule("an-invitation-is-mailed", ["invitation"], ["email", "role", "ends_at"], invited)?
 
     // Whoever has an address there may come in without being asked, and sees nothing until somebody gives them a role.
@@ -314,6 +315,9 @@ pub struct Ways { pub ways: Vec<WayIn>, pub rests: Vec<str> }
 
 /// Nobody who has left gets in. If they are let back in, what was open when they left is not.
 priv fn come_back(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } { for line in lines { if !line.is_new() && line.value("left_at").is_empty() { ended(sql"member = ${line.record}", "ended")? } } }
+
+/// Without whoever came by it an invitation would count as one that nobody has used, and let them in again.
+priv fn came_by_it(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } { for line in lines { if !line.is_new() && line.value("came").is_empty() { scope.Records.erase(line.record)? } } }
 
 priv fn ways(_ask: scope.Nothing) -> Ways needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
