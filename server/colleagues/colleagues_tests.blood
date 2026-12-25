@@ -19,6 +19,24 @@ test "a role is given by somebody else, and whoever has waited for one that a co
     }
 }
 
+test "a role is erased by nobody who could not take it away, by itself or with the colleague who has it" {
+    provide { Trying } {
+        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+            let (olga, office) = (olga()?, hired("Rut", ["office", "seller"])?)
+            let _ = as_scope([Change.make("rights", new_id()?, [to("role", "office"), to("kind", kind), to("may", worded_list("see make change trash erase"))]) for kind in ["member", "holds"]])?
+            let (ada, sven) = (hired("Ada", ["admin"])?, hired("Sven", ["newcomer"])?)
+            let role = uuid(Db.ask(sql"SELECT id FROM holds WHERE member = ${ada.member}")?)?
+            for gone in [role, ada.member ?? new_id()?] {
+                assert refusal(ada, "erase", Erase { id: gone }).starts_with("forbidden: Somebody else changes your roles")
+                assert refusal(office, "erase", Erase { id: gone }).contains("more than you may")
+            }
+            assert count(sql"SELECT FROM holds WHERE member = ${ada.member} AND trashed_at IS NULL")? == "1"
+            // Whoever may take it away may erase it, and whoever has none may go.
+            assert refusal(olga, "erase", Erase { id: role }) == "done" && refusal(office, "erase", Erase { id: sven.member ?? new_id()? }) == "done"
+        }
+    }
+}
+
 test "who gives access hears once of somebody new, at the company's own addresses" {
     provide { Trying } {
         provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
