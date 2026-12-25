@@ -44,15 +44,15 @@ test "what goes into a copy comes out of it as it was" {
             was = whole()?
             pages = copied()?
         }
-        assert pages.len() == 5 && pages[0].starts_with("{\"scope\":1,") && !pages[0].contains("fts5")
+        assert pages.len() == 3 && pages[0].starts_with("{\"scope\":1,") && !pages[0].contains("fts5")
         provide { sqlite.Database.File("", "") } {
             for one in pages { if put(pages[0], one)? is .Some(counts) { assert counts == [Count { table: "act", rows: 3 }, Count { table: "odd \"name", rows: 4 }, Count { table: "empty", rows: 0 }, Count { table: "keyed", rows: 3 }] } }
             assert whole()? == was
         }
         // A page that has gone missing is noticed.
         provide { sqlite.Database.File("", "") } {
-            for one in [pages[0].clone(), pages[1].clone()] { let _ = put(pages[0], one)? }
-            assert (try put(pages[0], pages[4])) is .Err(e) && e.said == "odd \"name has 0 rows, and had 4 when it was copied"
+            let _ = put(pages[0], pages[0])?
+            assert (try put(pages[0], pages[2])) is .Err(e) && e.said == "act has 0 rows, and had 3 when it was copied"
         }
     }
 }
@@ -69,7 +69,7 @@ test "a table of many columns, rows of any size and more of them than a page hol
             was = whole()?
             pages = copied()?
         }
-        assert pages.len() > 10
+        assert pages.len() > 4
         for one in pages { assert one.len() < 8_000_000 }
         provide { sqlite.Database.File("", "") } {
             for one in pages { let _ = put(pages[0], one)? }

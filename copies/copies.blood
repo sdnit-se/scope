@@ -1,5 +1,5 @@
 /// A copy is a row of pages, each small enough to be held at once. The first says which tables there are and how they are made, every other one has rows of
-/// one table, and the last says how many rows there were of each. A page is JSON, which SQLite writes and reads by itself, so that a copy can be read
+/// one table or of several, and the last says how many rows there were of each. A page is JSON, which SQLite writes and reads by itself, so that a copy can be read
 /// by anybody in thirty years. Then it is packed and sealed.
 ///
 /// All pages have to be of one moment. Whoever makes a copy sees to it that nobody writes meanwhile.
@@ -7,6 +7,8 @@ namespace copies
 
 /// How much of the rows is on a page, before it is packed. A single row can be larger.
 pub const PAGE: u64 = 5_000_000
+/// SQLite takes eight million bytes at once at Cloudflare, and a page has a little around its rows.
+priv const MOST: u64 = 7_900_000
 /// How many rows are tried first.
 priv const ROWS: u64 = 500
 /// SQLite gives a function at Cloudflare 32 values at most, so a row stands in groups.
@@ -84,12 +86,25 @@ priv fn told(column: Column) -> str {
 pub fn page(place: Place) -> (str, Option<Place>) needs { host.Database } fails { host.Refused } {
     let all = tables()?
     if place.table == 0 { return (std.json.encode(all), .Some(Place { table: 1 })) }
-    let at = place.table - 1
-    if at >= all.tables.len() {
+    if place.table > all.tables.len() {
         let counts = [Count { table: all.tables[i].name.clone(), rows: place.counts[i] } for i in 0..all.tables.len()]
         return (std.json.encode(Last { counts }), .None)
     }
-    let table = all.tables[at].clone()
+    // Small tables share a page, since each page takes a way of its own.
+    let (at, out) = (place.clone(), "{\"rows\":[")
+    while at.table <= all.tables.len() && out.len() < PAGE / 2 {
+        let (some, next) = part(all.tables[at.table - 1], at)?
+        // It has to go back into SQLite in one piece.
+        if !out.ends_with("[") && out.len() + some.len() > MOST { break }
+        if !some.is_empty() { if !out.ends_with("[") { out.push(",") }; out.push(some) }
+        at = next
+    }
+    out.push("]}")
+    (out, .Some(at))
+}
+
+/// Rows of one table, as `[TABLE, ROW, ROW]`, and where it goes on. Nothing when there are no more.
+priv fn part(table: Table, place: Place) -> (str, Place) needs { host.Database } fails { host.Refused } {
     let groups: Vec<str> = []
     for from in 0..(table.columns.len() + GROUP - 1) / GROUP {
         let some = table.columns.slice(from * GROUP, std.num.min((from + 1) * GROUP, table.columns.len()))
@@ -110,14 +125,15 @@ pub fn page(place: Place) -> (str, Option<Place>) needs { host.Database } fails 
         }
         let parts = (got.ok() ?? "").splitn(" ", 3)
         let count = std.num.parse_u64(parts[1]) ?? 0
-        if count == 0 {
-            let counts = place.counts.clone()
-            counts.push(place.counted)
-            return page(Place { table: place.table + 1, counts })?
+        if parts[2].len() > MOST && rows > 1 { rows = rows / 2; continue }
+        let (counted, counts) = (place.counted + count, place.counts.clone())
+        // Fewer than were asked for are the last ones.
+        if count < rows {
+            counts.push(counted)
+            return (if count == 0 { "" } else { "[${place.table - 1},${parts[2][1..]}" }, Place { table: place.table + 1, counts })
         }
         let next = std.num.clamp(rows * PAGE / std.num.max(parts[2].len(), 1), 1, rows * 8)
-        let after = Place { table: place.table, after: std.num.parse_i64(parts[0]) ?? 0, rows: next, counted: place.counted + count, counts: place.counts.clone() }
-        return ("{\"table\":$at,\"rows\":${parts[2]}}", .Some(after))
+        return ("[${place.table - 1},${parts[2][1..]}", Place { table: place.table, after: std.num.parse_i64(parts[0]) ?? 0, rows: next, counted, counts })
     }
 }
 
@@ -129,19 +145,12 @@ pub fn put(first: str, page: str) -> Option<Vec<Count>> needs { host.Database } 
         for one in all.tables { let _ = said(one.sql, [])? }
         return .None
     }
-    if page.starts_with("{\"table\"") {
-        let at = std.num.parse_u64(page[9..].clone().split(",")[0]) ?? 0
-        if at >= all.tables.len() { fail host.Refused { why: .Wrong, said: "a page is of a table that the first one does not know" } }
-        let table = all.tables[at].clone()
-        let (names, values): (Vec<str>, Vec<str>) = ([], [])
-        for i in 0..table.columns.len() {
-            // Always from the row itself, which SQLite then reads once and not anew for each column.
-            let place = "[${i / GROUP}][${i % GROUP}]"
-            names.push(quoted(table.columns[i].name))
-            let value = "value ->> '$$$place'"
-            values.push(if table.columns[i].loose { "iif(json_type(value, '$$$place') = 'object', unhex(value ->> '$$$place.hex'), $value)" } else { value })
+    if page.starts_with("{\"rows\"") {
+        let which: Vec<u64> = read(said("SELECT json_group_array(value ->> 0) FROM json_each(?, '$$.rows')", [sql.text(page)])?)?
+        for i in 0..which.len() {
+            if which[i] >= all.tables.len() { fail host.Refused { why: .Wrong, said: "a page is of a table that the first one does not know" } }
+            laid(all.tables[which[i]], i, page)?
         }
-        let _ = said("INSERT INTO ${quoted(table.name)} (${std.text.join(names, ", ")}) SELECT ${std.text.join(values, ", ")} FROM json_each(?, '$$.rows')", [sql.text(page)])?
         return .None
     }
     let last: Last = read(page)?
@@ -151,4 +160,18 @@ pub fn put(first: str, page: str) -> Option<Vec<Count>> needs { host.Database } 
         if there != "${one.rows}" { fail host.Refused { why: .Wrong, said: "${one.table} has $there rows, and had ${one.rows} when it was copied" } }
     }
     .Some(last.counts)
+}
+
+/// Puts in the rows that stand at this place in a page.
+priv fn laid(table: Table, i: u64, page: str) needs { host.Database } fails { host.Refused } {
+    let (names, values): (Vec<str>, Vec<str>) = ([], [])
+    for n in 0..table.columns.len() {
+        // Always from the row itself, which SQLite then reads once and not anew for each column.
+        let place = "[${n / GROUP}][${n % GROUP}]"
+        names.push(quoted(table.columns[n].name))
+        let value = "value ->> '$$$place'"
+        values.push(if table.columns[n].loose { "iif(json_type(value, '$$$place') = 'object', unhex(value ->> '$$$place.hex'), $value)" } else { value })
+    }
+    // What stands first is which table it is.
+    let _ = said("INSERT INTO ${quoted(table.name)} (${std.text.join(names, ", ")}) SELECT ${std.text.join(values, ", ")} FROM json_each(?, '$$.rows[$i]') WHERE key > 0", [sql.text(page)])?
 }
