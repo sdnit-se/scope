@@ -65,6 +65,7 @@ export default {
       if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = alarms = begun = 0 }
       return Response.json(now)
     }
-    return door.fetch(request, { ...env, FILES: poured(env.FILES), COPIES: poured(env.COPIES) }, ctx)
+    // A whole day is asked within some seconds here, by one address.
+    return door.fetch(request, { ...env, EACH: undefined, STRANGERS: undefined, FILES: poured(env.FILES), COPIES: poured(env.COPIES) }, ctx)
   },
 }

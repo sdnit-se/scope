@@ -1,0 +1,69 @@
+// An invented company of the size that a real one of nine people has after some years, laid into an object past the meter. It goes by the tables and columns that are there, so
+// it need not be told when an area adds one. Its records have the addresses that the invented company of `stand` has, so what a browser asked there can be asked here.
+import { createHash } from "node:crypto"
+import type { Office } from "./started.ts"
+
+/** How many there are of each, the middle of the addresses that they have, and what stands in their fields, by the row's number `i`. A field that is not there is passed over. */
+const at = (days: string) => `strftime('%Y-%m-%dT%H:%M:%S.', 'now', '-' || (${days}) || ' days') || printf('%06dZ', i)`
+const word = (n: number, i = "i") => `CASE (${i}) * ${n} % 7 WHEN 0 THEN 'möte' WHEN 1 THEN 'offert' WHEN 2 THEN 'avtal' WHEN 3 THEN 'flytt' WHEN 4 THEN 'budget' WHEN 5 THEN 'drift' ELSE 'support' END`
+type Kind = { n: number; code: string; name?: string; set: Record<string, string> }
+export const KINDS = (id: (kind: string, i: string) => string): Record<string, Kind> => ({
+  member: { n: 9, code: "001", name: "'Kollega ' || i", set: { given: "'Kollega'", family: "'' || i", email: "'kollega' || i || '@scope.example.test'", zone: "'Europe/Stockholm'" } },
+  company: { n: 380, code: "00c", name: "'Bolag ' || printf('%03d', i * 37 % 380) || ' AB'", set: { name: "'Bolag ' || printf('%03d', i * 37 % 380) || ' AB'", domain: "'bolag' || i || '.example'", city: "'Stockholm'", owner: id("member", "1 + i % 9"), sort: "'consulting'", customer: "'current'" } },
+  person: { n: 1270, code: "00b", name: "'Person ' || i || ' Efternamn'", set: { given: "'Person ' || i", family: "'Efternamn'", email: "'person' || i || '@bolag' || (1 + i % 380) || '.example'", phone: "'+46700' || printf('%06d', i)", title: "'Inköpare'", company: id("company", "1 + i % 380"), known_as: `CASE WHEN i % 9 = 0 THEN '["recruitment"]' ELSE '["customer"]' END` } },
+  deal: { n: 152, code: "00d", name: "'Affär ' || i", set: { name: "'Affär ' || i", company: id("company", "1 + i % 380"), contact: id("person", "1 + i * 7 % 1270"), owner: id("member", "1 + i % 9"), stage: "CASE i % 5 WHEN 0 THEN 'won' WHEN 1 THEN 'lost' WHEN 2 THEN 'proposal' WHEN 3 THEN 'lead' ELSE 'meeting' END", amount: "i * 10000", amount_in: "'SEK'", closes: "date('now', (i % 90) || ' days')" } },
+  note: { n: 6450, code: "00e", name: `${word(3)} || ' ' || i`, set: { heading: `${word(3)} || ' ' || i`, sort: "'note'", happened: at("i / 6") } },
+  task: { n: 100, code: "00a", name: "'Uppgift ' || i", set: { title: "'Uppgift ' || i", owner: id("member", "1 + i % 9"), state: "CASE WHEN i % 3 = 0 THEN 'done' ELSE 'todo' END", due: "strftime('%Y-%m-%dT08:00:00.000000Z', 'now', (i % 40 - 10) || ' days')" } },
+  about: { n: 9860, code: "ab0", set: { item: id("note", "1 + i % 6450"), target: `CASE i % 5 WHEN 0 THEN ${id("deal", "1 + i * 11 % 152")} WHEN 1 THEN ${id("person", "1 + i * 7 % 1270")} WHEN 2 THEN ${id("person", "1 + i * 13 % 1270")} ELSE ${id("company", "1 + i * 3 % 380")} END` } },
+  file: { n: 3880, code: "f11", name: "'Fil ' || i || '.pdf'", set: { name: "'Fil ' || i || '.pdf'", type: "'application/pdf'", size: "20000 + i", on: id("note", "1 + i % 6450") } },
+  list: { n: 90, code: "012", name: "'Lista ' || i", set: { name: "'Lista ' || i" } },
+  listed: { n: 12050, code: "1ed", set: { list: id("list", "1 + i % 90"), person: id("person", "1 + (i / 90 + i * 11) % 1270") } },
+  application: { n: 20, code: "011", name: "'Ansökan ' || i", set: { name: "'Ansökan ' || i", person: id("person", "9 * i"), stage: "'application'", owner: id("member", "1 + i % 9") } },
+  submission: { n: 30, code: "5b0", name: "'Besökare ' || i", set: { source: "'website'", state: "CASE WHEN i < 5 THEN 'open' ELSE 'done' END", received: at("i") } },
+})
+const TEXTS: Record<string, [table: string, set: string]> = { note: ["note_text", `(id, body) SELECT ID, ${word(3)} || ' om ' || ${word(5)} || ' med kunden, och sedan ' || ${word(2)} || ' nummer ' || i || replace(printf('%0200d', i), '0', ' ord') FROM n`] }
+
+/** Numbers that are made as base makes them now: the act in front, and what it wrote behind. */
+const BITS = 10, PER = 1000
+const TOKEN = "start-kollega1"
+
+export const filled = async (it: Office) => {
+  const [cols] = await it.sql("SELECT m.name AS t, c.name AS c, c.hidden AS h FROM sqlite_master m JOIN pragma_table_xinfo(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_'")
+  const has = new Map<string, Set<string>>(), made = new Set<string>()
+  for (const { t, c, h } of cols as { t: string; c: string; h: number }[]) { if (!has.has(t)) has.set(t, new Set()); if (h === 0) has.get(t)!.add(c); else made.add(`${t}.${c}`) }
+  const order: string[] = [], id = (kind: string, i: string) => { if (!order.includes(kind)) order.push(kind); return `(((${10_000 + order.indexOf(kind) * 100} + (${i}) / ${PER}) << ${BITS}) | ((${i}) % ${PER} + 1))` }
+  const kinds = KINDS(id), n = (many: number) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${many})`
+  const texts: string[] = ["PRAGMA defer_foreign_keys = ON"], left: string[] = []
+  for (const [kind, one] of Object.entries(kinds)) {
+    const table = has.get(`${kind}_all`)
+    if (!table) { left.push(kind); continue }
+    const act = `(${id(kind, "i")} >> ${BITS})`, spread = { made: act, changed: act }
+    texts.push(`${n(one.n)} INSERT OR IGNORE INTO act (id, at, via) SELECT DISTINCT ${act}, '2026-01-01T00:00:00.000000Z', 'import' FROM n`)
+    const into = (name: string, set: Record<string, string>) => {
+      const own = Object.entries(set).filter(([c]) => has.get(name)!.has(c) && !made.has(`${name}.${c}`))
+      texts.push(`${n(one.n)} INSERT OR IGNORE INTO "${name}" (${own.map(([c]) => `"${c}"`).join(", ")}) SELECT ${own.map(([, x]) => x).join(", ")} FROM n`)
+    }
+    into("record", { id: id(kind, "i"), uid: `printf('0a0b0c0d-0000-4000-8${one.code}-%012d', i)`, kind: `'${kind}'`, name: one.name ?? "NULL", ...spread })
+    // A link to a kind that nobody has brought yet leads to nothing.
+    into(`${kind}_all`, { id: id(kind, "i"), ...Object.fromEntries(Object.entries(one.set).filter(([, x]) => Object.keys(kinds).every((k) => has.has(`${k}_all`) || !order.includes(k) || !x.includes(`${10_000 + order.indexOf(k) * 100} +`)))) })
+    const text = TEXTS[kind]
+    if (text && has.has(text[0])) texts.push(`${n(one.n)} INSERT INTO ${text[0]} ${text[1].replace("ID", id(kind, "i"))}`)
+  }
+  const search = has.has("search") ? "search" : "word"
+  if (has.has(search)) for (const kind of ["company", "person", "deal", "note"]) texts.push(`INSERT INTO ${search} (rowid, name, text) SELECT r.id, ' ' || lower(r.name) || ' ', ${kind === "note" ? "(SELECT lower(body) FROM note_text x WHERE x.id = r.id)" : "''"} FROM record r WHERE r.kind = '${kind}'`)
+  if (has.has("person_email")) texts.push("INSERT OR IGNORE INTO person_email (email, person, hash) SELECT email, id, hex(email) FROM person_all WHERE email IS NOT NULL")
+  if (has.has("latest")) texts.push("INSERT OR IGNORE INTO latest (id, at, candidate) SELECT a.target, max(n.happened), 0 FROM about_all a JOIN note_all n ON n.id = a.item GROUP BY a.target")
+  // The first colleague may do everything, and is signed in as a browser is.
+  const hash = createHash("sha256").update(TOKEN).digest("hex"), first = id("member", "1"), next = (k: number) => `((9000 << ${BITS}) | ${k})`
+  texts.push("INSERT OR IGNORE INTO act (id, at, via) VALUES (9000, '2026-12-01T00:00:00.000000Z', 'start')")
+  const row = (k: number, kind: string, set: Record<string, string>) => {
+    const record = { id: next(k), uid: `printf('0a0b0c0d-0000-4000-8fff-%012d', ${k})`, kind: `'${kind}'`, made: "9000", changed: "9000" }, own = Object.entries(record).filter(([c]) => !made.has(`record.${c}`))
+    texts.push(`INSERT INTO record (${own.map(([c]) => c).join(", ")}) VALUES (${own.map(([, x]) => x).join(", ")})`, `INSERT INTO ${kind}_all (id, ${Object.keys(set).join(", ")}) VALUES (${next(k)}, ${Object.values(set).join(", ")})`)
+  }
+  for (const [k, role] of ["seller", "recruiter", "admin"].entries()) row(k + 1, "holds", { member: first, role: `'${role}'` })
+  row(10, "pass", { hash: `'${hash}'`, member: first, ends_at: "'2036-01-01T00:00:00.000000Z'" })
+  texts.push(`INSERT INTO pass_used (id, at) VALUES (${next(10)}, strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now'))`)
+  // Statements one after the other in one transaction, or an object would keep half of it.
+  await it.sql(...texts)
+  return { cookie: `twenty-session=${TOKEN}`, left }
+}
