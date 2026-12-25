@@ -60,7 +60,8 @@ priv fn in_words(memory: std.sync.Mutex<Memory>, query: sql.Query) -> (str, Vec<
     let (now, says): (str, Vec<(str, str)>) = (moment_text(memory.with({ k => k.last })), [])
     if text.contains(":now") { says.push((":now", now.clone())) }
     if text.contains(":today") { says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now))) }
-    if !says.is_empty() { text = with_said(text, mut values, says) }
+    let numbers = if values.len() + says.len() > MOST_VALUES { said_once(mut values) } else { [] }
+    if !says.is_empty() || !numbers.is_empty() { text = with_said(text, mut values, says, numbers) }
     (text, values)
 }
 
@@ -98,8 +99,20 @@ priv const LONGEST_ASKED: u64 = 100_000
 
 priv const ZONE_HERE: str = "SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'"
 
+/// Leaves each value once, and says for each place which number it has then. A word is looked for in every field of a kind, and each å, ä and ö in it is two more.
+priv fn said_once(mut values: Vec<sql.Val>) -> Vec<u64> {
+    let (once, seen, numbers): (Vec<sql.Val>, Vec<str>, Vec<u64>) = ([], [], [])
+    for one in values {
+        let it = std.text.show(one)
+        let at = seen.find_index({ other => other == it }) ?? { once.push(one.clone()); seen.push(it.clone()); seen.len() - 1 }
+        numbers.push(at + 1)
+    }
+    values = once
+    numbers
+}
+
 /// Such as `:now` becomes one more value, and the others get their numbers, or SQLite would count on from it.
-priv fn with_said(text: str, mut values: Vec<sql.Val>, says: Vec<(str, str)>) -> str {
+priv fn with_said(text: str, mut values: Vec<sql.Val>, says: Vec<(str, str)>, numbers: Vec<u64>) -> str {
     let bytes: [u8] = text
     let first = values.len() + 1
     for one in says { values.push(sql.text(one.1)) }
@@ -111,7 +124,7 @@ priv fn with_said(text: str, mut values: Vec<sql.Val>, says: Vec<(str, str)>) ->
             while at < bytes.len() && bytes[at] != c { at += 1 }
         } else if c == '?' {
             nr += 1
-            out.push("${text[from..at]}?$nr")
+            out.push("${text[from..at]}?${if numbers.is_empty() { nr } else { numbers[nr - 1] }}")
             from = at + 1
         } else if c == ':' {
             for i in 0..says.len() {
