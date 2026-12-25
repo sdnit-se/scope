@@ -1,5 +1,6 @@
 // Tries what stands around the object, in Cloudflare's own runtime on this machine: `bun cloud/prove/around.ts`. No account is needed.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid } from "../config.ts"
 import { started } from "../local.ts"
@@ -11,7 +12,7 @@ const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.r
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "rim.js": `${here}/company.js` }
-const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets, says: (line) => (said += line) }) }
+const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
 let it = await begins()
 try {
   const heard = async () => (await (await fetch(`${at}/healthz`)).json()) as { method: string; path: string; head: Record<string, string>; size: number }[]
@@ -64,6 +65,15 @@ try {
   is("a stranger who asks for too much is told to wait", many.includes(429) && many.includes(200), many.filter((one) => one === 429).length)
   is("and somebody who is signed in is not", (await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { cookie: "__Host-twenty-session=abc" } })).status === 200)
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
+
+  // ── By hand ──
+  const hand = (words: string[], word = createHmac("sha256", "a word").update("scope: hands").digest("hex")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
+  const key = await hand(["key", "Kim", "owner"])
+  is("whoever put the company here has the program do something", key.status === 200 && (await key.text()) === "key Kim owner and this")
+  is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403)
+  is("which copies there are", (await (await hand(["copies"])).text()) === "[]")
+  await it.ends(); it = await begins({ held: true })
+  is("while a company goes back in time nobody gets in", (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 503 && (await hand(["key"])).status === 200)
 
   // ── A trial that opens with a word ──
   await it.ends(); it = await begins({ gated: true }, { GATE: "sesame" })

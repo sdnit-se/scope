@@ -8,6 +8,7 @@ export class Company extends DurableObject {
     this.sql = ctx.storage.sql
     this.sql.exec("CREATE TABLE IF NOT EXISTS part (file TEXT, n INTEGER, size INTEGER, begins BLOB, PRIMARY KEY (file, n)); CREATE TABLE IF NOT EXISTS heard (id INTEGER PRIMARY KEY, line TEXT)")
   }
+  commanded(words, comes) { return { status: 200, said: `${words.join(" ")} ${comes ?? ""}` } }
   async fetch(request) {
     const url = new URL(request.url), head = Object.fromEntries(request.headers), body = new Uint8Array(await request.arrayBuffer())
     if (url.pathname === "/healthz") return Response.json(this.sql.exec("SELECT line FROM heard ORDER BY id").toArray().map((one) => JSON.parse(one.line)))

@@ -2,13 +2,14 @@
 import { DurableObject } from "cloudflare:workers"
 import { Buffer } from "node:buffer"
 import * as node from "node:crypto"
+import { near } from "./near.js"
 import program from "scope.wasm"
 
 const reads = new TextDecoder(), writes = new TextEncoder()
 const NOTHING = -1, REFUSED = -2
 const NULL = 0, WHOLE = 1, REAL = 2, TEXT = 3, BYTES = 4
 const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, KNOWS = 8
-const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3
+const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3, ALONE = 4
 const none = new Uint8Array()
 const BROKEN = { code: "broken", sentence: "Something went wrong on the server. It has been logged." }
 // What the program had made ready when it was built, as `ready.mjs` left it: the number of the box that it lies in.
@@ -17,9 +18,9 @@ const BOX = born ? new DataView(born).getBigInt64(0, true) : 0n
 // An instance never gives memory back, so one that has grown beyond this is let go when its errand has ended.
 const LARGE = 32 * 1024 * 1024
 
-// One instance of the program. `sql` is the database it may ask, if any.
+// One instance of the program. `sql` is the database it may ask, if any, and `from` the object that it works for outside.
 class Program {
-  constructor(sql, settings) {
+  constructor(sql, settings, from) {
     // What waits to be taken, and what the errand wants done when it has ended well.
     let left = none
     const at = (from, length) => new Uint8Array(this.door.memory.buffer, from, length)
@@ -68,7 +69,8 @@ class Program {
         const given = at(q, qn).slice(), look = new DataView(given.buffer), end = 8 + look.getUint32(4, true)
         const [first, ...lines] = reads.decode(given.subarray(8, end)).trimEnd().split("\n"), [method, url] = first.split(" ")
         try {
-          const got = await fetch(url, { method, headers: lines.map((line) => line.split(/: (.*)/s, 2)), body: given.length > end ? given.subarray(end) : undefined, redirect: "manual", signal: AbortSignal.timeout(look.getUint32(0, true) * 1000) })
+          const headers = lines.map((line) => line.split(/: (.*)/s, 2)), body = given.length > end ? given.subarray(end) : undefined
+          const got = await (/^https?:/.test(url) ? fetch(url, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(look.getUint32(0, true) * 1000) }) : near(from, method, url, headers, body))
           return give(answered(got.status, got.headers, new Uint8Array(await got.arrayBuffer())), to, room)
         } catch (e) { return refused(e) }
       }),
@@ -163,16 +165,22 @@ export class Company extends DurableObject {
   // A window says now and then that it is there still, and that is answered without waking anybody.
   constructor(ctx, env) { super(ctx, env); ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")) }
 
-  // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction.
+  // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction. One that has to be alone
+  // keeps all others waiting until it has ended.
   async done(kind, body) {
-    for (;;) {
-      const answer = this.whole(kind, body)
-      if (answer[0] !== GOES_OUTSIDE) return answer
-      const job = answer.subarray(7), other = new Program(undefined, this.env)
-      let got = none
-      try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
-      body = joined(job.length, job, got)
-    }
+    let ends
+    try {
+      for (;;) {
+        while (this.alone && !ends) await this.alone
+        const answer = this.whole(kind, body)
+        if (answer[0] !== GOES_OUTSIDE && answer[0] !== ALONE) return answer
+        if (answer[0] === ALONE) this.alone ??= new Promise((go) => { ends = go })
+        const job = answer.subarray(7), other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })
+        let got = none
+        try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
+        body = joined(job.length, job, got)
+      }
+    } finally { if (ends) { this.alone = undefined; ends() } }
   }
 
   whole(kind, body, knows) {
@@ -181,7 +189,7 @@ export class Company extends DurableObject {
     try {
       storage.transactionSync(() => {
         try { answer = scope.call(errand(kind, body, knows)) } catch (e) { broke(e, scope); throw new BrokeOff() }
-        if (answer[0] !== STAYS && answer[0] !== GOES_OUTSIDE) throw new Undone()
+        if (![STAYS, GOES_OUTSIDE, ALONE].includes(answer[0])) throw new Undone()
       })
     } catch (e) {
       if (!(e instanceof Undone)) {

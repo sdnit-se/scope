@@ -15,6 +15,8 @@ export type Place = {
   gated?: boolean
   /** What the object is called. It stands for good where it first came to be, so it is chosen among several. */
   object?: string
+  /** While a company goes back in time, so that nothing leaves and nobody writes before it has been put in order. */
+  held?: boolean
   account?: string
   vars?: Record<string, string>
 }
@@ -32,7 +34,7 @@ const HEADERS = `/*
 /** A number of its own for each limit, since those of one account that have the same number count together. */
 const numbered = (name: string, n: number) => `${(Number(BigInt(Bun.hash(name)) % 100_000_000n) + 1) * 10 + n}`
 
-export const worker = ({ name, address, jurisdiction, files = true, gated, object, vars = {} }: Place, revision: string) => {
+export const worker = ({ name, address, jurisdiction, files = true, gated, object, held, vars = {} }: Place, revision: string) => {
   const { hostname } = new URL(address), text = (value: string) => ({ type: "text", value })
   const limit = (n: number, limit: number) => ({ type: "rate-limit", namespace: numbered(name, n), simple: { limit, period: 10 } })
   const bucket = (what: string) => ({ type: "r2", name: `${name}-${what}`, ...(jurisdiction && { jurisdiction }) })
@@ -41,12 +43,12 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, objec
     // A domain that is in the same account gets its entry and its certificate by itself.
     ...(hostname.endsWith(".workers.dev") ? { workersDev: true } : { workersDev: false, domains: [hostname] }), previewUrls: false,
     env: {
-      ASSETS: { type: "assets" }, ...(files && { FILES: bucket("files"), COPIES: bucket("copies") }),
+      ASSETS: { type: "assets" }, ...(files && { FILES: bucket("files"), COPIES: bucket("copies"), COPIED: text("yes") }),
       // One office has one address, and somebody who works makes some ten calls in a second at the most.
       EACH: limit(1, 3_000),
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
-      ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, text(value)])),
+      ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, text(value)])),
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
@@ -58,7 +60,7 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, objec
 }
 
 /** The modules that Cloudflare runs, as they stand in this folder. Nothing puts them together, so what runs there is what one reads here. */
-export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
+export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "near.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
 
 /** Lays a build out in `at`. The front end's files are in `front`, and `from` has the modules. */
 export const laid = (at: string, place: Place, revision: string, front: string, from: Record<string, string>) => {

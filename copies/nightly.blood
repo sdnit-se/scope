@@ -1,0 +1,290 @@
+/// Makes a copy each night, lets the old ones go, and once a week puts one back into an empty database to see that it can be done. It stands around the
+/// program whose database it is: it takes the errands that are its own and passes all others on.
+///
+/// A copy lies in `COPIES` as `db/2026-12-25T02-40-00/0001` and so on, and one that is whole has `whole` beside them, written last. Each page is packed
+/// and sealed with the word that the company was put here with, so whoever has the bucket has nothing. Files are not in it: they never change, and
+/// each is copied once, to `files/`.
+namespace copies
+
+priv const DAY: i64 = 86_400_000
+/// When it is made, in minutes after midnight, UTC. Not all companies at once.
+priv const AT: i64 = 100
+priv const SPREAD: u64 = 40
+/// After trouble it is tried again so much later.
+priv const LATER: i64 = 3_600_000
+/// For so long every copy stays, and after that one a week, until none is older than somebody who was erased may be found in one.
+priv const EVERY: i64 = 7 * DAY
+priv const LONGEST: i64 = 30 * DAY
+
+priv const MADE: str = """
+    CREATE TABLE IF NOT EXISTS copy (id INTEGER PRIMARY KEY, name TEXT NOT NULL, begun INTEGER NOT NULL, ended INTEGER, pages INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+      files INTEGER NOT NULL DEFAULT 0, tried INTEGER, trouble TEXT) STRICT
+    """
+
+/// What is to be done outside, and what has to be known when it is done. `sealed` bytes stand behind it.
+@derive(std.Json)
+priv struct Round {
+    what: What,
+    copy: str,
+    n: u64 = 0,
+    bytes: u64 = 0,
+    place: Option<Place> = .None,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+priv enum What { Page, Whole, Files, Tidy, Trial, Fetch }
+
+priv const MARK: str = "copies:"
+
+priv fn job(round: Round, more: [u8]) -> Vec<u8> {
+    let head = std.json.encode(round)
+    let out = std.bytes.Bytes.with_capacity(MARK.len() + 4 + head.len() + more.len())
+    out.push_str(MARK)
+    out.push_u32_le(head.len().to_u32())
+    out.push_str(head)
+    out.push_bytes(more)
+    out.into_vec()
+}
+
+/// The round and the bytes behind it, or nothing when the job is somebody else's.
+priv fn round_of(job: [u8]) -> Option<(Round, u64)> {
+    let from = MARK.len() + 4
+    if job.len() < from || std.text.from_utf8_lossy(job[..MARK.len()]) != MARK { return .None }
+    let end = from + job[from - 4].to_u64() + job[from - 3].to_u64() * 256 + job[from - 2].to_u64() * 65_536
+    let round: Round = std.json.decode(std.text.from_utf8_lossy(job[from..end])) catch { _ => return .None }
+    .Some((round, end))
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Whose copies these are, which says when they are made, and whether there is somewhere to put them.
+pub shareable service Copied {
+    fn address() -> str;
+    fn anywhere() -> bool;
+}
+
+pub layer Copied.Here(address: str, anywhere: bool): Copied {
+    fn address() -> str { address.clone() }
+    fn anywhere() -> bool { anywhere }
+}
+
+/// The alarm of the program that this stands around, which is never later than the next copy.
+pub layer host.Alarm.WithCopies: host.Alarm needs { host.Alarm, host.Database, std.sys.Clock, Copied } {
+    fn at(moment: i64) { host.Alarm.at(std.num.min(moment, due())) }
+    fn never() { host.Alarm.at(due()) }
+}
+
+/// When the next copy is to be made. A company that has none yet gets its first at once.
+priv fn due() -> i64 needs { host.Database, std.sys.Clock, Copied } {
+    if !Copied.anywhere() { return now() + 365 * DAY }
+    let last = host.Database.text("SELECT begun || ' ' || (ended IS NOT NULL) FROM copy ORDER BY id DESC LIMIT 1", []) catch { _ => return now() }
+    let .Some(line) = last else { return now() }
+    let parts = line.split(" ")
+    let begun = std.num.parse_i64(parts[0]) ?? 0
+    if parts[1] == "0" { return begun + LATER }
+    let minutes = AT + (std.hash.fnv1a(Copied.address()) % SPREAD).to_i64()
+    let today = begun - begun % DAY + minutes * 60_000
+    if today > begun { today } else { today + DAY }
+}
+
+/// Everything that is asked. `rest` is the program.
+pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fails E) -> host.Answer
+    needs { host.Database, host.Crypto, host.Alarm, host.Web, Copied, std.sys.Clock, std.sys.Random, std.sys.Env, std.Log } fails { E }
+{
+    match errand.what {
+        .Woken => if due() <= now() { return begun() catch { e => { std.Log.error("a copy cannot be begun", [.Str("why", e.said)]); rest(errand)? } } },
+        .Outside { job } => if round_of(job) is .Some((round, from)) { return outside(round, job[from..]) },
+        .Back { job, got } => if round_of(job) is .Some((round, _)) {
+            let answer = try went_on(round, got)
+            match move answer {
+                // The copy is over, and what else was due when it began is still.
+                .Ok(over) => return if over is .Some(answer) { answer } else { rest(host.Errand { what: .Woken })? },
+                .Err(e) => return troubled(round, e.said),
+            }
+        },
+        .Commanded { words, .. } => if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } },
+        _ => (),
+    }
+    rest(errand)?
+}
+
+priv fn refused(why: str) -> host.Answer { host.Answer { end: .Goes, status: 409, body: std.bytes.of_str(why) } }
+
+priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, host.Alarm, std.sys.Clock, std.sys.Env, std.Log } {
+    if round.what is .Fetch { return refused(why) }
+    std.Log.error("a copy came to nothing", [.Str("copy", round.copy), .Str("why", why)])
+    let _ = said("UPDATE copy SET trouble = ? WHERE name = ?", [sql.text(why), sql.text(round.copy)]) ?? ""
+    host.Alarm.never()
+    host.Answer {}
+}
+
+// ── Making one ──
+
+priv fn begun() -> host.Answer needs { host.Database, host.Crypto, std.sys.Clock, std.sys.Random, std.sys.Env } fails { host.Refused } {
+    let _ = said(MADE, [])?
+    let at = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%dT%H-%M-%S")
+    let _ = said("INSERT INTO copy (name, begun) VALUES (?, ?)", [sql.text(at), sql.int(now())])?
+    next_page(Round { what: .Page, copy: at, place: .Some(Place {}) })?
+}
+
+/// Reads the next page and sends it on its way.
+priv fn next_page(round: Round) -> host.Answer needs { host.Database, host.Crypto, std.sys.Random, std.sys.Env } fails { host.Refused } {
+    let .Some(place) = round.place else { return host.Answer {} }
+    let (text, next) = page(place)?
+    let n = round.n + 1
+    let sealed = sealed(name_of(round.copy, n), text)
+    host.Answer { end: .Alone(job(Round { what: .Page, copy: round.copy.clone(), n, bytes: round.bytes + sealed.len(), place: next }, sealed)) }
+}
+
+priv fn name_of(copy: str, n: u64) -> str {
+    let out = "db/$copy/"
+    std.text.push_u64_pad_start(mut out, n, 5, std.text.Char(48))
+    out
+}
+
+/// What comes after a round that went well. Nothing when all of it is over.
+priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
+    needs { host.Database, host.Crypto, host.Alarm, std.sys.Clock, std.sys.Random, std.sys.Env } fails { host.Refused }
+{
+    let .Some(bytes) = got else { fail host.Refused { why: .Wrong, said: "it broke off" } }
+    if round.what is .Fetch { return .Some(fetched(round, bytes)?) }
+    let text = std.text.from_utf8_lossy(bytes)
+    if !text.starts_with("ok") { fail host.Refused { why: .Wrong, said: text } }
+    let next: (What, str) = match round.what {
+        .Page => {
+            if round.place.is_some() { return .Some(next_page(round)?) }
+            (.Whole, "{\"pages\":${round.n},\"bytes\":${round.bytes}}")
+        },
+        .Whole => {
+            let _ = said("UPDATE copy SET ended = ?, pages = ?, bytes = ?, trouble = NULL WHERE name = ?", [sql.int(now()), sql.int(round.n.to_i64()), sql.int(round.bytes.to_i64()), sql.text(round.copy)])?
+            (.Files, "")
+        },
+        .Files => {
+            let _ = said("UPDATE copy SET files = ? WHERE name = ?", [sql.int(std.num.parse_i64(text[2..].trim()) ?? 0), sql.text(round.copy)])?
+            (.Tidy, std.text.join(gone()?, " "))
+        },
+        // A copy is good for something when it has been put back once.
+        .Tidy => {
+            let last = said("SELECT coalesce(max(tried), 0) || '' FROM copy", [])?
+            if now() - (std.num.parse_i64(last) ?? 0) < 7 * DAY { host.Alarm.never(); return .None }
+            (.Trial, "")
+        },
+        .Trial => {
+            let _ = said("UPDATE copy SET tried = ? WHERE name = ?", [sql.int(now()), sql.text(round.copy)])?
+            host.Alarm.never()
+            return .None
+        },
+        .Fetch => return .None,
+    }
+    // From here on nobody has to wait: all of the copy is of one moment already.
+    .Some(host.Answer { end: .Outside(job(Round { what: next.0, copy: round.copy.clone(), n: round.n, bytes: round.bytes }, next.1)) })
+}
+
+/// The copies that may go: of those older than a week all but the first of each week, and all that are older than a month.
+priv fn gone() -> Vec<str> needs { host.Database, std.sys.Clock } fails { host.Refused } {
+    let all: Vec<str> = read(said("""
+        SELECT coalesce(json_group_array(name), '[]') FROM copy c WHERE begun < ?1 - ?3 OR ended IS NULL AND begun < ?1 - 86400000
+          OR begun < ?1 - ?2 AND EXISTS (SELECT 1 FROM copy x WHERE x.ended IS NOT NULL AND x.id < c.id AND x.begun / 604800000 = c.begun / 604800000)
+        """, [sql.int(now()), sql.int(EVERY), sql.int(LONGEST)])?)?
+    for one in all { let _ = said("DELETE FROM copy WHERE name = ?", [sql.text(one)])? }
+    all
+}
+
+// ── Sealing ──
+
+priv fn key() -> Vec<u8> needs { host.Crypto, std.sys.Env } { host.Crypto.hmac(.Sha256, b"scope: copies", std.sys.Env.var("SCOPE_SECRET") ?? "") }
+
+priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Random, std.sys.Env } {
+    let packed: Vec<u8> = []
+    let scratch = std.compress.deflate.CompressScratch.new()
+    let _ = std.compress.gzip.compress_level_with_scratch_into(text, 3, mut scratch, mut packed)
+    let nonce = std.sys.Random.bytes(12) catch { std.os.Errno { .. } => [] }
+    // Without chance there is no seal.
+    assert nonce.len() == 12
+    let out = nonce.clone()
+    out.append_copy(host.Crypto.seal(key(), nonce, at, packed))
+    out
+}
+
+priv fn unsealed(at: str, bytes: [u8]) -> str needs { host.Crypto, std.sys.Env } fails { host.Refused } {
+    let broken = host.Refused { why: .Wrong, said: "$at cannot be opened: it is damaged, or was sealed with another word" }
+    if bytes.len() < 28 { fail broken }
+    let packed = host.Crypto.unseal(key(), bytes[..12], at, bytes[12..]) ?? fail broken
+    let text: Vec<u8> = []
+    let _ = std.compress.gzip.decompress_into(packed, 64_000_000, mut text) catch { _ => fail broken }
+    std.text.from_utf8(text) catch { _ => fail broken }
+}
+
+// ── Outside ──
+
+priv fn asks(method: str, url: str, head: Vec<(str, str)>, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
+    let got = host.Web.ask(host.Request { method: method.clone(), url: url.clone(), head: head.clone(), body: body.clone(), seconds: 800 }) catch { _ => fail host.Refused { why: .Wrong, said: "$method $url was not answered" } }
+    if got.status >= 300 { fail host.Refused { why: .Wrong, said: "$method $url: ${got.status} ${std.text.from_utf8_lossy(got.body)}" } }
+    got
+}
+
+@derive(std.Json)
+priv struct Key { key: str, size: u64 }
+
+/// What a bucket has that begins like this.
+priv fn keys(place: str) -> Vec<str> needs { host.Web } fails { host.Refused } {
+    let all: Vec<Key> = read(std.text.from_utf8_lossy(asks("LIST", place, [], [])?.body))?
+    [one.key.clone() for one in all]
+}
+
+priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
+    let done: Result<Vec<u8>, host.Refused> = try {
+        match round.what {
+            .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
+            .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
+            .Files => std.bytes.of_str("ok ${files_copied()?}"),
+            .Tidy => {
+                for copy in std.text.from_utf8_lossy(more).split(" ") {
+                    if copy.is_empty() { continue }
+                    let all = keys("r2://COPIES/db/$copy/")?
+                    if !all.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(all)))? }
+                }
+                std.bytes.of_str("ok")
+            },
+            .Trial => {
+                let place = "object://put-back-${round.copy.lower()}/"
+                let words: Vec<str> = ["put-back", round.copy.clone()]
+                let went = try asks("POST", place, [], std.bytes.of_str(std.json.encode(words)))
+                let _ = asks("DELETE", place, [], [])?
+                let _ = went?
+                std.bytes.of_str("ok")
+            },
+            .Fetch => asks("GET", "r2://COPIES/${name_of(round.copy, round.n)}", [], [])?.body,
+        }
+    }
+    host.Answer { body: match move done { .Ok(bytes) => bytes, .Err(e) => std.bytes.of_str("no: ${e.said}") } }
+}
+
+/// Files that have come since the last time, each copied once, and those that are gone taken away once nobody can go back to a moment when they
+/// were there. Gives how many there are.
+priv fn files_copied() -> u64 needs { host.Web } fails { host.Refused } {
+    let (here, there): (Vec<str>, Set<str>) = (keys("r2://FILES/")?, Set.new())
+    for one in keys("r2://COPIES/files/")? { there.insert(one[6..].clone()) }
+    for one in here { if !there.contains(one) { let _ = asks("COPY", "r2://FILES/$one", [("to", "r2://COPIES/files/$one")], [])? } }
+    here.len()
+}
+
+// ── Putting one back ──
+
+/// The database has to be empty. What the pages say goes into it as they come, one errand for each.
+priv fn put_back(copy: str) -> host.Answer needs { host.Database } fails { host.Refused } {
+    if said("SELECT count(*) || '' FROM sqlite_schema m WHERE $OURS", [])? != "0" { fail host.Refused { why: .Wrong, said: "There is something in this database already, and a copy is put into an empty one." } }
+    host.Answer { end: .Outside(job(Round { what: .Fetch, copy: copy.clone(), n: 1 }, [])) }
+}
+
+priv fn fetched(round: Round, bytes: Vec<u8>) -> host.Answer needs { host.Database, host.Crypto, std.sys.Env } fails { host.Refused } {
+    let text = unsealed(name_of(round.copy, round.n), bytes) catch { e => fail if std.text.from_utf8_lossy(bytes).starts_with("no: ") { host.Refused { why: .Wrong, said: std.text.from_utf8_lossy(bytes) } } else { e.clone() } }
+    // The first page stays beside the rows until the last one has come.
+    if round.n == 1 { let _ = said("CREATE TABLE put_back (first TEXT NOT NULL) STRICT", [])?; let _ = said("INSERT INTO put_back VALUES (?)", [sql.text(text)])? }
+    let first = said("SELECT first FROM put_back", [])?
+    if put(first, text)? is .Some(counts) {
+        let _ = said("DROP TABLE put_back", [])?
+        return host.Answer { body: std.bytes.of_str(std.json.encode(counts)) }
+    }
+    host.Answer { end: .Outside(job(Round { what: .Fetch, copy: round.copy.clone(), n: round.n + 1 }, [])) }
+}

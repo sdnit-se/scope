@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const cloud = join(import.meta.dirname, "../.."), wasm = process.argv[2], here = mkdtempSync(join(tmpdir(), "whole-"))
-mkdirSync(join(here, ".data")); copyFileSync(join(cloud, "rim.js"), join(here, "rim.js")); copyFileSync(join(import.meta.dirname, "made.js"), join(here, "made.js")); copyFileSync(wasm, join(here, "scope.wasm"))
+mkdirSync(join(here, ".data")); for (const one of ["rim.js", "near.js"]) copyFileSync(join(cloud, one), join(here, one)); copyFileSync(join(import.meta.dirname, "made.js"), join(here, "made.js")); copyFileSync(wasm, join(here, "scope.wasm"))
 writeFileSync(join(here, "workerd.capnp"), readFileSync(join(cloud, "workerd.capnp"), "utf8").replace("modules = [ ", 'modules = [ (name = "made.js", esModule = embed "made.js"), ').replace("bindings = [ ", 'bindings = [ (name = "SCOPE_SECRET", text = "a word for trials that is long enough"), (name = "SCOPE_ADDRESS", text = "https://crm.example.test"), '))
 let said = "", child
 const ask = (path, { method = "GET", headers = {}, body } = {}) => new Promise((good, bad) => {

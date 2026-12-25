@@ -11,13 +11,30 @@ export class Company extends rim.Company {
     return { object: this.env.REVISION, place: this.place }
   }
 
+  /** Has everything be as it was at that moment, or at a mark that this gave, from when the object begins anew. Gives the mark that leads back. */
+  async backTo(when) {
+    const { storage } = this.ctx
+    return storage.onNextSessionRestoreBookmark(/^\d{4}-/.test(when) ? await storage.getBookmarkForTime(new Date(when)) : when)
+  }
+  anew() { this.ctx.abort("it begins anew") }
+
+  /** Ends an object that a copy was tried in. */
+  async emptied() {
+    if (!this.ctx.id.name.startsWith("put-back-")) throw new Error("This is no object for trials.")
+    this.scope = undefined
+    await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll()
+  }
+
   /**
    * The program is woken, and it says itself when it wants to be woken next. Cloudflare gives an alarm up for good when it has thrown seven times, and lets only one be at
    * work at a time. So this never throws, and it does not wait for what goes on outside: a night with the bookkeeping would hold up every letter. The object stays awake for
    * as long as that takes. Should it go away meanwhile, somebody comes again within a minute.
    */
   async alarm() {
-    const { storage } = this.ctx, again = Date.now() + MINUTE
+    const { storage, id: { name } } = this.ctx, again = Date.now() + MINUTE
+    // One that was the company until a copy took its place does nothing any more, or every letter would go twice.
+    if (name && name !== this.env.OBJECT) return
+    if (this.env.HELD) return storage.setAlarm(again)
     storage.setAlarm(again)
     super.alarm()
       .then(async () => { if ((await storage.getAlarm()) === again) storage.deleteAlarm() })

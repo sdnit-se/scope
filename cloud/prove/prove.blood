@@ -4,7 +4,11 @@ namespace cloud.prove
 
 @export("scope_call")
 pub fn call(errand: [u8]) {
-    provide { cloud.Rim } { provide { cloud.Object } { cloud.leaves(answered(cloud.came(errand)) catch { e => host.Answer { end: .Goes, status: 500, body: std.bytes.of_str(e.said) } }) } }
+    provide { cloud.Rim } { provide { cloud.Object } {
+        provide { copies.Copied.Here(std.sys.Env.var("SCOPE_ADDRESS") ?? "", std.sys.Env.var("COPIED").is_some()), host.Alarm.WithCopies } {
+            cloud.leaves(copies.answered(cloud.came(errand), { one => answered(one)? }) catch { e => host.Answer { end: .Goes, status: 500, body: std.bytes.of_str(e.said) } })
+        }
+    } }
 }
 
 priv fn page(text: str) -> host.Answer { host.Answer { body: std.bytes.of_str(text) } }
@@ -33,6 +37,14 @@ priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host
                 for one in std.text.from_utf8_lossy(body).trim().split("\n") { let _ = ask("INSERT INTO job (what, due) VALUES (?, ?)", [sql.text(one), sql.int(now())])? }
                 next()?
             }
+            // As many rows as somebody wants, and the copies that there are.
+            if path == "/s/rows" {
+                let _ = ask("CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, name TEXT, note TEXT, amount INTEGER) STRICT")?
+                let _ = ask("INSERT INTO item (name, note, amount) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT 'Company number ' || i, 'A note of some length about what was said, and å, ä and ö', i * 137 FROM n", [sql.int(std.num.parse_i64(std.text.from_utf8_lossy(body)) ?? 0)])?
+            }
+            if path == "/s/copies" { return page(ask("SELECT json_group_array(json_object('name', name, 'begun', begun, 'ended', ended, 'pages', pages, 'bytes', bytes, 'files', files, 'tried', tried, 'trouble', trouble) ORDER BY id) FROM copy")?) }
+            // As if a day had gone.
+            if path == "/s/later" { let _ = ask("UPDATE copy SET begun = begun - 86400000, ended = ended - 86400000")?; next()? }
             if path == "/s/anew" { let _ = ask("DELETE FROM job")?; let _ = ask("DELETE FROM said")?; next()? }
             page(ask("SELECT json_object('left', (SELECT count(*) FROM job), 'said', (SELECT json_group_array(json_array(at, what) ORDER BY n) FROM said))")?)
         },
@@ -48,6 +60,8 @@ priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host
             next()?
             page("")
         },
+        .Commanded { words, comes } if words[0] == "erased" => page("gone"),
+        .Commanded { words, comes } if words[0] == "restored" => { says("put in order, without $comes")?; page("It is in order.") },
         .Ready | .Commanded { .. } => page(""),
         .Outside { job } => {
             let got = host.Web.ask(host.Request { method: "GET", url: std.text.from_utf8_lossy(job), head: [], body: [], seconds: 890 }) catch { e => return page("$e") }

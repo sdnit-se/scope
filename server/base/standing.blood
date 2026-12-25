@@ -120,7 +120,10 @@ priv fn named_there(door: str, path: str) -> Option<Vec<str>> {
 pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web, std.Log } {
     fn web(ask: Ask) -> Got fails { Refusal } {
         if reach is .Nowhere { fail nowhere() }
-        let got = host.Web.ask(host.Request { method: http.method_name(ask.method).clone(), url: reach.of(ask.url), head: [(one.name.clone(), one.value.clone()) for one in ask.head], body: ask.body.clone(), seconds: ask.seconds }) catch {
+        // What lies beside Scope is asked for in the same way, and nobody outside may lead there.
+        let to = reach.of(ask.url)
+        if !to.starts_with("https://") && !to.starts_with("http://") { fail Refusal.new(.Invalid, "That is no address on the web.") }
+        let got = host.Web.ask(host.Request { method: http.method_name(ask.method).clone(), url: to, head: [(one.name.clone(), one.value.clone()) for one in ask.head], body: ask.body.clone(), seconds: ask.seconds }) catch {
             host.Lost.Before => fail Refusal.new(.Busy, "The other server cannot be reached."),
             host.Lost.Unsure => fail Refusal.new(if ask.harmless { .Busy } else { .Unsure }, "The other server gave no whole answer, so nobody knows whether it did it."),
         }

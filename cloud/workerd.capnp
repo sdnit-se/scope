@@ -6,7 +6,7 @@ const config :Workerd.Config = (
   sockets = [ (name = "http", address = "127.0.0.1:8790", http = (), service = "main") ],
 );
 const scope :Workerd.Worker = (
-  modules = [ (name = "rim.js", esModule = embed "rim.js"), (name = "scope.wasm", wasm = embed "scope.wasm") ],
+  modules = [ (name = "rim.js", esModule = embed "rim.js"), (name = "near.js", esModule = embed "near.js"), (name = "scope.wasm", wasm = embed "scope.wasm") ],
   compatibilityDate = "2026-12-01",
   durableObjectNamespaces = [ (className = "Company", uniqueKey = "company", enableSql = true) ],
   durableObjectStorage = (localDisk = "disk"),

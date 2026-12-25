@@ -4,6 +4,10 @@
 //     ./deploy crm --account "Example AB" --address https://crm.example.com     the first time: makes everything, in the EU
 //     ./deploy crm                  a new version. When it does not answer, the one before comes back by itself
 //     ./deploy crm back             the version before this one
+//     ./deploy crm copies           which copies there are of the company, made every night
+//     ./deploy crm restore [COPY]   puts one back, the newest unless told, beside what is there now, and then has everybody go there
+//     ./deploy crm undo TIME        has all of it be as it was at a moment of the last 30 days, such as 2026-12-25T10:00:00Z, and says how to go back
+//     ./deploy crm do WORDS         what `scope WORDS` does on a server of one's own, such as: do key Kim owner
 //     ./deploy crm --here 8800      the same thing on this machine, with nobody's account, at http://localhost:8800
 //     ./deploy build                only builds, which another machine may do. What has not changed is not built again
 //
@@ -15,7 +19,7 @@
 // What a company is called, where it lies and the words that open it are kept in ~/.config/scope/NAME.json. KEEP THAT FILE: without the word in it neither
 // what is sealed in the database nor a backup can be opened, by anybody.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
 type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; object?: string; profile?: string; secrets: Record<string, string>; made: boolean }
@@ -26,13 +30,13 @@ const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`,
 const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
-const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), program = told("program") ?? "cloud/trial", main = told("main"), beside = told("beside"), [name = "", what = ""] = args
+const account = told("account"), profile = told("profile"), address = told("address")?.replace(/\/$/, ""), port = told("here"), gated = has("gated"), program = told("program") ?? "cloud/trial", main = told("main"), beside = told("beside"), [name = "", what = "", ...words] = args
 const stop = (why: string): never => { console.error(why); process.exit(1) }
 process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRejection", (e) => stop(e instanceof Error ? e.message : `${e}`))
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || !["", "back"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || !["", "back", "copies", "restore", "undo", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -64,7 +68,11 @@ const build = async () => {
   const said = `${root}/server/client/scope.ts`, screens = async () => (await made_of("front", "server/client")) + createHash("sha256").update(existsSync(said) ? readFileSync(said) : "").digest("hex").slice(0, 12)
   await Promise.all([
     part("program", made + program, () => run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full", "--strip-blame", "-o", `${built}/scope.wasm`], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })),
-    part("types", types, () => run(["./try", "types"])).then(async () => part("front", await screens(), async () => {
+    part("types", types, () => run(["./try", "types"])).catch((e) => {
+      // While the server comes over to its new ground it cannot always say what it does, and the screens stand as they stood.
+      if (!existsSync(said)) throw e
+      say("the server cannot say what it does just now, so the screens are built against what it said last")
+    }).then(async () => part("front", await screens(), async () => {
       await run(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
       await run(["bun", "run", "build", "--outDir", `${built}/front`, "--emptyOutDir"], { cwd: `${root}/front` })
     })),
@@ -108,7 +116,7 @@ if (name === "build") { say(`${await build()} is built`); process.exit() }
 
 if (port) {
   const { started } = await import("./cloud/local.ts"), revision = await build()
-  const one = laid(shelf, { name, address: `http://localhost:${port}`, gated }, revision, `${built}/front`, modules)
+  const one = laid(shelf, { name, address: `http://localhost:${port}`, object: "company", gated }, revision, `${built}/front`, modules)
   await with_older(one + "/assets", `${shelf}/older`, `http://localhost:${port}`)
   const secrets = { SCOPE_SECRET: "a word that keeps nothing secret here", ...(gated && { GATE: "open" }) }
   const it = await started(shelf, { port: Number(port), keeps: `${shelf}/kept`, secrets, says: (line) => process.stdout.write(line) })
@@ -148,6 +156,14 @@ const answers = async (revision: string, seconds: number) => {
   return false
 }
 
+/** Has something done at the company that only whoever put it there may do. */
+const by_hand = async (words: string[], more: { comes?: string; object?: string } = {}) => {
+  const got = await fetch(`${company.address}/hands`, { method: "POST", headers: { "x-gate": company.secrets.GATE ?? "", "x-hands": createHmac("sha256", company.secrets.SCOPE_SECRET!).update("scope: hands").digest("hex") }, body: JSON.stringify({ words, ...more }), signal: AbortSignal.timeout(900_000) })
+  const said = await got.text()
+  if (!got.ok) throw new Error(`${words[0]}: ${got.status} ${said}`)
+  return said
+}
+
 /**
  * Chooses where the company will stand, which is for good. Cloudflare puts a new object here or there in Europe, as it seems by chance: seen from Stockholm on 25 December
  * 2026, 3 of 24 were in the same city, 2 ms away, and the others up to 57. Every call of everybody goes there and back, so it is worth to try some.
@@ -156,7 +172,7 @@ const nearest = async () => {
   type One = { name: string; place: string; ms: number }
   let best: One | undefined
   for (let n = 0; n < 12 && !(best && best.ms < 8); n++) {
-    const all: One[] | undefined = await fetch(`${company.address}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(60_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined) as any
+    const all: One[] | undefined = await by_hand(["candidates"]).then(JSON.parse).catch(() => undefined)
     // The address is new, and it takes some seconds until it is known.
     if (!Array.isArray(all)) { await Bun.sleep(3_000); continue }
     if (!best || all[0]!.ms < best.ms) best = all[0]
@@ -171,7 +187,8 @@ if (what === "back") {
   if (!before) stop("There is no version before this one.")
   await live(before!); say(`${name} is as it was before.`); process.exit()
 }
-
+if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
+if (what === "copies") { for (const { name, bytes } of JSON.parse(await by_hand(["copies"]))) console.log(`${name}  ${(bytes / 1e6).toFixed(1)} MB`); process.exit() }
 const revision = await build(), start = performance.now()
 const where = company.jurisdiction ? ["--cf-r2-jurisdiction", company.jurisdiction] : [], buckets: { name: string }[] | undefined = await asked("r2", "buckets", "list", ...where).catch((e) => { if (/enable R2/.test(e.message)) return undefined; throw e })
 company.files = !!buckets
@@ -179,21 +196,44 @@ if (!buckets) say(`R2 is not switched on in ${company.accountName}, so nobody ca
 else for (const bucket of ["files", "copies"].map((one) => `${name}-${one}`)) if (!buckets.some((one) => one.name === bucket)) { await cf("r2", "buckets", "create", "--name", bucket, ...where); say(`made the bucket ${bucket}`) }
 const before = company.made ? (await versions())[0]?.versions[0]?.version_id : undefined
 const secrets = `${shelf}/secrets.json`
-const goes = async () => {
+let older = 0
+/** Puts this version there and has everybody go to it. With `held` nobody gets in and nothing leaves until the next one. */
+const goes = async (held = false) => {
   // Until its first version is there nobody knows what address Cloudflare gives it.
-  const one = laid(shelf, { ...company, address: company.address || "https://unknown.workers.dev" }, revision, `${built}/front`, modules)
-  const older = company.address ? await with_older(`${one}/assets`, `${shelf}/older`, company.address) : 0
+  const one = laid(shelf, { ...company, held, address: company.address || "https://unknown.workers.dev" }, revision, `${built}/front`, modules)
+  if (company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, company.address)
   writeFileSync(secrets, JSON.stringify(company.secrets), { mode: 0o600 })
-  try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision}`) } finally { rmSync(secrets, { force: true }) }
-  return older
+  try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision}${held ? ", held still" : ""}`) } finally { rmSync(secrets, { force: true }) }
+  if (company.object) await live((await versions())[0]!.versions[0]!.version_id)
 }
-let older = await goes()
+
+if (what === "restore" || what === "undo") {
+  // Whoever was erased since then is erased again. Letters that waited then may have gone since, so the program holds them until somebody has looked, and everybody signs in anew.
+  const erased = await by_hand(["erased"]).catch((e) => { say(`Who has been erased since cannot be said, so look at that yourself: ${e.message}`); return "" }), start = performance.now()
+  if (what === "undo") {
+    const when = words[0] ?? stop("Say to which moment, such as 2026-12-25T10:00:00Z.")
+    await goes(true); await Bun.sleep(5_000)
+    const { undo } = JSON.parse(await by_hand(["back-to", when]))
+    say(await by_hand(["restored"], { comes: erased }))
+    await goes()
+    console.log(`${name} is as it was then, after ${Math.round((performance.now() - start) / 1000)} s. To take that back: ./deploy ${name} undo ${undo}`)
+  } else {
+    const copy = words[0] ?? JSON.parse(await by_hand(["copies"]))[0]?.name ?? stop("There is no copy."), was = company.object
+    const object = await nearest(), counts: { table: string; rows: number }[] = JSON.parse(await by_hand(["put-back", copy], { object }))
+    say(await by_hand(["restored"], { object, comes: erased }))
+    company.object = object; keep(company); await goes()
+    say(`${copy} is put back, ${counts.reduce((sum, one) => sum + one.rows, 0)} rows of ${counts.length} tables in ${Math.round((performance.now() - start) / 1000)} s. What was there before stays in ${was}, and does nothing any more.`)
+  }
+  process.exit()
+}
+
+await goes()
 company.made = true; keep(company)
 if (!company.object) {
   company.address ||= JSON.parse(await cf("workers", "get", name)).subdomain?.url ?? stop("It is there, but Cloudflare did not say at which address.")
-  company.object = await nearest(); keep(company); older = await goes()
+  company.object = await nearest(); keep(company); await goes()
 }
-await live((await versions())[0]!.versions[0]!.version_id)
+keep(company)
 if (!(await answers(revision, 30))) {
   if (before) await live(before)
   stop(`${revision} does not answer at ${company.address}.${before ? " The version before is back." : ""}`)

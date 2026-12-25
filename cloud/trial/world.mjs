@@ -11,6 +11,7 @@ const cloud = join(import.meta.dirname, "..")
 export async function world(wasm = join(cloud, "scope.wasm"), flags = "") {
   const here = mkdtempSync(join(tmpdir(), "cloud-"))
   // It says when it makes a new instance, which nobody else needs to know.
+  copyFileSync(join(cloud, "near.js"), join(here, "near.js"))
   writeFileSync(join(here, "rim.js"), readFileSync(join(cloud, "rim.js"), "utf8").replace("this.door.__wasm_call_ctors()", "this.door.__wasm_call_ctors(); console.log('a new instance')")
     // What only a trial asks of an object: a command, which comes by the door otherwise, a question to its database, and to begin anew as after a sleep.
     .replace("export default { fetch: (request, env) => ", `Company.prototype.sql = function (text) { return this.ctx.storage.sql.exec(text).raw().toArray() }; Company.prototype.anew = function () { this.scope = undefined }

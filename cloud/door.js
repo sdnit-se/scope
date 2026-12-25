@@ -1,6 +1,7 @@
 // What stands before the company's object: the Worker that everybody meets first, in whichever city they are. It keeps nothing and knows nobody. It takes a
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
 // has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
+import { createHmac, timingSafeEqual } from "node:crypto"
 import PATHS from "./paths.js"
 
 /** The largest input that is not a file, and the parts that a file comes and lies in. Both are the program's own numbers, in `gate.blood` and `records.blood`. */
@@ -29,7 +30,9 @@ const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
   if (url.protocol === "http:" && env.ADDRESS?.startsWith("https:")) return Response.redirect(`${env.ADDRESS}${url.pathname}${url.search}`, 308)
   if (env.GATE && !(await opened(url, request, env))) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
-  if (!env.OBJECT || url.pathname === "/version" && url.search === "?candidates" && env.GATE) return candidates(env, ctx)
+  if (url.pathname === "/hands" && request.method === "POST") return by_hand(request, env, ctx)
+  // Nobody meets a company that is on its way here, or back in time.
+  if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
   if (url.pathname === "/command" && request.method === "POST") return commanded(request, env, ctx)
   const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
@@ -77,15 +80,40 @@ const objects = ({ JURISDICTION: where }, { exports: { Company } }) => (where ? 
 const company = (env, ctx) => objects(env, ctx).getByName(env.OBJECT)
 
 /**
+ * What `./deploy` has done here, and whoever else has the word that the company was put here with: what the program does when it is told so at a server's own keyboard,
+ * and what only Cloudflare can do.
+ */
+const by_hand = async (request, env, ctx) => {
+  const word = createHmac("sha256", env.SCOPE_SECRET).update("scope: hands").digest("hex"), given = request.headers.get("x-hands") ?? ""
+  if (given.length !== word.length || !timingSafeEqual(Buffer.from(given), Buffer.from(word))) return no(403, "forbidden", "That is not the word that Scope was put here with.")
+  const { words: [what, ...words], comes, object = env.OBJECT } = await request.json(), it = object && objects(env, ctx).getByName(object)
+  switch (what) {
+    case "candidates": return candidates(env, ctx)
+    // Those that are whole, the newest first. Nobody has to be awake for it.
+    case "copies": {
+      const all = []
+      for (let cursor; ; ) { const some = await env.COPIES.list({ prefix: "db/", cursor }); all.push(...some.objects); if (!some.truncated) break; cursor = some.cursor }
+      return Response.json(all.filter(({ key }) => key.endsWith("/whole")).map(({ key }) => { const name = key.split("/")[1]; return { name, bytes: all.reduce((sum, one) => sum + (one.key.startsWith(`db/${name}/`) ? one.size : 0), 0) } }).reverse())
+    }
+    // To any moment of the last thirty days. What it answers with leads back again.
+    case "back-to": {
+      const undo = await it.backTo(words[0])
+      await it.anew().catch(() => {})
+      return Response.json({ undo })
+    }
+    default: { const { status, said } = await it.commanded([what, ...words], comes); return new Response(said, { status }) }
+  }
+}
+
+/**
  * An object stays for good where it first came to be, and Cloudflare does not always put it near whoever asked: of the first ones, asked for from Stockholm, one stood in
- * Milan. So until a company has its object this answers with what several of them would be like, and `./deploy` takes the nearest. Those not taken
- * have kept nothing and are gone.
+ * Milan. This says what several would be like that are not there yet, and `./deploy` takes the nearest. Those not taken have kept nothing and are gone.
  */
 const candidates = async (env, ctx) => {
-  const all = await Promise.all(["", "", "", "", "weur", "weur", "weur", "weur", "eeur", "eeur", "eeur", "eeur"].map(async (locationHint, i) => {
-    const name = `company-${crypto.randomUUID().slice(0, 8)}`, it = objects(env, ctx).getByName(name, locationHint ? { locationHint } : {}), { place } = await it.stands(), since = Date.now()
+  const all = await Promise.all(Array.from({ length: 12 }, async () => {
+    const name = `company-${crypto.randomUUID().slice(0, 8)}`, it = objects(env, ctx).getByName(name), { place } = await it.stands(), since = Date.now()
     for (let n = 0; n < 10; n++) await it.stands()
-    return { name, place, hint: locationHint, ms: (Date.now() - since) / 10 }
+    return { name, place, ms: (Date.now() - since) / 10 }
   }))
   return Response.json(all.sort((a, b) => a.ms - b.ms))
 }
