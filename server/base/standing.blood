@@ -26,6 +26,8 @@ priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
     if errand.what is .Ready { return host.Answer {} }
     // The types are read from the book alone, so that they can be written where there is no database.
     if errand.what is .Commanded { words, .. } && words.len() == 1 && words[0] == "types" { return written_types(it.book) }
+    // A new object may be there for a copy that is put back, which goes into an empty database alone.
+    if errand.what is .Begun && is_empty() { return host.Answer {} }
     let begins = !it.begun
     if begins { begin(mut it) catch { e => return refused_answer(e) } }
     let memory = std.sync.Mutex.new(std.mem.replace(mut it.memory, Memory.empty()))
@@ -36,6 +38,8 @@ priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
     if !(answer.end is .Goes | .Again) { windows_told(it.memory) }
     answer
 }
+
+priv fn is_empty() -> bool needs { host.Database } { (host.Database.text("SELECT 1 FROM sqlite_schema WHERE name = 'job'", []) ?? .None).is_none() }
 
 /// Those that are open hear which kinds were touched, or are hung up on, come again and are asked who they are.
 priv fn windows_told(k: Memory) needs { host.Windows } {
