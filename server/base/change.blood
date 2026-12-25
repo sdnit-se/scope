@@ -386,6 +386,9 @@ priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails {
     fail Refusal { code: .Taken, sentence: if holder.trashed { "A record in the trash already has that $what. Take it back instead." } else { "Another record already has that $what." }, field: .Some(field.name.clone()), record: .Some(holder.id) }
 }
 
+/// An empty text and an empty list show nothing on a screen.
+priv fn or_nothing(value: std.json.Value) -> std.json.Value { if std.json.encode(value) is "\"\"" | "[]" { .Null } else { value.clone() } }
+
 /// Refuses to write over a value the caller has not seen. What was seen may be a choice that is no more or something that nobody could write
 /// today, so it is compared as it is, and also the way that it would be kept, since a screen shows for a moment what was typed.
 priv fn unmoved(w: Work, kind: Kind, from: std.json.Value, id: Id) needs { Db } fails { Refusal } {
@@ -396,9 +399,8 @@ priv fn unmoved(w: Work, kind: Kind, from: std.json.Value, id: Id) needs { Db } 
         let field = kind.field(names[i])?
         if field.holds is .Secret { fail Refusal.on(field.name, "${field.words} is secret, so nobody has seen it.") }
         // A link into the trash shows nothing, so nothing is what was seen.
-        let held: std.json.Value = if field.holds is .Link | .Any && !Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${hollow(field)}")?.is_empty() { .Null } else { there.get(names[i]) ?? .Null }
-        let seen: std.json.Value = if values.get(i) is .Str(text) && text.is_empty() || std.json.encode(values.get(i)) == "[]" { .Null } else { values.get(i).clone() }
-        if alike(held, seen) { continue }
+        let held: std.json.Value = if field.holds is .Link | .Any && !Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${hollow(field)}")?.is_empty() { .Null } else { or_nothing(there.get(names[i]) ?? .Null) }
+        if alike(held, or_nothing(values.get(i))) { continue }
         let kept = try clean(w.by, field, values.get(i), true)
         if kept is .Ok(value) && alike(held, decoded(value ?? "null")?) { continue }
         fail Refusal { code: .Moved, ..Refusal.on(field.name, "Somebody has changed ${field.words} since you opened it.") }
