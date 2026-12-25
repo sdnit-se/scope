@@ -9,7 +9,9 @@
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
 //     ./deploy crm front            writes down the word with which a server of ours that stands before it says who asks, in x-scope-front, beside x-real-ip
-//     ./deploy crm --held           stands there and lets nobody in, until --open
+//     ./deploy crm --held           stands there and lets nobody in, until --open. While it is held it takes the word that is given as SCOPE_SECRET for its own, so that
+//                                   what comes from elsewhere stays sealed as it was
+//     ./deploy crm place            chooses where in Europe it will stand, which takes some seconds, for the next time that a company is brought or put back
 //     ./deploy crm look             how it stands. Ends with 1 when somebody should see to something, and says what, so that a timer elsewhere can ask it
 //     ./deploy crm copies           which copies there are of the company, made every night. `copy` makes one now
 //     ./deploy crm abroad BUCKET PROFILE   has each copy go to Amazon as well, sealed, where it stays for a month: makes the bucket, in Stockholm, and a key that may only add
@@ -40,7 +42,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; held?: boolean; world?: boolean; free?: boolean; object?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
+type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; held?: boolean; world?: boolean; free?: boolean; object?: string; /** Chosen beforehand, and not used yet. */ place?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -54,7 +56,7 @@ process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRe
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "restore", "undo", "bring", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -219,6 +221,7 @@ if (address) it.address = address
 if (another && !it.also?.includes(another)) it.also = [...(it.also ?? []), another]
 it.address ||= it.here ?? ""
 if (holds) it.held = true
+if (it.held && process.env.SCOPE_SECRET) it.secrets.SCOPE_SECRET = process.env.SCOPE_SECRET
 if (opens) delete it.held
 const company = it, at_home = () => company.here ?? company.address, versions = async () => (await asked("workers", "deployments", "list", "--worker", name)) as { created_on: string; versions: { version_id: string; percentage: number }[] }[]
 /** Gives everybody a version at once. The object begins anew with it, and who asks just then is asked for again by `door.js`. */
@@ -256,6 +259,7 @@ const copies = async () => { const all = await listed("COPIES"); return all.filt
  * 2026, 3 of 24 were in the same city, 2 ms away, and the others up to 57. Every call of everybody goes there and back, so it is worth to try some.
  */
 const nearest = async () => {
+  if (company.place) { const { place } = company; delete company.place; keep(company); return place! }
   // Whoever asks for a name before it is there is told for half an hour that there is none. So this asks for it at Cloudflare first.
   const { hostname } = new URL(at_home()), known = async () => ((await fetch(`https://cloudflare-dns.com/dns-query?name=${hostname}&type=A`, { headers: { accept: "application/dns-json" } }).then((r) => r.json())) as { Answer?: unknown[] }).Answer?.length
   for (let n = 0; n < 60 && !(await known().catch(() => undefined)); n++) await Bun.sleep(2_000)
@@ -285,6 +289,7 @@ if (what === "back") {
   await live(before!); say(`${name} is as it was before.`); process.exit()
 }
 if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
+if (what === "place") { company.place = await nearest(); keep(company); process.exit() }
 if (what === "front") { writeFileSync(`${kept}/${name}.front`, signed("front"), { mode: 0o600 }); say(`It is in ${kept}/${name}.front.`); process.exit() }
 if (what === "look") {
   const ill: string[] = [], since = performance.now(), hours = (ms: number) => (Date.now() - ms) / 3_600_000, HOUR = 3_600_000
