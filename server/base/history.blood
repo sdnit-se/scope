@@ -25,7 +25,7 @@ priv struct ALine { n: u64, at: str, kind: str, record: i64, id: Id, call: Optio
 
 /// Lines of history as they stand, with who wrote them. A rule and a reason of Scope's own are acts beside that of the call.
 priv const LINES: sql.Query = sql"""
-    SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, coalesce(f.uid, a.uid) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
+    SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
     FROM change c JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record
     """
 
@@ -136,6 +136,42 @@ priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusa
         }
     }
     lines(by, sql.and_all(which), 1_000, ask.before.is_some())?
+}
+
+@derive(std.Json, Row)
+priv struct Saved { n: i64, record: i64, kind: str, act: i64, call: i64, hand: str, by_hand: bool, was: Option<std.json.Value> }
+
+/// Long text saves itself all the time, and so does a mail that somebody draws. For a week every version of it can be found and taken back. After that, what one person wrote in one
+/// text within a minute is one line, which is not taken back any more. A night that is missed leaves some lines as they are, which does no harm.
+priv fn texts_joined() needs { Db } fails { Refusal } {
+    let lines: Vec<Saved> = rows(sql"""
+        SELECT c.id AS n, c.record, r.kind, a.id AS act, coalesce(a.call, a.id) AS call, concat_ws(' ', a.by, a.via, substr(a.at, 1, 16)) AS hand, a.why IS NULL AND a.stays IS NULL AS by_hand, c.was
+        FROM act a JOIN change c ON c.act = a.id JOIN record r ON r.id = c.record WHERE a.at >= ${sooner(Db.now(), 9)} AND a.at < ${sooner(Db.now(), 7)} ORDER BY c.record, c.id
+        """)?
+    let (long, times): (Set<str>, Map<i64, u64>) = (Set.new(), Map.new())
+    for field in whole_shape()?.fields { if field.holds is .Prose | .Data { let _ = long.insert("${field.kind}.${field.name}") } }
+    for one in lines { times.insert(one.call, (times.lookup(one.call) ?? 0) + 1) }
+    let at: u64 = 0
+    while at < lines.len() {
+        let first: view Saved = lines[at]
+        let names = keys_of(first.was ?? .Null)
+        let end = at + 1
+        if is_text(first, names, long, times) {
+            while end < lines.len() && lines[end].record == first.record && lines[end].hand == first.hand && is_text(lines[end], names, long, times) && keys_of(lines[end].was ?? .Null) == names { end += 1 }
+        }
+        if end > at + 1 {
+            let last: view Saved = lines[end - 1]
+            let _ = Db.ask(sql"DELETE FROM change WHERE id IN ${numbers([one.n for one in lines.slice(at, end - 1)])}")?
+            let _ = Db.ask(sql"UPDATE change SET was = ${std.json.encode(first.was)} WHERE id = ${last.n}")?
+            let _ = Db.ask(sql"UPDATE act SET stays = 'joined' WHERE id = ${last.act}")?
+        }
+        at = end
+    }
+}
+
+/// Whether a line says nothing but that somebody saved a text, and is all that its call did.
+priv fn is_text(one: Saved, names: Vec<str>, long: Set<str>, times: Map<i64, u64>) -> bool {
+    one.by_hand && one.was.is_some() && times.lookup(one.call) == .Some(1) && names.all({ name => long.contains("${one.kind}.$name") })
 }
 
 /// What a line has changed, by name.

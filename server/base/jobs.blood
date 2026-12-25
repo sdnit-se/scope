@@ -102,9 +102,18 @@ priv fn job_over(book: Book, job: Due, trouble: Option<Refusal>) needs { Db, Vau
 /// In seconds.
 priv fn pause_after(tries: u64) -> u64 { std.num.min(15 << std.num.min(tries, 10), 3_600) }
 
+/// What has left Scope is never taken back, also when the job is gone that says so.
+priv fn has_gone_out(job: str) needs { Db } fails { Refusal } {
+    let _ = Db.ask(sql"""
+        INSERT INTO act (uid, at, by, via, whole, stays) SELECT j.uid, :now, a.by, a.via, a.uid, 'sent' FROM job j LEFT JOIN act a ON a.id = j.act
+        WHERE j.uid = $job AND j.began IS NOT NULL ON CONFLICT (uid) DO UPDATE SET stays = excluded.stays
+        """)?
+}
+
 /// A round has an id of its own, or what it makes would have the ids of the round before. Of a job that is done its act tells, so that
 /// the same cause does not leave it once more.
 priv fn job_gone(book: Book, job: Due, next: str) needs { Db, Vault } fails { Refusal } {
+    has_gone_out(job.uid)?
     let _ = if next.is_empty() {
         let _ = act_of(worked(book, whoever_left(job) ?? Actor.scope(), .Some(uuid(job.uid)?)))?
         Db.ask(sql"DELETE FROM job WHERE uid = ${job.uid}")?
@@ -139,11 +148,10 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
     if state == "under way" { fail Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
     Db.touches(["job"], false)
+    if !again { has_gone_out("$id")? }
     let _ = Db.ask(if again { sql"UPDATE job SET due = :now, tries = 0, began = NULL, trouble = NULL WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
 }
 
 priv fn calls_forgotten() needs { Db } fails { Refusal } {
     let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE said <> '{}' AND act IN (SELECT id FROM act WHERE at < ${sooner(Db.now(), 7)})")?
 }
-
-priv fn texts_joined() needs { Db } fails { Refusal } {}

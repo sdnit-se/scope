@@ -155,7 +155,7 @@ priv const LATEST_READS: str = "clock.* note.happened note.made_at note.went tas
 priv struct Latest { id: i64, at: Option<str>, again: Option<str>, candidate: bool }
 
 /// Everything that a line may have dated anew: what a link leads to, all that a note or a task is about, and for somebody who becomes a candidate or a deal that becomes a
-/// recruitment all that is written with them.
+/// recruitment all that is written with them. A link that comes or goes can do the same to all else that its note is about.
 priv fn latest_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let (items, targets): (Vec<scope.Id>, Vec<scope.Id>) = ([], [])
     for line in lines {
@@ -173,7 +173,7 @@ priv fn latest_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scop
     // With the plus SQLite looks for the kind only in those few, and not for the few in all of the kind.
     let of = sql"""
         SELECT id FROM record WHERE +kind IN ('person', 'company', 'deal') AND id IN (SELECT id FROM ${scope.these(targets)} UNION SELECT a.target FROM about_all a WHERE a.item IN ${scope.these(items)} OR a.id IN ${scope.these(items)}
-          UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.target IN ${scope.these(targets)})
+          UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.target IN ${scope.these(targets)} UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.id IN ${scope.these(items)})
         """
     let new: Vec<Latest> = scope.known(sql"""
         SELECT o.id, ${sql.frag(latest_with("o.id"))} AS at, (SELECT min(d.at) FROM dated d WHERE d.target = o.id AND d.at > :now) AS again, EXISTS (SELECT 1 FROM candidate c WHERE c.id = o.id) AS candidate FROM ($of) o

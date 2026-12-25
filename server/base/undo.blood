@@ -1,4 +1,276 @@
-/// Taking back what a call has done.
+/// Taking back what a call has done: exactly what was there before, or why that cannot be, and never what somebody else has done since.
 namespace scope
 
-priv fn taken_back(_w: Work, _ids: Vec<Id>) -> u64 needs { Db, Vault, Working } fails { Refusal } { fail Refusal.new(.Broken, "Nothing can be taken back yet.") }
+/// A line of history that goes back, with what stands in its way.
+priv struct Back { n: i64, of: u64, made: bool, names: Vec<str>, why: Option<str>, acted: bool, own: bool, rooted: bool, moved: Option<str>, sealed: bool }
+
+/// A record that goes back: what it holds now, and what it is to hold.
+priv struct Returns { row: Row_of, kind: Kind, filled_in: Vec<str>, now: Map<str, std.json.Value>, to: Vec<(str, std.json.Value)>, made: bool }
+
+@derive(std.Json, Row)
+priv struct Reached { id: i64, uid: str, kind: str, first: i64 }
+
+@derive(std.Json, Row)
+priv struct Past { n: i64, was: Option<std.json.Value>, ours: bool, by: Option<i64>, why: Option<str>, acted: bool, call: i64 }
+
+/// What has come of a field after a line that goes back: what it was left with, and whose hands that went through.
+priv struct SinceThen { value: std.json.Value, hands: Vec<Option<i64>> }
+
+/// Puts back every value that these calls changed, what followed by rule included. The id may be that of an import in many calls. It refuses when one of those values is another
+/// one since or somebody else has written there, or when some of it has left Scope, and it needs the rights to make every change that was made. What followed by rule goes with
+/// what it followed from, and what Scope has filled in on a new record since, such as a logo, goes with that. What has been erased since is gone, and the rest goes back without it.
+priv fn taken_back(w: Work, ids: Vec<Id>) -> u64 needs { Db, Vault, Working } fails { Refusal } {
+    let acts = acts_of(ids)?
+    let later = left_by(acts)?
+    let (lines, records) = gone_through(w, acts)?
+    if lines.is_empty() { fail nothing_there() }
+    allowed_back(w.by, lines, records)?
+    let act = act_of(w)?
+    // It writes fields that its caller could not, and whoever did that may take it back in turn.
+    let _ = Db.ask(sql"UPDATE act SET acted = 1 WHERE id = ${act.id}")?
+    // What still waits to be done because of it is not done, and nobody could leave it once more.
+    if !Db.ask(sql"SELECT 1 FROM job WHERE act IN ${numbers(later)} LIMIT 1")?.is_empty() {
+        let _ = Db.ask(sql"DELETE FROM job WHERE act IN ${numbers(later)}")?
+        stays_done(act, "dropped")?
+    }
+    put_back(w, act, records)?
+    lines.len()
+}
+
+/// Why an act can never be taken back.
+priv fn stays_done(act: Act, why: str) needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE act SET stays = $why WHERE id = ${act.id}")? }
+
+priv fn numbers(all: Vec<i64>) -> sql.Query { sql"(SELECT value FROM json_each(${std.json.encode(all)}))" }
+
+/// Everything that was done in these calls. One that has changed nothing itself stands for its parts, such as those of an import, or for the job that it left.
+priv fn acts_of(ids: Vec<Id>) -> Vec<i64> needs { Db } fails { Refusal } {
+    let all: Vec<i64> = []
+    for id in ids {
+        let own = acts_where(sql"uid = ${"$id"}")?
+        all.append_cloned(own)
+        if Db.ask(sql"SELECT 1 FROM change WHERE act IN ${numbers(own)} LIMIT 1")?.is_empty() { all.append_move(acts_where(sql"whole = ${"$id"}")?) }
+    }
+    match Db.ask(sql"SELECT stays FROM act WHERE id IN ${numbers(all)} AND stays IS NOT NULL ORDER BY id LIMIT 1")? {
+        "" => (),
+        "erased" => fail Refusal.new(.Moved, "What was erased cannot be brought back."),
+        "joined" => fail nothing_there(),
+        "dropped" => fail Refusal.new(.Moved, "Something that waited to be done was given up with it, so it cannot be taken back."),
+        _ => fail has_left(),
+    }
+    all
+}
+
+/// The acts of the calls that fit, with what followed by rule.
+priv fn acts_where(calls: sql.Query) -> Vec<i64> needs { Db } fails { Refusal } {
+    decoded(Db.ask(sql"WITH c AS (SELECT id FROM act WHERE $calls) SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id)")?)?
+}
+
+priv fn nothing_there() -> Refusal { Refusal.new(.Unknown, "There is nothing to take back, or it was text that was saved more than a week ago.") }
+
+priv fn has_left() -> Refusal { Refusal.new(.Moved, "This has left Scope, so it cannot be taken back.") }
+
+/// These acts and those of all the jobs that they left and that have been done since. One of those that has done something does not go back by itself.
+priv fn left_by(acts: Vec<i64>) -> Vec<i64> needs { Db } fails { Refusal } {
+    let all: Vec<i64> = decoded(Db.ask(sql"""
+        WITH RECURSIVE l (id, uid) AS (SELECT id, uid FROM act WHERE id IN ${numbers(acts)} UNION SELECT a.id, a.uid FROM l JOIN act a ON a.whole = l.uid) SELECT json_group_array(id) FROM l
+        """)?)?
+    let done = [one for one in all if !acts.contains(one)]
+    let did = Db.ask(sql"""
+        SELECT 1 FROM act a WHERE a.id IN ${numbers(done)} AND (a.stays IS NOT NULL OR EXISTS (SELECT 1 FROM change c WHERE c.act = a.id) OR EXISTS (SELECT 1 FROM act b JOIN change c ON c.act = b.id WHERE b.call = a.id)) LIMIT 1
+        """)?
+    if !did.is_empty() { fail Refusal.new(.Moved, "Something has been done because of this and cannot be taken back by itself.") }
+    if !Db.ask(sql"SELECT 1 FROM job WHERE act IN ${numbers(all)} AND began IS NOT NULL LIMIT 1")?.is_empty() { fail has_left() }
+    all
+}
+
+/// The history of each record that they touched, from there on: what goes back, the newest first, and what stands in the way of it.
+priv fn gone_through(w: Work, acts: Vec<i64>) -> (Vec<Back>, Vec<Returns>) needs { Db } fails { Refusal } {
+    let ours = numbers(acts)
+    let me: Option<i64> = if w.by.member is .Some(id) { (try decoded<i64>(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)).ok() } else { .None }
+    // What followed by rule needs no rights of its own while something is left of what it followed from.
+    let rooted: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(DISTINCT coalesce(a.call, a.id)) FROM act a WHERE a.id IN $ours AND (a.why IS NULL OR a.acted) AND EXISTS (SELECT 1 FROM change c WHERE c.act = a.id)")?)?
+    let touched: Vec<Reached> = rows(sql"SELECT r.id, r.uid, r.kind, min(c.id) AS first FROM change c JOIN record r ON r.id = c.record WHERE c.act IN $ours GROUP BY r.id ORDER BY max(c.id) DESC")?
+    let (backs, records, fields): (Vec<Back>, Vec<Returns>, Vec<AFieldHere>) = ([], [], whole_shape()?.fields.clone())
+    for one in touched {
+        let (kind, filled_in) = (shape_of(one.kind)?, [field.name.clone() for field in fields if field.kind == one.kind && field.program])
+        let lines: Vec<Past> = rows(sql"""
+            SELECT c.id AS n, c.was, c.act IN $ours AS ours, a.by, a.why, a.acted, coalesce(a.call, a.id) AS call FROM change c JOIN act a ON a.id = c.act WHERE c.record = ${one.id} AND c.id >= ${one.first} ORDER BY c.id DESC
+            """)?
+        let now = held_now(kind, one, lines)?
+        // Backwards from what stands there now, so what a line has made of a field is always what `state` says when it is its turn.
+        let (state, since, to): (Map<str, std.json.Value>, Map<str, SinceThen>, Vec<(str, std.json.Value)>) = (now.clone(), Map.new(), [])
+        let made = false
+        for line in lines {
+            let was = (line.was ?? .Null).clone()
+            let names = keys_of(was)
+            if !line.ours {
+                for name in names {
+                    // A field that has been erased since is nobody's any more.
+                    if !kind.fields.any({ field => field.name == name }) { continue }
+                    let there = since.lookup(name) ?? SinceThen { value: state.lookup(name) ?? .Null, hands: [] }
+                    there.hands.push(line.by)
+                    since.insert(name.clone(), there)
+                    state.insert(name.clone(), was.get(name) ?? .Null)
+                }
+                continue
+            }
+            made = line.was.is_none()
+            let moved: Option<str> = .None
+            for name in if made { since.keys() } else { names } {
+                let .Some(after) = since.lookup(name) else { continue }
+                if moved.is_some() { break }
+                // What Scope fills in on a record that somebody has just made is a part of that.
+                if made && filled_in.contains(name) && after.hands.all({ hand => hand.is_none() || hand == line.by }) { continue }
+                if after.hands.any({ hand => hand != line.by && hand != me }) || !alike(after.value, state.lookup(name) ?? .Null) || is_sealed(kind, name) { moved = .Some(name.clone()) }
+            }
+            for name in names {
+                let held = was.get(name) ?? .Null
+                let _ = since.remove(name)
+                state.insert(name.clone(), held.clone())
+                to.retain({ pair => pair.0 != name })
+                to.push((name.clone(), held))
+            }
+            backs.push(Back { n: line.n, of: records.len(), made, names, why: line.why.clone(), acted: line.acted, own: line.by == me && me.is_some(), rooted: rooted.contains(line.call), moved, sealed: names.any({ name => is_sealed(kind, name) && !((was.get(name) ?? .Null) is .Null) }) })
+        }
+        records.push(Returns { row: Row_of { id: one.id, uid: one.uid.clone(), trashed: !((now.lookup("trashed_at") ?? .Null) is .Null) }, kind, filled_in, now, to, made })
+    }
+    backs.sort_by_key({ one => 0 - one.n })
+    (backs, records)
+}
+
+priv fn is_sealed(kind: Kind, name: str) -> bool { kind.fields.any({ one => one.name == name && one.holds is .Secret }) }
+
+/// What a record holds now in all fields that any of these lines names.
+priv fn held_now(kind: Kind, one: Reached, lines: Vec<Past>) -> Map<str, std.json.Value> needs { Db } fails { Refusal } {
+    let names: Vec<str> = []
+    for line in lines { if line.was is .Some(was) { names.append_move(keys_of(was)) } }
+    // A field that has been erased since holds nothing.
+    names = once_each(names).filter { name => kind.fields.any({ field => field.name == name }) }
+    names.push("trashed_at")
+    let there: std.json.Value = decoded(json_of_row(kind, once_each(names), uuid(one.uid)?)?)?
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in names { out.insert(name.clone(), there.get(name) ?? .Null) }
+    out
+}
+
+/// Refuses for the newest line that cannot go back, with the reason.
+priv fn allowed_back(by: Actor, lines: Vec<Back>, records: Vec<Returns>) needs { Db } fails { Refusal } {
+    if lines.any({ one => one.why == .Some(RELEASED) }) { fail Refusal.new(.Forbidden, "That came with a release of Scope, so it is not taken back.") }
+    let trusted = may(by, "undo")?
+    // The records that have to be open to whoever takes them back.
+    let open: Vec<u64> = []
+    for one in lines {
+        let (kind, record): (view Kind, Option<Id>) = (records[one.of].kind, .Some(uuid(records[one.of].row.uid)?))
+        if one.moved is .Some(name) {
+            // Whether something is in the trash is no field, so it has no words of its own.
+            let words = if name == "trashed_at" { "" } else { words_for(kind, name) }
+            fail Refusal { code: .Moved, record, ..Refusal.on(name, if words.is_empty() { "Somebody has deleted or restored it since." } else { "Somebody has changed $words since." }) }
+        }
+        for name in one.names { if !kind.fields.any({ field => field.name == name }) { fail Refusal { record, ..Refusal.new(.Moved, "A field that it changed has been erased since.") } } }
+        if one.sealed { for name in one.names { if is_sealed(kind, name) { fail Refusal { record, ..Refusal.new(.Moved, "${words_for(kind, name)} is secret, so the old one is gone.") } } } }
+        if one.why.is_none() || one.acted || !one.rooted {
+            returnable(by, kind.name, one, one.own || trusted, records[one.of].filled_in)?
+            // What Scope changed for them in somebody's private row, such as a view that went by a choice that is no more, it changes back.
+            if !(one.acted && (one.own || trusted)) && !open.contains(one.of) { open.push(one.of) }
+        }
+    }
+    for at in open {
+        let kind = shape(by, records[at].kind.name)?
+        if kind.guarded != "true" && Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = ${records[at].row.id} AND ${kind.guard()}")?.is_empty() { fail Refusal.new(.Unknown, "A record in it is gone, or closed to you.") }
+    }
+}
+
+priv fn words_for(kind: Kind, name: str) -> str { if kind.fields.find_index({ one => one.name == name }) is .Some(at) { kind.fields[at].words.clone() } else { name.clone() } }
+
+/// Whether `by` could have made this change, so that they may take it back, as far as its fields say. What only Scope fills in is taken back by the one who `had` it done, or by a
+/// role that was given `undo` by name.
+priv fn returnable(by: Actor, kind: str, one: Back, had: bool, filled_in: Vec<str>) needs { Db } fails { Refusal } {
+    let kind = shape(by, kind)?
+    if one.made || one.names.contains("trashed_at") { kind.needs("trash")? }
+    for name in one.names {
+        if name == "trashed_at" { continue }
+        kind.needs("change")?
+        if had && filled_in.contains(name) { continue }
+        let field = kind.field(name)?
+        if !field.sets && !(one.acted && had) { fail Refusal { code: .Forbidden, ..Refusal.on(name, "${field.words} is filled in by Scope or closed to your role.") } }
+    }
+}
+
+/// What becomes of a record that goes back: its fields that change, and the act that threw it away, or 0 when it comes out of the trash.
+priv struct Becomes { set: Vec<(str, str)>, trash: Option<i64>, was: std.json.Value, now: std.json.Value }
+
+priv fn becomes(act: Act, one: Returns) -> Becomes needs { Db } fails { Refusal } {
+    let (set, was, now, trash): (Vec<(str, str)>, std.json.ObjectBuilder, std.json.ObjectBuilder, Option<i64>) = ([], std.json.object(), std.json.object(), .None)
+    for i in 0..one.to.len() {
+        let (name, value) = one.to[i].clone()
+        let held = one.now.lookup(name) ?? .Null
+        if alike(held, value) || one.made && name == "trashed_at" { continue }
+        if !leads_somewhere(one.kind, name, value)? {
+            // What a new record led to does not matter where it goes.
+            if one.made { continue }
+            fail Refusal { code: .Moved, record: .Some(uuid(one.row.uid)?), ..Refusal.on(name, "What ${words_for(one.kind, name)} was has been erased since.") }
+        }
+        if name == "trashed_at" { trash = .Some(thrown_by(one.row.id, value)?) } else { set.push((name.clone(), std.json.encode(value))) }
+        was.push(name, held)
+        now.push(name, value)
+    }
+    if one.made && !one.row.trashed {
+        trash = .Some(act.id)
+        was.push("trashed_at", .Null)
+        now.push("trashed_at", .Str { value: Db.now() })
+    }
+    Becomes { set, trash, was: was.finish(), now: now.finish() }
+}
+
+/// Writes it all, a line of history for each record. On the way no two may share what only one may have: so what goes into the trash goes first, and all others let go of it before
+/// any of them is given it.
+priv fn put_back(w: Work, act: Act, records: Vec<Returns>) needs { Db, Vault, Working } fails { Refusal } {
+    let all = [becomes(act, one)? for one in records]
+    let order: Vec<u64> = [i for i in 0..all.len() if (all[i].trash ?? 0) != 0]
+    order.append_move([i for i in 0..all.len() if (all[i].trash ?? 0) == 0 && (all[i].trash.is_some() || !all[i].set.is_empty())])
+    for i in order {
+        let kind: view Kind = records[i].kind
+        if !order.any({ other => other != i && records[other].kind.name == kind.name }) { continue }
+        let one_has = not_shared(kind)?
+        let free = [(pair.0.clone(), "null") for pair in all[i].set if one_has.contains(pair.0)]
+        if !free.is_empty() { put(kind, records[i].row.id, free, false)? }
+    }
+    for i in order { set_down(w, act, records[i].kind, records[i].row, all[i].set, all[i].trash, all[i].was, all[i].now)? }
+    if records.any({ one => FIRST.contains(one.kind.name) }) { Db.changed_shape() }
+    // Only now, since a choice may have come back with the records that had it.
+    for i in order { if !records[i].made { still_chosen(records[i], all[i].set)? } }
+}
+
+/// Whether a link leads to something that has not been erased. Else it would be said that there was nothing.
+priv fn leads_somewhere(kind: Kind, name: str, value: std.json.Value) -> bool needs { Db } fails { Refusal } {
+    if !(kind.field(name)?.holds is .Link | .Any) { return true }
+    let .Str(id) = value else { return true }
+    !Db.ask(sql"SELECT 1 FROM record WHERE uid = $id")?.is_empty()
+}
+
+/// The act that threw a record away at a moment before, or 0 when it was not in the trash then.
+priv fn thrown_by(record: i64, at: std.json.Value) -> i64 needs { Db } fails { Refusal } {
+    let .Str(when) = at else { return 0 }
+    decoded(Db.ask(sql"""
+        SELECT coalesce((SELECT c.act FROM change c JOIN act a ON a.id = c.act WHERE c.record = $record AND a.at = $when AND (c.was IS NULL OR json_type(c.was, '$$.trashed_at') IS NOT NULL) ORDER BY c.id DESC LIMIT 1), (SELECT min(id) FROM act WHERE at = $when), 0)
+        """)?)?
+}
+
+/// The fields that no two records of a kind may share, alone or together with others.
+priv fn not_shared(kind: Kind) -> Vec<str> needs { Db } fails { Refusal } {
+    let kept: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(sql) FROM sqlite_master WHERE type = 'index' AND tbl_name = ${"${kind.name}_all"} AND sql LIKE 'CREATE UNIQUE%'")?)?
+    [field.name.clone() for field in kind.fields if field.one || kept.any({ one => one.split(" ON ")[1].contains("\"${field.name}\"") })]
+}
+
+/// A choice that has been taken away since is not given to anybody again.
+priv fn still_chosen(one: Returns, set: Vec<(str, str)>) needs { Db } fails { Refusal } {
+    let kind = shape_of(one.kind.name)?
+    for (name, value) in set {
+        let field = kind.field(name)?
+        let .Some(choices) = field.choices else { continue }
+        let held: Vec<str> = if value == "null" { [] } else if field.holds is .Choice { [decoded<str>(value)?] } else if field.holds is .Choices { decoded(value)? } else { [] }
+        for choice in held {
+            if !choices.any({ one => one.value == choice }) { fail Refusal { code: .Moved, record: .Some(uuid(one.row.uid)?), ..Refusal.on(name, "${field.words} was $choice, which is no longer among its choices.") } }
+        }
+    }
+}

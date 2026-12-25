@@ -29,6 +29,10 @@ pub service Records {
     /// What the program needs to know, whoever asks: every row of a question, as JSON. `known` and `known_one` read it.
     /// While an operation is done for somebody it reads only what they may see. More than that it reads as Scope, or when it says why (`known_unseen`).
     fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal };
+    /// All that these records of one kind hold, as history says it: in their order, without any that is not there. It reads as Scope.
+    fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal };
+    /// Leads everything that led to one of these records to another one, as when they turn out to be the same, and says how much that was by kind. It writes as Scope.
+    fn lead(from: Vec<Id>, into: Id) -> Vec<(str, u64)> fails { Refusal };
     /// The rows of a table that the book says is worked out, each with its record's id first: what stands there of these records is replaced, and nothing hears of it. A row
     /// with the id alone only takes away.
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
@@ -239,6 +243,18 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn erase_all(ids: Vec<Id>) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, ids) })? }
     fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { taken_back(at_home()?, calls)? }
     fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
+    fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
+        if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }
+        let whole = shape_of(kind)?
+        let names = [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()]
+        let all = [json_of_row(whole, names, id)? for id in ids]
+        [decoded(one)? for one in all if !one.is_empty()]
+    }
+    fn lead(from: Vec<Id>, into: Id) -> Vec<(str, u64)> fails { Refusal } {
+        let w = at_home()?
+        if w.rule.is_none() { fail Refusal.new(.Broken, "Only Scope leads everything elsewhere, whatever the caller may see of it.") }
+        led(w, from, into)?
+    }
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
     fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; named_by_rule(id, name)? }
     fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }
