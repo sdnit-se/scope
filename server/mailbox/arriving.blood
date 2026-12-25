@@ -145,11 +145,11 @@ priv fn take_mail(ask: FetchMail) -> Asked needs { scope.Records } fails { scope
         return Asked { mail, mailbox: .None, at: "", key: .None, files: [], much: [], full: true }
     }
     // Messages are never changed, so the last act of each is when it came.
-    let yesterday = scope.moment_after(scope.moment(), "-1 day")
+    let before = scope.acts_until(scope.moment_after(scope.moment(), "-1 day"))
     let today: Vec<Weighed> = scope.known(sql"""
         SELECT coalesce(m.answer_to, '') AS address, sum(f.size) AS bytes FROM record r
         JOIN message_all m ON m.id = r.id JOIN file_all f ON f."on" = m.id WHERE r.kind = 'message'
-          AND r.changed >= (SELECT id FROM act WHERE at > $yesterday ORDER BY at LIMIT 1) GROUP BY 1
+          AND r.changed > $before GROUP BY 1
         """)?
     let all: u64 = 0
     for one in today { all += one.bytes }
