@@ -125,9 +125,25 @@ priv fn json_of_row(kind: Kind, names: Vec<str>, id: Id) -> str needs { Db } fai
     Db.ask(sql"SELECT ${object_of(parts)} FROM ${kind.rows()} WHERE r.uid = ${"$id"}")?
 }
 
+/// Whether the rows are best found in the register, which has an index for each kind by name and one by the last change. The table says what kind they are of, so elsewhere the
+/// kind is not asked: SQLite would take that for the sharpest test of all, and read each note there is to find the six about one company.
+priv fn goes_by_register(kind: Kind, ask: Find) -> bool {
+    if (ask.order ?? []).is_empty() || ask.fits is .Some(fits) && is_sharp(kind, fits) { return false }
+    let first = (ask.order ?? [])[0].replace("-", "")
+    kind.fields.any({ field => field.name == first && (field.name == "changed_at" || field.formula == .Some(CALLED)) })
+}
+
+/// Whether a test finds a few rows by an index of its own: by their ids, or by what they lead to.
+priv fn is_sharp(kind: Kind, fits: Where) -> bool {
+    if (fits.all ?? []).any({ one => is_sharp(kind, one) }) { return true }
+    let .Some(path) = fits.field else { return false }
+    fits.equals.is_some() && kind.fields.any({ field => field.name == path.split(".")[0] && field.holds is .Id | .Link | .Any | .Links })
+}
+
 /// The tests that a row passes to stand in the list.
 priv fn in_list(hand: Actor, by: Actor, kind: Kind, ask: Find, mut rests: Vec<str>) -> Vec<sql.Query> needs { Db } fails { Refusal } {
-    let tests: Vec<sql.Query> = [sql"r.kind = ${kind.name}", kind.guard(), if ask.trashed { sql"t.trashed <> 0" } else { sql"t.trashed = 0" }]
+    let tests: Vec<sql.Query> = [kind.guard(), if ask.trashed { sql"t.trashed" } else { sql"NOT t.trashed" }]
+    if goes_by_register(kind, ask) { tests.push(sql"r.kind = ${kind.name}") }
     if ask.fits is .Some(fits) { tests.push(tested(hand, by, kind, fits, mut rests)?) }
     tests
 }
@@ -163,7 +179,7 @@ priv fn ordered(kind: Kind, names: Vec<str>, mut rests: Vec<str>) -> Vec<(sql.Qu
         let field = kind.field(if down { name[1..].clone() } else { name.clone() })?
         rested(mut rests, field)
         keys.push((match field.holds {
-            _ if field.name == "made_at" => sql"r.id",
+            _ if field.name == "made_at" => sql"t.id",
             _ if field.name == "changed_at" => sql"r.changed",
             .Choice if field.choices.is_some() => {
                 let ways = [sql"WHEN ${sql.frag(quoted_text((field.choices ?? [])[i].value))} THEN ${sql.frag("$i")}" for i in 0..(field.choices ?? []).len()]
@@ -176,7 +192,8 @@ priv fn ordered(kind: Kind, names: Vec<str>, mut rests: Vec<str>) -> Vec<(sql.Qu
             _ => field.at(),
         }, down))
     }
-    keys.push((sql"r.id", false))
+    // The index by name goes on by the number that the register has, and the table lies by its own.
+    keys.push((if (names.is_empty() || names[0] is "made_at" | "-made_at") { sql"t.id" } else { sql"r.id" }, false))
     keys
 }
 
@@ -230,7 +247,7 @@ priv fn tested(hand: Actor, by: Actor, kind: Kind, fits: Where, mut rests: Vec<s
         let inner = Where { field: .Some(step.after.clone()), all: .None, any: .None, none: .None, words: .None, differs: .None, empty: if fits.empty == .Some(true) { .None } else { fits.empty }, ..fits.clone() }
         // What lies in the trash is not shown in a link, so nothing is found by it either, unless somebody asks whether it lies there.
         let alive = if step.after == "trashed_at" { sql"true" } else { sql"t.trashed = 0" }
-        parts.push(link.leads_to(sql"SELECT t.id FROM ${there.rows()} WHERE r.kind = ${there.name} AND $alive AND ${there.guard()} AND ${tested(hand, by, there, inner, mut rests)?}"))
+        parts.push(link.leads_to(sql"SELECT t.id FROM ${there.rows()} WHERE $alive AND ${there.guard()} AND ${tested(hand, by, there, inner, mut rests)?}"))
         return sql.and_all(parts)
     }
     let field = kind.field(path)?
@@ -530,9 +547,9 @@ priv fn added_up(hand: Actor, by: Actor, ask: Total) -> Totals needs { Db } fail
     let rests: Vec<str> = [kind.name.clone()]
     let tests = in_list(hand, by, kind, Find { kind: ask.kind.clone(), fits: ask.fits.clone(), trashed: ask.trashed }, mut rests)?
     let from = kind.rows()
-    let (key, then) = (sql"NULL", sql"NULL")
-    if ask.by is .Some(path) { let (at, several) = grouped(hand, by, kind, path, ask.per, mut rests)?; if several { from = sql"$from, json_each($at) a"; key = sql"a.value" } else { key = at } }
-    if ask.then is .Some(path) { let (at, several) = grouped(hand, by, kind, path, ask.then_per, mut rests)?; if several { from = sql"$from, json_each($at) b"; then = sql"b.value" } else { then = at } }
+    let (key, then, unfolds) = (sql"NULL", sql"NULL", false)
+    if ask.by is .Some(path) { let (at, several) = grouped(hand, by, kind, path, ask.per, mut rests)?; if several { unfolds = true; from = sql"$from, json_each($at) a"; key = sql"a.value" } else { key = at } }
+    if ask.then is .Some(path) { let (at, several) = grouped(hand, by, kind, path, ask.then_per, mut rests)?; if several { unfolds = true; from = sql"$from, json_each($at) b"; then = sql"b.value" } else { then = at } }
     // Money comes as one sum for each currency, so each is a question of its own, whose answers are put into the groups by their keys.
     let (parts, money): (Vec<(str, sql.Query)>, Vec<(str, sql.Query, sql.Query)>) = ([("count", sql"count(*)")], [])
     let figures: Vec<(str, view Field, sql.Query)> = []
@@ -549,6 +566,10 @@ priv fn added_up(hand: Actor, by: Actor, ask: Total) -> Totals needs { Db } fail
         let works = worked_from(field, one.works)?
         if field.holds is .Money && one.works is .Average | .Least | .Most { money.push((name, works, field.currency())) } else { parts.push((name, works)) }
     }
+    let all: Vec<sql.Query> = [key.clone(), then.clone(), sql.and_all(tests)]
+    for one in parts { all.push(one.1.clone()) }
+    for one in money { all.append_move([one.1.clone(), one.2.clone()]) }
+    if !unfolds && !asks_register(all)? { from = sql"${sql.ident("${kind.name}_all")} t" }
     let is_json = grouped_as_json(kind, hand, ask.by)? 
     let first: Vec<sql.Query> = [sql"'key', ${if is_json { sql"json(k)" } else { sql"k" }}"]
     if ask.then.is_some() { first.push(sql"'then', ${if grouped_as_json(kind, hand, ask.then)? { sql"json(h)" } else { sql"h" }}") }
@@ -566,6 +587,9 @@ priv fn added_up(hand: Actor, by: Actor, ask: Total) -> Totals needs { Db } fail
     }
     Totals { groups: std.json.encode(groups), rests: once_each(rests) }
 }
+
+/// Whether any of these asks something of the register. Where nothing does SQLite leaves it out of a list by itself, but not when it counts, and then each row would be read twice.
+priv fn asks_register(parts: Vec<sql.Query>) -> bool fails { Refusal } { (sql.join_queries(parts, ", ").build(.Sqlite) catch { _ => fail Refusal.broken() }).0.contains("r.") }
 
 priv fn with_one_more(object: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
     let .Object { keys, values } = object else { return object.clone() }
