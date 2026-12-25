@@ -156,7 +156,8 @@ const live = (version: string) => cf("workers", "deployments", "create", "--work
 const answers = async (revision: string, seconds: number) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(500)) {
     const said: any = await fetch(`${company.address}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)
-    if (said?.revision === revision && said.object === revision) return true
+    // Any address does that is the program's own: whether there is something at it or not, somebody has to stand up and say so.
+    if (said?.revision === revision && said.object === revision) return (await fetch(`${company.address}/readyz`, { headers: { "x-gate": company.secrets.GATE ?? "" } }).then((r) => r.status, () => 500)) < 500
   }
   return false
 }
