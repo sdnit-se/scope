@@ -206,14 +206,20 @@ export class Pair {
     const [a, b] = await Promise.all([ask(this.old, step), ask(this.now, theirs)])
     if (step.as) { this.kept[0].set(step.as, a); this.kept[1].set(step.as, b) }
     const differs: Difference[] = []
-    if (a.status !== b.status) differs.push({ at: "status", old: a.status, new: b.status })
+    // When one of them refuses and the other does not, or for another reason, all else follows from that. So it is said once, with both sentences.
+    const word = (got: Got) => { const it = got.body as { sentence?: string; error?: string } | undefined; return `${got.status}${it?.sentence ?? it?.error ? ` ${it?.sentence ?? it?.error}` : ""}` }
+    if (a.status !== b.status) {
+      const nothing = /There is nothing called (\S+) to do|There is no kind of record called (\S+) that you may see/.exec(word(b))
+      if (nothing && step.call && this.now.program.window && a.status !== 404) { this.lacks.add(`the new one does not know ${nothing[1] ?? nothing[2]}`); this.unknown = true }
+      else differs.push({ at: "status", old: word(a), new: word(b) })
+    }
     // The answers are parted, so that a list in one of several is known by its place.
     const parted = (got: Got) => { const body = got.body as Record<string, unknown>; return step.call && got.status === 200 && Array.isArray(body?.answers) ? { ...body, answers: undefined, ...Object.fromEntries((body.answers as unknown[]).map((one, i) => [`answers#${i}`, one])) } : got.body }
-    differs.push(...this.match.differs(parted(a), parted(b), "", { sorted: (path) => by[path] }), ...this.match.differs(a.head, b.head, "head"))
+    if (a.status === b.status) differs.push(...this.match.differs(parted(a), parted(b), "", { sorted: (path) => by[path] }), ...this.match.differs(a.head, b.head, "head"))
     // Whatever only looks in Scope itself leaves nothing behind. All else may, also when it was refused.
     if (this.looks(step)) return { old: a, new: b, differs, lines: [], ms: performance.now() - since }
     const after = await this.follows()
-    return { old: a, new: b, differs: [...differs, ...after.differs], lines: after.lines, ms: performance.now() - since }
+    return { old: a, new: b, differs: a.status === b.status ? [...differs, ...after.differs] : differs, lines: after.lines, ms: performance.now() - since }
   }
 
   private asks(side: Side, one: Step): Promise<Got> {
@@ -245,6 +251,8 @@ export class Pair {
     return JSON.stringify(all)
   }
 
+  /** Whether the last step was one that only the old one can do, after which the two are no longer alike. */
+  unknown = false
   /** What one of them does not have at all, such as an area that has not come over yet. */
   readonly lacks = new Set<string>()
   /** How each operation goes about it, as the book says. */

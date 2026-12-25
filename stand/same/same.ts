@@ -97,6 +97,7 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     // Where the ids of a kind are each server's own, nobody can say what comes after one of them.
     const cut = step.call?.steps.length === 1 && (step.call.steps[0].do === "beside" ? (step.call.steps[0].with as any).list?.kind : step.call.steps[0].do === "find" && ((step.call.steps[0].with as any).after || (step.call.steps[0].with as any).skip || (step.call.steps[0].with as any).limit) ? (step.call.steps[0].with as any).kind : undefined)
     if (cut && came.differs.length && work.ids(cut).some((id) => pair.match.own(id))) return
+    if (pair.unknown) { pair.unknown = false; if (!pair.looks(step)) { before = []; await pair.again(); await work.looks() } return }
     if (!came.differs.length) { if (!pair.looks(step) || step.as) before.push(step); return }
     for (const one of came.differs) { const it = mark(step, one), there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [...before], one, times: 1, came }) }
     // After something was written in two ways nothing that follows says anything.

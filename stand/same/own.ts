@@ -9,6 +9,8 @@ export const program = (folder: string) => (building ??= (async () => { if (proc
 export class Own implements Program {
   what = "the new one, a server of one's own"
   window = true
+  /** Its letters go to Amazon over the web, wherever it runs. */
+  mail = (): [string, string] => ["https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"]
   private running?: Bun.Subprocess
   /** With `from` it begins with that file and not with nothing. */
   constructor(readonly folder: string, readonly from?: string) {}
