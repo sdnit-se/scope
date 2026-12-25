@@ -52,23 +52,6 @@ priv fn closed<T>(move result: Result<T, Refusal>, keep: bool) -> T needs { Db }
     }
 }
 
-/// Has a call done for `by`. `inside` is Scope asking itself: a job.
-priv fn done(book: Book, call: Call, by: Actor, inside: bool = false) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let how: How = .Reads
-    for step in call.steps {
-        let does = allowed(book, step.name, by, inside)?
-        if does.how is .Asks || inside && does.how is .Sends {
-            if call.steps.len() != 1 { fail Refusal.new(.Invalid, "${step.name} asks somebody outside, so it goes alone.") }
-            let w = worked(book, by, call.id)
-            if inside { return sent(book, w, step, does.how is .Sends && !does.harmless)? }
-            if does.keeps && call.preview { fail Refusal.new(.Invalid, "${step.name} asks somebody outside and writes down what came, so it cannot be shown first.") }
-            return std.json.encode(Answer { id: w.call, answers: "[${beyond_here(book, w, step.name, step.input)?}]", changes: [], later: [], seen: .None })
-        }
-        if !(does.how is .Reads) { how = .Writes }
-    }
-    closed(try { in_steps(book, call, worked(book, by, call.id), how is .Writes, inside)? }, !call.preview)?
-}
-
 priv fn allowed(book: Book, name: str, by: Actor, inside: bool) -> Does needs { Db } fails { Refusal } {
     let .Some(does) = book.operation(name) else { fail Refusal.new(.Unknown, "There is nothing called $name to do.") }
     if !inside && does.open is .Inside { fail Refusal.new(.Forbidden, "Only Scope itself does $name.") }
@@ -193,63 +176,4 @@ priv fn mark(w: Work, asked: str) -> str needs { Vault } { std.enc.hex_str(Vault
 
 priv fn remember(w: Work, asked: str, kept: Kept) needs { Db, Vault } fails { Refusal } {
     let _ = Db.ask(sql"INSERT INTO answer (act, asked, said) SELECT id, ${mark(w, asked)}, ${std.json.encode(kept)} FROM act WHERE uid = ${"${w.call}"} ON CONFLICT (act) DO UPDATE SET asked = excluded.asked, said = excluded.said")?
-}
-
-/// Does a job that reaches outside: what it takes along, its way there and back, and what it keeps of that.
-priv fn sent(book: Book, asker: Work, step: Step, marks: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let w = Work { by: still(asker.by, true)?, ..asker.clone() }
-    let does = book.operation(step.name) ?? fail Refusal.broken()
-    let taken = part_done(book, w, Book.open(.Take, does.area, step.name, step.input), true)?
-    if marks { let _ = Db.ask(sql"UPDATE job SET began = :now WHERE uid = ${"${w.call}"}")? }
-    let went = try went_out(w, Book.open(.Send, does.area, step.name, "", taken))
-    let answer = match move went { .Ok(answer) => answer, .Err(e) => {
-        // Surely nothing happened, unless it says otherwise. Then the mark stays.
-        if marks && !(e.code is .Unsure) { let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${w.call}"}")? }
-        fail e
-    } }
-    "[${part_done(book, Work { made: SECOND_PART, ..w.clone() }, Book.open(.Keep, does.area, step.name, answer, taken), true)?}]"
-}
-
-/// The ids it makes are others than those of the first part.
-priv const SECOND_PART: u64 = 1_000_000
-
-/// Runs one part of an operation, and what follows from it.
-priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let does = book.operation(run.want) ?? fail Refusal.broken()
-    provide { Working.Live(w.clone()), Records.Live, Outside.WhenOut } {
-        its_turn(does)
-        areas(mut run)?
-        if writes { let _ = followed(book)? }
-    }
-    run.answer.clone()
-}
-
-/// Has done what stands behind a door, and gives its `Page` in JSON. It is a call in everything but this: neither what came nor
-/// what is answered is written down, because the one can hold a form or a code to sign in with and the other a session. So a
-/// door knows by itself what it has had before.
-priv fn attended(book: Book, by: Actor, does: str, visit: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let w = worked(book, by, .None)
-    let (how, area) = { let it = book.operation(does) ?? fail Refusal.broken(); (it.how, it.area.clone()) }
-    if how is .Asks | .Sends { return beyond_here(book, w, does, visit)? }
-    looked_first(book, w, Book.open(.Run, area, does, visit))?
-}
-
-/// Reaches outside while somebody waits.
-priv fn beyond_here(book: Book, w: Work, does: str, input: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let of = (book.operation(does) ?? fail Refusal.broken()).area.clone()
-    let taken = looked_first(book, w, Book.open(.Take, of, does, input))?
-    let answer = went_out(w, Book.open(.Send, of, does, "", taken))?
-    looked_first(book, Work { made: SECOND_PART, ..w.clone() }, Book.open(.Keep, of, does, answer, taken))?
-}
-
-/// Runs the part of an operation that reaches outside, and gives what came back.
-priv fn went_out(w: Work, move run: Book) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    provide { Working.Live(Work { side: .Out, ..w.clone() }), Records.Live, Outside.WhenOut } { areas(mut run)? }
-    run.answer.clone()
-}
-
-/// Runs one part of an operation for somebody who comes to a door.
-priv fn looked_first(book: Book, w: Work, run: Book) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let writes = book.operation(run.want) is .Some(does) && (does.keeps || does.how is .Writes | .Sends)
-    closed(try { part_done(book, w, run.clone(), writes)? }, true)?
 }

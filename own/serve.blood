@@ -1,0 +1,176 @@
+/// What stands before Scope on a server of its own: the line to browsers, the files of the front end, and the windows that are open.
+namespace own
+
+/// Each address with a method has a number of its own. All that come after these are Scope's.
+priv const HEALTHZ: u32 = 1
+priv const READYZ: u32 = 2
+priv const LIVE: u32 = 3
+priv const SCOPES: u32 = 4
+
+/// Requests in hand and waiting. Each has a thread, and all but one of those that ask something of Scope wait for their turn.
+priv const HANDS: u64 = 32
+priv const LARGEST_INPUT: u64 = 1_310_720
+
+/// The request as Scope reads it. Lines that begin with `x-scope-` are between Scope and what stands before it, so nobody else may write one.
+priv fn head_of(req: http.Request) -> str {
+    let span = req.head.headers
+    let all = std.text.from_utf8_lossy(req.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+    let lines = std.text.join([line.clone() for line in all.lines() if !line.lower().starts_with("x-scope-")], "\n")
+    let query = std.text.from_utf8_lossy(req.query())
+    "${http.method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}${if query.is_empty() { "" } else { "?" }}$query HTTP/1.1\n$lines"
+}
+
+priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/healthz", HEALTHZ, .Discard)?
+        b.add_with_plan(.Get, "/readyz", READYZ, .Discard)?
+        b.add_with_plan(.Get, "/live", LIVE, .Discard)?
+        let methods = [http.Method.Get, .Post, .Put, .Patch, .Delete]
+        for i in 0u32..5 { b.add_with_plan(methods[i.to_u64()], "/*rest", SCOPES + 1 + i, .Worker {})? }
+        b.add_with_plan(.Get, "/", SCOPES, .Worker {})?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id is HEALTHZ | READYZ { return .Reply(http.Response.text(200, "ready")) }
+        if meta.route_id != LIVE { return .Reply(http.Response.empty(meta.match_status)) }
+        // Whoever may listen is let in here and now. It is asked in a moment, and there is no other way to keep the line.
+        let answer = carried_out(host.Errand { what: .Asked { head: head_of(req), body: [] } })
+        if answer.status != 101 { return .Reply(as_response(answer)) }
+        Windows.lets_in(meta.request_id, std.text.from_utf8_lossy(answer.body))
+        let head = http.ResponseHead.new(101)
+        for (name, value) in [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.append(name, value) ?? () }
+        .Upgrade { head }
+    }
+    fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        Windows.add(meta.request_id, http.DetachedConn.into_raw(move detached).1)
+        .None
+    }
+}
+
+priv layer Hands(front: str): http.WorkerHandler needs { Program, Turn, Later, Windows, sqlite.Around, std.sys.Fs, std.Log } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let looks = req.method() is .Get | .Head
+        if looks && std.text.from_utf8_lossy(req.path()).starts_with("/assets/") { return .Reply(page(front, req)) }
+        let answer = carried_out(host.Errand { what: .Asked { head: head_of(req), body: std.slice.to_vec(req.body_bytes()) } })
+        // Nobody stands behind that address, so it is one of the screens.
+        if looks && answer.status == 404 && answer.head.is_empty() { return .Reply(page(front, req)) }
+        .Reply(as_response(answer))
+    }
+}
+
+priv fn as_response(answer: host.Answer) -> http.Response {
+    let response = http.Response.bytes(answer.status, answer.body.clone())
+    for one in answer.head { response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) } }
+    response
+}
+
+/// A file of the front end. An address without a file is a page of the front end itself, which finds out what to show.
+priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let path = std.text.from_utf8_lossy(req.path())
+    if front.is_empty() || path.contains("/.") || path.contains("%") { return http.Response.empty(404) }
+    let parts = path.split("/")
+    // A built file has its contents in its name, so it never changes, and lies there packed as well.
+    let built = path.starts_with("/assets/")
+    let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions { cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }) })
+    let found = http.serve_file(root, if parts[parts.len() - 1].contains(".") { path } else { "/index.html" }, req, options)
+    if built && req.header("range").is_none() && (req.header("accept-encoding") ?? "").contains("br") {
+        let small = http.serve_file(root, "$path.br", req, options)
+        if small.status is 200 | 304 { found = small.with_content_type(std.mime.from_path(path) ?? "application/octet-stream").with_added_header("content-encoding", "br") }
+    }
+    // No other site shows Scope in a frame of its own, and nothing runs in the page but what was built with it.
+    found.with_added_header("vary", "accept-encoding").with_added_header("content-security-policy", "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'").with_added_header("x-content-type-options", "nosniff")
+}
+
+/// The lines to the windows that are open. A window that takes nothing more is let go, and it comes again by itself.
+priv shareable service Windows {
+    /// Whoever sent this request is let in, and `first` is the first that they hear, when there is anything.
+    fn lets_in(request: u64, first: str);
+    /// Their line is here.
+    fn add(request: u64, line: i32);
+    fn say(what: str);
+    /// Says goodbye to all of them, so that each comes again and is asked who it is.
+    fn hang_up();
+    /// Lets go of those that have left, and says a word to the others, so that nobody on the way takes a silent line for a dead one.
+    fn look();
+}
+
+pub layer Windows.Open: Windows needs { std.sys.Net } {
+    let all: std.sync.Mutex<Vec<i32>> = std.sync.Mutex.new([])
+    let firsts: std.sync.Mutex<Vec<(u64, str)>> = std.sync.Mutex.new([])
+
+    fn lets_in(request: u64, first: str) { if !first.is_empty() { firsts.with({ mut f => f.push((request, first.clone())) }) } }
+    fn add(request: u64, line: i32) {
+        let words = firsts.with({ mut f => {
+            let mine = [one.1.clone() for one in f if one.0 == request]
+            f.retain({ one => one.0 != request })
+            mine
+        } })
+        if words.is_empty() || sent(line, a_word(words[0])) { all.with({ mut lines => lines.push(line) }) }
+    }
+    fn say(what: str) { let frame = a_word(what); all.with({ mut lines => lines.retain({ line => sent(line, frame) }) }) }
+    fn hang_up() { let frame = a_word("bye"); for line in all.with({ mut lines => std.mem.take(mut lines) }) { if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) } } }
+    fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line, frame) }) }) }
+}
+
+/// As a WebSocket carries it.
+priv fn a_word(text: str) -> std.bytes.Bytes { http.ws_encode_frame(true, 1, text, .None) }
+
+priv fn sent(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(line)
+    let went = (try std.sys.Net.send_from(fd, frame, 0)) is .Ok(n) && n == frame.len()
+    if went { let _ = std.os.into_raw(move fd) } else { std.sys.Net.close_quiet(move fd) }
+    went
+}
+
+/// What a window says is only that it is there, `ping`, or that it goes. A frame that closes the line has 8 for its kind.
+priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let (fd, got) = (std.os.from_raw(line), std.bytes.Bytes.new())
+    let here = match try std.sys.Net.recv_upto(fd, mut got, 4_096) { .Ok(n) => n > 0 && got.view_of()[0] & 15 != 8, .Err(e) => e.kind is .WouldBlock }
+    if !here { std.sys.Net.close_quiet(move fd); return false }
+    let _ = std.os.into_raw(move fd)
+    sent(line, frame)
+}
+
+/// Looks after the windows for as long as the server stands.
+priv fn looking() needs { Windows, Later, std.sys.Clock } { while Later.stands_after(20_000) { Windows.look() } }
+
+priv fn waking() needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } { while Later.moment() { let _ = carried_out(host.Errand { what: .Woken }) } }
+
+priv fn hands() -> http.WorkerConfig { http.WorkerConfig { workers: HANDS, offload: http.OffloadOptions { max_in_flight: 256 } } }
+
+/// The proxy keeps an unused connection for 90 seconds, and the side that closes first can cut off a request on its way.
+priv fn listening(addr: u32, port: u16) -> http.ServerConfig {
+    http.ServerConfig { addr, port, max_conns: 256, drain_ms: 45_000, config: http.Config { max_body: LARGEST_INPUT, max_chunked_wire: LARGEST_INPUT, idle_ms: 120_000, read_progress_ms: 5_000, queue_at_cap: true } }
+}
+
+/// Serves until SIGTERM or SIGINT, then finishes what is in hand.
+priv fn serve() needs { std.sys.Host, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Settings, std.Log } fails { Stopped } {
+    let listen = host.Settings.setting("SCOPE_LISTEN") ?? "127.0.0.1:8791"
+    // The database is this release's before anybody is let in, and then it is looked what is due.
+    let first = carried_out(host.Errand { what: .Woken })
+    if first.status >= 500 { fail Stopped { why: std.text.from_utf8_lossy(first.body) } }
+    try {
+        let at = listen.split_once(":")?
+        let workers = http.WorkerPool.new(hands())?
+        defer workers.release()
+        let signals = std.sys.Signals.open([.Term, .Int])?
+        defer { let _ = try std.sys.Signals.close(move signals) }
+        provide { http.SseHub.None, Lines, Hands(host.Settings.setting("SCOPE_FRONT") ?? "") } {
+            let (server, handle) = http.BoundServer.bind(listening(std.sys.Ipv4Addr.parse(at.before)?.bits(), std.num.parse_u16(at.after)?))?
+            defer handle.release()
+            std.Log.info("listening", [.Uint("port", server.port().to_u64())])
+            scope {
+                let working = fork { workers.run() }
+                defer working.join_ok()
+                defer workers.close()
+                let (one, two, three, four) = (fork { waking() }, fork { waking() }, fork { waking() }, fork { looking() })
+                defer { one.join_ok(); two.join_ok(); three.join_ok(); four.join_ok() }
+                defer Later.close()
+                provide { http.WorkerLane.FromPool(workers), http.Ticker.None, http.PipeLane.None } { server.run_on_signals(signals)? }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Stopped { why: "the server stopped: ${kind.message()}" },
+        _ => fail Stopped { why: "SCOPE_LISTEN $listen cannot be served" },
+    }
+    std.Log.info("stopped")
+}

@@ -9,7 +9,7 @@ const reads = new TextDecoder(), writes = new TextEncoder()
 const NOTHING = -1, REFUSED = -2
 const NULL = 0, WHOLE = 1, REAL = 2, TEXT = 3, BYTES = 4
 const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, KNOWS = 8
-const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3, ALONE = 4
+const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3, ALONE = 4, GOES_ON = 5
 const none = new Uint8Array()
 const BROKEN = { code: "broken", sentence: "Something went wrong on the server. It has been logged." }
 // What the program had made ready when it was built, as `ready.mjs` left it: the number of the box that it lies in.
@@ -186,9 +186,11 @@ export class Company extends DurableObject {
       for (;;) {
         while (this.alone && !ends) await this.alone
         const answer = this.whole(kind, body)
-        if (answer[0] !== GOES_OUTSIDE && answer[0] !== ALONE) return answer
+        if (![GOES_OUTSIDE, ALONE, GOES_ON].includes(answer[0])) return answer
         if (answer[0] === ALONE) this.alone ??= new Promise((go) => { ends = go })
-        const job = answer.subarray(7), other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })
+        const job = answer.subarray(7)
+        if (answer[0] === GOES_ON) { kind = BACK; body = joined(job.length, job); continue }
+        const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })
         let got = none
         try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
         body = joined(job.length, job, got)
@@ -202,7 +204,7 @@ export class Company extends DurableObject {
     try {
       storage.transactionSync(() => {
         try { answer = scope.call(errand(kind, body, knows)) } catch (e) { broke(e, scope); throw new BrokeOff() }
-        if (![STAYS, GOES_OUTSIDE, ALONE].includes(answer[0])) throw new Undone()
+        if (![STAYS, GOES_OUTSIDE, ALONE, GOES_ON].includes(answer[0])) throw new Undone()
       })
     } catch (e) {
       if (!(e instanceof Undone)) {

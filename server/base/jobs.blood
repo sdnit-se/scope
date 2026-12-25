@@ -9,8 +9,12 @@ priv const AWAY_TRIES: u64 = 80
 /// Leaves an operation to be done. The same `why` never leaves it twice.
 priv fn left(w: Work, does: str, input: str, why: str, when: Option<str>, about: Option<Id> = .None) needs { Db, Vault } fails { Refusal } {
     if !w.leaves.contains(" $does ") { fail Refusal.new(.Broken, "$does cannot be left to be done: there is no such operation, or it changes and sends nothing.") }
+    let uid = "${id_of(why)}"
+    if !Db.ask(sql"SELECT 1 FROM job WHERE uid = $uid UNION ALL SELECT 1 FROM act WHERE uid = $uid")?.is_empty() { return }
+    let act = act_of(Work { rule: .None, ..w.clone() })?.id
     let _ = Db.ask(sql"""
-        INSERT INTO job (uid, does, input, record, act, role, due) VALUES (${"${id_of(why)}"}, $does, $input, ${it(about)}, ${act_of(Work { rule: .None, ..w.clone() })?.id}, ${w.by.lesser()}, ${when ?? Db.now()}) ON CONFLICT (uid) DO NOTHING
+        INSERT INTO job (uid, does, input, record, act, role, due)
+        VALUES ($uid, $does, $input, ${it(about)}, $act, ${w.by.lesser()}, ${when ?? Db.now()})
         """)?
 }
 
@@ -31,8 +35,93 @@ priv fn timers(book: Book) needs { Db, Vault } fails { Refusal } {
 /// Where the company is, which decides when a night begins.
 priv fn zone_here() -> str needs { Db } fails { Refusal } { let zone = Db.ask(sql"SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'")?; if zone.is_empty() { "UTC" } else { zone } }
 
+/// What stands with a job from when it is taken until it ends. Two of one operation are never under way at once, so a server that
+/// does not answer keeps the others of its kind waiting, and nobody else.
+priv const UNDER_WAY: str = "It has not come to an end."
+
+/// A job in hand, with whoever left it.
+@derive(std.Json, Row)
+priv struct Due {
+    uid: str, does: str, input: str, every: Option<str>, role: Option<str>, tries: u64, by: Option<Id>, via: Option<str>
+}
+
+/// Takes the next job that is due. It counts as tried before it begins, so that one which ends the program cannot come round for
+/// ever. A try has ten minutes, and then it is taken for lost, or three where nobody could know then whether it was done.
+priv fn due_taken(book: Book) -> Option<Due> needs { Db } fails { Refusal } {
+    let names: Vec<str> = []
+    for does in book.does { if !(book.reach is .Nowhere && does.how is .Asks | .Sends) { names.push(does.name.clone()) } }
+    let found: Option<Due> = first(sql"""
+        SELECT j.uid, j.does, j.input, j.every, j.role, j.tries + 1 AS tries, a.by, a.via FROM job j LEFT JOIN act a ON a.id = j.act
+        WHERE j.due <= :now AND j.began IS NULL AND j.does IN ${listed(names)}
+          AND NOT EXISTS (SELECT 1 FROM job x WHERE x.trouble = $UNDER_WAY AND x.due > :now AND x.does = j.does)
+        ORDER BY j.due, j.id LIMIT 1
+        """)?
+    let .Some(job) = found else { return .None }
+    let marks = book.operation(job.does) is .Some(does) && does.how is .Sends && !does.harmless
+    let until = moment_after(Db.now(), if marks { "3 minutes" } else { "10 minutes" })
+    let _ = Db.ask(sql"UPDATE job SET tries = ${job.tries}, due = $until, trouble = $UNDER_WAY WHERE uid = ${job.uid}")?
+    .Some(job)
+}
+
+/// Does a job as far as it goes without the world.
+priv fn job_begun(book: Book, job: Due) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
+    let call = Call { id: .Some(uuid(job.uid)?), steps: [Step { name: job.does.clone(), input: job.input.clone() }] }
+    let came = taken_up(book, call, whoever_left(job)?, true)?
+    match came { .Away(away) => .Away(Away { job: .Some(job.clone()), ..away.clone() }), _ => came.clone() }
+}
+
+/// A job has the rights of whoever left it, and no more: a colleague as they are now, a key by its role, or Scope.
+priv fn whoever_left(job: Due) -> Actor needs { Db } fails { Refusal } {
+    let via = (job.via ?? "later").clone()
+    if job.by is .Some(member) { return Actor { narrow: job.role.clone(), ..colleague(member, via)? } }
+    if job.every.is_some() || job.role is .Some(role) && role == "scope" { return Actor { zone: zone_here()?, ..Actor.scope() } }
+    Actor { roles: if job.role is .Some(role) { [role.clone()] } else { [] }, ..Actor.nobody(via) }
+}
+
+/// Writes down how a job ended. One that is done goes, and a repeated one waits for its next time. One that was refused is tried
+/// again, later and later, until it waits for a person.
+priv fn job_over(book: Book, job: Due, trouble: Option<Refusal>) needs { Db, Vault, std.Log } fails { Refusal } {
+    // The sentence can hold somebody's address, so it stands with the job and not in the log.
+    let outcome = if trouble is .Some(e) { std.text.show(e.code) } else { "ok" }
+    std.Log.info("job", [.Str("does", job.does), .Str("id", job.uid), .Str("outcome", outcome)])
+    let every = if job.every is .Some(_) && book.operation(job.does) is .Some(does) { does.every.clone() } else { "" }
+    let next = if every.is_empty() { "" } else { next_time(every, zone_here()?, Db.now()) }
+    // What the company has not set up is not to be done, so nobody has to hear of it.
+    if trouble.is_none() || trouble is .Some(e) && e.code is .Unset && !next.is_empty() { return job_gone(book, job, next)? }
+    let e = trouble ?? Refusal.broken()
+    let away = e.code is .Busy | .Unset
+    let again = if job.tries < TRIES || away && job.tries < AWAY_TRIES { moment_after(Db.now(), "${pause_after(job.tries)} seconds") } else { "" }
+    // A round that failed is over when the next one begins.
+    if !next.is_empty() && (again.is_empty() || next < again) { again = next }
+    let due: Option<str> = if again.is_empty() { .None } else { .Some(again) }
+    let _ = Db.ask(sql"UPDATE job SET due = $due, away = $away, trouble = ${e.sentence} WHERE uid = ${job.uid}")?
+}
+
+/// In seconds.
+priv fn pause_after(tries: u64) -> u64 { std.num.min(15 << std.num.min(tries, 10), 3_600) }
+
+/// A round has an id of its own, or what it makes would have the ids of the round before. Of a job that is done its act tells, so that
+/// the same cause does not leave it once more.
+priv fn job_gone(book: Book, job: Due, next: str) needs { Db, Vault } fails { Refusal } {
+    let _ = if next.is_empty() {
+        let _ = act_of(worked(book, whoever_left(job) ?? Actor.scope(), .Some(uuid(job.uid)?)))?
+        Db.ask(sql"DELETE FROM job WHERE uid = ${job.uid}")?
+    } else {
+        Db.ask(sql"""
+            UPDATE job SET uid = ${"${id_of("after ${job.uid}")}"}, due = $next, tries = 0, away = false, began = NULL, trouble = NULL
+            WHERE uid = ${job.uid}
+            """)?
+    }
+}
+
+/// When the next job is due, in milliseconds since 1970.
+priv fn next_due() -> Option<i64> needs { Db } fails { Refusal } {
+    let due = Db.ask(sql"SELECT min(due) FROM job WHERE began IS NULL")?
+    if due.is_empty() { .None } else { .Some(micros_of(due) / 1_000 + 1) }
+}
+
 /// How it stands with a job `j`, in SQL.
-pub const JOB_STATE: str = "CASE WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
+pub const JOB_STATE: str = "CASE WHEN trouble = '$UNDER_WAY' AND due > :now THEN 'under way' WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
 
 priv fn jobs_listed_now() -> Vec<Job> needs { Db } fails { Refusal } {
     let found: Vec<AJob> = rows(sql"SELECT j.uid, j.does, ${sql.frag(JOB_STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500")?
@@ -44,7 +133,9 @@ priv struct AJob { uid: str, does: str, state: str, why: Option<str>, tries: u64
 
 /// `again` also for one that nobody knows the end of, once a person has looked. Otherwise it is left as it is, for good.
 priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
-    if Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"}")?.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
+    let state = Db.ask(sql"SELECT ${sql.frag(JOB_STATE)} FROM job WHERE uid = ${"$id"}")?
+    if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
+    if state == "under way" { fail Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
     let _ = Db.ask(if again { sql"UPDATE job SET due = :now, tries = 0, began = NULL, trouble = NULL WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
 }
 

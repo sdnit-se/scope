@@ -9,6 +9,8 @@ if (WebAssembly.Module.customSections(program, "ready").length) throw Error(`${f
 let box = 0n, door
 const text = (from, length) => new TextDecoder().decode(new Uint8Array(door.memory.buffer, from, length))
 for (const { name } of WebAssembly.Module.imports(program)) env[name] = () => { throw Error(`it asked for ${name}, which is not there when it is built`) }
+// Whoever looks for a setting finds that nothing is set.
+env.rim_setting = () => -1
 Object.assign(env, { rim_kept: () => 0n, rim_keep: (number) => { box = number }, rim_answer: () => {}, rim_log: (_, from, length) => console.log(text(from, length)), rim_hmac: () => {} })
 door = new WebAssembly.Instance(program, { env }).exports
 door.__wasm_call_ctors()

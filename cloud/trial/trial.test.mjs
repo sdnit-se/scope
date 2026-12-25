@@ -43,8 +43,11 @@ test("what an errand wrote stays, goes, or is done again from the beginning", as
   assert.equal(await text("/stays"), "1 "); assert.equal(await text("/goes"), "gone"); assert.equal(await text("/again"), "1 knows")
   assert.equal(await text("/said"), "stays again")
 })
+test("what stays goes on by itself, in a transaction of its own", async () => {
+  assert.equal(await text("/on"), "further: "); assert.equal(await text("/said"), "stays again on")
+})
 test("a program that breaks off leaves nothing behind, and the next one finds a new instance", async () => {
-  const broken = await it.ask("/traps/5"); assert.equal(broken.status, 500); assert.equal(JSON.parse(broken.text).code, "broken"); assert.equal(await text("/stays"), "2 "); assert.equal(await text("/said"), "stays again stays")
+  const broken = await it.ask("/traps/5"); assert.equal(broken.status, 500); assert.equal(JSON.parse(broken.text).code, "broken"); assert.equal(await text("/stays"), "2 "); assert.equal(await text("/said"), "stays again on stays")
   assert.match(it.said, /the program broke off/)
 })
 test("somebody with the word has it do something with their own hands", async () => {

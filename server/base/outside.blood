@@ -1,4 +1,4 @@
-/// Everything outside Scope that an operation can reach, over TLS from the system's OpenSSL. A `Refusal` means that surely
+/// Everything outside Scope that an operation can reach. A `Refusal` means that surely
 /// nothing happened. When nobody can tell, its code is `Unsure`.
 namespace scope
 
@@ -14,7 +14,7 @@ pub struct Ask {
     /// Whether somebody else has said where to ask, so that the question must not find its way to what only this machine can reach.
     pub stranger: bool = false,
     /// How many bytes an answer may have that is read. All of it lies in memory, which is 64 MB in an object, with everything that is made of it.
-    pub most: u64 = LARGEST_ANSWER,
+    pub most: u64 = 33_554_432,
 }
 
 pub fn Ask.get(url: str, head: Vec<Header> = []) -> Ask { Ask { method: .Get, url: url.clone(), head: head.clone(), body: [], harmless: true, seconds: 30 } }
@@ -76,50 +76,68 @@ pub fn Reach.mail_of(r: Reach, server: str) -> str fails { Refusal } {
     "${two.before}://${std.text.join([escaped(server_of(server)?.user), "@"], "")}${two.after}"
 }
 
-/// The largest answer that is read when nobody says otherwise.
-priv const LARGEST_ANSWER: u64 = 33_554_432
-
 priv fn nowhere() -> Refusal { Refusal.new(.Unset, "Nothing leaves this Scope: it was started with SCOPE_OUTSIDE=nowhere.") }
 
-pub layer Outside.Live(reach: Reach): Outside needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.Log } {
+/// The other servers as the host reaches them.
+pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web } {
     fn web(ask: Ask) -> Got fails { Refusal } {
         if reach is .Nowhere { fail nowhere() }
+        let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
+        let method = http.method_name(ask.method).clone()
+        // What lies beside Scope is asked for in the same way, and nobody outside may lead there.
         let url = reach.of(ask.url)
-        // Whoever is not let in within half of the time has said nothing yet. At the end of all of it nobody could tell.
-        let request = http.ClientRequest.new(ask.method, url).with_timeout(http.ClientTimeout { connect_ms: std.num.min(10_000, ask.seconds * 500), headers_ms: 0, total_ms: ask.seconds * 1_000, idle_ms: 0 })
-        for one in ask.head { request.headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Invalid, "The header ${one.name} cannot be sent.") } }
-        if !ask.body.is_empty() || ask.method is .Post | .Put | .Patch { request.body = http.ClientBody.Bytes(ask.body.clone()) }
-        let stand = reach is .Stand { .. }
-        let config = http.StreamConfig { allow_http: stand || plain_allowed(url), allow_private_ips: stand || !ask.stranger, max_body_bytes: .Some(ask.most) }
-        let stream = http.HttpStream.open(request, config) catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }
-        defer http.HttpStream.close(move stream)
-        let body = stream.read_all_bytes() catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }
-        Got { status: stream.status(), body, headers: stream.headers() }
+        if !url.starts_with("https://") && !url.starts_with("http://") { fail Refusal.new(.Invalid, "That is no address on the web.") }
+        let request = host.Request { method, url, head, body: ask.body.clone(), seconds: ask.seconds, most: ask.most, stranger: ask.stranger }
+        let got = host.Web.ask(request) catch { why => fail unreached(why is .Before, ask.harmless) }
+        // Whatever was asked for may have been done all the same, and only of a question that does no harm is that nothing to think about.
+        if !got.whole && !ask.harmless { fail unreached(false, false) }
+        let headers = http.ClientHeaders.new()
+        for one in got.head { headers.append(one.0, one.1) ?? () }
+        Got { status: if got.whole { got.status } else { 413 }, body: got.body, headers }
     }
-
-    fn rest(milliseconds: i64) { std.sys.Clock.sleep(std.time.millis(milliseconds)) }
-
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } {
-        if reach is .Nowhere { fail nowhere() }
-        posted(reach.mail_of(server)?, reach is .Stand { .. }, password, from, to, message)?
+    fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
+    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } {
+        fail Refusal.new(.Unset, "Mail leaves here through Amazon's door for the web: https://KEY@email.REGION.amazonaws.com.")
+    }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
+    fn drop_file(file: Id) fails { Refusal } {
+        let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
+        if there.is_empty() { return }
+        let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
     }
 }
 
-/// Only a program on the same machine is spoken to without TLS.
-priv fn plain_allowed(url: str) -> bool { url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:") }
+@derive(std.Json)
+priv struct Lies { key: str }
 
-priv fn too_large(e: http.ClientError, harmless: bool) -> Option<Got> {
-    if harmless && e is http.ClientError.Response { kind: .BodyTooLarge { .. }, headers, .. } { .Some(Got { status: 413, body: [], headers: headers.clone() }) } else { .None }
+/// Asks for something where the files lie, which stands beside whatever Scope stands on.
+priv fn near(method: str, key: str, body: Vec<u8>) -> Vec<u8> needs { host.Web } fails { Refusal } {
+    let ask = host.Request { method: method.clone(), url: "r2://FILES/$key", head: [], body: body.clone(), seconds: 60 }
+    let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Busy, "The files cannot be reached.") }
+    match got.status {
+        some if some >= 200 && some < 300 => got.body,
+        404 => fail Refusal.new(.Unknown, "That part of the file is not there."),
+        501 => fail no_place(),
+        _ => fail Refusal.new(.Busy, "The files cannot be reached."),
+    }
 }
 
-/// What went wrong on the way, and whether it may have arrived all the same. A sealed line that breaks once it is sealed is no refusal to
-/// be sealed: by then the question may have gone out. That a stranger's server is broken is no trouble of ours.
-priv fn unreached(e: http.ClientError, harmless: bool, stranger: bool = false) -> Refusal needs { std.Log } {
-    if e is http.ClientError.Request { kind: .Insecure, .. } { return Refusal.new(.Invalid, "Nothing leaves this machine without TLS.") }
-    let (why, before) = match e {
-        http.ClientError.Request { kind, .. } => (std.text.show(kind), kind is .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .Connect { .. } | .Dns { .. } | .Timeout { phase: .Connect } || kind is .Tls { kind: seal, .. } && !(seal is .Protocol)),
-        http.ClientError.Response { kind, .. } => (std.text.show(kind), false),
+/// `before` is that surely nothing has happened.
+priv fn unreached(before: bool, harmless: bool) -> Refusal {
+    if before || harmless { return Refusal.new(.Busy, "The other server cannot be reached.") }
+    Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.")
+}
+
+/// Everything outside is the world, unless SCOPE_OUTSIDE says `nowhere`, and then nothing leaves, or names the doors of a stand
+/// that pretends to be all of it, such as `http://127.0.0.1:40101 smtp://127.0.0.1:40103`. A copy is started with one of these.
+priv fn reach_of(said: str) -> Reach fails { Refusal } {
+    if said.is_empty() { return .World }
+    if said == "nowhere" { return .Nowhere }
+    let (web, mail): (str, str) = ("", "")
+    for one in said.split(" ") {
+        if one.starts_with("http://") || one.starts_with("https://") { web = std.text.trim_matches(one, "/") } else { let _ = server_of(one)?; mail = one.clone() }
     }
-    if stranger { std.Log.info("a stranger's server gave no whole answer", [.Str("why", why)]) } else { std.Log.error("a server outside gave no whole answer", [.Str("why", why), .Bool("unsure", !before && !harmless)]) }
-    if before || harmless { Refusal.new(.Busy, "The other server cannot be reached.") } else { Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.") }
+    if web.is_empty() { fail Refusal.new(.Unset, "SCOPE_OUTSIDE is nowhere, or the address of a stand and its mail server.") }
+    .Stand { web, mail }
 }

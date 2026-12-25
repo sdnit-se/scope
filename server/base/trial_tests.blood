@@ -46,7 +46,7 @@ pub layer Db.Tried: Db, Turned needs { host.Database, sqlite.Around, std.sys.Clo
     }
     fn it_is(at: str) { turned.with({ mut t => t = .Some(micros_of(at)) }); memory.with({ mut k => k.last = micros_of(at) }) }
     fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
-    fn ends(how: Ending) { memory.with({ mut k => k.ending = how.clone() }) }
+    fn ends(how: Ending) { memory.with({ mut k => if !(k.ending is .Again(_)) { k.ending = how.clone() } }) }
     fn ended() -> Ending {
         let end = memory.with({ k => k.ending.clone() })
         let _ = (try sqlite.Around.ends(end is .Stays)).is_ok()
@@ -172,6 +172,34 @@ priv fn calls(by: Actor, call: Call) -> std.json.Value needs { Db, Vault, Outsid
 /// The time has come for all that is left to be done, but for what is repeated.
 priv fn due_now() needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due IS NOT NULL AND every IS NULL")? }
 
+/// Has done what stands behind a door, and gives the page as a visitor gets it.
+priv fn visited(book: Book, by: Actor, does: str, visit: Visit) -> Reply needs { Db, Vault, Outside } fails { Refusal } {
+    as_page(does, attended(book, by, does, std.json.encode(visit))?)?
+}
+
+/// Does what is due until nothing is, and says how many jobs that were. Each goes the way that a host takes with it.
+priv fn worked_off() -> u64 needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let (book, count) = (working_book()?, 0u64)
+    while count < 200 && due_one(book) { count += 1 }
+    count
+}
+
+/// Does the next job that is due to its end, and says whether there was one.
+priv fn due_one(book: Book) -> bool needs { Db, Vault, Outside, std.Log } {
+    let (now, did) = (host.Errand { what: .Woken }, false)
+    loop {
+        let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+        match answer.end {
+            .Again(knows) => now.again = .Some(knows.clone()),
+            .On(job) => { did = true; now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } } },
+            .Outside(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some(in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))) } },
+            _ => return did,
+        }
+    }
+}
+
+pub layer Alarm.Unheard: host.Alarm { fn at(_moment: i64) {}  fn never() {} }
+
 /// Why an operation is refused, as `code: sentence`, or `done` when it is not.
 priv fn refusal<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, Vault, Outside } {
     match (try called(by, does, input)) {
@@ -264,7 +292,7 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
         told_of_next(world, luck, asked.what())?
         bag.with({ mut all => all.push("${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}") })
         let turn = world.with({ mut w => w.web(asked, now) })
-        if !(turn.end is .Whole) { fail unreached(.Request { method: ask.method, url: ask.url.clone(), kind: .Transport { detail: "the line broke" } }, ask.harmless) }
+        if !(turn.end is .Whole) { fail unreached(false, ask.harmless) }
         let headers = http.ClientHeaders.new()
         for one in turn.answer.lines { headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") } }
         Got { status: turn.answer.status, body: turn.answer.body.clone(), headers }

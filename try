@@ -5,9 +5,10 @@
 #     ./try server                            of this one
 #     ./try server/forms                      the tests that stand in this folder, for a quick answer. It says so, since a change can break others
 #     ./try server/forms/forms.blood -k late  any targets and flags of `blood test`
-#     ./try blood build scope.main -o scope   whatever else Blood does
+#     ./try blood build own.main -o scope     whatever else Blood does
 #     ./try front/src/modules/lists           tests of the screens, by file or folder, with any flags of Jest. ./try front does all that front/check.sh does
-#     ./try program server FILE               a build of a program for trying it out. What one worktree has built another takes
+#     ./try program own FILE                  a build of a program for trying it out: `own` is Scope for a server of one's own. What one
+#                                             worktree has built another takes
 #     ./try types                             server/client/scope.ts, which the screens are written against, if the server has changed since. The
 #                                             front end does this by itself before anything else.
 #     ./try once PATHS -- COMMAND             a command, unless it has gone well before with these files as they are
@@ -187,11 +188,11 @@ if [ -n "${TRIALS:-}" ]; then
   postgres; export BLOOD_NO_VERDICT_CACHE=1 SCOPE_TRIAL_URL; SCOPE_TRIAL_URL=$(url 19 postgres) moved=(env LD_PRELOAD="$(clock)")
 fi
 # The tests of the server copy one database for as long as nothing changes that it is made of. What the areas bring into it they find themselves.
-export SCOPE_TRIAL_BASE; SCOPE_TRIAL_BASE=$(cat server/main.blood $(ls server/base/*.blood | grep -v '[^l]_tests') | sha1sum | cut -c1-16)
+export SCOPE_TRIAL_BASE; SCOPE_TRIAL_BASE=$(cat server/areas.blood $(ls server/base/*.blood | grep -v '[^l]_tests') | sha1sum | cut -c1-16)
 case "${1:-}" in
   "") for one in */package.blood; do ./try "${one%/*}"; done ;;
   program)
-    entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); as_it_is() { echo "$built/$2-$(made_of "$2/*.blood" ':!*_tests.blood')"; }; one=$(as_it_is "$@")
+    entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); as_it_is() { echo "$built/$2-$(made_of "$2/*.blood" $([ "$2" != own ] || echo 'server/*.blood' 'sqlite/*' 'cloud/host/*.blood') ':!*_tests.blood')"; }; one=$(as_it_is "$@")
     if [ ! -e "$one" ]; then store "${entry%.main}"; fi
     if [ ! -e "$one" ]; then
       blood build --dev "$entry" -o "$one.$$"
@@ -201,7 +202,7 @@ case "${1:-}" in
     fi
     touch --no-create "$one"; cp --remove-destination "$one" "$3" ;;
   types) # Of a program that has been built already, when one is named.
-    program=${2:-.blood/types}; mkdir -p .blood; [ $# = 2 ] || ./try program server "$program"
+    program=${2:-.blood/types}; mkdir -p .blood; [ $# = 2 ] || ./try program own "$program"
     "$program" types > "$types.$$"; mv "$types.$$" "$types"; cp "$types" server/client/scope.ts
     find "$kept/types" -type f -mtime +3 -delete ;;
   blood) store "$(grep -oE '[a-z]+\.main' <<< "$*" | head -1 | cut -d. -f1 | grep . || echo any)"; exec "$@" ;;

@@ -55,6 +55,8 @@ pub enum End {
     Goes,
     /// The same, and it is to be done once more from the beginning, knowing this.
     Again(Vec<u8>),
+    /// What it wrote stays, and this comes `Back` at once, in a transaction of its own.
+    On(Vec<u8>),
     /// What it wrote stays, and this has to be done outside before anybody is answered. Others are served meanwhile, and then the program is
     /// woken with what came `Back`. All that it has to know then has to stand in the job.
     Outside(Vec<u8>),
@@ -108,6 +110,9 @@ pub shareable service Kept {
     fn keep(box: u64);
 }
 
+/// What was set when Scope was put here, such as `SCOPE_ADDRESS`. Nothing when it was not, or is empty.
+pub shareable service Settings { fn setting(name: str) -> Option<str>; }
+
 /// The windows that are open.
 pub shareable service Windows {
     /// Tells each of them the same. It goes out when the errand has ended and what it wrote stays.
@@ -121,6 +126,8 @@ pub struct Request {
     pub method: str, pub url: str, pub head: Vec<(str, str)>, pub body: Vec<u8>, pub seconds: u64,
     /// How many bytes the body of the answer may have. All of it has to lie in the program's memory, which is 64 MB in an object.
     pub most: u64 = 33_554_432,
+    /// Whether somebody else has said where to ask, so that the question must not find its way to what only the machine itself can reach.
+    pub stranger: bool = false,
 }
 pub struct Response {
     pub status: u16, pub head: Vec<(str, str)>, pub body: Vec<u8>,
@@ -138,7 +145,7 @@ pub enum Lost {
 }
 
 /// Other servers. A program that waits for one stands still in the middle of its work while others are served.
-pub service Web {
+pub shareable service Web {
     fn ask(request: Request) -> Response fails { Lost };
     fn rest(milliseconds: u64);
 }

@@ -1,7 +1,7 @@
 /// TLS from the system's OpenSSL, because Blood's own is not audited. Certificates are checked against the system's
 /// roots and the host name, and nothing older than TLS 1.2 is accepted. OpenSSL writes to the socket itself, so a
 /// program with this layer has to ignore SIGPIPE.
-namespace scope
+namespace own
 
 /// OpenSSL allows several threads as long as each connection stays on one.
 pub shareable extern service Ssl {
@@ -43,13 +43,13 @@ priv struct Sessions { cap: http.TlsMintCap, ctx: u64, open: Map<u32, Session>, 
 
 /// What one OpenSSL call asks for next.
 @derive(Copy)
-priv enum Turn { Done(u64), Wait(std.sys.InterestFlag), Closed, Broken }
+priv enum Asks { Done(u64), Wait(std.sys.InterestFlag), Closed, Broken }
 
 priv fn tls_refused(host: str, kind: http.TlsErrorKind, detail: str) -> http.ClientError {
     .Request { method: .Get, url: host.clone(), kind: .Tls { kind, detail: detail.clone() } }
 }
 
-priv fn turn(ssl: u64, ret: i32) -> Turn needs { Ssl } {
+priv fn asks_for(ssl: u64, ret: i32) -> Asks needs { Ssl } {
     if ret > 0 { return .Done(ret.to_u64()) }
     match Ssl.error(ssl, ret) {
         WANT_READ => .Wait(.Readable),
@@ -121,7 +121,7 @@ priv fn taken(sessions: std.sync.Mutex<Sessions>, move s: http.TlsStream) -> Opt
 priv fn shake(session: Session, deadline: Option<u64>) -> bool needs { Ssl, std.sys.Poll, std.sys.Clock } fails { http.ClientError } {
     loop {
         Ssl.clear_errors()
-        match turn(session.ssl, Ssl.connect(session.ssl)) {
+        match asks_for(session.ssl, Ssl.connect(session.ssl)) {
             .Done(_) => return true,
             .Wait(want) => if !ready_by(session.fd, want, deadline) { return false },
             .Closed | .Broken => {
@@ -184,7 +184,7 @@ pub layer OpenSsl: http.Tls needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Cloc
         loop {
             Ssl.clear_errors()
             let got = Ssl.read(session.ssl, mut into.items.slice_mut(0, room), room.to_i32())
-            match turn(session.ssl, got) {
+            match asks_for(session.ssl, got) {
                 .Done(n) => {
                     into.truncate(n)
                     return .Some(into)
@@ -203,7 +203,7 @@ pub layer OpenSsl: http.Tls needs { Ssl, std.sys.Net, std.sys.Poll, std.sys.Cloc
         let part = data[..std.num.min(data.len(), TLS_RECORD)]
         loop {
             Ssl.clear_errors()
-            match turn(session.ssl, Ssl.write(session.ssl, part, part.len().to_i32())) {
+            match asks_for(session.ssl, Ssl.write(session.ssl, part, part.len().to_i32())) {
                 .Done(n) => return .Some(n),
                 .Wait(want) => if !ready_by(session.fd, want, deadline) { return .None },
                 .Closed | .Broken => fail tls_refused(session.host, .Protocol, "the TLS connection broke while writing"),

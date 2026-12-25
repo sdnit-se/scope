@@ -14,9 +14,12 @@ ENV PATH=/opt/blood:$PATH
 WORKDIR /src
 COPY workspace.blood package.lock ./
 COPY server server
+COPY own own
+COPY sqlite sqlite
+COPY cloud cloud
 COPY move move
 COPY stand stand
-RUN mkdir /out && blood pkg fetch && blood build scope.main --symbols -o /out/scope && /out/scope types > /out/scope.ts
+RUN mkdir /out && blood pkg fetch && blood build own.main --symbols -o /out/scope && /out/scope types > /out/scope.ts
 
 FROM blood AS build
 RUN blood build moving.main --symbols -o /out/move && blood build stand.main --symbols -o /out/stand

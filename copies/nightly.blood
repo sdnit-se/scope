@@ -89,7 +89,7 @@ priv fn due() -> i64 needs { host.Database, std.sys.Clock, Copied } {
 
 /// Everything that is asked. `rest` is the program.
 pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fails E) -> host.Answer
-    needs { host.Database, host.Crypto, host.Alarm, host.Web, Copied, std.sys.Clock, std.sys.Random, std.sys.Env, std.Log } fails { E }
+    needs { host.Database, host.Crypto, host.Alarm, host.Web, Copied, std.sys.Clock, std.sys.Random, host.Settings, std.Log } fails { E }
 {
     match errand.what {
         .Woken => if due() <= now() { return begun() catch { e => { std.Log.error("a copy cannot be begun", [.Str("why", e.said)]); rest(errand)? } } },
@@ -110,7 +110,7 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
 
 priv fn refused(why: str) -> host.Answer { host.Answer { end: .Goes, status: 409, body: std.bytes.of_str(why) } }
 
-priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, host.Alarm, std.sys.Clock, std.sys.Env, std.Log } {
+priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, host.Alarm, std.sys.Clock, host.Settings, std.Log } {
     if round.what is .Fetch { return refused(why) }
     std.Log.error("a copy came to nothing", [.Str("copy", round.copy), .Str("why", why)])
     let _ = said("UPDATE copy SET trouble = ? WHERE name = ?", [sql.text(why), sql.text(round.copy)]) ?? ""
@@ -120,7 +120,7 @@ priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, h
 
 // ── Making one ──
 
-priv fn begun() -> host.Answer needs { host.Database, host.Crypto, std.sys.Clock, std.sys.Random, std.sys.Env } fails { host.Refused } {
+priv fn begun() -> host.Answer needs { host.Database, host.Crypto, std.sys.Clock, std.sys.Random, host.Settings } fails { host.Refused } {
     let _ = said(MADE, [])?
     let at = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%dT%H-%M-%S")
     let _ = said("INSERT INTO copy (name, begun) VALUES (?, ?)", [sql.text(at), sql.int(now())])?
@@ -128,7 +128,7 @@ priv fn begun() -> host.Answer needs { host.Database, host.Crypto, std.sys.Clock
 }
 
 /// Reads the next page and sends it on its way.
-priv fn next_page(round: Round) -> host.Answer needs { host.Database, host.Crypto, std.sys.Random, std.sys.Env } fails { host.Refused } {
+priv fn next_page(round: Round) -> host.Answer needs { host.Database, host.Crypto, std.sys.Random, host.Settings } fails { host.Refused } {
     let .Some(place) = round.place else { return host.Answer {} }
     let (text, next) = page(place)?
     let n = round.n + 1
@@ -144,7 +144,7 @@ priv fn name_of(copy: str, n: u64) -> str {
 
 /// What comes after a round that went well. Nothing when all of it is over.
 priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
-    needs { host.Database, host.Crypto, host.Alarm, std.sys.Clock, std.sys.Random, std.sys.Env } fails { host.Refused }
+    needs { host.Database, host.Crypto, host.Alarm, std.sys.Clock, std.sys.Random, host.Settings } fails { host.Refused }
 {
     let .Some(bytes) = got else { fail host.Refused { why: .Wrong, said: "it broke off" } }
     if round.what is .Fetch { return .Some(fetched(round, bytes)?) }
@@ -198,9 +198,9 @@ pub fn gone(names: Vec<str>, now: i64) -> Vec<str> {
 
 // ── Sealing ──
 
-priv fn key() -> Vec<u8> needs { host.Crypto, std.sys.Env } { host.Crypto.hmac(.Sha256, b"scope: copies", std.sys.Env.var("SCOPE_SECRET") ?? "") }
+priv fn key() -> Vec<u8> needs { host.Crypto, host.Settings } { host.Crypto.hmac(.Sha256, b"scope: copies", host.Settings.setting("SCOPE_SECRET") ?? "") }
 
-priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Random, std.sys.Env } {
+priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Random, host.Settings } {
     let packed: Vec<u8> = []
     let scratch = std.compress.deflate.CompressScratch.new()
     let _ = std.compress.gzip.compress_level_with_scratch_into(text, 3, mut scratch, mut packed)
@@ -212,7 +212,7 @@ priv fn sealed(at: str, text: str) -> Vec<u8> needs { host.Crypto, std.sys.Rando
     out
 }
 
-priv fn unsealed(at: str, bytes: [u8]) -> str needs { host.Crypto, std.sys.Env } fails { host.Refused } {
+priv fn unsealed(at: str, bytes: [u8]) -> str needs { host.Crypto, host.Settings } fails { host.Refused } {
     let broken = host.Refused { why: .Wrong, said: "$at cannot be opened: it is damaged, or was sealed with another word" }
     if bytes.len() < 28 { fail broken }
     let packed = host.Crypto.unseal(key(), bytes[..12], at, bytes[12..]) ?? fail broken
@@ -284,7 +284,7 @@ priv fn put_back(copy: str) -> host.Answer needs { host.Database } fails { host.
     host.Answer { end: .Outside(job(Round { what: .Fetch, copy: copy.clone(), n: 1 }, [])) }
 }
 
-priv fn fetched(round: Round, bytes: Vec<u8>) -> host.Answer needs { host.Database, host.Crypto, std.sys.Env } fails { host.Refused } {
+priv fn fetched(round: Round, bytes: Vec<u8>) -> host.Answer needs { host.Database, host.Crypto, host.Settings } fails { host.Refused } {
     let text = unsealed(name_of(round.copy, round.n), bytes) catch { e => fail if std.text.from_utf8_lossy(bytes).starts_with("no: ") { host.Refused { why: .Wrong, said: std.text.from_utf8_lossy(bytes) } } else { e.clone() } }
     // The first page stays beside the rows until the last one has come.
     if round.n == 1 { let _ = said("CREATE TABLE put_back (first TEXT NOT NULL) STRICT", [])?; let _ = said("INSERT INTO put_back VALUES (?)", [sql.text(text)])? }

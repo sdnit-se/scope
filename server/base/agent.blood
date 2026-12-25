@@ -40,45 +40,53 @@ priv const TOOLS: str = r#""tools":[
 "steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}}}],"ttlMs":3600000,"cacheScope":"public""#
 
 /// Answers one message, or nothing when it was only a notice.
-priv fn spoken(book: Book, by: Actor, input: [u8], id: str = "") -> str needs { Db, Vault, Outside } fails { Refusal } {
+priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "") -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
     let message: Message = std.json.decode_bytes(input) catch { e => fail Refusal.new(.Invalid, "The message cannot be read: ${e.format()}.") }
-    if message.id.is_empty() { return "" }
+    if message.id.is_empty() { return .Ended("") }
     let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch { std.json.Bad { .. } => Versed {} }
     let versions = std.json.encode(SPEAKS)
     if speaks.meta is .Some(meta) && meta.version is .Some(version) && !SPEAKS.contains(version) {
-        return "{\"jsonrpc\":\"2.0\",\"id\":${message.id},\"error\":{\"code\":-32022,\"message\":\"That version of the protocol is not spoken here.\",\"data\":{\"supported\":$versions,\"requested\":${std.json.encode(version)}}}}"
+        return .Ended("{\"jsonrpc\":\"2.0\",\"id\":${message.id},\"error\":{\"code\":-32022,\"message\":\"That version of the protocol is not spoken here.\",\"data\":{\"supported\":$versions,\"requested\":${std.json.encode(version)}}}}")
     }
-    let result: Option<str> = match message.method {
+    let result: str = match message.method {
         "initialize" => {
             let asked = speaks.version ?? ""
-            .Some("{\"protocolVersion\":\"${if SPEAKS.contains(asked) { asked } else { SPEAKS[1].clone() }}\",$HELLO}")
+            "{\"protocolVersion\":\"${if SPEAKS.contains(asked) { asked } else { SPEAKS[1].clone() }}\",$HELLO}"
         },
-        "server/discover" => .Some("{$COMPLETE,\"supportedVersions\":$versions,\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}"),
-        "ping" => .Some("{}"),
-        "tools/list" => .Some("{$COMPLETE,$TOOLS}"),
-        "tools/call" => {
-            let shown = try { Shown { content: [Text { kind: "text", text: used(book, by, message.params, id)? }], wrong: false } } catch {
-                e => Shown { content: [Text { kind: "text", text: std.json.encode(e) }], wrong: true },
-            }
-            .Some("{$COMPLETE,${std.json.encode(shown)[1..]}")
+        "server/discover" => "{$COMPLETE,\"supportedVersions\":$versions,\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
+        "ping" => "{}",
+        "tools/list" => "{$COMPLETE,$TOOLS}",
+        "tools/call" => match try used(book, by, message.params, id) {
+            .Ok(.Away(away)) => return .Away(Away { agent: .Some(message.id.clone()), ..away.clone() }),
+            .Ok(.Ended(text)) => shown_to_agent(.Ok(text.clone())),
+            .Err(e) => shown_to_agent(.Err(e.clone())),
         },
-        _ => .None,
+        _ => return .Ended("{\"jsonrpc\":\"2.0\",\"id\":${message.id},\"error\":{\"code\":-32601,\"message\":\"There is no such method.\"}}"),
     }
-    let told = if result is .Some(text) { "\"result\":$text" } else { "\"error\":{\"code\":-32601,\"message\":\"There is no such method.\"}" }
-    "{\"jsonrpc\":\"2.0\",\"id\":${message.id},$told}"
+    .Ended(answered_to(message.id, result))
 }
 
-priv fn used(book: Book, by: Actor, params: str, id: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+priv fn spoken(book: Book, by: Actor, input: [u8], id: str = "") -> str needs { Db, Vault, Outside } fails { Refusal } { waited(book, listened_to(book, by, input, id)?)? }
+
+priv fn answered_to(number: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$number,\"result\":$result}" }
+
+/// What came of a tool, as an agent reads it. A refusal is an answer to it like any other.
+priv fn shown_to_agent(said: Result<str, Refusal>) -> str {
+    let (text, wrong): (str, bool) = match said { .Ok(text) => (text.clone(), false), .Err(e) => (std.json.encode(e), true) }
+    "{$COMPLETE,${std.json.encode(Shown { content: [Text { kind: "text", text }], wrong })[1..]}"
+}
+
+priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
     let ask: Use = std.json.decode(params) catch { e => fail Refusal.new(.Invalid, "The tool call cannot be read: ${e.format()}.") }
     match ask.name {
         "scope_types" => {
             let wanted: Wanted = std.json.decode(if ask.arguments.is_empty() { "{}" } else { ask.arguments }) catch { std.json.Bad { .. } => Wanted {} }
             let names = wanted.names ?? []
-            if names.is_empty() { index(book, by)? } else if names.contains("*") { types(book, by)? } else { types_of(book, by, names)? }
+            .Ended(if names.is_empty() { index(book, by)? } else if names.contains("*") { types(book, by)? } else { types_of(book, by, names)? })
         },
         "scope_do" => {
             let call: Call = std.json.decode(ask.arguments) catch { e => fail Refusal.new(.Invalid, "The call cannot be read: ${e.format()}.") }
-            done(book, by_this_id(call, id), by)?
+            taken_up(book, by_this_id(call, id), by)?
         },
         _ => fail Refusal.new(.Unknown, "There is no tool called ${ask.name}."),
     }

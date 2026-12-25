@@ -10,87 +10,270 @@ priv struct Standing {
 
 /// Everything that is asked of Scope, and everything that it says. Whoever carries this program needs to know nothing else of it.
 pub fn answered(errand: host.Errand) -> host.Answer
-    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, std.sys.Env, std.sys.Clock, std.sys.Random, std.Log }
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
 {
-    let standing = try { std.hot.try_box_take<Standing>(host.Kept.kept()) ?? ready()? } catch { e => return not_begun(e) }
-    if errand.what is .Ready {
-        host.Kept.keep(std.hot.box_new_shared<Standing>(move standing))
-        return host.Answer {}
-    }
-    if !standing.begun { begin(mut standing) catch { e => return not_begun(e) } }
-    let memory = std.sync.Mutex.new(std.mem.replace(mut standing.memory, Memory {}))
-    let answer = carried_out(memory, standing.book, standing.words, errand)
-    standing.memory = memory.into_inner()
+    if errand.what is .Outside { job } { return done_outside(job) }
+    let standing = try { std.hot.try_box_take<Standing>(host.Kept.kept()) ?? ready()? } catch { e => return refused_answer(e) }
+    let answer = asked_of(mut standing, errand)
     host.Kept.keep(std.hot.box_new_shared<Standing>(move standing))
     answer
 }
 
-priv fn not_begun(e: Refusal) -> host.Answer { host.Answer { end: .Goes, status: e.status(), body: std.bytes.of_str(std.json.encode(e)) } }
+priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
+    needs { host.Database, host.Crypto, host.Alarm, host.Web, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+{
+    if errand.what is .Ready { return host.Answer {} }
+    // The types are read from the book alone, so that they can be written where there is no database.
+    if errand.what is .Commanded { words, .. } && words.len() == 1 && words[0] == "types" { return written_types(it.book) }
+    let begins = !it.begun
+    if begins { begin(mut it) catch { e => return refused_answer(e) } }
+    let memory = std.sync.Mutex.new(std.mem.replace(mut it.memory, Memory.empty()))
+    let answer = carried_out(memory, it.book, it.words, errand)
+    it.memory = memory.into_inner()
+    // What brought the database up goes with an errand that is refused, so the next one has to begin again.
+    if begins && answer.end is .Goes | .Again { it.begun = false }
+    answer
+}
 
 /// The book that this program is, the same for whoever starts it. No area looks at an address or a setting while it only writes itself down.
 priv fn ready() -> Standing needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
-    let (memory, words) = (std.sync.Mutex.new(Memory {}), Words { word: "" })
+    let (memory, words) = (std.sync.Mutex.new(Memory.empty()), Words { word: "" })
     let book = try written_down(memory, words)
     let memory = memory.into_inner()
     Standing { book: book?, words, memory }
 }
 
-priv fn written_down(memory: view std.sync.Mutex<Memory>, words: Words) -> Book needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+priv fn written_down(memory: view std.sync.Mutex<Memory>, words: Words) -> Book
+    needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal }
+{
     let book = provide { Db.Hosted(memory), Vault.Live(words), Outside.Hosted(.Nowhere) } { whole_book()? }
     book.mark = "${brought_by(book)}"
     book
 }
 
 /// Brings the database to this release, which only the first errand of an instance has to wait for.
-priv fn begin(mut it: Standing) needs { host.Database, host.Crypto, host.Web, std.sys.Env, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
-    let word = std.sys.Env.var("SCOPE_SECRET") ?? ""
-    if word.len() < 32 { fail Refusal.new(.Unset, "SCOPE_SECRET must be 32 characters or more.") }
-    it.book.address = std.sys.Env.var("SCOPE_ADDRESS") ?? ""
-    it.book.reach = .World
+priv fn begin(mut it: Standing)
+    needs { host.Database, host.Crypto, host.Web, host.Settings, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal }
+{
+    let word = sealing_word()?
+    it.book.address = std.text.trim_matches(host.Settings.setting("SCOPE_ADDRESS") ?? "", "/")
+    it.book.reach = reach_of(host.Settings.setting("SCOPE_OUTSIDE") ?? "")?
     it.book.word = known_by(word)
-    let memory = std.sync.Mutex.new(std.mem.replace(mut it.memory, Memory {}))
-    let words = try brought_up(memory, it.book, word)
+    let memory = std.sync.Mutex.new(std.mem.replace(mut it.memory, Memory.empty()))
+    let words = try brought_up(memory, it.book, word, host.Settings.setting("SCOPE_SECRET_BEFORE") ?? "")
     it.memory = memory.into_inner()
     it.words = words?
     it.begun = true
 }
 
-priv fn brought_up(memory: view std.sync.Mutex<Memory>, book: Book, word: str) -> Words needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+/// What secrets are sealed with. A database is worth nothing to a thief without it, and neither is it to us. When it has leaked, start
+/// Scope with a new one, and with the old one as SCOPE_SECRET_BEFORE: then everything is sealed again before anybody is let in.
+priv fn sealing_word() -> str needs { host.Settings } fails { Refusal } {
+    let word = host.Settings.setting("SCOPE_SECRET") ?? ""
+    if word.len() >= 32 { return word }
+    fail Refusal.new(.Unset, "SCOPE_SECRET must be 32 characters or more, such as the output of openssl rand -hex 32.")
+}
+
+priv fn brought_up(memory: view std.sync.Mutex<Memory>, book: Book, word: str, before: str) -> Words
+    needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal }
+{
     provide { Db.Hosted(memory) } {
         Db.begins([])
-        let words = Words { names: naming_key(word, "")?, word: word.clone() }
+        let words = Words { names: naming_key(word, before)?, word: word.clone(), before: before.clone() }
         provide { Vault.Live(words), Outside.Hosted(book.reach) } { settled_with(book, words.names)? }
-        words
+        without_the_one_before(words)
     }
 }
 
-priv fn carried_out(memory: view std.sync.Mutex<Memory>, book: Book, words: Words, errand: host.Errand) -> host.Answer needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } {
-    provide { Db.Hosted(memory), Vault.Live(words), Outside.Hosted(book.reach) } { done_there(book, words.names, errand) }
+priv fn carried_out(memory: view std.sync.Mutex<Memory>, book: Book, words: Words, errand: host.Errand) -> host.Answer
+    needs { host.Database, host.Crypto, host.Alarm, host.Web, std.sys.Clock, std.sys.Random, std.Log }
+{
+    provide { Db.Hosted(memory), Vault.Live(words), Outside.Hosted(book.reach) } { one_errand(book, errand) }
 }
 
-priv fn done_there(book: Book, names: str, errand: host.Errand) -> host.Answer needs { Db, Vault, Outside, std.sys.Clock, std.Log } {
+/// What an errand is told when it is done again from the beginning: which changes were refused after they had begun to be written, and
+/// why the job was refused that it did, when that is all that is left to be written down.
+@derive(std.Json)
+priv struct Knows { unput: Vec<Unput> = [], trouble: Option<Refusal> = .None }
+
+/// One transaction of the host, and how it ends.
+priv fn one_errand(book: Book, errand: host.Errand) -> host.Answer needs { Db, Vault, Outside, host.Alarm, std.Log } {
+    let knows: Knows = if errand.again is .Some(bytes) { std.json.decode_bytes(bytes) ?? Knows {} } else { Knows {} }
+    Db.begins(knows.unput)
+    let answer = done_there(book, errand, knows.trouble)
+    // What is refused, or was refused halfway through writing, leaves nothing behind.
+    if answer.end is .Goes | .Again { Db.ends(.Goes) }
+    match Db.ended() {
+        .Again(unput) => host.Answer { end: .Again(in_bytes(Knows { unput: unput.clone() })) },
+        .Goes if !(answer.end is .Again) => host.Answer { end: .Goes, ..answer.clone() },
+        _ => answer.clone(),
+    }
+}
+
+/// What stands between two parts of something, and says how it goes on. It goes from one errand to the next by way of the host.
+@derive(std.Json)
+priv struct Between {
+    /// A job in hand.
+    job: Option<Due> = .None,
+    /// What went out.
+    away: Option<Away> = .None,
+}
+
+/// What the world said, or why it did not.
+@derive(std.Json)
+priv struct Went { said: Option<str> = .None, refused: Option<Refusal> = .None }
+
+priv fn in_bytes<T: std.Json>(value: T) -> Vec<u8> { std.bytes.of_str(std.json.encode(value)) }
+
+priv fn went_of(got: Option<Vec<u8>>) -> Result<str, Refusal> {
+    let .Some(bytes) = got else { return .Err(Refusal.new(.Unsure, "It broke off on the way, so nobody knows whether it was done.")) }
+    let went: Went = std.json.decode_bytes(bytes) ?? Went {}
+    if went.said is .Some(said) { .Ok(said.clone()) } else { .Err((went.refused ?? Refusal.broken()).clone()) }
+}
+
+priv fn done_there(book: Book, errand: host.Errand, trouble: Option<Refusal>) -> host.Answer
+    needs { Db, Vault, Outside, host.Alarm, std.Log }
+{
     match errand.what {
-        .Asked { head, body } => {
-            let first = head.lines()[0].split(" ")
-            let (path, query): (str, str) = match try first[1].split_once("?") { .Ok(two) => (two.before.clone(), two.after.clone()), .Err(_) => (first[1].clone(), "") }
-            let .Some(errand) = errand_of(book, first[0], path, query, head, body) else { return host.Answer { status: 404, body: std.bytes.of_str(std.json.encode(Refusal.new(.Unknown, "There is nothing at this address."))) } }
-            let reply = replied(book, names, errand)
-            let all: Vec<(str, str)> = [("content-type", reply.kind.clone())]
-            all.append_cloned(reply.head)
-            host.Answer { end: if reply.status < 400 { .Stays } else { .Goes }, status: if reply.status == EARLY { 401 } else { reply.status }, head: all, body: reply.body.clone() }
+        .Asked { head, body } => asked_at(book, head, body),
+        .Commanded { words, comes } => match try commanded(book, words, comes) {
+            .Ok(said) => host.Answer { body: std.bytes.of_str(said) },
+            .Err(e) => host.Answer { end: .Goes, status: e.status(), body: std.bytes.of_str(e.sentence) },
         },
-        .Woken => {
-            let _ = replied(book, names, .Job { outside: false })
-            let _ = replied(book, names, .Job { outside: true })
-            host.Answer {}
+        .Woken => match try closed(try { due_taken(book)? }, true) {
+            // That it was tried stays, also when what it does is taken back.
+            .Ok(.Some(job)) => host.Answer { end: .On(in_bytes(Between { job: .Some(job.clone()) })) },
+            .Ok(.None) => { wake_for_jobs(); host.Answer {} },
+            .Err(e) => refused_answer(e),
         },
-        .Ready | .Commanded { .. } | .Outside { .. } | .Back { .. } => host.Answer { end: .Goes, status: 500 },
+        .Back { job, got } => {
+            let b: Between = std.json.decode_bytes(job) ?? Between {}
+            if b.away is .Some(away) && away.job.is_none() {
+                let reply = gone_on_with(book, away, went_of(got))
+                wake_for_jobs()
+                return answer_with(reply)
+            }
+            job_went_on(book, b, got, trouble)
+        },
+        .Ready | .Outside { .. } => host.Answer { end: .Goes, status: 500 },
     }
 }
+
+/// The next step of a job: it begins, or it has come back from the world. What it had written goes when it is refused, and why it was
+/// is written down after that.
+priv fn job_went_on(book: Book, b: Between, got: Option<Vec<u8>>, trouble: Option<Refusal>) -> host.Answer
+    needs { Db, Vault, Outside, host.Alarm, std.Log }
+{
+    let .Some(job) = (if b.away is .Some(away) { away.job.clone() } else { b.job.clone() }) else { return host.Answer {} }
+    let why = trouble.clone()
+    if why.is_none() {
+        let came = try { if b.away is .Some(away) { Outcome.Ended(back_from_outside(book, away, went_of(got))?) } else { job_begun(book, job)? } }
+        if came is .Ok(.Away(away)) { return goes_out(away) }
+        // When it was the world that did not do it, nothing has been written that would have to go.
+        let nothing_kept = b.away.is_some() && went_of(got).is_err()
+        if came is .Err(e) {
+            if !nothing_kept { return host.Answer { end: .Again(in_bytes(Knows { trouble: .Some(e.clone()) })) } }
+            why = .Some(e.clone())
+        }
+    }
+    job_over(book, job, why) catch { e => return refused_answer(e) }
+    wake_for_jobs()
+    host.Answer {}
+}
+
+priv fn asked_at(book: Book, head: str, body: Vec<u8>) -> host.Answer needs { Db, Vault, Outside, host.Alarm, std.Log } {
+    let first = head.lines()[0].split(" ")
+    let two = first[1].split("?")
+    let query = std.text.join(two.slice(1, two.len()), "?")
+    let .Some(errand) = errand_of(book, first[0], two[0], query, head, body) else {
+        return host.Answer { status: 404, body: in_bytes(Refusal.new(.Unknown, "There is nothing at this address.")) }
+    }
+    match begun_with(book, errand) {
+        .Away(away) => goes_out(away),
+        .Replied(reply) => {
+            if first[0] != "GET" { wake_for_jobs() }
+            answer_with(reply)
+        },
+    }
+}
+
+/// Whether what it wrote stays is said where it was refused, and not by its status: a page that says no to a wrong code has counted it.
+priv fn answer_with(reply: Reply) -> host.Answer {
+    if reply.body.len() > LARGEST_REPLY { return refused_answer(Refusal.new(.Invalid, "The answer is too large. Ask for fewer rows or fields.")) }
+    let head: Vec<(str, str)> = [("content-type", reply.kind.clone())]
+    head.append_cloned(reply.head)
+    host.Answer { status: reply.status, head, body: reply.body.clone() }
+}
+
+priv fn refused_answer(e: Refusal) -> host.Answer {
+    host.Answer { end: .Goes, status: e.status(), head: [("content-type", JSON.clone())], body: in_bytes(e) }
+}
+
+priv fn goes_out(away: Away) -> host.Answer { host.Answer { end: .Outside(in_bytes(Between { away: .Some(away.clone()) })) } }
+
+/// Has this program woken when the next job is due, and not at all when there is none.
+priv fn wake_for_jobs() needs { Db, host.Alarm } {
+    if (next_due() ?? .None) is .Some(moment) { host.Alarm.at(moment) } else { host.Alarm.never() }
+}
+
+/// What reaches the world is done where there is no database, so all that is known here is what stands in the job itself.
+priv fn done_outside(job: Vec<u8>) -> host.Answer
+    needs { host.Database, host.Crypto, host.Web, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+{
+    let (word, said) = (host.Settings.setting("SCOPE_SECRET") ?? "", host.Settings.setting("SCOPE_OUTSIDE") ?? "")
+    let memory = std.sync.Mutex.new(Memory.empty())
+    let went = sent_from_here(memory, Words { word }, reach_of(said) ?? .Nowhere, std.json.decode_bytes(job) ?? Between {})
+    let _ = memory.into_inner()
+    host.Answer { body: in_bytes(went) }
+}
+
+priv fn sent_from_here(memory: view std.sync.Mutex<Memory>, words: Words, reach: Reach, b: Between) -> Went
+    needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log }
+{
+    provide { Db.Hosted(memory), Vault.Live(words), Outside.Hosted(reach) } { went_with(b, reach) }
+}
+
+priv fn went_with(b: Between, reach: Reach) -> Went needs { Db, Vault, Outside } {
+    let .Some(away) = b.away else { return Went {} }
+    match try went_out(away, reach) { .Ok(said) => Went { said: .Some(said.clone()) }, .Err(e) => Went { refused: .Some(e.clone()) } }
+}
+
+// ── By hand ──
+
+/// What somebody does to a whole Scope with their own hands.
+priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = comes
+    match if words.is_empty() { "" } else { words[0].clone() } {
+        "settle" if words.len() == 1 => "The database is this release's.",
+        "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
+        "in" if words.len() == 2 => {
+            let member = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE m.email = ${words[1].lower()} AND m.left_at IS NULL")?
+            if member.is_empty() { fail Refusal.new(.Unknown, "Nobody who works here has the address ${words[1]}.") }
+            way_in(book, [to("member", member)])?
+        },
+        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, in EMAIL, settle, types."),
+    }
+}
+
+/// Makes a key for a role, or a session for a colleague, and gives it once. It is how somebody with the database gets in the first time.
+priv fn way_in(book: Book, whose: Vec<(str, std.json.Value)>) -> str needs { Db, Vault } fails { Refusal } {
+    let token = "scope_${std.enc.base64_str(Vault.random(32), .UrlNoPad)}"
+    let set = whose.clone()
+    set.push(to("hash", hashed(token)))
+    let w = Work { rule: .Some("by hand"), acted: true, ..worked(book, Actor.scope(), .None) }
+    provide { Working.Live(w.clone()) } { let _ = written(w, [Change.make("pass", drawn_id(), set)])? }
+    token
+}
+
+/// The types that the front end is written against. Nothing of any company is in them.
+priv fn written_types(book: Book) -> host.Answer { host.Answer { end: .Goes, body: std.bytes.of_str(first_types(book)) } }
+
+// ── Addresses ──
 
 /// What somebody wants who calls at an address.
 priv fn errand_of(book: Book, method: str, path: str, query: str, head: str, body: Vec<u8>) -> Option<Errand> {
-    let (head, body, id): (str, Vec<u8>, str) = (head.clone(), body.clone(), "")
+    // The door in front gives a name to a call that has none, so that it can be sent again.
+    let (head, body, id): (str, Vec<u8>, str) = (head.clone(), body.clone(), header_in(head, "x-scope-call") ?? "")
     match "$method $path" {
         "POST /do" => .Some(.Do { head, input: body, id }),
         "POST /mcp" => .Some(.Agent { head, input: body, id }),
@@ -115,48 +298,4 @@ priv fn named_there(door: str, path: str) -> Option<Vec<str>> {
         if wants[i].starts_with("{") { names.push(has[i].clone()) } else if wants[i] != has[i] { return .None }
     }
     if has.len() == wants.len() { .Some(names) } else { .None }
-}
-
-pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web, std.Log } {
-    fn web(ask: Ask) -> Got fails { Refusal } {
-        if reach is .Nowhere { fail nowhere() }
-        // What lies beside Scope is asked for in the same way, and nobody outside may lead there.
-        let to = reach.of(ask.url)
-        if !to.starts_with("https://") && !to.starts_with("http://") { fail Refusal.new(.Invalid, "That is no address on the web.") }
-        let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
-        let unsure = Refusal.new(if ask.harmless { .Busy } else { .Unsure }, "The other server gave no whole answer, so nobody knows whether it did it.")
-        let got = host.Web.ask(host.Request { method: http.method_name(ask.method).clone(), url: to, head, body: ask.body.clone(), seconds: ask.seconds, most: ask.most }) catch {
-            host.Lost.Before => fail Refusal.new(.Busy, "The other server cannot be reached."),
-            host.Lost.Unsure => fail unsure.clone(),
-        }
-        let headers = http.ClientHeaders.new()
-        for one in got.head { headers.append(one.0, one.1) ?? () }
-        // Whatever was asked for may have been done all the same, and only of a question that does no harm is that nothing to think about.
-        if !got.whole && !ask.harmless { fail unsure }
-        Got { status: if got.whole { got.status } else { 413 }, body: got.body, headers }
-    }
-    fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
-    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } { fail Refusal.new(.Unset, "Mail leaves here through Amazon's door for the web.") }
-    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
-    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
-    fn drop_file(file: Id) fails { Refusal } {
-        let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
-        if there.is_empty() { return }
-        let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
-    }
-}
-
-@derive(std.Json)
-priv struct Lies { key: str }
-
-/// Asks for something where the files lie, which stands beside whatever Scope stands on.
-priv fn near(method: str, key: str, body: Vec<u8>) -> Vec<u8> needs { host.Web } fails { Refusal } {
-    let ask = host.Request { method: method.clone(), url: "r2://FILES/$key", head: [], body: body.clone(), seconds: 60 }
-    let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Busy, "The files cannot be reached.") }
-    match got.status {
-        some if some >= 200 && some < 300 => got.body,
-        404 => fail Refusal.new(.Unknown, "That part of the file is not there."),
-        501 => fail no_place(),
-        _ => fail Refusal.new(.Busy, "The files cannot be reached."),
-    }
 }
