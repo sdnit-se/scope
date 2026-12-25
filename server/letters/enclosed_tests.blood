@@ -1,0 +1,164 @@
+/// The pictures in a letter and the files with it, whose bytes lie where all bytes do.
+namespace scope
+
+/// A picture that is kept whole, and the hash that a page shows it by.
+priv fn a_picture(bytes: [u8]) -> (Id, str) needs { Db, Vault, Outside } fails { Refusal } {
+    let (id, sha) = (new_id(), hex_of(new_id()))
+    let _ = as_scope([
+        Change.make("picture", id, [to("sha", sha), to("type", "image/png"), to("size", bytes.len())]),
+    ])?
+    laid_down(id, bytes)?
+    (id, sha)
+}
+
+/// A hash that no other picture has.
+priv fn hex_of(id: Id) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$id"))) }
+
+priv fn laid_down(of: Id, bytes: [u8]) needs { Outside } fails { Refusal } {
+    for n in 0..parts_of(bytes.len()) {
+        let end = std.num.min((n + 1) * PART_OF_FILE, bytes.len())
+        Outside.keep_part(of, n, std.slice.to_vec(bytes[n * PART_OF_FILE..end]))?
+    }
+}
+
+/// As many bytes, none of which stands where another could.
+priv fn as_many(count: u64) -> Vec<u8> { [((i * 31 + i / 251) % 256).to_u8() for i in 0..count] }
+
+priv fn with_picture(of: Id, cid: str) -> scope.letters.Letter needs { Vault } {
+    let pictures: Vec<scope.letters.Picture> = [scope.letters.Picture { of, cid: cid.clone(), kind: "image/png" }]
+    scope.letters.Letter { text: "Hej", html: "<p>Hej <img src=\"cid:$cid\"></p>", pictures, ..a_letter("Bild") }
+}
+
+/// A picture that says it weighs so much, and has no bytes.
+priv fn weighing(size: u64) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()
+    let _ = as_scope([
+        Change.make("picture", id, [to("sha", hex_of(id)), to("type", "image/png"), to("size", size)]),
+    ])?
+    id
+}
+
+priv fn another(page: scope.letters.Letter, of: Id) -> scope.letters.Letter {
+    let pictures = page.pictures.clone()
+    pictures.push(scope.letters.Picture { of, cid: "b", kind: "image/png" })
+    scope.letters.Letter { pictures, ..page.clone() }
+}
+
+priv fn enclosing(of: Vec<Id>) -> scope.letters.Letter needs { Vault } {
+    let files = [scope.letters.File { of: one, name: "x.pdf", kind: "application/pdf" } for one in of]
+    scope.letters.Letter { files, ..a_letter("Files") }
+}
+
+/// What the one letter waits for that has not gone.
+priv fn why_not() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT trouble FROM job WHERE does = 'letter.send'")?
+}
+
+/// What stands after the first `head` in a letter, in base64, as bytes.
+priv fn bytes_after(letter: str, head: str) -> Vec<u8> fails { Refusal } {
+    let packed = letter.split_once("$head\n\n") catch { NotFound => fail Refusal.new(.Unknown, "There is no $head") }
+    let text = packed.after.split("\n--")[0].replace("\n", "")
+    std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch {
+        _ => fail Refusal.new(.Invalid, "What stands after $head is no base64."),
+    }
+}
+
+test "a picture stands in the page and a file beside it, each whole however many parts it lies in" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            mail_set_up()?
+            let (small, _) = a_picture(b"\x89PNG\r\n\x1a\n")?
+            let whole = with_picture(small, "logo@1")
+            write_letters(sven, [whole.clone()])?
+            assert worked_off()? == 1
+            let body = last_posted(whole.id)?.split_once("MIME-Version: 1.0\n")?.after
+            std.test.assert_msg(body == """
+                Content-Type: multipart/alternative; boundary="_ID"
+
+                --_ID
+                Content-Type: text/plain; charset=utf-8
+                Content-Transfer-Encoding: base64
+
+                SGVq
+                --_ID
+                Content-Type: multipart/related; type="text/html"; boundary="_ID_"
+
+                --_ID_
+                Content-Type: text/html; charset=utf-8
+                Content-Transfer-Encoding: base64
+
+                ${in_base64("<p>Hej <img src=\"cid:logo@1\"></p>")}
+                --_ID_
+                Content-Type: image/png
+                Content-Transfer-Encoding: base64
+                Content-ID: <logo@1>
+                Content-Disposition: inline; filename="logo@1.png"
+
+                iVBORw0KGgo=
+                --_ID_--
+                --_ID--
+
+                """, body)
+
+            let (seen, sent) = (as_many(PART_OF_FILE + 5), as_many(2 * PART_OF_FILE))
+            let ((large, _), (file, _)) = (a_picture(seen)?, a_picture(sent)?)
+            let files: Vec<scope.letters.File> = [
+                scope.letters.File { of: file, name: "Offert å.pdf", kind: "application/pdf" },
+            ]
+            let both = scope.letters.Letter { files, ..with_picture(large, "b") }
+            write_letters(sven, [both.clone()])?
+            assert worked_off()? == 1
+            let letter = last_posted(both.id)?
+            assert letter.contains("\nContent-Type: multipart/mixed; boundary=\"_files_ID\"\n\n--_files_ID\nContent-Type: ")
+            assert letter.contains("--_ID--\n--_files_ID\nContent-Type: application/pdf\n")
+            assert letter.ends_with("\n--_files_ID--\n") && letter.split("\n").all({ line => line.len() <= 998 })
+            assert bytes_after(letter, "Content-Disposition: inline; filename=\"b.png\"")? == seen
+            let name = "Content-Disposition: attachment; filename*=UTF-8''Offert%20%C3%A5.pdf"
+            assert bytes_after(letter, name)? == sent
+        }
+    }
+}
+
+test "a letter that lacks a picture or a file, or is too heavy, is refused, and nothing goes with a part missing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+            mail_set_up()?
+            let (light, heavy) = (weighing(3)?, weighing(5 * PART_OF_FILE)?)
+            let page = with_picture(light, "a")
+            let all: Vec<(scope.letters.Letter, str)> = [
+                (another(page, new_id()), "The picture b in it is gone."),
+                (another(page, heavy), "The pictures in a letter weigh 5 MB together at most, and these weigh 6 MB."),
+                (enclosing([light, new_id()]), "x.pdf is gone."), (
+                    enclosing([heavy, heavy, light]),
+                    "The files weigh 11 MB together, and a mail takes 10 MB. Send a link to them instead."
+                ),
+            ]
+            for (one, said) in all {
+                let why = try write_letters(sven, [one.clone()])
+                std.test.assert_msg(why is .Err(e) && e.sentence == said && e.record == .Some(one.id), said)
+            }
+
+            // Its bytes are gone, or not all of them came.
+            write_letters(sven, [page.clone()])?
+            assert worked_off()? == 1 && Posted.posted().is_empty()
+            assert why_not()? == "That part of the file is not there."
+            assert letter_now(page.id, ["state"])? == "waiting"
+            Outside.keep_part(light, 0, b"12")?
+            due_now()?
+            assert worked_off()? == 1 && Posted.posted().is_empty()
+            assert why_not()? == "The picture a in it is not there whole."
+            Outside.keep_part(light, 0, b"123")?
+            due_now()?
+            assert worked_off()? == 1 && Posted.posted().len() == 1 && letter_now(page.id, ["state"])? == "sent"
+
+            // The picture itself went before the letter.
+            let late = with_picture(weighing(3)?, "a")
+            write_letters(sven, [late.clone()])?
+            let _ = tried(olga, "erase", Erase { id: late.pictures[0].of })?
+            let _ = worked_off()?
+            assert why_not()? == "The picture a in it is gone." && Posted.posted().len() == 1
+        }
+    }
+}

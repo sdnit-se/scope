@@ -27,13 +27,29 @@ pub fn signed(ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
     Ask { head, ..ask.clone() }
 }
 
-/// Hands a letter to whoever takes them: a mail server, or Amazon at `https://KEY@email.eu-north-1.amazonaws.com`. Gives what was said when it was
-/// taken, and for Amazon that is the same by either way.
-pub fn hand_letter(server: str, password: str, stamp: str, from: str, to: Vec<str>, message: Vec<u8>) -> str needs { Outside } fails { Refusal } {
-    let place = server.strip_prefix("https://") catch { NotFound => return Outside.mail(server, password, from, to, message)? }
-    let bad = Refusal.new(.Invalid, "Amazon's door for letters is written as https://KEY@email.eu-north-1.amazonaws.com.")
-    let two = place.split_once("@") catch { NotFound => fail bad }
-    let id = unescaped(two.before) ?? fail bad
+/// As much as is kept of what a mail server says. Amazon names the address that it does not like at the end of two hundred
+/// letters.
+pub const SERVERS_WORDS: u64 = 500
+
+/// Where Amazon takes letters, and the id of the key that opens it: `https://KEY@email.eu-north-1.amazonaws.com`. Nothing
+/// when it is written in any other way.
+priv struct LettersDoor { place: str, key: str }
+
+priv fn letters_door(server: str) -> Option<LettersDoor> {
+    let two = (try server.trim().strip_prefix("https://")).ok()?.split_once("@") catch { NotFound => return .None }
+    let place = std.text.trim_matches(two.after, "/")
+    if !place.starts_with("email.") || !place.ends_with(".amazonaws.com") || two.before.is_empty() { return .None }
+    .Some(LettersDoor { place, key: unescaped(two.before)? })
+}
+
+/// Whether letters can go there.
+pub fn takes_letters(server: str) -> bool { letters_door(server).is_some() }
+
+/// Hands a letter to Amazon. Gives what was said when it was taken, which is `250 Ok` and the id that Amazon gave it.
+pub fn hand_letter(server: str, password: str, stamp: str, from: str, to: Vec<str>, message: Vec<u8>) -> str
+    needs { Outside } fails { Refusal }
+{
+    let door = letters_door(server) ?? fail Refusal.new(.Unset, "Letters leave through Amazon: https://KEY@email.eu-north-1.amazonaws.com.")
     // The set and the marks of a letter stand in its own head, and Amazon reads them there.
     let about = "{\"FromEmailAddress\":${std.json.encode(from)},\"Destination\":{\"ToAddresses\":${std.json.encode(to)}},\"Content\":{\"Raw\":{\"Data\":\""
     let body = std.bytes.Bytes.with_capacity(about.len() + message.len() * 7 / 5 + 64)
@@ -54,8 +70,8 @@ pub fn hand_letter(server: str, password: str, stamp: str, from: str, to: Vec<st
     }
     body.push_str(std.enc.base64_str(line, .Standard))
     body.push_str("\"}}}")
-    let ask = Ask { seconds: 60, ..Ask.post("https://${std.text.trim_matches(two.after, "/")}/v2/email/outbound-emails", "application/json", std.bytes.Bytes.into_vec(move body)) }
-    let got = Outside.web(signed(ask, "ses", AmazonKey { id, secret: password.clone(), stamp: stamp.clone() })?)?
+    let ask = Ask { seconds: 60, ..Ask.post("https://${door.place}/v2/email/outbound-emails", "application/json", std.bytes.Bytes.into_vec(move body)) }
+    let got = Outside.web(signed(ask, "ses", AmazonKey { id: door.key, secret: password.clone(), stamp: stamp.clone() })?)?
     if !got.good() { fail refused_letter(got) }
     let taken: Taken = std.json.decode_bytes(got.body) catch { _ => fail Refusal.new(.Unsure, "Amazon said something else than whether it took the letter.") }
     "250 Ok ${taken.message_id}"

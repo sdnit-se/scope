@@ -357,7 +357,9 @@ priv fn places_of(by: Actor, kind: Kind, text: str, mut rests: Vec<str>) -> Vec<
             .Link | .Links | .Any => {
                 if field.open.is_empty() { continue }
                 rested(mut rests, field)
-                let fits = field.leads_to(sql"SELECT o.id FROM record o WHERE ${sql.frag(field.open)} AND ${stands_in(text, sql.frag(field.called))}")
+                // SQLite counts how deep a question is once more for each one inside it, but not through FROM, and takes a hundred.
+                let theirs = sql"SELECT o.id FROM record o WHERE ${sql.frag(field.open)} AND ${stands_in(text, sql.frag(field.called))}"
+                let fits = field.leads_to(sql"SELECT id FROM ($theirs)")
                 out.push(Place { field: name, fits, reads: sql"(SELECT json_group_array(${sql.frag(field.called)}) FROM record o WHERE ${if field.holds is .Links { sql"o.id IN (SELECT l.value FROM json_each($at) l)" } else { sql"o.id = $at" }} AND ${sql.frag(field.open)})", sought })
             },
             .Phone | .Phones => {

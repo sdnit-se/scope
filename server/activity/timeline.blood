@@ -103,12 +103,45 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
         entries.push(Entry { at: line.at.clone(), did, kind, id, name: .None, sort: .None, who: line.who.clone(), via: line.via.clone(), rule: line.rule.clone(), calls: if line.call is .Some(call) { [call] } else { [] }, fields })
     }
     entries.retain { one => !(one.did is .Changed) || !one.fields.is_empty() }
+    entries.append_move(mails(ask, if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None })?)
     // Also what is not there yet: the first change of the record itself, or its first file.
     let rests: Vec<str> = ["about", "member", "message", "reply", "measured"]
     rests.append_move([one.kind.clone() for one in scope.known_unseen<Kinds>("When to ask again is no secret.", sql"SELECT kind FROM record WHERE id = ${ask.record} UNION SELECT name AS kind FROM kind WHERE \"on\" IS NOT NULL")?])
     named(mut entries, mut rests)?
     entries.sort_by_key { one => 0 - moment_of(one.at) }
     Happenings { entries, more: if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None }, rests: scope.once_each(rests) }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Mail { id: scope.Id, kind: str, at: str, who: Option<str> }
+
+/// The mail in every conversation that the record is linked to, from line `from` of history to where the answer before
+/// began. A record and a line are numbered in one count.
+priv fn mails(ask: Timeline, from: Option<u64>) -> Vec<Entry> needs { scope.Records } fails { scope.Refusal } {
+    if !sees_mail_on(ask.record)? { return [] }
+    let all: Vec<Mail> = scope.known_unseen("It is on a record that they see, and a role that sees messages sees all.", sql"""
+        SELECT x.n AS id, x.kind, x.at, x.who FROM (
+          SELECT m.id AS n, 'message' AS kind, a.at, coalesce(m.answer_name, m.answer_to, m.sender) AS who
+            FROM about b JOIN message m ON m.thread = b.item JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made
+            WHERE b.target = ${ask.record} AND ${sql.frag(scope.mailbox.copy_of("m"))} IS NULL
+          UNION ALL SELECT p.id, 'reply', a.at, (SELECT o.name FROM record o WHERE o.id = a.by)
+            FROM about b JOIN reply_all p ON p.thread = b.item JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made
+            WHERE b.target = ${ask.record}) x
+        WHERE x.n >= ${from ?? 0} AND x.n < ${ask.before ?? 9_007_199_254_740_991} ORDER BY x.n DESC LIMIT 1000
+        """)?
+    [Entry {
+        at: one.at.clone(), did: .Linked, kind: one.kind.clone(), id: one.id, name: .None, sort: .None, who: one.who.clone(),
+        via: .None, rule: .None, calls: [], fields: [],
+    } for one in all]
+}
+
+/// Whether they see the record, and mail at all.
+priv fn sees_mail_on(record: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
+    if ["thread", "message", "reply"].any({ one => !kinds.contains(one) }) { return false }
+    let of: Vec<Kinds> = scope.known_unseen("Whether they see it is asked next.", sql"SELECT kind FROM record WHERE id = $record")?
+    let kind = (of.get_cloned(0) ?? return false).kind
+    kinds.contains(kind) && (scope.sees(kind, record)? || scope.sees(kind, record, true)?)
 }
 
 priv fn moment_of(at: str) -> i64 { (std.time.parse_rfc3339(at) ?? std.time.Timestamp { ns: 0 }).ns }

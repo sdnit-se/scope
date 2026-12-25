@@ -1,0 +1,215 @@
+namespace scope
+
+priv const AMAZONS_WORD: str = "a-word-that-only-amazon-has"
+
+/// What Amazon says of a letter.
+priv fn event_of(letter: Id, what: str, more: str, to: str, tag: str = "letter") -> str {
+    let mail = "\"messageId\":\"ses-$letter\",\"timestamp\":\"2026-12-01T10:00:00.000Z\",\"destination\":[\"$to\"]"
+    "{\"eventType\":\"$what\",\"mail\":{$mail,\"tags\":{\"$tag\":[\"$letter\"],\"ses:configuration-set\":[\"letters\"]}}$more}"
+}
+
+/// Amazon calls with it, as it does.
+priv fn amazon_tells(
+    id: str, message: str, word: str = AMAZONS_WORD
+) -> u16 needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
+    let body = "{\"Type\":\"Notification\",\"MessageId\":\"$id\",\"TopicArn\":\"arn:aws:sns:eu-north-1:111122223333:letters\",\"Message\":${std.json.encode(message)}}"
+    door_says("POST /webhooks/messaging/amazon/$word", "x-amz-sns-message-type: Notification\n", body)?
+}
+
+priv fn amazon_may_call() needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.to("setting", id_of("setting:reports.word"), [to("secret", AMAZONS_WORD)])])?
+}
+
+priv fn letter_for(by: Actor, email: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let one = scope.letters.Letter { to: email.clone(), ..a_letter("To $email") }
+    write_letters(by, [one.clone()])?
+    one.id
+}
+
+test "Amazon calls with what became of a letter: that it arrived, a bounce or a complaint, and the same again says nothing new" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+            mail_set_up()?
+            amazon_may_call()?
+            let emails: Vec<str> = ["anna@acme.example", "bo@acme.example", "cia@acme.example"]
+            let of = [letter_for(sven, email)? for email in emails]
+            assert worked_off()? == 3
+            let at_ten = "\"timestamp\":\"2026-12-01T10:00:05Z\""
+            let told: Vec<str> = [
+                event_of(
+                    of[0], "Delivery",
+                    ",\"delivery\":{$at_ten,\"recipients\":[\"anna@acme.example\"],\"smtpResponse\":\"250 ok\"}",
+                    emails[0]
+                ),
+                event_of(
+                    of[1],
+                    "Bounce",
+                    ",\"bounce\":{$at_ten,\"feedbackId\":\"f1\",\"bounceType\":\"Permanent\",\"bounceSubType\":\"General\",\"bouncedRecipients\":[{\"emailAddress\":\"Bo@acme.example\",\"diagnosticCode\":\"550 no\"}]}",
+                    emails[1]
+                ),
+                event_of(
+                    of[2],
+                    "Complaint",
+                    ",\"complaint\":{\"timestamp\":\"2026-12-01T11:00:05Z\",\"feedbackId\":\"f2\",\"complainedRecipients\":[{\"emailAddress\":\"cia@acme.example\"}]}",
+                    emails[2]
+                ),
+                event_of(
+                    of[0],
+                    "Bounce",
+                    ",\"bounce\":{$at_ten,\"feedbackId\":\"f3\",\"bounceType\":\"Transient\",\"bounceSubType\":\"MailboxFull\",\"bouncedRecipients\":[{\"emailAddress\":\"anna@acme.example\"}]}",
+                    emails[0]
+                ),
+                "Successfully validated SNS topic for Amazon SES event publishing.",
+            ]
+            for _ in 0..2 { for i in 0..told.len() { assert amazon_tells("m$i", told[i])? == 200 } }
+            assert letter_now(of[0], ["delivered_at"])? == "2026-12-01T10:00:05.000000Z"
+                && letter_now(of[1], ["delivered_at"])? == "null"
+            let all = tried(sven, "find", asking("report", r#"{"fields":["what","words"],"order":["what"]}"#))?
+            assert at(all, "rows.*.what") == "bounced|passing|complained"
+                && at(all, "rows.0.words") == "General: 550 no"
+            let stopped = Db.ask(sql"""
+                SELECT group_concat(stopped_why || ' ' || stopped_at, ', ') FROM (SELECT * FROM address
+                  WHERE stopped_at IS NOT NULL ORDER BY stopped_why)
+                """)?
+            assert stopped == "bounced 2026-12-01T10:00:05.000000Z, complained 2026-12-01T11:00:05.000000Z"
+            assert at(tried(olga, "find", asking("task", "{}"))?, "rows") == "[]"
+        }
+    }
+}
+
+test "nobody but Amazon is heard, and it may call once it has asked" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let letter = write_letter(sven, "Hi")?
+            let _ = worked_off()?
+            let bounce = ",\"bounce\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"feedbackId\":\"f1\",\"bounceType\":\"Permanent\",\"bouncedRecipients\":[{\"emailAddress\":\"kund@example.test\"}]}"
+            let event = event_of(letter, "Bounce", bounce, "kund@example.test")
+            assert amazon_tells("m1", event)? == 404
+            // A word that anybody could guess opens nothing.
+            let _ = as_scope([Change.to("setting", id_of("setting:reports.word"), [to("secret", "short")])])?
+            assert amazon_tells("m1", event, "short")? == 404
+            amazon_may_call()?
+            assert amazon_tells("m1", event, "a-word-that-nobody-has-now")? == 404
+                && Db.ask(sql"SELECT count(*) FROM report")? == "0"
+            assert door_says("POST /webhooks/messaging/amazon/$AMAZONS_WORD", "", "not json")? == 400
+            for (url, asked) in [
+                ("https://sns.eu-north-1.amazonaws.com/?Action=ConfirmSubscription&Token=t", true),
+                ("https://sns.evil.test/?x", false), ("https://evil.test/.amazonaws.com", false),
+            ] {
+                let body = "{\"Type\":\"SubscriptionConfirmation\",\"MessageId\":\"$url\",\"Message\":\"You have chosen to subscribe\",\"SubscribeURL\":\"$url\"}"
+                assert door_says("POST /webhooks/messaging/amazon/$AMAZONS_WORD", "", body)? == 200
+                let before = Posted.posted().len()
+                if asked { Posted.answers("sns.", 200, "<ConfirmSubscriptionResponse/>") }
+                let _ = worked_off()?
+                let went = Posted.posted().slice(before, Posted.posted().len())
+                assert went.any({ one => one.starts_with("GET $url") }) == asked
+            }
+            assert amazon_tells("m1", event)? == 200 && Db.ask(sql"SELECT count(*) FROM report")? == "1"
+        }
+    }
+}
+
+test "a report proves that a letter left when nobody had heard that, and one that nobody understands is set aside and stops nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+            Posted.next(.Unsure)
+            let letter = write_letter(sven, "Lost")?
+            let _ = worked_off()?
+            amazon_may_call()?
+            let _ = tried(
+                olga,
+                "change",
+                these_changes([Change.to("setting", id_of("setting:reports.queue"), [to("value", worded_list("https://sqs.eu-north-1.amazonaws.com/111122223333/letters"))])])
+            )?
+            let waits = write_letter(sven, "Not yet")?
+            assert letter_now(letter, ["state"])? == "unsure"
+            let told: Vec<str> = [
+                "{not json", "{\"eventType\":\"Opened\",\"mail\":{\"messageId\":\"x\",\"timestamp\":\"2026-12-01T10:00:00Z\"}}",
+                event_of(
+                    new_id(), "Send", ",\"send\":{}", "x@acme.example"
+                ), event_of(waits, "Send", ",\"send\":{}", "kund@example.test"),
+                event_of(letter, "Send", ",\"send\":{}", "kund@example.test", "intentId"),
+            ]
+            for i in 0..told.len() {
+                assert amazon_tells("m$i", told[i])? == 200 && amazon_tells("m$i", told[i])? == 200
+            }
+            assert letter_now(letter, ["state", "known_as"])? == "sent / ses-$letter"
+                && letter_now(waits, ["state"])? == "waiting"
+            assert Db.ask(sql"SELECT count(*) || ' ' || max(what) FROM report")? == "4 odd"
+            let tasks = tried(olga, "find", asking("task", r#"{"fields":["title","owner"]}"#))?
+            assert at(tasks, "rows.*.owner.name") == "Olga|Olga|Olga|Olga"
+            assert worked_off()? == 1 && Posted.posted().filter({ one => one.starts_with("mail to") }).len() == 2
+        }
+    }
+}
+
+test "what Amazon could not tell is fetched at night, written down, and only then taken off the queue" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let letter = write_letter(sven, "Hi")?
+            let _ = worked_off()?
+            let night = sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE every = 'reports.fetch'"
+            // A company without a queue has nothing to fetch, and nobody hears of it.
+            let _ = Db.ask(night)?
+            assert worked_off()? == 1 && Db.ask(sql"""
+                SELECT coalesce(trouble, 'none') || (due > '2021') FROM job WHERE every = 'reports.fetch'
+                """)? == "none1"
+            let _ = as_scope([
+                Change.to(
+                    "setting", id_of("setting:reports.queue"),
+                    [to("value", worded_list("https://sqs.eu-north-1.amazonaws.com/111122223333/letters"))]
+                ),
+                Change.to("setting", id_of("setting:reports.key"), [to("value", "AKIAEXAMPLE"), to("secret", "hush")]),
+            ])?
+            let event = event_of(
+                letter, "Delivery",
+                ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"recipients\":[\"kund@example.test\"]}",
+                "kund@example.test"
+            )
+            let wrapped = "{\"Type\":\"Notification\",\"MessageId\":\"m1\",\"Message\":${std.json.encode(event)}}"
+            Posted.answers(
+                "sqs.",
+                200,
+                "{\"Messages\":[{\"MessageId\":\"q1\",\"ReceiptHandle\":\"r1\",\"Body\":${std.json.encode(wrapped)}},{\"MessageId\":\"q2\",\"ReceiptHandle\":\"r2\",\"Body\":\"{odd\"}]}"
+            )
+            let _ = Db.ask(night)?
+            assert worked_off()? == 2 && letter_now(letter, ["delivered_at"])? == "2026-12-01T10:00:05.000000Z"
+            assert Db.ask(sql"SELECT group_concat(what) FROM report")? == "odd"
+            let asked = Posted.posted().filter { one => one.contains("sqs.eu-north-1") }
+            assert asked[asked.len() - 1].contains("ReceiptHandle") && asked[asked.len() - 2].contains("\"r1\"")
+                && !asked.any({ one => one.contains("hush") })
+        }
+    }
+}
+
+test "whoever writes to many knows when nobody is told any more what becomes of letters" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let first = write_letter(sven, "First")?
+            let _ = worked_off()?
+            assert does_it_hear()?
+            amazon_may_call()?
+            // It has five minutes for it.
+            assert does_it_hear()?
+            let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
+            assert !does_it_hear()?
+            let delivery = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"recipients\":[\"kund@example.test\"]}"
+            assert amazon_tells("m1", event_of(first, "Delivery", delivery, "kund@example.test"))? == 200
+                && does_it_hear()?
+            for i in 0..3 { let _ = write_letter(sven, "Later $i")? }
+            let _ = worked_off()?
+            let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
+            assert !does_it_hear()?
+        }
+    }
+}
+
+priv fn does_it_hear() -> bool needs { Db, Vault, Outside } fails { Refusal } {
+    let w = worked(working_book()?, Actor.scope(), .None)
+    as_a_call({ => try { provide { Working.Live(w.clone()), Records.Live } { scope.letters.hears()? } } })?
+}

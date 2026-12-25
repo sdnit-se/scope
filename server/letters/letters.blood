@@ -1,24 +1,32 @@
-/// Mail out. A letter is a record of exactly what goes, and to write one is to send it: a job hands it to the mail server, once. No role
-/// writes letters or reads what is in them, since they hold links and codes that work. An area that has one to send does it from an operation
-/// that is given by name, or from a rule, and writes what is the caller's own first, since the rest of that operation writes as Scope:
+/// Mail out. A letter is a record of exactly what goes, and to write one is to send it: a job hands it to the mail
+/// server, once. No role writes letters or reads what is in them, since they hold links and codes that work. An area
+/// that has one to send does it from an operation that is given by name, or from a rule, and writes what is the
+/// caller's own first, since the rest of that operation writes as Scope:
 ///
-///     scope.letters.write([scope.letters.Letter { id: scope.Records.fresh()?, goes_by: "letter.send", to: email, subject: "Your code", text }])?
+///     scope.letters.write([scope.letters.Letter {
+///         id: scope.Records.fresh()?, goes_by: "letter.send", to: email, subject: "Your code", text,
+///     }])?
 ///
-/// `letter.send` is for a colleague, and asks nothing. A letter to a customer goes by an operation of the area that writes it, which asks
-/// once more as the letter leaves whether it still may: the main switch, a no, a bounce. It also goes past a long row of other letters.
+/// `letter.send` is for a colleague, and asks nothing. A letter to a customer goes by an operation of the area that
+/// writes it, which asks once more as the letter leaves whether it still may: the main switch, a no, a bounce. It also
+/// goes past a long row of other letters.
 ///
-///     b.sends("mailing.send", "Sends a copy of a mailing, if it still may go.", take_copy, scope.letters.hand_over, scope.letters.went, open: .Inside)?
-///     priv fn take_copy(ask: scope.letters.SendLetter) -> scope.letters.Envelope … { scope.letters.taken(ask, why_not(ask.letter)?)? }
+///     b.sends("reply.send", "Sends a reply.", take_reply, scope.letters.hand_over, scope.letters.went, open: .Inside)?
+///     priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope … {
+///         scope.letters.taken(ask, why_not(ask.letter)?)?
+///     }
+///
+/// A letter is marked before it goes. When the answer of the mail server is lost it stays so, never goes again by
+/// itself, and waits for whoever knows how it ended: the server's own report, or a person.
 namespace scope.letters
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
-    b.setting("mail", "The mail server as smtps://user@host:465, with its password as the secret value, or Amazon as https://KEY@email.eu-north-1.amazonaws.com", .Text)
+    b.setting("mail", MAIL, .Text)
     b.setting("mail.from", "The address that a letter comes from when it says no other", .Email)
-    b.setting("mail.senders", "What else letters may come from: hello@example.com, Example <hello@example.com>, or example.com for every address there", .Choices)
+    b.setting("mail.senders", SENDERS, .Choices)
     b.setting("mail.pause", "Seconds from one letter to the next: 0.1 unless told, and 10 at most", .Number)
-    b.setting("mail.set", "The configuration set that Amazon reports on letters by. No other mail server has one", .Text)
+    b.setting("mail.set", SET, .Text)
     b.rule("mail-that-can-leave", ["setting"], ["value"], settings_fit, checks: true)?
-
     b.rule("a-password-stays-where-it-was-given", ["setting"], ["value", "secret"], elsewhere)?
 
     // All that a letter needs is filled in by Scope, so nobody else makes one.
@@ -31,7 +39,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("sender", "From", .Email, fixed: true, program: true)
     b.field("sender_name", "Name of the sender", .Text, fixed: true, program: true)
     b.field("reply_to", "Answers go to", .Email, fixed: true, program: true)
-    b.field("content", "What it says", .Secret, needed: true, fixed: true, program: true)
+    // It is let go when the letter has gone, since nobody opens it after that.
+    b.field("content", "What it says", .Secret, needed: true, fixed: true, program: true, beside: "content")
     b.field("goes_by", "Sent by", .Text, needed: true, fixed: true, program: true)
     // When it last went to the mail server, or was about to.
     b.field("handed_at", "Handed over", .Time, program: true)
@@ -39,21 +48,37 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("said", "What the mail server said", .Text, program: true)
     b.field("known_as", "Id in the mail server's reports and in answers", .Text, program: true)
     b.field("held", "Why it did not leave", .Text, program: true)
-    b.field("state", "State", .Choice, choices: "waiting=Waiting, sending=On its way, sent=Sent, unsure=Nobody knows, held=Held back, stopped=Given up", formula: STATE, reads: "sent_at held job.*")
-    b.once("letter.found", "CREATE INDEX letter_job ON call ((steps -> 0 -> 'with' ->> 'letter')) WHERE steps IS NOT NULL; CREATE INDEX letter_left ON letter (greatest(handed_at, sent_at))")
+    b.field("state", "State", .Choice, choices: STATES, formula: STATE, reads: "sent_at held goes_by job.* clock.*")
+    // Only an answer to a reply is looked up by it.
+    b.index("letter", "known_as", scope.AnIndex { only: REPLIES })
+    b.works_out("mail_turn", "at TEXT NOT NULL", "When the last letter left, or is about to")
 
+    reports(mut b)?
     b.rule("written-letter-goes", ["letter"], ["recipient"], letters_go)?
     b.sends("letter.send", "Sends a letter to a colleague.", take_letter, hand_over, went, open: .Inside)?
-    b.writes("letter.settle", "Says how a letter ended that nobody knew the end of, once somebody has looked.", settle_letter, open: .Granted, untried: "It takes a letter that has a job.")?
+    let settles = "Says how a letter ended that nobody knew the end of, once somebody has looked."
+    b.writes("letter.settle", settles, settle_letter, open: .Granted, untried: "It takes a letter that has a job.")?
 }
 
+priv const AMAZON: str = "https://KEY@email.eu-north-1.amazonaws.com"
+priv const MAIL: str = "Where letters go: Amazon as $AMAZON, with the secret of that key as the secret value"
+priv const WAYS: str = "hello@example.com, Example <hello@example.com>, or example.com for every address there"
+priv const SENDERS: str = "What else letters may come from: $WAYS"
+priv const SET: str = "The configuration set that Amazon reports on letters by"
+
+priv const ENDS: str = "sent=Sent, unsure=Nobody knows, held=Held back, stopped=Given up"
+pub const STATES: str = "waiting=Waiting, sending=On its way, $ENDS"
+
+/// The letters that somebody may answer.
+pub const REPLIES: str = "goes_by = 'reply.send'"
+
 /// The job that sends a letter `t`, until that has ended.
-priv const JOB: str = "call c WHERE c.steps IS NOT NULL AND c.answer IS NULL AND c.steps -> 0 -> 'with' ->> 'letter' = t.id::text AND c.steps -> 0 ->> 'do' = t.goes_by"
+priv const JOB: str = "job j WHERE j.record = t.id AND j.does = t.goes_by"
 
 /// How it stands with a letter `t`.
 pub const STATE: str = """
-    CASE WHEN t.sent_at IS NOT NULL THEN 'sent' WHEN t.held IS NOT NULL THEN 'held' ELSE coalesce((
-      SELECT CASE WHEN c.began IS NULL THEN CASE WHEN c.due IS NULL THEN 'stopped' ELSE 'waiting' END WHEN in_hand(c.id) THEN 'sending' ELSE 'unsure' END FROM $JOB), 'stopped') END
+    CASE WHEN t.sent_at IS NOT NULL THEN 'sent' WHEN t.held IS NOT NULL THEN 'held' ELSE
+      coalesce((SELECT replace(${scope.JOB_STATE}, 'under way', 'sending') FROM $JOB), 'stopped') END
     """
 
 // ── Writing ──
@@ -85,39 +110,50 @@ pub struct Letter {
     pub headers: Vec<scope.Header> = [],
 }
 
-/// A picture inside a letter: the record whose bytes it is, what the page calls it, and what it is, such as `image/png`.
+/// A picture inside a letter: the record whose bytes it is, what the page calls it, and what it is, such as
+/// `image/png`.
 @derive(Eq, std.Json)
 pub struct Picture { pub of: scope.Id, pub cid: str, pub kind: str }
 
-/// A file that goes with a letter: the record whose bytes it is, what it is called, and what it is, such as `application/pdf`.
+/// A file that goes with a letter: the record whose bytes it is, what it is called, and what it is, such as
+/// `application/pdf`.
 @derive(std.Json)
 pub struct File { pub of: scope.Id, pub name: str, pub kind: str }
 
 /// All of a letter that can hold a link or a code that works. It is sealed until it leaves.
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct Content { text: str, html: str = "", pictures: Vec<Picture> = [], files: Vec<File> = [], way_out: str = "", headers: Vec<scope.Header> = [] }
+priv struct Content {
+    text: str, html: str = "", pictures: Vec<Picture> = [], files: Vec<File> = [], way_out: str = "",
+    headers: Vec<scope.Header> = [],
+}
 
-/// Writes letters, and so sends them, one after another. Hundreds at a time is well. One that could not be sent as it is stops all of them.
+/// Writes letters, and so sends them, one after another. One that could not be sent as it is stops all of them.
 pub fn write(letters: Vec<Letter>) needs { scope.Records } fails { scope.Refusal } {
-    let senders = senders()?
-    let made: Vec<scope.Change> = []
-    for i in 0..letters.len() {
-        let one: view Letter = letters[i]
+    scope.Records.acting("letter-written")?
+    let (senders, made): (Vec<Sender>, Vec<scope.Change>) = (senders()?, [])
+    for one in letters {
         try {
             fits(one, senders)?
-            // Those of one mailing have the same.
-            if i == 0 || one.pictures != letters[i - 1].pictures { pictures_fit(one.pictures)? }
-            files_fit(one.files)?
+            let _ = pictures_fit(one.pictures)?
+            let _ = files_fit(one.files)?
         } catch { e => fail scope.Refusal { record: .Some(one.id), ..e.clone() } }
-        let content = Content { text: one.text.clone(), html: one.html.clone(), pictures: one.pictures.clone(), files: one.files.clone(), way_out: one.way_out.clone(), headers: one.headers.clone() }
-        made.push(scope.Change.make("letter", one.id, [
-            scope.to("subject", one.subject), scope.to("recipient", one.to), scope.to("copies", one.copies), scope.to("hidden_copy", one.hidden_copy), scope.to("sender", one.from),
-            scope.to("sender_name", one.from_name), scope.to("reply_to", one.reply_to), scope.to("content", std.json.encode(content)), scope.to("goes_by", one.goes_by),
-        ]))
+        made.push(as_change(one))
     }
-    scope.Records.acting("letter-written")?
     let _ = scope.Records.put(made)?
+}
+
+priv fn as_change(one: Letter) -> scope.Change {
+    let content = Content {
+        text: one.text.clone(), html: one.html.clone(), pictures: one.pictures.clone(), files: one.files.clone(),
+        way_out: one.way_out.clone(), headers: one.headers.clone(),
+    }
+    scope.Change.make("letter", one.id, [
+        scope.to("subject", one.subject), scope.to("recipient", one.to), scope.to("copies", one.copies),
+        scope.to("hidden_copy", one.hidden_copy), scope.to("sender", one.from), scope.to("sender_name", one.from_name),
+        scope.to("reply_to", one.reply_to), scope.to("content", std.json.encode(content)),
+        scope.to("goes_by", one.goes_by),
+    ])
 }
 
 priv fn fits(one: Letter, senders: Vec<Sender>) fails { scope.Refusal } {
@@ -125,65 +161,121 @@ priv fn fits(one: Letter, senders: Vec<Sender>) fails { scope.Refusal } {
     for address in one.copies { let _ = postal("copies", address)? }
     if !one.hidden_copy.is_empty() { let _ = postal("hidden_copy", one.hidden_copy)? }
     if !one.reply_to.is_empty() { let _ = postal("reply_to", one.reply_to)? }
-    if !one.from.is_empty() && (named(senders, one.from).is_none() || (try postal("sender", one.from)).is_err()) { fail scope.Refusal.on("sender", "Letters do not come from ${one.from} here. The setting mail.senders says what they may come from.") }
-    if one.text.trim().is_empty() { fail scope.Refusal.on("content", "A letter says all of it in plain words too.") }
-    if !one.way_out.is_empty() && !(one.way_out.starts_with("https://") || one.way_out.starts_with("http://")) || !is_word(one.way_out, "<>") { fail scope.Refusal.on("content", "The way out is not a web address.") }
-    if one.html.is_empty() && !one.pictures.is_empty() { fail scope.Refusal.on("content", "Pictures stand in a page, and this letter has none.") }
+    if !one.from.is_empty() && (named(senders, one.from).is_none() || (try postal("sender", one.from)).is_err()) {
+        let there = "The setting mail.senders says what they may come from."
+        fail scope.Refusal.on("sender", "Letters do not come from ${one.from} here. $there")
+    }
+    content_fits(one) catch { scope.Refusal { sentence, .. } => fail scope.Refusal.on("content", sentence) }
+}
+
+priv fn content_fits(one: Letter) fails { scope.Refusal } {
+    if one.text.trim().is_empty() { fail no("A letter says all of it in plain words too.") }
+    let web = one.way_out.is_empty() || one.way_out.starts_with("https://") || one.way_out.starts_with("http://")
+    if !web || !is_word(one.way_out, "<>") { fail no("The way out is not a web address.") }
+    if one.html.is_empty() && !one.pictures.is_empty() {
+        fail no("Pictures stand in a page, and this letter has none.")
+    }
     for picture in one.pictures {
-        if picture.cid.is_empty() || !is_word(picture.cid, "<>\"\\") || !picture.kind.starts_with("image/") || !is_word(picture.kind, "<>\"\\;") { fail scope.Refusal.on("content", "The picture ${picture.cid} cannot stand in a letter as it is.") }
+        let named = !picture.cid.is_empty() && is_word(picture.cid, "<>\"\\")
+        if !named || !picture.kind.starts_with("image/") || !is_word(picture.kind, "<>\"\\;") {
+            fail no("The picture ${picture.cid} cannot stand in a letter as it is.")
+        }
     }
     for header in one.headers {
-        let name = header.name.lower()
-        if name.is_empty() || !std.bytes.of_str(name).all({ c => std.text.is_ascii_alnum(c) || c == '-' }) || OURS.contains(name) || name.starts_with("content-") || name.starts_with("x-ses-") { fail scope.Refusal.on("content", "${header.name} is no header that a letter can be given.") }
+        if !may_be_given(header.name.lower()) { fail no("${header.name} is no header that a letter can be given.") }
     }
 }
 
+priv fn no(sentence: str) -> scope.Refusal { scope.Refusal.new(.Invalid, sentence) }
+
+priv fn may_be_given(header: str) -> bool {
+    let plain = !header.is_empty() && std.bytes.of_str(header).all({ c => std.text.is_ascii_alnum(c) || c == '-' })
+    plain && !OURS.contains(header) && !header.starts_with("content-") && !header.starts_with("x-ses-")
+}
+
 /// What a letter fills in by itself.
-priv const OURS: Vec<str> = ["from", "sender", "to", "cc", "bcc", "reply-to", "subject", "date", "message-id", "mime-version", "return-path", "list-unsubscribe", "list-unsubscribe-post"]
+priv const OURS: Vec<str> = [
+    "from", "sender", "to", "cc", "bcc", "reply-to", "subject", "date", "message-id", "mime-version", "return-path",
+    "list-unsubscribe", "list-unsubscribe-post",
+]
 /// A line of mail has 998 characters at most.
 priv const LONGEST_WORD: u64 = 900
 
-/// What the pictures in one letter weigh at most, in bytes. Four times as much is more than a cell can carry.
+/// What the pictures in one letter weigh at most, in bytes, and what the files do. All of it is packed twice on its way
+/// to Amazon, in a program that has 64 MB, and many mail servers take no more.
 priv const MOST_PICTURES: u64 = 5_242_880
-
-/// And the files. A cell can carry twice as much, and many mail servers take no more than twice as much.
 priv const MOST_FILES: u64 = 10_485_760
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, scope.Row)
 priv struct Weight { bytes: u64 }
 
 /// What each of these weighs, and nothing for one that is gone.
 priv fn weights(all: Vec<scope.Id>) -> Vec<u64> needs { scope.Records } fails { scope.Refusal } {
-    [one.bytes for one in scope.known<Weight>(sql"SELECT coalesce(sum(octet_length(bytes)), 0) AS bytes FROM unnest(${scope.listed(["$one" for one in all])}::uuid[]) WITH ORDINALITY o (of, nr) LEFT JOIN part ON record = of GROUP BY nr ORDER BY nr")?]
+    if all.is_empty() { return [] }
+    let found: Vec<Weight> = scope.known(sql"""
+        SELECT coalesce(f.size, p.size, 0) AS bytes FROM json_each(${std.json.encode(all)}) o
+        LEFT JOIN record r ON r.uid = o.value LEFT JOIN file_all f ON f.id = r.id LEFT JOIN picture_all p ON p.id = r.id
+        ORDER BY o.key
+        """)?
+    [one.bytes for one in found]
 }
 
-priv fn files_fit(files: Vec<File>) needs { scope.Records } fails { scope.Refusal } {
-    if files.is_empty() { return }
-    let all = weights([one.of for one in files])?
-    let sum: u64 = 0
+priv fn in_megabytes(bytes: u64) -> u64 { (bytes + 1_048_575) / 1_048_576 }
+
+/// What each of the files weighs, when all of them are there and light enough.
+priv fn files_fit(files: Vec<File>) -> Vec<u64> needs { scope.Records } fails { scope.Refusal } {
+    let (all, sum): (Vec<u64>, u64) = (weights([one.of for one in files])?, 0)
     for i in 0..files.len() {
         if all[i] == 0 { fail scope.Refusal.on("files", "${files[i].name} is gone.") }
         sum += all[i]
     }
-    if sum > MOST_FILES { fail scope.Refusal.on("files", "The files weigh ${(sum + 1_048_575) / 1_048_576} MB together, and a mail takes 10 MB. Send a link to them instead.") }
+    if sum > MOST_FILES {
+        let sentence = "The files weigh ${in_megabytes(sum)} MB together, and a mail takes 10 MB."
+        fail scope.Refusal.on("files", "$sentence Send a link to them instead.")
+    }
+    all
 }
 
-/// Whether all of them are there and light enough.
-priv fn pictures_fit(pictures: Vec<Picture>) needs { scope.Records } fails { scope.Refusal } {
-    if pictures.is_empty() { return }
-    let all = weights([one.of for one in pictures])?
-    let sum: u64 = 0
+/// The same for the pictures.
+priv fn pictures_fit(pictures: Vec<Picture>) -> Vec<u64> needs { scope.Records } fails { scope.Refusal } {
+    let (all, sum): (Vec<u64>, u64) = (weights([one.of for one in pictures])?, 0)
     for i in 0..pictures.len() {
         if all[i] == 0 { fail scope.Refusal.on("content", "The picture ${pictures[i].cid} in it is gone.") }
         sum += all[i]
     }
-    if sum > MOST_PICTURES { fail scope.Refusal.on("content", "The pictures in a letter weigh 5 MB together at most, and these weigh ${(sum + 1_048_575) / 1_048_576} MB.") }
+    if sum > MOST_PICTURES {
+        let sentence = "The pictures in a letter weigh 5 MB together at most, and these weigh ${in_megabytes(sum)} MB."
+        fail scope.Refusal.on("content", sentence)
+    }
+    all
+}
+
+@derive(std.Json, scope.Row)
+priv struct Shown { id: scope.Id, sha: str, type: str }
+
+/// The pictures that a page shows by `cid:`, which is the hash of each, and what their bytes are, as a letter takes
+/// them.
+pub fn pictures_of(html: str) -> Vec<Picture> needs { scope.Records } fails { scope.Refusal } {
+    let names: Vec<str> = []
+    for part in html.split("cid:") {
+        let named = part.len() >= 64 && part.is_char_boundary(64) && std.enc.is_lower_hex(part[..64])
+        if named { names.push(part[..64].clone()) }
+    }
+    if names.is_empty() { return [] }
+    let there = scope.listed(names)
+    let asks = sql"SELECT id, sha, type FROM picture WHERE sha IN $there AND size IS NOT NULL ORDER BY sha"
+    let shown: Vec<Shown> = scope.known_unseen("Whoever has the page has its pictures.", asks)?
+    [Picture { of: one.id, cid: one.sha.clone(), kind: one.type.clone() } for one in shown]
 }
 
 /// Whether it can stand in a header as one word: short enough, plain, and with none of `but`.
-priv fn is_word(text: str, but: str) -> bool { text.len() <= LONGEST_WORD && std.bytes.of_str(text).all({ c => c > ' ' && c < 127 && !std.bytes.of_str(but).contains(c) }) }
+priv fn is_word(text: str, but: str) -> bool {
+    let plain = std.bytes.of_str(text).all { c => c > ' ' && c < 127 && !std.bytes.of_str(but).contains(c) }
+    plain && text.len() <= LONGEST_WORD
+}
 
-/// Whether a letter can go to an address at all. One that cannot stops all that are written together with it, so whoever writes to many asks first.
+/// Whether a letter can go to an address at all. One that cannot stops all that are written together with it, so
+/// whoever writes to many asks first.
 pub fn reaches(address: str) -> bool { (try postal("recipient", address)).is_ok() }
 
 /// The address as mail servers know it: a domain with other letters than a to z has another name for them.
@@ -197,7 +289,8 @@ priv fn postal(field: str, address: str) -> str fails { scope.Refusal } {
 
 // ── From whom ──
 
-/// What letters may come from: one address and the name it goes by, or every address in a domain, and then `address` has no `@`.
+/// What letters may come from: one address and the name it goes by, or every address in a domain, and then `address`
+/// has no `@`.
 @derive(Eq, std.Json, scope.Ts)
 pub struct Sender { pub address: str, pub name: str }
 
@@ -211,50 +304,90 @@ pub fn senders() -> Vec<Sender> needs { scope.Records } fails { scope.Refusal } 
     out
 }
 
+@derive(Copy, std.Json, scope.Row)
+priv struct Another { there: bool }
+
+/// The address that a colleague writes from: the same as they sign in with, in the first of the company's domains.
+/// Nothing for one that signs in elsewhere, or with other letters than a to z, or where that is another colleague's or
+/// no letter may come from it.
+pub fn own_sender(email: str) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let domains = set_or<Vec<str>>("mailings.domains", [])?
+    let two = email.lower().split_once("@") catch { NotFound => return .None }
+    let plain = std.bytes.of_str(two.before).all { c => std.text.is_ascii_alnum(c) || c == '.' || c == '-' }
+    if !plain || !domains.any({ one => one.lower() == two.after }) { return .None }
+    let home = domains[0].lower()
+    let own = "${two.before}@$home"
+    let asks = sql"SELECT true AS there FROM member WHERE lower(email) = $own AND lower(email) <> ${email.lower()}"
+    let another: Vec<Another> = scope.known_unseen("It says only that somebody else has it.", asks)?
+    if another.is_empty() && senders()?.any({ one => one.address == home }) { .Some(own) } else { .None }
+}
+
 /// `Example <hello@example.com>`, with the name in quotes or not, or the address or domain alone.
 priv fn sender_in(text: str) -> Sender {
     let two = text.split_once("<") catch { NotFound => return Sender { address: text.trim().lower(), name: "" } }
-    Sender { address: std.text.trim_matches(two.after.trim(), ">").trim().lower(), name: std.text.trim_matches(two.before.trim(), "\"") }
+    let address = std.text.trim_matches(two.after.trim(), ">").trim().lower()
+    Sender { address, name: std.text.trim_matches(two.before.trim(), "\"") }
 }
 
 /// The name that an address goes by, which can be empty, or nothing when no letter may come from it.
 priv fn named(senders: Vec<Sender>, address: str) -> Option<str> {
     let whole = address.trim().lower()
     for one in senders { if one.address == whole { return .Some(one.name.clone()) } }
-    if senders.any({ one => !one.address.contains("@") && whole.ends_with("@${one.address}") }) { .Some("") } else { .None }
+    let there = senders.any { one => !one.address.contains("@") && whole.ends_with("@${one.address}") }
+    if there { .Some("") } else { .None }
 }
 
 /// What is filled in wrong is refused where it is filled in, and not when the first letter does not leave.
-priv fn settings_fit(_lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+priv fn settings_fit(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let which = scope.these([line.record for line in lines])
+    let named = [one.name.clone() for one in scope.known<Named>(sql"SELECT name FROM setting WHERE id IN $which")?]
+    if named.contains("mail") && !scope.takes_letters(set_or("mail", AMAZON)?) {
+        fail scope.Refusal.on("value", "Letters leave through Amazon, which is written as $AMAZON.")
+    }
+    if named.contains("mail.senders") { senders_fit()? }
+    let pause = set_or<f64>("mail.pause", USUAL_PAUSE)?
+    if named.contains("mail.pause") && (pause < 0.0 || pause > 10.0) {
+        fail scope.Refusal.on("value", "From one letter to the next it is 0 to 10 seconds.")
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Named { name: str }
+
+priv fn senders_fit() needs { scope.Records } fails { scope.Refusal } {
     for one in set_or<Vec<str>>("mail.senders", [])? {
         let place = sender_in(one).address
-        let _ = postal("value", if place.contains("@") { place } else { "any@$place" }) catch { _ => fail scope.Refusal.on("value", "$one is neither an address nor a domain.") }
+        let _ = postal("value", if place.contains("@") { place } else { "any@$place" }) catch {
+            _ => fail scope.Refusal.on("value", "$one is neither an address nor a domain."),
+        }
     }
-    let odd: Vec<std.json.Value> = scope.known(sql"SELECT 1 AS odd FROM (SELECT ${sql.frag(PAUSE)} AS pause) p WHERE pause NOT BETWEEN 0 AND 10")?
-    if !odd.is_empty() { fail scope.Refusal.on("value", "From one letter to the next it is 0 to 10 seconds.") }
 }
 
 /// The password of one mail server is not sent to another, whoever writes down where that is.
 priv fn elsewhere(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<SendLetter> = scope.known_one(sql"SELECT id AS letter FROM setting WHERE name = 'mail' AND secret IS NOT NULL")?
-    let .Some(mail) = found else { return }
-    let news = lines.filter { line => line.record == mail.letter }
-    if news.any({ line => line.touched("secret") }) || !news.any({ line => line.touched("value") && place_of(line.before("value")) != place_of(line.value("value")) }) { return }
-    let _ = scope.Records.put([scope.Change.to("setting", mail.letter, [scope.to("secret", std.json.Value.Null)])])?
+    let asks = sql"SELECT id FROM setting WHERE lower(name) = 'mail' AND secret IS NOT NULL"
+    let mail = scope.known_one<scope.One>(asks)? ?? return
+    let news = lines.filter { line => line.record == mail.id }
+    let moved = news.any { it => it.touched("value") && place_of(it.before("value")) != place_of(it.value("value")) }
+    if !moved || news.any({ line => line.touched("secret") }) { return }
+    let _ = scope.Records.put([scope.Change.to("setting", mail.id, [scope.to("secret", std.json.Value.Null)])])?
 }
 
 /// All of the server's address but the user.
-priv fn place_of(server: str) -> str { (server.split_once("@") catch { NotFound => return server.clone() }).after.clone() }
+priv fn place_of(server: str) -> str {
+    let two = server.split_once("@") catch { NotFound => return server.clone() }
+    two.after.clone()
+}
 
-/// The seconds from one letter to the next.
-priv const PAUSE: str = "coalesce((SELECT (value #>> '{}')::float8 FROM setting WHERE name = 'mail.pause' AND trashed_at IS NULL), 0.1)"
+@derive(std.Json, scope.Row)
+priv struct Filled { value: Option<std.json.Value> }
 
 /// What a company has filled in, or what holds until it has.
 priv fn set_or<T: std.Json + std.Clone>(name: str, otherwise: T) -> T needs { scope.Records } fails { scope.Refusal } {
-    scope.setting<T>(name) catch {
-        scope.Refusal { code: .Unset, .. } => otherwise.clone(),
-        _ => ?,
-    }
+    let asks = sql"SELECT value FROM setting WHERE lower(name) = $name"
+    let found: Vec<Filled> = scope.known_unseen("Whoever writes a letter hears what it may come from.", asks)?
+    if found.get_cloned(0) is .Some(one) && one.value is .Some(value) { return scope.decoded(std.json.encode(value))? }
+    otherwise.clone()
 }
 
 // ── Sending ──
@@ -263,78 +396,114 @@ priv fn set_or<T: std.Json + std.Clone>(name: str, otherwise: T) -> T needs { sc
 @std.Json(deny_unknown_fields)
 pub struct SendLetter { pub letter: scope.Id }
 
-/// Leaves a job for each. An id has had its job for good, also when its letter was erased since, and nothing goes twice.
+@derive(std.Json, scope.Row)
+priv struct Gone { uid: str }
+
+/// Leaves a job for each. The same cause gives the same id, and one that has had its letter gets no other, also when
+/// that was erased since.
 priv fn letters_go(letters: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    for one in letters { scope.later(one.value("goes_by"), SendLetter { letter: one.record }, "letter:${one.record}")? }
-    let before: Option<SendLetter> = scope.known_one(sql"SELECT id AS letter FROM letter t WHERE id = ANY (${scope.listed(["${one.record}" for one in letters])}::uuid[]) AND NOT EXISTS (SELECT FROM ${sql.frag(JOB)}) LIMIT 1")?
-    if before is .Some(one) { fail scope.Refusal { record: .Some(one.letter), ..scope.Refusal.new(.Taken, "There was a letter with that id, which has been erased, and it does not go again.") } }
+    let ids = scope.listed(["${one.record}" for one in letters])
+    let before: Option<Gone> = scope.known_one(sql"SELECT uid FROM erased WHERE uid IN $ids LIMIT 1")?
+    if before is .Some(one) {
+        let why = "There was a letter with that id, which has been erased, and it does not go again."
+        fail scope.Refusal { record: (try scope.Id.parse(one.uid)).ok(), ..scope.Refusal.new(.Taken, why) }
+    }
+    for one in letters {
+        let letter = one.record
+        scope.later(one.value("goes_by"), SendLetter { letter }, "letter:$letter", .None, .Some(letter))?
+    }
 }
 
 /// A letter on its way, or nothing but its id when it stays after all. What it says is sealed still.
 @derive(std.Json)
-pub struct Envelope { priv letter: scope.Id, priv goes: Option<Going> }
+pub struct Envelope { priv letter: scope.Id, priv goes: Option<Carried> }
 
 @derive(std.Json)
-priv struct Going { server: str, password: scope.Secret, set: str, from: str, name: str, row: Row, pictures: Vec<Drawn>, files: Vec<Drawn> }
-
-@derive(std.Json)
-priv struct Row {
-    trashed: bool, recipient: str, copies: Option<Vec<str>>, hidden_copy: Option<str>, sender: Option<str>, sender_name: Option<str>, reply_to: Option<str>, subject: str, content: scope.Secret, job: Option<scope.Id>,
-    /// When it is its turn, how many milliseconds that is from now, and the same moment as mail writes it and as Amazon does.
-    leaves: str, wait: i64, date: str, stamp: str,
+priv struct Carried {
+    server: str, password: scope.Secret, set: str, from: str, name: str, row: Row, turn: Turn,
+    /// What each picture weighs and then each file, in bytes, so that none of them goes with a part missing.
+    weights: Vec<u64>,
 }
 
-/// A picture or a file with its bytes in base64. A file has its name for `cid`.
-@derive(std.Json)
-priv struct Drawn { cid: str, kind: str, data: str }
+@derive(std.Json, scope.Row)
+priv struct Row {
+    trashed: bool, recipient: str, copies: Option<Vec<str>>, hidden_copy: Option<str>, sender: Option<str>,
+    sender_name: Option<str>, reply_to: Option<str>, subject: str, content: Option<str>, goes_by: str,
+}
 
-priv fn take_letter(ask: SendLetter) -> Envelope needs { scope.Records, scope.Vault } fails { scope.Refusal } { taken(ask)? }
+priv fn take_letter(ask: SendLetter) -> Envelope needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    taken(ask)?
+}
 
-/// The first part of sending: decides exactly what goes, and when. With `held` it does not go after all, and the letter says why. What cannot
-/// be sent is refused, so whoever had it sent hears of it.
-///
-/// Every letter gets a turn of its own here, `mail.pause` after the last one that left or is about to, whichever operation sends it and in
-/// whichever copy of this program, since only one of them writes at a time.
-pub fn taken(ask: SendLetter, held: Option<str> = .None) -> Envelope needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+/// The first part of sending: decides exactly what goes, and when. With `held` it does not go after all, and the letter
+/// says why. What cannot be sent is refused, so whoever had it sent hears of it.
+pub fn taken(ask: SendLetter, held: Option<str> = .None) -> Envelope
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
     let found: Option<Row> = scope.known_one(sql"""
-        SELECT trashed_at IS NOT NULL AS trashed, recipient, copies, hidden_copy, sender, sender_name, reply_to, subject, json_build_object('sealed', content, 'at', 'letter.content:' || id) AS content, (SELECT c.id FROM ${sql.frag(JOB)}) AS job,
-          leaves, ceil(extract(epoch FROM least(greatest(leaves - clock_timestamp(), '0'), '1 minute')) * 1000)::int AS wait, to_char(leaves AT TIME ZONE 'UTC', 'Dy, DD Mon YYYY HH24:MI:SS +0000') AS date, to_char(leaves AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"') AS stamp
-        FROM letter t, (SELECT greatest(clock_timestamp(), max(greatest(handed_at, sent_at)) + make_interval(secs => ${sql.frag(PAUSE)})) AS leaves FROM letter) l
-        WHERE id = ${ask.letter} AND sent_at IS NULL AND held IS NULL
+        SELECT t.trashed <> 0 AS trashed, t.recipient, t.copies, t.hidden_copy, t.sender, t.sender_name, t.reply_to,
+          t.subject, c.content, t.goes_by
+        FROM letter_all t LEFT JOIN letter_content c ON c.id = t.id
+        WHERE t.id = ${ask.letter} AND t.sent_at IS NULL AND t.held IS NULL
         """)?
     let row = found ?? fail scope.Refusal.new(.Unknown, "The letter is gone, or has an end already.")
-    let why: Option<str> = if row.trashed { .Some("It was thrown away before it left.") } else { held.clone() }
-    if why.is_some() {
-        scope.Records.acting("letter-held")?
-        let _ = scope.Records.put([scope.Change.to("letter", ask.letter, [scope.to("held", why)])])?
-        // Nothing leaves, so nobody has to look if this is cut off now.
-        if row.job is .Some(job) { scope.Records.job(job, false)? }
-        return Envelope { letter: ask.letter, goes: .None }
-    }
+    if row.trashed { return kept_back(ask.letter, row, "It was thrown away before it left.")? }
+    if held is .Some(why) { return kept_back(ask.letter, row, why)? }
     let (server, password): (str, scope.Secret) = (scope.setting("mail")?, scope.secret_of("mail")?)
-    let from = row.sender.clone() ?? scope.mail_address(scope.setting("mail.from")?) ?? fail scope.Refusal.new(.Invalid, "What is set up as mail.from is not an e-mail address.")
-    let .Some(known) = named(senders()?, from) else { fail scope.Refusal.new(.Invalid, "Letters do not come from $from any more.") }
+    let from = row.sender.clone() ?? scope.mail_address(scope.setting("mail.from")?)
+        ?? fail no("What is set up as mail.from is not an e-mail address.")
+    let known = named(senders()?, from) ?? fail no("Letters do not come from $from any more.")
+    let content = opened(ask.letter, row)?
+    let weights = pictures_fit(content.pictures)?
+    weights.append_move(files_fit(content.files)?)
+    let turn = turn()?
     scope.Records.acting("letter-leaves")?
-    let content = content_of(row.content)?
-    let drawn = content.pictures.clone()
-    pictures_fit(drawn)?
-    files_fit(content.files)?
-    let files = [Drawn { cid: one.name.clone(), kind: one.kind.clone(), data: std.enc.base64_str(bytes_of(one.of)?, .Standard) } for one in content.files]
-    let pictures = [Drawn { cid: one.cid.clone(), kind: one.kind.clone(), data: std.enc.base64_str(bytes_of(one.of)?, .Standard) } for one in drawn]
-    let _ = scope.Records.put([scope.Change.to("letter", ask.letter, [scope.to("handed_at", row.leaves)])])?
-    Envelope { letter: ask.letter, goes: .Some(Going { server, password, set: set_or("mail.set", "")?, from, name: row.sender_name.clone() ?? known, row: row.clone(), pictures, files }) }
+    let _ = scope.Records.put([scope.Change.to("letter", ask.letter, [scope.to("handed_at", turn.leaves)])])?
+    let (name, set) = (row.sender_name.clone() ?? known, set_or("mail.set", "")?)
+    Envelope { letter: ask.letter, goes: .Some(Carried { server, password, set, from, name, row, turn, weights }) }
 }
 
-priv fn content_of(sealed: scope.Secret) -> Content needs { scope.Vault } fails { scope.Refusal } { scope.decoded(scope.Vault.open(sealed)?)? }
+/// Nothing leaves, so nobody has to look if this is cut off now.
+priv fn kept_back(letter: scope.Id, row: Row, why: str) -> Envelope needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.acting("letter-held")?
+    let _ = scope.Records.put([scope.Change.to("letter", letter, [scope.to("held", why)])])?
+    scope.Records.let_go("letter", "content", letter)?
+    scope.Records.over(row.goes_by, letter)?
+    Envelope { letter, goes: .None }
+}
 
-priv fn bytes_of(record: scope.Id) -> Vec<u8> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<u8> = []
-    loop (n: u64 = 0) {
-        let part = scope.Records.stored(record, n)?
-        if part.is_empty() { return all }
-        all.append_copy(part)
-        continue(n + 1)
+priv fn opened(letter: scope.Id, row: Row) -> Content needs { scope.Vault } fails { scope.Refusal } {
+    let content = row.content.clone() ?? fail no("What this letter said is no longer kept, so it cannot go.")
+    scope.decoded(scope.Vault.open(scope.Secret.found(content, "letter.content:$letter"))?)?
+}
+
+/// When it is somebody's turn, and how many milliseconds that is from now.
+@derive(std.Json)
+priv struct Turn { leaves: str, wait: i64 }
+
+priv const USUAL_PAUSE: f64 = 0.1
+/// Nobody is let go so far ahead, so a turn that is further away tells of a clock that has been put back.
+priv const FURTHEST: i64 = 60_000
+
+@derive(std.Json, scope.Row)
+priv struct Last { id: i64, at: Option<str> }
+
+/// Gives a letter its turn, `mail.pause` after the last one that left or is about to, whoever wrote either and
+/// whichever operation sends it. So many at once have theirs one after another from there.
+priv fn turn(count: u64 = 1) -> Turn needs { scope.Records } fails { scope.Refusal } {
+    let (now, pause) = (scope.moment(), (set_or<f64>("mail.pause", USUAL_PAUSE)? * 1_000.0).to_i64())
+    let asks = sql"SELECT s.id, m.at FROM setting_all s LEFT JOIN mail_turn m ON m.id = s.id WHERE lower(s.name) = 'mail'"
+    let found: Option<Last> = scope.known_one(asks)?
+    let last = found ?? fail scope.Refusal.broken()
+    let (leaves, wait): (str, i64) = (now.clone(), 0)
+    if last.at is .Some(at) {
+        let next = scope.moment_after(at, "$pause milliseconds")
+        let ahead = (scope.micros_between(now, next) + 999) / 1_000
+        if ahead > 0 && ahead <= FURTHEST { leaves = next; wait = ahead }
     }
+    let until = scope.moment_after(leaves, "${pause * (count.to_i64() - 1)} milliseconds")
+    scope.Records.keep("mail_turn", ["id", "at"], [[sql.int(last.id), sql.text(until)]])?
+    Turn { leaves, wait }
 }
 
 /// The second part of sending, where nothing in Scope can be read any more. Gives what the mail server said.
@@ -343,26 +512,43 @@ pub fn hand_over(one: Envelope) -> str needs { scope.Outside, scope.Vault } fail
     let to: Vec<str> = [postal("recipient", goes.row.recipient)?]
     for copy in goes.row.copies ?? [] { to.push(postal("copies", copy)?) }
     if goes.row.hidden_copy is .Some(copy) { to.push(postal("hidden_copy", copy)?) }
-    let whole = message(one.letter, goes, content_of(goes.row.content)?)?
-    scope.Outside.rest(goes.row.wait)
-    scope.hand_letter(goes.server, scope.Vault.open(goes.password)?, goes.row.stamp, postal("sender", goes.from)?, scope.once_each(to), whole)?
+    let whole = message(one.letter, goes, opened(one.letter, goes.row)?)?
+    scope.Outside.rest(goes.turn.wait)
+    let (word, stamp) = (scope.Vault.open(goes.password)?, scope.amazon_stamp(goes.turn.leaves))
+    scope.hand_letter(goes.server, word, stamp, postal("sender", goes.from)?, scope.once_each(to), whole)?
 }
 
-/// The third part of sending: writes down what came of it.
+@derive(Copy, std.Json, scope.Row)
+priv struct There { sent: bool }
+
+/// The third part of sending: writes down what came of it. The server's report may have been quicker than its answer,
+/// and then only who sent it is new.
 pub fn went(one: Envelope, said: str) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
     let .Some(goes) = one.goes else { return scope.Touched { touched: 0 } }
+    let asks = sql"SELECT sent_at IS NOT NULL AS sent FROM letter_all WHERE id = ${one.letter}"
+    let found: Option<There> = scope.known_one(asks)?
+    let .Some(there) = found else { return scope.Touched { touched: 0 } }
+    let set: Vec<(str, std.json.Value)> = [scope.to("sender", goes.from)]
+    if !there.sent { set.append_move(ended(one.letter, said, known_as(said))) }
     scope.Records.acting("letter-sent")?
-    let set = heard(one.letter, said, known_as(said))
-    set.push(scope.to("sent_at", scope.moment()?))
-    set.push(scope.to("sender", goes.from))
-    scope.Touched { touched: scope.Records.put([scope.Change.to("letter", one.letter, set)])? }
+    let touched = scope.Records.put([scope.Change.to("letter", one.letter, set)])?
+    scope.Records.let_go("letter", "content", one.letter)?
+    scope.Touched { touched }
 }
 
-/// What the mail server said, and what stands before the `@` in the message id that whoever gets the letter sees: an id of the server's own, or
-/// ours when it has none.
+/// That it has gone, and what the mail server said.
+priv fn ended(letter: scope.Id, said: str, known: str) -> Vec<(str, std.json.Value)> needs { scope.Records } {
+    let set = heard(letter, said, known)
+    set.push(scope.to("sent_at", scope.moment()))
+    set
+}
+
+/// What the mail server said, and what stands before the `@` in the message id that whoever gets the letter sees: an id
+/// of the server's own, or ours when it has none.
 priv fn heard(letter: scope.Id, said: str, known: str) -> Vec<(str, std.json.Value)> {
     let line = flat(said)
-    [scope.to("said", line[..line.floor_char_boundary(1_000)].clone()), scope.to("known_as", if known.is_empty() { "$letter" } else { known.clone() })]
+    let first = line[..line.floor_char_boundary(1_000)].clone()
+    [scope.to("said", first), scope.to("known_as", if known.is_empty() { "$letter" } else { known.clone() })]
 }
 
 /// The id that Amazon puts in place of ours. It answers `250 Ok` and that id, and other servers something else.
@@ -381,146 +567,49 @@ pub struct SettleLetter {
     pub arrived: bool,
 }
 
-priv fn settle_letter(ask: SettleLetter) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } { settle(ask.letter, ask.arrived)? }
+/// What a letter says of its end when a person has settled it.
+pub const SEEN: str = "Somebody has seen that it arrived."
 
-@derive(std.Json)
-priv struct Stands { state: str, left: bool, known_as: Option<str>, goes_by: str, job: Option<scope.Id> }
-
-/// Ends a letter whose end nobody knew, or has it sent again. A report from the mail server says how it is known there too, and may come at any
-/// time: when somebody has settled the letter already or given it up, or while it waits to go again, which it then does not.
-pub fn settle(letter: scope.Id, arrived: bool, said: str = "Somebody has seen that it arrived.", known: str = "") -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<Stands> = scope.known_one(sql"SELECT ${sql.frag(STATE)} AS state, handed_at IS NOT NULL AS left, known_as, goes_by, (SELECT c.id FROM ${sql.frag(JOB)}) AS job FROM letter t WHERE id = $letter")?
-    let now = found ?? fail scope.Refusal.new(.Unknown, "There is no such letter.")
-    if !arrived {
-        if now.state is "sent" | "held" { fail scope.Refusal.new(.Invalid, "That letter has an end already.") }
-        if now.job is .Some(job) { scope.Records.job(job, true)? } else { scope.later(now.goes_by, SendLetter { letter }, "letter:$letter ${scope.Records.fresh()?}")? }
-        return scope.Nothing {}
-    }
-    // What has gone has gone, so to hear it once more only adds the id.
-    if now.state == "sent" && (known.is_empty() || now.known_as != .Some("$letter")) { return scope.Nothing {} }
-    if !now.left { fail scope.Refusal.new(.Invalid, "That letter has not left, so it cannot have arrived.") }
-    if now.job is .Some(job) { scope.Records.job(job, false)? }
-    let set = heard(letter, said, known)
-    if now.state != "sent" {
-        let none: Option<str> = .None
-        set.push(scope.to("sent_at", scope.moment()?))
-        set.push(scope.to("held", none))
-    }
-    scope.Records.acting("letter-settled")?
-    let _ = scope.Records.put([scope.Change.to("letter", letter, set)])?
+priv fn settle_letter(ask: SettleLetter) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    if ask.arrived { arrived(ask.letter, SEEN)? } else { goes_again(ask.letter)? }
     scope.Nothing {}
 }
 
-// ── The letter as mail ──
+@derive(std.Json, scope.Row)
+priv struct Stands { state: str, left: bool, known_as: Option<str>, goes_by: str, job: Option<str> }
 
-/// All that somebody typed is in base64 or in a line that it cannot leave, so none of it can be read as a header or end the letter.
-priv fn message(letter: scope.Id, one: Going, content: Content) -> Vec<u8> fails { scope.Refusal } {
-    let out = std.bytes.Bytes.new()
-    let from = postal("sender", one.from)?
-    line(mut out, "From", with_name(one.name, from))
-    line(mut out, "To", "<${postal("recipient", one.row.recipient)?}>")
-    if one.row.copies is .Some(copies) && !copies.is_empty() { line(mut out, "Cc", std.text.join(["<${postal("copies", copy)?}>" for copy in copies], ", ")) }
-    if one.row.reply_to is .Some(answers) { line(mut out, "Reply-To", "<${postal("reply_to", answers)?}>") }
-    line(mut out, "Subject", worded(one.row.subject))
-    line(mut out, "Date", one.row.date)
-    line(mut out, "Message-ID", "<$letter@${from.split("@")[1]}>")
-    if !content.way_out.is_empty() {
-        line(mut out, "List-Unsubscribe", "<${content.way_out}>")
-        line(mut out, "List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
-    }
-    for header in content.headers {
-        // No program reads the id of a letter in base64, so one that is not plain is left out.
-        let ids = header.name.lower() is "in-reply-to" | "references"
-        let value = if ids { std.text.join(flat(header.value).split(" ").filter({ word => is_word(word, "") }), " ") } else { worded(header.value) }
-        if !value.is_empty() { line(mut out, header.name, value) }
-    }
-    if !one.set.is_empty() {
-        line(mut out, "X-SES-CONFIGURATION-SET", one.set)
-        line(mut out, "X-SES-MESSAGE-TAGS", "letter=$letter")
-    }
-    line(mut out, "MIME-Version", "1.0")
-    if !one.files.is_empty() { out.push_str("Content-Type: multipart/mixed; boundary=\"_files_$letter\"\n\n--_files_$letter\n") }
-    if content.html.is_empty() { part(mut out, "plain", content.text) } else {
-        // An underscore is never in base64, so no line of the letter can be taken for an edge.
-        let edge = "_$letter"
-        out.push_str("Content-Type: multipart/alternative; boundary=\"$edge\"\n\n--$edge\n")
-        part(mut out, "plain", content.text)
-        out.push_str("--$edge\n")
-        if !one.pictures.is_empty() { out.push_str("Content-Type: multipart/related; type=\"text/html\"; boundary=\"${edge}_\"\n\n--${edge}_\n") }
-        part(mut out, "html", content.html)
-        for picture in one.pictures {
-            out.push_str("--${edge}_\nContent-Type: ${picture.kind}\nContent-Transfer-Encoding: base64\nContent-ID: <${picture.cid}>\nContent-Disposition: inline; filename=\"${picture.cid}.${picture.kind.split("/")[1]}\"\n\n")
-            in_lines(mut out, picture.data)
-        }
-        if !one.pictures.is_empty() { out.push_str("--${edge}_--\n") }
-        out.push_str("--$edge--\n")
-    }
-    for file in one.files {
-        out.push_str("--_files_$letter\nContent-Type: ${file.kind}\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename*=UTF-8''${scope.files.escaped(file.cid)}\n\n")
-        in_lines(mut out, file.data)
-    }
-    if !one.files.is_empty() { out.push_str("--_files_$letter--\n") }
-    out.into_vec()
+priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<Stands> = scope.known_unseen("Whoever settles a letter sees it, or the reply that it is of.", sql"""
+        SELECT ${sql.frag(STATE)} AS state, t.handed_at IS NOT NULL AS left, t.known_as, t.goes_by,
+          (SELECT j.uid FROM ${sql.frag(JOB)}) AS job FROM letter_all t WHERE t.id = $letter
+        """)?
+    found.get_cloned(0) ?? fail scope.Refusal.new(.Unknown, "There is no such letter.")
 }
 
-/// One header, on as many lines as it takes. It goes on to the next only between words, and nothing in the value ends it.
-priv fn line(mut out: std.bytes.Bytes, name: str, value: str) {
-    out.push_str("$name:")
-    let at = name.len() + 1
-    let first = true
-    for word in flat(value).split(" ") {
-        if !first && at + word.len() >= 76 {
-            out.push_byte('\n')
-            at = 0
-        }
-        out.push_str(" $word")
-        at += word.len() + 1
-        first = false
-    }
-    out.push_byte('\n')
+/// Has a letter sent again that did not arrive.
+pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let now = stands(letter)?
+    if now.state is "sent" | "held" { fail no("That letter has an end already.") }
+    if now.job is .Some(job) { return scope.Records.job(scope.uuid(job)?, true)? }
+    let why = "letter:$letter ${scope.Records.fresh()?}"
+    scope.later(now.goes_by, SendLetter { letter }, why, .None, .Some(letter))?
 }
 
-/// Text on one line, with one space between words.
-priv fn flat(text: str) -> str {
-    let out = std.bytes.Bytes.new()
-    for c in std.bytes.of_str(text) { out.push_byte(if c < ' ' || c == 127 { ' ' } else { c }) }
-    std.text.join(out.into_str_lossy().split(" ").filter({ word => !word.is_empty() }), " ")
-}
-
-/// Text for a header: as it is when that is plain, and else in pieces of base64.
-priv fn worded(said: str) -> str {
-    let text = flat(said)
-    if text.split(" ").all({ word => is_word(word, "") }) && !text.contains("=?") { return text }
-    // A letter of an alphabet is never cut in two.
-    let pieces: Vec<str> = []
-    let at: u64 = 0
-    while at < text.len() {
-        let end = text.floor_char_boundary(std.num.min(at + 39, text.len()))
-        pieces.push("=?utf-8?B?${std.enc.base64_str(text[at..end], .Standard)}?=")
-        at = end
-    }
-    std.text.join(pieces, " ")
-}
-
-/// A name stands in quotes or in base64, or what somebody typed in it could be read as another address.
-priv fn with_name(name: str, address: str) -> str {
-    let plain = flat(name)
-    let said = worded(plain)
-    if plain.is_empty() { "<$address>" } else if said == plain { "\"${plain.replace("\\", "\\\\").replace("\"", "\\\"")}\" <$address>" } else { "$said <$address>" }
-}
-
-/// Words or a page. Mail has its own end of a line, also inside base64.
-priv fn part(mut out: std.bytes.Bytes, kind: str, text: str) {
-    out.push_str("Content-Type: text/$kind; charset=utf-8\nContent-Transfer-Encoding: base64\n\n")
-    in_lines(mut out, std.enc.base64_str(text.replace("\r\n", "\n").replace("\n", "\r\n"), .Standard))
-}
-
-priv fn in_lines(mut out: std.bytes.Bytes, data: str) {
-    let at: u64 = 0
-    while at < data.len() {
-        let end = std.num.min(at + 76, data.len())
-        out.push_str(data[at..end])
-        out.push_byte('\n')
-        at = end
-    }
+/// Ends a letter whose end nobody knew. The mail server's own report says how it is `known` there too, and may come at
+/// any time: when somebody has settled the letter already or given it up, while it waits to go again, which it then
+/// does not, and before the server's answer is here.
+pub fn arrived(letter: scope.Id, said: str, known: str = "") needs { scope.Records } fails { scope.Refusal } {
+    let now = stands(letter)?
+    // What has gone has gone, so to hear it once more only adds the id.
+    if now.state == "sent" && (known.is_empty() || now.known_as != .Some("$letter")) { return }
+    if !now.left { fail no("That letter has not left, so it cannot have arrived.") }
+    if known.is_empty() && now.job is .Some(job) { scope.Records.job(scope.uuid(job)?, false)? }
+    let set = if now.state == "sent" { heard(letter, said, known) } else { ended(letter, said, known) }
+    if now.state == "held" { set.push(scope.to("held", std.json.Value.Null)) }
+    scope.Records.acting("letter-settled")?
+    let _ = scope.Records.put([scope.Change.to("letter", letter, set)])?
+    // Whoever says so by hand may take it back, and then it can still go.
+    if known.is_empty() { return }
+    scope.Records.over(now.goes_by, letter)?
+    scope.Records.let_go("letter", "content", letter)?
 }

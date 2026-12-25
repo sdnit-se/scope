@@ -108,7 +108,6 @@ priv fn trial() -> str needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept }
 /// Where nobody is there to be asked.
 pub layer Outside.Nobody: Outside {
     fn web(_ask: Ask) -> Got fails { Refusal } { fail nowhere() }
-    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } { fail nowhere() }
 }
 
 priv fn new_id() -> Id needs { Vault } { drawn_id() }
@@ -218,6 +217,16 @@ priv fn field_id(kind: str, field: str) -> Id needs { Db } fails { Refusal } {
     uuid(Db.ask(sql"SELECT r.uid FROM field_all f JOIN record r ON r.id = f.id WHERE f.kind = $kind AND f.name = $field")?)?
 }
 
+/// Somebody without this program calls at an address, and gets this status.
+priv fn door_says(
+    line: str, heads: str, body: str
+) -> u16 needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
+    let asked = host.Errand {
+        what: .Asked { head: "$line HTTP/1.1\nhost: crm.example.test\n$heads", body: std.bytes.of_str(body) },
+    }
+    (provide { Alarm.Unheard } { one_errand(working_book()?, asked) }).status
+}
+
 /// Why an operation is refused, as `code: sentence`, or `done` when it is not.
 priv fn refusal<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, Vault, Outside } {
     match (try called(by, does, input)) {
@@ -292,7 +301,11 @@ pub enum Luck { Taken, Refused, Unsure }
 
 priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.sys.Fs } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
     let there: stand.Setup = std.json.decode(std.sys.Fs.read_text("stand/world.json")?)?
-    std.sync.Mutex.new(stand.World.new(stand.Setup { mail: stand.MailSetup { user: "u", password: "hush" }, ..there }, stand_time())?)
+    // Amazon sends for nobody whose address it has not been shown.
+    let senders = there.amazon.senders.clone()
+    senders.append_cloned(["example.test", "other.example.test", "people.example.test", "boats.test"])
+    let amazon = stand.AmazonSetup { senders, ..there.amazon.clone() }
+    std.sync.Mutex.new(stand.World.new(stand.Setup { amazon, ..there }, stand_time())?)
 }
 
 priv fn stand_time() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
@@ -308,24 +321,19 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
         let to = ask.url.strip_prefix("https://") ?? ask.url
         let (now, asked) = (stand_time(), stand.Asked.new(http.method_name(ask.method), "/${to.strip_prefix("/") ?? to}", [stand.Line.new(one.name, one.value) for one in ask.head], ask.body, true))
         told_of_next(world, luck, asked.what())?
-        bag.with({ mut all => all.push("${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}") })
-        let turn = world.with({ mut w => w.web(asked, now) })
+        let (turn, letter): (stand.Turn<stand.Answer>, Option<stand.Letter>) = world.with({ mut w => {
+            let before = w.letters.len()
+            let turn = w.web(asked, now)
+            (turn, w.letters.get_cloned(before))
+        } })
+        // A letter is told of as it came to Amazon, and not as the question that brought it.
+        let said = "${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}"
+        if letter is .Some(one) { said = "mail to ${std.text.join(one.to, ",")}: ${one.raw.replace("\r\n", "\n")}" }
+        bag.with({ mut all => all.push(said.clone()) })
         if !(turn.end is .Whole) { fail unreached(false, ask.harmless) }
         let headers = http.ClientHeaders.new()
         for one in turn.answer.lines { headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") } }
         Got { status: turn.answer.status, body: turn.answer.body.clone(), headers }
-    }
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } {
-        let (now, user, whole) = (stand_time(), server.split("@")[0].split("//")[1].clone(), std.text.from_utf8_lossy(message))
-        told_of_next(world, luck, "smtp .")?
-        let (went, took) = world.with({ mut w => { let before = w.letters.len(); (w.posts(user, password, from, to, whole, now), w.letters.len() > before) } })
-        if took { bag.with({ mut all => all.push("mail to ${std.text.join(to, ",")}: $whole") }) }
-        match went {
-            .Taken { said } => said.clone(),
-            .Refused { said } => fail refused_by(said),
-            .Gone => fail away(),
-            .Unknown => fail Refusal.new(.Unsure, "The line broke."),
-        }
     }
     fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } {
         let found: Option<Vec<u8>> = files.with({ all => all.lookup("$file/$n") })

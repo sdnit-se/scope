@@ -1,0 +1,165 @@
+/// A letter as mail. All that somebody typed is in base64 or in a line that it cannot leave, so none of it can be read
+/// as a header or end the letter. It is made outside the object, which never has the bytes of a picture or a file.
+namespace scope.letters
+
+priv fn message(letter: scope.Id, one: Carried, content: Content) -> Vec<u8>
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let weight: u64 = 0
+    for bytes in one.weights { weight += bytes }
+    // In one piece from the beginning, since a letter with files that grows as it is written lies here three times.
+    let out = std.bytes.Bytes.with_capacity((weight + content.html.len() + content.text.len()) * 7 / 5 + 8_192)
+    heads(mut out, letter, one, content)?
+    let edge = "_files_$letter"
+    if !content.files.is_empty() { begins(mut out, "multipart/mixed", edge) }
+    words(mut out, letter, one, content)?
+    for i in 0..content.files.len() {
+        let file: view File = content.files[i]
+        let name = "filename*=UTF-8''${scope.file_name(file.name)}"
+        out.push_str("--$edge\nContent-Type: ${file.kind}\nContent-Transfer-Encoding: base64\n")
+        out.push_str("Content-Disposition: attachment; $name\n\n")
+        enclosed(mut out, file.of, file.name, one.weights[content.pictures.len() + i])?
+    }
+    if !content.files.is_empty() { out.push_str("--$edge--\n") }
+    out.into_vec()
+}
+
+/// The head of something in several parts, and the edge before the first of them.
+priv fn begins(mut out: std.bytes.Bytes, kind: str, edge: str) {
+    out.push_str("Content-Type: $kind; boundary=\"$edge\"\n\n--$edge\n")
+}
+
+priv fn heads(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content: Content) fails { scope.Refusal } {
+    let from = postal("sender", one.from)?
+    line(mut out, "From", with_name(one.name, from))
+    line(mut out, "To", "<${postal("recipient", one.row.recipient)?}>")
+    if one.row.copies is .Some(copies) && !copies.is_empty() {
+        line(mut out, "Cc", std.text.join(["<${postal("copies", copy)?}>" for copy in copies], ", "))
+    }
+    if one.row.reply_to is .Some(answers) { line(mut out, "Reply-To", "<${postal("reply_to", answers)?}>") }
+    line(mut out, "Subject", worded(one.row.subject))
+    line(mut out, "Date", scope.letter_date(one.turn.leaves))
+    line(mut out, "Message-ID", "<$letter@${from.split("@")[1]}>")
+    if !content.way_out.is_empty() {
+        line(mut out, "List-Unsubscribe", "<${content.way_out}>")
+        line(mut out, "List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+    }
+    for header in content.headers {
+        // No program reads the id of a letter in base64, so one that is not plain is left out.
+        let ids = header.name.lower() is "in-reply-to" | "references"
+        let plain = flat(header.value).split(" ").filter { word => is_word(word, "") }
+        let value = if ids { std.text.join(plain, " ") } else { worded(header.value) }
+        if !value.is_empty() { line(mut out, header.name, value) }
+    }
+    if !one.set.is_empty() {
+        line(mut out, "X-SES-CONFIGURATION-SET", one.set)
+        line(mut out, "X-SES-MESSAGE-TAGS", "letter=$letter")
+    }
+    line(mut out, "MIME-Version", "1.0")
+}
+
+/// What it says in plain words, and as a page with its pictures when it has one.
+priv fn words(mut out: std.bytes.Bytes, letter: scope.Id, one: Carried, content: Content)
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    if content.html.is_empty() { part(mut out, "plain", content.text); return }
+    // An underscore is never in base64, so no line of the letter can be taken for an edge.
+    let edge = "_$letter"
+    begins(mut out, "multipart/alternative", edge)
+    part(mut out, "plain", content.text)
+    out.push_str("--$edge\n")
+    let related = !content.pictures.is_empty()
+    if related { begins(mut out, "multipart/related; type=\"text/html\"", "${edge}_") }
+    part(mut out, "html", content.html)
+    for i in 0..content.pictures.len() {
+        let picture: view Picture = content.pictures[i]
+        let name = "${picture.cid}.${picture.kind.split("/")[1]}"
+        out.push_str("--${edge}_\nContent-Type: ${picture.kind}\nContent-Transfer-Encoding: base64\n")
+        out.push_str("Content-ID: <${picture.cid}>\nContent-Disposition: inline; filename=\"$name\"\n\n")
+        enclosed(mut out, picture.of, "The picture ${picture.cid} in it", one.weights[i])?
+    }
+    if related { out.push_str("--${edge}_--\n") }
+    out.push_str("--$edge--\n")
+}
+
+/// One header, on as many lines as it takes. It goes on to the next only between words, and nothing in the value ends
+/// it.
+priv fn line(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str("$name:")
+    let (at, first): (u64, bool) = (name.len() + 1, true)
+    for word in flat(value).split(" ") {
+        if !first && at + word.len() >= 76 {
+            out.push_byte('\n')
+            at = 0
+        }
+        out.push_str(" $word")
+        at += word.len() + 1
+        first = false
+    }
+    out.push_byte('\n')
+}
+
+/// Text on one line, with one space between words.
+priv fn flat(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(text) { out.push_byte(if c < ' ' || c == 127 { ' ' } else { c }) }
+    std.text.join(out.into_str_lossy().split(" ").filter({ word => !word.is_empty() }), " ")
+}
+
+/// Text for a header: as it is when that is plain, and else in pieces of base64.
+priv fn worded(said: str) -> str {
+    let text = flat(said)
+    if text.split(" ").all({ word => is_word(word, "") }) && !text.contains("=?") { return text }
+    // A letter of an alphabet is never cut in two.
+    let (pieces, at): (Vec<str>, u64) = ([], 0)
+    while at < text.len() {
+        let end = text.floor_char_boundary(std.num.min(at + 39, text.len()))
+        pieces.push("=?utf-8?B?${std.enc.base64_str(text[at..end], .Standard)}?=")
+        at = end
+    }
+    std.text.join(pieces, " ")
+}
+
+/// A name stands in quotes or in base64, or what somebody typed in it could be read as another address.
+priv fn with_name(name: str, address: str) -> str {
+    let plain = flat(name)
+    let said = worded(plain)
+    if plain.is_empty() { return "<$address>" }
+    if said != plain { return "$said <$address>" }
+    "\"${plain.replace("\\", "\\\\").replace("\"", "\\\"")}\" <$address>"
+}
+
+/// Words or a page. Mail has its own end of a line, also inside base64.
+priv fn part(mut out: std.bytes.Bytes, kind: str, text: str) {
+    out.push_str("Content-Type: text/$kind; charset=utf-8\nContent-Transfer-Encoding: base64\n\n")
+    in_lines(mut out, std.bytes.of_str(text.replace("\r\n", "\n").replace("\n", "\r\n")))
+}
+
+/// As many bytes as one line of base64 holds.
+priv const IN_A_LINE: u64 = 57
+
+priv fn in_lines(mut out: std.bytes.Bytes, bytes: [u8]) {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + IN_A_LINE, bytes.len())
+        out.push_str(std.enc.base64_str(bytes[at..end], .Standard))
+        out.push_byte('\n')
+        at = end
+    }
+}
+
+/// The bytes of a picture or a file, which come in parts from where they lie. With a part missing nothing goes.
+priv fn enclosed(mut out: std.bytes.Bytes, of: scope.Id, name: str, weight: u64)
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let (rest, came): (Vec<u8>, u64) = ([], 0)
+    for n in 0..scope.parts_of(weight) {
+        rest.append_move(scope.Outside.part(of, n)?)
+        let whole = rest.len() / IN_A_LINE * IN_A_LINE
+        in_lines(mut out, rest.view_of()[..whole])
+        came += whole
+        rest = std.slice.to_vec(rest.view_of()[whole..])
+    }
+    if came + rest.len() != weight { fail no("$name is not there whole.") }
+    in_lines(mut out, rest)
+}

@@ -36,9 +36,6 @@ pub service Outside {
     fn web(ask: Ask) -> Got fails { Refusal };
     /// Waits so many milliseconds for somebody who takes only so much in a second. No transaction is open here, so nobody else waits for it.
     fn rest(_milliseconds: i64) {}
-    /// Hands one message to a mail server, `smtps://user@host:465` or `smtp://host:587`, which must then offer TLS. Gives
-    /// what the server said when it took it.
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal };
     /// The bytes of a file, `PART_OF_FILE` at a time and the last time maybe less. They lie beside the database, so only
     /// what is on its way out has them. The record says how large a file is, and who may have it.
     fn part(_file: Id, _n: u64) -> Vec<u8> fails { Refusal } { fail no_place() }
@@ -57,23 +54,16 @@ pub enum Reach {
     World,
     /// Nothing leaves. What was to go waits.
     Nowhere,
-    /// A stand pretends to be all of it. `https://HOST/path` is `WEB/HOST/path` there, and all mail goes to one server.
-    Stand { web: str, mail: str },
+    /// A stand pretends to be all of it, and `https://HOST/path` is `WEB/HOST/path` there.
+    Stand { web: str },
 }
 
 /// Where a browser or this program finds an address outside.
 pub fn Reach.of(r: Reach, url: str) -> str {
-    let .Stand { web, .. } = r else { return url.clone() }
+    let .Stand { web } = r else { return url.clone() }
     if url.starts_with("$web/") { return url.clone() }
     let two = url.split_once("://") catch { NotFound => return url.clone() }
     "$web/${two.after}"
-}
-
-/// The mail server to go to instead, with the user that was meant for the real one.
-pub fn Reach.mail_of(r: Reach, server: str) -> str fails { Refusal } {
-    let .Stand { mail, .. } = r else { return server.clone() }
-    let two = mail.split_once("://") catch { NotFound => fail Refusal.new(.Unset, "This Scope was started with a stand that takes no mail.") }
-    "${two.before}://${std.text.join([escaped(server_of(server)?.user), "@"], "")}${two.after}"
 }
 
 priv fn nowhere() -> Refusal { Refusal.new(.Unset, "Nothing leaves this Scope: it was started with SCOPE_OUTSIDE=nowhere.") }
@@ -96,9 +86,6 @@ pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web } {
         Got { status: if got.whole { got.status } else { 413 }, body: got.body, headers }
     }
     fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
-    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } {
-        fail Refusal.new(.Unset, "Mail leaves here through Amazon's door for the web: https://KEY@email.REGION.amazonaws.com.")
-    }
     fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
     fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
     fn drop_file(file: Id) fails { Refusal } {
@@ -129,15 +116,14 @@ priv fn unreached(before: bool, harmless: bool) -> Refusal {
     Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.")
 }
 
-/// Everything outside is the world, unless SCOPE_OUTSIDE says `nowhere`, and then nothing leaves, or names the doors of a stand
-/// that pretends to be all of it, such as `http://127.0.0.1:40101 smtp://127.0.0.1:40103`. A copy is started with one of these.
+/// Everything outside is the world, unless SCOPE_OUTSIDE says `nowhere`, and then nothing leaves, or names the door of a
+/// stand that pretends to be all of it, such as `http://127.0.0.1:40101`. A copy is started with one of these. What else
+/// the stand is, a mail server for programs that speak to one, may stand beside it and is nothing to us.
 priv fn reach_of(said: str) -> Reach fails { Refusal } {
     if said.is_empty() { return .World }
     if said == "nowhere" { return .Nowhere }
-    let (web, mail): (str, str) = ("", "")
     for one in said.split(" ") {
-        if one.starts_with("http://") || one.starts_with("https://") { web = std.text.trim_matches(one, "/") } else { let _ = server_of(one)?; mail = one.clone() }
+        if one.starts_with("http://") || one.starts_with("https://") { return .Stand { web: std.text.trim_matches(one, "/") } }
     }
-    if web.is_empty() { fail Refusal.new(.Unset, "SCOPE_OUTSIDE is nowhere, or the address of a stand and its mail server.") }
-    .Stand { web, mail }
+    fail Refusal.new(.Unset, "SCOPE_OUTSIDE is nowhere, or the address of a stand.")
 }

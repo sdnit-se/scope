@@ -50,10 +50,15 @@ pub service Records {
     /// the rest when somebody takes it back, whatever their rights are there.
     fn following(why: str) fails { Refusal };
     /// Leaves an operation to be done as soon as this is safe, or `at` a time. The same `why` never leaves it twice. One that is not there, or
-    /// that only looks, is refused: nobody would ever do it, or hear what it said.
-    fn leave(does: str, input: str, why: str, when: Option<str>) fails { Refusal };
+    /// that only looks, is refused: nobody would ever do it, or hear what it said. `about` is the record that it is for, and it goes with that.
+    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal };
     /// Has a job tried again, or given up. One that is under way is refused.
     fn job(id: Id, again: bool) fails { Refusal };
+    /// What this operation was left to do for a record needs doing no more, also when it is under way: it has an end that somebody has proved.
+    fn over(does: str, about: Id) fails { Refusal };
+    fn came(_file: Id, _n: u64, _size: u64) fails { Refusal } {}
+    /// Lets go of what stands beside a record in a table of its own, once nobody can use it any more. History keeps no line of it.
+    fn let_go(kind: str, beside: str, id: Id) fails { Refusal };
     /// Blanks what calls of more than a week ago asked and answered, since it can name people, and makes one line of text that was
     /// saved many times within a minute.
     fn forget() fails { Refusal };
@@ -151,6 +156,13 @@ pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fa
 /// The same of what whoever has the operation done may not see, with why that does not come out, such as "Only their own are asked for.".
 pub fn known_unseen<T: Row + std.Json>(_why: str, query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, true)?)? }
 
+/// Whether whoever has it done may see this record, in the trash or out of it. What stands with it can then be asked for by `known_unseen`.
+pub fn sees(kind: str, id: Id, trashed: bool = false) -> bool needs { Records } fails { Refusal } {
+    let which = Where { field: .Some("id"), equals: .Some(.Str { value: "$id" }) }
+    let found = Records.find(Find { kind: kind.clone(), fields: .Some([]), fits: .Some(which), trashed })?
+    !found.each<One>()?.is_empty()
+}
+
 pub fn known_one<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Records } fails { Refusal } {
     let found: Vec<T> = known(query)?
     (try found.swap_remove(0)).ok()
@@ -179,7 +191,9 @@ priv fn as_kept(value: std.json.Value) -> sql.Val {
 }
 
 /// Leaves an operation to be done with this input.
-pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None) needs { Records } fails { Refusal } { Records.leave(does, std.json.encode(input), why, at)? }
+pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None, about: Option<Id> = .None) needs { Records } fails { Refusal } {
+    Records.leave(does, std.json.encode(input), why, at, about)?
+}
 
 @derive(std.Json, Row)
 priv struct Kept_of { value: str }
@@ -286,8 +300,10 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         if !at_home()?.free { fail Refusal.new(.Broken, "An operation that is open to everybody cannot act as Scope.") }
         Working.following(why)
     }
-    fn leave(does: str, input: str, why: str, when: Option<str>) fails { Refusal } { left(at_home()?, does, input, why, when)? }
+    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal } { left(at_home()?, does, input, why, when, about)? }
     fn job(id: Id, again: bool) fails { Refusal } { let _ = at_home()?; job_turned(id, again)? }
+    fn over(does: str, about: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")? }
+    fn let_go(kind: str, beside: str, id: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")? }
     fn forget() fails { Refusal } { let _ = at_home()?; calls_forgotten()?; texts_joined()? }
     fn unsay(ids: Vec<Id>, mails: Option<str>, names: Option<str>, plain: Option<str>) fails { Refusal } { let _ = at_home()?; unsaid(ids, mails, names, plain)? }
     fn sights(by: Actor) -> Vec<Sight> fails { Refusal } { let _ = at_home()?; sights(whole_shape()?, by) }
@@ -311,7 +327,6 @@ priv fn at_home() -> Work needs { Working } fails { Refusal } {
 /// What an operation reaches outside with, which it may only while it sends.
 pub layer Outside.WhenOut: Outside needs { Outside, Working } {
     fn web(ask: Ask) -> Got fails { Refusal } { on_its_way_out()?; Outside.web(ask)? }
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } { on_its_way_out()?; Outside.mail(server, password, from, to, message)? }
     fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { on_its_way_out()?; Outside.part(file, n)? }
     fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { on_its_way_out()?; Outside.keep_part(file, n, bytes)? }
     fn drop_file(file: Id) fails { Refusal } { on_its_way_out()?; Outside.drop_file(file)? }

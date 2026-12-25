@@ -1,0 +1,387 @@
+/// What Amazon says that became of letters: whether they arrived, bounced, or somebody complained. It calls a door here
+/// for each. What it could not deliver waits in a queue, where it is looked for once a night, and is taken off only
+/// when it is written down. A bounce for good or a complaint ends all mail to that address.
+namespace scope.letters
+
+priv fn reports(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.setting("reports.word", WORD, .Text)
+    b.setting("reports.queue", QUEUE, .Choices)
+    b.setting("reports.key", "The id of the key that opens them, with the key itself as the secret value", .Text)
+
+    for role in ["seller", "recruiter"] { b.right(role, "report", "see") }
+    b.kind("report", "What became of letters", single: "What became of a letter", label: "what", whose: "address")
+    b.field("what", "What", .Choice, choices: WHATS, needed: true, fixed: true, program: true)
+    b.field("letter", "Letter", .Link, to: "letter", fixed: true, program: true)
+    b.field("address", "Mail address", .Link, to: "address", fixed: true, program: true)
+    b.field("happened", "Happened", .Time, needed: true, fixed: true, program: true)
+    b.field("words", "In their words", .Text, fixed: true, program: true)
+    // Kept of one that says nothing we understand, so that somebody can look.
+    b.field("body", "All that came", .Text, closed: true, fixed: true, program: true)
+    b.index("report", "letter what")
+    b.index("report", "address")
+
+    // Most letters arrive, so of that there is one short row beside the letter and no record.
+    b.works_out("letter_delivered", "at TEXT NOT NULL", "When a letter arrived where it was to go")
+    b.more("letter")
+    b.field("delivered_at", "Delivered", .Time, formula: DELIVERED, reads: "sent_at")
+
+    b.door("POST", "/webhooks/messaging/amazon/{word}", "reports.take")
+    b.writes("reports.take", "Takes what Amazon tells of a letter.", take_report, open: .Inside)?
+    let confirms = "Tells Amazon that it may call."
+    b.sends("reports.confirm", confirms, ask_confirm, confirm, confirmed, open: .Inside, harmless: true)?
+    let fetches = "Fetches what became of letters and could not be told."
+    b.sends("reports.fetch", fetches, ask_queues, fetch, write_down, open: .Inside, every: "04:20", harmless: true)?
+    let clears = "Takes what is written down off the queue."
+    b.sends("reports.clear", clears, ask_clear, clear, cleared, open: .Inside, harmless: true)?
+}
+
+priv const DELIVERED: str = "(SELECT d.at FROM letter_delivered d WHERE d.id = t.id)"
+
+priv const CALLS: str = "…/webhooks/messaging/amazon/WORD"
+priv const WORD: str = "The word in the address that Amazon calls about letters, $CALLS, as the secret value"
+priv const A_QUEUE: str = "https://sqs.eu-north-1.amazonaws.com/111122223333/letters"
+priv const QUEUE: str = "The queues that Amazon puts reports in that it could not deliver, such as $A_QUEUE"
+
+/// `warning` is what another system said of an address before it came here.
+priv const BOUNCES: str = "bounced=Bounced for good, passing=Bounced for now, unclear=Bounced, complained=Complained"
+priv const OTHERS: str = "rejected=Refused, unrendered=Could not be made, delayed=Delayed, warning=Warning"
+priv const WHATS: str = "delivered=Arrived, $BOUNCES, sent=Taken, $OTHERS, odd=Not understood"
+
+// ── Amazon calls ──
+
+/// What stands around a report, and what comes first of all: the question whether it may call.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Wrapped {
+    @std.Json(rename: "Type", omit_empty) kind: str = "", message: str, @std.Json(omit_empty) message_id: str = "",
+    @std.Json(rename: "SubscribeURL", omit_empty) subscribe_url: str = "",
+}
+
+/// The word in the address says who calls. What it tells is written down before it is answered, and it calls again
+/// until it is.
+priv fn take_report(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let nothing = scope.Refusal.new(.Unknown, "There is nothing at this address.")
+    let secret = scope.secret_of("reports.word") catch { scope.Refusal { code: .Unset, .. } => fail nothing, _ => ? }
+    let word = scope.Vault.open(secret)?
+    if word.len() < 20 || !std.crypto.ct_eq(std.bytes.of_str(word), std.bytes.of_str(visit.names[0])) { fail nothing }
+    let body = std.text.from_utf8_lossy(visit.bytes())
+    let one: Wrapped = std.json.decode(body) catch { e => fail no("The report cannot be read: ${e.format()}.") }
+    scope.Records.acting("reports")?
+    if one.kind == "SubscriptionConfirmation" {
+        scope.later("reports.confirm", Confirm { url: one.subscribe_url.clone() }, "reports.confirm ${one.message_id}")?
+    } else { told(one.message, one.message_id)? }
+    scope.Page { status: 200 }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Confirm { pub url: str }
+
+/// It goes to Amazon and to nobody else, whatever the letter says.
+priv fn ask_confirm(ask: Confirm) -> Confirm needs { scope.Records } fails { scope.Refusal } {
+    let host = ask.url.split("/").get(2) ?? ""
+    let theirs = ask.url.starts_with("https://sns.") && host.ends_with(".amazonaws.com")
+    if !theirs { fail no("That is no address of Amazon's.") }
+    Confirm { url: scope.Records.abroad(ask.url) }
+}
+
+priv fn confirm(ask: Confirm) -> scope.Nothing needs { scope.Outside } fails { scope.Refusal } {
+    let got = scope.Outside.web(scope.Ask.get(ask.url))?
+    if !got.good() { fail scope.Refusal.new(.Busy, "Amazon answers ${got.status} when it is told that it may call.") }
+    scope.Nothing {}
+}
+
+priv fn confirmed(_ask: Confirm, _went: scope.Nothing) -> scope.Nothing { scope.Nothing {} }
+
+// ── What a report says ──
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Event {
+    event_type: str, mail: MailSaid, delivery: Option<Happened> = .None, bounce: Option<Happened> = .None,
+    complaint: Option<Happened> = .None, delivery_delay: Option<Happened> = .None, reject: Option<Happened> = .None,
+    failure: Option<Happened> = .None,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct MailSaid { message_id: str, timestamp: str, destination: Vec<str> = [], tags: Tags = Tags {} }
+
+/// A letter of the program before this one is called `intentId`, and came along with that id.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Tags { letter: Vec<str> = [], intent_id: Vec<str> = [] }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Happened {
+    timestamp: Option<str> = .None, feedback_id: str = "", bounce_type: str = "", bounce_sub_type: str = "",
+    reason: str = "", error_message: str = "", smtp_response: str = "", recipients: Vec<str> = [],
+    bounced_recipients: Vec<Hit> = [], complained_recipients: Vec<Hit> = [], delayed_recipients: Vec<Hit> = [],
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Hit { email_address: str, diagnostic_code: str = "" }
+
+/// Writes down what a report says. One that says nothing we understand is set aside, and somebody is told.
+priv fn told(body: str, id: str) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    // Amazon says this once in plain words, when the reports are switched on.
+    if body.starts_with("Successfully validated SNS topic") { return }
+    let went = try heard_of(body)
+    if went is .Err(e) { if e.code is .Invalid | .Unknown { set_aside(body, id, e.sentence)? } else { fail e.clone() } }
+}
+
+priv fn heard_of(body: str) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let event: Event = std.json.decode(body) catch { e => fail no("It cannot be read: ${e.format()}.") }
+    let tags: view Tags = event.mail.tags
+    let tag = (if tags.letter.is_empty() { tags.intent_id.get_cloned(0) } else { tags.letter.get_cloned(0) }) ?? ""
+    let id = scope.Id.parse(tag) catch { _ => fail no("It does not say which letter it is about.") }
+    let left = sql"handed_at IS NOT NULL OR sent_at IS NOT NULL"
+    let asks = sql"SELECT id, recipient, $left AS left FROM letter_all WHERE id = $id"
+    let found: Option<Went> = scope.known_one(asks)?
+    let letter = found ?? fail scope.Refusal.new(.Unknown, "It is about a letter that is not here.")
+    if !letter.left { fail no("It is about a letter that never left.") }
+    // It proves that the letter left, also when nobody had heard that.
+    arrived(letter.id, "Amazon has reported on it.", event.mail.message_id)?
+    let (what, said) = event.says()?
+    if what == "delivered" { return delivered(letter, said, event.mail)? }
+    if what == "sent" { return }
+    for (to, words) in said.hits(event.mail) { reported(letter, what, said, event.mail, to, words)? }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Went { id: scope.Id, recipient: str, left: bool }
+
+priv fn Event.says(e: Event) -> (str, Happened) fails { scope.Refusal } {
+    let none = Happened {}
+    match e.event_type {
+        "Send" => ("sent", none),
+        "Delivery" => ("delivered", (e.delivery ?? none).clone()),
+        "Bounce" => {
+            let it = (e.bounce ?? none).clone()
+            (match it.bounce_type { "Permanent" => "bounced", "Transient" => "passing", _ => "unclear" }, it)
+        },
+        "Complaint" => ("complained", (e.complaint ?? none).clone()),
+        "Reject" => ("rejected", (e.reject ?? none).clone()),
+        "Rendering Failure" => ("unrendered", (e.failure ?? none).clone()),
+        "DeliveryDelay" => ("delayed", (e.delivery_delay ?? none).clone()),
+        other => fail no("It says ${scope.shortly(other)}, which is nothing that we know."),
+    }
+}
+
+/// Whom it is about, each with the words of their mail server.
+priv fn Happened.hits(h: Happened, mail: MailSaid) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let hits = h.bounced_recipients.clone()
+    hits.append_cloned(h.complained_recipients)
+    hits.append_cloned(h.delayed_recipients)
+    for hit in hits { out.push((bare(hit.email_address), hit.diagnostic_code.clone())) }
+    let rest = if h.recipients.is_empty() && out.is_empty() { mail.destination.clone() } else { h.recipients.clone() }
+    for to in rest { out.push((bare(to), h.smtp_response.clone())) }
+    out
+}
+
+/// `Example <hello@example.com>` without the name.
+priv fn bare(address: str) -> str {
+    let two = address.split_once("<") catch { NotFound => return address.clone() }
+    std.text.trim_matches(two.after.trim(), ">").clone()
+}
+
+/// A hidden copy to ourselves arrives too, and that says nothing of whoever the letter was for.
+priv fn delivered(letter: Went, said: Happened, mail: MailSaid) needs { scope.Records } fails { scope.Refusal } {
+    let whom = postal("recipient", letter.recipient)?
+    if !said.hits(mail).any({ one => (postal("recipient", one.0) ?? "") == whom }) { return }
+    let found: Option<Inside> = scope.known_one(sql"SELECT id FROM letter_all WHERE id = ${letter.id}")?
+    let .Some(there) = found else { return }
+    scope.Records.keep("letter_delivered", ["id", "at"], [[sql.int(there.id), sql.text(moment_said(said, mail))]])?
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Inside { id: i64 }
+
+priv fn moment_said(said: Happened, mail: MailSaid) -> str needs { scope.Records } {
+    scope.moment_of(said.timestamp ?? mail.timestamp) ?? scope.moment()
+}
+
+/// The same is told more than once, and has the same id each time.
+priv fn reported(letter: Went, what: str, said: Happened, mail: MailSaid, to: str, words: str)
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let email = scope.mail_address(to) ?? return
+    let address = scope.audience.address_of([email])?[0]
+    let happened = said.timestamp ?? mail.timestamp
+    let id = scope.Records.id_for("report:${mail.message_id}:$what:${said.feedback_id}:$happened:$address")?
+    if is_there(id)? { return }
+    let parts: Vec<str> = [said.bounce_sub_type.clone(), said.reason.clone(), said.error_message.clone(), words.clone()]
+    let all = scope.shortly(std.text.join(parts.filter({ one => !one.is_empty() }), ": "), scope.SERVERS_WORDS)
+    let _ = scope.Records.put([scope.Change.make("report", id, [
+        scope.to("what", what), scope.to("letter", letter.id), scope.to("address", address),
+        scope.to("happened", happened), scope.to("words", all),
+    ])])?
+    if what is "bounced" | "complained" { scope.audience.stop(address, what, happened)? }
+}
+
+priv fn is_there(report: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<scope.One> = scope.known_one(sql"SELECT id FROM report_all WHERE id = $report")?
+    found.is_some()
+}
+
+priv fn set_aside(body: str, id: str, why: str) needs { scope.Records } fails { scope.Refusal } {
+    let report = scope.Records.id_for("report:$id")?
+    if is_there(report)? { return }
+    let kept = body[..body.floor_char_boundary(std.num.min(body.len(), 9_000))].clone()
+    let _ = scope.Records.put([scope.Change.make("report", report, [
+        scope.to("what", "odd"), scope.to("happened", scope.moment()), scope.to("words", why), scope.to("body", kept),
+    ])])?
+    // Whoever turned mailings on last is the one who minds them.
+    let who: Option<scope.One> = scope.known_one(sql"""
+        SELECT m.id FROM setting s JOIN change c ON c.record = s.id JOIN act a ON a.id = c.act
+        JOIN member m ON m.id = a.by
+        WHERE lower(s.name) IN ('mailings', 'reports.queue', 'reports.word') AND m.left_at IS NULL
+        ORDER BY s.name, c.id DESC LIMIT 1
+        """)?
+    let .Some(member) = who else { return }
+    let title = "Look at a report from the mail server that nobody understands"
+    let _ = scope.Records.put([scope.Change.make("task", scope.Records.fresh()?, [
+        scope.to("title", title), scope.to("body", "$why report/$report"), scope.to("owner", member.id),
+        scope.to("due", scope.moment()), scope.to("state", "todo"),
+    ])])?
+}
+
+// ── Whether anybody is told ──
+
+@derive(std.Json, scope.Row)
+priv struct Lately { sent: bool, told: bool }
+
+/// Whether Amazon tells what becomes of letters, or nobody is meant to hear it. It does not when none of the last three
+/// that left has been told of within five minutes. Whoever writes to many waits then, since nobody would hear who must
+/// not have another.
+pub fn hears() -> bool needs { scope.Records } fails { scope.Refusal } {
+    let asks = sql"SELECT id FROM setting WHERE lower(name) = 'reports.word' AND secret IS NOT NULL"
+    let word: Option<scope.One> = scope.known_one(asks)?
+    if word is .None { return true }
+    let then = scope.acts_until(scope.moment_after(scope.moment(), "-5 minutes"))
+    let last: Vec<Lately> = scope.known(sql"""
+        SELECT l.sent_at IS NOT NULL AS sent, EXISTS (SELECT 1 FROM letter_delivered d WHERE d.id = l.id)
+          OR EXISTS (SELECT 1 FROM report_all x WHERE x.letter = l.id) AS told
+        FROM (SELECT id FROM record WHERE kind = 'letter' AND changed <= $then ORDER BY changed DESC LIMIT 3) r
+        JOIN letter_all l ON l.id = r.id
+        """)?
+    let sent = last.filter { one => one.sent }
+    sent.is_empty() || sent.any({ one => one.told })
+}
+
+// ── What could not be delivered ──
+
+@derive(std.Json)
+priv struct Queues { urls: Vec<str>, key: str, secret: scope.Secret, stamp: str }
+
+priv fn queues() -> Queues needs { scope.Records } fails { scope.Refusal } {
+    let (urls, key): (Vec<str>, str) = (scope.setting("reports.queue")?, scope.setting("reports.key")?)
+    Queues { urls, key, secret: scope.secret_of("reports.key")?, stamp: scope.amazon_stamp(scope.moment()) }
+}
+
+priv fn ask_queues(_ask: scope.Nothing) -> Queues needs { scope.Records } fails { scope.Refusal } { queues()? }
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Receipt { pub queue: str, pub receipt: str }
+
+@derive(std.Json)
+priv struct Fetched { came: Vec<Came>, more: bool }
+
+@derive(std.Json)
+priv struct Came { queue: str, receipt: str, id: str, body: str }
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Batch { messages: Vec<Message> = [] }
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Message { message_id: str, receipt_handle: str, body: str }
+
+/// How often it asks in one round. Each time gives ten at most.
+priv const ROUNDS: u64 = 30
+
+priv fn fetch(ask: Queues) -> Fetched needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let (came, seen, more): (Vec<Came>, Set<str>, bool) = ([], Set.new(), false)
+    let how = "\"MaxNumberOfMessages\":10,\"WaitTimeSeconds\":0,\"VisibilityTimeout\":300"
+    for url in ask.urls {
+        for round in 0..ROUNDS {
+            let text = queue_says(ask, url, "ReceiveMessage", how)?
+            let batch: Batch = std.json.decode(if text.trim().is_empty() { "{}" } else { text }) catch {
+                _ => fail scope.Refusal.new(.Busy, "The queue gave an answer that cannot be read."),
+            }
+            let new = batch.messages.filter { one => !seen.contains(one.message_id) }
+            if new.is_empty() { break }
+            for one in new {
+                let (id, receipt, body) = (one.message_id.clone(), one.receipt_handle.clone(), one.body.clone())
+                let _ = seen.insert(id.clone())
+                came.push(Came { queue: url.clone(), receipt, id, body })
+            }
+            more = more || round + 1 == ROUNDS
+        }
+    }
+    Fetched { came, more }
+}
+
+/// Asks a queue something.
+priv fn queue_says(ask: Queues, url: str, what: str, more: str) -> str
+    needs { scope.Outside, scope.Vault } fails { scope.Refusal }
+{
+    let host = url.split("/").get(2) ?? ""
+    if !host.starts_with("sqs.") || host.split(".").len() < 3 { fail no("$url is not the address of a queue.") }
+    let body = std.bytes.of_str("{\"QueueUrl\":${std.json.encode(url)},$more}")
+    let target: Vec<scope.Header> = [scope.Header { name: "x-amz-target", value: "AmazonSQS.$what" }]
+    let question = scope.Ask.post("https://$host/", "application/x-amz-json-1.0", move body, target)
+    let key = scope.AmazonKey { id: ask.key.clone(), secret: scope.Vault.open(ask.secret)?, stamp: ask.stamp.clone() }
+    let got = scope.Outside.web(scope.Ask { harmless: true, ..scope.signed(question, "sqs", key)? })?
+    let said = std.text.from_utf8_lossy(got.body)
+    if !got.good() { fail scope.Refusal.new(.Busy, "The queue said no: ${scope.shortly(said)}") }
+    said
+}
+
+/// Writes down all that came, and only then has it taken off the queue.
+priv fn write_down(_ask: Queues, got: Fetched) -> scope.Touched
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    if got.came.is_empty() { return scope.Touched { touched: 0 } }
+    scope.Records.acting("reports")?
+    for one in got.came {
+        // What could not be delivered has its envelope around it, and what was put here at once may have none.
+        let inner = try std.json.decode<Wrapped>(one.body)
+        let (body, id) = (one.body.clone(), one.id.clone())
+        if inner is .Ok(it) { body = it.message.clone(); if !it.message_id.is_empty() { id = it.message_id.clone() } }
+        told(body, id)?
+    }
+    let taken = [Receipt { queue: one.queue.clone(), receipt: one.receipt.clone() } for one in got.came]
+    for i in 0..(taken.len() + 49) / 50 {
+        let receipts = taken.slice(i * 50, std.num.min((i + 1) * 50, taken.len()))
+        scope.later("reports.clear", ClearReports { receipts }, "reports.clear ${scope.Records.fresh()?}")?
+    }
+    if got.more { scope.later("reports.fetch", scope.Nothing {}, "reports.fetch ${scope.Records.fresh()?}")? }
+    scope.Touched { touched: got.came.len() }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct ClearReports { pub receipts: Vec<Receipt> }
+
+@derive(std.Json)
+priv struct Clear { with: Queues, receipts: Vec<Receipt> }
+
+priv fn ask_clear(ask: ClearReports) -> Clear needs { scope.Records } fails { scope.Refusal } {
+    Clear { with: queues()?, receipts: ask.receipts.clone() }
+}
+
+/// One that stays there comes again, and is known by its id.
+priv fn clear(ask: Clear) -> scope.Nothing needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    for one in ask.receipts {
+        let _ = queue_says(ask.with, one.queue, "DeleteMessage", "\"ReceiptHandle\":${std.json.encode(one.receipt)}")?
+    }
+    scope.Nothing {}
+}
+
+priv fn cleared(_ask: Clear, _went: scope.Nothing) -> scope.Nothing { scope.Nothing {} }
