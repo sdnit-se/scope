@@ -1,7 +1,7 @@
 /// The search of everything, and the words that it finds by.
 ///
 /// The table `search` has a row for each record that can be found, with the record's number, and says which words stand in which column of it. No text is kept there and no
-/// order of words, so it takes a quarter of the room of the texts. `name` is what somebody, a company or a deal is called, and once more run together, so that whoever writes "hm" finds H&M.
+/// order of words, so it takes half the room of the texts. `name` is what somebody, a company or a deal is called, and once more run together, so that whoever writes "hm" finds H&M.
 /// `title` is what other records are called, after what they say. `reach` has addresses, numbers and names on the web, `more` the other short texts of what has a name and `short` those of
 /// what has none. `company` and `person` are what the company or the person is called that a record leads to, for whoever may see that. `marked` has what else not everybody may find by: the
 /// words of a field that is closed or turned off, with the mark of the field before each of them, so that whoever looks asks only for those of fields that they see.
@@ -117,6 +117,8 @@ priv fn marked_by(kind: str, field: str) -> str { "m${std.hash.fnv1a("$kind.$fie
 /// kinds in which a name that nearly fits is looked for.
 pub struct Finder { kinds: Vec<str>, called: str = "", open: str = "", closed: Vec<str> = [], reach: Vec<str> = [], leads: str = "", near: Vec<str> = [] }
 
+priv const MOST_FINDERS: u64 = 32
+
 priv fn finder(by: Actor, only: Option<Vec<str>>) -> Finder needs { Db } fails { Refusal } {
     let (who, key) = (introduced(by)?, std.text.join(only ?? ["*"], " "))
     let out: Option<Finder> = .None
@@ -124,7 +126,11 @@ priv fn finder(by: Actor, only: Option<Vec<str>>) -> Finder needs { Db } fails {
     if out is .Some(known) { return known.clone() }
     let new = Finder { kinds: [] }
     Db.look({ k => { if k.callers.get_view(who) is .Some(c) { new = finder_of(k.now(), c, only) } } })
-    Db.keep({ mut k => { let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => c.finders.insert(key.clone(), new.clone()) }) } })
+    Db.keep({ mut k => { let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => {
+        // A screen asks for the same kinds each time, and an agent may ask for any.
+        if c.finders.len() >= MOST_FINDERS { c.finders = Map.new() }
+        c.finders.insert(key.clone(), new.clone())
+    } }) } })
     new
 }
 
@@ -188,8 +194,11 @@ priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } 
     let sought = meant_by(web ?? ask.words, country_here()?)
     if sought.is_empty() || who.kinds.is_empty() { return Hits { hits: [] } }
     let answer = Answered { hits: [], known: Set.new(), limit: std.num.min(ask.limit ?? 20, 200) }
-    let run = std.text.join([one.forms[0].clone() for one in sought], "")
-    let asked = Asked { sought: sought.clone(), run, lately: if ask.lately is .Some(ids) && !ids.is_empty() { decoded(Db.ask(sql"SELECT json_group_array(coalesce(r.id, 0)) FROM json_each(${std.json.encode(ids)}) j LEFT JOIN record r ON r.uid = j.value")?)? } else { [] }, web: web.is_some() }
+    let lately: Vec<i64> = []
+    if ask.lately is .Some(ids) && !ids.is_empty() {
+        lately = decoded(Db.ask(sql"SELECT json_group_array(coalesce(r.id, 0)) FROM json_each(${std.json.encode(ids)}) j LEFT JOIN record r ON r.uid = j.value")?)?
+    }
+    let asked = Asked { sought: sought.clone(), run: std.text.join([one.forms[0].clone() for one in sought], ""), lately, web: web.is_some() }
     let digits = std.bytes.of_str(ask.words).filter({ c => std.text.is_ascii_digit(c) }).len()
 
     if web.is_some() || ask.words.contains("@") || digits > 6 { let _ = answer.takes(having(who, sought, Within { columns: "reach", marks: who.reach.clone() })?, { one => order_of(one, asked) }) }
@@ -214,7 +223,9 @@ priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } 
     if !reached && !(ask.whole ?? false) && sought.len() is 2 | 3 | 4 | 5 && !answer.is_full() {
         // Of two words each may be the one that was right, and of more all but one. What says nothing is left out first.
         let less: Vec<Vec<Meant>> = []
-        if sought.len() > 2 && telling.len() < sought.len() { less.push(telling.clone()) } else { for i in 0..sought.len() { less.push(sought.clone()); let _ = try less[i].remove(i) } }
+        if sought.len() > 2 && telling.len() < sought.len() { less.push(telling.clone()) } else {
+            for i in 0..sought.len() { less.push([sought[j].clone() for j in 0..sought.len() if j != i]) }
+        }
         for columns in ["name reach more${who.leads}", "title reach short"] {
             let some: Vec<Candidate> = []
             for words in less { if !words.is_empty() { some.append_move(having(who, words, Within { columns: columns.clone(), marks: who.closed.clone() }, FEW)?) } }
