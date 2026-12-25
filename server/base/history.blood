@@ -31,6 +31,8 @@ priv struct Stretch {
     on: Option<Vec<sql.Query>> = .None,
     /// By these acts.
     acts: Option<Vec<i64>> = .None,
+    /// Which record `on` begins with, since one that is erased has no number any more.
+    gone: Option<Id> = .None,
 }
 
 /// What was written, in the order that it was: `id`, `record`, and `was` of a line, which a record that was made has none of, since its own number says when and by whom.
@@ -100,13 +102,38 @@ priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = fals
             told.insert(record.to_u64(), (.None, .Some(now.finish())))
         }
     }
-    let out: Vec<Told> = []
+    let out = erasures(by, which, limit, newest)?
     for one in found {
         let (was, now) = told.lookup(one.n) ?? continue
         out.push(Told { n: one.n, at: one.at.clone(), kind: one.kind.clone(), id: one.id, call: if one.call is .Some(id) { .Some(uuid(id)?) } else { .None }, who: one.who.clone(), via: one.via.clone(), rule: one.rule.clone(), was, now })
     }
+    out.sort_by_key({ one => if newest { 0 - one.n.to_i64() } else { one.n.to_i64() } })
+    if out.len() > limit { out.slice(0, limit) } else { out }
+}
+
+@derive(std.Json, Row)
+priv struct AnErasure { n: u64, at: str, kind: str, uid: str, call: Option<str>, who: Option<str>, via: Option<str>, rule: Option<str> }
+
+/// What was erased: only that there was something, of a kind that `by` sees. Where rows are somebody's own nobody can tell any more whose it was, so nothing is said.
+priv fn erasures(by: Actor, s: Stretch, limit: u64, newest: bool) -> Vec<Told> needs { Db } fails { Refusal } {
+    let tests: Vec<sql.Query> = [sql"e.id > ${s.after}"]
+    if s.before is .Some(n) { tests.push(sql"e.id < $n") }
+    if s.acts is .Some(some) { tests.push(sql"e.id / $ROOM IN ${numbers(some)}") }
+    if s.on.is_some() { tests.push(if s.gone is .Some(id) { sql"e.uid = ${"$id"}" } else { sql"false" }) }
+    let out: Vec<Told> = []
+    for one in rows<AnErasure>(sql"""
+        SELECT e.id AS n, a.at, e.kind, e.uid, coalesce(f.uid, a.uid) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule
+        FROM erased e JOIN act a ON a.id = e.id / $ROOM LEFT JOIN act f ON f.id = a.call WHERE ${sql.and_all(tests)} ORDER BY e.id ${sql.frag(if newest { "DESC" } else { "ASC" })} LIMIT $limit
+        """)? {
+        let seen = shapes(by, one.kind)?
+        if seen.is_empty() || seen[0].guarded != "true" { continue }
+        out.push(Told { n: one.n, at: one.at.clone(), kind: one.kind.clone(), id: uuid(one.uid)?, call: if one.call is .Some(id) { .Some(uuid(id)?) } else { .None }, who: one.who.clone(), via: one.via.clone(), rule: one.rule.clone(), was: .None, now: .Some(is_erased()) })
+    }
     out
 }
+
+/// What stands in the place of everything that a record was.
+priv fn is_erased() -> std.json.Value { std.json.decode("{\"erased\":true}") ?? .Null }
 
 @derive(std.Json, Row)
 priv struct Before { n: u64, was: std.json.Value }
@@ -159,7 +186,7 @@ priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusa
         }
         on = .Some(others)
     }
-    lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on }, 1_000, ask.before.is_some())?
+    lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on, gone: ask.record }, 1_000, ask.before.is_some())?
 }
 
 @derive(std.Json, Row)

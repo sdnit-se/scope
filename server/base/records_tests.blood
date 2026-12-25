@@ -381,6 +381,34 @@ test "a figure is hidden with anything it is worked out from" {
     }
 }
 
+test "that something was erased is told to whoever sees its kind, and what a list was emptied of is an empty list" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga, nils) = (hired("Sven", ["seller"])?, olga()?, hired("Nils", ["nothing"])?)
+            let (deal, person, mark) = (new_id(), new_id(), new_id())
+            let _ = tried(sven, "change", these_changes([
+                Change.make("deal", deal, [to("name", "Boats")]), Change.make("person", person, [to("given", "Åsa"), to("more_emails", worded_list("asa@example.test"))]), Change.make("mark", mark, [to("member", sven.member), to("what", "deal:1"), to("until", "2099-01-01T00:00:00Z")]),
+            ]))?
+            let before = at(tried(sven, "changes", Since { record: .Some(deal) })?, "changes.0.n")
+            let _ = tried(Actor.scope(), "erase", Erase { id: mark })?
+            let said = called(olga, "erase", Erase { id: deal })?
+            assert at(said, "changes.*.kind") == "deal" && at(said, "changes.*.now") == "{\"erased\":true}"
+            let since = json_of("{\"after\":$before}")
+            for (by, ask) in [(sven.clone(), since.clone()), (olga.clone(), since.clone()), (sven.clone(), json_of("{\"record\":\"$deal\"}"))] {
+                let told = value_at(tried(by, "changes", ask)?, "changes")
+                assert at(told, "*.id").ends_with("$deal") && at(told, "*.now").ends_with("{\"erased\":true}") && at(told, "*.who").ends_with("Olga")
+                // Nobody can tell any more whose a mark was.
+                assert !at(told, "*.id").contains("$mark")
+            }
+            assert at(tried(nils, "changes", since)?, "changes") == "[]"
+            // Whoever filters takes an emptied list and one that was never filled in for the same.
+            let _ = tried(sven, "change", these_changes([Change.to("person", person, [to("more_emails", worded_list(""))]), Change.make("person", new_id(), [to("given", "Bo")])]))?
+            assert at(tried(sven, "find", asking("person", r#"{"fields":["more_emails"],"order":["-given"],"where":{"field":"more_emails","empty":true}}"#))?, "rows.*.more_emails") == "[]|null"
+            assert at(tried(sven, "total", asking("person", r#"{"by":"more_emails"}"#))?, "groups") == r#"[{"key":null,"count":2}]"#
+        }
+    }
+}
+
 test "a private row is nobody else's, in a list, by its link, in search and in history" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

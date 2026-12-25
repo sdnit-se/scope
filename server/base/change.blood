@@ -120,8 +120,7 @@ priv fn put_in(field: Field, value: str) -> Vec<(str, sql.Query)> fails { Refusa
     match field.holds {
         .Money => { let money: Money = decoded(value)?; [(name, sql"${hundredths(money.amount.text)}"), ("${field.name}_in", sql"${money.currency}")] },
         .Link | .Any => [(name, sql"${uuid(decoded(value)?)?}")],
-        .Data => [(name, sql"$value")],
-        .Choices | .Emails | .Phones => [(name, sql"${if value == "[]" { sql"NULL" } else { sql"$value" }}")],
+        .Data | .Choices | .Emails | .Phones => [(name, sql"$value")],
         .Flag => [(name, sql"${value == "true"}")],
         .Number => [(name, sql"json_extract($value, '$$')")],
         _ => [(name, sql"${decoded<str>(value)?}")],
@@ -448,13 +447,14 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         if is_of_shape(kind) { touched_shape = true }
         let whole = shape_of(kind)?
         let was: std.json.Value = decoded(json_of_row(whole, [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()], id)?)?
-        let _ = Db.ask(sql"INSERT INTO erased (uid, kind, act) VALUES (${"$id"}, $kind, ${act.id}) ON CONFLICT (uid) DO NOTHING")?
+        let n = next_number(act)?
+        let _ = Db.ask(sql"INSERT INTO erased (id, uid, kind) VALUES ($n, ${"$id"}, $kind) ON CONFLICT (uid) DO NOTHING")?
         // What was asked and answered names it too, and what was still to be done about it is not done. The call's act stays, so nothing is done twice.
         let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM (SELECT act FROM change WHERE record = $id UNION SELECT made FROM record WHERE id = $id) x JOIN act a ON a.id = x.act)")?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.send' AND instr(input, ${"$id"}) > 0")?
         gone.push(decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?)
         names_changed(kind)
-        Working.wrote(Done { n: 0, kind, record: id, was: .Some(was), now: .Some(std.json.decode("{\"erased\":true}") ?? .Null), rule: w.rule.clone() })
+        Working.wrote(Done { n: n.to_u64(), kind, record: id, was: .Some(was), now: .Some(is_erased()), rule: w.rule.clone() })
     }
     // All at once, since they may lead to one another in any way, and links are looked at when a statement ends.
     let _ = Db.ask(sql"DELETE FROM record WHERE id IN ${these(all)}")?
