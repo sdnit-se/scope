@@ -5,7 +5,7 @@ import door from "./door.js"
 import * as real from "./real.js"
 
 const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, questions: {} })
-let bill = {}, files = { a: 0, b: 0 }, logged = 0, alarms = 0, begun = 0
+let bill = {}, files = { a: 0, b: 0 }, logged = 0, alarms = 0, begun = 0, memory = 0
 
 /** What a line of the log says that was done. The program says it when it ends a call or a job, whichever it was. */
 let said = []
@@ -35,6 +35,7 @@ export class Company extends real.Company {
     this.open = []; said = []
     try { return await does() } finally {
       const one = bill[said[0] ?? name] ??= none()
+      memory = this.scope?.door.memory.buffer.byteLength ?? memory
       one.calls++
       for (const [text, cursor] of this.open) {
         const its = one.questions[text] ??= { times: 0, read: 0, written: 0 }
@@ -67,7 +68,7 @@ const poured = (bucket) => bucket && new Proxy(bucket, { get: (it, name) => (...
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
-      const now = { bill, files, logged, alarms, begun }
+      const now = { bill, files, logged, alarms, begun, memory }
       if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).searchParams.has("tried") ? "tried" : "laid"](await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
       if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = alarms = begun = 0 }
       return Response.json(now)

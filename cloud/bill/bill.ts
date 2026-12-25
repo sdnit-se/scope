@@ -22,7 +22,7 @@ const AWAKE = 0.05
 export const FILES = { a: { free: 1_000_000, more: 4.5 }, b: { free: 10_000_000, more: 0.36 } }
 
 export interface Counted { calls: number; read: number; written: number; asked: number; questions: Record<string, { times: number; read: number; written: number }> }
-export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; alarms: number; begun: number }
+export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; alarms: number; begun: number; memory?: number }
 
 /** Cloudflare counts begun millions as whole ones. */
 const dearer = (used: number, { paid, more }: { paid: number; more: number }) => Math.ceil(Math.max(0, used - paid) / 1e6) * more

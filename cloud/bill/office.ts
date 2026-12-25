@@ -50,4 +50,7 @@ try {
   await Bun.write(out.replace(".json", "-begun.json"), JSON.stringify(begun))
   console.log(`${asked} questions of the day asked.${left.length ? ` Not there yet: ${left.join(", ")}.` : ""}`)
   for (const [why, n] of refused) console.log(`  ${n} times refused: ${why}`)
+  for (const line of new Set(it.log().split("\n").filter((one) => /"level":"(error|warn)"/.test(one)))) console.log(`  the log: ${line.slice(0, 700)}`)
+  // Nothing that is only not there yet is `broken`, and an instance that answers a thousand calls has to answer the next one too.
+  if ([...refused.keys()].some((why) => why.includes('"broken"'))) { console.log("Something broke off."); process.exitCode = 1 }
 } finally { await it.ends() }
