@@ -136,6 +136,30 @@ test "while one is in hand nobody is woken for those that wait for it, and whoev
     }
 }
 
+/// Whether somebody is woken at once.
+priv fn rings_at_once() -> bool needs { Db } fails { Refusal } { as_a_call({ => try next_due() })? is .Some(at) && at <= micros_of(Db.now()) / 1_000 + 1 }
+
+test "whatever somebody is woken for is taken, also what this release does not know and what may not leave" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let shut = working_book("", .Nowhere)?
+            for does in ["no.such.thing", "gmail.end"] {
+                let _ = Db.ask(sql"INSERT INTO job (uid, does, input, due) VALUES (${"${id_of(does)}"}, $does, '', '2026-01-01T00:00:00.000000Z')")?
+            }
+            let _ = Db.ask(sql"UPDATE job SET due = '2026-01-01T00:00:00.000000Z' WHERE every = 'reports.fetch'")?
+            assert rings_at_once()? && due_one(shut) && due_one(shut) && due_one(shut) && !due_one(shut) && !rings_at_once()?
+            // One that is not known is tried later and later, since the release that comes next may know it.
+            assert trouble_of("no.such.thing")? == "There is nothing called no.such.thing to do." && states()? == "waiting 1, stopped 1"
+            assert trouble_of("gmail.end")? == nowhere().sentence
+            // A round has its next time, and nobody hears of it.
+            assert Db.ask(sql"SELECT due > :now AND trouble IS NULL FROM job WHERE every = 'reports.fetch'")? == "1"
+            // Once things may leave, somebody has it done again.
+            let _ = tried(olga()?, "job.again", ThisJob { job: id_of("gmail.end") })?
+            assert rings_at_once()? && worked_off()? == 1 && trouble_of("gmail.end")? != nowhere().sentence
+        }
+    }
+}
+
 test "repeated work has one round ahead of it, each with an id of its own, also after one that failed" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
