@@ -48,7 +48,7 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, objec
       EACH: limit(1, 3_000),
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
-      ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, text(value)])),
+      SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, text(value)])),
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },

@@ -28,7 +28,7 @@ export default {
 
 const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = request.headers.get("cf-connecting-ip") ?? ""
-  if (url.protocol === "http:" && env.ADDRESS?.startsWith("https:")) return Response.redirect(`${env.ADDRESS}${url.pathname}${url.search}`, 308)
+  if (url.protocol === "http:" && env.SCOPE_ADDRESS?.startsWith("https:")) return Response.redirect(`${env.SCOPE_ADDRESS}${url.pathname}${url.search}`, 308)
   if (env.GATE && !(await opened(url, request, env))) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (url.pathname === "/hands" && request.method === "POST") return by_hand(request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
@@ -204,7 +204,7 @@ const missing = async (url, request, env) => {
   if (url.pathname.startsWith("/assets/") && !request.headers.has(`${OURS}again`))
     for (const wait of [500, 1500, 3000]) {
       await scheduler.wait(wait)
-      const there = await fetch(`${env.ADDRESS}${url.pathname}`, { headers: { [`${OURS}again`]: "1" } }).catch(() => undefined)
+      const there = await fetch(`${env.SCOPE_ADDRESS}${url.pathname}`, { headers: { [`${OURS}again`]: "1" } }).catch(() => undefined)
       if (there?.ok) return there
       await there?.body?.cancel()
     }

@@ -17,7 +17,7 @@ priv const GROUP: u64 = 30
 pub struct Place { pub table: u64 = 0, pub after: i64 = -9_000_000_000_000_000_000, pub rows: u64 = ROWS, pub counted: u64 = 0, pub counts: Vec<u64> = [] }
 
 @derive(std.Json)
-priv struct Table { name: str, sql: str, columns: Vec<Column> }
+priv struct Table { name: str, sql: str, by: str = "", columns: Vec<Column> }
 
 /// `loose` when its values can be bytes, which JSON does not know.
 @derive(std.Json)
@@ -51,12 +51,17 @@ priv const COLUMNS: str = """
       FROM (SELECT name, upper(type) AS type FROM pragma_table_xinfo(?) WHERE hidden = 0 ORDER BY cid)
     """
 
+priv const KEY: str = """
+    SELECT group_concat('"' || replace(name, '"', '""') || '"', ', ' ORDER BY pk) FROM pragma_table_xinfo(?) WHERE pk > 0
+    """
+
 priv fn tables() -> First needs { host.Database } fails { host.Refused } {
     let all: Vec<Table> = []
     for name in read<Vec<str>>(said(TABLES, [])?)? {
         let made = said("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", [sql.text(name)])?
-        if made.upper().contains("WITHOUT ROWID") { fail host.Refused { why: .Wrong, said: "$name has no number for each row, and copies go by that" } }
-        all.push(Table { name: name.clone(), sql: made, columns: read(said(COLUMNS, [sql.text(name)])?)? })
+        // A table that has no number for each row goes by its key, a page after the other.
+        let by = if made.upper().contains("WITHOUT ROWID") { said(KEY, [sql.text(name)])? } else { "" }
+        all.push(Table { name: name.clone(), sql: made, by, columns: read(said(COLUMNS, [sql.text(name)])?)? })
     }
     First { scope: 1, tables: all, afterwards: read(said(AFTERWARDS, [])?)? }
 }
@@ -91,13 +96,13 @@ pub fn page(place: Place) -> (str, Option<Place>) needs { host.Database } fails 
         groups.push("json_array(${std.text.join([told(one) for one in some], ", ")})")
     }
     // The number of the last row and how many there are stand before the rows, so that they need not be looked for in them.
-    let ask = """
-        SELECT coalesce(max(n), 0) || ' ' || count(*) || ' ' || json_group_array(json(line))
-          FROM (SELECT rowid AS n, json_array(${std.text.join(groups, ", ")}) AS line FROM ${quoted(table.name)} WHERE rowid > ? ORDER BY rowid LIMIT ?)
-        """
+    let line = "json_array(${std.text.join(groups, ", ")}) AS line FROM ${quoted(table.name)}"
+    let some = if table.by.is_empty() { "SELECT rowid AS n, $line WHERE rowid > ?1 ORDER BY rowid LIMIT ?2" } else { "SELECT 0 AS n, $line ORDER BY ${table.by} LIMIT ?2 OFFSET ?1" }
+    let ask = "SELECT coalesce(max(n), 0) || ' ' || count(*) || ' ' || json_group_array(json(line)) FROM ($some)"
+    let from = if table.by.is_empty() { place.after } else { place.counted.to_i64() }
     let rows = place.rows
     loop {
-        let got = try said(ask, [sql.int(place.after), sql.int(rows.to_i64())])
+        let got = try said(ask, [sql.int(from), sql.int(rows.to_i64())])
         if got is .Err(e) {
             // Together they are more than SQLite puts into one text.
             if e.why is .TooMuch && rows > 1 { rows = std.num.max(rows / 8, 1); continue }

@@ -18,6 +18,7 @@ priv fn copied() -> Vec<str> needs { host.Database } fails { host.Refused } {
 priv fn whole() -> str needs { host.Database } fails { host.Refused } {
     let all: Vec<str> = [said("SELECT group_concat(type || ' ' || name || ' ' || coalesce(sql, ''), '; ' ORDER BY name) FROM sqlite_schema WHERE name NOT LIKE 'found%'", [])?]
     for one in tables()?.tables {
+        if !one.by.is_empty() { all.push("${one.name}: ${said("SELECT group_concat(quote(uid) || quote(n), '; ' ORDER BY uid) FROM ${quoted(one.name)}", [])?}"); continue }
         for from in 0..(one.columns.len() + 29) / 30 {
             let names = std.text.join(["substr(quote(${quoted(column.name)}), 1, 80)" for column in one.columns.slice(from * 30, std.num.min(from * 30 + 30, one.columns.len()))], ", ")
             all.push("${one.name}: ${said("SELECT group_concat(line, '; ' ORDER BY n) FROM (SELECT rowid AS n, concat_ws(',', rowid, $names) AS line FROM ${quoted(one.name)})", [])?}")
@@ -34,6 +35,7 @@ test "what goes into a copy comes out of it as it was" {
                 "CREATE TABLE act (id INTEGER PRIMARY KEY, at TEXT NOT NULL) STRICT",
                 "CREATE TABLE \"odd \"\"name\" (id INTEGER PRIMARY KEY, of INTEGER REFERENCES act (id), \"a b\" TEXT, loose ANY, bytes BLOB, half REAL, twice INTEGER GENERATED ALWAYS AS (of * 2)) STRICT",
                 "CREATE TABLE empty (id INTEGER PRIMARY KEY, x TEXT) STRICT",
+                "CREATE TABLE keyed (uid TEXT, n INTEGER, PRIMARY KEY (uid, n)) STRICT, WITHOUT ROWID", "INSERT INTO keyed VALUES ('b', 1), ('a', 2), ('a', 1)",
                 "CREATE INDEX odd_of ON \"odd \"\"name\" (of)", "CREATE VIEW late AS SELECT * FROM act WHERE id > 1", "CREATE TRIGGER no BEFORE DELETE ON act BEGIN SELECT raise(ABORT, 'acts stay'); END",
                 "CREATE VIRTUAL TABLE found USING fts5 (text, content='', contentless_delete=1)", "INSERT INTO found (rowid, text) VALUES (1, 'some words')",
                 "INSERT INTO act VALUES (-5, 'a'), (1, 'b'), (9007199254740993, 'far')",
@@ -42,15 +44,15 @@ test "what goes into a copy comes out of it as it was" {
             was = whole()?
             pages = copied()?
         }
-        assert pages.len() == 4 && pages[0].starts_with("{\"scope\":1,") && !pages[0].contains("fts5")
+        assert pages.len() == 5 && pages[0].starts_with("{\"scope\":1,") && !pages[0].contains("fts5")
         provide { sqlite.Database.File("", "") } {
-            for one in pages { if put(pages[0], one)? is .Some(counts) { assert counts == [Count { table: "act", rows: 3 }, Count { table: "odd \"name", rows: 4 }, Count { table: "empty", rows: 0 }] } }
+            for one in pages { if put(pages[0], one)? is .Some(counts) { assert counts == [Count { table: "act", rows: 3 }, Count { table: "odd \"name", rows: 4 }, Count { table: "empty", rows: 0 }, Count { table: "keyed", rows: 3 }] } }
             assert whole()? == was
         }
         // A page that has gone missing is noticed.
         provide { sqlite.Database.File("", "") } {
             for one in [pages[0].clone(), pages[1].clone()] { let _ = put(pages[0], one)? }
-            assert (try put(pages[0], pages[3])) is .Err(e) && e.said == "odd \"name has 0 rows, and had 4 when it was copied"
+            assert (try put(pages[0], pages[4])) is .Err(e) && e.said == "odd \"name has 0 rows, and had 4 when it was copied"
         }
     }
 }
