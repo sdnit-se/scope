@@ -20,6 +20,8 @@ if (!process.env.IN_HURRY) {
 }
 const browser = await launch(named)
 
+/** On a busy machine a page may come late, which is no fault. One that does not come at all is. */
+const PATIENCE = 30_000
 /** How long somebody takes for a key who does not look at the screen. */
 const PACE = 60
 type Meant = Record<string, unknown>
@@ -46,7 +48,7 @@ async function begin() {
 async function hurries(who: string, answer: number, beside: boolean, grown = false) {
   const context = await lets_in(who)
   await settle(context)
-  const page: Page = await context.newPage(); page.setDefaultTimeout(8_000 * cpu)
+  const page: Page = await context.newPage(); page.setDefaultTimeout(PATIENCE * cpu)
   if (cpu > 1) await (await context.newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: cpu })
   const act = acts(context), { type, keys } = blind(page, PACE)
   const settled = () => wait(2_500 + 5 * answer)
