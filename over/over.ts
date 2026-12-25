@@ -541,7 +541,9 @@ if (there.has("mailed")) {
 // Up to here it is what came along. The way back takes what was written after it.
 if (tables.has("self")) insert("self", ["name", "value"]).run("moved", JSON.stringify({ act: now.query<{ n: number }, []>("SELECT max(id) AS n FROM act").get()!.n }))
 
-// The program goes by these when it asks whether it has brought its book already, and what the company has made of it. Without them it brings the book and looks for itself.
+// The program goes by these when it asks whether it has brought its book already, and what the company has made of it. Without them it brings the book and looks for itself. What is
+// worked out of all this (whose address is whose, and what words find what) the program makes before it lets anybody in, since `unmade` says that nobody has yet.
+if (tables.has("self")) insert("self", ["name", "value"]).run("unmade", "1")
 now.run("DELETE FROM self WHERE name IN ('book', 'shape')")
 
 // The bytes of files lie beside the database, and which part a byte is in follows from where it stands. So each file is cut anew, however it was cut before.

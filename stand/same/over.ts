@@ -40,7 +40,7 @@ export async function over(areas: string[], book: Book, seed: string, folder: st
     await said([own, "settle"], { SCOPE_DATABASE: empty, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" })
     console.log(await said([process.execPath, `${root}/over/over.ts`, `${postgres.url}/old?sslmode=disable`, empty, file, `--files=${folder}/files`, "--as-far-as-it-goes"]))
     say("moved")
-    console.log(await said([own, "anew"], { SCOPE_DATABASE: file, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" }))
+    await said([own, "settle"], { SCOPE_DATABASE: file, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: "http://localhost:8791" })
     await said(["cp", file, `${root}/.look/moved.sqlite`])
     say("made anew what is worked out")
     mkdirSync(`${folder}/new`, { recursive: true })

@@ -7,9 +7,10 @@ priv fn naming_key(it: Itself, word: str, before: str) -> str needs { host.Crypt
     if it.key.is_empty() { std.enc.hex_str(key_for(if before.is_empty() { word } else { before }, NAMES)) } else { it.key.clone() }
 }
 
-/// What Scope knows of itself in this database. In one that is new nothing is `laid`.
+/// What Scope knows of itself in this database. In one that is new nothing is `laid`. In one that has come over from elsewhere all that is worked out is
+/// `unmade` until this program has made it.
 @derive(std.Json)
-priv struct Itself { key: str = "", word: str = "", book: str = "", shape: str = "", laid: bool = false }
+priv struct Itself { key: str = "", word: str = "", book: str = "", shape: str = "", unmade: str = "", laid: bool = false }
 
 priv fn itself() -> Itself needs { Db } fails { Refusal } {
     if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'self' LIMIT 1")?.is_empty() { return Itself {} }
@@ -18,9 +19,16 @@ priv fn itself() -> Itself needs { Db } fails { Refusal } {
 
 /// Brings the database to this release. What is sealed there with the word before is sealed again, and from that very moment no program with
 /// that word works on it: what it sealed nobody could open later. Of a copy, which is started where nothing leaves for the world, what is
-/// sealed may stay shut.
-priv fn settled_with(book: Book, it: Itself, key: str) needs { Db, Vault, std.Log } fails { Refusal } {
+/// sealed may stay shut. Nobody is let in before what is worked out has been made: whom a block holds for and who writes in a form go by it.
+priv fn settled_with(book: Book, it: Itself, key: str) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     settle(book, it)?
+    sealed_with_this(book, it, key)?
+    if it.unmade.is_empty() { return }
+    std.Log.info(made_anew(book)?, [])
+    let _ = Db.ask(sql"DELETE FROM self WHERE name = 'unmade'")?
+}
+
+priv fn sealed_with_this(book: Book, it: Itself, key: str) needs { Db, Vault, std.Log } fails { Refusal } {
     let (words, sealed) = (Vault.words(), it.word.clone())
     if sealed == words[0] { return }
     if sealed.is_empty() {

@@ -171,7 +171,7 @@ try {
     const heads = new Map(JSON.parse(readFileSync(`${company}.heads`, "utf8")) as [string, Record<string, string>][]), file = `${folder}/plain.sqlite`
     // The days of a trial have gone on faster than ours, so it is later than all of them.
     { const sql = connect("old"), [[late]] = await rows(sql, "SELECT greatest(0, extract(epoch FROM max(at) - now()))::int::text FROM (SELECT max(at) AS at FROM change UNION ALL SELECT max(at) FROM call) x"); await sql.close(); writeFileSync(t.clock, String(Number(late) + 3600)) }
-    await said([own, "anew"], words(file))
+    await said([own, "settle"], words(file))
     if (process.env.KEEP) { cpSync(file, `${root}/.look/kept.sqlite`); process.env.KEEP === "only" && await end(0) }
     await pg.run("CREATE DATABASE twin TEMPLATE old") // and `old` sleeps, as it does after the move
     class Stays extends Today { override async begin(at: Parameters<Today["begin"]>[0]) { (this as unknown as { start(at: unknown): void }).start(at) } }
