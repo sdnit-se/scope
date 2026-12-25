@@ -22,7 +22,7 @@ Then Amazon: a key that may send letters, and their yes to sending to anybody, w
 | | |
 |---|---|
 | A new version is bad | `./deploy NAME back`. One that does not answer goes back by itself. |
-| Somebody has spoiled much | `./deploy NAME undo 2026-12-25T10:00:00Z`: all of it as it was at any moment of the last 30 days. It says how to take that back. Whoever has left since, or had a role or a key taken from them, stays out. |
+| Somebody has spoiled much | `./deploy NAME undo 2026-12-25T10:00:00Z`: all of it as it was at any moment of the last 30 days. It says how to take that back. Whoever has left since, or had a role or a key taken from them, stays out. Not to the first two minutes of an object, also not of one that a copy was just put into. |
 | The object itself is lost, or older than that | `./deploy NAME restore`: the newest copy goes into a new object, and then everybody is sent there. The old one stays. |
 
 The copy of each night is made at one moment, for which whoever writes waits a second or so. Every copy stays for a week, then one a week for a month. Once a week one is put back into an empty object by itself, and `copy.tried` says when.
