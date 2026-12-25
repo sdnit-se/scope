@@ -22,7 +22,7 @@ const AWAKE = 0.05
 export const FILES = { a: { free: 1_000_000, more: 4.5 }, b: { free: 10_000_000, more: 0.36 } }
 
 export interface Counted { calls: number; read: number; written: number; asked: number; questions: Record<string, { times: number; read: number; written: number }> }
-export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; alarms: number; begun: number; memory?: number }
+export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number }
 
 /** Cloudflare counts begun millions as whole ones. */
 const dearer = (used: number, { paid, more }: { paid: number; more: number }) => Math.ceil(Math.max(0, used - paid) / 1e6) * more
@@ -30,10 +30,9 @@ const dearer = (used: number, { paid, more }: { paid: number; more: number }) =>
 export const month = (day: { requests: number; read: number; written: number; awake: number; a: number; b: number }, days: number) =>
   (["requests", "read", "written", "awake"] as const).reduce((sum, one) => sum + dearer(day[one] * days, PLANS[one]), 0) + (["a", "b"] as const).reduce((sum, one) => sum + dearer(day[one] * days, { paid: FILES[one].free, more: FILES[one].more }), 0)
 
-export const whole = ({ bill, files, alarms }: Bill) => {
-  const sum = (what: "calls" | "read" | "written") => Object.values(bill).reduce((all, one) => all + one[what], 0)
-  // An alarm that is set is a row written.
-  return { requests: sum("calls"), read: sum("read"), written: sum("written") + alarms, awake: sum("calls") * AWAKE * 0.128, ...files }
+export const whole = ({ bill, files, requests }: Bill) => {
+  const sum = (what: "read" | "written") => Object.values(bill).reduce((all, one) => all + one[what], 0)
+  return { requests, read: sum("read"), written: sum("written"), awake: requests * AWAKE * 0.128, ...files }
 }
 
 const n = (value: number) => Math.round(value).toLocaleString("en-US").replaceAll(",", " ")

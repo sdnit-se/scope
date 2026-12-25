@@ -10,9 +10,9 @@ const cloud = join(import.meta.dirname, "..")
 
 export async function world(wasm = join(cloud, "scope.wasm"), flags = "") {
   const here = mkdtempSync(join(tmpdir(), "cloud-"))
-  // It says when it makes a new instance, which nobody else needs to know.
+  // It says when it makes a new instance and when it sets an alarm, which nobody else needs to know.
   copyFileSync(join(cloud, "near.js"), join(here, "near.js"))
-  writeFileSync(join(here, "rim.js"), readFileSync(join(cloud, "rim.js"), "utf8").replace("this.door.__wasm_call_ctors()", "this.door.__wasm_call_ctors(); console.log('a new instance')")
+  writeFileSync(join(here, "rim.js"), readFileSync(join(cloud, "rim.js"), "utf8").replace("this.door.__wasm_call_ctors()", "this.door.__wasm_call_ctors(); console.log('a new instance')").replace("this.ctx.storage.setAlarm(moment)", "(console.log('an alarm is set'), this.ctx.storage.setAlarm(moment))")
     // What only a trial asks of an object: a command, which comes by the door otherwise, a question to its database, and to begin anew as after a sleep.
     .replace("export default { fetch: (request, env) => ", `Company.prototype.sql = function (text) { return this.ctx.storage.sql.exec(text).raw().toArray() }; Company.prototype.anew = function () { this.scope = undefined }
 export default { fetch: async (request, env) => request.url.includes("/its-own/") ? Response.json(await env.COMPANY.get(env.COMPANY.idFromName("company"))[request.url.split("/its-own/")[1]](...(await request.json())) ?? null) : `)); copyFileSync(wasm, join(here, "scope.wasm")); mkdirSync(join(here, ".data"))
@@ -42,6 +42,7 @@ export default { fetch: async (request, env) => request.url.includes("/its-own/"
       await new Promise((good, bad) => { line.onopen = good; line.onerror = bad }); return line
     },
     instances: () => said.split("a new instance").length - 1,
+    alarms: () => said.split("an alarm is set").length - 1,
     // Memory of the process in MB.
     memory: () => Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${child.pid}/status`, "utf8"))[1]) / 1024,
     // Processor time that it has used, in ms.

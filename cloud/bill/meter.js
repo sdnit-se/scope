@@ -5,7 +5,7 @@ import door from "./door.js"
 import * as real from "./real.js"
 
 const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, questions: {} })
-let bill = {}, files = { a: 0, b: 0 }, logged = 0, alarms = 0, begun = 0, memory = 0
+let bill = {}, files = { a: 0, b: 0 }, logged = 0, requests = 0, begun = 0, memory = 0
 
 /** What a line of the log says that was done. The program says it when it ends a call or a job, whichever it was. */
 let said = []
@@ -24,33 +24,26 @@ export class Company extends real.Company {
     super(ctx, env)
     begun++
     const { storage } = ctx, { sql } = storage, of = (all, more) => new Proxy(all, { get: (it, name) => name in more ? more[name] : typeof it[name] === "function" ? it[name].bind(it) : it[name] })
-    const exec = (text, ...values) => { const cursor = sql.exec(text, ...values); this.open.push([text, cursor]); return cursor }
-    const setAlarm = (...all) => { alarms++; return storage.setAlarm(...all) }
-    this.open = []
+    const exec = (text, ...values) => { const cursor = sql.exec(text, ...values); this.open?.push([text, cursor]); return cursor }
+    // Cloudflare takes an alarm that is set for a row written.
+    const setAlarm = (...all) => { const set = ["the alarm is set", { rowsRead: 0, rowsWritten: 1 }]; this.open ? this.open.push(set) : entered("the alarm", [set]); return storage.setAlarm(...all) }
     this.sql = sql
     this.ctx = of(ctx, { storage: of(storage, { sql: of(sql, { exec }), setAlarm }) })
   }
-  /** `name` is what it goes by when the program says nothing of it. */
-  async counted(name, does) {
+  /** One transaction, which nothing else can come between. Whoever has to begin again pays for both times. */
+  whole(kind, body, knows) {
+    if (this.open) return super.whole(kind, body, knows)
     this.open = []; said = []
-    try { return await does() } finally {
-      const one = bill[said[0] ?? name] ??= none()
+    try { return super.whole(kind, body, knows) } finally {
+      const path = kind === 0 ? new TextDecoder().decode(body.subarray(4, 300)).split(" ")[1]?.split("?")[0].replace(/[0-9a-f-]{36}/g, "…") : undefined
+      entered(said[0] ?? path ?? ["", "the alarm", "", "back from outside", "broke off outside", "a command"][kind] ?? "", this.open)
       memory = this.scope?.door.memory.buffer.byteLength ?? memory
-      one.calls++
-      for (const [text, cursor] of this.open) {
-        const its = one.questions[text] ??= { times: 0, read: 0, written: 0 }
-        one.asked++; its.times++
-        one.read += cursor.rowsRead; its.read += cursor.rowsRead
-        one.written += cursor.rowsWritten; its.written += cursor.rowsWritten
-      }
+      this.open = undefined
     }
   }
-  async fetch(request) {
-    const { pathname } = new URL(request.url)
-    return this.counted(pathname.replace(/[0-9a-f-]{36}/g, "…"), () => super.fetch(request))
-  }
-  async alarm(...all) { return this.counted("alarm", () => super.alarm(...all)) }
-  async commanded(...all) { return this.counted(`command ${all[0].join(" ")}`, () => super.commanded(...all)) }
+  async fetch(request) { requests++; return super.fetch(request) }
+  async alarm(...all) { requests++; return super.alarm(...all) }
+  async commanded(...all) { requests++; return super.commanded(...all) }
   /** Not through the meter. Whoever asks for rows gets them. */
   laid(texts) { return this.ctx.storage.transactionSync(() => texts.map((text) => this.sql.exec(text).toArray())) }
   /** What one question costs, and how SQLite goes about it. */
@@ -62,15 +55,27 @@ export class Company extends real.Company {
   }
 }
 
+/** Writes down under a name what was asked for it. */
+const entered = (name, open) => {
+  const one = bill[name] ??= none()
+  one.calls++
+  for (const [text, cursor] of open) {
+    const its = one.questions[text] ??= { times: 0, read: 0, written: 0 }
+    one.asked++; its.times++
+    one.read += cursor.rowsRead; its.read += cursor.rowsRead
+    one.written += cursor.rowsWritten; its.written += cursor.rowsWritten
+  }
+}
+
 /** R2 counts what writes and lists as one class, and what reads as another. */
 const poured = (bucket) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => { if (["put", "list", "createMultipartUpload"].includes(name)) files.a++; else if (["get", "head"].includes(name)) files.b++; return it[name](...all) } })
 
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
-      const now = { bill, files, logged, alarms, begun, memory }
+      const now = { bill, files, logged, requests, begun, memory }
       if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).searchParams.has("tried") ? "tried" : "laid"](await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
-      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = alarms = begun = 0 }
+      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = 0 }
       return Response.json(now)
     }
     // A whole day is asked within some seconds here, by one address.

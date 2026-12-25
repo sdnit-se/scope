@@ -13,10 +13,10 @@ test("a month costs what Cloudflare says in its own examples", () => {
   expect(month({ ...none, requests: 40_000, read: 5_000_000, written: 100_000, awake: 13_000 }, 25)).toBe(0)
 })
 
-const counted = (read: number, written: number): Bill => ({ files: { a: 1, b: 2 }, logged: 10, alarms: 3, begun: 1, bill: { find: { calls: 4, read: read * 4, written: written * 4, asked: 8, questions: { "SELECT small": { times: 4, read: 4, written: 0 }, "SELECT large": { times: 4, read: read * 4 - 4, written: written * 4 } } } } })
+const counted = (read: number, written: number): Bill => ({ files: { a: 1, b: 2 }, logged: 10, requests: 5, begun: 1, bill: { find: { calls: 4, read: read * 4, written: written * 4, asked: 8, questions: { "SELECT small": { times: 4, read: 4, written: 0 }, "SELECT large": { times: 4, read: read * 4 - 4, written: written * 4 } } } } })
 
-test("an alarm that is set is a row written, and files are counted beside", () => {
-  expect(whole(counted(100, 2))).toMatchObject({ requests: 4, read: 400, written: 11, a: 1, b: 2 })
+test("a call is billed once however many transactions it takes, and files are counted beside", () => {
+  expect(whole(counted(100, 2))).toMatchObject({ requests: 5, read: 400, written: 8, a: 1, b: 2 })
 })
 
 test("what costs more than it may is named with its dearest question, and a row more or less is nothing", () => {

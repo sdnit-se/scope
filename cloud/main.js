@@ -21,7 +21,7 @@ export class Company extends rim.Company {
   /** Ends an object that a copy was tried in. */
   async emptied() {
     if (!this.ctx.id.name.startsWith("put-back-")) throw new Error("This is no object for trials.")
-    this.scope = undefined
+    this.scope = this.due = undefined
     await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll()
   }
 
@@ -31,13 +31,12 @@ export class Company extends rim.Company {
    * as long as that takes. Should it go away meanwhile, somebody comes again within a minute.
    */
   async alarm() {
-    const { storage, id: { name } } = this.ctx, again = Date.now() + MINUTE
+    const { id: { name } } = this.ctx, again = Date.now() + MINUTE
     // One that was the company until a copy took its place does nothing any more, or every letter would go twice.
     if (name && name !== this.env.OBJECT) return
-    if (this.env.HELD) return storage.setAlarm(again)
-    storage.setAlarm(again)
-    super.alarm()
-      .then(async () => { if ((await storage.getAlarm()) === again) storage.deleteAlarm() })
+    if (this.env.HELD) return this.wakes(again)
+    this.woken(again)
+      .then(() => { if (this.due === again) this.wakes(0) })
       .catch((e) => console.error(JSON.stringify({ level: "error", msg: "what was due broke off, and is tried again", why: `${e}` })))
   }
 
@@ -45,8 +44,7 @@ export class Company extends rim.Company {
   async fetch(request) {
     if (!this.minded) {
       this.minded = true
-      const { storage } = this.ctx
-      if ((await storage.getAlarm()) === null) storage.setAlarm(Date.now())
+      if ((await this.ctx.storage.getAlarm()) === null) this.wakes(Date.now())
     }
     return super.fetch(request)
   }

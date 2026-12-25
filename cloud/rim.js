@@ -182,6 +182,8 @@ export class Company extends DurableObject {
   // keeps all others waiting until it has ended.
   async done(kind, body) {
     let ends
+    // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
+    if (this.due === undefined) { const due = await this.ctx.storage.getAlarm(); this.due ??= due ?? 0 }
     try {
       for (;;) {
         while (this.alone && !ends) await this.alone
@@ -196,6 +198,14 @@ export class Company extends DurableObject {
         body = joined(job.length, job, got)
       }
     } finally { if (ends) { this.alone = undefined; ends() } }
+  }
+
+  // Sets the one alarm, or none with 0. Each that is set costs a row written, and the program says after nearly every errand when it wants to be woken, so the same moment is
+  // not set again.
+  wakes(moment) {
+    if (moment === this.due) return
+    this.due = moment
+    moment ? this.ctx.storage.setAlarm(moment) : this.ctx.storage.deleteAlarm()
   }
 
   whole(kind, body, knows) {
@@ -216,7 +226,7 @@ export class Company extends DurableObject {
     } finally {
       if (scope.door.memory.buffer.byteLength > LARGE) this.scope = undefined
     }
-    if (scope.alarm !== undefined) scope.alarm ? storage.setAlarm(scope.alarm) : storage.deleteAlarm()
+    if (scope.alarm !== undefined) this.wakes(scope.alarm)
     // A window that has been told `bye` goes by itself. A line that is only closed here it would notice ten seconds later.
     for (const window of this.ctx.getWebSockets()) { for (const what of scope.hangsUp ? ["bye"] : scope.tells) window.send(what); if (scope.hangsUp) window.close(1012) }
     return answer
@@ -239,7 +249,10 @@ export class Company extends DurableObject {
     return new Response(null, { status, headers, webSocket: theirs })
   }
 
-  async alarm() { await this.done(WOKEN, none) }
+  async alarm() { await this.woken() }
+
+  // Has the program do what is due. The alarm that called has gone by then, and another one may be set before the work begins.
+  async woken(again = 0) { this.due = 0; this.wakes(again); await this.done(WOKEN, none) }
 
   // What `door.js` lets through for whoever has the word that Scope was put here with.
   async commanded(words, comes = "") {
