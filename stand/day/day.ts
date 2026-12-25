@@ -59,7 +59,8 @@ if (!process.env.IN_DAY) {
   await Bun.$`bun install --silent --frozen-lockfile`.cwd(import.meta.dir)
   // It is made as many days ago as the other day was, and the hours are left as they are. The browser and what stands here follow that.
   const clock = process.env.CLOCK, shift = other && clock ? -86_400 * Math.round((Date.now() - other.began) / 86_400_000) : 0
-  if (clock) writeFileSync(clock, `${shift}`)
+  // A Scope that stands never lets its time go back, so it starts again.
+  if (shift) { writeFileSync(clock!, `${shift}`); await fetch(process.env.AGAIN!, { method: "POST" }) }
   const code = await apart(JSON.stringify(side), { IN_DAY: String(shift * 1000) })
   if (clock) writeFileSync(clock, "0")
   process.exit(code)

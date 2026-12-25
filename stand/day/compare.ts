@@ -281,7 +281,7 @@ const WORDS = RENAMED.map(([old, now]) => [old instanceof RegExp ? old : new Reg
  * was opened from. */
 const short = (all: string) => { const n = Number(all.replace(/\s/g, "")); return (n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}m`).replace(".0", "") }
 const plain = (line: string) => line.trim().replace(/\b(\d{1,2}) (\p{L}{3,4}\.?) (\d{4})\b/gu, "$3 $2 $1").replace(/(?<![\d:.]|\d[ \u00a0])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|[ \u00a0]\d\d(?!\d))/g, short).replace(/(\d),(\d+[kKmM])\b/g, "$1.$2").replace(/(\d[kKmM])\b/g, (one) => one.toLowerCase()).replace(/(\d{4} \S+ \d+) 10:00\b/g, "$1").replace(ID, "id").replace(/\?viewId=id$/, "").replace(/(\/objects?\/)(\w+)/, (_, at, kind) => at + (KINDS[kind] ?? kind)).replace(/(^|["\s])[A-ZÅÄÖ] (?=[A-ZÅÄÖ\d])/g, "$1").replace(/:$/, "").replace(/ : /g, ": ")
-export const renamed = (screen: string) => WORDS.reduce((all, [old, now]) => all.replace(old, now), screen)
+export const renamed = (screen: string) => (SAME ? [] : WORDS).reduce((all, [old, now]) => all.replace(old, now), screen)
 
 /** Where a row leads. The menu leads to a dashboard, above every list. */
 const ROW = /^- \/url: \/object\/(?!dashboard)\w+\/id$/

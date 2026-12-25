@@ -54,7 +54,12 @@ const does = async (up: Up): Promise<number> => {
   const [first, ...rest] = command
   if (first === "ask") { console.log(await asked(up, rest[0])); return 0 }
   if (first === "sql") { for (const row of object ? (await past_the_door<object>(up.server, rest[0])).map(Object.values) : new Database(database, { readonly: true }).query(rest[0]).values()) console.log(row.join("\t")); return 0 }
-  if (first === "at") { writeFileSync(clock, `${Number(await said(["date", "-d", rest[0], "+%s"], { env: { TZ: "Europe/Stockholm" } })) - Math.floor(Date.now() / 1000)}`); return 0 }
+  if (first === "at") {
+    writeFileSync(clock, `${Number(await said(["date", "-d", rest[0], "+%s"], { env: { TZ: "Europe/Stockholm" } })) - Math.floor(Date.now() / 1000)}`)
+    // A Scope that stands never lets its time go back.
+    await fetch(up.env.AGAIN!, { method: "POST" })
+    return 0
+  }
   const it = Bun.spawn([existsSync(`${root}/${first}`) ? `${root}/${first}` : first, ...rest], { cwd: root, env: { ...process.env, ...up.env }, stdio: ["inherit", "inherit", "inherit"] })
   return await it.exited
 }
@@ -193,18 +198,21 @@ const renewed = async () => {
   const built = (await program("own", `${place}/scope`)) + (object ? await module() : ""), front = await screens()
   if (built + front === now) return
   console.error("It has changed, so it starts again.")
-  now = built + front; env.SCOPE_FRONT = front; running.delete(serving); serving.kill(); await serving.exited; await serve()
+  now = built + front; env.SCOPE_FRONT = front; await serves_again()
 }
+const serves_again = async () => { running.delete(serving); serving.kill(); await serving.exited; await serve() }
 const line = Bun.serve({
   hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(request) {
     if (request.method === "DELETE") { setTimeout(() => void ends(0)); return new Response() }
+    if (request.method === "POST") { await serves_again(); return new Response() }
     if (!guests && !command.length) await (renewing ??= renewed().finally(() => { renewing = undefined }))
     guests++
     return new Response(new ReadableStream({ start(it) { it.enqueue(new TextEncoder().encode(JSON.stringify(up))) }, cancel() { guests-- } }))
   },
 })
-writeFileSync(`${at}/up`, `http://127.0.0.1:${line.port}`)
+up.env.AGAIN = `http://127.0.0.1:${line.port}`
+writeFileSync(`${at}/up`, up.env.AGAIN)
 if (command.length) {
   const code = await does(up)
   while (guests) await wait(100)
