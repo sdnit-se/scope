@@ -29,6 +29,8 @@ pub shareable service Around {
     fn saved(path: str) fails { host.Refused };
     /// How many rows have been read since it was opened, as Cloudflare counts them.
     fn read() -> u64;
+    /// Everything is as that file has it, and nothing is left of what was here.
+    fn put_back(path: str) fails { host.Refused };
 }
 
 priv const NOTHING: i32 = -1
@@ -85,6 +87,12 @@ pub layer Database.File(path: str, from: str): host.Database, Around needs { Kep
         provide { std.mem.Arena } {
             let text = std.ffi.CStr.from_str("VACUUM INTO '${path.replace("'", "''")}'") catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
             if Kept.own(at, text) != 0 { fail why(at) }
+        }
+    }
+    fn put_back(path: str) fails { host.Refused } {
+        provide { std.mem.Arena } {
+            let from = std.ffi.CStr.from_str(path) catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
+            if Kept.copied(at, from) != 0 { fail why(at) }
         }
     }
 }

@@ -1,0 +1,147 @@
+/// What everybody has written, as whoever wrote it knows it: kept beside Scope and held against it in the end.
+namespace scope
+
+/// One thing that somebody does to a record: makes it, sets a field of it, or puts it in the trash and takes it out.
+pub struct Touch { kind: str, id: str, make: bool = false, trash: Option<bool> = .None, sets: Vec<(str, str)> = [] }
+
+/// What a call has done once it stays. What was taken back can be given back, by taking that back.
+pub enum Wrote { Nothing, Touched(Vec<Touch>), TookBack(u64), GaveBack(u64), Erased(str) }
+
+/// Each value and each place in or out of the trash, with the call that it is from. The last one counts that nobody has taken back.
+pub struct Truth {
+    kinds: Map<str, str> = Map.new(), says: Map<str, Vec<(u64, str)>> = Map.new(), away: Map<str, Vec<(u64, bool)>> = Map.new(), erased: Set<str> = Set.new(),
+    /// The calls that stay, so that one which is asked twice counts once.
+    done: Set<u64> = Set.new(), by: Map<u64, u64> = Map.new(),
+    /// Those of them that are taken back, and for each that ever was the call that turned it last.
+    back: Set<u64> = Set.new(), turned: Map<u64, u64> = Map.new(),
+    /// The mails that Resend was told are taken, and the replies that somebody was told are written.
+    mails: Set<str> = Set.new(), replies: Set<str> = Set.new(),
+}
+
+pub fn Truth.takes(mut t: Truth, nr: u64, by: u64, deed: Wrote) {
+    if !t.done.insert(nr) { return }
+    t.by.insert(nr, by)
+    match deed {
+        .Nothing => {},
+        .Touched(all) => for one in all {
+            if one.make { t.kinds.insert(one.id.clone(), one.kind.clone()); t.away.push_entry(one.id.clone(), (nr, false)) }
+            if one.trash is .Some(away) { t.away.push_entry(one.id.clone(), (nr, away)) }
+            for (name, value) in one.sets { t.says.push_entry("${one.id} $name", (nr, value.clone())) }
+        },
+        .TookBack(other) => { let _ = t.back.insert(other); t.turned.insert(other, nr) },
+        .GaveBack(other) => { let _ = t.back.remove(other); t.turned.insert(other, nr) },
+        .Erased(id) => { let _ = t.erased.insert(id.clone()) },
+    }
+}
+
+/// What counts of all that was written in one place, and the call that it is from.
+priv fn Truth.counts<T: std.Clone>(t: Truth, all: Vec<(u64, T)>) -> Option<(u64, T)> {
+    for i in 0..all.len() { if !t.back.contains(all[all.len() - 1 - i].0) { return .Some(all[all.len() - 1 - i].clone()) } }
+    .None
+}
+
+/// Whether it is there and in no trash.
+pub fn Truth.there(t: Truth, id: str) -> bool {
+    if t.erased.contains(id) { return false }
+    match t.counts(t.away.lookup(id) ?? []) { .Some((_, away)) => !away, .None => false }
+}
+
+/// Records of a kind that are there, in the order in which they were made.
+pub fn Truth.all_of(t: Truth, kind: str) -> Vec<str> { [id.clone() for id in t.kinds.keys_view() if (t.kinds.lookup(id) ?? "") == kind && t.there(id)] }
+
+/// Whether nobody has written since where this call wrote, so that it can be taken back, or given back when it was. What the same person has
+/// written there and taken back is as if they had not. After somebody else has, Scope leaves it to people.
+pub fn Truth.alone(t: Truth, nr: u64) -> bool {
+    for id in t.away.keys_view() { if t.erased.contains(id) && t.wrote_to(id, nr) { return false } }
+    let alone = true
+    t.says.for_each({ _, all => if all.any({ one => one.0 == nr }) && all.any({ one => t.in_the_way_of(nr, one.0) }) { alone = false } })
+    t.away.for_each({ _, all => if all.any({ one => one.0 == nr }) && all.any({ one => t.in_the_way_of(nr, one.0) }) { alone = false } })
+    alone
+}
+
+priv fn Truth.in_the_way_of(t: Truth, nr: u64, other: u64) -> bool {
+    if other > nr { return !t.back.contains(other) || t.by.lookup(other) != t.by.lookup(nr) }
+    // What it stood on may have been taken away from under it.
+    other < nr && (t.turned.lookup(other) ?? 0) > (t.turned.lookup(nr) ?? nr)
+}
+
+priv fn Truth.wrote_to(t: Truth, id: str, nr: u64) -> bool {
+    if (t.away.lookup(id) ?? []).any({ one => one.0 == nr }) { return true }
+    for key in t.says.keys_view() { if key.starts_with("$id ") && (t.says.lookup(key) ?? []).any({ one => one.0 == nr }) { return true } }
+    false
+}
+
+/// What Scope has otherwise than it was written, in words, or nothing.
+pub fn Truth.held_against(t: Truth) -> Option<str> needs { host.Database } fails { host.Refused } {
+    for id in t.kinds.keys_view() {
+        let kind = t.kinds.lookup(id) ?? ""
+        let here = host.Database.text("SELECT trashed FROM record WHERE uid = ?", [sql.text(id)])?
+        if t.erased.contains(id) {
+            if here.is_some() { return .Some("erased and there again: the $kind $id") }
+            continue
+        }
+        let there = t.there(id)
+        if there && here != .Some("0") { return .Some("lost: the $kind $id ${if here.is_none() { "is not there" } else { "lies in the trash" }}") }
+        if !there && here == .Some("0") { return .Some("there again: the $kind $id was thrown away or taken back") }
+        if !there { continue }
+        for key in t.says.keys_view() {
+            if !key.starts_with("$id ") { continue }
+            let (field, all) = (key[id.len() + 1..].clone(), t.says.lookup(key) ?? [])
+            let wants = match t.counts(all) { .Some((_, value)) => value.clone(), .None => "" }
+            let has = host.Database.text("SELECT x.\"$field\" FROM \"${lies_in(kind, field)}\" x JOIN record r ON r.id = x.id WHERE r.uid = ?", [sql.text(id)])? ?? ""
+            if has != wants { return .Some("not as it was saved: $field of the $kind $id is \"$has\" and was written as \"$wants\"") }
+        }
+    }
+    .None
+}
+
+/// Every mail that was promised is there once, and every reply with its letter.
+pub fn Truth.mail_missing(t: Truth) -> Option<str> needs { host.Database } fails { host.Refused } {
+    for one in t.mails.items_view() {
+        let there = host.Database.text("SELECT count(*) FROM message_all WHERE message_id = ?", [sql.text(one)])? ?? ""
+        if there != "1" { return .Some("a mail that was promised is there $there times: $one") }
+    }
+    for one in t.replies.items_view() {
+        let there = host.Database.text("SELECT count(l.id) FROM record r JOIN reply_all p ON p.id = r.id JOIN letter_all l ON l.id = p.letter WHERE r.uid = ?", [sql.text(one)])? ?? ""
+        if there != "1" { return .Some("a reply that was written has $there letters: $one") }
+    }
+    .None
+}
+
+/// What is long stands beside its record.
+priv fn lies_in(kind: str, field: str) -> str { if kind == "note" && field == "body" { "note_text" } else { "${kind}_all" } }
+
+/// What must be so in any database of a company, whatever has happened to it. `scope check` for whoever wants to know.
+priv fn unsound() -> Option<str> needs { host.Database } fails { host.Refused } {
+    for (says, asks) in [
+        ("a link that leads nowhere", "SELECT group_concat(\"table\" || ' ' || rowid || ' -> ' || parent) FROM pragma_foreign_key_check"),
+        ("SQLite finds", "SELECT quick_check FROM pragma_quick_check WHERE quick_check <> 'ok'"),
+        ("a record without an act", "SELECT group_concat(uid) FROM record WHERE made NOT IN (SELECT id FROM act) OR changed NOT IN (SELECT id FROM act)"),
+        ("changed before it was made", "SELECT group_concat(uid) FROM record WHERE changed < made"),
+        ("called wrongly", """
+            SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(r.name, '-')) FROM record r
+              LEFT JOIN company_all c ON c.id = r.id LEFT JOIN person_all p ON p.id = r.id LEFT JOIN deal_all d ON d.id = r.id LEFT JOIN task_all t ON t.id = r.id
+            WHERE r.kind IN ('company', 'person', 'deal', 'task')
+              AND r.name IS NOT nullif(CASE r.kind WHEN 'company' THEN c.name WHEN 'deal' THEN d.name WHEN 'task' THEN t.title ELSE concat_ws(' ', p.given, p.family) END, '')
+            """),
+        ("the latest is wrong", """
+            SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(l.at, '-') || ' ' || coalesce(x.at, '-')) FROM record r LEFT JOIN latest l ON l.id = r.id
+              JOIN (SELECT o.id, (SELECT max(d.at) FROM dated d WHERE d.target = o.id AND (d.item NOT IN (SELECT item FROM apart) OR o.id IN (SELECT id FROM candidate)
+                OR o.id IN (SELECT id FROM deal_all WHERE sort = 'recruitment'))) AS at FROM record o) x ON x.id = r.id
+            WHERE r.kind IN ('company', 'person', 'deal') AND l.at IS NOT x.at
+            """),
+        ("a job that nobody left", "SELECT group_concat(does) FROM job WHERE act IS NULL AND every IS NULL"),
+        ("a job that never comes again", "SELECT group_concat(does) FROM job WHERE every IS NOT NULL AND (due IS NULL OR began IS NOT NULL)"),
+        ("a job twice", "SELECT group_concat(uid) FROM (SELECT uid FROM job GROUP BY uid HAVING count(*) > 1)"),
+        ("a job that is done and waits", "SELECT group_concat(j.does || ' ' || j.uid) FROM job j JOIN act a ON a.uid = j.uid WHERE j.every IS NULL AND a.stays IS NULL"),
+    ] {
+        if host.Database.text(asks, [])? is .Some(found) { return .Some("$says: $found") }
+    }
+    for kind in (host.Database.text("SELECT group_concat(substr(name, 1, length(name) - 4), ' ') FROM sqlite_master WHERE type = 'table' AND name LIKE '%\\_all' ESCAPE '\\'", [])? ?? "").split(" ") {
+        let odd = host.Database.text("SELECT group_concat(r.uid) FROM \"${kind}_all\" k JOIN record r ON r.id = k.id WHERE k.trashed IS NOT r.trashed OR r.kind <> '$kind'", [])?
+        if odd is .Some(found) { return .Some("a $kind is thrown away in one place alone: $found") }
+        let alone = host.Database.text("SELECT group_concat(uid) FROM record WHERE kind = '$kind' AND id NOT IN (SELECT id FROM \"${kind}_all\")", [])?
+        if alone is .Some(found) { return .Some("a $kind without anything in it: $found") }
+    }
+    .None
+}

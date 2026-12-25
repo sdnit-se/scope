@@ -1,0 +1,207 @@
+/// All of Scope as an object at Cloudflare carries it, in a world that is made up: its clock, its chance, its alarm, whoever calls and whoever is outside
+/// come from one number, so that a day can be lived again. What is said here of errands is what `cloud/rim.js` and `cloud/main.js` do with them.
+namespace scope
+
+priv const SECOND: i64 = 1_000
+priv const HOUR: i64 = 3_600_000
+/// Where Scope is told to look for everybody outside.
+priv const STAND: str = "https://stand"
+priv const HOME: str = "https://crm.example.test"
+
+/// Chance that comes from a number.
+pub struct Fate { state: u64 }
+
+@overflow(wrap)
+pub fn Fate.next(mut d: Fate) -> u64 {
+    d.state += 0x9E3779B97F4A7C15
+    let z = d.state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+pub fn Fate.below(mut d: Fate, n: u64) -> u64 { if n == 0 { 0 } else { d.next() % n } }
+pub fn Fate.often(mut d: Fate, of_hundred: u64) -> bool { d.below(100) < of_hundred }
+
+/// What an errand wants done once what it wrote stays.
+pub struct AfterIt { alarm: Option<i64> = .None, tells: Vec<str> = [], hangs_up: bool = false }
+
+/// All that is around Scope.
+pub struct Around {
+    /// The time as it is, in milliseconds since 1970, and how far the clock of the machine is from it.
+    now: i64, ahead: i64 = 0,
+    dice: Fate,
+    /// The instance that stands, as `host.Kept` knows it, or 0. One that is new is born with its book.
+    stands: u64 = 0,
+    /// When it is woken, or 0. It is kept with the database.
+    alarm: i64 = 0,
+    wants: AfterIt = AfterIt {},
+    world: stand.World,
+    files: Map<str, Vec<u8>> = Map.new(),
+    /// How long whoever is outside has taken since somebody last asked.
+    took: i64 = 0,
+    /// After so many questions the next one who goes outside breaks off there.
+    line: Option<u64> = .None,
+    /// After so many errands that stay everything ends, and after so many errands the program breaks off in the middle of one.
+    ends_after: Option<u64> = .None, breaks_after: Option<u64> = .None,
+    /// What went wrong inside, in the words of the log.
+    log: Vec<str> = [],
+}
+
+pub shareable service Lent { fn around(at: (mut Around) -> ()); }
+
+/// Everything that `answered` asks of its host but the database and the ciphers.
+pub layer Lent.Made(move given: Around): Lent, host.Alarm, host.Windows, host.Kept, host.Settings, host.Web, std.sys.Clock, std.sys.Random {
+    let it: std.sync.Mutex<Around> = std.sync.Mutex.new(move given)
+
+    fn around(at: (mut Around) -> ()) { it.with({ mut a => at(mut a) }) }
+    fn at(moment: i64) { it.with({ mut a => a.wants.alarm = .Some(moment) }) }
+    fn never() { it.with({ mut a => a.wants.alarm = .Some(0) }) }
+    fn tell(what: str) { it.with({ mut a => a.wants.tells.push(what.clone()) }) }
+    fn hang_up() { it.with({ mut a => a.wants.hangs_up = true }) }
+    fn kept() -> u64 { it.with({ a => a.stands }) }
+    fn keep(number: u64) { it.with({ mut a => a.stands = number }) }
+    fn setting(name: str) -> Option<str> {
+        match name { "SCOPE_SECRET" => .Some(WORD.word.clone()), "SCOPE_OUTSIDE" => .Some(STAND.clone()), "SCOPE_ADDRESS" => .Some(HOME.clone()), _ => .None }
+    }
+    fn ask(request: host.Request) -> host.Response fails { host.Lost } {
+        let came: Result<host.Response, host.Lost> = it.with({ mut a => a.asked(request) })
+        came?
+    }
+    fn rest(milliseconds: u64) { it.with({ mut a => a.took += milliseconds.to_i64() }) }
+    fn now() -> u64 { it.with({ a => ((a.now + a.ahead) * 1_000_000).to_u64() }) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: it.with({ a => (a.now + a.ahead) * 1_000_000 }) } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) {}
+    fn bytes(n: u64) -> Vec<u8> { it.with({ mut a => [(a.dice.next() >> 32).to_u8() for _ in 0..n] }) }
+}
+
+/// Somebody outside is asked, or the place where files lie.
+priv fn Around.asked(mut a: Around, request: host.Request) -> Result<host.Response, host.Lost> {
+    if a.line is .Some(more) {
+        if more == 0 { return .Err(host.Lost.Before) }
+        a.line = .Some(more - 1)
+    }
+    if (try request.url.strip_prefix("r2://FILES/")).ok() is .Some(key) { return .Ok(a.lies(request.method, key, request.body)) }
+    let to = request.url.strip_prefix(STAND) ?? request.url
+    // The links that it gives lead to the same stand.
+    let lines = [stand.Line.new(one.0, one.1) for one in request.head]
+    lines.push(stand.Line.new("host", "stand"))
+    let turn = a.world.web(stand.Asked.new(request.method, to, lines, request.body, true), a.now)
+    a.took += 40 + a.dice.below(400).to_i64() + turn.ms.to_i64()
+    match turn.end {
+        .Dead => .Err(host.Lost.Unsure),
+        end => .Ok(host.Response { status: turn.answer.status, head: [(one.name.clone(), one.value.clone()) for one in turn.answer.lines], body: turn.answer.body.clone(), whole: end is .Whole }),
+    }
+}
+
+/// Whether it comes to it now, when something is to happen after so many times.
+priv fn comes_to_it(mut after: Option<u64>) -> bool {
+    let .Some(more) = after else { return false }
+    after = if more == 0 { .None } else { .Some(more - 1) }
+    more == 0
+}
+
+priv fn Around.lies(mut a: Around, method: str, key: str, body: Vec<u8>) -> host.Response {
+    let (status, said): (u16, Vec<u8>) = match method {
+        "PUT" => { a.files.insert(key.clone(), body.clone()); (200, []) },
+        "LIST" => (200, std.bytes.of_str(std.json.encode([Lies { key: one.clone() } for one in a.files.keys_view() if one.starts_with(key)]))),
+        "DELETE" => { for one in std.json.decode_bytes<Vec<str>>(body) ?? [] { let _ = a.files.remove(one) }; (200, []) },
+        _ => if a.files.lookup(key) is .Some(there) { (200, there.clone()) } else { (404, []) },
+    }
+    host.Response { status, head: [], body: said }
+}
+
+/// Only what goes wrong is written down.
+pub layer std.Log.Wrongs: std.Log needs { Lent, std.Log } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { level is .Error }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let text = "$msg:"
+        for field in fields { if field is .Str(_, value) { text.push(" "); text.push(value) } }
+        Lent.around({ mut a => a.log.push(text.clone()) })
+    }
+    ..
+}
+
+// ── One errand ──
+
+priv bundle Carrying = { host.Database, sqlite.Around, host.Crypto, Lent, host.Alarm, host.Windows, host.Kept, host.Settings, host.Web, std.sys.Clock, std.sys.Random, std.Log }
+
+/// How far an errand has come.
+priv enum HowFar {
+    Ended(host.Answer),
+    /// Out into the world, with a job that comes back.
+    Out(Vec<u8>),
+    /// The program broke off in the middle of it, and nothing of it is left.
+    Broke,
+    /// Everything ended behind it. What it wrote stays, and nobody hears the answer, if there was one.
+    Died(Option<host.Answer>),
+}
+
+/// One errand from its beginning until it has ended or has to go outside, as `whole` and `done` in `rim.js`.
+priv fn carried_on(errand: host.Errand) -> HowFar needs { Carrying } {
+    let now = errand.clone()
+    loop {
+        let (breaks, dies) = (false, false)
+        Lent.around({ mut a => { a.wants = AfterIt {}; breaks = comes_to_it(mut a.breaks_after) } })
+        let _ = try sqlite.Around.begins()
+        let answer = answered(now)
+        let stays = !breaks && !(answer.end is .Goes | .Again(_))
+        let _ = try sqlite.Around.ends(stays)
+        if breaks { gone_away(); return .Broke }
+        if stays { Lent.around({ mut a => { if a.wants.alarm is .Some(moment) { a.alarm = moment }; dies = comes_to_it(mut a.ends_after) } }) }
+        let ends = answer.end is .Stays | .Goes
+        if dies { return .Died(if ends { .Some(answer.clone()) } else { .None }) }
+        match answer.end {
+            .Stays | .Goes => return .Ended(answer.clone()),
+            .Again(knowing) => now.again = .Some(knowing.clone()),
+            .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+            .Outside(job) | .Alone(job) => return .Out(job.clone()),
+        }
+    }
+}
+
+/// The instance is gone, with all that it remembered.
+priv fn gone_away() needs { Lent } {
+    let was: u64 = 0
+    Lent.around({ mut a => { was = a.stands; a.stands = 0 } })
+    let _ = std.hot.try_box_into_inner<Standing>(was)
+}
+
+/// An instance is born with its book, as in an object.
+priv fn born(like: Standing) needs { Lent } {
+    let stands = false
+    Lent.around({ mut a => stands = a.stands != 0 })
+    if stands { return }
+    let number = std.hot.box_new_shared<Standing>(like.clone())
+    Lent.around({ mut a => a.stands = number })
+}
+
+/// What the world answers to a job, by an instance of its own, or nothing when that broke off on the way.
+priv fn outside_done(job: Vec<u8>) -> Option<Vec<u8>> needs { Carrying } {
+    let body = answered(host.Errand { what: .Outside { job: job.clone() } }).body.clone()
+    let cut = false
+    Lent.around({ mut a => if a.line is .Some(more) { cut = true; let _ = more; a.line = .None } })
+    if cut { .None } else { .Some(body) }
+}
+
+/// An errand to its very end, when nothing goes wrong and nobody else comes.
+priv fn carried_through(what: host.What) -> host.Answer needs { Carrying } {
+    let came = carried_on(host.Errand { what: what.clone() })
+    loop {
+        match came {
+            .Ended(answer) => return answer.clone(),
+            .Out(job) => came = carried_on(host.Errand { what: .Back { job: job.clone(), got: outside_done(job) } }),
+            .Broke | .Died(_) => return host.Answer { status: 500 },
+        }
+    }
+}
+
+priv fn by_hand(words: Vec<str>, comes: str = "") -> str needs { Carrying } fails { Refusal } {
+    let answer = carried_through(.Commanded { words: words.clone(), comes: comes.clone() })
+    let said = std.text.from_utf8_lossy(answer.body)
+    if answer.status != 200 { fail Refusal.new(.Broken, "${std.text.join(words, " ")}: $said") }
+    said
+}
+
+/// An id that is the same for the same.
+priv fn id_like(what: str) -> str { let h = std.enc.hex_str(std.crypto.sha256(what)); "${h[..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}" }
