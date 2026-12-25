@@ -22,7 +22,7 @@ const AWAKE = 0.05
 export const FILES = { a: { free: 1_000_000, more: 4.5 }, b: { free: 10_000_000, more: 0.36 } }
 
 export interface Counted { calls: number; read: number; written: number; asked: number; questions: Record<string, { times: number; read: number; written: number }> }
-export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number }
+export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number; /** Putting a copy back, which is done once a week and is of no day. */ back?: Counted }
 
 /** Cloudflare counts begun millions as whole ones. */
 const dearer = (used: number, { paid, more }: { paid: number; more: number }) => Math.ceil(Math.max(0, used - paid) / 1e6) * more
@@ -65,6 +65,7 @@ if (import.meta.main) {
   }
   console.log(`\nOf what the free plan gives a day: ${share(all.requests, PLANS.requests.free)} of the requests (${n(all.requests)}), ${share(all.read, PLANS.read.free)} of the rows read (${n(all.read)}), ${share(all.written, PLANS.written.free)} of the rows written (${n(all.written)}), ${share(all.awake, PLANS.awake.free)} of the GB-s (${n(all.awake)})`)
   console.log(`R2: ${all.a} written or listed, ${all.b} read. The log: ${n(counted.logged / 1000)} KB. The program began ${counted.begun} times.`)
+  if (counted.back) console.log(`Once a week a copy is put back to see that it can be: ${n(counted.back.read)} rows read and ${n(counted.back.written)} written. On the free plan it is only read, since that would be more than a day has.`)
   console.log(`On the paid plan: 5 dollars a month and ${month(all, days).toFixed(2)} more`)
 
   const kept = `${import.meta.dir}/budget.json`

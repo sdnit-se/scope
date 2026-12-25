@@ -6,6 +6,7 @@
 // What is asked is asked.jsonl: every question that the screens put in the day of `stand/day`, with how often. What is written is what a colleague writes, below. What an
 // area does not know yet that has not come over is passed over and named.
 import { readFileSync } from "node:fs"
+import type { Counted } from "./bill.ts"
 import { filled } from "./filled.ts"
 import { office } from "./started.ts"
 
@@ -46,17 +47,18 @@ try {
     for (let n = 0; n < 10; n++) await how()
     for (const [does, one] of Object.entries((await it.bill()).bill)) day.bill[`${what}${does === "change" ? "" : ` (${does})`}`] = one
   }
-  // The copy of a night. The last one was made yesterday, so the next call wakes whoever makes it.
-  const copies = async () => (await it.sql("SELECT ended, bytes, pages FROM copy ORDER BY id DESC LIMIT 1"))[0]![0] as { ended: number | null; bytes: number; pages: number }
-  await it.sql("UPDATE copy SET begun = begun - 172800000, ended = coalesce(ended, begun) - 172800000")
-  const before = (await it.sql("SELECT count(*) AS n FROM copy"))[0]![0]!.n as number
+  // The copy of a night. The last one was made ten days ago, so the next call wakes whoever makes it, and it is put back into another object to see that it can be.
+  await it.sql("UPDATE copy SET begun = begun - 864000000, ended = coalesce(ended, begun) - 864000000, tried = tried - 864000000")
+  const last = async () => (await it.sql("SELECT id, ended, bytes, pages, tried, trouble FROM copy ORDER BY id DESC LIMIT 1"))[0]![0] as { id: number; ended: number | null; bytes: number; pages: number; tried: number | null; trouble: string | null }
+  const { id: before } = await last()
   await does({ do: "change", with: { changes: [{ kind: "company", id: id("00c", 8), set: { city: "Kväll" } }] } })
-  for (let n = 0; n < 600 && !(((await it.sql("SELECT count(*) AS n FROM copy"))[0]![0]!.n as number) > before && (await copies()).ended); n++) await Bun.sleep(100)
-  const night = await it.bill(), made = await copies()
-  const whole = { calls: 1, read: 0, written: 0, asked: 0, questions: {} as Record<string, { times: number; read: number; written: number }> }
-  for (const [what, one] of Object.entries(night.bill)) if (what !== "change") { whole.read += one.read; whole.written += one.written; whole.asked += one.asked; Object.assign(whole.questions, one.questions) }
-  day.bill["the copy of a night"] = whole; day.files.a += night.files.a; day.files.b += night.files.b; day.requests += night.requests
-  console.log(`The copy of a night: ${made.ended ? `${(made.bytes / 1e6).toFixed(1)} MB in ${made.pages} pages` : "never ended"}, ${night.files.a} written to R2.`)
+  let made = await last()
+  for (let n = 0; n < 1800 && !(made.id > before && (made.tried || made.trouble)); n++) { await Bun.sleep(100); made = await last() }
+  const { bill: { change: _, "a copy is put back": back, ...parts }, files, requests } = await it.bill(), night: Counted = { calls: 1, read: 0, written: 0, asked: 0, questions: {} }
+  for (const one of Object.values(parts)) { for (const what of ["read", "written", "asked"] as const) night[what] += one[what]; Object.assign(night.questions, one.questions) }
+  day.bill["the copy of a night"] = night; day.back = back; day.files.a += files.a; day.files.b += files.b; day.requests += requests
+  console.log(`The copy of a night: ${made.ended ? `${(made.bytes / 1e6).toFixed(1)} MB in ${made.pages} pages` : "never ended"}, and ${made.tried ? "it could be put back" : `IT COULD NOT BE PUT BACK: ${made.trouble}`}.`)
+  if (!made.tried) process.exitCode = 1
   await Bun.write(out, JSON.stringify(day))
   await Bun.write(out.replace(".json", "-begun.json"), JSON.stringify(begun))
   console.log(`${asked} questions of the day asked.${left.length ? ` Not there yet: ${left.join(", ")}.` : ""}`)

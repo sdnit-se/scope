@@ -46,7 +46,7 @@ export class Company extends real.Company {
     this.open = []; said = []
     try { return super.whole(kind, body, knows) } finally {
       const path = kind === 0 ? new TextDecoder().decode(body.subarray(4, 300)).split(" ")[1]?.split("?")[0].replace(/[0-9a-f-]{36}/g, "…") : undefined
-      entered(said[0] ?? path ?? ["", "the alarm", "", "back from outside", "broke off outside", "a command"][kind] ?? "", this.open)
+      entered(called(this).startsWith("put-back-") ? "a copy is put back" : said[0] ?? path ?? ["", "the alarm", "", "back from outside", "broke off outside", "a command"][kind] ?? "", this.open)
       memory = this.scope?.door.memory.buffer.byteLength ?? memory
       this.open = undefined
     }
@@ -65,6 +65,8 @@ export class Company extends real.Company {
     })
   }
 }
+
+const called = (it) => it.ctx.id.name ?? ""
 
 /** Writes down under a name what was asked for it. */
 const entered = (name, open) => {
