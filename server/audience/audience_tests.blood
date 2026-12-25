@@ -1,6 +1,7 @@
 namespace scope
 
-/// People with these addresses, called after what stands before the `@`, all of them on one list. Gives the list and the people.
+/// People with these addresses, called after what stands before the `@`, all of them on one list. Gives the list and
+/// the people.
 priv fn listed_people(by: Actor, emails: Vec<str>) -> (Id, Vec<Id>) needs { Db, Vault, Outside } fails { Refusal } {
     let list = new_id()
     let changes: Vec<Change> = [Change.make("list", list, [to("name", "News")])]
@@ -11,18 +12,29 @@ priv fn listed_people(by: Actor, emails: Vec<str>) -> (Id, Vec<Id>) needs { Db, 
         changes.push(Change.make("listed", new_id(), [to("list", list), to("person", id)]))
         people.push(id)
     }
-    let _ = tried(by, "change", these_changes(changes))?
+    wrote(by, changes)?
     (list, people)
 }
 
 /// Why each on a list gets no mailing of a kind, as `name:reason`, in the order of their names.
 priv fn left_out(by: Actor, list: Id, ground: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let answer: scope.audience.Audience = decoded(std.json.encode(tried(by, "audience", scope.audience.AskAudience { list })?))?
-    std.text.join(["${one.name ?? "?"}:${(if ground == "business" { one.business.clone() } else { one.newsletter.clone() }) ?? "gets it"}" for one in answer.people], " ")
+    let answer: scope.audience.Audience = decoded(std.json.encode(
+        tried(by, "audience", scope.audience.AskAudience { list })?
+    ))?
+    std.text.join(
+        ["${one.name ?? "?"}:${(if ground == "business" { one.business.clone() } else { one.newsletter.clone() }) ?? "gets it"}" for one in answer.people],
+        " "
+    )
 }
 
 priv fn says(by: Actor, person: Id, email: str, yes: bool, happened: str) -> str needs { Db, Vault, Outside } {
-    refusal(by, "consent.record", scope.audience.RecordConsent { person, email: email.clone(), yes, source: "Said so", happened: happened.clone() })
+    refusal(
+        by,
+        "consent.record",
+        scope.audience.RecordConsent {
+            person, email: email.clone(), yes, source: "Said so", happened: happened.clone(),
+        }
+    )
 }
 
 test "somebody is on a list once, can be taken off and put on again, and leaves it when they are erased" {
@@ -30,19 +42,40 @@ test "somebody is on a list once, can be taken off and put on again, and leaves 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (list, asa, on) = (new_id(), new_id(), new_id())
-            let _ = tried(sven, "change", these_changes([Change.make("list", list, [to("name", "News")]), Change.make("person", asa, [to("given", "Åsa")]), Change.make("listed", on, [to("list", list), to("person", asa)])]))?
+            wrote(
+                sven,
+                [
+                    Change.make("list", list, [to("name", "News")]), Change.make("person", asa, [to("given", "Åsa")]),
+                    Change.make("listed", on, [to("list", list), to("person", asa)]),
+                ]
+            )?
             let again = these_changes([Change.make("listed", new_id(), [to("list", list), to("person", asa)])])
             assert refusal(sven, "change", again) == "taken: They are on that list already."
-            let _ = tried(sven, "change", these_changes([Change { kind: "listed", id: .Some(on), trash: .Some(true) }]))?
+            wrote(sven, [Change { kind: "listed", id: .Some(on), trash: .Some(true) }])?
             assert refusal(sven, "change", again) == "done"
-            assert at(tried(sven, "find", asking("person", "{\"fields\":[\"name\"]}"))?, "rows.*.name") == "Åsa" && at(tried(sven, "total", asking("listed", r#"{"by":"list"}"#))?, "groups.0.count") == "1"
+            assert at(tried(sven, "find", asking("person", "{\"fields\":[\"name\"]}"))?, "rows.*.name") == "Åsa"
+                && at(tried(sven, "total", asking("listed", r#"{"by":"list"}"#))?, "groups.0.count") == "1"
             let _ = tried(olga, "erase", Erase { id: asa })?
             assert count(sql"SELECT 1 FROM listed_all")? == "0" && count(sql"SELECT 1 FROM list")? == "1"
-            // A list that follows a view would go to whoever was picked before that, if the view could vanish from under it.
+            // A list that follows a view would go to whoever was picked before that, if the view could vanish from
+            // under it.
             let view = new_id()
-            let _ = tried(sven, "change", these_changes([Change.make("view", view, [to("name", "Customers"), to("looks", "table"), to("ask", asking("person", "{}"))]), Change.to("list", list, [to("view", view)])]))?
-            assert refusal(olga, "erase", Erase { id: view }).starts_with("invalid: A mailing list follows this view") && at(tried(sven, "find", asking("list", r#"{"fields":["view"]}"#))?, "rows.0.view.name") == "Customers"
-            assert refusal(sven, "change", these_changes([Change.to("list", list, [to("view", std.json.Value.Null)])])) == "done" && refusal(olga, "erase", Erase { id: view }) == "done"
+            wrote(
+                sven,
+                [
+                    Change.make(
+                        "view", view,
+                        [to("name", "Customers"), to("looks", "table"), to("ask", asking("person", "{}"))]
+                    ),
+                    Change.to("list", list, [to("view", view)]),
+                ]
+            )?
+            assert refusal(olga, "erase", Erase { id: view }).starts_with("invalid: A mailing list follows this view")
+                && at(tried(sven, "find", asking("list", r#"{"fields":["view"]}"#))?, "rows.0.view.name") == "Customers"
+            assert refusal(
+                sven, "change", these_changes([Change.to("list", list, [to("view", std.json.Value.Null)])])
+            ) == "done"
+                && refusal(olga, "erase", Erase { id: view }) == "done"
         }
     }
 }
@@ -51,27 +84,80 @@ test "a newsletter goes to whoever said yes last, and business mail to whoever n
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let (list, people) = listed_people(sven, ["anna@acme.example", "bo@gmail.com", "cia@acme.example", "doris@acme.example", "eva@acme.example", "frans@acme.example"])?
-            assert left_out(sven, list, "newsletter")? == "anna:no_consent bo:no_consent cia:no_consent doris:no_consent eva:no_consent frans:no_consent"
-            assert left_out(sven, list, "business")? == "anna:gets it bo:private cia:gets it doris:gets it eva:gets it frans:gets it"
-            // Anna says yes. Cia says no and then yes, and Doris yes and then no, written down in the other order. Eva says both at once.
-            let words: Vec<(u64, bool, str)> = [(0, true, "2026-03-01T10:00:00+01:00"), (2, true, "2026-03-02T10:00:00+01:00"), (2, false, "2026-03-01T10:00:00+01:00"), (3, false, "2026-03-02T10:00:00+01:00"), (3, true, "2026-03-01T10:00:00+01:00"), (4, false, "2026-03-01T09:00:00Z"), (4, true, "2026-03-01T10:00:00+01:00")]
+            let (list, people) = listed_people(
+                sven,
+                [
+                    "anna@acme.example", "bo@gmail.com", "cia@acme.example", "doris@acme.example", "eva@acme.example",
+                    "frans@acme.example",
+                ]
+            )?
+            assert left_out(
+                sven, list, "newsletter"
+            )? == "anna:no_consent bo:no_consent cia:no_consent doris:no_consent eva:no_consent frans:no_consent"
+            assert left_out(
+                sven, list, "business"
+            )? == "anna:gets it bo:private cia:gets it doris:gets it eva:gets it frans:gets it"
+            // Anna says yes. Cia says no and then yes, and Doris yes and then no, written down in the other order. Eva
+            // says both at once.
+            let words: Vec<(u64, bool, str)> = [
+                (0, true, "2026-03-01T10:00:00+01:00"), (2, true, "2026-03-02T10:00:00+01:00"),
+                (2, false, "2026-03-01T10:00:00+01:00"), (3, false, "2026-03-02T10:00:00+01:00"),
+                (3, true, "2026-03-01T10:00:00+01:00"), (4, false, "2026-03-01T09:00:00Z"),
+                (4, true, "2026-03-01T10:00:00+01:00"),
+            ]
             for (i, yes, happened) in words {
                 let email = Db.ask(sql"SELECT email FROM person WHERE id = ${people[i]}")?
                 assert says(sven, people[i], email.upper(), yes, happened) == "done"
             }
-            assert left_out(sven, list, "newsletter")? == "anna:gets it bo:no_consent cia:gets it doris:no_consent eva:no_consent frans:no_consent"
-            assert left_out(sven, list, "business")? == "anna:gets it bo:private cia:said_no doris:said_no eva:said_no frans:gets it"
-            // What cannot be: a day that has not come, another address than the one they have, no source, and somebody who may not.
-            assert says(sven, people[0], "anna@acme.example", false, "2126-01-01T00:00:00Z") == "invalid: That has not happened yet."
-            assert says(sven, people[0], "anna@other.example", false, "2026-03-01T10:00:00Z").starts_with("moved: The person has another address now.")
-            assert refusal(sven, "consent.record", scope.audience.RecordConsent { person: people[0], email: "anna@acme.example", yes: true, source: " ", happened: "2026-03-01T10:00:00Z" }) == "invalid: Say where it comes from."
-            assert says(hired("Nils", ["newcomer"])?, people[0], "anna@acme.example", true, "2026-03-01T10:00:00Z").starts_with("forbidden")
-            // It belongs to the address, so whoever takes over an address takes over what it has said, and what somebody leaves stays behind.
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[0], [to("email", "anna@new.example")]), Change.to("person", people[5], [to("email", "Anna@Acme.example ")])]))?
-            assert left_out(sven, list, "newsletter")? == "anna:no_consent bo:no_consent cia:gets it doris:no_consent eva:no_consent frans:gets it"
+            assert left_out(
+                sven, list, "newsletter"
+            )? == "anna:gets it bo:no_consent cia:gets it doris:no_consent eva:no_consent frans:no_consent"
+            assert left_out(
+                sven, list, "business"
+            )? == "anna:gets it bo:private cia:said_no doris:said_no eva:said_no frans:gets it"
+            // What cannot be: a day that has not come, another address than the one they have, no source, and somebody
+            // who may not.
+            assert says(
+                sven, people[0], "anna@acme.example", false, "2126-01-01T00:00:00Z"
+            ) == "invalid: That has not happened yet."
+            assert says(
+                sven, people[0], "anna@other.example", false, "2026-03-01T10:00:00Z"
+            ).starts_with("moved: The person has another address now.")
+            assert refusal(
+                sven,
+                "consent.record",
+                scope.audience.RecordConsent {
+                    person: people[0], email: "anna@acme.example", yes: true, source: " ",
+                    happened: "2026-03-01T10:00:00Z",
+                }
+            ) == "invalid: Say where it comes from."
+            assert says(
+                hired("Nils", ["newcomer"])?, people[0], "anna@acme.example", true, "2026-03-01T10:00:00Z"
+            ).starts_with("forbidden")
+            // It belongs to the address, so whoever takes over an address takes over what it has said, and what
+            // somebody leaves stays behind.
+            wrote(
+                sven,
+                [
+                    Change.to("person", people[0], [to("email", "anna@new.example")]),
+                    Change.to("person", people[5], [to("email", "Anna@Acme.example ")]),
+                ]
+            )?
+            assert left_out(
+                sven, list, "newsletter"
+            )? == "anna:no_consent bo:no_consent cia:gets it doris:no_consent eva:no_consent frans:gets it"
             // Lists can ask for it like for any other field.
-            assert at(tried(sven, "find", asking("person", r#"{"fields":["name"],"where":{"field":"address.newsletters","is":"yes"},"order":["name"]}"#))?, "rows.*.name") == "cia|frans"
+            assert at(
+                tried(
+                    sven,
+                    "find",
+                    asking(
+                        "person",
+                        r#"{"fields":["name"],"where":{"field":"address.newsletters","is":"yes"},"order":["name"]}"#
+                    )
+                )?,
+                "rows.*.name"
+            ) == "cia|frans"
         }
     }
 }
@@ -81,18 +167,36 @@ test "evidence is never changed, thrown away or erased, and outlives whoever gav
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (list, people) = listed_people(sven, ["anna@acme.example"])?
-            let said = called(sven, "consent.record", scope.audience.RecordConsent { person: people[0], email: "anna@acme.example", yes: false, source: "Rang", happened: "2026-03-01T10:00:00Z" })?
+            let said = called(
+                sven,
+                "consent.record",
+                scope.audience.RecordConsent {
+                    person: people[0], email: "anna@acme.example", yes: false, source: "Rang",
+                    happened: "2026-03-01T10:00:00Z",
+                }
+            )?
             let (one, address) = (the_only("consent")?, the_only("address")?)
             for by in [sven.clone(), olga.clone(), Actor.scope()] {
                 assert refusal(by, "change", these_changes([Change.to("consent", one, [to("said", "yes")])])) != "done"
                 for id in [one, address] { assert refusal(by, "erase", Erase { id }) != "done" }
-                assert refusal(by, "change", these_changes([Change { kind: "consent", id: .Some(one), trash: .Some(true) }])) != "done" && refusal(by, "undo", Undo { call: uuid(at(said, "id"))? }) != "done"
+                assert refusal(
+                    by, "change", these_changes([Change { kind: "consent", id: .Some(one), trash: .Some(true) }])
+                ) != "done"
+                    && refusal(by, "undo", Undo { call: uuid(at(said, "id"))? }) != "done"
             }
             let _ = tried(olga, "erase", Erase { id: people[0] })?
-            for left in EVERYWHERE_ELSE { assert !Db.ask(sql"SELECT group_concat(concat_ws(' ', ${sql.frag(left.0)})) FROM ${sql.ident(left.1)}")?.contains("anna@acme") }
+            for left in EVERYWHERE_ELSE { assert !Db.ask(sql"""
+                SELECT group_concat(concat_ws(' ', ${sql.frag(left.0)})) FROM ${sql.ident(left.1)}
+                """)?.contains("anna@acme") }
             // Somebody comes back with the address, and the no is there still.
             let back = new_id()
-            let _ = tried(sven, "change", these_changes([Change.make("person", back, [to("given", "Again"), to("email", "ANNA@acme.example")]), Change.make("listed", new_id(), [to("list", list), to("person", back)])]))?
+            wrote(
+                sven,
+                [
+                    Change.make("person", back, [to("given", "Again"), to("email", "ANNA@acme.example")]),
+                    Change.make("listed", new_id(), [to("list", list), to("person", back)]),
+                ]
+            )?
             assert left_out(sven, list, "business")?.ends_with("Again:said_no")
         }
     }
@@ -103,31 +207,46 @@ test "a colleague's block stands on every address, is lifted with a reason, and 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[0], [to("more_emails", worded_list("bo@acme.example anna@home.example"))])]))?
+            wrote(
+                sven,
+                [Change.to("person", people[0], [to("more_emails", worded_list("bo@acme.example anna@home.example"))])]
+            )?
             let stop = blocking(people[0], "Asked by phone")
             let _ = tried(sven, "change", stop)?
             // Bo has one of her addresses, so he gets none either.
             assert left_out(sven, list, "business")? == "anna:blocked bo:blocked cia:gets it"
             // An address that a blocked person gets later is stopped with it.
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[0], [to("more_emails", worded_list("bo@acme.example anna@home.example cia@acme.example"))])]))?
+            wrote(
+                sven,
+                [Change.to("person", people[0], [to("more_emails", worded_list("bo@acme.example anna@home.example cia@acme.example"))])]
+            )?
             assert left_out(sven, list, "business")? == "anna:blocked bo:blocked cia:blocked"
-            assert refusal(sven, "change", these_changes([Change.to("person", people[0], [to("blocked_at", std.json.Value.Null)])])) == "invalid: Say why they get mailings again."
+            assert refusal(
+                sven, "change",
+                these_changes([Change.to("person", people[0], [to("blocked_at", std.json.Value.Null)])])
+            ) == "invalid: Say why they get mailings again."
             // A yes lifts nothing.
-            assert says(sven, people[2], "cia@acme.example", true, "2026-07-01T08:00:00Z") == "done" && left_out(sven, list, "newsletter")? == "anna:blocked bo:blocked cia:blocked"
+            assert says(sven, people[2], "cia@acme.example", true, "2026-07-01T08:00:00Z") == "done"
+                && left_out(sven, list, "newsletter")? == "anna:blocked bo:blocked cia:blocked"
             // Let in again, she is let in at all of them, but for the one that Bo is blocked at himself.
             let _ = tried(sven, "change", blocking(people[1], "He too"))?
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[0], [to("blocked_at", std.json.Value.Null), to("blocked_why", "Changed her mind")])]))?
+            wrote(
+                sven,
+                [Change.to("person", people[0], [to("blocked_at", std.json.Value.Null), to("blocked_why", "Changed her mind")])]
+            )?
             assert left_out(sven, list, "business")? == "anna:gets it bo:blocked cia:gets it"
             // Thrown away, and then erased, and somebody new comes with his address.
-            let _ = tried(sven, "change", these_changes([Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }]))?
+            wrote(sven, [Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }])?
             let _ = tried(olga, "erase", Erase { id: people[1] })?
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[2], [to("email", "bo@acme.example")])]))?
+            wrote(sven, [Change.to("person", people[2], [to("email", "bo@acme.example")])])?
             assert left_out(sven, list, "business")? == "anna:gets it cia:blocked"
         }
     }
 }
 
-priv fn blocking(person: Id, why: str) -> Changes { these_changes([Change.to("person", person, [to("blocked_at", "2026-06-01T08:00:00Z"), to("blocked_why", why)])]) }
+priv fn blocking(person: Id, why: str) -> Changes {
+    these_changes([Change.to("person", person, [to("blocked_at", "2026-06-01T08:00:00Z"), to("blocked_why", why)])])
+}
 
 test "a block that came along with the person holds for whoever else has the address, and outlives them too" {
     provide { Trying } {
@@ -137,8 +256,9 @@ test "a block that came along with the person holds for whoever else has the add
             // `move` lays it past every rule, so nothing stands on the address yet.
             let _ = Db.ask(sql"UPDATE person_all SET blocked_at = :now, more_emails = '[\"bo@acme.example\"]' WHERE id = ${people[0]}")?
             let _ = Db.ask(sql"INSERT INTO person_email (email, person, hash) SELECT 'bo@acme.example', p.id, ${address_key("bo@acme.example")} FROM person p WHERE p.id = ${people[0]}")?
-            assert count(sql"SELECT 1 FROM address WHERE blocked")? == "0" && left_out(sven, list, "business")? == "anna:blocked bo:blocked"
-            let _ = tried(sven, "change", these_changes([Change { kind: "person", id: .Some(people[0]), trash: .Some(true) }]))?
+            assert count(sql"SELECT 1 FROM address WHERE blocked")? == "0"
+                && left_out(sven, list, "business")? == "anna:blocked bo:blocked"
+            wrote(sven, [Change { kind: "person", id: .Some(people[0]), trash: .Some(true) }])?
             let _ = tried(olga, "erase", Erase { id: people[0] })?
             assert left_out(sven, list, "business")? == "bo:blocked"
         }
@@ -151,35 +271,65 @@ test "a list follows a view with the rights of whoever asks, and one that cannot
             let sven = hired("Sven", ["seller"])?
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example"])?
             let view = new_id()
-            let _ = tried(sven, "change", these_changes([Change.make("view", view, [to("name", "A"), to("looks", "table"), to("ask", asking("person", r#"{"where":{"field":"given","has":"ann"}}"#))]), Change.to("list", list, [to("view", view)])]))?
+            wrote(
+                sven,
+                [
+                    Change.make(
+                        "view",
+                        view,
+                        [
+                            to("name", "A"), to("looks", "table"),
+                            to("ask", asking("person", r#"{"where":{"field":"given","has":"ann"}}"#)),
+                        ]
+                    ),
+                    Change.to("list", list, [to("view", view)]),
+                ]
+            )?
             assert left_out(sven, list, "business")? == "anna:gets it"
             // Where the view is Sven's own, everybody else hears that there is one.
             let tove = hired("Tove", ["seller"])?
             let whose = asking("list", r#"{"fields":["view","follows"]}"#)
             for (owner, shows) in [(sven.member, "null"), (Option<Id>.None, "A")] {
-                let _ = tried(sven, "change", these_changes([Change.to("view", view, [to("owner", owner)])]))?
+                wrote(sven, [Change.to("view", view, [to("owner", owner)])])?
                 let there = tried(tove, "find", whose)?
                 assert at(there, "rows.0.follows") == "true" && at(there, "rows.0.view").contains(shows)
             }
             // Who fits now, and not who did.
-            let _ = tried(sven, "change", these_changes([Change.to("person", people[1], [to("given", "Anna-Bo")])]))?
+            wrote(sven, [Change.to("person", people[1], [to("given", "Anna-Bo")])])?
             assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:gets it"
             let olga = olga()?
-            let _ = tried(olga, "change", these_changes([Change.make("field", new_id(), [to("kind", "person"), to("name", "c_size"), to("words", "Shoe size"), to("type", "text")])]))?
-            let _ = tried(olga, "change", these_changes([Change.to("view", view, [to("ask", asking("person", r#"{"where":{"field":"c_size","is":"44"}}"#))])]))?
-            assert (try called(sven, "audience", scope.audience.AskAudience { list })) is .Err(e) && e.field == .Some("c_size")
+            wrote(
+                olga,
+                [Change.make("field", new_id(), [to("kind", "person"), to("name", "c_size"), to("words", "Shoe size"), to("type", "text")])]
+            )?
+            wrote(
+                olga,
+                [Change.to("view", view, [to("ask", asking("person", r#"{"where":{"field":"c_size","is":"44"}}"#))])]
+            )?
+            assert (try called(sven, "audience", scope.audience.AskAudience { list })) is .Err(e)
+                && e.field == .Some("c_size")
             // Nobody is put on it by hand meanwhile, by whichever road, since they would get nothing.
             let cia = new_id()
-            let _ = tried(sven, "change", these_changes([Change.make("person", cia, [to("given", "cia"), to("email", "cia@acme.example")])]))?
+            wrote(sven, [Change.make("person", cia, [to("given", "cia"), to("email", "cia@acme.example")])])?
             let no = "invalid: That list follows a view, so whoever the view shows is on it. Change the view, or have the list stop following it."
             // Anna is on it by hand from before, and is not among those that the view shows now.
-            for name in ["anna", "cia"] { assert refusal(sven, "list.add", scope.audience.AddToList { list, fits: .Some(Where { field: .Some("given"), equals: .Some(to("x", name).1) }) }) == no }
-            assert refusal(sven, "change", these_changes([Change.make("listed", new_id(), [to("list", list), to("person", cia)])])) == no
+            for name in ["anna", "cia"] {
+                assert refusal(
+                    sven,
+                    "list.add",
+                    scope.audience.AddToList {
+                        list, fits: .Some(Where { field: .Some("given"), equals: .Some(to("x", name).1) }),
+                    }
+                ) == no
+            }
+            assert refusal(
+                sven, "change", these_changes([Change.make("listed", new_id(), [to("list", list), to("person", cia)])])
+            ) == no
             // Without it, those who were picked are on it again.
-            let _ = tried(sven, "change", these_changes([Change.to("list", list, [to("view", std.json.Value.Null)])]))?
+            wrote(sven, [Change.to("list", list, [to("view", std.json.Value.Null)])])?
             assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:gets it"
             // Somebody in the trash is on it still, and gets nothing.
-            let _ = tried(sven, "change", these_changes([Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }]))?
+            wrote(sven, [Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }])?
             assert left_out(sven, list, "business")? == "anna:gets it Anna-Bo:trashed"
         }
     }
@@ -190,15 +340,39 @@ test "a list that follows a view leaves out the groups that the view hides" {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
-            let _ = tried(olga, "change", these_changes([
-                Change.make("field", new_id(), [to("kind", "person"), to("name", "c_hired"), to("words", "Subcontractor"), to("type", "flag"), to("closed", false)]),
-                Change.make("field", new_id(), [to("kind", "person"), to("name", "c_size"), to("words", "Size"), to("type", "choice"), to("closed", false), to("choices", json_of(r#"[{"is":"small","words":"Small"},{"is":"big","words":"Big"}]"#))]),
-            ]))?
+            wrote(olga, [
+                Change.make(
+                    "field",
+                    new_id(),
+                    [
+                        to("kind", "person"), to("name", "c_hired"), to("words", "Subcontractor"), to("type", "flag"),
+                        to("closed", false),
+                    ]
+                ),
+                Change.make(
+                    "field",
+                    new_id(),
+                    [
+                        to("kind", "person"), to("name", "c_size"), to("words", "Size"), to("type", "choice"),
+                        to("closed", false),
+                        to("choices", json_of(r#"[{"is":"small","words":"Small"},{"is":"big","words":"Big"}]"#)),
+                    ]
+                ),
+            ])?
             let view = new_id()
-            let _ = tried(sven, "change", these_changes([
-                Change.to("person", people[0], [to("c_hired", true), to("c_size", "big")]), Change.to("person", people[1], [to("c_hired", false), to("c_size", "small")]),
-                Change.make("view", view, [to("name", "A"), to("looks", "table"), to("ask", asking("person", r#"{"where":{"field":"email","has":"acme"}}"#))]), Change.to("list", list, [to("view", view)]),
-            ]))?
+            wrote(sven, [
+                Change.to("person", people[0], [to("c_hired", true), to("c_size", "big")]), Change.to(
+                    "person", people[1], [to("c_hired", false), to("c_size", "small")]
+                ),
+                Change.make(
+                    "view",
+                    view,
+                    [
+                        to("name", "A"), to("looks", "table"),
+                        to("ask", asking("person", r#"{"where":{"field":"email","has":"acme"}}"#)),
+                    ]
+                ), Change.to("list", list, [to("view", view)]),
+            ])?
             let cases: Vec<(str, str)> = [
                 (r#"{"by":"c_hired","shown":["false",null]}"#, "bo cia"),
                 (r#"{"by":"c_hired","shown":["true"]}"#, "anna"),
@@ -211,13 +385,14 @@ test "a list that follows a view leaves out the groups that the view hides" {
                 ("null", "anna bo cia"),
             ]
             for (groups, gets) in cases {
-                let _ = tried(sven, "change", these_changes([Change.to("view", view, [to("groups", json_of(groups))])]))?
+                wrote(sven, [Change.to("view", view, [to("groups", json_of(groups))])])?
                 assert left_out(sven, list, "business")?.replace(":gets it", "") == gets
             }
             // What hides them is closed to whoever asks, and it is refused, since it would go to more.
-            let _ = tried(sven, "change", these_changes([Change.to("view", view, [to("groups", json_of(r#"{"by":"c_size","shown":["small"]}"#))])]))?
-            let _ = tried(olga, "change", these_changes([Change.to("field", field_id("person", "c_size")?, [to("closed", true)])]))?
-            assert (try called(sven, "audience", scope.audience.AskAudience { list })) is .Err(e) && e.field == .Some("c_size")
+            wrote(sven, [Change.to("view", view, [to("groups", json_of(r#"{"by":"c_size","shown":["small"]}"#))])])?
+            wrote(olga, [Change.to("field", field_id("person", "c_size")?, [to("closed", true)])])?
+            assert (try called(sven, "audience", scope.audience.AskAudience { list })) is .Err(e)
+                && e.field == .Some("c_size")
         }
     }
 }
@@ -227,35 +402,66 @@ test "that somebody is a candidate is only said to whoever may see it, and peopl
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example"])?
-            let _ = tried(sven, "change", these_changes([Change.make("application", new_id(), [to("person", people[0])])]))?
-            assert left_out(sven, list, "business")? == "anna:candidate bo:gets it" && left_out(sven, list, "newsletter")? == "anna:no_consent bo:no_consent"
-            let _ = as_scope([Change.make("role", new_id(), [to("name", "mailer"), to("words", "Mailer")]), Change.make("rights", new_id(), [to("role", "mailer"), to("kind", "person"), to("may", worded_list("see"))]), Change.make("rights", new_id(), [to("role", "mailer"), to("kind", "list"), to("may", worded_list("see"))])])?
+            wrote(sven, [Change.make("application", new_id(), [to("person", people[0])])])?
+            assert left_out(sven, list, "business")? == "anna:candidate bo:gets it"
+                && left_out(sven, list, "newsletter")? == "anna:no_consent bo:no_consent"
+            let _ = as_scope([
+                Change.make("role", new_id(), [to("name", "mailer"), to("words", "Mailer")]),
+                Change.make(
+                    "rights", new_id(), [to("role", "mailer"), to("kind", "person"), to("may", worded_list("see"))]
+                ),
+                Change.make(
+                    "rights", new_id(), [to("role", "mailer"), to("kind", "list"), to("may", worded_list("see"))]
+                ),
+            ])?
             assert left_out(hired("Mia", ["mailer"])?, list, "business")? == "anna:closed bo:gets it"
             // Nor is anything else said that is closed to them, such as an address.
-            let _ = tried(olga()?, "change", these_changes([Change.to("field", id_of("field:person.email"), [to("closed", true)])]))?
-            assert !std.json.encode(tried(hired("Max", ["mailer"])?, "audience", scope.audience.AskAudience { list })?).contains("acme")
-            let _ = tried(olga()?, "change", these_changes([Change.to("field", id_of("field:person.email"), [to("closed", false)])]))?
+            wrote(olga()?, [Change.to("field", id_of("field:person.email"), [to("closed", true)])])?
+            assert !std.json.encode(tried(
+                hired("Max", ["mailer"])?, "audience", scope.audience.AskAudience { list }
+            )?).contains("acme")
+            wrote(olga()?, [Change.to("field", id_of("field:person.email"), [to("closed", false)])])?
             // From a selection, and from another list. Nobody comes twice.
             let copy = new_id()
-            let _ = tried(sven, "change", these_changes([Change.make("list", copy, [to("name", "Copy")])]))?
-            assert at(tried(sven, "list.add", scope.audience.AddToList { list: copy, fits: .Some(Where { field: .Some("given"), equals: .Some(to("x", "bo").1) }) })?, "touched") == "1"
-            assert at(tried(sven, "list.add", scope.audience.AddToList { list: copy, from: .Some(list) })?, "touched") == "1" && at(tried(sven, "list.add", scope.audience.AddToList { list: copy, from: .Some(list) })?, "touched") == "0"
+            wrote(sven, [Change.make("list", copy, [to("name", "Copy")])])?
+            assert at(
+                tried(
+                    sven,
+                    "list.add",
+                    scope.audience.AddToList {
+                        list: copy, fits: .Some(Where { field: .Some("given"), equals: .Some(to("x", "bo").1) }),
+                    }
+                )?,
+                "touched"
+            ) == "1"
+            assert at(
+                tried(sven, "list.add", scope.audience.AddToList { list: copy, from: .Some(list) })?, "touched"
+            ) == "1"
+                && at(
+                    tried(sven, "list.add", scope.audience.AddToList { list: copy, from: .Some(list) })?, "touched"
+                ) == "0"
         }
     }
 }
 
 /// Where an address could still stand when everything that led to somebody is gone.
 priv const EVERYWHERE_ELSE: Vec<(str, str)> = [
-    ("key", "address_all"), ("source, told_by", "consent_all"), ("was", "change"), ("name", "record"), ("email", "person_email"), ("asked, said", "answer"), ("input", "job"),
+    ("key", "address_all"), (
+        "source, told_by", "consent_all"
+    ), ("was", "change"), ("name", "record"), ("email", "person_email"), ("asked, said", "answer"), ("input", "job"),
 ]
 
 /// A link of the program before this one, of which only the hash has come along.
 priv fn old_link(token: str) needs { Db, Vault } fails { Refusal } {
-    let _ = Db.ask(sql"INSERT INTO way_out (token, address) SELECT ${std.enc.hex_str(Vault.hash(token))}, id FROM address")?
+    let _ = Db.ask(sql"""
+        INSERT INTO way_out (token, address) SELECT ${std.enc.hex_str(Vault.hash(token))}, id FROM address
+        """)?
 }
 
 /// Follows a link in a letter, or presses the button there, and gives the status and the page.
-priv fn at_way_out(method: str, token: str, body: str = "", kind: str = "application/x-www-form-urlencoded") -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+priv fn at_way_out(
+    method: str, token: str, body: str = "", kind: str = "application/x-www-form-urlencoded"
+) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let does = if method == "POST" { "way_out.press" } else { "way_out.show" }
     let reply = at_door(.Visit { does, method: method.clone(), names: [token.clone()], query: "", head: "Host: crm.example.test\r\nContent-Type: $kind\r\n", body: std.bytes.of_str(body) })?
     "${reply.status} ${std.text.from_utf8_lossy(reply.body)}"
@@ -271,19 +477,32 @@ test "whoever has the link says no with one press, and a program that only opens
             old_link("an-old-token")?
             let _ = as_scope([Change.to("brand", id_of("brand:brand"), [to("kit", json_of(scope.designer.PLAIN_BRAND.replace("\"name\":\"Scope\"", "\"name\":\"Acme & Co\"")))])])?
             for method in ["GET", "HEAD"] { assert at_way_out(method, "an-old-token")?.starts_with("200") }
-            assert at_way_out("GET", "another")?.starts_with("404") && at_way_out("POST", "another", "List-Unsubscribe=One-Click")?.starts_with("404")
-            assert at_way_out("POST", "an-old-token", "")?.starts_with("400") && at_way_out("POST", "an-old-token", "action=else")?.starts_with("400")
-            assert left_out(sven, list, "newsletter")? == "anna:gets it" && !at_way_out("GET", "an-old-token")?.contains("anna") && at_way_out("GET", "an-old-token")?.contains("Acme &amp; Co")
+            assert at_way_out("GET", "another")?.starts_with("404")
+                && at_way_out("POST", "another", "List-Unsubscribe=One-Click")?.starts_with("404")
+            assert at_way_out("POST", "an-old-token", "")?.starts_with("400")
+                && at_way_out("POST", "an-old-token", "action=else")?.starts_with("400")
+            assert left_out(sven, list, "newsletter")? == "anna:gets it"
+                && !at_way_out("GET", "an-old-token")?.contains("anna")
+                && at_way_out("GET", "an-old-token")?.contains("Acme &amp; Co")
             // As a mail program may send it, pressed again and again.
             let parts = "--x\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--x--\r\n"
-            for _ in 0u64..3 { assert at_way_out("POST", "an-old-token", parts, "multipart/form-data; boundary=x")?.starts_with("200") }
-            assert at_way_out("POST", "an-old-token", "List-Unsubscribe=One-Click")?.starts_with("200") && at_way_out("POST", "an-old-token", "action=unsubscribe")?.contains("Du är avregistrerad")
-            assert left_out(sven, list, "newsletter")? == "anna:no_consent" && left_out(sven, list, "business")? == "anna:said_no"
-            let proof = Db.ask(sql"SELECT group_concat(concat_ws('|', c.about, c.said, c.source, c.told_by, a.why), ' ') FROM consent c JOIN record r ON r.id = c.id JOIN act a ON a.id = r.made WHERE c.said = 'no'")?
+            for _ in 0u64..3 {
+                assert at_way_out("POST", "an-old-token", parts, "multipart/form-data; boundary=x")?.starts_with("200")
+            }
+            assert at_way_out("POST", "an-old-token", "List-Unsubscribe=One-Click")?.starts_with("200")
+                && at_way_out("POST", "an-old-token", "action=unsubscribe")?.contains("Du är avregistrerad")
+            assert left_out(sven, list, "newsletter")? == "anna:no_consent"
+                && left_out(sven, list, "business")? == "anna:said_no"
+            let proof = Db.ask(sql"""
+                SELECT group_concat(concat_ws('|', c.about, c.said, c.source, c.told_by, a.why), ' ') FROM consent c
+                  JOIN record r ON r.id = c.id JOIN act a ON a.id = r.made WHERE c.said = 'no'
+                """)?
             assert proof == "newsletters|no|Avregistrera mig / Unsubscribe|The button in their mail program|way-out"
             // The hashes are nobody's business.
             assert !std.json.encode(tried(sven, "find", asking("address", "{}"))?).contains("an-old-token")
-            assert at(tried(olga, "find", asking("consent", r#"{"fields":["said"],"order":["happened"]}"#))?, "rows.*.said") == "yes|no"
+            assert at(
+                tried(olga, "find", asking("consent", r#"{"fields":["said"],"order":["happened"]}"#))?, "rows.*.said"
+            ) == "yes|no"
         }
     }
 }
@@ -296,17 +515,33 @@ test "somebody who has agreed to be measured takes that back on the same page an
             assert says(sven, people[0], "anna@acme.example", true, "2026-03-01T10:00:00Z") == "done"
             let address = the_only("address")?
             let _ = as_scope([
-                Change.make("consent", new_id(), [to("address", address), to("about", "measuring"), to("said", "yes"), to("source", "The words"), to("happened", "2026-03-01T10:00:00Z")]),
+                Change.make(
+                    "consent",
+                    new_id(),
+                    [
+                        to("address", address), to("about", "measuring"), to("said", "yes"), to("source", "The words"),
+                        to("happened", "2026-03-01T10:00:00Z"),
+                    ]
+                ),
             ])?
             old_link("token")?
-            assert at_way_out("GET", "token")?.contains("Sluta mäta") && at_way_out("POST", "token", "action=stop")?.contains("Klart") && !at_way_out("GET", "token")?.contains("Sluta mäta")
-            assert left_out(sven, list, "newsletter")? == "anna:gets it" && Db.ask(sql"SELECT count(*) FROM consent WHERE about = 'measuring' AND said = 'no'")? == "1"
-            // The program before this one asked in a colleague's own mail, with a link of another kind to the same page.
-            for (method, body, says) in [("GET", "", "Får vi se när du öppnar våra mejl?"), ("POST", "action=no", "Klart"), ("POST", "action=yes", "Tack!"), ("GET", "", "Sluta mäta")] {
+            assert at_way_out("GET", "token")?.contains("Sluta mäta")
+                && at_way_out("POST", "token", "action=stop")?.contains("Klart")
+                && !at_way_out("GET", "token")?.contains("Sluta mäta")
+            assert left_out(sven, list, "newsletter")? == "anna:gets it"
+                && Db.ask(sql"SELECT count(*) FROM consent WHERE about = 'measuring' AND said = 'no'")? == "1"
+            // The program before this one asked in a colleague's own mail, with a link of another kind to the same
+            // page.
+            for (method, body, says) in [
+                ("GET", "", "Får vi se när du öppnar våra mejl?"), ("POST", "action=no", "Klart"),
+                ("POST", "action=yes", "Tack!"), ("GET", "", "Sluta mäta"),
+            ] {
                 let old = at_door(.Visit { does: if method == "GET" { "way_out.show" } else { "way_out.press" }, method: method.clone(), names: worded_list("token a-signature an-invitation"), query: "", head: "Host: crm.example.test\r\n", body: std.bytes.of_str(body) })?
                 assert old.status == 200 && std.text.from_utf8_lossy(old.body).contains(says)
             }
-            assert Db.ask(sql"SELECT group_concat(said, ' ' ORDER BY happened) FROM consent WHERE about = 'personal'")? == "no yes"
+            assert Db.ask(sql"""
+                SELECT group_concat(said, ' ' ORDER BY happened) FROM consent WHERE about = 'personal'
+                """)? == "no yes"
         }
     }
 }
@@ -318,18 +553,21 @@ test "who is still on a list is asked of a few at a time, as whoever sends sees 
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example", "cia@acme.example"])?
             let view = new_id()
             let ask = asking("person", r#"{"where":{"field":"given","has":"bo"}}"#)
-            let _ = tried(sven, "change", these_changes([
+            wrote(sven, [
                 Change { kind: "person", id: .Some(people[2]), trash: .Some(true) },
                 Change.make("view", view, [to("name", "B"), to("looks", "table"), to("ask", ask)]),
-            ]))?
+            ])?
             assert still_there(sven, list, people)? == [people[0], people[1]]
             assert still_there(sven, list, [people[1]])? == [people[1]]
-            let off = Change { kind: "listed", trash: .Some(true), fits: .Some(Where { field: .Some("person"), equals: .Some(to("x", people[0]).1) }) }
-            let _ = tried(sven, "change", these_changes([off]))?
+            let off = Change {
+                kind: "listed", trash: .Some(true),
+                fits: .Some(Where { field: .Some("person"), equals: .Some(to("x", people[0]).1) }),
+            }
+            wrote(sven, [off])?
             assert still_there(sven, list, people)? == [people[1]]
-            let _ = tried(sven, "change", these_changes([Change.to("list", list, [to("view", view)])]))?
+            wrote(sven, [Change.to("list", list, [to("view", view)])])?
             assert still_there(sven, list, people)? == [people[1]] && still_there(sven, list, [people[0]])?.is_empty()
-            let _ = tried(sven, "change", these_changes([Change { kind: "list", id: .Some(list), trash: .Some(true) }]))?
+            wrote(sven, [Change { kind: "list", id: .Some(list), trash: .Some(true) }])?
             assert still_there(sven, list, people)?.is_empty()
         }
     }
@@ -337,5 +575,7 @@ test "who is still on a list is asked of a few at a time, as whoever sends sees 
 
 priv fn still_there(by: Actor, list: Id, people: Vec<Id>) -> Vec<Id> needs { Db, Vault, Outside } fails { Refusal } {
     let w = worked(working_book()?, by, .None)
-    as_a_call({ => try { provide { Working.Live(w.clone()), Records.Live } { scope.audience.still_on(list, people)? } } })?
+    as_a_call({ => try {
+        provide { Working.Live(w.clone()), Records.Live } { scope.audience.still_on(list, people)? }
+    } })?
 }

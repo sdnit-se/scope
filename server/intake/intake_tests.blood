@@ -3,21 +3,35 @@ namespace scope
 priv const FORM_KEY: str = "sssssssssssssssssssssssssssssssssssssssssss"
 
 /// The signature that the website puts on what it sends.
-priv fn signature(at: str, body: str, key: str) -> str needs { Vault } { "t=$at,v1=${std.enc.hex_str(Vault.hmac(.Sha256, std.bytes.of_str(key), std.bytes.of_str("$at.$body")))}" }
+priv fn signature(at: str, body: str, key: str) -> str needs { Vault } {
+    "t=$at,v1=${std.enc.hex_str(Vault.hmac(.Sha256, std.bytes.of_str(key), std.bytes.of_str("$at.$body")))}"
+}
 
 /// Sends a submission through the door, as the website does, and gives the status and the answer.
-priv fn visit_with(body: str, key: str = FORM_KEY, late: i64 = 0, headers: str = "x-scope") -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+priv fn visit_with(
+    body: str, key: str = FORM_KEY, late: i64 = 0, headers: str = "x-scope"
+) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let at = "${seconds_of(Db.now()) + late}"
     let head = "Host: crm.example.test\r\n$headers-key: site-1\r\n$headers-signature: ${signature(at, body, key)}\r\n"
-    let reply = at_door(.Visit { does: "form.take", method: "POST", names: [], query: "", head, body: std.bytes.of_str(body) })?
+    let reply = at_door(
+        .Visit { does: "form.take", method: "POST", names: [], query: "", head, body: std.bytes.of_str(body) }
+    )?
     "${reply.status} ${std.text.from_utf8_lossy(reply.body)}"
 }
 
-priv fn submission(id: str, source: str, fields: str) -> str { "{\"submissionId\":\"$id\",\"sourceFormId\":\"$source\",\"occurredAt\":\"2026-12-24T09:00:00+01:00\",\"pageUrl\":\"https://example.test/kontakt\",\"fields\":$fields}" }
+priv fn submission(id: str, source: str, fields: str) -> str {
+    "{\"submissionId\":\"$id\",\"sourceFormId\":\"$source\",\"occurredAt\":\"2026-12-24T09:00:00+01:00\",\"pageUrl\":\"https://example.test/kontakt\",\"fields\":$fields}"
+}
 
 test "the signature is the one that the website makes" {
     provide { Libcrypto, Crypto.OpenSsl, std.sys.Random.Live } {
-        provide { Vault.Live(WORD) } { assert signature("1800000000", r#"{"submissionId":"test-0001"}"#, FORM_KEY) == "t=1800000000,v1=3b1d5b785cd79575d19a5e78b1bb54745f2eb46099252fff22ab68448d267103" }
+        provide {
+            Vault.Live(WORD)
+        } {
+            assert signature(
+                "1800000000", r#"{"submissionId":"test-0001"}"#, FORM_KEY
+            ) == "t=1800000000,v1=3b1d5b785cd79575d19a5e78b1bb54745f2eb46099252fff22ab68448d267103"
+        }
     }
 }
 
@@ -28,15 +42,22 @@ test "what is not from the website, or cannot be told from others, is refused an
             // The website goes on trying what is not taken because nobody has set it up yet.
             assert visit_with(good)?.starts_with("503")
             let _ = website()?
-            assert visit_with(good, "another key")?.starts_with("401") && visit_with(good, FORM_KEY, -301)?.starts_with("401") && visit_with(good, FORM_KEY, 302)?.starts_with("401")
-            for bad in ["", "null", "[]", "{", good.replace("submissionId", "submission"), submission("", "site:contact", "{}"), submission("visit-0001", " ", "{}"), submission("x".repeat(201), "x", "{}"), "${"[".repeat(3_000)}"] {
+            assert visit_with(good, "another key")?.starts_with("401")
+                && visit_with(good, FORM_KEY, -301)?.starts_with("401")
+                && visit_with(good, FORM_KEY, 302)?.starts_with("401")
+            for bad in [
+                "", "null", "[]", "{", good.replace("submissionId", "submission"),
+                submission("", "site:contact", "{}"), submission("visit-0001", " ", "{}"),
+                submission("x".repeat(201), "x", "{}"), "${"[".repeat(3_000)}",
+            ] {
                 let said = visit_with(bad)?
                 std.test.assert_msg(said.starts_with("400 {\"error\":"), "${shortly(bad)}: ${shortly(said)}")
             }
             assert visit_with(" ".repeat(65_537))?.starts_with("413")
             assert Db.ask(sql"SELECT count(*) FROM submission")? == "0"
             // Every website calls its headers something else.
-            assert visit_with(good, FORM_KEY, 0, "X-Acme")?.starts_with("202") && visit_with(good)?.starts_with("200") && visit_with(good, "another key", 0, "x-acme")?.starts_with("401")
+            assert visit_with(good, FORM_KEY, 0, "X-Acme")?.starts_with("202") && visit_with(good)?.starts_with("200")
+                && visit_with(good, "another key", 0, "x-acme")?.starts_with("401")
         }
     }
 }
@@ -48,14 +69,26 @@ test "what the website has signed is stored whatever it holds" {
             let good = submission("visit-0001", "site:contact", "{}")
             let many = std.text.join(["\"f$i\":true" for i in 0..61], ",")
             let odd = [
-                submission("a", "site:contact", "{\"message\":\"${"å".repeat(30_000)}\"}"), submission("b", "site:contact", "{\"a\":[1,{\"b\":null}]}"), submission("c", "site:contact", "{$many}"), submission("d", "site:contact", "[]"),
-                good.replace("visit-0001", "e").replace("2026-12-24T09:00:00+01:00", "yesterday"), good.replace("visit-0001", "f").replace("\"fields\"", "\"colour\":\"red\",\"visitorId\":7,\"fields\""), "{\"submissionId\":\"g\",\"sourceFormId\":\"nobody made it\"}",
+                submission(
+                    "a", "site:contact", "{\"message\":\"${"å".repeat(30_000)}\"}"
+                ), submission(
+                    "b", "site:contact", "{\"a\":[1,{\"b\":null}]}"
+                ), submission("c", "site:contact", "{$many}"), submission("d", "site:contact", "[]"),
+                good.replace("visit-0001", "e").replace(
+                    "2026-12-24T09:00:00+01:00", "yesterday"
+                ), good.replace("visit-0001", "f").replace(
+                    "\"fields\"", "\"colour\":\"red\",\"visitorId\":7,\"fields\""
+                ), "{\"submissionId\":\"g\",\"sourceFormId\":\"nobody made it\"}",
             ]
             for one in odd {
                 let (first, again) = (visit_with(one)?, visit_with(one)?)
-                std.test.assert_msg(first.starts_with("202") && again.starts_with("200"), "${shortly(one)}: ${shortly(first)} ${shortly(again)}")
+                std.test.assert_msg(
+                    first.starts_with("202") && again.starts_with("200"),
+                    "${shortly(one)}: ${shortly(first)} ${shortly(again)}"
+                )
             }
-            assert Db.ask(sql"SELECT group_concat(outside_id, '' ORDER BY outside_id) FROM submission")? == "abcdefg" && Db.ask(sql"SELECT max(length(body ->> '$$.fields.message')) FROM submission_said")? == "30000"
+            assert Db.ask(sql"SELECT group_concat(outside_id, '' ORDER BY outside_id) FROM submission")? == "abcdefg"
+                && Db.ask(sql"SELECT max(length(body ->> '$$.fields.message')) FROM submission_said")? == "30000"
             let _ = worked_off()?
             assert Db.ask(sql"SELECT count(*) FROM submission WHERE state = 'new'")? == "0"
         }
@@ -71,8 +104,12 @@ test "a submission that the old program took is known again by what it says" {
             let kept = r#"{"trap":"","fields":{"email":"asa@fjall.test"},"pageUrl":"https://example.test/kontakt","visitorId":null,"occurredAt":"2026-12-24T08:00:00.000Z","sourceFormId":"site:contact","submissionId":"visit-0001"}"#
             let _ = as_scope([Change.make("submission", old, [to("key", "site-1"), to("outside_id", "visit-0001"), to("source", "site:contact"), to("body", decoded<std.json.Value>(kept)?), to("received", "2026-12-24T08:00:01Z"), to("state", "done")])])?
             let again = submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test"}"#)
-            assert visit_with(again)? == "200 {\"receiptId\":\"$old\",\"duplicate\":true}" && visit_with(submission("visit-0001", "site:contact", r#"{"email":"eva@example.test"}"#))?.starts_with("409")
-            assert visit_with(again.replace("09:00:00", "09:00:01"))?.starts_with("409") && visit_with(again.replace("\"fields\"", "\"trap\":\"x\",\"fields\""))?.starts_with("409")
+            assert visit_with(again)? == "200 {\"receiptId\":\"$old\",\"duplicate\":true}"
+                && visit_with(submission(
+                    "visit-0001", "site:contact", r#"{"email":"eva@example.test"}"#
+                ))?.starts_with("409")
+            assert visit_with(again.replace("09:00:00", "09:00:01"))?.starts_with("409")
+                && visit_with(again.replace("\"fields\"", "\"trap\":\"x\",\"fields\""))?.starts_with("409")
         }
     }
 }
@@ -85,9 +122,16 @@ test "one address is taken ten times an hour, and what comes again does not coun
                 let one = submission("visit-000$i", "site:contact", r#"{"email":"Asa@fjall.test "}"#)
                 assert visit_with(one)?.starts_with("202") && visit_with(one)?.starts_with("200")
             }
-            assert visit_with(submission("visit-0010", "site:contact", r#"{"email":" asa@Fjall.test"}"#))?.starts_with("429") && visit_with(submission("visit-0011", "site:contact", r#"{"email":"eva@example.test"}"#))?.starts_with("202")
+            assert visit_with(submission(
+                "visit-0010", "site:contact", r#"{"email":" asa@Fjall.test"}"#
+            ))?.starts_with("429")
+                && visit_with(submission(
+                    "visit-0011", "site:contact", r#"{"email":"eva@example.test"}"#
+                ))?.starts_with("202")
             let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-61 minutes")}")?
-            assert visit_with(submission("visit-0010", "site:contact", r#"{"email":"asa@fjall.test"}"#))?.starts_with("202")
+            assert visit_with(submission(
+                "visit-0010", "site:contact", r#"{"email":"asa@fjall.test"}"#
+            ))?.starts_with("202")
             // And one key 120 times a minute.
             let _ = as_scope([Change.make("submission", new_id(), [to("key", "site-1"), to("outside_id", "many $i"), to("source", "x"), to("body", json_of("{}")), to("received", Db.now()), to("state", "done")]) for i in 0..119])?
             assert visit_with(submission("visit-0012", "site:contact", "{}"))?.starts_with("429")
@@ -96,13 +140,21 @@ test "one address is taken ten times an hour, and what comes again does not coun
 }
 
 test "a character that says nothing is left out, half of one is marked, and an escape that only looks like it stays" {
-    for (sent, kept) in [(r#"{"a":"x\u0000y"}"#, r#"{"a":"xy"}"#), (r#"{"a":"\\u0000"}"#, r#"{"a":"\\u0000"}"#), (r#"\u0000\u0000"#, ""), ("abc\\", "abc\\"), (r#""\\\u0000""#, r#""\\""#), (r#"\ud83d\ude00 \u00e5 \ud83d"#, r#"\ud83d\ude00 \u00e5 \ufffd"#), (r#"\ude00\ud83d\ud83d\ude00"#, r#"\ufffd\ufffd\ud83d\ude00"#), (r#"\u12"#, r#"\u12"#)] {
+    for (sent, kept) in [
+        (r#"{"a":"x\u0000y"}"#, r#"{"a":"xy"}"#), (r#"{"a":"\\u0000"}"#, r#"{"a":"\\u0000"}"#),
+        (r#"\u0000\u0000"#, ""), ("abc\\", "abc\\"), (r#""\\\u0000""#, r#""\\""#),
+        (r#"\ud83d\ude00 \u00e5 \ud83d"#, r#"\ud83d\ude00 \u00e5 \ufffd"#),
+        (r#"\ude00\ud83d\ud83d\ude00"#, r#"\ufffd\ufffd\ud83d\ude00"#), (r#"\u12"#, r#"\u12"#),
+    ] {
         std.test.assert_msg(scope.intake.keepable(sent) == kept, "$sent: ${scope.intake.keepable(sent)}")
     }
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = website()?
-            assert visit_with(submission("visit-0001", "site:contact", r#"{"message":"a\u0000b \ud83d"}"#))?.starts_with("202") && Db.ask(sql"SELECT body ->> '$$.fields.message' FROM submission_said")? == "ab \u{fffd}"
+            assert visit_with(submission(
+                "visit-0001", "site:contact", r#"{"message":"a\u0000b \ud83d"}"#
+            ))?.starts_with("202")
+                && Db.ask(sql"SELECT body ->> '$$.fields.message' FROM submission_said")? == "ab \u{fffd}"
         }
     }
 }
