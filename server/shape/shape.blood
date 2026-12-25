@@ -48,7 +48,6 @@ pub struct FieldUse {
 @derive(std.Json, scope.Ts, scope.Row)
 pub struct ChoiceUse { @std.Json(rename: "is") pub value: str, pub records: u64 }
 
-/// How much there is of a kind, and how many records have something in each field, some fields at a time.
 @derive(std.Json, scope.Row)
 priv struct Counts { records: u64, filled: Vec<Vec<u64>> }
 
@@ -67,7 +66,7 @@ priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } 
     let fields = kind.fields.filter { one =>
         !one.common && one.reads.is_none() && (ask.field.is_none() || ask.field == .Some(one.name.clone()))
     }
-    let counts = counted(kind.name, fields)?
+    let (records, filled) = counted(kind.name, fields)?
     let (links, places, out): (Vec<Leads>, Vec<Place>, Vec<FieldUse>) = (leads()?, asking_places()?, [])
     for i in 0..fields.len() {
         let field: view scope.Field = fields[i]
@@ -77,26 +76,48 @@ priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } 
             if place.own { private += 1 } else { used_in.push(place.called()) }
         }
         let choices: Vec<ChoiceUse> = if ask.field.is_some() { chosen(kind.name, field)? } else { [] }
-        let filled = counts.filled[i / AT_ONCE][i % AT_ONCE]
-        out.push(FieldUse { field: field.name.clone(), filled, used_in, private, choices })
+        out.push(FieldUse { field: field.name.clone(), filled: filled[i], used_in, private, choices })
     }
     let links = ["${one.kind}.${one.field}" for one in links if one.to == kind.name]
-    Used { records: counts.records, fields: out, links }
+    Used { records, fields: out, links }
+}
+
+/// How much there is of a kind, and how many of them have something in each of these fields. Each table is read once:
+/// what stands beside a kind is counted there, and not looked for from every record.
+priv fn counted(
+    kind: str, fields: Vec<scope.Field>
+) -> (u64, Vec<u64>) needs { scope.Records } fails { scope.Refusal } {
+    let (records, filled): (u64, Vec<u64>) = (0, [0u64 for _ in fields])
+    let tables: Vec<str> = [""]
+    for one in fields { tables.push(one.stands_in() ?? "") }
+    for table in scope.once_each(tables) {
+        let here = [i for i in 0..fields.len() if (fields[i].stands_in() ?? "") == table]
+        let counts = counted_in(kind, table, [fields[i].name.clone() for i in here])?
+        if table.is_empty() { records = counts.records }
+        for n in 0..here.len() { filled[here[n]] = counts.filled[n / AT_ONCE][n % AT_ONCE] }
+    }
+    (records, filled)
 }
 
 /// A function of SQLite takes 32 values at most.
 priv const AT_ONCE: u64 = 30
 
-priv fn counted(kind: str, fields: Vec<scope.Field>) -> Counts needs { scope.Records } fails { scope.Refusal } {
-    let each = [sql"count(*) FILTER (WHERE coalesce(${one.at()}, '') NOT IN ('', '{}', '[]'))" for one in fields]
+priv fn counted_in(kind: str, table: str, names: Vec<str>) -> Counts needs { scope.Records } fails { scope.Refusal } {
+    let beside = !table.is_empty()
+    let of = sql.ident(if beside { "x" } else { "t" })
+    let each = [
+        sql"count(*) FILTER (WHERE coalesce($of.${sql.ident(one)}, '') NOT IN ('', '{}', '[]'))" for one in names
+    ]
     let (some, from): (Vec<sql.Query>, u64) = ([], 0)
     while from < each.len() {
         let to = std.num.min(from + AT_ONCE, each.len())
         some.push(sql"json_array(${sql.join_queries(each.slice(from, to), ", ")})")
         from = to
     }
+    let rows = sql"${sql.ident(kind)} t"
+    let all = if beside { sql"${sql.ident(table)} x JOIN $rows ON t.id = x.id" } else { rows }
     let found: Option<Counts> = scope.known_one(sql"""
-        SELECT count(*) AS records, json_array(${sql.join_queries(some, ", ")}) AS filled FROM ${sql.ident(kind)} t
+        SELECT count(*) AS records, json_array(${sql.join_queries(some, ", ")}) AS filled FROM $all
         """)?
     found ?? fail scope.Refusal.broken()
 }

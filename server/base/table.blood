@@ -91,7 +91,7 @@ priv fn shape_follows(lines: Vec<Done>) needs { Db } fails { Refusal } {
     if of_shape.is_empty() { return }
     let shape = whole_shape() catch { e => fail Refusal.new(.Invalid, "${touched_kind(of_shape[0])?} could not be read after this: ${e.sentence}") }
     for line in of_shape {
-        if line.is_new() { let _ = named(line, "name")?; if line.kind == "field" { fits_in(shape, line)? }; name_is_free(shape, line)? }
+        if line.is_new() { let _ = named(line, "name")?; if line.kind == "field" { fits_in(shape, line)? }; name_is_free(shape, line)?; has_room(shape, line)? }
         if line.kind == "kind" && !line.is_new() && (line.touched("label") || line.touched("trashed_at")) { still_called(shape, line)? }
         if line.kind == "field" && !line.is_new() { column_changed(shape, line)? }
     }
@@ -112,6 +112,16 @@ priv fn named(line: Done, field: str) -> str fails { Refusal } {
     if !fine { fail Refusal.on(field, "A permanent name is 1 to 50 of a-z, 0-9 and _, and starts with a letter.") }
     if !name.starts_with("c_") { fail Refusal.on(field, "Your own kinds and fields have names that begin with c_, such as c_$name.") }
     name
+}
+
+/// An object at Cloudflare takes a hundred columns in a table, two of which every record has.
+priv const MOST_COLUMNS: u64 = 100
+
+priv fn has_room(shape: Shape, line: Done) fails { Refusal } {
+    let (of, count) = (line.value("kind"), 2u64)
+    for one in shape.fields { if one.kind == of && one.formula.is_none() && one.beside.is_empty() { count += columns_of(one).len() } }
+    if line.kind != "field" || count <= MOST_COLUMNS { return }
+    fail Refusal.new(.Invalid, "There is no room for more fields there. Erase one that nobody needs first.")
 }
 
 /// Money has its currency beside it as `NAME_in`, and a kind its rows in `NAME_all`, so a name of the one can be what another one is kept under.

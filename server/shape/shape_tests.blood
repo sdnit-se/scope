@@ -181,6 +181,16 @@ test "a field that is off is out of everybody's way, unless something goes by it
             let all = tried(olga, "uses", scope.shape.Uses { kind: "company" })?
             assert at(all, "fields.*.field").contains("c_size") && at(all, "fields.0.field") == "name"
             assert at(all, "fields.0.filled") == "2" && at(all, "fields.*.choices.*") == ""
+            // What stands in a table beside its kind is counted there.
+            wrote(sven, [
+                Change.make("note", new_id(), [to("body", "One")]), Change.make(
+                    "note", new_id(), [to("heading", "Two")]
+                ),
+                binned("note", note_with(sven, "Three")?),
+            ])?
+            let notes = tried(olga, "uses", scope.shape.Uses { kind: "note" })?
+            let body = for i in 0u64..99 { if at(notes, "fields.$i.field") == "body" { break i } } else { 99 }
+            assert at(notes, "records") == "2" && at(notes, "fields.$body.filled") == "1"
             let members = tried(olga, "uses", scope.shape.Uses { kind: "member" })?
             assert at(members, "links.*").contains("company.made_by")
             assert refusal(sven, "uses", scope.shape.Uses { kind: "company" }).starts_with("forbidden")
@@ -221,6 +231,12 @@ priv fn company_with(
 ) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     let id = new_id()
     wrote(by, [Change.make("company", id, [to("name", name), to(field, value)])])?
+    id
+}
+
+priv fn note_with(by: Actor, body: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()
+    wrote(by, [Change.make("note", id, [to("body", body)])])?
     id
 }
 
@@ -359,6 +375,31 @@ test "a field of one's own is closed to everybody until it is opened, wherever t
             let _ = tried(olga, "undo", Undo { call: uuid(at(undone, "id"))? })?
             assert finds(olga, "deal", r#"{"fields":["c_hint"]}"#, "rows.0.c_hint")? == "Quokkas"
             assert refusal(sven, "find", asking("deal", r#"{"fields":["c_hint"]}"#)).contains("no field called c_hint")
+        }
+    }
+}
+
+test "a kind has room for ninety-eight fields, all of which are found, counted and written, and says so when it is full" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, boat, last) = (olga()?, new_id(), new_id())
+            wrote(olga, [own_kind(new_id(), "c_boat")])?
+            wrote(olga, [own_field(new_id(), "c_boat", "c_n$i", "text") for i in 1u64..98])?
+            let full = "invalid: There is no room for more fields there. Erase one that nobody needs first."
+            // Money needs two.
+            assert refusal(olga, "change", these_changes([own_field(new_id(), "c_boat", "c_price", "money")])) == full
+            wrote(olga, [own_field(last, "c_boat", "c_n98", "text")])?
+            assert refusal(olga, "change", these_changes([own_field(new_id(), "c_boat", "c_n99", "text")])) == full
+            wrote(olga, [Change.make("c_boat", boat, [to("c_n$i", "$i") for i in 1u64..99])])?
+            wrote(olga, [Change.to("c_boat", boat, [to("c_n$i", "x$i") for i in 1u64..99])])?
+            let found = finds(olga, "c_boat", "{}", "rows.0")?
+            assert found.contains("\"c_n1\":\"x1\"") && found.contains("\"c_n98\":\"x98\"")
+            let used = tried(olga, "uses", scope.shape.Uses { kind: "c_boat" })?
+            assert at(used, "fields.*.filled").split("|").filter({ one => one == "1" }).len() == 98
+            // One that is gone makes room for another.
+            wrote(olga, [binned("field", last)])?
+            let _ = tried(olga, "erase", Erase { id: last })?
+            wrote(olga, [own_field(new_id(), "c_boat", "c_n99", "text")])?
         }
     }
 }
