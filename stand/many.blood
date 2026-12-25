@@ -8,6 +8,9 @@ priv const MOST_AT_ONCE: u64 = 50
 /// What stands in the places of one letter weighs so much at most.
 priv const MOST_IN_PLACES: u64 = 262_144
 
+/// Of a picture so much is kept in the letter that shows it.
+priv const MOST_KEPT: u64 = 2_000_000
+
 /// The letter with the places in it, and who sends it.
 priv struct Mould {
     from: str, answers: Vec<str>, set: str, subject: str, page: str, plain: str, pictures: Vec<std.json.Value>,
@@ -87,7 +90,9 @@ priv fn Mould.letter(m: Mould, entry: std.json.Value, data: std.json.Value, to: 
         let id = text_in(one, "ContentId")
         lines.push("--_many\nContent-Type: ${text_in(one, "ContentType")}\nContent-Transfer-Encoding: base64")
         lines.push("Content-ID: <$id>\nContent-Disposition: inline; filename=\"${text_in(one, "FileName")}\"\n")
-        lines.push(text_in(one, "RawContent"))
+        // A large one is not kept with each of a thousand letters.
+        let bytes = text_in(one, "RawContent")
+        lines.push(if bytes.len() > MOST_KEPT { "${bytes.len()} letters of base64" } else { bytes })
     }
     lines.push("--_many--\n")
     .Some(std.text.join(lines, "\n").replace("\n", "\r\n"))

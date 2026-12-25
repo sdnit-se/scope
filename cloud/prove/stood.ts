@@ -8,8 +8,8 @@ export type Who = Record<string, string>
 export type Step = { do: string; with: unknown }
 export const INFO = "info@scope.example.test", AMAZON = "POST email.eu-north-1.amazonaws.com"
 
-export const until = async (holds: () => Promise<unknown>, seconds: number) => {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(50)) if (await holds()) return true
+export const until = async (holds: () => Promise<unknown>, seconds: number, every = 50) => {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(every)) if (await holds()) return true
   return false
 }
 /** Says what holds and what does not, and how much did not. */
