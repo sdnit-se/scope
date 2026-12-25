@@ -1,9 +1,12 @@
-name: Blood with our patch
+name: Blood with our patches
 
-# Blood as its own release builds it, plus blood/compiler/refusals.patch, which lets `blood test` say what is refused after one check, or two when
-# some tests hold, and not after two for each test: https://github.com/anomalyco/blood/issues/3948
-# For the next Blood release, change BLOOD below. When Blood no longer needs the patch, the job "prove" fails and says so: then delete this file
-# and blood/compiler, and take Blood's own release again.
+# Blood as its own release builds it, plus the patches in blood/compiler:
+#   refusals    lets `blood test` say what is refused after one check, or two when some tests hold, and not after two for each test:
+#               https://github.com/anomalyco/blood/issues/3948
+#   proofs      lets `blood test` go back to a folder without working everything out again: https://github.com/anomalyco/blood/issues/2637. It is
+#               https://github.com/anomalyco/blood/pull/5219 as it stood at 8a477e46, on 0.0.23 and without its three files about BLOOD_JOBS.
+# For the next Blood release, change BLOOD below. When Blood no longer needs one of them, the job "prove" fails and says so: then delete that
+# patch and its part of blood/compiler/prove, and with the last one this file and blood/compiler, and take Blood's own release again.
 on:
   workflow_dispatch:
   push:
@@ -84,7 +87,7 @@ jobs:
             source/${{ needs.name.outputs.name }}-linux-x86_64.tar.gz
             source/SHA256SUMS.txt
           compression-level: 0
-          retention-days: 7
+          retention-days: 3
 
   prove:
     needs: build
@@ -103,9 +106,11 @@ jobs:
           mkdir ours theirs && tar -xzf scope-blood-*.tar.gz -C ours
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz" | tar -xz -C theirs
           echo "== Blood's own release"
-          if blood/compiler/prove theirs/blood; then echo "::error::Blood $BLOOD is right without refusals.patch, so it can go."; exit 1; fi
+          for patch in refusals proofs; do
+            if blood/compiler/prove $patch theirs/blood; then echo "::error::Blood $BLOOD is right without $patch.patch, so it can go."; exit 1; fi
+          done
           echo "== Ours"
-          blood/compiler/prove ours/blood
+          for patch in refusals proofs; do blood/compiler/prove $patch ours/blood; done
 
   tests:
     needs: build
@@ -130,6 +135,8 @@ jobs:
           git apply ../blood/compiler/*.patch
           mkdir "$RUNNER_TEMP/blood" && tar -xzf ../scope-blood-*.tar.gz -C "$RUNNER_TEMP/blood"
           "$RUNNER_TEMP/blood/blood" test --timeout 1200 -k 'multi-helper parity' compiler/drive/test_run/dirty_cohort_tests.blood
+          "$RUNNER_TEMP/blood/blood" test --timeout 1200 compiler/query/cache/std_proofs_tests.blood
+          "$RUNNER_TEMP/blood/blood" test --timeout 1200 compiler/drive/test_run/fast_tests.blood
 
   publish:
     needs: [name, build, prove, tests]
@@ -147,5 +154,5 @@ jobs:
       - run: |
           sha256sum -c SHA256SUMS.txt
           gh release create "$NAME" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease --title "Blood $BLOOD, patched for Scope" \
-            --notes "Not a release of Blood. It is Blood's source at [v$BLOOD](https://github.com/anomalyco/blood/releases/tag/v$BLOOD) with [our patch](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/blood/compiler) for [issue 3948](https://github.com/anomalyco/blood/issues/3948), built by [this run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)." \
+            --notes "Not a release of Blood. It is Blood's source at [v$BLOOD](https://github.com/anomalyco/blood/releases/tag/v$BLOOD) with [our patches](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/blood/compiler) for [issue 3948](https://github.com/anomalyco/blood/issues/3948) and [issue 2637](https://github.com/anomalyco/blood/issues/2637), built by [this run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)." \
             "$NAME-linux-x86_64.tar.gz" SHA256SUMS.txt

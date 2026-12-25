@@ -1,13 +1,44 @@
 #!/usr/bin/env bash
-# prove BLOOD: does `blood test` say after a few checks what is refused, when many tests reach it by a way that it cannot follow exactly?
+# prove refusals BLOOD: does `blood test` say after a few checks what is refused, when many tests reach it by a way that it cannot follow exactly?
+# prove proofs BLOOD: does `blood test` of one folder, then another, then the first again go on from what it knows, though the program has a trait
+# with a common name in it? And does it see what has changed meanwhile?
 set -uo pipefail
-blood=$(readlink -f "$1"); work=$(mktemp -d); trap 'chmod -R u+rwX "$work"; rm -rf "$work"' EXIT
+what=$1 blood=$(readlink -f "$2"); work=$(mktemp -d); trap 'chmod -R u+rwX "$work"; rm -rf "$work"' EXIT
 unset BLOOD_DB; export BLOOD_TOOLCHAIN=local BLOOD_JOBS=${BLOOD_JOBS:-4} XDG_CACHE_HOME=$work/cache BLOOD_OBJ_CACHE=$work/cache/objs; mkdir "$work/app" && cd "$work/app" || exit 2
-# Both functions call each other, so the fault in `side` cannot be laid to each test by itself. One test does not reach it.
-echo 'Package { name: "late" }' > package.blood
-printf '%s\n' 'namespace late' 'fn even(n: u64) -> u64 { if n == 0 { side() } else { odd(n - 1) } }' 'fn odd(n: u64) -> u64 { if n == 0 { 0 } else { even(n - 1) } }' \
-    'fn side() -> u64 { false }' > main.blood
-{ echo 'namespace late'; for i in $(seq 1500); do echo "test \"t$i\" { assert even(4) == 0 }"; done; echo 'test "holds" { assert "ab".len() == 2 }'; } > main_tests.blood
-timeout 600 "$blood" --self-profile test --all-reaching main_tests.blood > log 2>&1; code=$?; checks=$(awk '$1 == "check" { print $4; exit }' log)
-if [ $code = 2 ] && [ "${checks:-99}" -le 3 ] && grep -q 'late.side' log && grep -q 'passed=1 .*refused=1500' log; then echo "right, after $checks checks"; exit; fi
-echo "WRONG: exit $code after ${checks:-?} checks"; tail -1 log | cut -c1-300; exit 1
+if [ "$what" = refusals ]; then
+    # Both functions call each other, so the fault in `side` cannot be laid to each test by itself. One test does not reach it.
+    echo 'Package { name: "late" }' > package.blood
+    printf '%s\n' 'namespace late' 'fn even(n: u64) -> u64 { if n == 0 { side() } else { odd(n - 1) } }' 'fn odd(n: u64) -> u64 { if n == 0 { 0 } else { even(n - 1) } }' \
+        'fn side() -> u64 { false }' > main.blood
+    { echo 'namespace late'; for i in $(seq 1500); do echo "test \"t$i\" { assert even(4) == 0 }"; done; echo 'test "holds" { assert "ab".len() == 2 }'; } > main_tests.blood
+    timeout 600 "$blood" --self-profile test --all-reaching main_tests.blood > log 2>&1; code=$?; checks=$(awk '$1 == "check" { print $4; exit }' log)
+    if [ $code = 2 ] && [ "${checks:-99}" -le 3 ] && grep -q 'late.side' log && grep -q 'passed=1 .*refused=1500' log; then echo "refusals right, after $checks checks"; exit; fi
+    echo "refusals WRONG: exit $code after ${checks:-?} checks"; tail -1 log | cut -c1-300; exit 1
+fi
+echo 'Package { name: "back" }' > package.blood; mkdir base one two
+cat > base/base.blood <<'B'
+namespace back
+@derive(std.Json)
+pub struct Row { pub id: u64, pub name: str }
+pub fn total(rows: Vec<Row>) -> u64 { let n: u64 = 0; for one in rows { n += one.id }; n }
+/// `len` is what makes Blood 0.0.23 throw away all that it knows of std.
+trait Pending { fn len(x: Self) -> u64 }
+impl Pending for bool { fn len(x: Self) -> u64 { if x { 1 } else { 0 } } }
+B
+for area in one two; do
+    printf '%s\n' "namespace back.$area" '@derive(std.Json)' 'pub struct All { pub rows: Vec<back.Row> }' \
+        'pub fn sum(n: u64) -> u64 { let all: All = std.json.decode(std.json.encode(All { rows: [back.Row { id: i, name: "$i" } for i in 0..n] })) ?? All { rows: [] }; back.total(all.rows) }' > $area/$area.blood
+    printf '%s\n' "namespace back.$area" 'test "the sum" { assert sum(4) == 6 }' > $area/${area}_tests.blood
+done
+bad=0; holds() { "$blood" --self-profile test "$1" > log 2>&1; }
+wrong() { echo "proofs WRONG: $1"; tail -3 log | cut -c1-300; bad=1; }
+"$blood" check > log 2>&1 || wrong "it does not check"
+# No verdict is remembered, as of tests that ask a database. What is left is the check, and the second time that has nothing to do.
+export BLOOD_NO_VERDICT_CACHE=1
+for area in one two one two; do holds $area || wrong "$area does not hold"; done; again=$(grep -oE '[0-9]+ producers' log | cut -d' ' -f1 | sort -rn | head -1)
+[ "${again:-0}" -le 20 ] || wrong "going back to a folder works out ${again} things again"
+unset BLOOD_NO_VERDICT_CACHE
+sed -i 's/; n }$/; n + 1 }/' base/base.blood; for area in one two; do if holds $area; then wrong "$area still holds after what it rests on has changed"; fi; done
+sed -i 's/; n + 1 }$/; n }/' base/base.blood; for area in two one; do holds $area || wrong "$area does not hold after that was taken back"; done
+[ $bad != 0 ] || echo "proofs right, with ${again:-0} things worked out again"
+exit $bad
