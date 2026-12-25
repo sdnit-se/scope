@@ -15,6 +15,8 @@ pub service Records {
 
     /// The only way to write. Says how many records it touched. Many at once cost little more than one.
     fn put(changes: Vec<Change>) -> u64 fails { Refusal };
+    /// The same, and with what the caller writes go these fields that only Scope fills in, such as who saved it last: one line of history for both.
+    fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal };
     /// Deletes a record and all that was known about it.
     fn erase(id: Id) fails { Refusal };
     /// The same for many, which takes little longer than for one.
@@ -30,6 +32,10 @@ pub service Records {
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
     /// What a record is called, for a kind whose name is made in a way of its own.
     fn name(id: Id, name: str) fails { Refusal };
+    /// Writes down one of the few things that Scope knows of itself, under its name and over what stood there. History does not hear of it, and `remembered` reads it.
+    fn remember(name: str, value: str) fails { Refusal };
+    /// How many bytes all that is kept takes, but for files.
+    fn size() -> u64;
     /// The moment that this call happens, as a field of a time takes it.
     fn now() -> str;
     /// From here on the operation writes as Scope, for a reason that history keeps. Only one that is not open to everybody may.
@@ -129,6 +135,15 @@ pub fn known_one<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Recor
 /// Leaves an operation to be done with this input.
 pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None) needs { Records } fails { Refusal } { Records.leave(does, std.json.encode(input), why, at)? }
 
+@derive(std.Json, Row)
+priv struct Kept_of { value: str }
+
+/// What Scope knows of itself under this name, which `Records.remember` wrote.
+pub fn remembered(name: str) -> Option<str> needs { Records } fails { Refusal } {
+    let found: Option<Kept_of> = known_one(sql"SELECT value FROM self WHERE name = $name")?
+    if found is .Some(one) { .Some(one.value.clone()) } else { .None }
+}
+
 /// The moment that this call happens, as a field of a time takes it.
 pub fn moment() -> str needs { Records } { Records.now() }
 
@@ -156,6 +171,8 @@ priv struct Work {
     whole: Option<Id> = .None,
     /// What was refused when this call was done before, halfway through writing.
     unput: Vec<Unput> = [],
+    /// Fields that only Scope fills in, and that it fills in beside what the caller writes.
+    ours: Vec<str> = [],
 }
 
 /// Whose rights count for what is written now.
@@ -175,13 +192,20 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn search(ask: Search) -> Hits fails { Refusal } { searched(at_home()?.by, ask)? }
     fn told(ask: Since) -> Vec<Told> fails { Refusal } { recalled(at_home()?.by, ask)? }
     fn kinds() -> Vec<Kind> fails { Refusal } { shapes(at_home()?.by)? }
-    fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart(w, changes)? } }
-    fn erase(id: Id) fails { Refusal } { erased(at_home()?, [id])? }
-    fn erase_all(ids: Vec<Id>) fails { Refusal } { erased(at_home()?, ids)? }
+    fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? } }
+    fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal } {
+        let w = Work { ours: ours.clone(), ..at_home()? }
+        if !w.free { fail Refusal.new(.Broken, "An operation that is open to everybody fills in nothing for Scope.") }
+        apart({ => try written(w, changes) })?
+    }
+    fn erase(id: Id) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, [id]) })? }
+    fn erase_all(ids: Vec<Id>) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, ids) })? }
     fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { taken_back(at_home()?, calls)? }
     fn know(read: str, query: sql.Query) -> str fails { Refusal } { let _ = at_home()?; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
     fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
     fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"UPDATE record SET name = ${if name.is_empty() { sql"NULL" } else { sql"$name" }} WHERE uid = ${"$id"}")? }
+    fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }
+    fn size() -> u64 { Db.size() }
     fn now() -> str { Db.now() }
     fn acting(why: str) fails { Refusal } {
         if !at_home()?.free { fail Refusal.new(.Broken, "An operation that is open to everybody cannot act as Scope.") }
@@ -226,13 +250,16 @@ priv fn on_its_way_out() needs { Working } fails { Refusal } { if !(Working.now(
 priv fn reading(home: str, reach: Reach) -> Work { Work { by: Actor.scope(), call: Id { uuid: std.Uuid.nil() }, home: home.clone(), reach: reach.clone(), rule: .None, side: .Reading } }
 
 /// Writes all of it or nothing, so that an operation may go on after a refusal that it expected. There is no way to take back a part of what a call has written, so when
-/// that part has begun, the call is done again from the beginning, and then this `put` is refused at once. One thread, one clock and ids that count make the second run the
+/// that part has begun, the call is done again from the beginning, and then this `put` or `erase` is refused at once. One thread, one clock and ids that count make the second run the
 /// same as the first.
-priv fn apart(w: Work, changes: Vec<Change>) -> u64 needs { Db, Vault, Working } fails { Refusal } {
+priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Working } fails { Refusal } {
     let (nr, before) = Working.puts()
     if before is .Some(why) { fail why }
     let from = Db.writes()
-    written(w, changes) catch { e => { if Db.writes() != from { Working.spoiled(nr, e) }; fail e.clone() } }
+    match move work() {
+        .Ok(done) => done,
+        .Err(e) => { if Db.writes() != from { Working.spoiled(nr, e) }; fail e },
+    }
 }
 
 /// Replaces what a table that is worked out says of these records, each of which may have several rows there.

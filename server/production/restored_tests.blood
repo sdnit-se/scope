@@ -1,0 +1,52 @@
+namespace scope
+
+test "what is on legal hold in a backup that is put back stays, and all else that was erased since goes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (gone, company, held) = (new_id(), new_id(), new_id())
+            let _ = tried(hired("Sven", ["seller"])?, "change", these_changes([
+                Change.make("task", gone, [to("title", "Gone")]), Change.make("company", company, [to("name", "Hull")]), Change.make("person", held, [to("given", "Held"), to("company", company)]),
+            ]))?
+            let _ = as_scope([Change.make("hold", new_id(), [to("held", held), to("why", "A dispute")])])?
+            let book = working_book()?
+            let said = as_a_call({ => try restored(book, "$gone\n$held\n$company\n") })?
+            assert said.starts_with("2 were erased again") && said.contains("\n$held is still there: This is on legal hold")
+            assert Db.ask(sql"SELECT group_concat(kind, ' ') FROM record WHERE kind IN ('task', 'company', 'person')")? == "person"
+        }
+    }
+}
+
+test "what was due to leave when a backup was made waits until somebody has looked" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, letter) = (working_book()?, write_letter(hired("Siv", ["seller"])?, "Due")?)
+            assert as_a_call({ => try restored(book, "") })?.starts_with("0 were erased again, and 1 things")
+            due_now()?
+            let _ = worked_off()?
+            assert Posted.posted().is_empty() && fate(letter)? == "stopped not sent"
+            // Somebody has seen that it never went.
+            let _ = tried(olga()?, "job.again", ThisJob { job: id_of("letter:$letter") })?
+            assert worked_off()? == 1 && fate(letter)? == "done sent"
+        }
+    }
+}
+
+test "a mailing that may have gone since the backup was made waits for somebody to look, and one for later goes on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..203])?
+            let (begun, later) = (pressed(olga, mail_to(olga, list, "business")?), pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z")))
+            // The backup was made while it was being drawn or written down, whichever went first.
+            assert due_one(our_book()?, false)? && later.len() == 36
+            let _ = restored("")?
+            let _ = all_done()?
+            assert mails_sent() == 0 && Db.ask(sql"SELECT group_concat(DISTINCT does || ' ' || to_char(due, 'YYYY'), ', ') FROM job WHERE state = 'waiting' AND does LIKE 'mailing.%'")? == "mailing.draw 2126"
+            // Somebody has seen that it never went.
+            for job in Db.ask(sql"SELECT group_concat(id::text, ' ') FROM job WHERE state = 'stopped'")?.split(" ") { let _ = tried(olga, "job.again", ThisJob { job: uuid(job)? })? }
+            while all_done()? > 0 {}
+            assert mails_sent() == 203 && begun.len() == 36
+        }
+    }
+}

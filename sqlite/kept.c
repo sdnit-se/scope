@@ -243,6 +243,14 @@ int kept_own(struct kept *k, const char *text) {
   return went != SQLITE_OK;
 }
 
+static int first(void *into, int n, char **row, char **names) { *(int64_t *)into = strtoll(row[0], 0, 10); return 0; }
+// How many bytes all of it takes.
+int64_t kept_size(struct kept *k) {
+  int64_t size = 0; k->own = 1;
+  sqlite3_exec(k->db, "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size", first, &size, 0);
+  k->own = 0; return size;
+}
+
 void kept_close(struct kept *k) {
   if (!k) return;
   for (int i = 0; i < SLOTS; i++) if (k->ready[i].stmt) gone(k, &k->ready[i]);

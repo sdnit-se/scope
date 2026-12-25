@@ -41,6 +41,7 @@ class Program {
         } catch (e) { return refused(e) }
       },
       rim_rows: (t, tn, v, vn, to, room) => { try { return give(packed(asked(t, tn, v, vn)), to, room) } catch (e) { return refused(e) } },
+      rim_size: () => sql?.databaseSize ?? 0,
       rim_left: () => left.length,
       rim_take: (to, room) => { typeof left === "string" ? writes.encodeInto(left, at(to, room)) : at(to, room).set(left); left = none },
       rim_answer: (from, length) => { this.answer = at(from, length).slice() },

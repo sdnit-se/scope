@@ -20,16 +20,14 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("looked_at", "Somebody has looked", .Time)
     b.writes("wrong.tell", "Says that something is wrong here, to whoever runs Scope.", tell, open: .Oneself)?
 
-    // Whoever takes the backups writes a line when one is whole and has been read again.
-    b.once("backup", "CREATE TABLE backup (at timestamptz PRIMARY KEY DEFAULT :now, bytes bigint)")
-    b.reads("production.look", "How Scope itself stands: its last backup, how much there is, and whether an old program still does some of its work.", look, open: .Granted)?
+    b.reads("production.look", "How Scope itself stands: its last backup, and how much there is.", look, open: .Granted)?
 }
 
 priv fn pause_holds(pauses: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for pause in pauses {
         let link = pause.value("link")
         if !link.is_empty() && !link.starts_with("https://") { fail scope.Refusal.on("link", "The link has to begin with https://.") }
-        let wrong: Vec<std.json.Value> = scope.known(sql"SELECT 1 FROM pause WHERE id = ${pause.record} AND ends_at <= starts_at")?
+        let wrong: Vec<scope.One> = scope.known(sql"SELECT id FROM pause WHERE id = ${pause.record} AND ends_at <= starts_at")?
         if !wrong.is_empty() { fail scope.Refusal.on("ends_at", "The pause has to end after it has begun.") }
     }
 }
@@ -57,23 +55,25 @@ priv fn tell(ask: Tells) -> scope.Nothing needs { scope.Records } fails { scope.
     scope.Nothing {}
 }
 
-@derive(std.Json, scope.Ts, scope.Row)
+@derive(std.Json, scope.Ts)
 pub struct Standing {
-    /// When the last whole backup was made, if anybody has told of one.
+    /// When the last whole backup was made, if anybody has told of one, and how much it held.
     pub backup: Option<str>,
-    /// How much the last one held, and how much there is in the database now.
     pub backup_bytes: Option<u64>,
+    /// How much there is in the database now.
     pub bytes: u64,
     pub records: u64,
-    /// The areas that rest while the old program does their work, and when they were last copied from there.
-    pub rests: Vec<str>,
-    pub copied: Option<str>,
 }
 
+/// The last backup, as Scope remembers it under the name `backup`.
+@derive(std.Json)
+pub struct Backup { pub at: Option<str> = .None, pub bytes: Option<u64> = .None }
+
+@derive(std.Json, scope.Row)
+priv struct Counted { records: u64 }
+
 priv fn look(_ask: scope.Nothing) -> Standing needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<Standing> = scope.known_one(sql"""
-        SELECT (SELECT max(at) FROM backup) AS backup, (SELECT bytes FROM backup ORDER BY at DESC LIMIT 1) AS backup_bytes, pg_database_size(current_database()) AS bytes, (SELECT count(*) FROM record) AS records,
-          array(SELECT area FROM resting ORDER BY 1) AS rests, (SELECT min(copied_at) FROM resting) AS copied
-        """)?
-    found ?? fail scope.Refusal.broken()
+    let last: Backup = scope.decoded(scope.remembered("backup")? ?? "{}")?
+    let there: Option<Counted> = scope.known_one(sql"SELECT count(*) AS records FROM record")?
+    Standing { backup: last.at.clone(), backup_bytes: last.bytes, bytes: scope.Records.size(), records: (there ?? fail scope.Refusal.broken()).records }
 }

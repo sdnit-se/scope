@@ -222,16 +222,22 @@ priv fn kept_beside(kind: Kind, record: i64, new: Option<Vec<(str, str)>>) needs
     if here.kinds[at].mine.is_none() && here.kinds[at].on().is_empty() {
         let calls = Db.calls(kind.name)
         let reads: Vec<str> = if calls is .Some(how) { how.reads.clone() } else { [here.kinds[at].label.clone()] }
+        let from = [read.split(".")[0].clone() for read in reads]
         // One that shows what it is worked out from is named by a rule.
-        if reads.any({ name => is_in(new, name) }) && reads.all({ name => name == "id" || here.fields.any({ one => one.kind == kind.name && one.name == name && one.formula.is_none() }) }) {
+        if from.any({ name => is_in(new, name) }) && from.all({ name => name == "id" || here.fields.any({ one => one.kind == kind.name && one.name == name && one.formula.is_none() }) }) {
             let scope = shape(Actor.scope(), kind.name)?
             let id = uuid(Db.ask(sql"SELECT uid FROM record WHERE id = $record")?)?
-            let there: std.json.Value = decoded(json_of_row(scope, [one.clone() for one in reads if one != "id"], id)?)?
-            let whole: Option<std.json.Value> = .Some(there)
-            named_now(record, std.text.join([shown(whole, one) for one in reads if !shown(whole, one).is_empty()], " "))?
+            let there: std.json.Value = decoded(json_of_row(scope, [one.clone() for one in from if one != "id"], id)?)?
+            named_now(record, std.text.join([read_there(there, read) for read in reads if !read_there(there, read).is_empty()], " "))?
         }
     }
     if here.fields.any({ one => one.kind == kind.name && one.searched && is_in(new, one.name) }) { words_kept(here, kind.name, record)? }
+}
+
+/// What stands in a field, or at a place within one that holds data: `kit.name`.
+priv fn read_there(values: std.json.Value, path: str) -> str {
+    let two = path.split_once(".") catch { NotFound => return shown(.Some(values.clone()), path) }
+    shown((try values.get(two.before)).ok(), two.after)
 }
 
 priv fn named_now(record: i64, name: str) needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE record SET name = ${if name.is_empty() { sql"NULL" } else { sql"$name" }} WHERE id = $record")? }
@@ -243,7 +249,7 @@ priv fn cleaned(w: Work, kind: Kind, ask: Change) -> Vec<(str, str)> needs { Db,
     let out: Vec<(str, str)> = []
     for i in 0..keys.len() {
         let field = kind.field(keys.get(i))?
-        if !field.sets { fail Refusal { code: .Forbidden, ..Refusal.on(field.name, "${field.words} is filled in by Scope or closed to your role.") } }
+        if !field.sets && !w.ours.contains(field.name) { fail Refusal { code: .Forbidden, ..Refusal.on(field.name, "${field.words} is filled in by Scope or closed to your role.") } }
         // Scope itself goes on with what stands there, as when two records become one that has such a choice or such a number.
         let value = clean(w.by, field, values.get(i), w.rule.is_some()) catch { _ => clean(w.by, field, values.get(i), false, standing(kind, field, ask)?)? } ?? "null"
         if field.needed && value == "null" { fail Refusal.on(field.name, "${field.words} cannot be empty.") }
