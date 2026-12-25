@@ -241,7 +241,8 @@ const answers = async (revision: string, seconds: number) => {
 const signed = (what: string) => createHmac("sha256", company.secrets.SCOPE_SECRET!).update(`scope: ${what}`).digest("hex")
 /** What only whoever put the company there may ask, and in R2 what lies at `/hands/COPIES/KEY`. */
 const at_hands = async (path: string, ask: RequestInit = {}, at = at_home()): Promise<Response> => {
-  const got = await fetch(`${at}/hands${path}`, { ...ask, headers: { "x-gate": company.secrets.GATE ?? "", "x-hands": signed("hands") }, signal: AbortSignal.timeout(900_000) })
+  // It is asked at one place, and never where that leads to.
+  const got = await fetch(`${at}/hands${path}`, { ...ask, redirect: "manual", headers: { "x-gate": company.secrets.GATE ?? "", "x-hands": signed("hands") }, signal: AbortSignal.timeout(900_000) })
   // For half a minute some of those who ask are still met by the version before, which knows of another object, and one from before all this gives a page.
   const said = got.ok ? "" : await got.text()
   if (said === "elsewhere" || got.headers.get("content-type")?.startsWith("text/html")) { await Bun.sleep(2_000); return at_hands(path, ask, at) }
@@ -411,16 +412,24 @@ if (what === "bring") {
   // that was sealed with another word than it was given, and what was sealed would be lost.
   const { started } = await import("./cloud/local.ts"), said: string[] = []
   rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
-  laid(one, { name, address: company.address, object: "company", held: true, vars: { SCOPE_OUTSIDE: "" } }, revision, `${one}/front`, modules)
+  // Its own address is this machine's, or its door would send whoever comes by to the real one.
+  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "" } }, revision, `${one}/front`, modules)
   const begins = () => started(one, { keeps: `${one}/kept`, secrets: { ...company.secrets, GATE: "", ...(before && before !== company.secrets.SCOPE_SECRET && { SCOPE_SECRET_BEFORE: before }) }, says: (line) => said.push(line) })
   let here = await begins(), copy = ""
   try {
-    await fetch(`${here.address}/version`); await here.ends()
+    // An object has no file before something has been written in it.
+    await by_hand(["settle"], { at: here.address }); await here.ends()
     const [lies] = files_in(`${one}/kept`).filter((one) => /\/do\/.*[0-9a-f]{64}\.sqlite$/.test(one))
+    if (!lies) throw new Error("The object on this machine has no database to put the file into.")
     for (const end of ["", "-wal", "-shm"]) rmSync(`${one}/kept${lies}${end}`, { force: true })
     const { Database } = await import("bun:sqlite"), it = new Database(file, { readonly: true })
-    it.run("VACUUM INTO ?", [`${one}/kept${lies}`]); it.close()
-    here = await begins(); copy = await by_hand(["copy", "here"], { at: here.address })
+    it.run("VACUUM INTO ?", [`${one}/kept${lies}`])
+    // The release adds something of its own, and nothing may be missing.
+    const had = (it.query("SELECT name FROM sqlite_schema WHERE type = 'table' AND (name LIKE '%\\_all' ESCAPE '\\' OR name IN ('act', 'record', 'change'))").all() as { name: string }[]).map(({ name }) => [name, (it.query(`SELECT count(*) AS n FROM "${name}"`).get() as { n: number }).n] as const); it.close()
+    // Here the program brings it to this release, seals it anew where it has to, and refuses a wrong word.
+    here = await begins(); await by_hand(["settle"], { at: here.address }); copy = await by_hand(["copy", "here"], { at: here.address })
+    const has = new Map((JSON.parse(await by_hand(["sums"], { at: here.address })) as { table: string; rows: number }[]).map((one) => [one.table, one.rows])), less = had.filter(([name, n]) => (has.get(name) ?? 0) < n)
+    if (less.length) throw new Error(`Not all of it came along: ${less.map(([name, n]) => `${name} has ${has.get(name) ?? 0} of ${n} rows`).join(", ")}`)
     const there = new Map((await listed("FILES")).map((one) => [one.key, one.size])), parts = folder ? files_in(folder).map((one) => one.slice(1)).filter((key) => there.get(key) !== Bun.file(`${folder}/${key}`).size) : []
     const pages = ((await (await at_hands("/COPIES", {}, here.address)).json()) as { key: string }[]).map((one) => one.key).filter((key) => key.startsWith(`db/${copy}/`))
     const sends = [...pages.map((key) => async () => at_hands(`/COPIES/${key}`, { method: "PUT", body: await (await at_hands(`/COPIES/${key}`, {}, here.address)).arrayBuffer() })), ...parts.map((key) => async () => at_hands(`/FILES/${key}`, { method: "PUT", body: await Bun.file(`${folder}/${key}`).arrayBuffer() }))]
