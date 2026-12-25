@@ -88,7 +88,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
         if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return "" }
         // A call that writes nothing leaves its act too, since its id is what says that it was done.
         if writes && !call.preview { let _ = call_act(w)? }
-        wrote = Working.lines()
+        wrote = Working.lines(0)
     }
     let told = "[${std.text.join(answers, ",")}]"
     if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
@@ -113,10 +113,10 @@ priv fn its_turn(does: Does) needs { Working } {
 priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs { Db, Working, Records, Outside, Vault } fails { Refusal } {
     let seen = after
     for _ in 0u64..8 {
-        let all = Working.lines()
-        if all.len() == seen { return seen }
-        let lines = all.slice(seen, all.len())
-        seen = all.len()
+        // A night can write some thousands, so they lie here once and not once for each who goes through them.
+        let lines = Working.lines(seen)
+        if lines.is_empty() { return seen }
+        seen += lines.len()
         Db.touches([line.kind.clone() for line in lines], lines.any({ line => shuts_out(line) }))
         shape_follows(lines)?
         let any = false
@@ -128,7 +128,8 @@ priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs 
                 if news.is_empty() { continue }
                 any = true
                 Working.turn(.Some(rule.name.clone()), true)
-                let run = Book.open(.Follow, rule.area, rule.name, "", "", news)
+                let run = Book.open(.Follow, rule.area, rule.name)
+                run.news = news
                 areas(mut run)?
             }
         }

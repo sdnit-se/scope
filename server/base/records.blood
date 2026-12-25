@@ -102,7 +102,8 @@ priv service Working {
     fn made() -> u64;
     /// What the call has written so far.
     fn wrote(line: Done);
-    fn lines() -> Vec<Done>;
+    /// The lines that it has written, after so many of them.
+    fn lines(after: u64) -> Vec<Done>;
     /// The next `put`: its number, and why it was refused when the call was done before.
     fn puts() -> (u64, Option<Refusal>);
     /// That `put` was refused after it had written something, so the call has to be done again, knowing this.
@@ -134,7 +135,7 @@ pub layer Working.Live(move work: Work): Working {
     fn following(why: str) { held.with({ mut w => { w.acted = false; w.rule = .Some(why.clone()) } }) }
     fn made() -> u64 { held.with({ mut w => { w.made += 1; w.made } }) }
     fn wrote(line: Done) { done.with({ mut d => d.lines.push(line.clone()) }) }
-    fn lines() -> Vec<Done> { done.with({ d => d.lines.clone() }) }
+    fn lines(after: u64) -> Vec<Done> { done.with({ d => d.lines.slice(after, d.lines.len()) }) }
     fn puts() -> (u64, Option<Refusal>) {
         let nr = done.with({ mut d => { d.puts += 1; d.puts } })
         (nr, held.with({ w => { for one in w.unput { if one.put == nr { return .Some(one.why.clone()) } }; .None } }))
