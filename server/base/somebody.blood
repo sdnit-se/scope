@@ -126,12 +126,12 @@ priv fn plain_piece(name: str) -> str {
 // ── In what is kept ──
 
 /// A kind that keeps somebody's words, and how it says whose they are.
-priv struct Keeps { kind: Kind, private: bool, stays: bool, leads: Option<Field>, texts: Vec<Field>, links: Vec<Field> }
+priv struct KeptIn { kind: Kind, private: bool, stays: bool, leads: Option<Field>, texts: Vec<Field>, links: Vec<Field> }
 
 /// A link between two records goes with either of them, and a colleague is not a person whom the company keeps
 /// something about.
-priv fn places_kept() -> Vec<Keeps> needs { Db } fails { Refusal } {
-    let out: Vec<Keeps> = []
+priv fn places_kept() -> Vec<KeptIn> needs { Db } fails { Refusal } {
+    let out: Vec<KeptIn> = []
     for one in whole_shape()?.kinds {
         if one.whose == .Some("nobody") || one.name is "person" | "about" | "member" { continue }
         let kind = shape_of(one.name)?
@@ -141,7 +141,7 @@ priv fn places_kept() -> Vec<Keeps> needs { Db } fails { Refusal } {
             field => field.name == whose
         }) is .Some(at) { .Some(kind.fields[at].clone()) } else { .None }
         if leads is .Some(field) && field.links == .Some("member") { continue }
-        out.push(Keeps {
+        out.push(KeptIn {
             kind, private: one.mine.is_some(), stays: one.stays.is_some(), leads,
             texts: [field.clone() for field in own if keeps_words(field.holds)],
             links: [field.clone() for field in own if field.holds is .Link && field.links == .Some("person")]
@@ -249,7 +249,7 @@ pub fn last_digits(number: str) -> str {
 }
 
 /// Adds what fits a test, unless it is there already.
-priv fn found_in(mut who: Somebody, place: Keeps, how: str, fits: Option<sql.Query>) needs { Db } fails { Refusal } {
+priv fn found_in(mut who: Somebody, place: KeptIn, how: str, fits: Option<sql.Query>) needs { Db } fails { Refusal } {
     let .Some(fitting) = fits else { return }
     let there = [one.id for one in who.found]
     for one in rows<One>(sql"SELECT t.id FROM ${place.kind.rows()} WHERE t.id NOT IN ${these(there)} AND $fitting")? {
@@ -258,7 +258,7 @@ priv fn found_in(mut who: Somebody, place: Keeps, how: str, fits: Option<sql.Que
 }
 
 /// The test for what is theirs and nobody else's. One by an address says the same in each round.
-priv fn theirs(place: Keeps, who: Somebody, first: bool) -> Option<sql.Query> needs { Vault } {
+priv fn theirs(place: KeptIn, who: Somebody, first: bool) -> Option<sql.Query> needs { Vault } {
     let .Some(field) = place.leads else { return .None }
     let ours = these([one.id for one in who.found])
     match field.holds {
@@ -279,7 +279,7 @@ priv fn theirs(place: Keeps, who: Somebody, first: bool) -> Option<sql.Query> ne
 priv struct Told_there { id: Id, kind: str, text: str }
 
 /// Those that are theirs by an address somewhere in a text, such as whom a letter goes to.
-priv fn addressed_in(mut who: Somebody, place: Keeps, how: str) needs { Db } fails { Refusal } {
+priv fn addressed_in(mut who: Somebody, place: KeptIn, how: str) needs { Db } fails { Refusal } {
     let .Some(field) = place.leads else { return }
     if !(field.holds is .Text | .Prose | .Data) { return }
     let there = [one.id for one in who.found]
@@ -294,7 +294,7 @@ priv fn addressed_in(mut who: Somebody, place: Keeps, how: str) needs { Db } fai
 }
 
 /// Those that have them somewhere in their words.
-priv fn named_in(mut who: Somebody, place: Keeps) needs { Db } fails { Refusal } {
+priv fn named_in(mut who: Somebody, place: KeptIn) needs { Db } fails { Refusal } {
     if place.texts.is_empty() { return }
     let text = sql"concat_ws(char(10), ${sql.join_queries([field.at() for field in place.texts], ", ")})"
     let there = [one.id for one in who.found]
