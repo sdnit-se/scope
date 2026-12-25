@@ -19,7 +19,7 @@
 
 // As many statements are kept ready as an object keeps: by their text, up to a megabyte of it.
 enum { SLOTS = 512, MOST_TEXT = 1048576 };
-struct ready { sqlite3_stmt *stmt; char *text; size_t length; uint64_t mark, used; };
+struct ready { sqlite3_stmt *stmt; char *text; size_t length; uint64_t mark, used; char *whole; };
 
 struct kept {
   sqlite3 *db;
@@ -29,6 +29,8 @@ struct kept {
   unsigned char *out; size_t length, room;
   // Whether the program itself asks, as when it begins and ends what belongs together.
   int own;
+  // Where every question is written down with what it costs, when somebody wants to know.
+  FILE *bill;
 };
 
 static int more(struct kept *k, size_t n) {
@@ -115,7 +117,35 @@ static int said(struct kept *k) { return says(k, sqlite3_errmsg(k->db), sqlite3_
 
 static uint64_t marked(const char *text, size_t n) { uint64_t h = 14695981039346656037u; for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)text[i]) * 1099511628211u; return h; }
 
-static void gone(struct kept *k, struct ready *r) { sqlite3_finalize(r->stmt); k->text -= r->length; free(r->text); memset(r, 0, sizeof *r); }
+static void gone(struct kept *k, struct ready *r) { sqlite3_finalize(r->stmt); k->text -= r->length; free(r->text); free(r->whole); memset(r, 0, sizeof *r); }
+
+// The tables that a question reads from one end to the other, or makes an index of for itself, as SQLite plans it. Whether it comes to that shows in the steps that it takes.
+static char *read_whole(struct kept *k, const char *text, size_t n) {
+  sqlite3_str *all = sqlite3_str_new(0); sqlite3_stmt *plan = 0;
+  char *asks = sqlite3_mprintf("EXPLAIN QUERY PLAN %.*s", (int)n, text);
+  k->own = 1;
+  if (sqlite3_prepare_v2(k->db, asks, -1, &plan, 0) == SQLITE_OK) while (sqlite3_step(plan) == SQLITE_ROW) {
+    if (strstr((const char *)sqlite3_column_text(plan, 3), "TEMP B-TREE")) sqlite3_str_appendall(all, " +sorts");
+    const char *says = (const char *)sqlite3_column_text(plan, 3), *of = strncmp(says, "SCAN ", 5) ? strstr(says, "AUTOMATIC") ? says + 7 : 0 : says + 5;
+    if (of && !strstr(says, "VIRTUAL TABLE") && !strstr(says, "CONSTANT ROW") && *of != '(') sqlite3_str_appendf(all, " %.*s", (int)strcspn(of, " "), of);
+  }
+  sqlite3_finalize(plan); sqlite3_free(asks); k->own = 0;
+  char *out = sqlite3_str_finish(all), *kept = strdup(out ? out : ""); sqlite3_free(out);
+  return kept;
+}
+
+// What Cloudflare would count for this question: rows read and written, by the same counters. One line for each time it is asked, without what was asked for.
+static void billed(struct kept *k, sqlite3_stmt *stmt, uint32_t rows) {
+  struct ready *r = 0;
+  for (int i = 0; i < SLOTS && !r; i++) if (k->ready[i].stmt == stmt) r = &k->ready[i];
+  int read = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_READ, 1), written = sqlite3_stmt_status(stmt, LIBSQL_STMTSTATUS_ROWS_WRITTEN, 1);
+  int steps = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, 1) + sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_AUTOINDEX, 1);
+  if (!r) return;
+  if (!r->whole) r->whole = read_whole(k, r->text, r->length);
+  char *line = sqlite3_mprintf("%d\t%d\t%u\t%d\t%s\t%s", read, written, rows, steps, r->whole, r->text);
+  for (char *c = line; *c; c++) if (*c == '\n') *c = ' ';
+  fprintf(k->bill, "%s\n", line); fflush(k->bill); sqlite3_free(line);
+}
 
 // A statement that is ready, or one that is made so. The one that was used longest ago makes room.
 static sqlite3_stmt *made_ready(struct kept *k, const char *text, size_t n) {
@@ -196,6 +226,7 @@ int kept_ask(struct kept *k, const char *text, size_t n, const unsigned char *va
   else if (whole) { memcpy(k->out + 4, &rows, 4); result = (int)k->length; }
   else result = nothing ? -1 : (int)k->length;
   sqlite3_reset(stmt); sqlite3_clear_bindings(stmt);
+  if (k->bill) billed(k, stmt, rows);
   return result;
 }
 
@@ -215,6 +246,7 @@ int kept_own(struct kept *k, const char *text) {
 void kept_close(struct kept *k) {
   if (!k) return;
   for (int i = 0; i < SLOTS; i++) if (k->ready[i].stmt) gone(k, &k->ready[i]);
+  if (k->bill) fclose(k->bill);
   sqlite3_close_v2(k->db); free(k->out); free(k);
 }
 
@@ -233,6 +265,8 @@ struct kept *kept_open(const char *path) {
   sqlite3_limit(k->db, SQLITE_LIMIT_FUNCTION_ARG, 32);
   if (kept_own(k, "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456")) { kept_close(k); return 0; }
   sqlite3_set_authorizer(k->db, allowed, k);
+  const char *bill = getenv("SCOPE_BILL");
+  if (bill && *bill) k->bill = fopen(bill, "a");
   return k;
 }
 
