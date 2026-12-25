@@ -44,8 +44,24 @@ const BELIEFS: [string, string, string][] = [
   ["mailed.email", "SELECT count(*)::text FROM mailed m LEFT JOIN letter l ON l.id = m.letter WHERE m.email IS NOT NULL AND lower(l.recipient) IS DISTINCT FROM lower(m.email)", "copies of mailings say an address that no letter of theirs has"],
   ["entry.hides", "SELECT count(*)::text FROM entry WHERE hides IS NOT NULL", "menu entries hide something in the way that was before"],
   ["resting.area", "SELECT count(*)::text FROM resting", "areas are still done by the old program"],
+  ["mailing.goes_at", "SELECT count(*)::text FROM mailing WHERE stopped_at IS NULL AND figures IS NULL AND trashed_at IS NULL AND goes_at > now()", "mailings wait for their day, and have to be stopped first and planned again afterwards, since they are kept in another way"],
   ["call.answer", "SELECT count(*)::text FROM call WHERE began IS NOT NULL AND began::text = '{}' AND answer IS NULL AND due IS NOT NULL", "jobs have been begun outside and nobody knows how they ended, so somebody has to look first"],
 ]
+
+/** What each mailing came to that this program sent, which today is counted whenever somebody looks. A no belongs to the last mailing before it. */
+const CAME_OF = `
+  WITH copy AS (SELECT c.id, c.mailing, c.address, l.id AS letter, l.sent_at FROM mailed c JOIN letter l ON l.id = c.letter WHERE l.sent_at IS NOT NULL),
+    said AS (SELECT p.*, r.what, coalesce(r.words, '') AS words FROM copy p JOIN report r ON r.letter = p.letter),
+    arrived AS (SELECT letter FROM said WHERE what = 'delivered'),
+    no AS (SELECT DISTINCT ON (k.id) k.id, k.address, k.happened, p.mailing, p.sent_at FROM consent k JOIN copy p ON p.address = k.address AND p.sent_at <= k.happened WHERE k.about = 'newsletters' AND k.said = 'no' ORDER BY k.id, p.sent_at DESC),
+    seen AS (SELECT p.mailing, x.opened_at, coalesce(x.clicks, '[]') AS clicks FROM measured x JOIN copy p ON p.id = x.mailed)
+  SELECT m.id::text, json_strip_nulls(json_build_object('gone', (SELECT count(*) FROM copy p WHERE p.mailing = m.id),
+    'delivered', (SELECT count(DISTINCT letter) FROM said s WHERE s.mailing = m.id AND what = 'delivered'), 'complained', (SELECT count(DISTINCT letter) FROM said s WHERE s.mailing = m.id AND what = 'complained'),
+    'bounced', (SELECT count(DISTINCT letter) FROM said s WHERE s.mailing = m.id AND (what = 'bounced' OR what IN ('passing', 'unclear') AND NOT (words ~ '^(General|Undetermined)' AND letter IN (SELECT letter FROM arrived)))),
+    'left', (SELECT count(DISTINCT n.address) FROM no n WHERE n.mailing = m.id), 'measured', (SELECT nullif(count(*), 0) FROM seen x WHERE x.mailing = m.id),
+    'opened', (SELECT nullif(count(*), 0) - count(*) FILTER (WHERE opened_at IS NULL AND clicks = '[]') FROM seen x WHERE x.mailing = m.id), 'clicked', (SELECT nullif(count(*), 0) - count(*) FILTER (WHERE clicks = '[]') FROM seen x WHERE x.mailing = m.id),
+    'links', (SELECT json_agg(json_build_object('link', link, 'people', people) ORDER BY people DESC, link) FROM (SELECT k ->> 'link' AS link, count(*) AS people FROM seen x, jsonb_array_elements(x.clicks) k WHERE x.mailing = m.id AND k ->> 'link' IS NOT NULL GROUP BY 1) y)))::text
+  FROM mailing m WHERE m.id IN (SELECT mailing FROM copy)`
 
 const [from, empty, to] = process.argv.slice(2).filter((one) => !one.startsWith("--")), flag = (name: string) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3)
 if (!from || !empty || !to) { console.error("usage: bun over/over.ts postgres://.../DATABASE EMPTY.sqlite NEW.sqlite [--files=FOLDER]"); process.exit(2) }
@@ -395,8 +411,9 @@ step("all rows written")
 if (special.has("address.ways_out")) { const way = insert("way_out", ["token", "address"]); for (const [id, token] of await ask("SELECT id::text, unnest(ways_out) FROM address WHERE ways_out IS NOT NULL")) way.run(token, records.get(id!)!.id) }
 if (special.has("mailing.figures")) {
   const names = [...tables.get("mailing_result")!.keys()].filter((one) => one !== "id"), result = insert("mailing_result", ["id", ...names])
-  for (const [id, figures, counted] of await ask("SELECT id::text, figures::text, counted::text FROM mailing WHERE coalesce(figures, counted) IS NOT NULL")) {
-    const all = { ...JSON.parse(counted ?? "{}"), ...JSON.parse(figures ?? "{}") } as Record<string, Json>, odd = Object.keys(all).filter((one) => !names.includes(one))
+  const came = new Map((await ask(CAME_OF)).map(([id, figures]) => [id!, JSON.parse(figures!) as Record<string, Json>]))
+  for (const [id, figures, counted] of await ask("SELECT id::text, figures::text, counted::text FROM mailing WHERE coalesce(figures, counted) IS NOT NULL OR EXISTS (SELECT FROM mailed c WHERE c.mailing = mailing.id AND c.letter IS NOT NULL)")) {
+    const all = { ...came.get(id!), ...JSON.parse(counted ?? "{}"), ...JSON.parse(figures ?? "{}") } as Record<string, Json>, odd = Object.keys(all).filter((one) => !names.includes(one))
     if (odd.length) throw new Stop(`The figures of the mailing ${id} have ${odd.join(", ")}, which nobody has given a place`)
     result.run(records.get(id!)!.id, ...(names.map((one) => { const it = all[one] ?? null; return it !== null && typeof it === "object" ? JSON.stringify(it) : it }) as never[]))
   }
