@@ -159,6 +159,9 @@ if (lax) for (const path of lost.splice(0)) { NOWHERE[path] = "the new program h
 if (lost.length) throw new Stop(`Nobody has said where these go, so nothing is brought: ${lost.join(", ")}`)
 step(`${there.size} tables with ${[...there.values()].reduce((sum, one) => sum + one.size, 0)} columns there, ${tables.size} here. ${nowhere.length} columns go nowhere, each with a reason`)
 
+/** Where all the money in a row is of one currency, that stands there once. */
+const shares = (goes: Goes) => goes.type === "price" && !tables.get(goes.table)!.has(`${goes.at}_in`)
+
 // The way back goes by the same.
 if (flag("plan")) {
   writeFileSync(flag("plan")!, JSON.stringify({ each: Number(now.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'record'").get()!.sql.match(/\(id \/ (\d+)\)/)?.[1] ?? 0), kinds: kinds.filter((kind) => !said(`${kind}.*`) && tables.has(`${kind}_all`)), apart: APART,
@@ -178,8 +181,6 @@ if (flag("map")) {
   console.log(other.length ? `Otherwise than the map:\n   ${other.join("\n   ")}` : "Everything goes where the map says.")
 }
 
-/** Where all the money in a row is of one currency, that stands there once. */
-const shares = (goes: Goes) => goes.type === "price" && !tables.get(goes.table)!.has(`${goes.at}_in`)
 /** Where the table says the currency by itself, only the amount is written, and the proof sees whether what it says is so. */
 const says_itself = (goes: Goes) => goes.type === "price" && !!tables.get(goes.table)!.get(`${goes.at}_in`)?.made
 const columns_in = (its: Goes[]) => [...its.flatMap((one) => (one.type === "price" && !shares(one) && !says_itself(one) ? [one.at, `${one.at}_in`] : [one.at])), ...(its.some(shares) ? ["currency"] : [])]

@@ -55,7 +55,7 @@ const TYPES: Record<string, string> = { text: "text", prose: "text", email: "tex
 interface Goes { column: string; type: string; table: string; at: string; currency?: string }
 const place = `${tmpdir()}/back-${process.pid}`
 await run("COMMIT; BEGIN") // for the mover, which looks from outside. An empty column in somebody's own field does no harm if this ends here.
-{ const child = Bun.spawn([process.execPath, `${import.meta.dir}/over.ts`, to, file, place, `--plan=${place}.json`], { stdout: "ignore", stderr: "pipe" }), sorry = await new Response(child.stderr).text(); if (await child.exited) throw new Stop(`The mover cannot say where everything goes: ${sorry.slice(0, 600)}`) }
+{ const child = Bun.spawn([process.execPath, `${import.meta.dir}/over.ts`, to, file, place, `--plan=${place}.json`], { stdout: "ignore", stderr: "pipe" }), sorry = await new Response(child.stderr).text(); if (await child.exited) throw new Stop(`The mover cannot say where everything goes: ${sorry.slice(-600)}`) }
 await run("SET LOCAL session_replication_role = replica"); await run("SET LOCAL TIME ZONE 'UTC'"); await run("SET CONSTRAINTS ALL DEFERRED")
 const { each, kinds, plan } = JSON.parse(readFileSync(`${place}.json`, "utf8")) as { each: number; kinds: string[]; plan: Record<string, Goes[]> }
 rmSync(`${place}.json`, { force: true })
