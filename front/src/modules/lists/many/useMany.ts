@@ -5,6 +5,7 @@ import { type Change, scope } from 'scope';
 
 import { see } from '@/records/seen';
 import { doneState, through, useSorry } from '@/records/useSave';
+import { useUndo } from '@/records/useUndo';
 import { type Row, type Values } from '@/records/values';
 import { partsOf } from '@/lists/many/parts';
 import { type Target } from '@/lists/many/target';
@@ -19,6 +20,7 @@ export const useMany = () => {
   const store = useStore();
   const say = useSay();
   const sorry = useSorry();
+  const undo = useUndo();
 
   const change = useCallback(
     async (target: Target, how: Pick<Change, 'set' | 'trash'>, words: (count: number) => string) => {
@@ -48,7 +50,7 @@ export const useMany = () => {
           store.set(doneState, (was) => was.filter((one) => one !== calls));
           try {
             // The last first, as when somebody had done them one by one.
-            for (const call of calls) await scope.act('undo', { call });
+            for (const call of calls) await undo({ call });
             if (ids && how.trash !== undefined) see(store, kind, ids.map((id): Row => ({ id, trashed_at: how.trash ? null : new Date().toISOString() })));
           } catch (error) {
             sorry(error, kind);
@@ -58,7 +60,7 @@ export const useMany = () => {
       if (failed !== undefined) sorry(failed, kind);
       return failed === undefined;
     },
-    [say, sorry, store],
+    [say, sorry, store, undo],
   );
 
   return {

@@ -457,6 +457,10 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         // What was asked and answered names it too, and what was still to be done about it is not done. The call's act stays, so nothing is done twice.
         let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM (SELECT act FROM change WHERE record = $id UNION SELECT made FROM record WHERE id = $id) x JOIN act a ON a.id = x.act)")?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.send' AND instr(input, ${"$id"}) > 0")?
+        // Whoever takes back what they had changed in it hears that it did not come back. A link is no record to them, so that is not said.
+        if whole.label != "id" {
+            let _ = Db.ask(sql"UPDATE act SET gone = json_insert(coalesce(gone, '[]'), '$$[#]', json_array((SELECT id FROM erased WHERE uid = ${"$id"}), (SELECT made FROM record WHERE id = $id))) WHERE id IN (SELECT act FROM change WHERE record = $id)")?
+        }
         gone.push(decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?)
         names_changed(kind)
         Working.wrote(Done { n: n.to_u64(), kind, record: id, was: .Some(was), now: .Some(is_erased()), rule: w.rule.clone() })

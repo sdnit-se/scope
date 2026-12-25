@@ -23,8 +23,8 @@ pub service Records {
     fn erase(id: Id) fails { Refusal };
     /// The same for many, which takes little longer than for one.
     fn erase_all(ids: Vec<Id>) fails { Refusal };
-    /// Puts back everything these calls changed, and what followed from it.
-    fn undo(calls: Vec<Id>) -> u64 fails { Refusal };
+    /// Puts back everything these calls changed, and what followed from it, and says what could not come back.
+    fn undo(calls: Vec<Id>) -> Undone fails { Refusal };
 
     /// What the program needs to know, whoever asks: every row of a question, as JSON. `known` and `known_one` read it.
     /// While an operation is done for somebody it reads only what they may see. More than that it reads as Scope, or when it says why (`known_unseen`).
@@ -281,7 +281,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         // Whatever erases says that it cannot be taken back, also when there was nothing.
         if !ids.is_empty() { apart({ => try erased(w, ids) })? }
     }
-    fn undo(calls: Vec<Id>) -> u64 fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls) })? }
+    fn undo(calls: Vec<Id>) -> Undone fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls) })? }
     fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
     fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
         if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }

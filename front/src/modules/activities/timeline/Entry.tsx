@@ -31,6 +31,7 @@ import { fieldOf, useKind } from '@/records/kinds';
 import { useRow } from '@/records/seen';
 import { Shown } from '@/records/Shown';
 import { useSorry } from '@/records/useSave';
+import { useUndo } from '@/records/useUndo';
 import { isEmpty, type Row } from '@/records/values';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
 import { useOpenRoutedPageInSidePanel } from '@/side-panel/routing/hooks/useOpenRoutedPageInSidePanel';
@@ -381,8 +382,9 @@ export const Entry = ({
   const [together, setTogether] = useState(1);
   const { openDialog } = useDialog();
   const dialogId = `take-back ${entry.at} ${id} ${did}`;
+  const back = useUndo();
   const undo = { call: calls[0], also: calls.slice(1) };
-  const takeBack = () => scope.act('undo', undo);
+  const takeBack = () => back(undo);
   const askFirst = async () => {
     const { changes } = await scope.act('undo', undo, { preview: true });
     // A link is no record to whoever reads.

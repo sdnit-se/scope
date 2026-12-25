@@ -11,6 +11,7 @@ import { themeCssVariables } from 'twenty-ui/theme';
 
 import { whileOnItsWay } from '@/file/files';
 import { kindOf, kindsState } from '@/records/kinds';
+import { useUndo } from '@/records/useUndo';
 import { nameOf } from '@/records/values';
 import { Select } from '@/ui/input/components/Select';
 import { PageCardHeader } from '@/ui/layout/page/components/PageCardHeader';
@@ -210,6 +211,7 @@ type Step = 'file' | 'sheet' | 'match' | 'look' | 'saving' | 'done';
 type ImportProps = { kind: Kind; onClose: () => void };
 
 const Steps = ({ kind, onClose }: ImportProps) => {
+  const undo = useUndo();
   const { t } = useLingui();
   const kinds = useAtomValue(kindsState);
   const [step, setStep] = useState<Step>('file');
@@ -776,7 +778,7 @@ const Steps = ({ kind, onClose }: ImportProps) => {
                       saved: parts.reduce((sum, { rows }) => sum + rows, 0),
                     });
                   setUndone(true);
-                  const { why } = await takeBack(kept.parts, remain);
+                  const { why } = await takeBack(kept.parts, remain, undo);
                   setSorry(
                     why
                       ? `${why} ${t`The rows that were saved together with it stay.`}`

@@ -438,13 +438,14 @@ export const save = async (
 export const takeBack = async (
   parts: Part[],
   onBack: (left: Part[]) => void,
+  undo: (ask: { call: string }) => Promise<unknown> = (ask) => scope.act('undo', ask),
 ): Promise<{ left: Part[]; why?: string }> => {
   let left = parts;
   let why: string | undefined;
   for (const part of parts.toReversed()) {
     for (let waited = 0; ; waited++) {
       try {
-        await scope.act('undo', { call: part.call });
+        await undo({ call: part.call });
         left = left.filter((one) => one !== part);
         onBack(left);
         break;

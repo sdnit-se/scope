@@ -181,6 +181,66 @@ test "what was changed on many at once goes back on all of them, or on none when
     }
 }
 
+priv fn task_gone(task: Id) -> Change { Change { trash: .Some(true), ..Change.to("task", task, []) } }
+
+test "what somebody has thrown away since stays where it lies, and what has been erased since is counted" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
+            let ids: Vec<Id> = [new_id() for _ in 0u64..5]
+            let import = at(
+                called(
+                    sven, "change",
+                    these_changes([Change.make("task", ids[i], [to("title", "Task $i")]) for i in 0..ids.len()])
+                )?,
+                "id"
+            )
+            let _ = tried(tove, "change", these_changes([task_gone(ids[1])]))?
+            let (there, lies) = (
+                sql"SELECT group_concat(title, ' ' ORDER BY title) FROM task",
+                sql"SELECT trashed FROM task_all WHERE id = ${ids[1]}"
+            )
+            let thrown = Db.ask(lies)?
+            let back = called(sven, "undo", Undo { call: uuid(import)? })?
+            assert at(back, "answers.0.touched") == "4" && at(back, "answers.0.says") == ""
+            assert Db.ask(there)? == "" && Db.ask(lies)? == thrown
+            assert undone(sven, at(back, "id"))? == "done" && Db.ask(there)? == "Task 0 Task 2 Task 3 Task 4"
+                && Db.ask(lies)? == thrown
+            // By itself it is said, since nothing would come of it.
+            let one = new_id()
+            let made = at(
+                called(sven, "change", these_changes([Change.make("task", one, [to("title", "One")])]))?, "id"
+            )
+            let _ = tried(tove, "change", these_changes([task_gone(one)]))?
+            assert undone(sven, made)? == "moved: Somebody has deleted or restored it since."
+            // What it changed and what it made, of which some are erased.
+            let changed = at(
+                called(
+                    sven, "change",
+                    these_changes([
+                        Change.to("task", ids[0], [to("title", "A")]), Change.to("task", ids[2], [to("title", "B")]),
+                        Change.to("task", ids[3], [to("title", "C")]), Change.make("task", new_id(), [to("title", "D")]),
+                    ])
+                )?,
+                "id"
+            )
+            let new = uuid(Db.ask(sql"SELECT r.uid FROM task t JOIN record r ON r.id = t.id WHERE t.title = 'D'")?)?
+            let _ = tried(olga, "erase", Erase { id: ids[0], also: [new] })?
+            let less = called(sven, "undo", Undo { call: uuid(changed)? })?
+            assert at(less, "answers.0.says") == "One record has been erased for good since, and did not come back."
+            assert Db.ask(there)? == "Task 2 Task 3 Task 4"
+            // When nothing is left of it there is nothing to do. What an import had made was to go anyway.
+            let last = at(
+                called(sven, "change", these_changes([Change.to("task", ids[4], [to("title", "E")])]))?, "id"
+            )
+            let _ = tried(olga, "erase", Erase { id: ids[4] })?
+            assert undone(sven, last)? == "moved: What was erased cannot be brought back."
+            assert at(called(sven, "undo", Undo { call: uuid(import)? })?, "answers.0.says") == ""
+                && Db.ask(there)? == ""
+        }
+    }
+}
+
 test "what lay in the trash lies there again as it did, and a secret is not made up" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -450,6 +510,15 @@ priv fn judged(
     for i in these {
         for id in deeds[i].made.items_view() { if before.contains("$id trashed") { let _ = made.insert(id.clone()) } }
     }
+    // What another call than these has thrown away stays where it lies.
+    let lies: Set<str> = Set.new()
+    for id in made.items_view() {
+        let threw: Option<u64> = .None
+        for j in first..deeds.len() { if deeds[j].says.contains("$id trashed") { threw = .Some(j) } }
+        if threw is .Some(j) && !these.contains(j) && before.lookup("$id trashed") != .Some("0") {
+            let _ = lies.insert(id.clone())
+        }
+    }
     // Whoever has written there since, though it is none of these, with whose hand that was and what it was held to
     // have been.
     let (others, own): (Set<str>, Set<str>) = (Set.new(), Set.new())
@@ -480,7 +549,7 @@ priv fn judged(
         let why = if said.starts_with(
             "moved: Somebody has"
         ) { !others.is_empty() || !own.is_empty() } else if said.contains("What was erased") {
-            these.any({ i => deeds[i].erased })
+            gone
         } else if said.contains("has been erased since") {
             gone
         } else if said.starts_with("unknown: There is nothing") {
@@ -505,6 +574,9 @@ priv fn judged(
     for key in keys.items_view() {
         if !is_written(key) { continue }
         let (held, has) = (before.lookup(key) ?? "", after.lookup(key) ?? "")
+        if lies.contains(key.split(" ")[0]) {
+            must(held == has, "$what, and $key was $held in the trash and is $has"); continue
+        }
         if made.contains(key.split(" ")[0]) {
             if key.ends_with(" trashed") { must(has != "0", "$what, and what it made is still there: $key") }
         } else {
@@ -521,6 +593,7 @@ priv fn judged(
         let one: view Deed = deeds[these[these.len() - 1 - n]]
         for key in one.now.keys_view() {
             if !is_written(key) || !before.contains("${key.split(" ")[0]} trashed") { continue }
+            if lies.contains(key.split(" ")[0]) { continue }
             must(
                 stands.lookup(key) == one.now.lookup(key)
                     || (one.now.lookup(key) ?? "").is_empty() && (stands.lookup(key) ?? "").is_empty(),
@@ -530,6 +603,7 @@ priv fn judged(
         }
     }
     for id in made.items_view() {
+        if lies.contains(id) { continue }
         for key in others.items_view() {
             must(!key.starts_with(id), "$what, and threw away what somebody else has written on: $key")
         }

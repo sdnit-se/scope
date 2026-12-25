@@ -10,6 +10,7 @@ import { useRows } from '@/records/seen';
 import { Picker } from '@/records/Picker';
 import { Shown } from '@/records/Shown';
 import { useSorry } from '@/records/useSave';
+import { useUndo } from '@/records/useUndo';
 import { askedFor, isEmpty, partsOf, type Row } from '@/records/values';
 import { SIDE_PANEL_FOCUS_ID } from '@/side-panel/constants/SidePanelFocusId';
 import { useOpenRecordInSidePanel } from '@/side-panel/hooks/useOpenRecordInSidePanel';
@@ -35,6 +36,7 @@ const MergeOf = ({ kind, ids }: { kind: Kind; ids: string[] }) => {
   const store = useStore();
   const sorry = useSorry();
   const say = useSay();
+  const undo = useUndo();
   const { closeSidePanelMenu } = useSidePanelMenu();
   const { openRecordInSidePanel } = useOpenRecordInSidePanel();
   const goTo = useNavigateApp();
@@ -71,7 +73,7 @@ const MergeOf = ({ kind, ids }: { kind: Kind; ids: string[] }) => {
       const open = ids.find((id) => window.location.pathname.includes(id));
       if (!open) openRecordInSidePanel({ recordId: stays, objectNameSingular: kind.name });
       else if (open !== stays) goTo(AppPath.RecordShowPage, { objectNameSingular: kind.name, objectRecordId: stays });
-      say(t`Merged`, () => scope.act('undo', { call }).catch((error) => sorry(error, kind.name)));
+      say(t`Merged`, () => undo({ call }).catch((error) => sorry(error, kind.name)));
     } catch (error) {
       sorry(error, kind.name);
     }
