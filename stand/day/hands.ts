@@ -42,7 +42,7 @@ const asks = (one: Request) => {
   const { pathname } = new URL(one.url())
   if (/^\/(assets|images|icons|build-version)|\.(js|css|svg|png|woff2?|webmanifest|txt|wasm|ico|html)$/.test(pathname)) return undefined
   if (pathname !== "/do") return one.resourceType() === "document" ? undefined : pathname.replace(/\/[0-9a-f-]{36}/g, "/…")
-  try { return (JSON.parse(one.postData() ?? "{}").steps as { do: string }[]).map((step) => step.do).join(" + ") } catch { return "/do" }
+  try { return (JSON.parse(one.postData() ?? "{}").steps as { do: string; with?: { kind?: string } }[]).map((step) => (step.with?.kind ? `${step.do} ${step.with.kind}` : step.do)).join(" + ") } catch { return "/do" }
 }
 
 /** Keeps count of what a page asks for. */
