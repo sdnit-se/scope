@@ -216,6 +216,33 @@ test "two windows never write over each other, and a save that comes late or twi
     }
 }
 
+/// The version that a window begins with.
+priv fn version(by: Actor, kind: str, id: Id) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    at(tried(by, "draft.open", as_json("{\"kind\":\"$kind\",\"id\":\"$id\"}")?)?, "revision")
+}
+
+test "what is saved in one mail is no news in another, nor in the design that it follows" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (design, one, other, window) = (new_id(), new_id(), new_id(), new_id())
+            let look = "{\"footer\":$FOOTER}"
+            wrote(sven, [
+                Change.make("design", design, [to("name", "Letter"), to("content", as_json(look)?)]),
+                Change.make("draft", one, [to("name", "A"), to("design", design), to("content", as_json(mail_of(""))?)]),
+                Change.make("draft", other, [to("name", "B"), to("content", as_json(mail_of(""))?)]),
+            ])?
+            let (before, beside) = (version(sven, "design", design)?, version(sven, "draft", other)?)
+            let first = std.num.parse_u64(version(sven, "draft", one)?)?
+            for n in 1u64..4 { let _ = saves(sven, "draft", one, first, window, n, mail_of(heading("p", "Hej $n"))) }
+            assert version(sven, "draft", one)? != "$first"
+            assert version(sven, "design", design)? == before && version(sven, "draft", other)? == beside
+            let kept = saves(sven, "design", design, std.num.parse_u64(before)?, new_id(), 1, look)
+            assert std.num.parse_u64(kept)? > 0
+        }
+    }
+}
+
 test "a mail that was brought over opens, and goes on in the window that saved it last there" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
