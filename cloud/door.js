@@ -31,6 +31,14 @@ export default {
   },
 }
 
+/** What somebody meets until then. A page asks again by itself, and one that was open before keeps what was typed in it and sends it later, as when a version changes. */
+const waits = (request) => {
+  if (!/text\/html/.test(request.headers.get("accept") ?? "")) return no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
+  const sv = /^sv\b/i.test(request.headers.get("accept-language") ?? ""), says = sv ? "Scope flyttar och är tillbaka om några minuter." : "Scope is moving, and is back in a few minutes."
+  return new Response(`<!doctype html><html lang="${sv ? "sv" : "en"}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10"><title>Scope</title><style>:root{color-scheme:light dark}body{display:grid;place-items:center;min-height:90vh;margin:16px;font:18px system-ui,sans-serif;text-align:center}</style><p>${says}</p></html>`,
+    { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": "10" } })
+}
+
 const met = async (request, env, ctx) => {
   const url = new URL(request.url), address = asks_from(request, env)
   // A company has one address that is its own. Any other leads there, but for what `./deploy` asks. A browser would keep that for good if it were not told otherwise.
@@ -41,7 +49,7 @@ const met = async (request, env, ctx) => {
   if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
-  if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : no(503, "busy", "Scope is being put in order. Try again in a minute.", { "retry-after": "20" })
+  if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
   const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))

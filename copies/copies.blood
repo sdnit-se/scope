@@ -148,7 +148,13 @@ priv fn part(table: Table, place: Place) -> (str, Place) needs { host.Database }
     let some = if table.by.is_empty() { "SELECT rowid AS n, $line WHERE rowid > ?1 ORDER BY rowid LIMIT ?2" } else { "SELECT 0 AS n, $line ORDER BY ${table.by} LIMIT ?2 OFFSET ?1" }
     let ask = "SELECT coalesce(max(n), 0) || ' ' || count(*) || ' ' || json_group_array(json(line)) FROM ($some)"
     let from = if table.by.is_empty() { place.after } else { place.counted.to_i64() }
-    let rows = place.rows
+    // A table can begin with a thousand short rows and go on with a thousand long ones. An object that runs out of memory over them is ended, so what the next ones weigh is asked first,
+    // which SQLite knows without reading them.
+    let sizes = ["(${std.text.join(["coalesce(octet_length(${quoted(one.name)}), 0)" for one in table.columns.slice(at * GROUP, std.num.min((at + 1) * GROUP, table.columns.len()))], " + ")})" for at in 0..(table.columns.len() + GROUP - 1) / GROUP]
+    let those = "SELECT ${std.text.join(sizes, " + ")} AS size FROM ${quoted(table.name)} ${if table.by.is_empty() { "WHERE rowid > ?1 ORDER BY rowid LIMIT ?2" } else { "ORDER BY ${table.by} LIMIT ?2 OFFSET ?1" }}"
+    let weighed = said("SELECT count(*) || ' ' || count(*) FILTER (WHERE upto < $PAGE) FROM (SELECT sum(size) OVER (ROWS UNBOUNDED PRECEDING) AS upto FROM ($those))", [sql.int(from), sql.int(place.rows.to_i64())])?.split(" ")
+    let (there, fit) = (std.num.parse_u64(weighed[0]) ?? 0, std.num.parse_u64(weighed[1]) ?? 0)
+    let rows = if fit < there { std.num.max(fit, 1) } else { place.rows }
     loop {
         let got = try said(ask, [sql.int(from), sql.int(rows.to_i64())])
         if got is .Err(e) {
