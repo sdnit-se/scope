@@ -117,6 +117,12 @@ test "whoever leaves has somebody else take over all that was theirs to do, and 
             assert refusal(
                 olga, "member.leave", scope.colleagues.Leave { member: mine, to: hers }
             ).starts_with("forbidden")
+            // Whoever chose the wrong one takes it back.
+            let wrong = called(olga, "member.leave", scope.colleagues.Leave { member: his, to: mine })?
+            assert Db.ask(sql"SELECT left_at IS NULL FROM member WHERE id = $his")? == "0"
+            assert refusal(olga, "undo", Undo { call: uuid(at(wrong, "id"))? }) == "done"
+            assert Db.ask(sql"SELECT left_at IS NULL FROM member WHERE id = $his")? == "1"
+                && Db.ask(sql"SELECT r.uid FROM company c JOIN record r ON r.id = c.owner")? == "$his"
             let _ = tried(olga, "member.leave", scope.colleagues.Leave { member: his, to: hers })?
             for (kind, field, _) in owned { std.test.assert_msg(Db.ask(sql"""
                 SELECT r.uid FROM ${sql.ident(kind)} t JOIN record r ON r.id = t.${sql.ident(field)}
@@ -201,6 +207,7 @@ test "an agent and a key do what their person may, but for who comes in and what
             let (olga, sven, gone) = (olga()?, hired("Sven", ["seller"])?, hired("Gunn", ["seller"])?)
             let (his, hers) = (sven.member ?? new_id(), gone.member ?? new_id())
             let _ = tried(olga, "member.leave", scope.colleagues.Leave { member: hers, to: his })?
+            let given = uuid(at(called(olga, "change", giving(sven, "confidential"))?, "id"))?
             let agent = Actor { via: .Some("Claude"), ..olga.clone() }
             for by in [agent.clone(), Actor { member: .None, ..agent.clone() }] {
                 for change in [
@@ -224,6 +231,7 @@ test "an agent and a key do what their person may, but for who comes in and what
                     )
                 }
                 assert refusal(by, "erase", Erase { id: id_of("rights:owner.pass") }).starts_with("forbidden")
+                    && refusal(by, "undo", Undo { call: given }).starts_with("forbidden")
                 assert refusal(
                     by,
                     "change",
