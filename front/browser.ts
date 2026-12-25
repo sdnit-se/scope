@@ -4,6 +4,7 @@
 //     --browser=webkit             as new as Playwright has it
 //     --browser=webkit@1.54.2      the one of another Playwright. That one has Safari 26.0 and Firefox 140, the oldest that Scope has to work in
 import { existsSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname } from 'node:path';
 
 import type {
@@ -43,9 +44,10 @@ export const launch = async (
       ...options,
     });
 
-  // It ends with whoever has started it, however that ends, since nothing holds its input open any more.
+  // It ends with whoever has started it, however that ends, since nothing holds its input open any more. WebKit draws on the processor there, two of
+  // them for each page, and a container knows no limit but its own.
   const server = Bun.spawn(
-    ['docker', 'run', '--rm', '--interactive', '--init', '--network=host', '--ipc=host', `--volume=${at}:/playwright:ro`, `mcr.microsoft.com/playwright:v${version}-noble`,
+    ['docker', 'run', '--rm', '--interactive', '--init', '--network=host', '--ipc=host', `--cpus=${Math.min(4, availableParallelism())}`, `--volume=${at}:/playwright:ro`, `mcr.microsoft.com/playwright:v${version}-noble`,
       'bash', '-c', 'node /playwright/cli.js run-server --host 127.0.0.1 --port 0 & cat'],
     { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
   );

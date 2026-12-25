@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ "${1:-tests}" = tests ]; then ./try move; fi
 if [ "${1:-}" = tests ]; then exit; fi
-if [ "${1:-}" = trials ]; then shift; fi
+# The pipeline does these two on machines of their own, and all the others as `trials`.
+case "${1:-}" in lays) set -- 'kill it while it lays' ;; lists) set -- 'kill it while lists' ;; trials) if [ -n "${CI:-}" ]; then set -- '^(?!kill)'; else shift; fi ;; esac
 export WORK; WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; trap 'exit 1' INT TERM
 ./try postgres 16 & ./try postgres & # Fetching them takes a while where they have never been.
 ./try blood build moving.main -o "$WORK/move"
