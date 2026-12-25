@@ -2,13 +2,22 @@
 namespace scope
 
 /// Scope as it was started, and what it remembers from one errand to the next.
-priv struct Standing { book: Book, words: Words, memory: Memory }
+priv struct Standing {
+    book: Book, words: Words, memory: Memory,
+    /// Whether it has met its settings and its database.
+    begun: bool = false,
+}
 
 /// Everything that is asked of Scope, and everything that it says. Whoever carries this program needs to know nothing else of it.
 pub fn answered(errand: host.Errand) -> host.Answer
     needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, std.sys.Env, std.sys.Clock, std.sys.Random, std.Log }
 {
-    let standing = std.hot.try_box_take<Standing>(host.Kept.kept()) ?? begun() catch { e => return host.Answer { end: .Goes, status: e.status(), body: std.bytes.of_str(std.json.encode(e)) } }
+    let standing = try { std.hot.try_box_take<Standing>(host.Kept.kept()) ?? ready()? } catch { e => return not_begun(e) }
+    if errand.what is .Ready {
+        host.Kept.keep(std.hot.box_new_shared<Standing>(move standing))
+        return host.Answer {}
+    }
+    if !standing.begun { begin(mut standing) catch { e => return not_begun(e) } }
     let memory = std.sync.Mutex.new(std.mem.replace(mut standing.memory, Memory {}))
     let answer = carried_out(memory, standing.book, standing.words, errand)
     standing.memory = memory.into_inner()
@@ -16,25 +25,42 @@ pub fn answered(errand: host.Errand) -> host.Answer
     answer
 }
 
-/// Brings the database to this release, which only the first errand after a start has to wait for.
-priv fn begun() -> Standing needs { host.Database, host.Crypto, host.Web, std.sys.Env, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
-    let (word, home): (str, str) = (std.sys.Env.var("SCOPE_SECRET") ?? "", std.sys.Env.var("SCOPE_ADDRESS") ?? "")
-    if word.len() < 32 { fail Refusal.new(.Unset, "SCOPE_SECRET must be 32 characters or more.") }
-    let memory = std.sync.Mutex.new(Memory {})
-    let up = try brought_up(memory, word, home)
+priv fn not_begun(e: Refusal) -> host.Answer { host.Answer { end: .Goes, status: e.status(), body: std.bytes.of_str(std.json.encode(e)) } }
+
+/// The book that this program is, the same for whoever starts it. No area looks at an address or a setting while it only writes itself down.
+priv fn ready() -> Standing needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+    let (memory, words) = (std.sync.Mutex.new(Memory {}), Words { word: "" })
+    let book = try written_down(memory, words)
     let memory = memory.into_inner()
-    let (book, words) = up?
-    Standing { book, words, memory }
+    Standing { book: book?, words, memory }
 }
 
-priv fn brought_up(memory: view std.sync.Mutex<Memory>, word: str, home: str) -> (Book, Words) needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+priv fn written_down(memory: view std.sync.Mutex<Memory>, words: Words) -> Book needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+    let book = provide { Db.Hosted(memory), Vault.Live(words), Outside.Hosted(.Nowhere) } { whole_book()? }
+    book.mark = "${brought_by(book)}"
+    book
+}
+
+/// Brings the database to this release, which only the first errand of an instance has to wait for.
+priv fn begin(mut it: Standing) needs { host.Database, host.Crypto, host.Web, std.sys.Env, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
+    let word = std.sys.Env.var("SCOPE_SECRET") ?? ""
+    if word.len() < 32 { fail Refusal.new(.Unset, "SCOPE_SECRET must be 32 characters or more.") }
+    it.book.address = std.sys.Env.var("SCOPE_ADDRESS") ?? ""
+    it.book.reach = .World
+    it.book.word = known_by(word)
+    let memory = std.sync.Mutex.new(std.mem.replace(mut it.memory, Memory {}))
+    let words = try brought_up(memory, it.book, word)
+    it.memory = memory.into_inner()
+    it.words = words?
+    it.begun = true
+}
+
+priv fn brought_up(memory: view std.sync.Mutex<Memory>, book: Book, word: str) -> Words needs { host.Database, host.Crypto, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { Refusal } {
     provide { Db.Hosted(memory) } {
         Db.begins([])
         let words = Words { names: naming_key(word, "")?, word: word.clone() }
-        provide { Vault.Live(words), Outside.Hosted(.World) } {
-            settled_with(whole_book(home)?, words.names)?
-            (working_book(home)?, words.clone())
-        }
+        provide { Vault.Live(words), Outside.Hosted(book.reach) } { settled_with(book, words.names)? }
+        words
     }
 }
 
@@ -58,7 +84,7 @@ priv fn done_there(book: Book, names: str, errand: host.Errand) -> host.Answer n
             let _ = replied(book, names, .Job { outside: true })
             host.Answer {}
         },
-        .Commanded { .. } | .Outside { .. } | .Back { .. } => host.Answer { end: .Goes, status: 500 },
+        .Ready | .Commanded { .. } | .Outside { .. } | .Back { .. } => host.Answer { end: .Goes, status: 500 },
     }
 }
 

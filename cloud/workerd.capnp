@@ -10,5 +10,5 @@ const scope :Workerd.Worker = (
   compatibilityDate = "2026-12-01",
   durableObjectNamespaces = [ (className = "Company", uniqueKey = "company", enableSql = true) ],
   durableObjectStorage = (localDisk = "disk"),
-  bindings = [ (name = "COMPANY", durableObjectNamespace = "Company") ],
+  bindings = [ (name = "COMPANY", durableObjectNamespace = "Company"), (name = "SCOPE_SECRET", text = "a word that keeps nothing secret here"), (name = "SCOPE_ADDRESS", text = "http://localhost") ],
 );

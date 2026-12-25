@@ -22,7 +22,7 @@ priv fn next() needs { host.Database, host.Alarm } fails { host.Refused } {
 }
 
 priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host.Alarm, host.Web, std.sys.Clock } fails { host.Refused } {
-    if !(errand.what is .Outside { .. }) {
+    if !(errand.what is .Ready | .Outside { .. }) {
         let _ = ask("CREATE TABLE IF NOT EXISTS job (n INTEGER PRIMARY KEY, what TEXT, due INTEGER) STRICT")?
         let _ = ask("CREATE TABLE IF NOT EXISTS said (n INTEGER PRIMARY KEY, at INTEGER, what TEXT) STRICT")?
     }
@@ -48,7 +48,7 @@ priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host
             next()?
             page("")
         },
-        .Commanded { .. } => page(""),
+        .Ready | .Commanded { .. } => page(""),
         .Outside { job } => {
             let got = host.Web.ask(host.Request { method: "GET", url: std.text.from_utf8_lossy(job), head: [], body: [], seconds: 890 }) catch { e => return page("$e") }
             page("${got.status}, ${got.body.len()} bytes")

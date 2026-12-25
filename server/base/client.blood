@@ -59,27 +59,16 @@ priv fn types(book: Book, by: Actor) -> str needs { Db } fails { Refusal } {
 
 /// The types of all that any role may be given, in a Scope that no company has added anything to: what the front end is written against.
 /// They are read from the book alone, so that they can be made where there is no database.
-priv fn first_types(book: Book) -> str fails { Refusal } {
+priv fn first_types(book: Book) -> str {
     let does = book.does.filter { one => !(one.open is .Inside) }
     let kinds: Vec<Kind> = []
-    for kind in book.brings {
-        if kind.kind != "kind" { continue }
-        let fields: Vec<Field> = []
-        for added in [false, true] {
-            for one in book.brings {
-                if one.kind != "field" || one.added != added || text_in(one, "kind") != kind.path { continue }
-                let choices: Option<Vec<Choice>> = decoded(std.json.encode(one.set.value("choices")))?
-                let sets = one.set.value("formula") is .Null && !(one.set.value("program") is .Bool(true))
-                fields.push(Field { choices, sets, ..Field.plain(text_in(one, "name"), text_in(one, "words"), decoded(std.json.encode(one.set.value("type")))?) })
-            }
-        }
+    for kind in book.shape.kinds {
+        let fields = [Field { choices: f.choices.clone(), sets: f.formula.is_none() && !f.program, ..Field.plain(f.name, f.words, f.holds) } for f in book.shape.fields if f.kind == kind.name]
         for one in COMMON_FIELDS { fields.push(Field { sets: false, ..Field.plain(one.0, one.1, one.2) }) }
-        kinds.push(Kind { name: kind.path.clone(), words: text_in(kind, "words"), label: "", may: [], fields })
+        kinds.push(Kind { name: kind.name.clone(), words: kind.words.clone(), label: "", may: [], fields })
     }
     "${whole_types(book, does, kinds, std.text.join(declared(book).texts, "\n"))}$CLIENT"
 }
-
-priv fn text_in(one: Brought, field: str) -> str { if one.set.value(field) is .Str(text) { text.clone() } else { "" } }
 
 /// What `every_field` gives each kind, in the order that it is asked for.
 priv const COMMON_FIELDS: Vec<(str, str, Holds)> = [
@@ -140,6 +129,12 @@ priv const CLIENT: str = """
     let leaves = false
     globalThis.addEventListener?.("pagehide", () => { leaves = true }, true)
     globalThis.addEventListener?.("pageshow", () => { leaves = false }, true)
+
+    /** A browser sends its cookie along and can send nothing else. Whoever comes with a key is no browser. */
+    const lineTo = (address: string, key?: string): WebSocket => {
+      const to = new URL(address, globalThis.location?.href).href.replace(/^http/, "ws")
+      return key ? new (WebSocket as unknown as new (to: string, how: object) => WebSocket)(to, { headers: { authorization: "Bearer " + key } }) : new WebSocket(to)
+    }
 
     export function connect(base = "", key?: string) {
       const headers: Record<string, string> = { "content-type": "application/json", ...(key ? { authorization: "Bearer " + key } : {}) }
@@ -220,7 +215,7 @@ priv const CLIENT: str = """
 
       // How often a question is asked again that has news all the time, in milliseconds.
       const TURN = 3_000
-      // One stream for the page. It says which kinds were touched, and every open question that rests on one is asked again.
+      // One line for the page. It says which kinds were touched, and every open question that rests on one is asked again.
       const open = new Set<{ rests: string[]; ask: () => void; hurry: () => void; missed: boolean }>()
       const tell = (kinds: string[]) => {
         const old = (one: { rests: string[] }) => kinds.includes("*") || one.rests.includes("*") || one.rests.some((kind) => kinds.includes(kind))
@@ -243,33 +238,35 @@ priv const CLIENT: str = """
       async function hear() {
         if (hearing) return
         hearing = true
-        // Until when all that is open is known to be true. The server says what was touched since.
+        // Until when all that is open is known to be true. The server says first what was touched since.
         let heard = Date.now(), day = new Date().toDateString()
         while (open.size) {
-          const stop = new AbortController()
-          // The server says something every 20 seconds. A line that has gone without a word, as when a computer slept, is left for a new one.
-          let silence = setTimeout(() => stop.abort(), 45_000)
-          try {
-            const answer = await fetch(base + "/live?ago=" + Math.max(0, Date.now() - heard), { headers, signal: stop.signal })
-            if (!answer.ok) tell(["*"]) // whoever has been signed out is told so
-            if (!answer.ok) { await new Promise((next) => setTimeout(next, 5_000)); throw answer.status }
-            const reader = answer.body!.pipeThrough(new TextDecoderStream()).getReader()
-            for (let rest = "", part = await reader.read(); !part.done && open.size; part = await reader.read()) {
+          const line = lineTo(base + "/live?ago=" + Math.max(0, Date.now() - heard), key)
+          const isIn = await new Promise<boolean>((said) => {
+            let isIn = false, asked = false
+            // Neither side notices when a line is cut, or when a computer has slept. So the page says something now and then, and leaves a line
+            // that has not said anything since the last time. What answers it costs a server that sleeps nothing.
+            const looks = setInterval(() => {
+              if (asked || !open.size) return line.close()
+              asked = isIn
+              if (isIn) line.send("ping")
+            }, 20_000)
+            line.onopen = () => { isIn = true }
+            line.onmessage = ({ data }) => {
+              asked = false
               const today = new Date().toDateString()
               // What is late or due today has changed, and nobody did it. A computer that slept over night hears so on a new line.
               if (day !== today) tell(["*"])
               day = today
               heard = Date.now()
-              clearTimeout(silence)
-              silence = setTimeout(() => stop.abort(), 45_000)
-              const lines = (rest + part.value).split("\\n")
-              rest = lines.pop()!
-              for (const line of lines) if (line.startsWith("data: ")) tell(line.slice(6).split(" "))
+              // Who may listen has changed, so everybody asks again to be let in.
+              if (data === "bye") { line.close(); clearInterval(looks); said(isIn) } else if (data && data !== "pong") tell(data.split(" "))
             }
-          } catch {}
-          clearTimeout(silence)
-          stop.abort()
-          if (open.size) await new Promise((next) => setTimeout(next, 500))
+            line.onclose = () => { clearInterval(looks); said(isIn) }
+          })
+          // Whoever has been signed out is told so by the answers to what they have open.
+          if (!isIn) tell(["*"])
+          if (open.size) await new Promise((next) => setTimeout(next, isIn ? 500 : 5_000))
         }
         hearing = false
         known.clear()

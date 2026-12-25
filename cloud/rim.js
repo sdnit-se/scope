@@ -11,6 +11,9 @@ const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5,
 const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3
 const none = new Uint8Array()
 const BROKEN = { code: "broken", sentence: "Something went wrong on the server. It has been logged." }
+// What the program had made ready when it was built, as `ready.mjs` left it: the number of the box that it lies in.
+const [born] = WebAssembly.Module.customSections(program, "ready")
+const BOX = born ? new DataView(born).getBigInt64(0, true) : 0n
 // An instance never gives memory back, so one that has grown beyond this is let go when its errand has ended.
 const LARGE = 32 * 1024 * 1024
 
@@ -55,7 +58,7 @@ class Program {
         try { at(to, room).set(opens.update(at(d, dn - 16))); opens.final(); return 0 } catch { return NOTHING }
       },
       rim_alarm: (moment) => { this.alarm = moment },
-      rim_kept: () => this.kept ?? 0n,
+      rim_kept: () => this.kept ?? BOX,
       rim_keep: (box) => { this.kept = box },
       rim_setting: (n, nn, to, room) => { const said = settings[text(n, nn)]; return typeof said === "string" ? give(writes.encode(said), to, room) : NOTHING },
       rim_tell: (from, length) => { this.tells.push(text(from, length)) },
@@ -71,7 +74,7 @@ class Program {
       rim_rest: new WebAssembly.Suspending((milliseconds) => scheduler.wait(milliseconds)),
     }
     this.door = new WebAssembly.Instance(program, { env }).exports
-    this.door.__wasm_call_ctors()
+    if (!born) this.door.__wasm_call_ctors()
   }
 
   call(errand) {
