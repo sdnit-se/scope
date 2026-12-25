@@ -54,6 +54,10 @@ priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sq
     }
 }
 
+/// Which commit it was made from, for whoever says that something is wrong.
+@derive(std.Json)
+priv struct Version { revision: str }
+
 priv layer Hands(front: str): http.WorkerHandler
     needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.sys.Clock, std.sys.Fs, host.Crypto, host.Settings, std.Log }
 {
@@ -61,6 +65,9 @@ priv layer Hands(front: str): http.WorkerHandler
         let looks = req.method() is .Get | .Head
         let path = std.text.from_utf8_lossy(req.path())
         if looks && path.starts_with("/assets/") { return .Reply(page(front, req)) }
+        if looks && path == "/version" {
+            return .Reply(http.Response.json(200, Version { revision: host.Settings.setting("SCOPE_REVISION") ?? "" }))
+        }
         if path == "/in" && req.method() is .Get { return .Reply(comes_in(std.text.from_utf8_lossy(req.query()))) }
         let answer = scope_says(req)
         if pour_of(answer) is .Some(what) {

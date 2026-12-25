@@ -89,7 +89,8 @@ const parts: Record<string, () => Promise<void>> = {
     const one = new Own(), wrong = async (more: Record<string, string>) => { const code = await Promise.race([one.start(more).exited, wait(5_000)]); one.child!.kill("SIGKILL"); return { code, said: await one.log() } }
     const short = await wrong({ SCOPE_SECRET: "too short" }), unsaid = await wrong({ SCOPE_OUTSIDE: "somewhere" }), taken = await wrong({ SCOPE_LISTEN: "nowhere at all" })
     is("a wrong setting stops the start with its name, and a secret is never said", short.code === 1 && short.said.includes("SCOPE_SECRET must be") && !short.said.includes("too short") && unsaid.code === 1 && unsaid.said.includes("SCOPE_OUTSIDE") && taken.code === 1 && taken.said.includes("SCOPE_LISTEN"), [short.code, unsaid.code, taken.code])
-    await one.up(); const token = await one.key()
+    await one.up({ SCOPE_REVISION: "of a trial" }); const token = await one.key()
+    is("it says which version it is", (await fetch(`${one.base}/version`).then((r) => r.json())).revision === "of a trial")
     const again = Bun.spawn([scope, "serve"], { env: one.env({ SCOPE_LISTEN: `127.0.0.1:${free()}` }), stderr: "pipe" }), ended = await Promise.race([again.exited, wait(3_000)]); again.kill("SIGKILL")
     is("a second server on the same file does not start, or each letter would go twice", ended === 1 && (await call(one.base, token, [{ do: "me" }])).status === 200, await new Response(again.stderr).text())
     is("asked to stop, it leaves with 0", (await one.end()) === 0)
