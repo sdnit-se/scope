@@ -1,10 +1,10 @@
 // The company as Cloudflare runs it, with a meter on it: what each operation, job and question costs, in what Cloudflare bills by. It stands where `main.js` does, for
 // the trials alone, and that is called `real.js` then. `GET /bill` gives what has been counted, `DELETE /bill` begins anew, and `POST /bill` has the database do
-// something that is not counted, as when a company of true size is laid into it.
+// something that is not counted, as when a company of true size is laid into it. It says too how long each held the object, for on a machine of ours the clock goes on meanwhile.
 import door from "./door.js"
 import * as real from "./real.js"
 
-const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, questions: {} })
+const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, ms: 0, longest: 0, largest: 0, questions: {} })
 let bill = {}, files = { a: 0, b: 0 }, logged = 0, requests = 0, begun = 0, memory = 0
 
 /** What a line of the log says that was done. The program says it when it ends a call or a job, whichever it was. */
@@ -44,9 +44,11 @@ export class Company extends real.Company {
   whole(kind, body, knows) {
     if (this.open) return super.whole(kind, body, knows)
     this.open = []; said = []
-    try { return super.whole(kind, body, knows) } finally {
+    const since = performance.now()
+    let answer
+    try { return (answer = super.whole(kind, body, knows)) } finally {
       const path = kind === 0 ? new TextDecoder().decode(body.subarray(4, 300)).split(" ")[1]?.split("?")[0].replace(/[0-9a-f-]{36}/g, "…") : undefined
-      entered(called(this).startsWith("put-back-") ? "a copy is put back" : said[0] ?? path ?? ["", "the alarm", "", "back from outside", "broke off outside", "a command"][kind] ?? "", this.open)
+      entered(called(this).startsWith("put-back-") ? "a copy is put back" : said[0] ?? path ?? ["", "the alarm", "", "back from outside", "broke off outside", "a command", "", "it begins"][kind] ?? "", this.open, performance.now() - since, Math.max(body.length, answer?.length ?? 0))
       memory = this.scope?.door.memory.buffer.byteLength ?? memory
       this.open = undefined
     }
@@ -57,6 +59,8 @@ export class Company extends real.Company {
   /** Not through the meter. Whoever asks for rows gets them. */
   laid(texts) { return this.ctx.storage.transactionSync(() => texts.map((text) => this.sql.exec(text).toArray())) }
   broken(breaks) { this.breaks = breaks }
+  /** As after a sleep: the next errand gets a program that knows nothing yet. */
+  sleeps() { this.scope = undefined; return [] }
   /** What one question costs, and how SQLite goes about it. */
   tried(texts) {
     return texts.map((text) => {
@@ -69,9 +73,9 @@ export class Company extends real.Company {
 const called = (it) => it.ctx.id.name ?? ""
 
 /** Writes down under a name what was asked for it. */
-const entered = (name, open) => {
+const entered = (name, open, ms = 0, bytes = 0) => {
   const one = bill[name] ??= none()
-  one.calls++
+  one.calls++; one.ms += ms; one.longest = Math.max(one.longest, ms); one.largest = Math.max(one.largest, bytes)
   for (const [text, cursor] of open) {
     const its = one.questions[text] ??= { times: 0, read: 0, written: 0 }
     one.asked++; its.times++

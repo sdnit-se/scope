@@ -27,17 +27,21 @@ const TEXTS: Record<string, [table: string, set: string]> = { note: ["note_text"
 const BITS = 20, PER = 5
 const TOKEN = "start-kollega1"
 
-export const filled = async (it: Office) => {
+/** `times` as large, with so many `lines` of history. */
+export const filled = async (it: Office, { times = 1, lines: LINES = 15_000 } = {}) => {
   const [cols] = await it.sql("SELECT m.name AS t, c.name AS c, c.hidden AS h FROM sqlite_master m JOIN pragma_table_xinfo(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_'")
   const has = new Map<string, Set<string>>(), made = new Set<string>()
   for (const { t, c, h } of cols as { t: string; c: string; h: number }[]) { if (!has.has(t)) has.set(t, new Set()); if (h === 0) has.get(t)!.add(c); else made.add(`${t}.${c}`) }
   // Acts have no gaps and stand in the order of time, and base goes by that. So each kind has those after the ones of the kind before it.
+  // Nine colleagues stay nine. Everything that leads to one of so many leads to one of as many as there are then.
+  const larger = (text: string) => text.replace(/% (380|1270|152|6450)\b/g, (_, many) => `% ${many * times}`)
+  const sized = (all: Record<string, Kind>) => Object.fromEntries(Object.entries(all).map(([kind, one]) => [kind, { ...one, n: kind === "member" ? one.n : one.n * times, ...(one.name && { name: larger(one.name) }), set: Object.fromEntries(Object.entries(one.set).map(([c, x]) => [c, larger(x)])) }]))
   const start = ((await it.sql("SELECT max(id) AS n FROM act"))[0]![0]!.n as number) + 1, begins = new Map<string, number>()
   let next_act = start
-  for (const [kind, { n }] of Object.entries(KINDS(() => "0"))) { begins.set(kind, next_act); next_act += Math.floor(n / PER) + 1 }
-  const LINES = 15_000, lines = next_act, last = lines + LINES / PER + 1
+  for (const [kind, { n }] of Object.entries(sized(KINDS(() => "0")))) { begins.set(kind, next_act); next_act += Math.floor(n / PER) + 1 }
+  const lines = next_act, last = lines + LINES / PER + 1
   const id = (kind: string, i: string) => `(((${begins.get(kind)} + (${i}) / ${PER}) << ${BITS}) | ((${i}) % ${PER} + 1))`
-  const kinds = KINDS(id), n = (many: number) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${many})`
+  const kinds = sized(KINDS(id)), n = (many: number) => `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${many})`
   const texts: string[] = ["PRAGMA defer_foreign_keys = ON"], left: string[] = []
   const by = `iif(i % 5 = 0, ${id("member", "1 + i % 9")}, NULL)`
   texts.push(`${n(last)} INSERT INTO act (id, at, by, via) SELECT i, strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now', '-' || ((${last} - i) * 1008000 / ${last - start}) || ' minutes'), ${by}, iif(i % 5 = 0, NULL, 'import') FROM n WHERE i >= ${start}`)
@@ -61,8 +65,8 @@ export const filled = async (it: Office) => {
   if (has.has("person_email")) texts.push("INSERT OR IGNORE INTO person_email (email, person, hash) SELECT email, id, hex(email) FROM person_all WHERE email IS NOT NULL")
   if (has.has("latest")) texts.push("INSERT OR IGNORE INTO latest (id, at, candidate) SELECT a.target, max(n.happened), 0 FROM about_all a JOIN note_all n ON n.id = a.item GROUP BY a.target")
   // What stood there before: of a company, a person or a deal, some hundred thousand lines in a real one of which these are left since a record that is made has none.
-  const line = `(((${lines} + i / ${PER}) << ${BITS}) | (i % ${PER} + 1))`, old = `CASE i % 3 WHEN 0 THEN ${id("company", "1 + i % 380")} WHEN 1 THEN ${id("person", "1 + i % 1270")} ELSE ${id("deal", "1 + i % 152")} END`
-  if (has.has("change")) texts.push(`${n(LINES)} INSERT INTO change (id, record, was) SELECT ${line}, ${old}, json_object('city', 'Stad ' || i) FROM n`)
+  const line = `(((${lines} + i / ${PER}) << ${BITS}) | (i % ${PER} + 1))`, old = `CASE i % 3 WHEN 0 THEN ${id("company", "1 + i % 380")} WHEN 1 THEN ${id("person", "1 + i % 1270")} ELSE ${id("deal", "1 + i % 152")} END`, before = larger(old)
+  if (has.has("change")) texts.push(`${n(LINES)} INSERT INTO change (id, record, was) SELECT ${line}, ${before}, json_object('city', 'Stad ' || i) FROM n`)
   // The first colleague may do everything, and is signed in as a browser is.
   const hash = createHash("sha256").update(TOKEN).digest("hex"), first = id("member", "1"), next = (k: number) => `((${last} << ${BITS}) | ${k})`
   const row = (k: number, kind: string, set: Record<string, string>) => {
