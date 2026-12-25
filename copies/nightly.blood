@@ -96,7 +96,8 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
     match errand.what {
         // The program would lay itself out in it, and a copy is put into an empty one.
         .Begun => if is_empty() ?? false { return host.Answer {} },
-        .Woken => if due() <= now() { return begun(false) catch { e => { std.Log.error("a copy cannot be begun", [.Str("why", e.said)]); rest(errand)? } } },
+        // One that cannot be begun is written down all the same, or it would be due again at once and for ever. What else is due comes right after it.
+        .Woken => if due() <= now() { return begun(false) catch { e => not_begun(e.said) } },
         .Outside { job } => if round_of(job) is .Some((round, from)) { return outside(round, job[from..]) },
         .Back { job, got } => if round_of(job) is .Some((round, _)) {
             let answer = try went_on(round, got)
@@ -120,6 +121,13 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
 }
 
 priv fn refused(why: str) -> host.Answer { host.Answer { end: .Goes, status: 409, body: std.bytes.of_str(why) } }
+
+priv fn not_begun(why: str) -> host.Answer needs { host.Database, host.Alarm, std.sys.Clock, std.Log } {
+    std.Log.error("a copy cannot be begun", [.Str("why", why)])
+    let _ = said("UPDATE copy SET trouble = ? WHERE id = (SELECT max(id) FROM copy) AND ended IS NULL", [sql.text(why)]) ?? ""
+    host.Alarm.at(now())
+    host.Answer {}
+}
 
 priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, host.Alarm, std.sys.Clock, host.Settings, std.Log } {
     if round.what is .Fetch { return refused(why) }
