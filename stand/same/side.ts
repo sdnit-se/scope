@@ -11,6 +11,10 @@ export const SECRET = "a word that keeps nothing secret here"
 /** How a program is started, stopped and put back. Each kind of server has one of its own. */
 export interface Program {
   what: string
+  /** Whether its news come by a WebSocket. */
+  window?: boolean
+  /** What the setting `mail` is there, for the world outside of that side. */
+  mail?: (outside: Record<string, string>) => string
   /** An empty place, and a server in it. */
   begin(at: Place): Promise<void>
   /** What is there now is what `again` goes back to. */
@@ -89,7 +93,7 @@ export class Side {
 
   async ready() {
     for (const since = performance.now(); performance.now() - since < 60_000; await wait(10)) {
-      if ((await fetch(`http://127.0.0.1:${this.place.port}/readyz`).catch(() => undefined))?.status === 200) return this.listen()
+      if ((await fetch(`http://127.0.0.1:${this.place.port}/${this.program.window ? "version" : "readyz"}`).catch(() => undefined))?.status === 200) return this.listen()
     }
     throw new Error(`${this.name} did not come up in a minute. See ${this.folder}/log`)
   }
@@ -111,6 +115,13 @@ export class Side {
     this.listening?.abort()
     const head = this.heads.get("scope")
     if (!head) return
+    const hears = (kinds: string) => { for (const kind of kinds.trim().split(" ")) if (kind) this.news.add(kind); this.heardAt = performance.now() }
+    if (this.program.window) {
+      const line = new WebSocket(`ws://127.0.0.1:${this.place.port}/live?ago=0`, { headers: { ...head, origin: HOME } } as never)
+      line.onmessage = ({ data }) => { if (data !== "pong") hears(String(data)) }
+      this.listening = { abort: () => line.close() } as AbortController
+      return
+    }
     const stop = (this.listening = new AbortController())
     void (async () => {
       const line = await fetch(`http://127.0.0.1:${this.place.port}/live`, { headers: head, signal: stop.signal })
@@ -120,7 +131,7 @@ export class Side {
         if (done) return
         rest += value
         const all = rest.split("\n\n"); rest = all.pop()!
-        for (const one of all) if (one.startsWith("data: ")) { for (const kind of one.slice(6).trim().split(" ")) if (kind) this.news.add(kind); this.heardAt = performance.now() }
+        for (const one of all) if (one.startsWith("data: ")) hears(one.slice(6))
       }
     })().catch(() => {})
   }

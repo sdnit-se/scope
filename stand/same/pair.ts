@@ -94,7 +94,7 @@ export class Pair {
     await Promise.all([this.old, this.now].map((side, i) => side.must("scope", "change", { changes: settings.flatMap(([name, value, secret]) => {
       const id = rows[i].rows.find((one) => one.name === name)?.id
       if (!id) throw new Error(`${side.name} has no setting ${name}.`)
-      return [{ kind: "setting", id, set: { value: name === "mail" ? side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@") : value, ...(secret ? { secret } : {}) } }]
+      return [{ kind: "setting", id, set: { value: name === "mail" ? side.program.mail?.(side.outside) ?? side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@") : value, ...(secret ? { secret } : {}) } }]
     }) })))
     await this.forgets()
     for (const call of [...calls,
