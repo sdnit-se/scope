@@ -8,12 +8,34 @@ priv fn backed_up(bytes: str) -> str needs { Db } fails { Refusal } {
     "The backup is written down."
 }
 
-/// After a backup has been put back, and before anybody is let in. Whoever was erased since is erased again, by the ids
-/// that are given. What was due to leave waits until somebody has looked, since it may have left after the backup was
-/// made. And everybody signs in anew and lets their agents in again, since a session or an agent that was ended after
-/// it would be good again.
-priv fn restored(book: Book, ids: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let (erased, kept): (u64, Vec<str>) = (0, [])
+/// What `restored` is given beside a backup: the ids of all that was ever erased, and all that was shut to somebody.
+priv fn gone_since() -> str needs { Db } fails { Refusal } { "${erased_ids()?}\n${shut_ways()?}".trim().clone() }
+
+/// Whoever has left, the keys and the invitations that have ended, what a key may do, and the roles that were taken from
+/// somebody. Each is a line with an id, the field that says so and what stands in it, or with nothing but `trash` after
+/// the id.
+priv fn shut_ways() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT group_concat(r.uid || ' ' || w.how, char(10)) FROM (
+          SELECT id, 'left_at ' || left_at AS how FROM member_all WHERE left_at IS NOT NULL
+          UNION ALL SELECT id, 'ends_at ' || ends_at FROM pass_all WHERE member IS NULL AND ends_at <= :now
+          UNION ALL SELECT id, 'role ' || role FROM pass_all WHERE member IS NULL
+          UNION ALL SELECT i.id, 'ends_at ' || coalesce(m.left_at, i.ends_at) FROM invitation_all i
+            LEFT JOIN member_all m ON m.id = i.came WHERE m.left_at IS NOT NULL OR i.ends_at <= :now
+          UNION ALL SELECT id, 'trash' FROM record
+            WHERE trashed AND kind IN ('member', 'holds', 'pass', 'invitation')
+          ) w JOIN record r ON r.id = w.id WHERE w.how IS NOT NULL
+        """)?
+}
+
+/// After a backup has been put back, and before anybody is let in. Whoever was erased since is erased again, and what
+/// was shut to somebody is shut again, by what `gone_since` said before. What was due to leave waits until somebody has
+/// looked, since it may have left after the backup was made. And everybody signs in anew and lets their agents in
+/// again, since a session or an agent that was ended after it would be good again.
+priv fn restored(book: Book, gone: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (erased, shut): (u64, u64) = (0, 0)
+    let kept: Vec<str> = []
+    let ids = std.text.join([line.clone() for line in gone.lines() if !line.trim().contains(" ")], "\n")
     provide {
         Working.Live(
             Work { unput: Db.knows(), ..worked(book, Actor { via: .Some("by hand"), ..Actor.scope() }, .None) }
@@ -22,6 +44,13 @@ priv fn restored(book: Book, ids: str) -> str needs { Db, Vault, Outside } fails
         for id in there_again(ids)? {
             if (try gone_again(id)) is .Err(e) { kept.push("$id is still there: ${e.sentence}") } else { erased += 1 }
         }
+        for line in gone.lines() {
+            match try shut_again(line.trim()) {
+                .Ok(true) => shut += 1,
+                .Ok(false) => (),
+                .Err(e) => kept.push("What was shut is open again, ${line.trim()}: ${e.sentence}"),
+            }
+        }
         let _ = Records.put([Change { set: .Some(objected([to("ends_at", Records.now())])), ..decoded(STILL_OPEN)? }])?
         let _ = followed(book)?
         // It has to be done again from the beginning, so whatever it says now nobody hears.
@@ -29,13 +58,33 @@ priv fn restored(book: Book, ids: str) -> str needs { Db, Vault, Outside } fails
     }
     let said: Vec<str> = [
         "$erased were erased again, and ${held_back(book)?} things that were due to leave wait for somebody to look.",
-        "Everybody signs in again. $AS_IT_WAS, so look at both before you let anybody in.",
+        "Everybody signs in again. $shut ways in that had been shut since are shut again: $WAYS.",
+        "What each role may do is as it was when the backup was made, so look at that.",
     ]
     said.append_move(move kept)
     std.text.join(said, "\n")
 }
 
-priv const AS_IT_WAS: str = "Who has left and which keys have ended is as it was when the backup was made"
+priv const WAYS: str = "colleagues who had left, roles that were taken from somebody, keys and invitations"
+
+/// Shuts what a line of `shut_ways` says, and says whether it was open.
+priv fn shut_again(line: str) -> bool needs { Db, Records } fails { Refusal } {
+    let words = line.split(" ")
+    if words.len() < 2 { return false }
+    let (id, field) = (uuid(words[0])?, words[1].clone())
+    let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"} AND NOT trashed")?
+    if kind.is_empty() { return false }
+    let change = Change { kind: kind.clone(), id: .Some(id) }
+    if field == "trash" { let _ = Records.put([Change { trash: .Some(true), ..change }])?; return true }
+    let value = words.get_cloned(2) ?? ""
+    let stands = Db.ask(sql"SELECT ${sql.ident(field)} FROM ${sql.ident(kind)} WHERE id = $id")?
+    // What ends later than now is open still.
+    if stands == value || field.ends_with("_at") && !stands.is_empty() && stands <= Records.now() {
+        return false
+    }
+    let _ = Records.put([Change { set: .Some(objected([to(field, value)])), ..change }])?
+    true
+}
 
 /// The ways in of colleagues that have not ended.
 priv const STILL_OPEN: str = """

@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { laid, MODULES } from "./cloud/config.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; object?: string; profile?: string; secrets: Record<string, string>; made: boolean }
+type Company = { name: string; account: string; accountName: string; address: string; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; object?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 type Release = { until: string; files: string[] }
 
 const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
@@ -189,6 +189,7 @@ const nearest = async () => {
 }
 
 if (what === "back") {
+  if (company.shut !== undefined) stop(`${name} is still on its way back in time. ./deploy ${name} finishes that.`)
   const all = await versions(), now = all[0]?.versions[0]?.version_id, before = all.map((one) => one.versions[0]!.version_id).find((one) => one !== now)
   if (!before) stop("There is no version before this one.")
   await live(before!); say(`${name} is as it was before.`); process.exit()
@@ -213,26 +214,31 @@ const goes = async (held = false) => {
   if (company.object) await live((await versions())[0]!.versions[0]!.version_id)
 }
 
+/** The moment it has gone back, whoever was shut out since could come in again. What keeps them out lies here until it is done, so that if this breaks off the next one does it before anybody is let in. */
+const shut_again = async () => { say(await by_hand(["restored"], { comes: company.shut })); delete company.shut; keep(company) }
+
 if (what === "restore" || what === "undo") {
-  // Whoever was erased since then is erased again. Letters that waited then may have gone since, so the program holds them until somebody has looked, and everybody signs in anew.
-  const erased = await by_hand(["erased"]).catch((e) => { say(`Who has been erased since cannot be said, so look at that yourself: ${e.message}`); return "" }), start = performance.now()
+  // Whoever was erased since then is erased again, and whoever was shut out stays out. Letters that waited then may have gone since, so the program holds them until somebody has looked, and everybody signs in anew.
+  const now = await by_hand(["erased"]).catch((e) => { say(`Who has been erased since, who has left and which keys have ended cannot be said, so look at that yourself: ${e.message}`); return "" }), gone = `${company.shut ?? ""}\n${now}`, start = performance.now()
   if (what === "undo") {
     const when = words[0] ?? stop("Say to which moment, such as 2026-12-25T10:00:00Z.")
     await goes(true); await Bun.sleep(5_000)
+    company.shut = gone; keep(company)
     const { undo } = JSON.parse(await by_hand(["back-to", when]))
-    say(await by_hand(["restored"], { comes: erased }))
+    await shut_again()
     await goes()
     console.log(`${name} is as it was then, after ${Math.round((performance.now() - start) / 1000)} s. To take that back: ./deploy ${name} undo ${undo}`)
   } else {
     const copy = words[0] ?? JSON.parse(await by_hand(["copies"]))[0]?.name ?? stop("There is no copy."), was = company.object
     const object = await nearest(), counts: { table: string; rows: number }[] = JSON.parse(await by_hand(["put-back", copy], { object }))
-    say(await by_hand(["restored"], { object, comes: erased }))
-    company.object = object; keep(company); await goes()
+    say(await by_hand(["restored"], { object, comes: gone }))
+    company.object = object; delete company.shut; keep(company); await goes()
     say(`${copy} is put back, ${counts.reduce((sum, one) => sum + one.rows, 0)} rows of ${counts.length} tables in ${Math.round((performance.now() - start) / 1000)} s. What was there before stays in ${was}, and does nothing any more.`)
   }
   process.exit()
 }
 
+if (company.shut !== undefined) { await goes(true); await Bun.sleep(5_000); await shut_again() }
 await goes()
 company.made = true; keep(company)
 if (!company.object) {

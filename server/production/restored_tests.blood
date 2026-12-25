@@ -41,3 +41,52 @@ test "a mailing that may have gone since the backup was made waits for somebody 
         }
     }
 }
+
+test "whoever was shut out since a backup was made stays out when it is put back, and whoever comes in still does" {
+    provide { Trying, Vault.Live(WORD) } {
+        let (nils, siv, eva) = (new_id(), new_id(), new_id())
+        let (ended, narrowed, stays) = (new_id(), new_id(), new_id())
+        let (lost, spent) = (new_id(), new_id())
+        let copy = "${trial()?}.${new_id()}"
+        let gone = ""
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let made: Vec<Change> = []
+            for (id, name) in [(nils, "Nils"), (siv, "Siv"), (eva, "Eva")] {
+                made.push(Change.make("member", id, [
+                    to("given", name), to("email", "${name.lower()}@example.test"),
+                ]))
+                made.push(Change.make("holds", new_id(), [to("member", id), to("role", "seller")]))
+            }
+            made.push(Change.make("holds", lost, [to("member", siv), to("role", "admin")]))
+            for (id, token) in [(ended, "ended"), (narrowed, "narrowed"), (stays, "stays")] {
+                made.push(Change.make("pass", id, [
+                    to("name", token), to("hash", hashed("scope_$token")), to("role", "admin"),
+                ]))
+            }
+            made.push(Change.make("invitation", spent, [to("email", "ulf@example.test"), to("role", "admin")]))
+            let _ = as_scope(made)?
+            sqlite.Around.saved(copy)?
+            let now = Db.now()
+            let _ = as_scope([
+                Change.to("member", nils, [to("left_at", now)]), Change.to("pass", ended, [to("ends_at", now)]),
+                Change.to("pass", narrowed, [to("role", "seller")]), Change.to("invitation", spent, [to("ends_at", now)]),
+                Change { kind: "holds", id: .Some(lost), trash: .Some(true) },
+            ])?
+            gone = as_a_call({ => try gone_since() })?
+        }
+        provide { sqlite.Database.File("", copy), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            assert (try admitted("scope_ended")).is_ok()
+            let book = working_book()?
+            let said = as_a_call({ => try restored(book, gone) })?
+            assert said.contains("5 ways in that had been shut since are shut again") && !said.contains("is open again")
+            assert (try admitted("scope_ended")).is_err()
+            assert admitted("scope_narrowed")?.roles == ["seller"] && admitted("scope_stays")?.roles == ["admin"]
+            assert Db.ask(sql"SELECT group_concat(given, ' ') FROM member WHERE left_at IS NOT NULL")? == "Nils"
+            assert Db.ask(sql"SELECT count(*) FROM invitation WHERE ends_at IS NULL OR ends_at > :now")? == "0"
+            assert Db.ask(sql"SELECT group_concat(h.role) FROM holds h WHERE h.member = $siv")? == "seller"
+            // Once more it finds nothing to do.
+            assert as_a_call({ => try restored(book, gone) })?.contains("0 ways in that had been shut")
+        }
+        std.sys.Fs.remove(copy)?
+    }
+}
