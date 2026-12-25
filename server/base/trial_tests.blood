@@ -201,6 +201,22 @@ priv fn due_one(book: Book) -> bool needs { Db, Vault, Outside, std.Log } {
 
 pub layer Alarm.Unheard: host.Alarm { fn at(_moment: i64) {}  fn never() {} }
 
+/// What somebody gets who comes to a door, done as the host does it.
+priv fn at_door(errand: Errand) -> Reply needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let (book, knows): (Book, Vec<Unput>) = (working_book()?, [])
+    loop {
+        Db.begins(knows)
+        let reply = run(book, errand)
+        let end = Db.ended()
+        if end is .Again(more) { knows = more.clone(); continue }
+        return reply
+    }
+}
+
+priv fn field_id(kind: str, field: str) -> Id needs { Db } fails { Refusal } {
+    uuid(Db.ask(sql"SELECT r.uid FROM field_all f JOIN record r ON r.id = f.id WHERE f.kind = $kind AND f.name = $field")?)?
+}
+
 /// Why an operation is refused, as `code: sentence`, or `done` when it is not.
 priv fn refusal<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, Vault, Outside } {
     match (try called(by, does, input)) {

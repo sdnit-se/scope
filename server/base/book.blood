@@ -76,8 +76,10 @@ pub struct Book {
     priv input: str,
     priv taken: str,
     priv news: Vec<Done>,
-    /// The kind whose fields are being named.
+    /// The kind whose fields are being named, whether another area has it, and the same for each field so far.
     priv kind: str,
+    priv adds: bool,
+    priv added: Vec<bool>,
     /// The area that is speaking.
     priv speaks: str,
     /// The public address of this Scope, and where it finds everything outside.
@@ -101,7 +103,7 @@ pub struct Book {
 }
 
 pub fn Book.open(page: Walk, of: str = "", want: str = "", input: str = "", taken: str = "", news: Vec<Done> = []) -> Book {
-    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", does: [], shape: Shape { kinds: [], fields: [], roles: [], rights: [] }, brings: [], onces: [], drawn: [], calls: [], doors: [], rules: [], goes_by: [], known: Known.new() }
+    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", does: [], shape: Shape { kinds: [], fields: [], roles: [], rights: [] }, brings: [], onces: [], drawn: [], calls: [], doors: [], rules: [], goes_by: [], known: Known.new() }
 }
 
 /// What there is and what there is to do, without the types: all that a call needs. A program reads it once, when it starts.
@@ -113,6 +115,7 @@ priv fn read_through(page: Walk, address: str, reach: Reach) -> Book needs { Db,
     book.reach = reach.clone()
     book.word = Vault.words()[0].clone()
     provide { Working.Live(reading(address, reach)), Records.Live, Outside.WhenOut } { areas(mut book)? }
+    book.own_first()
     book.tell_choices()
     if fault_in(book) is .Some(fault) { fail Refusal.new(.Broken, "The book does not hold together: $fault.") }
     Db.keep_book([one.clone() for one in book.shape.fields if !one.beside.is_empty() || !one.given.is_empty()], book.calls)
@@ -122,6 +125,17 @@ priv fn read_through(page: Walk, address: str, reach: Reach) -> Book needs { Db,
 /// The whole book, which takes some twenty times as long: for a database that is brought to this release, and for whoever wants to know the types.
 priv fn whole_book(address: str = "", reach: Reach = .World) -> Book needs { Db, Vault, Outside } fails { Refusal } {
     read_through(.List, address, reach)?
+}
+
+/// What an area adds to a kind of another comes after the kind's own fields, wherever that area stands in the alphabet.
+priv fn Book.own_first(mut b: Book) {
+    let (own, others, at): (Vec<AFieldHere>, Vec<AFieldHere>, u64) = ([], [], 0)
+    for one in move std.mem.take(mut b.shape.fields) {
+        if b.added[at] { others.push(one) } else { own.push(one) }
+        at += 1
+    }
+    own.append_move(others)
+    b.shape.fields = own
 }
 
 /// Writes on each field which of its choices the program goes by, with the reason. What stands in a figure is found here.
@@ -241,12 +255,16 @@ pub struct AKind {
 /// A kind of record. It becomes a table, and the lines after it name its fields.
 pub fn Book.kind(mut b: Book, name: str, words: str, more: AKind = AKind {}) {
     b.kind = name.clone()
+    b.adds = false
     if !(b.page is .List | .Names) { return }
     b.shape.kinds.push(AKindHere { name: name.clone(), words: words.clone(), single: some_text(more.single), icon: some_text(more.icon), description: .None, opens: some_text(more.opens), label: more.label.clone(), mine: some_text(more.mine), seen_with: some_text(more.on), whose: some_text(more.whose), stays: some_text(more.stays) })
 }
 
 /// The lines after this name fields of a kind that another area has, such as `b.more("company")`.
-pub fn Book.more(mut b: Book, kind: str) { b.kind = kind.clone() }
+pub fn Book.more(mut b: Book, kind: str) {
+    b.kind = kind.clone()
+    b.adds = true
+}
 
 pub struct AField {
     /// The kind that a link leads to.
@@ -300,6 +318,7 @@ priv fn shown_as(text: str) -> std.json.Value {
 /// A field, which becomes a column.
 pub fn Book.field(mut b: Book, name: str, words: str, holds: Holds, more: AField = AField {}) {
     if !(b.page is .List | .Names) { return }
+    b.added.push(b.adds)
     b.shape.fields.push(AFieldHere {
         kind: b.kind.clone(), name: name.clone(), words: words.clone(), icon: .None, description: some_text(more.says), holds, links: some_text(more.to), choices: if more.choices.is_empty() { .None } else { .Some([Choice.of(one) for one in more.choices.split(", ")]) },
         shown: if more.shown.is_empty() { .None } else { .Some(shown_as(more.shown)) }, formula: some_text(more.formula), reads: if more.reads.is_empty() { .None } else { .Some(worded_list(more.reads)) }, goes_by: .None, one: more.one, closed: more.closed, needed: more.needed, fixed: more.fixed, program: more.program, searched: more.searched, given: more.given.clone(),

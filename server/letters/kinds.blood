@@ -24,3 +24,15 @@ pub fn write(letters: Vec<Letter>) needs { scope.Records } fails { scope.Refusal
         ), scope.to("goes_by", one.goes_by),
     ]) for one in letters])?
 }
+
+/// Whether a letter can go to an address at all. One that cannot stops all that are written together with it, so whoever writes to many asks first.
+pub fn reaches(address: str) -> bool { (try postal("recipient", address)).is_ok() }
+
+/// The address as mail servers know it: a domain with other letters than a to z has another name for them.
+priv fn postal(field: str, address: str) -> str fails { scope.Refusal } {
+    let no = scope.Refusal.on(field, "$address is not an address that mail can go to.")
+    let whole = scope.mail_address(address) ?? fail no
+    let two = whole.split_once("@") catch { NotFound => fail no }
+    if !std.text.is_ascii(two.before) { fail no }
+    "${two.before}@${std.url.domain_to_ascii(two.after) catch { std.Malformed { .. } => fail no }}"
+}

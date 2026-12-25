@@ -1,47 +1,54 @@
-/// A yes and a no, and the proof of them. They belong to a mail address and not to a person or a list, so an address has a record of its own
-/// that is found by the hash of it. Somebody may be erased, and then the no is still there and nothing else is.
+/// A yes and a no, and the proof of them. They belong to a mail address and not to a person or a list, so an address
+/// has a record of its own that is found by the hash of it. Somebody may be erased, and then the no is still there and
+/// nothing else is.
 namespace scope.audience
 
-/// An address as it is kept: spelling makes no difference, and nobody can read it back.
-priv const KEY: str = """
-    CREATE FUNCTION address_key(email text) RETURNS text LANGUAGE sql IMMUTABLE AS $$$$ SELECT encode(sha256(convert_to(lower(btrim(email)), 'UTF8')), 'hex') $$$$
-    """
-/// What an address `t` said last about something. When it said both at the same instant, it said no.
-pub fn latest(about: str) -> str { "(SELECT c.said FROM consent c WHERE c.address = t.id AND c.about = '$about' ORDER BY c.happened DESC, c.said LIMIT 1)" }
+/// What an address said last about something, in SQL. When it said both at the same instant, it said no.
+pub fn latest(about: str, address: str = "t.id") -> str {
+    let of = "c.address = $address AND c.about = '$about'"
+    "(SELECT c.said FROM consent_all c WHERE $of ORDER BY c.happened DESC, c.said LIMIT 1)"
+}
+
+priv const YES_OR_NO: str = "no=No, yes=Yes"
+priv const SAID: str = "consent.address consent.said consent.about consent.happened"
+priv const STAYS: str =
+    "A yes can have to be proven and a no has to be respected. All that is left of the address is its hash."
+priv const ABOUT: str =
+    "newsletters=Mailings, measuring=Opens and clicks in mailings, personal=Opens and clicks in personal mail"
 
 priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     for role in ["seller", "recruiter"] { for kind in ["address", "consent"] { b.right(role, kind, "see") } }
-    b.once("address_key", KEY)
-    b.once("is_private_mail", PRIVATE)
 
-    b.kind("address", "Mail addresses", single: "Mail address", label: "key", whose: "key", stays: "A yes can have to be proven and a no has to be respected. All that is left of the address is its hash.")
+    b.kind("address", "Mail addresses", single: "Mail address", label: "key", whose: "key", stays: STAYS)
     b.field("key", "Hash of the address", .Text, one: true, needed: true, fixed: true, program: true)
-    // That there is one of each is known by its small letters, which nobody asks by. Without this each address on a list is held against all.
-    b.once("address.by_key", "CREATE INDEX address_by_key ON address (key)")
-    // What nobody lifts by saying yes: it bounced, somebody complained, or a reason that came along from another system.
+    // What nobody lifts by saying yes: it bounced, somebody complained, or a reason that came along from another
+    // system.
     b.field("stopped_at", "Nothing is sent there since", .Time, program: true)
     b.field("stopped_why", "Why nothing is sent there", .Text, program: true)
     // It stays when that person is thrown away, merged or erased.
     b.field("blocked", "A colleague has stopped mailings", .Flag, program: true)
-    b.field("newsletters", "Last said to mailings", .Choice, choices: YES_OR_NO, formula: latest("newsletters"), reads: "consent.said consent.about consent.happened")
-    b.field("measuring", "Last said to being measured", .Choice, choices: YES_OR_NO, formula: latest("measuring"), reads: "consent.said consent.about consent.happened")
-    // Somebody has agreed to it for what goes to many or for what a colleague writes to them, and never for one by the other.
-    b.field("personal", "Last said to being measured in personal mail", .Choice, choices: YES_OR_NO, formula: latest("personal"), reads: "consent.said consent.about consent.happened")
+    b.field("newsletters", "Last said to mailings", .Choice, choices: YES_OR_NO, formula: latest("newsletters"),
+        reads: SAID)
+    b.field("measuring", "Last said to being measured", .Choice, choices: YES_OR_NO, formula: latest("measuring"),
+        reads: SAID)
+    // Somebody has agreed to it for what goes to many or for what a colleague writes to them, and never for one by the
+    // other.
+    b.field("personal", "Last said to being measured in personal mail", .Choice, choices: YES_OR_NO,
+        formula: latest("personal"), reads: SAID)
     b.field("asked_at", "Asked about personal mail, without an answer", .Time, program: true)
-    b.field("ever_no", "Has ever said no to mailings", .Flag, formula: "EXISTS (SELECT FROM consent c WHERE c.address = t.id AND c.about = 'newsletters' AND c.said = 'no')", reads: "consent.said consent.about")
-    // The hashes of the links in letters that lead to its page. Whoever has such a link can say no for the address.
-    b.field("ways_out", "Links to say no", .Choices, closed: true, program: true)
-    b.once("address.ways_out", "CREATE INDEX address_ways_out ON address USING gin (ways_out)")
+    b.field("ever_no", "Has ever said no to mailings", .Flag, formula: said_no("t.id"),
+        reads: "consent.address consent.said consent.about")
 
-    b.kind("consent", "What people have said to mail", single: "A yes or a no", label: "source", whose: "address", stays: "A yes can have to be proven and a no has to be respected. All that is left of the address is its hash.")
+    b.kind("consent", "What people have said to mail", single: "A yes or a no", label: "source", whose: "address",
+        stays: STAYS)
     b.field("address", "Mail address", .Link, to: "address", needed: true, fixed: true, program: true)
-    b.field("about", "About", .Choice, choices: "newsletters=Mailings, measuring=Opens and clicks in mailings, personal=Opens and clicks in personal mail", needed: true, fixed: true, program: true)
-    b.field("said", "Said", .Choice, choices: "no=No, yes=Yes", needed: true, fixed: true, program: true)
+    b.field("about", "About", .Choice, choices: ABOUT, needed: true, fixed: true, program: true)
+    b.field("said", "Said", .Choice, choices: YES_OR_NO, needed: true, fixed: true, program: true)
     b.field("source", "The words and where they come from", .Text, needed: true, fixed: true, program: true)
     // Who wrote it down is history, unless it was somebody who is no colleague.
     b.field("told_by", "Written down by", .Text, fixed: true, program: true)
     b.field("happened", "Happened", .Time, needed: true, fixed: true, program: true)
-    b.once("consent.past", "ALTER TABLE consent ADD CONSTRAINT \"consent.past\" CHECK (happened <= made_at + interval '1 minute'); COMMENT ON CONSTRAINT \"consent.past\" ON consent IS 'That has not happened yet.'; CREATE INDEX consent_latest ON consent (address, about, happened DESC, said)")
+    b.index("consent", "address about happened said")
     b.rule("evidence-stays", ["consent", "address"], [], evidence_stays, checks: true)?
 
     b.more("person")
@@ -49,31 +56,36 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.field("blocked_at", "Mailings blocked", .Time)
     b.field("blocked_why", "Mailings: reason", .Text)
     b.field("not_measured", "Declined email tracking", .Flag)
-    b.field("address", "What the address has said", .Link, to: "address", formula: "(SELECT a.id FROM address a WHERE a.key = address_key(t.email))", reads: "email")
-    b.rule("block-follows-the-address", ["person"], ["blocked_at", "blocked_why", "email", "more_emails", "trashed_at"], blocks_follow)?
+    b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
+        reads: "email address.key")
+    b.rule("block-follows-the-address", ["person"], ["blocked_at", "blocked_why", "email", "more_emails", "trashed_at"],
+        blocks_follow)?
 
     for role in ["seller", "recruiter"] { b.right(role, "consent.record", "do") }
-    b.writes("consent.record", "Writes down that a person has said yes or no to mailings, or to being measured, with where that comes from.", record_consent, open: .Granted, untried: "It takes the address that the person has.")?
-
-    b.door("GET", "/marketing/newsletter/preferences/{token}", "way_out.show")
-    b.door("GET", "/marketing/newsletter/preferences/{token}/tracking", "way_out.show")
-    b.door("POST", "/marketing/newsletter/preferences/{token}", "way_out.press")
-    b.door("POST", "/marketing/newsletter/preferences/{token}/tracking", "way_out.press")
-    // Where the program before this one asked in a colleague's own mail. `move` has made the first part of these a way to the same page.
-    for path in ["/marketing/e/s/p/{choice}/{signature}", "/marketing/e/s/p/{choice}/{signature}/{invitation}"] {
-        b.door("GET", path, "way_out.show")
-        b.door("POST", path, "way_out.press")
-    }
-    b.reads("way_out.show", "The page where whoever got a letter says no.", show_way_out, open: .Inside)?
-    b.writes("way_out.press", "Says no for whoever got a letter.", press_way_out, open: .Inside)?
+    b.writes("consent.record",
+        "Writes down that a person has said yes or no to mailings, or to being measured, with where that comes from.",
+        record_consent, open: .Granted, untried: "It takes the address that the person has.")?
 }
 
-priv const YES_OR_NO: str = "no=No, yes=Yes"
+priv const ITS_ADDRESS: str = """
+    (SELECT a.id FROM person_email e JOIN address_all a ON lower(a.key) = e.hash
+      WHERE e.email = t.email AND e.person = t.id)
+    """
+
+/// Whether an address has ever said no to mailings, in SQL.
+priv fn said_no(address: str) -> str {
+    "EXISTS (SELECT 1 FROM consent_all c WHERE c.address = $address AND c.about = 'newsletters' AND c.said = 'no')"
+}
 
 /// A yes or a no is only ever added to. Whoever is wrong about one writes down another.
-priv fn evidence_stays(lines: Vec<scope.Done>) fails { scope.Refusal } {
+priv fn evidence_stays(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let latest = scope.moment_after(scope.moment(), "1 minute")
     for line in lines {
-        if line.touched("erased") || line.touched("trashed_at") { fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.new(.Forbidden, "What somebody has said to mail is evidence, and stays.") } }
+        if line.touched("erased") || line.touched("trashed_at") {
+            let stays = "What somebody has said to mail is evidence, and stays."
+            fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.new(.Forbidden, stays) }
+        }
+        if line.value("happened") > latest { fail scope.Refusal.new(.Invalid, "That has not happened yet.") }
     }
 }
 
@@ -82,7 +94,8 @@ priv fn evidence_stays(lines: Vec<scope.Done>) fails { scope.Refusal } {
 /// Something that somebody has said.
 pub struct Word {
     pub email: str,
-    /// `newsletters`, `measuring` for opens and clicks in what goes to many, or `personal` for those in a colleague's own mail.
+    /// `newsletters`, `measuring` for opens and clicks in what goes to many, or `personal` for those in a colleague's
+    /// own mail.
     pub about: str = "newsletters",
     pub yes: bool,
     /// The words they saw, and where that was.
@@ -93,44 +106,55 @@ pub struct Word {
     pub happened: str = "",
 }
 
-/// Writes down what somebody has said. `id` is `Records.fresh()`, or `Records.id_for(cause)` when the same cause may come twice. The operation
-/// writes as Scope from here on.
-pub fn told(id: scope.Id, word: Word) needs { scope.Records } fails { scope.Refusal } {
-    let email = scope.mail_address(word.email) ?? fail scope.Refusal.on("email", "${word.email} is not an e-mail address.")
-    let before: Vec<One> = scope.known(sql"SELECT id FROM consent WHERE id = $id")?
-    if !before.is_empty() { return }
+/// Writes down what somebody has said. `id` is `Records.fresh()`, or `Records.id_for(cause)` when the same cause may
+/// come twice. The operation writes as Scope from here on.
+pub fn told(id: scope.Id, word: Word) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(email) = scope.mail_address(word.email) else {
+        fail scope.Refusal.on("email", "${word.email} is not an e-mail address.")
+    }
     scope.Records.acting("consent")?
+    if !scope.known<scope.One>(sql"SELECT id FROM consent_all WHERE id = $id")?.is_empty() { return }
     let address = address_of([email])?[0]
-    let when = if word.happened.is_empty() { scope.moment()? } else { word.happened.clone() }
     if word.about == "personal" { answered(address)? }
-    let _ = scope.Records.put([scope.Change.make("consent", id, [
-        scope.to("address", address), scope.to("about", word.about), scope.to("said", if word.yes { "yes" } else { "no" }), scope.to("source", word.source), scope.to("told_by", word.told_by), scope.to("happened", when),
-    ])])?
+    let when = if word.happened.is_empty() { scope.moment() } else { word.happened.clone() }
+    let _ = scope.Records.put([said(id, address, Word { happened: when, ..word.clone() })])?
+}
+
+/// What somebody has said, as a record.
+priv fn said(id: scope.Id, address: scope.Id, word: Word) -> scope.Change {
+    scope.Change.make("consent", id, [
+        scope.to("address", address), scope.to("about", word.about), scope.to("source", word.source),
+        scope.to("said", if word.yes { "yes" } else { "no" }), scope.to("told_by", word.told_by),
+        scope.to("happened", word.happened),
+    ])
 }
 
 /// Whoever was asked has answered, in whatever way.
 priv fn answered(address: scope.Id) needs { scope.Records } fails { scope.Refusal } {
-    let none: Option<str> = .None
-    if !scope.known<One>(sql"SELECT id FROM address WHERE id = $address AND asked_at IS NOT NULL")?.is_empty() { let _ = scope.Records.put([scope.Change.to("address", address, [scope.to("asked_at", none)])])? }
+    let _ = scope.Records.put([scope.Change.to("address", address, [scope.to("asked_at", std.json.Value.Null)])])?
 }
 
-@derive(Copy, std.Json)
-priv struct One { id: scope.Id }
+@derive(std.Json, scope.Row)
+priv struct Known { key: str, id: scope.Id }
 
-@derive(std.Json)
-priv struct Known { id: Option<scope.Id>, key: str }
-
-/// The records of these addresses, which are made where there are none. Only Scope writes them, so whoever calls this is acting.
-pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Known> = scope.known(sql"SELECT a.id, address_key(one) AS key FROM unnest(${scope.listed(emails)}) WITH ORDINALITY u (one, nr) LEFT JOIN address a ON a.key = address_key(one) ORDER BY nr")?
-    let (ids, made, seen): (Vec<scope.Id>, Vec<scope.Change>, Set<str>) = ([], [], Set.new())
-    for one in all {
-        let id = one.id ?? scope.Records.id_for("address:${one.key}")?
-        if one.id.is_none() && seen.insert(one.key.clone()) { made.push(scope.Change.make("address", id, [scope.to("key", one.key)])) }
-        ids.push(id)
+/// The records of these addresses, which are made where there are none. Only Scope writes them, so whoever calls this
+/// is acting.
+pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = [scope.address_key(email) for email in emails]
+    let ids: Map<str, scope.Id> = Map.new()
+    let there: Vec<Known> = scope.known(sql"""
+        SELECT o.value AS key, a.id FROM ${scope.listed(keys)} o JOIN address_all a ON lower(a.key) = o.value
+        """)?
+    for one in there { ids.insert(one.key.clone(), one.id) }
+    let made: Vec<scope.Change> = []
+    for key in keys {
+        if ids.contains(key) { continue }
+        let id = scope.Records.id_for("address:$key")?
+        made.push(scope.Change.make("address", id, [scope.to("key", key)]))
+        ids.insert(key.clone(), id)
     }
-    if !made.is_empty() { let _ = scope.Records.put(made)? }
-    ids
+    let _ = scope.Records.put(made)?
+    [ids.lookup(key) ?? fail scope.Refusal.broken() for key in keys]
 }
 
 @derive(std.Json, scope.Ts)
@@ -139,7 +163,8 @@ pub struct RecordConsent {
     pub person: scope.Id,
     /// The address as you saw it. Refused if it is another one now.
     pub email: str,
-    /// `newsletters`, or `measuring` for opens and clicks in mailings, or `personal` for those in mail from a colleague.
+    /// `newsletters`, or `measuring` for opens and clicks in mailings, or `personal` for those in mail from a
+    /// colleague.
     pub about: str = "newsletters",
     pub yes: bool,
     /// Where it comes from, such as "Said so at the fair in Malmö".
@@ -151,179 +176,65 @@ pub struct RecordConsent {
 @derive(std.Json)
 priv struct Mailed { email: Option<str> }
 
-priv fn record_consent(ask: RecordConsent) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+priv fn record_consent(ask: RecordConsent) -> scope.Nothing
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
     let kinds = scope.Records.kinds()?.filter { kind => kind.name == "person" }
     if kinds.is_empty() { fail scope.Refusal.new(.Forbidden, "Your role may not change people.") }
     kinds[0].needs("change")?
-    let found: Vec<Mailed> = scope.Records.find(scope.Find { kind: "person", fields: .Some(["email"]), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ask.person).1) }) })?.each()?
+    let found: Vec<Mailed> = scope.Records.find(scope.Find {
+        kind: "person", fields: .Some(["email"]), fits: .Some(by_id([ask.person])),
+    })?.each()?
     if found.is_empty() { fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.") }
-    if found[0].email.is_none() || found[0].email != scope.mail_address(ask.email) { fail scope.Refusal { code: .Moved, ..scope.Refusal.on("email", "The person has another address now. Look again before you write anything down.") } }
-    if !(ask.about is "newsletters" | "measuring" | "personal") { fail scope.Refusal.on("about", "They say yes or no to newsletters, measuring or personal.") }
-    if ask.source.trim().is_empty() { fail scope.Refusal.on("source", "Say where it comes from.") }
-    if ask.source.char_count() > 2_000 { fail scope.Refusal.on("source", "Say where it comes from in 2,000 characters.") }
-    told(scope.Records.fresh()?, Word { email: ask.email.clone(), about: ask.about.clone(), yes: ask.yes, source: ask.source.trim().clone(), happened: ask.happened.clone() })?
+    if found[0].email.is_none() || found[0].email != scope.mail_address(ask.email) {
+        let moved = "The person has another address now. Look again before you write anything down."
+        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("email", moved) }
+    }
+    if !(ask.about is "newsletters" | "measuring" | "personal") {
+        fail scope.Refusal.on("about", "They say yes or no to newsletters, measuring or personal.")
+    }
+    let source = ask.source.trim().clone()
+    if source.is_empty() { fail scope.Refusal.on("source", "Say where it comes from.") }
+    if source.char_count() > 2_000 {
+        fail scope.Refusal.on("source", "Say where it comes from in 2,000 characters.")
+    }
+    told(scope.Records.fresh()?, Word {
+        email: ask.email.clone(), about: ask.about.clone(), yes: ask.yes, source, happened: ask.happened.clone(),
+    })?
     scope.Nothing {}
 }
 
 // ── What a colleague has stopped ──
 
-@derive(std.Json)
-priv struct Held { emails: Vec<str> }
+@derive(std.Json, scope.Row)
+priv struct Address { email: str }
 
-/// A colleague's block stands on every address of that person, by whatever road it came. Whoever is let in again is let in at all of them, but
-/// for those that somebody else who is blocked has too, and somebody says why.
-priv fn blocks_follow(people: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let (blocked, let_in): (Vec<str>, Vec<str>) = ([], [])
+/// A colleague's block stands on every address of that person, by whatever road it came. Whoever is let in again is let
+/// in at all of them, but for those that somebody else who is blocked has too, and somebody says why.
+priv fn blocks_follow(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let (blocked, let_in): (Vec<scope.Id>, Vec<scope.Id>) = ([], [])
     for one in people {
         if one.is_new() && one.value("blocked_at").is_empty() { continue }
-        let frees = one.touched("blocked_at") && one.value("blocked_at").is_empty()
-        if frees && one.rule.is_none() && one.value("blocked_why").trim().is_empty() { fail scope.Refusal { record: .Some(one.record), ..scope.Refusal.on("blocked_why", "Say why they get mailings again.") } }
-        if frees { let_in.push("${one.record}") } else { blocked.push("${one.record}") }
+        if !one.touched("blocked_at") || !one.value("blocked_at").is_empty() { blocked.push(one.record); continue }
+        if one.rule.is_none() && one.value("blocked_why").trim().is_empty() {
+            let no = scope.Refusal.on("blocked_why", "Say why they get mailings again.")
+            fail scope.Refusal { record: .Some(one.record), ..no }
+        }
+        let_in.push(one.record)
     }
-    if blocked.is_empty() && let_in.is_empty() { return }
-    let held: Vec<Held> = scope.known(sql"SELECT ${sql.frag(EMAILS)} AS emails FROM person p WHERE id = ANY (${scope.listed(blocked)}::uuid[]) AND blocked_at IS NOT NULL")?
-    let stop: Vec<str> = []
-    for one in held { stop.append_cloned(one.emails) }
-    let changes = [scope.Change.to("address", id, [scope.to("blocked", true)]) for id in address_of(scope.once_each(stop))?]
-    let free: Vec<One> = scope.known(sql"""
-        SELECT a.id FROM person p JOIN address a ON a.key = ANY (array(SELECT address_key(e) FROM unnest(${sql.frag(EMAILS)}) e)) WHERE p.id = ANY (${scope.listed(let_in)}::uuid[]) AND p.blocked_at IS NULL AND a.blocked
-          AND NOT EXISTS (SELECT FROM person o WHERE o.id <> p.id AND o.blocked_at IS NOT NULL AND o.trashed_at IS NULL AND a.key = ANY (array(SELECT address_key(e) FROM unnest(array_remove(array_append(o.more_emails, o.email), NULL)) e)))
+    let stop: Vec<Address> = scope.known(sql"""
+        SELECT DISTINCT e.email FROM person_all p JOIN person_email e ON e.person = p.id
+        WHERE p.id IN ${scope.these(blocked)} AND p.blocked_at IS NOT NULL
         """)?
+    let free: Vec<scope.One> = scope.known(sql"""
+        SELECT DISTINCT a.id FROM person_all p JOIN person_email e ON e.person = p.id
+          JOIN address_all a ON lower(a.key) = e.hash
+        WHERE p.id IN ${scope.these(let_in)} AND p.blocked_at IS NULL AND a.blocked
+          AND NOT EXISTS (SELECT 1 FROM person_email o JOIN person q ON q.id = o.person
+            WHERE o.hash = e.hash AND q.blocked_at IS NOT NULL)
+        """)?
+    let ids = if stop.is_empty() { [] } else { address_of([one.email.clone() for one in stop])? }
+    let changes = [scope.Change.to("address", id, [scope.to("blocked", true)]) for id in ids]
     for one in free { changes.push(scope.Change.to("address", one.id, [scope.to("blocked", false)])) }
-    if !changes.is_empty() { let _ = scope.Records.put(changes)? }
-}
-
-/// Every address of a person `p`.
-priv const EMAILS: str = "array_remove(array_append(p.more_emails, p.email), NULL)"
-
-// ── The way out ──
-
-/// The address in a letter where whoever got it says no. It is the same in every letter to an address, and what is kept of it is the hash. Like
-/// `address_of` it is for Scope itself.
-pub fn ways_out(emails: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let ids = address_of(emails)?
-    let tokens = [token_of(id) for id in ids]
-    let new: Vec<Missing> = scope.known(sql"""
-        SELECT DISTINCT a.id, array_append(a.ways_out, h) AS ways_out FROM unnest(${scope.listed(["$id" for id in ids])}::uuid[], ${scope.listed(tokens)}) u (id, token) JOIN address a ON a.id = u.id, encode(sha256(convert_to(token, 'UTF8')), 'hex') h
-        WHERE (h = ANY (a.ways_out)) IS NOT TRUE
-        """)?
-    if !new.is_empty() { let _ = scope.Records.put([scope.Change.to("address", one.id, [scope.to("ways_out", one.ways_out)]) for one in new])? }
-    ["${scope.Records.address()}/marketing/newsletter/preferences/$token" for token in tokens]
-}
-
-priv fn token_of(address: scope.Id) -> str needs { scope.Vault } { std.enc.base64_str(scope.Vault.sign("way out:$address"), .UrlNoPad) }
-
-/// The way that `ways_out` makes for one address, only to look at: it leads nowhere before that has been asked for it.
-pub fn way_to(email: str) -> str needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let one: Vec<Known> = scope.known(sql"SELECT a.id, address_key($email) AS key FROM (SELECT) x LEFT JOIN address a ON a.key = address_key($email)")?
-    "${scope.Records.address()}/marketing/newsletter/preferences/${token_of(one[0].id ?? scope.Records.id_for("address:${one[0].key}")?)}"
-}
-
-/// Where somebody says whether a colleague may see opens and clicks, after their way out.
-pub const PERSONAL: str = "/tracking?personal"
-
-/// Writes down that somebody is asked whether a colleague may see that. Like `address_of` it is for Scope itself.
-pub fn asked(email: str) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let _ = ways_out([email.clone()])?
-    let _ = scope.Records.put([scope.Change.to("address", address_of([email.clone()])?[0], [scope.to("asked_at", scope.moment()?)])])?
-}
-
-@derive(std.Json)
-priv struct Missing { id: scope.Id, ways_out: Vec<str> }
-
-@derive(std.Json)
-priv struct Reader { id: scope.Id, newsletters: Option<str>, measuring: Option<str>, personal: Option<str> }
-
-/// Whose page this is.
-priv fn reader(visit: scope.Visit) -> Option<Reader> needs { scope.Records } fails { scope.Refusal } {
-    scope.known_one(sql"SELECT id, ${sql.frag(latest("newsletters"))} AS newsletters, ${sql.frag(latest("measuring"))} AS measuring, ${sql.frag(latest("personal"))} AS personal FROM address t WHERE ways_out @> ARRAY[encode(sha256(convert_to(${visit.names[0]}, 'UTF8')), 'hex')]")?
-}
-
-/// Whether they come from a colleague's own mail, where they are asked about that and nothing else.
-priv fn is_personal(visit: scope.Visit) -> bool { visit.names.len() > 1 || visit.query.starts_with("personal") }
-
-/// Opening it changes nothing, for the programs that open every link in a letter.
-priv fn show_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
-    let who = scope.designer.html(scope.designer.brand_name()?)
-    let .Some(one) = reader(visit)? else { return paper(404, who, GONE) }
-    let agreed: Vec<str> = []
-    if one.measuring == .Some("yes") { agreed.push("<p>${MEASURED.replace("{brand}", who)}</p>") }
-    if one.personal == .Some("yes") { agreed.push("<p>${FOLLOWED.replace("{brand}", who)}</p>") }
-    let stop = if agreed.is_empty() { "" } else { "<form method=\"post\">${std.text.join(agreed, "")}<button name=\"action\" value=\"stop\">Sluta mäta / Stop measuring</button></form>" }
-    let policy: str = scope.setting("privacy") ?? ""
-    let more = if policy.is_empty() { "" } else { "<p><a href=\"/privacy\">Så hanterar vi dina uppgifter / How we treat what we know about you</a></p>" }
-    paper(200, who, if !is_personal(visit) { "$TITLE$stop$ASK" } else if one.personal == .Some("yes") { "$TITLE$stop" } else { "<h1>Får vi se när du öppnar våra mejl? / May we see when you open our mail?</h1><p>${std.text.join([scope.designer.html(line) for line in FOLLOWS], "</p><p>").replace("{brand}", who)}</p><form method=\"post\"><button name=\"action\" value=\"yes\">Ja, det går bra / Yes, you may</button> <button name=\"action\" value=\"no\">Nej tack / No thanks</button></form>$more" })
-}
-
-/// Pressed again it says the same.
-priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
-    let who = scope.designer.html(scope.designer.brand_name()?)
-    let asked = pressed(visit)
-    if asked.is_empty() { return paper(400, who, "<h1>Bekräfta med knappen / Use the button</h1><p>Ingenting har ändrats. / Nothing has changed.</p>$ASK") }
-    let .Some(one) = reader(visit)? else { return paper(404, who, GONE) }
-    scope.Records.acting("way-out")?
-    // What each press says yes or no to, with the words that were beside it.
-    let said: Vec<(str, Option<str>, str, str)> = match asked {
-        "yes" | "no" => [("personal", one.personal.clone(), asked.clone(), std.text.join(FOLLOWS, " "))],
-        "stop" => [("measuring", one.measuring.clone(), "no", MEASURED), ("personal", one.personal.clone(), "no", FOLLOWED)],
-        _ => [("newsletters", one.newsletters.clone(), "no", "Avregistrera mig / Unsubscribe"), ("measuring", one.measuring.clone(), "no", MEASURED)],
-    }
-    let made: Vec<scope.Change> = []
-    for (about, before, word, words) in said {
-        // Nobody takes back what they never said, but for the mailings that some get without being asked.
-        if before == .Some(word.clone()) || before.is_none() && about != "newsletters" && !(asked is "yes" | "no") { continue }
-        made.push(scope.Change.make("consent", scope.Records.fresh()?, [
-            scope.to("address", one.id), scope.to("about", about), scope.to("said", word), scope.to("source", words.replace("{brand}", who)), scope.to("told_by", if asked == "button" { "The button in their mail program" } else { "The page that the letter leads to" }), scope.to("happened", scope.moment()?),
-        ]))
-    }
-    if asked is "yes" | "no" { answered(one.id)? }
-    if !made.is_empty() { let _ = scope.Records.put(made)? }
-    paper(200, who, match asked {
-        "yes" => "<h1>Tack! / Thank you!</h1><p>Du kan ta tillbaka det när som helst med länken i varje mejl. / You can take that back at any time with the link in each mail.</p>",
-        "stop" | "no" => UNMEASURED.replace("{brand}", who),
-        _ => "<h1>Du är avregistrerad / You are unsubscribed</h1><p>Du får inga fler massutskick från $who. Ett utskick som redan skickas kan fortfarande komma fram. / You will no longer receive mass email from $who. Messages already being sent may still arrive.</p>",
-    })
-}
-
-/// What was pressed: `button` in a mail program, `page` on ours, `stop` for being measured, `yes` or `no` to a colleague who asks about that, or
-/// nothing. A mail program may send its one press as a form of either kind.
-priv fn pressed(visit: scope.Visit) -> str {
-    let sent = std.text.from_utf8_lossy(visit.bytes())
-    let parts = (visit.header("content-type") ?? "").lower().starts_with("multipart/form-data")
-    if said_in_form(sent, parts, "List-Unsubscribe") == "One-Click" { return "button" }
-    match said_in_form(sent, parts, "action") {
-        "unsubscribe" => "page",
-        own if own is "stop" | "yes" | "no" => own.clone(),
-        _ => "",
-    }
-}
-
-priv fn said_in_form(sent: str, parts: bool, name: str) -> str {
-    if !parts { return std.url.query_param(sent.trim(), name) ?? "" }
-    let after = sent.split_once("name=\"$name\"") catch { NotFound => return "" }
-    let lines = after.after.replace("\r", "").split("\n")
-    if lines.len() > 2 { lines[2].trim().clone() } else { "" }
-}
-
-priv const TITLE: str = "<h1>Dina e-postinställningar / Your email preferences</h1>"
-priv const ASK: str = "<p>Vill du sluta få nyhetsbrev och utskick? / Do you want to stop receiving newsletters and mailings?</p><form method=\"post\"><button name=\"action\" value=\"unsubscribe\">Avregistrera mig / Unsubscribe</button></form>"
-priv const GONE: str = "<h1>Länken fungerar inte / Link unavailable</h1><p>Den här avregistreringslänken är ogiltig. Svara på mejlet, så hjälper vi dig. / This link is not valid. Answer the letter and we will help you.</p>"
-priv const UNMEASURED: str = "<h1>Klart / Done</h1><p>{brand} mäter inte längre när du öppnar mejlen eller vilka länkar du klickar på. Du får mejlen som vanligt. / Opens and clicks are no longer measured. You still get the letters.</p>"
-/// What a colleague's mail asks about, in the words that are kept with the answer.
-priv const FOLLOWS: Vec<str> = [
-    "Då ser den på {brand} som skriver till dig när du öppnar ett mejl och vilka länkar du klickar på, så att vi hör av oss när det passar. Det gäller bara mejl som någon hos oss skriver till dig själv.",
-    "Vi sparar det i högst 90 dagar. Du får samma mejl vad du än svarar, och du kan ta tillbaka ett ja i varje mejl.",
-    "Whoever writes to you from {brand} then sees when you open a mail and which links you use. That goes only for mail that one of us writes to you. We keep it for 90 days at most. You get the same mail whatever you answer, and you can take back a yes in each of them.",
-]
-/// The words that are kept with it when somebody takes their yes back.
-priv const FOLLOWED: str = "Du har sagt ja till att den på {brand} som skriver till dig ser när du öppnar mejlen och vilka länkar du klickar på. Tryck på Sluta mäta för att ta tillbaka det. / You have agreed that whoever writes to you from {brand} sees when you open the mail and which links you use. Press Stop measuring to take that back."
-priv const MEASURED: str = "Du har sagt ja till att {brand} mäter när du öppnar utskicken och vilka länkar du klickar på. Tryck på Sluta mäta för att ta tillbaka det."
-
-/// A page that says no more than it must: not whose it is, and nothing from anywhere else.
-priv fn paper(status: u64, who: str, body: str) -> scope.Page {
-    let head: Vec<scope.Header> = []
-    for (name, value) in [("cache-control", "no-store"), ("referrer-policy", "no-referrer"), ("x-robots-tag", "noindex, nofollow"), ("x-content-type-options", "nosniff"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")] {
-        head.push(scope.Header { name: name.clone(), value: value.clone() })
-    }
-    scope.Page { status, kind: "text/html; charset=utf-8", head, content: "<!doctype html><html lang=\"sv\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$who</title><style>body{max-width:36rem;margin:0 auto;padding:clamp(1.25rem,6vh,4rem) 1.25rem;font:1rem/1.5 system-ui,sans-serif;color:#222;background:#fff}h1{font-size:1.5rem;line-height:1.2}button{font:inherit;font-weight:600;margin:.3rem .3rem .3rem 0;padding:.6rem 1rem;border:2px solid;border-radius:.4rem;background:none;color:inherit;cursor:pointer}</style><body><p><strong>$who</strong></p><main>$body</main></body></html>" }
+    let _ = scope.Records.put(changes)?
 }

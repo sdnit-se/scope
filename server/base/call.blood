@@ -120,14 +120,17 @@ priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs 
         Db.touches([line.kind.clone() for line in lines], lines.any({ line => shuts_out(line) }))
         shape_follows(lines)?
         let any = false
-        for rule in book.rules {
-            if undone && !rule.checks { continue }
-            let news = lines.filter { line => heeds(rule, line) }
-            if news.is_empty() { continue }
-            any = true
-            Working.turn(.Some(rule.name.clone()), true)
-            let run = Book.open(.Follow, rule.area, rule.name, "", "", news)
-            areas(mut run)?
+        // What is worked out and what must hold comes first, so that whatever follows from it goes by what is there now.
+        for first in [true, false] {
+            for rule in book.rules {
+                if rule.checks != first || undone && !rule.checks { continue }
+                let news = lines.filter { line => heeds(rule, line) }
+                if news.is_empty() { continue }
+                any = true
+                Working.turn(.Some(rule.name.clone()), true)
+                let run = Book.open(.Follow, rule.area, rule.name, "", "", news)
+                areas(mut run)?
+            }
         }
         Working.turn(.None, false)
         if !any { return seen }
