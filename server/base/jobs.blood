@@ -125,9 +125,34 @@ priv fn job_gone(book: Book, job: Due, next: str) needs { Db, Vault } fails { Re
     }
 }
 
-/// When the next job is due, in milliseconds since 1970.
+priv const CUT_OFF: str = "The server stopped while it was at work on this."
+
+@derive(std.Json, Row)
+priv struct InHand { uid: str, tries: u64, marked: bool, every: bool }
+
+/// The server has begun, so whatever stands under way ended with the one before it, and says whether there was any. What does no harm twice is done
+/// again: at once, or later and later when it may be what ended the server, until it waits for a person. Of the rest nobody knows the end.
+priv fn nothing_in_hand() -> bool needs { Db } fails { Refusal } {
+    let all: Vec<InHand> = rows(sql"""
+        SELECT uid, tries, began IS NOT NULL AS marked, every IS NOT NULL AS every FROM job WHERE due > :now AND trouble = $UNDER_WAY
+        """)?
+    for one in all {
+        let pause = if one.marked || one.tries <= 1 { 0u64 } else { pause_after(one.tries) }
+        let ends = !one.marked && !one.every && one.tries >= TRIES
+        let due: Option<str> = if ends { .None } else { .Some(moment_after(Db.now(), "$pause seconds")) }
+        let _ = Db.ask(sql"UPDATE job SET due = $due, trouble = $CUT_OFF WHERE uid = ${one.uid}")?
+    }
+    !all.is_empty()
+}
+
+/// When there is something to do next, in milliseconds since 1970. What is due already and waits for another of its kind that is in hand says
+/// nothing until that one ends or is given up, or somebody would be woken for it without end.
 priv fn next_due() -> Option<i64> needs { Db } fails { Refusal } {
-    let due = Db.ask(sql"SELECT due FROM job WHERE due IS NOT NULL AND began IS NULL ORDER BY due LIMIT 1")?
+    let due = Db.ask(sql"""
+        SELECT j.due FROM job j WHERE j.due IS NOT NULL AND CASE WHEN j.due > :now THEN j.began IS NULL OR j.trouble = $UNDER_WAY
+            ELSE j.began IS NULL AND NOT EXISTS (SELECT 1 FROM job x WHERE x.due > :now AND x.trouble = $UNDER_WAY AND x.does = j.does) END
+        ORDER BY j.due LIMIT 1
+        """)?
     if due.is_empty() { .None } else { .Some(micros_of(due) / 1_000 + 1) }
 }
 

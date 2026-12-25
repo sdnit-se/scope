@@ -107,6 +107,35 @@ test "a job in hand is under way: nobody takes it or turns it, and one that neve
     }
 }
 
+test "while one is in hand nobody is woken for those that wait for it, and whoever begins anew has nothing in hand" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, olga) = (working_book()?, olga()?)
+            // The rounds of the night are not what this is about.
+            let _ = Db.ask(sql"DELETE FROM job")?
+            for why in ["one", "two"] { leave(olga, "change", a_task(new_id(), why), why)? }
+            assert next_due()? is .Some(first) && first <= micros_of(Db.now()) / 1_000 + 1
+            assert as_a_call({ => try due_taken(book) })?.is_some()
+            let (soon, late) = (micros_of(Db.now()) / 1_000 + 500_000, micros_of(Db.now()) / 1_000 + 601_000)
+            assert next_due()? is .Some(given_up) && given_up > soon && given_up < late
+            leave(Actor.scope(), "calls.tidy", Nothing {}, "of another kind")?
+            assert next_due()? is .Some(other) && other <= micros_of(Db.now()) / 1_000 + 1
+
+            // One that ended the server is done again at once, and then later and later.
+            assert as_a_call({ => try nothing_in_hand() })? && !as_a_call({ => try nothing_in_hand() })?
+            assert states()? == "waiting 1, waiting 0, waiting 0" && worked_off()? == 3 && states()? == ""
+            leave(olga, "change", a_task(new_id(), "ends it"), "ends it")?
+            for tries in 1..=8 {
+                all_due()?
+                assert as_a_call({ => try due_taken(book) })?.is_some() && as_a_call({ => try nothing_in_hand() })?
+                assert states()? == "${if tries == 8 { "stopped" } else { "waiting" }} $tries"
+                let waits = Db.ask(sql"SELECT due > :now FROM job")?
+                assert waits == if tries == 1 { "0" } else if tries == 8 { "" } else { "1" }
+            }
+        }
+    }
+}
+
 test "repeated work has one round ahead of it, each with an id of its own, also after one that failed" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

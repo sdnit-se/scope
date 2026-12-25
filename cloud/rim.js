@@ -8,7 +8,7 @@ import program from "scope.wasm"
 const reads = new TextDecoder(), writes = new TextEncoder()
 const NOTHING = -1, REFUSED = -2
 const NULL = 0, WHOLE = 1, REAL = 2, TEXT = 3, BYTES = 4
-const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, KNOWS = 8
+const ASKED = 0, WOKEN = 1, OUTSIDE = 2, BACK = 3, BROKE_OFF = 4, COMMANDED = 5, BEGUN = 7, KNOWS = 8
 const STAYS = 0, AGAIN = 2, GOES_OUTSIDE = 3, ALONE = 4, GOES_ON = 5
 const none = new Uint8Array()
 const BROKEN = { code: "broken", sentence: "Something went wrong on the server. It has been logged." }
@@ -184,6 +184,8 @@ export class Company extends DurableObject {
     let ends
     // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
     if (this.due === undefined) { const due = await this.ctx.storage.getAlarm(); this.due ??= due ?? 0 }
+    // The object has just begun, so whatever was outside when it ended never comes back.
+    if (!this.begun) { this.begun = true; this.whole(BEGUN, none) }
     try {
       for (;;) {
         while (this.alone && !ends) await this.alone
