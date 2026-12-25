@@ -60,6 +60,12 @@ try {
   is("a file that is not there", (await fetch(`${at}/file/none`)).status === 404)
   const stops = new AbortController(), left = await fetch(`${at}/file/big`, { signal: stops.signal }); await left.body!.getReader().read(); stops.abort()
 
+  // ── What is due for ever ──
+  const woken = async () => Number(await (await fetch(`${at}/live`)).text())
+  let times = await woken(), was = -1
+  for (const end = Date.now() + 90_000; times !== was && Date.now() < end; ) { was = times; await Bun.sleep(1_500); times = await woken() }
+  is("an object that is woken all the time sleeps for a minute at last", times === was && times >= 3_000 && times < 3_010, [was, times])
+
   // ── Too much ──
   const many = await Promise.all(Array.from({ length: 450 }, () => fetch(`${at}/marketing/intake/v1/submissions`, { method: "POST", body: "{}" }).then((r) => r.status)))
   is("a stranger who asks for too much is told to wait", many.includes(429) && many.includes(200), many.filter((one) => one === 429).length)

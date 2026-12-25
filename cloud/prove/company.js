@@ -9,10 +9,12 @@ export class Company extends DurableObject {
     this.sql.exec("CREATE TABLE IF NOT EXISTS part (file TEXT, n INTEGER, size INTEGER, begins BLOB, PRIMARY KEY (file, n)); CREATE TABLE IF NOT EXISTS heard (id INTEGER PRIMARY KEY, line TEXT)")
   }
   wakes(moment) { if (moment) this.ctx.storage.setAlarm(moment); else this.ctx.storage.deleteAlarm() }
-  async woken() { this.wakes(0) }
+  async woken() { this.times = (this.times ?? 0) + 1; this.wakes(this.restless ? Date.now() : 0) }
   commanded(words, comes) { return { status: 200, said: `${words.join(" ")} ${comes ?? ""}` } }
   async fetch(request) {
     const url = new URL(request.url), head = Object.fromEntries(request.headers), body = new Uint8Array(await request.arrayBuffer())
+    // Something is due that nobody does.
+    if (url.pathname === "/live") { if (!this.restless) { this.restless = true; this.wakes(Date.now()) } return Response.json(this.times ?? 0) }
     if (url.pathname === "/healthz") return Response.json(this.sql.exec("SELECT line FROM heard ORDER BY id").toArray().map((one) => JSON.parse(one.line)))
     this.sql.exec("INSERT INTO heard (line) VALUES (?)", JSON.stringify({ method: request.method, path: url.pathname, head, size: body.length }))
     if (url.pathname === "/do" && url.search === "?falls") {
