@@ -582,7 +582,13 @@ for (const [id, kind, size, under_way, all, sum] of await ask("SELECT p.id::text
   if (size !== null && Number(size) !== Number(all)) bytes_wrong.push(`the ${kind} ${id} says that it has ${size} bytes, and ${all} are there`)
   files++; bytes += Number(all)
   if (!folder) continue
-  const at = `${folder}/${id}`; rmSync(at, { recursive: true, force: true }); mkdirSync(at, { recursive: true })
+  const at = `${folder}/${id}`
+  // One that lies there from the last time is not read again when it is the same to the last byte.
+  if (existsSync(at)) {
+    const has = new Bun.CryptoHasher("sha256"), parts = readdirSync(at).length, whole = Math.max(1, Math.ceil(Number(all) / PART))
+    if (parts === whole && Array.from({ length: parts }, (_, i) => `${at}/${i}`).every((one, i) => existsSync(one) && Bun.file(one).size === (i < parts - 1 ? PART : Number(all) - PART * (parts - 1)) && has.update(readFileSync(one))) && has.digest("hex") === sum) continue
+  }
+  rmSync(at, { recursive: true, force: true }); mkdirSync(at, { recursive: true })
   let n = 0, rest = Buffer.alloc(0)
   for (const [part] of await ask(`SELECT n::text FROM part WHERE record = '${id}' ORDER BY n`)) {
     const [[data]] = (await old.unsafe(`SELECT bytes FROM part WHERE record = '${id}' AND n = ${part}`).values()) as Uint8Array[][]
