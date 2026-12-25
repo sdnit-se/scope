@@ -9,7 +9,7 @@ priv fn shape_choices(kind: str, field: str) -> str needs { Db } fails { Refusal
 }
 
 /// Several texts of one question, each after another.
-priv fn all_of(column: sql.Query, table: str, order: str) -> str needs { Db } fails { Refusal } {
+priv fn all_in(column: sql.Query, table: str, order: str) -> str needs { Db } fails { Refusal } {
     Db.ask(
         sql"SELECT group_concat(x, ' ') FROM (SELECT $column AS x FROM ${sql.ident(table)} ORDER BY ${sql.ident(order)})"
     )?
@@ -39,14 +39,14 @@ test "a choice is added, reworded, coloured and moved without a record being tou
             ])?
             // Each with the act that touched it last.
             let whole = sql"title || coalesce(state, '-') || (SELECT changed FROM record r WHERE r.id = task_all.id)"
-            let before = all_of(whole, "task_all", "id")?
+            let before = all_in(whole, "task_all", "id")?
             for choices in [
                 r#"[{"is":"todo","words":"Att göra","usual":true},{"is":"doing","words":"Pågår"},
                     {"is":"done","words":"Klar"},{"is":"waits","words":"Väntar"}]"#,
                 r#"[{"is":"done","words":"Klar","color":"green"},{"is":"waits","words":"Väntar","usual":true},
                     {"is":"todo","words":"Kvar"},{"is":"doing","words":"Pågår"}]"#,
             ] { wrote(olga, [Change.to("field", field_id("task", "state")?, [to("choices", json_of(choices))])])? }
-            assert all_of(whole, "task_all", "id")? == before && before.contains("Usualtodo")
+            assert all_in(whole, "task_all", "id")? == before && before.contains("Usualtodo")
             assert shape_choices("task", "state")? == "done waits todo doing"
             wrote(olga, [Change.make("task", new_id(), [to("title", "New")])])?
             assert Db.ask(sql"SELECT state FROM task WHERE title = 'New'")? == "waits"
@@ -86,7 +86,7 @@ test "a choice is taken off records, views and pages in one call, which can be s
             ])?
             wrote(sven, [view_of("Mine", "table", telecom, [to("owner", "me")])])?
             let places = sql"ask || coalesce(groups, '')"
-            let (before, page) = (all_of(places, "view", "name")?, Db.ask(sql"SELECT layout FROM dashboard")?)
+            let (before, page) = (all_in(places, "view", "name")?, Db.ask(sql"SELECT layout FROM dashboard")?)
             let drop = scope.shape.DropChoice { kind: "company", field: "sort", value: "telecom" }
             assert refusal(sven, "choice.drop", drop) == "forbidden: Your role has not been given choice.drop."
 
@@ -97,7 +97,7 @@ test "a choice is taken off records, views and pages in one call, which can be s
 
             let went = calls(olga, Call { steps: [step("choice.drop", drop)] })?
             assert shape_choices("company", "sort")? == "public private"
-            assert all_of(sql"name || coalesce(sort, '-')", "company", "name")? == "A- Bpublic"
+            assert all_in(sql"name || coalesce(sort, '-')", "company", "name")? == "A- Bpublic"
             // Nothing of a page changes but what went by it.
             assert Db.ask(sql"SELECT layout FROM dashboard")? == page.replace("[\"telecom\"]", "[]")
             // A view that asked for it alone shows nobody now, and not everybody.
@@ -117,14 +117,14 @@ test "a choice is taken off records, views and pages in one call, which can be s
             }
             let more = calls(olga, Call { steps: [step("choice.drop", into)] })?
             let known = sql"given || known_as"
-            assert all_of(known, "person_all", "given")? == r#"Bo["customer"] Eva["customer"]"#
+            assert all_in(known, "person_all", "given")? == r#"Bo["customer"] Eva["customer"]"#
             assert at(more, "answers.0.changed.*") == "Their people"
             let _ = tried(olga, "undo", Undo { call: uuid(at(more, "id"))? })?
-            assert all_of(known, "person_all", "given")? == r#"Bo["broker"] Eva["broker","customer"]"#
+            assert all_in(known, "person_all", "given")? == r#"Bo["broker"] Eva["broker","customer"]"#
 
             assert shape_choices("company", "sort")? == "public private telecom"
             assert Db.ask(sql"SELECT sort FROM company WHERE name = 'A'")? == "telecom"
-            assert all_of(places, "view", "name")? == before && Db.ask(sql"SELECT layout FROM dashboard")? == page
+            assert all_in(places, "view", "name")? == before && Db.ask(sql"SELECT layout FROM dashboard")? == page
         }
     }
 }
