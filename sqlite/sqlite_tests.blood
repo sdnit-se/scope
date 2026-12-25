@@ -70,3 +70,22 @@ test "an errand stays or goes, and a copy has all that was there" {
         provide { Database.File(one, "") } { assert said("SELECT count(*) FROM a", []) == "1" }
     }
 }
+
+test "when SQLite has taken an errand back by itself, nothing that comes after it stays" {
+    provide { Trying } { provide { Database.File("", "") } {
+        let _ = host.Database.text("CREATE TABLE a (n INTEGER PRIMARY KEY)", [])?
+        for stays in [true, false] {
+            Around.begins()?
+            for n in ["1", "2"] { let _ = host.Database.text("INSERT INTO a VALUES ($n)", [])? }
+            let _ = said("INSERT OR ROLLBACK INTO a VALUES (1)", [])
+            assert said("INSERT INTO a VALUES (3)", []).ends_with("all of this was taken back already")
+            // Whoever wanted it to stay is told that it did not.
+            assert (try Around.ends(stays)).is_ok() != stays
+            if stays { Around.ends(false)? }
+        }
+        Around.begins()?
+        let _ = host.Database.text("INSERT INTO a VALUES (4)", [])?
+        Around.ends(true)?
+        assert said("SELECT group_concat(n) FROM a", []) == "4"
+    } }
+}

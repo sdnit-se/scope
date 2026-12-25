@@ -187,13 +187,27 @@ priv fn listening(addr: u32, port: u16) -> http.ServerConfig {
     http.ServerConfig { addr, port, max_conns: 256, drain_ms: 45_000, config: http.Config { max_body: LARGEST_INPUT, max_chunked_wire: LARGEST_INPUT, idle_ms: 120_000, read_progress_ms: 5_000, queue_at_cap: true } }
 }
 
+/// The C library, which gives out memory.
+priv shareable extern service Room { fn option(which: i32, value: i32) -> i32 = "mallopt" }
+
+/// A block from this size on goes back to the system as soon as nobody needs it. Blood keeps those of up to 32 MB, for each thread, and that was 390 MB after twenty notes
+/// of a megabyte where this has 70. It is said when Blood has said its own, which it does once, and before there are threads. M_MMAP_THRESHOLD is -3 in <malloc.h>.
+priv const LARGE: i32 = 262_144
+priv const MMAP_THRESHOLD: i32 = -3
+
 /// Serves until SIGTERM or SIGINT, then finishes what is in hand.
-priv fn serve() needs { std.sys.Host, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Settings, std.Log } fails { Stopped } {
+priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Settings, std.Log } fails { Stopped } {
     let listen = host.Settings.setting("SCOPE_LISTEN") ?? "127.0.0.1:8791"
+    // Two that serve one file would both do what is due, and each letter would go twice. It is let go when the process ends, however it ends.
+    let file = "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}.lock"
+    let alone = std.os.lock_file(file) catch { std.os.Errno { .. } => fail Stopped { why: "$file is held by a server that has this database already, or it cannot be written" } }
+    defer { let _ = try std.os.close(move alone) }
     // The database is this release's before anybody is let in, and then it is looked what is due.
     let _ = carried_out(host.Errand { what: .Begun })
     let first = carried_out(host.Errand { what: .Woken })
-    if first.status >= 500 { fail Stopped { why: std.text.from_utf8_lossy(first.body) } }
+    // It would listen and refuse everybody: with a setting that is wrong, or with a file that is sealed with another word.
+    if first.status != 200 { fail Stopped { why: std.text.from_utf8_lossy(first.body) } }
+    let _ = Room.option(MMAP_THRESHOLD, LARGE)
     try {
         let at = listen.split_once(":")?
         let workers = http.WorkerPool.new(hands())?

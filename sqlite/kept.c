@@ -31,6 +31,8 @@ struct kept {
   unsigned char *out; size_t length, room;
   // Whether the program itself asks, as when it begins and ends what belongs together.
   int own;
+  // Whether something has been begun and not ended.
+  int within;
   // Where every question is written down with what it costs, when somebody wants to know.
   FILE *bill;
   // Whether it is in memory, as every test has it.
@@ -219,6 +221,8 @@ static int put_value(struct kept *k, sqlite3_stmt *stmt, int i) {
 int kept_ask(struct kept *k, const char *text, size_t n, const unsigned char *values, size_t vn, int whole) {
   k->length = 0;
   if (n > 100000) return says(k, "statement too long", SQLITE_TOOBIG);
+  // SQLite takes everything back by itself when a question runs out of room. What came after it would stay at once, and alone.
+  if (k->within && sqlite3_get_autocommit(k->db)) return says(k, "all of this was taken back already", SQLITE_ABORT);
   sqlite3_stmt *stmt = made_ready(k, text, n);
   if (!stmt) return -2;
   int nothing = 1, fits = 1, step, columns = sqlite3_column_count(stmt); uint32_t rows = 0;
@@ -256,11 +260,14 @@ void kept_take(struct kept *k, unsigned char *into, size_t n) { memcpy(into, k->
 
 // Begins or ends what belongs together. Gives 0 when it went well.
 int kept_own(struct kept *k, const char *text) {
-  char *why = 0; k->own = 1;
+  char *why = 0;
+  if (*text == 'R' && sqlite3_get_autocommit(k->db)) { k->within = 0; return 0; }
+  k->own = 1;
   int before = sqlite3_limit(k->db, SQLITE_LIMIT_ATTACHED, 1); // which a copy into another file needs
   int went = sqlite3_exec(k->db, text, 0, 0, &why);
   sqlite3_limit(k->db, SQLITE_LIMIT_ATTACHED, before); k->own = 0;
   if (went != SQLITE_OK) { says(k, why ? why : "refused", 0); sqlite3_free(why); }
+  k->within = *text == 'B' ? went == SQLITE_OK : k->within && !sqlite3_get_autocommit(k->db);
   return went != SQLITE_OK;
 }
 
