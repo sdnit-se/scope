@@ -189,8 +189,8 @@ if (special.has("reply.recipient")) for (const [reply, subject, recipient, copie
 }
 const letter_of = new Map(bare.map((one) => [one.reply, one.letter]))
 
-/** Where the number of a record says which act made it, `id >> 10`, an act has so many numbers to give away. Elsewhere there is no end to them. */
-const bits = Number(now.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'record'").get()!.sql.match(/id >> (\d+)/)?.[1] ?? 0), room = bits ? 2 ** bits - 1 : Infinity
+/** So many numbers an act has to give to what it writes. Which act it was is worked out from the number then. Elsewhere there is no end to them. */
+const [, shift, share] = now.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'record'").get()!.sql.match(/\(id (?:>> (\d+)|\/ (\d+))\)/) ?? [], each = shift ? 2 ** Number(shift) : Number(share ?? 0), room = each ? each - 1 : Infinity
 
 const calls = new Map<string, Act>(), erased: [string, string, Act][] = [], left = { gone: 0, empty: 0, gaps: 0 }
 /** An act is what one hand writes in one go. When another hand has written in between, or a rule, the next is a new one, and so it is when one has
@@ -243,8 +243,10 @@ const near = (one: string | null, other: string | null) => one !== null && other
 for (const it of records.values()) {
   const first = it.lines.find((one) => one.was === null)
   // A record says when it was written and its line when the call began, which may have taken its time.
-  const by_it = first && first.act.by === it.madeBy && (first.act.why ?? first.act.via) === it.madeVia && Date.parse(it.madeAt) - Date.parse(first.act.at) < 600_000 && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
-  it.made = by_it ? first!.act : unsaid(it.madeAt, it.madeBy, it.madeVia)
+  const by_it = first && first.act.by === it.madeBy && (first.act.why ?? first.act.via) === it.madeVia && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
+  // Nothing was changed before it was made, whatever a clock said, or history would be told in another order.
+  const earliest = it.lines[0]?.act.at
+  it.made = by_it ? first!.act : unsaid(earliest !== undefined && earliest < it.madeAt ? earliest : it.madeAt, it.madeBy, it.madeVia)
   const last = it.lines.findLast((one) => !one.rule && one.act.at === it.changedAt)
   it.changed = last?.act ?? (it.changedAt === null || near(it.changedAt, it.madeAt) ? it.made : unsaid(it.changedAt, it.changedBy, it.changedVia))
   if (it.trashedAt) it.trashed = it.lines.findLast((one) => one.now.trashed_at)?.act ?? unsaid(it.trashedAt, it.changedBy, it.changedVia)
@@ -353,9 +355,9 @@ written.sort((a, b) => a.n - b.n)
 // ── Numbers ──
 
 /** The next number that an act gives to what it writes, records and lines in one count. */
-const numbered = (one: Act) => { one.given = (one.given ?? 0) + 1; if (one.given > room) throw new Stop(`An act of ${one.at} has written more than ${room} things`); return one.id * 2 ** bits + one.given }
+const numbered = (one: Act) => { one.given = (one.given ?? 0) + 1; if (one.given > room) throw new Stop(`An act of ${one.at} has written more than ${room} things`); return one.id * each + one.given }
 const by_making = [...records.values()].sort((a, b) => a.made!.id - b.made!.id || (a.madeAt < b.madeAt ? -1 : a.madeAt > b.madeAt ? 1 : (a.lines[0]?.n ?? 0) - (b.lines[0]?.n ?? 0) || (a.uid < b.uid ? -1 : 1)))
-if (bits) {
+if (each) {
   for (const one of written) if (one.was === null && one.record.made === one.act) one.record.id = numbered(one.act); else if (one.was !== null) one.id = numbered(one.act)
   for (const one of by_making) if (!one.id) one.id = numbered(one.made!)
   by_making.sort((a, b) => a.id - b.id)
@@ -373,12 +375,12 @@ const act_written = (all: Record<string, unknown>) => act.run(...(act_has.map((n
 for (const one of acts) act_written({ id: one.id, uid: one.uid, at: one.at, by: member(one.by), via: one.via, why: one.why, acted: one.acted ? 1 : 0, call: one.first?.id, whole: one.whole, stays: one.stays })
 const answered = insert("answer", ["act", "asked", "said"])
 for (const [one, asked, said] of answers) answered.run(one.id, asked, said)
-const record = insert("record", ["id", "uid", "kind", ...(bits ? [] : ["made"]), "changed", "trashed"])
-for (const one of by_making) record.run(one.id, one.uid, one.kind, ...(bits ? [] : [one.made!.id]), one.changed!.id, one.trashed?.id ?? 0)
+const record = insert("record", ["id", "uid", "kind", ...(each ? [] : ["made"]), "changed", "trashed"])
+for (const one of by_making) record.run(one.id, one.uid, one.kind, ...(each ? [] : [one.made!.id]), one.changed!.id, one.trashed?.id ?? 0)
 const gone = insert("erased", ["uid", "kind", "act"])
 for (const [uid, kind, one] of new Map(erased.map((one) => [one[0], one])).values()) if (!records.has(uid)) gone.run(uid, kind, one.id)
-const change = insert("change", ["id", ...(bits ? [] : ["act"]), "record", "was"])
-for (const one of written) if (!bits || one.was !== null) change.run(...([one.id, ...(bits ? [] : [one.act.id]), one.record.id, one.was] as never[]))
+const change = insert("change", ["id", ...(each ? [] : ["act"]), "record", "was"])
+for (const one of written) if (!each || one.was !== null) change.run(...([one.id, ...(each ? [] : [one.act.id]), one.record.id, one.was] as never[]))
 step(`${written.length} lines of history. ${left.gaps} of them join what was written past it${gaps.size ? ` (${[...gaps].map(([name, n]) => `${name} ${n}`).join(", ")})` : ""}, ${left.empty} said only what fields had that are gone, and ${left.gone} were about kinds that go nowhere`)
 
 if (bare.length) { const letter = insert("letter_all", ["id", "trashed", "subject", "recipient", "copies", "sender", "sender_name", "goes_by", "sent_at", "held", "known_as"]); for (const one of bare) letter.run(records.get(one.letter)!.id, 0, one.subject ? `Re: ${one.subject}` : "", one.recipient, one.copies === null || one.copies === "[]" ? null : tight(one.copies), one.sender, one.senderName, "reply.send", one.ended === "sent" ? one.at : null, one.ended === "sent" ? null : one.ended === "held" ? "held" : "Nobody knows how it ended.", one.knownAs) }
@@ -489,8 +491,8 @@ for (const [kind, all] of plan) {
 // History as the new program tells it: what came instead of something is what the next line has, or what stands there now.
 {
   const lines = new Map<string, { id: number; was: string | null; at: string; by: string | null; via: string | null; why: string | null; acted: number; call: string | null }[]>()
-  for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, a.acted, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${bits ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
-  let last = 0
+  for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, a.acted, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${each ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
+  let last = 0, made = 0
   for (const it of records.values()) {
     const state = { ...(states.get(it.uid) ?? {}) }, tell = telling(it)
     for (const name of Object.keys(state)) state[name] = tell(name, state[name])
@@ -499,6 +501,8 @@ for (const [kind, all] of plan) {
     for (const line of theirs) {
       const names = (line.was === null ? Object.keys(state) : Object.keys(line.now)).filter((name) => name in state && name !== "used_at")
       if (line.was !== null && !names.length) continue
+      // Who made a record, and when, is said once now. Where its first line says it otherwise, what the record says stands, since people see that.
+      if (each && line.was === null && it.made !== line.act) { made++; if (process.argv.includes("--gaps")) console.log(`   ${it.kind} ${it.uid} was made ${JSON.stringify([it.madeAt, it.madeBy, it.madeVia])}, and its first line says ${JSON.stringify([line.act.at, line.act.by, line.act.via, line.act.why])}`); continue }
       // Those that only join two others are passed, and each of them has to bring the state to where this line left it.
       let one = mine[i++]
       while (one && one.was !== null && !(line.was !== null && Object.keys(JSON.parse(one.was)).sort().join() === names.toSorted().join() && names.every((name) => same(JSON.parse(one!.was!)[name] ?? null, tell(name, line.was![name] ?? null)) && same(state[name], tell(name, line.now[name] ?? null))))) { Object.assign(state, JSON.parse(one.was)); one = mine[i++] }
@@ -511,8 +515,9 @@ for (const [kind, all] of plan) {
       if (one.at !== hand.at || one.by !== by || one.via !== hand.via || one.why !== hand.why || !!one.acted !== line.acted || one.call !== ((hand.first ?? hand).uid ?? null)) wrong.push(`${at}: another hand, ${JSON.stringify([hand.at, by, hand.via, hand.why])} there and ${JSON.stringify([one.at, one.by, one.via, one.why])} here`)
     }
   }
-  step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}`)
+  step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}${made ? `. Of ${made} records the first line said something else about their making than they do themselves, and what they say stands` : ""}`)
 }
+if (each) { const { n } = now.query<{ n: number }, []>("SELECT count(*) AS n FROM change WHERE id < record").get()!; if (n) wrong.push(`${n} lines of history stand before the making of what they are about`) }
 for (const [uid] of erased) if (!records.has(uid) && !now.query("SELECT 1 FROM erased WHERE uid = ?").get(uid)) wrong.push(`${uid} was erased, and nothing says so here`)
 // No ANALYZE: where a column is empty in all rows SQLite would think its index worthless.
 if (folder && existsSync(folder)) { const own = new Set((await ask("SELECT DISTINCT record::text FROM part")).map(([id]) => id)), other = readdirSync(folder).filter((one) => !own.has(one)); if (other.length) wrong.push(`${folder} has ${other.length} more that are no files of this company, such as from the last time, and one of them may have been erased since: ${other.slice(0, 3).join(" ")}`) }

@@ -4,15 +4,18 @@
 //
 //     bun over/worst.ts                 a day of work, then every kind of odd value in every column that takes it, some at a time
 //     bun over/worst.ts cut             the mover is ended at any moment, twenty times, and begun again
+//     bun over/worst.ts opens           the program itself starts with what came over: whoever was signed in still is, what is sealed opens, and each kind
+//                                       answers as it does in today's
 //     bun over/worst.ts --seed=7 --rounds=12 --times=10
 //
-// It needs Docker and what `./same` needs. LAYOUT is a folder with layout.sql and map.json.
+// It needs Docker and what `./same` needs. SCOPE_OWN is a build of `own`, which makes the empty file and is what is started; without it one is built.
+// LAYOUT is a folder with the map.json of whoever laid the database out. Where layout.sql is there too, only `opens` needs the program.
 import { Database } from "bun:sqlite"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { Chance } from "../stand/same/chance.ts"
 import { flows } from "../stand/same/flows.ts"
 import { Pair, tools } from "../stand/same/pair.ts"
-import { root, said, Side } from "../stand/same/side.ts"
+import { HOME, root, said, SECRET, Side, wait } from "../stand/same/side.ts"
 import { image, Postgres, Today } from "../stand/same/today.ts"
 import { Types } from "../stand/same/types.ts"
 import { Work } from "../stand/same/work.ts"
@@ -157,7 +160,7 @@ const KNOWN = [/copies of mailings say an address that no letter of theirs has/]
 const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
 
 // It takes some minutes to make the company, so it is kept for the next time.
-const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-worst`, company = `${kept}/${new Bun.CryptoHasher("sha1").update([seed, times, flag("areas", ""), flag("steps", ""), book.commit, "1"].join()).digest("hex").slice(0, 12)}.dump`
+const kept = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-worst`, company = `${kept}/${new Bun.CryptoHasher("sha1").update([seed, times, flag("areas", ""), flag("steps", ""), book.commit, "2"].join()).digest("hex").slice(0, 12)}.dump`
 async function made() {
   await pair.begin()
   const one = (await said([t.stand, "company"])).split("\n")
@@ -173,6 +176,8 @@ async function made() {
     for (const flow of flows[area] ?? []) for (const it of await flow(work)) await take(it)
     for (let i = 0; i < Number(flag("steps", "40")); i++) { const it = await work.change(work.who()); if (it) await take(it) }
   }
+  // Who is let in by what, which nobody could tell from the database.
+  writeFileSync(`${company}.heads`, JSON.stringify([...pair.old.heads]))
   // Nobody is at work while the company moves.
   await pair.end().catch(() => {})
   mkdirSync(kept, { recursive: true })
@@ -183,7 +188,13 @@ try {
   await pg.begin()
   if (existsSync(company)) { await pg.run("CREATE DATABASE old"); await said(["bash", "-c", `docker exec --interactive ${pg.name} pg_restore --username postgres --dbname old < ${company}`]) } else await made()
   step(`a company ${times > 1 ? `${times} times over, ` : ""}with a day behind it`)
-  const db = new Database(empty, { create: true }); db.exec(readFileSync(`${layout}/layout.sql`, "utf8")); db.close()
+  const words = (file: string, secret = SECRET) => ({ SCOPE_DATABASE: file, SCOPE_FILES: `${file}.files`, SCOPE_SECRET: secret, SCOPE_ADDRESS: HOME, SCOPE_OUTSIDE: "nowhere" })
+  const own = process.env.SCOPE_OWN ? `${root}/${process.env.SCOPE_OWN}` : `${folder}/own`, laid = `${layout}/layout.sql`
+  if (what !== "opens" && existsSync(laid)) { const db = new Database(empty, { create: true }); db.exec(readFileSync(laid, "utf8")); db.close() } else {
+  if (!process.env.SCOPE_OWN) await said([`${root}/try`, "program", "own", own])
+  await said([own, "settle"], words(empty))
+  { const db = new Database(empty); db.run("PRAGMA wal_checkpoint(TRUNCATE)"); db.run("PRAGMA journal_mode = DELETE"); db.close() }
+  }
 
   // What is under way when nobody may write any more, and no day of a trial leaves behind.
   {
@@ -219,6 +230,55 @@ try {
       if (is !== whole) { bad++; step(`BAD  ended after ${((lasts * (i + 0.5)) / 20000).toFixed(1)} s it leaves a file that looks done and is not: ${is.slice(0, 80)}`) }
     }
     const last = await moved("old", to); if ((last.code && says(last).length) || written(to) !== whole) { bad++; step(`BAD  begun again after twenty ends it does not come out the same: ${last.out.slice(-300)}`) } else step("ok   begun again after it was ended twenty times, it comes out the same")
+  } else if (what === "opens") {
+    // Today's stands as it was when nobody could write any more, and leads nowhere, so that it goes on doing nothing.
+    const file = `${folder}/plain.sqlite`, ports = [24_000 + (process.pid % 5000) * 2, 24_001 + (process.pid % 5000) * 2]
+    const started = [Bun.spawn([`${built}/scope`, "serve"], { env: { ...process.env, SCOPE_DATABASE_URL: `${pg.url}/old?sslmode=disable`, SCOPE_SECRET: SECRET, SCOPE_ADDRESS: HOME, SCOPE_OUTSIDE: "nowhere", SCOPE_LISTEN: `127.0.0.1:${ports[0]}`, SCOPE_FRONT: `${built}/front` }, stdout: "ignore", stderr: Bun.file(`${folder}/old.log`) }),
+      Bun.spawn([own, "serve"], { env: { ...process.env, ...words(file), SCOPE_LISTEN: `127.0.0.1:${ports[1]}` }, stdout: "ignore", stderr: Bun.file(`${folder}/new.log`) })]
+    const wrong: string[] = []
+    try {
+      for (const [i, port] of ports.entries()) for (const since = performance.now(); ; await wait(20)) {
+        if ((await fetch(`http://127.0.0.1:${port}/readyz`).catch(() => undefined))?.ok) break
+        if (started[i].exitCode !== null || performance.now() - since > 60_000) throw new Error(`${i ? "The new one" : "Today's"} does not start with it: ${readFileSync(`${folder}/${i ? "new" : "old"}.log`, "utf8").slice(-1500)}`)
+      }
+      step("ok   the new program starts with what came over")
+      const heads = new Map(JSON.parse(readFileSync(`${company}.heads`, "utf8")) as [string, Record<string, string>][])
+      const asks = async (i: number, who: string, does: string, input: unknown = {}): Promise<{ status: number; body: any }> => { const got = await fetch(`http://127.0.0.1:${ports[i]}/do`, { method: "POST", headers: { "content-type": "application/json", ...heads.get(who) }, body: JSON.stringify({ steps: [{ do: does, with: input }] }) }); return { status: got.status, body: await got.json().catch(() => null) } }
+      /** What both say the same in another way: a moment, and something that is empty or left out. */
+      const plain_ = (it: unknown): unknown => Array.isArray(it) ? (it.length ? it.map(plain_) : undefined) : it && typeof it === "object" ? Object.fromEntries(Object.entries(it).filter(([, one]) => one !== null && !(Array.isArray(one) && !one.length)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, one]) => [name, plain_(one)]))
+        : typeof it === "string" && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)$/.test(it) ? new Date(it.replace(/([+-]\d\d)$/, "$1:00")).toISOString() : it === null ? undefined : it
+      const same_ = (a: unknown, b: unknown) => JSON.stringify(plain_(a)) === JSON.stringify(plain_(b))
+      for (const who of heads.keys()) { const [a, b] = await Promise.all([asks(0, who, "me"), asks(1, who, "me")]); if (a.status !== b.status || (a.status === 200 && !same_(a.body.answers[0].member ?? a.body.answers[0].id, b.body.answers[0].member ?? b.body.answers[0].id))) wrong.push(`${who} is ${a.status} in today's and ${b.status} in the new one: ${JSON.stringify(b.body).slice(0, 200)}`) }
+      step(`${wrong.length ? "BAD " : "ok  "} ${heads.size} who were signed in, had a key or had none are met as before`)
+      // Each kind as Scope itself sees it, all of its records, field by field.
+      let met = 0
+      for (const kind of Object.keys(map).filter((one) => map[one].goes?.endsWith("_all"))) {
+        const all: [Map<string, any>, Map<string, any>] = [new Map(), new Map()]
+        for (const i of [0, 1]) for (let from: string | undefined; ; ) {
+          const got = await asks(i, "scope", "find", { kind, limit: 500, trashed: false, ...(from ? { after: from } : {}) })
+          if (got.status !== 200) { wrong.push(`find ${kind} is refused by ${i ? "the new one" : "today's"}: ${JSON.stringify(got.body).slice(0, 240)}`); break }
+          const { rows, next } = got.body.answers[0]; for (const row of rows) all[i].set(row.id, row)
+          if (!next || !rows.length) break; from = next
+        }
+        for (const [id, row] of all[0]) {
+          const other = all[1].get(id); if (!other) { wrong.push(`${kind} ${id} is not found in the new one`); continue }
+          met++
+          for (const name of new Set([...Object.keys(row), ...Object.keys(other)])) if (!same_(row[name], other[name])) wrong.push(`${kind}.${name} of ${id}: ${JSON.stringify(row[name])?.slice(0, 90)} in today's, ${JSON.stringify(other[name])?.slice(0, 90)} in the new one`)
+        }
+        for (const id of all[1].keys()) if (!all[0].has(id)) wrong.push(`${kind} ${id} is only in the new one`)
+      }
+      step(`${met} records were found in both`)
+    } finally { for (const one of started) { one.kill("SIGTERM"); await one.exited } }
+    // What is sealed opens where it stands. The program says so itself when everything is sealed again with another word.
+    const sql = connect("old"); let sealed = 0
+    for (const [kind, name] of await rows(sql, "SELECT kind, name FROM field WHERE type = 'secret' AND formula IS NULL")) if (map[kind!]?.goes?.endsWith("_all")) sealed += Number((await rows(sql, `SELECT count("${name}")::text FROM "${kind}"`))[0][0])
+    await sql.close()
+    const again = Bun.spawn([own, "settle"], { env: { ...process.env, ...words(file, `${SECRET}, and another`), SCOPE_SECRET_BEFORE: SECRET }, stdout: "pipe", stderr: "pipe" }), log = await new Response(again.stderr).text(); await again.exited
+    const [, line] = log.match(/^(.*sealed again.*)$/m) ?? [], count = line ? JSON.parse(line).fields : undefined
+    if (!count || count.lost !== 0 || count.count !== sealed) wrong.push(`sealed: ${sealed} there, and here ${JSON.stringify(count) ?? log.slice(-300)}`)
+    step(wrong.some((one) => one.startsWith("sealed")) ? "BAD  not all that is sealed opens" : `ok   all ${sealed} sealed fields open`)
+    if (wrong.length) step(`BAD  ${wrong.length} things are otherwise:\n   ${sorts(wrong).join("\n   ")}`)
+    bad += wrong.length
   } else {
     const columns: [string, string, string][] = []
     const kinds = Object.entries(map).filter(([name, one]) => one.goes?.endsWith("_all") && name !== "kind" && name !== "field").map(([name]) => name)
