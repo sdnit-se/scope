@@ -11,13 +11,18 @@ priv const SCOPES: u32 = 4
 priv const HANDS: u64 = 32
 priv const LARGEST_INPUT: u64 = 1_310_720
 
-/// The request as Scope reads it. Lines that begin with `x-scope-` are between Scope and what stands before it, so nobody else may write one.
+/// The request as Scope reads it. Lines that begin with `x-scope-` are between Scope and what stands before it, so nobody else may write one, but for the two
+/// that a website signs with: it chooses how they begin, and one that chose this would otherwise lose what its visitors write.
 priv fn head_of(req: http.Request) -> str {
     let span = req.head.headers
     let all = std.text.from_utf8_lossy(req.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
-    let lines = std.text.join([line.clone() for line in all.lines() if !line.lower().starts_with("x-scope-")], "\n")
+    let lines = std.text.join([line.clone() for line in all.lines() if !is_ours(line.lower())], "\n")
     let query = std.text.from_utf8_lossy(req.query())
     "${http.method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}${if query.is_empty() { "" } else { "?" }}$query HTTP/1.1\n$lines"
+}
+
+priv fn is_ours(line: str) -> bool {
+    line.starts_with("x-scope-") && !line.starts_with("x-scope-key:") && !line.starts_with("x-scope-signature:")
 }
 
 priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.Log } {

@@ -30,6 +30,7 @@ priv fn tried(errand: host.Errand) -> host.Answer needs { host.Database, host.Al
                 "/whole" => host.Answer { head: [("x-scope-pours", "a 0 1048580"), ("x-mine", "yes")] },
                 "/piece" => host.Answer { status: 206, head: [("x-scope-pours", "a 1048574 1048578")] },
                 "/echo" => host.Answer { status: 201, ..said("${head.lines().len()} ${body.len()}") },
+                "/signed" => said("${after(head, "X-Scope-Key: ")} ${after(head, "x-scope-signature: ")}"),
                 _ => host.Answer { status: 404 },
             }
         },
@@ -113,6 +114,9 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
                         let ends = "Host: x\r\nConnection: close\r\n"
                         let echo = asked_over(port, "POST /echo HTTP/1.1\r\n${ends}X-Scope-Call: mine\r\nContent-Length: 5\r\n\r\nhello")?
                         assert echo.starts_with("HTTP/1.1 201") && echo.contains("text/plain") && echo.ends_with("4 5")
+                        // A website may call the two lines that it signs with as we call ours.
+                        let signs = "X-Scope-Key: site-1\r\nx-scope-signature: v1=ab\r\n"
+                        assert asked_over(port, "GET /signed HTTP/1.1\r\n$ends$signs\r\n")?.ends_with("site-1 v1=ab")
                         assert asked_over(port, "GET /outside HTTP/1.1\r\n$ends\r\n")?.ends_with("job: did job") && asked_over(port, "GET /readyz HTTP/1.1\r\n$ends\r\n")?.ends_with("ready")
                         assert asked_over(port, "GET /deals/5 HTTP/1.1\r\n$ends\r\n")?.ends_with("<p>the page</p>") && asked_over(port, "GET /assets/a.js HTTP/1.1\r\n$ends\r\n")?.contains("immutable")
                         assert asked_over(port, "POST /deals/5 HTTP/1.1\r\n${ends}Content-Length: 0\r\n\r\n")?.starts_with("HTTP/1.1 404")

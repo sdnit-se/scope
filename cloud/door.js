@@ -10,6 +10,8 @@ const LARGEST = 1_310_720, PART = 1_048_576
 const SENT = /^\/file\/[^/]+\/\d+$/
 /** Lines between this and the object, which nobody else may write or see. */
 const OURS = "x-scope-", CALL = `${OURS}call`, POURS = `${OURS}pours`, TAKES = `${OURS}takes`, HAS = `${OURS}has`
+// A website chooses how the two lines begin that it signs with. One that chose this would otherwise lose what its visitors write.
+const SIGNED = [`${OURS}key`, `${OURS}signature`]
 
 const no = (status, code, sentence, headers = {}) => Response.json({ code, sentence }, { status, headers: { "cache-control": "no-store", ...headers } })
 const late = () => no(503, "busy", "The server could not answer in time. Try again.", { "retry-after": "1" })
@@ -50,7 +52,7 @@ const met = async (request, env, ctx) => {
   if (!ours) return missing(url, request, env)
 
   const headers = new Headers(request.headers)
-  for (const name of [...headers.keys()]) if (name.startsWith(OURS)) headers.delete(name)
+  for (const name of [...headers.keys()]) if (name.startsWith(OURS) && !SIGNED.includes(name)) headers.delete(name)
   headers.set("x-forwarded-for", address)
   // What a call goes by, so that it can be sent again when the object has moved or taken up a new version meanwhile. It is done once all the same.
   headers.set(CALL, crypto.randomUUID())

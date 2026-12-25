@@ -222,19 +222,25 @@ priv fn blocks_follow(people: Vec<scope.Done>) needs { scope.Records, scope.Vaul
         }
         let_in.push(one.record)
     }
-    let stop: Vec<Address> = scope.known(sql"""
-        SELECT DISTINCT e.email FROM person_all p JOIN person_email e ON e.person = p.id
-        WHERE p.id IN ${scope.these(blocked)} AND p.blocked_at IS NOT NULL
-        """)?
-    let free: Vec<scope.One> = scope.known(sql"""
-        SELECT DISTINCT a.id FROM person_all p JOIN person_email e ON e.person = p.id
-          JOIN address_all a ON lower(a.key) = e.hash
-        WHERE p.id IN ${scope.these(let_in)} AND p.blocked_at IS NULL AND a.blocked
-          AND NOT EXISTS (SELECT 1 FROM person_email o JOIN person q ON q.id = o.person
-            WHERE o.hash = e.hash AND q.blocked_at IS NOT NULL)
-        """)?
-    let ids = if stop.is_empty() { [] } else { address_of([one.email.clone() for one in stop])? }
-    let changes = [scope.Change.to("address", id, [scope.to("blocked", true)]) for id in ids]
-    for one in free { changes.push(scope.Change.to("address", one.id, [scope.to("blocked", false)])) }
+    let changes: Vec<scope.Change> = []
+    if !blocked.is_empty() {
+        let theirs: Vec<Address> = scope.known(sql"""
+            SELECT DISTINCT e.email FROM person_all p JOIN person_email e ON e.person = p.id
+            WHERE p.id IN ${scope.these(blocked)} AND p.blocked_at IS NOT NULL
+            """)?
+        let ids = if theirs.is_empty() { [] } else { address_of([one.email.clone() for one in theirs])? }
+        for id in ids { changes.push(scope.Change.to("address", id, [scope.to("blocked", true)])) }
+    }
+    if !let_in.is_empty() {
+        // From the people to their addresses, and not from every address that there is.
+        let free: Vec<scope.One> = scope.known(sql"""
+            SELECT DISTINCT a.id FROM person_all p CROSS JOIN person_email e ON e.person = p.id
+              CROSS JOIN address_all a ON lower(a.key) = e.hash
+            WHERE p.id IN ${scope.these(let_in)} AND p.blocked_at IS NULL AND a.blocked
+              AND NOT EXISTS (SELECT 1 FROM person_email o JOIN person q ON q.id = o.person
+                WHERE o.hash = e.hash AND q.blocked_at IS NOT NULL)
+            """)?
+        for one in free { changes.push(scope.Change.to("address", one.id, [scope.to("blocked", false)])) }
+    }
     let _ = scope.Records.put(changes)?
 }

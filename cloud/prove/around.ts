@@ -31,10 +31,11 @@ try {
   is("nothing is at an address with a dot", (await fetch(`${at}/wp-login.php`, loads)).status === 404)
 
   // ── Asking the object ──
-  const asks = await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { "content-type": "application/json", "x-scope-takes": "mine/0", "x-forwarded-for": "6.6.6.6" } })
+  const asks = await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { "content-type": "application/json", "x-scope-takes": "mine/0", "x-forwarded-for": "6.6.6.6", "x-scope-key": "site-1", "x-scope-signature": "t=1,v1=ab" } })
   const last = (await heard()).at(-1)!
   is("a call gets there whole", asks.ok && last.size === 2 && last.method === "POST")
   is("nobody can write the lines that are ours", last.head["x-scope-takes"] === undefined && last.head["x-forwarded-for"] !== "6.6.6.6" && last.head["x-scope-call"]?.length === 36, last.head)
+  is("but for the two that a website may sign with", last.head["x-scope-key"] === "site-1" && last.head["x-scope-signature"] === "t=1,v1=ab", last.head)
   is("and none of them goes out", ![...asks.headers.keys()].some((one) => one.startsWith("x-scope-")) && asks.headers.has("strict-transport-security"))
   is("too much is refused before the object hears of it", (await fetch(`${at}/do`, { method: "POST", body: "x".repeat(1_400_000) })).status === 413 && (await heard()).length === 2)
   const stream = new ReadableStream({ start: (c) => { for (let i = 0; i < 30; i++) c.enqueue(new Uint8Array(65_536)); c.close() } })
