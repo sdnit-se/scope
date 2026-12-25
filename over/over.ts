@@ -170,11 +170,16 @@ interface Line { n: number; acted: boolean; act: Act; was: Record<string, Json> 
 const records = new Map<string, Rec>(), acts: Act[] = [], time = (column: string) => asked(column, "timestamptz")[0]
 for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt] of await ask(`SELECT t.id::text, ${time("made_at")}, t.made_by::text, t.made_via, ${time("changed_at")}, t.changed_by::text, t.changed_via, ${time("trashed_at")} FROM ${all_of(kind)} t`))
   if (!said(`${kind}.*`)) records.set(uid!, { uid: uid!, kind, madeAt: madeAt!, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt, id: 0, lines: [] })
+/** Settings that somebody has filled in and that the new program has none of by that name, with what came instead. Any other of them is told of, or a key
+ * or an address would be gone without a word. */
+const SETTINGS_GONE: Record<string, string> = {}
+const filled = new Set(there.has("setting") ? (await ask("SELECT name FROM setting WHERE trashed_at IS NULL AND (secret IS NOT NULL OR value IS NOT NULL AND value::text NOT IN ('null', '\"\"', '[]', '{}'))")).map(([name]) => name!) : []), unread: string[] = []
 const brought = new Set(now.query<{ uid: string }, []>("SELECT uid FROM record").all().map((one) => one.uid)), outdated = new Map<string, string[]>()
 for (const [kind, name] of [["kind", "name"], ["field", "kind || '.' || name"], ["role", "name"], ["rights", "role || '.' || kind"], ["setting", "name"], ["brand", "id::text"]]) {
   for (const [uid, called, own] of await ask(`SELECT id::text, ${name}, (${/^(kind|field)$/.test(kind) ? "name LIKE 'c\\_%'" : "made_via IS DISTINCT FROM 'release'"})::text FROM "${kind}"`)) {
     if (own === "true" || brought.has(uid!) || !records.delete(uid!)) continue
     outdated.set(kind, [...(outdated.get(kind) ?? []), uid!])
+    if (kind === "setting" && filled.has(called!) && !SETTINGS_GONE[called!]) unread.push(called!)
     if (process.argv.includes("--why")) console.log(`   left there: the ${kind} ${called}, which no release has any more`)
   }
 }
@@ -227,7 +232,7 @@ for (let after = "0"; ; ) {
     const act = act_of(call, at!, by, via, rule, acted === "true", Number(n)), next = JSON.parse(now_ ?? "{}")
     if (next.erased === true) { erased.push([record!, kind!, act]); continue }
     const it = records.get(record!)
-    if (!it) { if (!said(`${kind}.*`) && !apart.has(record!)) strangers.set(kind!, (strangers.get(kind!) ?? 0) + 1); left.gone++; continue }
+    if (!it) { if (!said(`${kind}.*`) && !apart.has(record!) && !outdated.get(kind!)?.includes(record!)) strangers.set(kind!, (strangers.get(kind!) ?? 0) + 1); left.gone++; continue }
     if (was === null && letter_of.has(record!)) next.letter = letter_of.get(record!)
     it.lines.push({ n: Number(n), acted: acted === "true", act, was: was === null ? null : JSON.parse(was), now: next, rule: rule !== null })
   }
@@ -471,7 +476,7 @@ step(`${jobs.length} jobs, and ${files} parts of files with ${(bytes / 1048576).
 
 // ── The proof ──
 
-const wrong: string[] = []
+const wrong: string[] = unread.map((name) => `the setting ${name} was filled in, and the new program has none of that name`)
 for (const [path, question, what] of BELIEFS) { const [table, column] = path.split("."); if (!there.get(table)?.has(column)) continue; const [[n]] = await ask(question); if (n !== "0") wrong.push(`${n} ${what}`) }
 const says = (what: string, there_: unknown, here: unknown) => { if (String(there_) !== String(here)) wrong.push(`${what}: ${there_} there and ${here} here`) }
 for (const one of now.query<{ table: string; rowid: number; parent: string }, []>("PRAGMA foreign_key_check").all().slice(0, 20)) wrong.push(`${one.table} ${one.rowid} leads to nothing in ${one.parent}`)

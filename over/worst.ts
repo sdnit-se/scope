@@ -5,10 +5,11 @@
 //     bun over/worst.ts                 a day of work, then every kind of odd value in every column that takes it, some at a time
 //     bun over/worst.ts cut             the mover is ended at any moment, twenty times, and begun again
 //     bun over/worst.ts opens           whether everything that is sealed opens in the program itself. `./same over` does the rest of it
+//     bun over/worst.ts --as-far-as-it-goes   while an area is missing in the new program: its kinds are left out on both sides
 //     bun over/worst.ts --seed=7 --rounds=12 --times=10
 //
 // It needs Docker and what `./same` needs. SCOPE_OWN is a build of `own`, which makes the empty file and is what is started; without it one is built.
-// LAYOUT is a folder with the map.json of whoever laid the database out. Where layout.sql is there too, only `opens` needs the program.
+// LAYOUT is a folder with the map.json of whoever laid the database out.
 import { Database } from "bun:sqlite"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import { Chance } from "../stand/same/chance.ts"
@@ -23,7 +24,7 @@ import { held, mapped, rows, sorts } from "./held.ts"
 const flag = (name: string, other: string) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3) ?? other
 const what = process.argv[2]?.startsWith("--") ? "" : (process.argv[2] ?? ""), seed = flag("seed", "1"), rounds = Number(flag("rounds", "8")), times = Number(flag("times", "1"))
 const folder = `${process.env.TMPDIR ?? "/tmp"}/worst-${process.pid}`, layout = process.env.LAYOUT ?? `${root}/.look`, book = JSON.parse(readFileSync(`${root}/stand/same/book.json`, "utf8"))
-const map = mapped(layout)
+const map = mapped(layout), lax = process.argv.includes("--as-far-as-it-goes")
 mkdirSync(folder, { recursive: true })
 const began = performance.now(), step = (text: string) => console.log(`${((performance.now() - began) / 1000).toFixed(1).padStart(6)} s  ${text}`)
 
@@ -61,7 +62,7 @@ const connect = (name: string) => new Bun.SQL(`${pg.url}/${name}?sslmode=disable
 interface Odd { table: string; column: string; id: string; type: string; value: string }
 interface Ran { code: number; out: string }
 const empty = `${folder}/empty.sqlite`
-const mover = (name: string, to: string, more: string[] = []) => Bun.spawn(["bun", "over/over.ts", `${pg.url}/${name}?sslmode=disable`, empty, to, `--files=${to}.files`, ...more], { cwd: root, stdout: "pipe", stderr: "pipe" })
+const mover = (name: string, to: string, more: string[] = []) => Bun.spawn(["bun", "over/over.ts", `${pg.url}/${name}?sslmode=disable`, empty, to, `--files=${to}.files`, ...(lax ? ["--as-far-as-it-goes"] : []), ...more], { cwd: root, stdout: "pipe", stderr: "pipe" })
 async function moved(name: string, to: string): Promise<Ran> {
   rmSync(`${to}.files`, { recursive: true, force: true })
   const child = mover(name, to), [out, sorry] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
@@ -75,7 +76,7 @@ async function moved(name: string, to: string): Promise<Ran> {
 const written = (file: string) => { const db = new Database(file, { readonly: true }), sum = new Bun.CryptoHasher("sha256"); for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all()) for (const row of db.query(`SELECT * FROM "${name}"`).iterate()) sum.update(JSON.stringify([name, row])); db.close(); return sum.digest("hex") }
 
 /** What the mover says itself, and whose it is to settle. */
-const KNOWN = [/mailings wait for their day/]
+const KNOWN = [/mailings wait for their day/, ...(process.argv.includes("--as-far-as-it-goes") ? [/^ {3}(sorted|label)\b/, /has no place/] : [])]
 const says = (one: Ran) => one.out.split("\n").filter((line) => /^ {3}\S/.test(line) || /STOPPED|rror/.test(line)).filter((line) => !/^ *[\d.]+ s {2}/.test(line) && !KNOWN.some((it) => it.test(line)))
 
 // It takes some minutes to make the company, so it is kept for the next time.
@@ -106,12 +107,10 @@ try {
   if (existsSync(company)) { await pg.run("CREATE DATABASE old"); await said(["bash", "-c", `docker exec --interactive ${pg.name} pg_restore --username postgres --dbname old < ${company}`]) } else await made()
   step(`a company ${times > 1 ? `${times} times over, ` : ""}with a day behind it`)
   const words = (file: string, secret = SECRET) => ({ SCOPE_DATABASE: file, SCOPE_FILES: `${file}.files`, SCOPE_SECRET: secret, SCOPE_ADDRESS: HOME, SCOPE_OUTSIDE: "nowhere" })
-  const own = process.env.SCOPE_OWN ? `${root}/${process.env.SCOPE_OWN}` : `${folder}/own`, laid = `${layout}/layout.sql`
-  if (what !== "opens" && existsSync(laid)) { const db = new Database(empty, { create: true }); db.exec(readFileSync(laid, "utf8")); db.close() } else {
+  const own = process.env.SCOPE_OWN ? `${root}/${process.env.SCOPE_OWN}` : `${folder}/own`
   if (!process.env.SCOPE_OWN) await said([`${root}/try`, "program", "own", own])
   await said([own, "settle"], words(empty))
   { const db = new Database(empty); db.run("PRAGMA wal_checkpoint(TRUNCATE)"); db.run("PRAGMA journal_mode = DELETE"); db.close() }
-  }
 
   // What is under way when nobody may write any more, and no day of a trial leaves behind.
   {
@@ -129,6 +128,7 @@ try {
     await sql.close()
   }
 
+  if (lax) { const db = new Database(empty, { readonly: true }); for (const [kind, one] of Object.entries(map)) if (one.goes?.endsWith("_all") && !db.query("SELECT 1 FROM sqlite_master WHERE name = ?").get(one.goes)) { step(`      ${kind} has no place yet`); delete map[kind] } db.close() }
   const plain = await moved("old", `${folder}/plain.sqlite`), first = connect("old")
   console.log(plain.out.trimEnd())
   if (plain.code && says(plain).length) throw new Error("Even the good company does not come over")
