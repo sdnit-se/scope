@@ -101,13 +101,17 @@ priv fn gone_again(id: Id) needs { Db, Records } fails { Refusal } {
     Records.erase(id)?
 }
 
-/// Has all that is due to leave wait for somebody, and says how much that is. What is for later has not gone yet, and
-/// goes on.
+/// Has all that is due to leave or was in hand wait for somebody, and says how much that is. What is for later has not
+/// gone yet, and goes on. Of a letter nobody knows the end from now on, so whoever looks may say that it arrived. A job
+/// of a mailing is for many letters, so of that one it can only be said that it goes again or not.
 priv fn held_back(book: Book) -> str needs { Db } fails { Refusal } {
     let leaves = [one.name.clone() for one in book.does if one.how is .Sends && !one.harmless]
-    let waits = sql"due <= :now AND began IS NULL AND does IN ${listed(leaves)}"
+    let waits = sql"(due <= :now OR trouble = $UNDER_WAY) AND began IS NULL AND does IN ${listed(leaves)}"
     let held = Db.ask(sql"SELECT count(*) FROM job WHERE $waits")?
-    let _ = Db.ask(sql"UPDATE job SET due = NULL, trouble = $MAY_HAVE_GONE WHERE $waits")?
+    let _ = Db.ask(sql"""
+        UPDATE job SET due = NULL, trouble = $MAY_HAVE_GONE,
+          began = CASE WHEN record IN (SELECT id FROM record WHERE kind = 'letter') THEN :now END WHERE $waits
+        """)?
     held
 }
 

@@ -7,10 +7,31 @@ test "what was due to leave when a backup was made waits until somebody has look
             assert as_a_call({ => try restored(book, "") })?.starts_with("0 were erased again, and 1 things")
             due_now()?
             let _ = worked_off()?
-            assert Posted.posted().is_empty() && fate(letter)? == "stopped not sent"
+            assert Posted.posted().is_empty() && fate(letter)? == "unsure not sent"
             // Somebody has seen that it never went.
             let _ = tried(olga()?, "job.again", ThisJob { job: id_of("letter:$letter") })?
             assert worked_off()? == 1 && fate(letter)? == "done sent"
+        }
+    }
+}
+
+test "of a letter that was due or in hand when a backup was made somebody may say that it arrived, and so does Amazon's report" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, olga, siv) = (working_book()?, olga()?, hired("Siv", ["seller"])?)
+            let (seen, told) = (write_letter(siv, "Seen")?, write_letter(siv, "Told")?)
+            // The backup was made between the moment when one was taken up and when it went.
+            let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "3 minutes")}, trouble = $UNDER_WAY WHERE uid = ${"${id_of("letter:$seen")}"}")?
+            assert as_a_call({ => try restored(book, "") })?.contains("2 things")
+            assert fate(seen)? == "unsure not sent" && fate(told)? == "unsure not sent"
+            assert letter_settled(olga, seen, true) == "done" && fate(seen)? == "done sent"
+            amazon_may_call()?
+            let delivery = r#","delivery":{"timestamp":"2026-12-24T10:00:00Z","recipients":["kund@example.test"]}"#
+            assert amazon_tells("m1", event_of(told, "Delivery", delivery, "kund@example.test"))? == 200
+            assert fate(told)? == "done sent"
+            // Neither of them goes again.
+            due_now()?
+            assert worked_off()? == 0 && Posted.posted().is_empty()
         }
     }
 }

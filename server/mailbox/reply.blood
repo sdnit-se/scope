@@ -378,12 +378,12 @@ priv fn settle_reply(ask: SettleReply) -> scope.Nothing needs { scope.Records } 
 priv fn own_reply(message_id: str, marked: str) -> Option<Own> needs { scope.Records } fails { scope.Refusal } {
     let (mark, name) = (marked.trim().lower(), message_id.split("@")[0].clone())
     scope.known_one(sql"""
-        SELECT r.id AS reply, r.letter, l.handed_at IS NOT NULL AS left FROM (
+        SELECT r.id AS reply, r.letter, ${sql.frag(scope.letters.MAY_HAVE_LEFT)} AS left FROM (
           SELECT id FROM record WHERE uid = $mark AND kind = 'reply'
           UNION ALL SELECT r.id FROM letter_all l JOIN reply_all r ON r.letter = l.id
             WHERE l.${sql.frag(scope.letters.REPLIES)} AND l.known_as = $name
           UNION ALL SELECT r.id FROM record k JOIN reply_all r ON r.letter = k.id WHERE k.uid = ${name.lower()}) x
-        JOIN reply_all r ON r.id = x.id JOIN letter_all l ON l.id = r.letter LIMIT 1
+        JOIN reply_all r ON r.id = x.id JOIN letter_all t ON t.id = r.letter LIMIT 1
         """)?
 }
 

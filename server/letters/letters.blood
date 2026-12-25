@@ -76,6 +76,12 @@ pub const REPLIES: str = "goes_by = 'reply.send'"
 /// The job that sends a letter `t`, until that has ended.
 priv const JOB: str = "job j WHERE j.record = t.id AND j.does = t.goes_by"
 
+/// Whether a letter `t` has left at some time, or may have: of one that was due when a backup was made that has been put
+/// back, only its job says so.
+pub const MAY_HAVE_LEFT: str = """
+    (t.handed_at IS NOT NULL OR t.sent_at IS NOT NULL OR EXISTS (SELECT 1 FROM $JOB AND j.began IS NOT NULL))
+    """
+
 /// How it stands with a letter `t`.
 pub const STATE: str = """
     CASE WHEN t.sent_at IS NOT NULL THEN 'sent' WHEN t.held IS NOT NULL THEN 'held' ELSE
@@ -591,7 +597,7 @@ priv struct Stands { state: str, left: bool, known_as: Option<str>, goes_by: str
 
 priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<Stands> = scope.known_unseen("Whoever settles a letter sees it, or the reply that it is of.", sql"""
-        SELECT ${sql.frag(STATE)} AS state, t.handed_at IS NOT NULL AS left, t.known_as, t.goes_by,
+        SELECT ${sql.frag(STATE)} AS state, ${sql.frag(MAY_HAVE_LEFT)} AS left, t.known_as, t.goes_by,
           (SELECT j.uid FROM ${sql.frag(JOB)}) AS job FROM letter_all t WHERE t.id = $letter
         """)?
     found.get_cloned(0) ?? fail scope.Refusal.new(.Unknown, "There is no such letter.")

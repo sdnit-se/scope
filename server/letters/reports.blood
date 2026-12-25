@@ -136,8 +136,7 @@ priv fn heard_of(body: str) needs { scope.Records, scope.Vault } fails { scope.R
     let tags: view Tags = event.mail.tags
     let tag = (if tags.letter.is_empty() { tags.intent_id.get_cloned(0) } else { tags.letter.get_cloned(0) }) ?? ""
     let id = scope.Id.parse(tag) catch { _ => fail no("It does not say which letter it is about.") }
-    let left = sql"handed_at IS NOT NULL OR sent_at IS NOT NULL"
-    let asks = sql"SELECT id, recipient, $left AS left FROM letter_all WHERE id = $id"
+    let asks = sql"SELECT t.id, t.recipient, ${sql.frag(MAY_HAVE_LEFT)} AS left FROM letter_all t WHERE t.id = $id"
     let found: Option<Went> = scope.known_one(asks)?
     let letter = found ?? fail scope.Refusal.new(.Unknown, "It is about a letter that is not here.")
     if !letter.left { fail no("It is about a letter that never left.") }

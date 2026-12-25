@@ -59,7 +59,6 @@ priv struct Day {
     begun: bool = false, idle_wakes: u64 = 0,
     /// What was left to be done when somebody last looked.
     jobs: Set<str> = Set.new(),
-    given_up: Set<str> = Set.new(),
     copy: Option<(str, Truth)> = .None, copies: u64 = 0, path: str,
     story: Vec<str> = [],
 }
@@ -104,7 +103,7 @@ priv fn Day.goes_on(mut d: Day, who: Option<u64>, how: HowFar, again: i64) needs
     let wrong: Vec<str> = []
     Lent.around({ mut a => { a.now += 3; d.now = a.now; wrong = std.mem.take(mut a.log) } })
     if !wrong.is_empty() { fail NotSo { why: "the log says that something is wrong: ${wrong[0]}" } }
-    let drops = who is .Some(i) && (d.asks[i].deed is .TookBack(_) | .GaveBack(_) | .Erased(_) || d.asks[i].body.contains("letter.settle") || d.asks[i].body.contains("job.drop") || d.asks[i].by.is_none())
+    let drops = who is .Some(i) && (d.asks[i].deed is .TookBack(_) | .GaveBack(_) | .Erased(_) || d.asks[i].body.contains("letter.settle") || d.asks[i].by.is_none())
     d.jobs_stand(drops)?
     match how {
         .Ended(answer) => { d.stays(who, answer)?; d.is_over(again); d.hears(who, answer.status, std.text.from_utf8_lossy(answer.body))? },
@@ -447,11 +446,11 @@ priv fn Day.calms_down(mut d: Day) needs { Carrying } fails { NotSo } {
 }
 
 @derive(std.Json)
-priv struct AtRest { uid: str, job: Option<str> = .None, state: str, recipient: str, trouble: Option<str> = .None }
+priv struct AtRest { uid: str, state: str, recipient: str, trouble: Option<str> = .None }
 
 priv fn letters_now() -> Vec<AtRest> needs { host.Database } fails { NotSo } {
     let text = host.Database.text("""
-        SELECT json_group_array(json_object('uid', r.uid, 'job', j.uid, 'recipient', l.recipient, 'state', CASE WHEN l.sent_at IS NOT NULL THEN 'sent' WHEN l.held IS NOT NULL THEN 'held'
+        SELECT json_group_array(json_object('uid', r.uid, 'recipient', l.recipient, 'state', CASE WHEN l.sent_at IS NOT NULL THEN 'sent' WHEN l.held IS NOT NULL THEN 'held'
             WHEN j.id IS NULL THEN 'nothing' WHEN j.began IS NOT NULL THEN 'unsure' WHEN j.due IS NULL THEN 'stopped' ELSE 'waiting' END, 'trouble', j.trouble))
         FROM letter_all l JOIN record r ON r.id = l.id LEFT JOIN job j ON j.record = l.id AND j.does = l.goes_by
         """, []) catch { e => fail broken_by(e) }
@@ -473,12 +472,6 @@ priv fn Day.somebody_looks(mut d: Day) -> bool needs { Carrying } fails { NotSo 
         any = true
         let arrived = taken.contains(one.uid)
         d.says("somebody looks at the letter ${one.uid}, which is ${one.state}: ${if arrived { "it arrived" } else { "it did not" }}")
-        // After a copy was put back one may have gone that Scope does not know of. It takes no "it arrived" for that yet, so all that is left is to give it up.
-        if arrived && one.state == "stopped" && one.job is .Some(job) {
-            let _ = d.given_up.insert(one.uid.clone())
-            let _ = d.has_done(2, "job.drop", "{\"job\":\"$job\"}", .Nothing)
-            continue
-        }
         let _ = d.has_done(2, "letter.settle", "{\"letter\":\"${one.uid}\",\"arrived\":$arrived}", .Nothing)
     }
     // What else was given up is tried again, now that nothing is in its way.
@@ -494,7 +487,8 @@ priv fn Day.holds(mut d: Day) needs { Carrying } fails { NotSo } {
     let (letters, taken) = (letters_now()?, taken_there())
     for id in taken.keys_view() { if (taken.lookup(id) ?? 0) > 1 { fail NotSo { why: "a letter went twice: $id" } } }
     for one in letters {
-        if one.state is "nothing" | "waiting" && !d.given_up.contains(one.uid) { fail NotSo { why: "a letter is lost without a word: ${one.uid} to ${one.recipient} is ${one.state}" } }
+        if one.state is "nothing" | "waiting" { fail NotSo { why: "a letter is lost without a word: ${one.uid} to ${one.recipient} is ${one.state}" } }
+        if one.state != "sent" && taken.contains(one.uid) { fail NotSo { why: "a letter has gone, and nobody can say so: ${one.uid} to ${one.recipient} is ${one.state}" } }
         if one.state == "sent" && !taken.contains(one.uid) { fail NotSo { why: "a letter is said to have gone and has not: ${one.uid} to ${one.recipient}" } }
     }
     let left = host.Database.text("SELECT group_concat(does || ': ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) }
