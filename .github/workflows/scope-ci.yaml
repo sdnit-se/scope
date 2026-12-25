@@ -5,7 +5,7 @@ name: Scope CI
 # called try/... is tried whole, for whoever wants to know without landing.
 on:
   push:
-    branches: [main, 'try/**']
+    branches: [main, cloud, 'try/**']
     tags: ['**']
   merge_group:
   workflow_dispatch:
@@ -13,10 +13,10 @@ on:
 permissions:
   contents: read
 
-# On main one run goes on and only the newest waits. It looks at all that came since the last run that held.
+# On main and `cloud` one run goes on and only the newest waits. On main it looks at all that came since the last run that held.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/cloud' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -90,6 +90,11 @@ jobs:
 
           if os.environ["EVENT_NAME"] == "workflow_dispatch" or not os.environ["SINCE"] or not os.environ["GIT_REF"].startswith("refs/heads/"):
               emit()
+              raise SystemExit(0)
+
+          if os.environ["GIT_REF"] == "refs/heads/cloud":
+              # Everybody pushes there at once and no queue stands before it, so each push is told what it broke.
+              emit((), False, {"front", "server"})
               raise SystemExit(0)
 
           try:
