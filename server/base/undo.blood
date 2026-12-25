@@ -71,7 +71,11 @@ priv fn acts_of(ids: Vec<Id>) -> Vec<i64> needs { Db } fails { Refusal } {
     }
     match Db.ask(sql"SELECT stays FROM act WHERE id IN ${numbers(all)} AND stays IS NOT NULL ORDER BY id LIMIT 1")? {
         "" => (),
-        "erased" => fail Refusal.new(.Moved, "What was erased cannot be brought back."),
+        "erased" => {
+            let gone = Db.ask(sql"SELECT uid FROM erased WHERE act IN ${numbers(all)} ORDER BY act DESC LIMIT 1")?
+            let record: Option<Id> = if gone.is_empty() { .None } else { .Some(uuid(gone)?) }
+            fail Refusal { record, ..Refusal.new(.Moved, "What was erased cannot be brought back.") }
+        },
         "joined" => fail nothing_there(),
         "dropped" => fail Refusal.new(
             .Moved, "Something that waited to be done was given up with it, so it cannot be taken back."
@@ -165,7 +169,9 @@ priv fn followed_back(u: Undoing, one: Reached, of: u64, mut lines: Vec<Back>) -
         let names = keys_of(was)
         if line.ours {
             out.made = line.was.is_none()
-            let moved = in_the_way(u, out, line, if out.made { since.keys() } else { names }, state, since)
+            let touched = if out.made { since.keys() } else { names.clone() }
+            touched.sort()
+            let moved = in_the_way(u, out, line, touched, state, since)
             lines.push(Back { of, moved, ..Back.of(u, out.kind, line, names) })
         }
         for name in names {

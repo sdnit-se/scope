@@ -485,7 +485,9 @@ priv fn leading(field: AFieldHere, table: str, ids: Vec<Id>) -> Vec<Id> needs { 
 priv fn led(w: Work, from: Vec<Id>, into: Id) -> Vec<(str, u64)> needs { Db, Vault, Working } fails { Refusal } {
     let (act, out, ids): (Act, Vec<(str, u64)>, Vec<Id>) = (act_of(w)?, [], [into])
     ids.append_cloned(from)
-    for (field, table) in may_lead_to(Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$into"}")?)? {
+    let links = may_lead_to(Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$into"}")?)?
+    links.sort_by { a, b => "${a.0.kind}.${a.0.name}".cmp("${b.0.kind}.${b.0.name}") }
+    for (field, table) in links {
         if field.fixed { continue }
         let there = leading(field, table, from)?
         if there.is_empty() { continue }
