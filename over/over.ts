@@ -16,7 +16,7 @@
 // What is worked out is not brought: names, search, who was last in touch. The new program makes those anew when it starts with the file.
 import { Database } from "bun:sqlite"
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { asked, hundredths, number, rounded, same, tight, told, type Json } from "./values.ts"
+import { asked, hundredths, moment, number, rounded, same, tight, told, type Json } from "./values.ts"
 
 const HOUSE = ["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"]
 /** Columns whose place has another name, or that need more than their type says. What does it stands in `special`. */
@@ -26,6 +26,7 @@ const ELSEWHERE: Record<string, string> = {
 }
 const NOWHERE: Record<string, string> = {
   "message.outsiders": "it is the one that a message answers to and the addresses in `others`, and was always filled from those", "entry.hides": "takes_away came in its place, and it was never used",
+  "mailed.email": "its letter says to whom it went",
   "delivery.*": "it only said that a mail had come, and the mail is here itself", "resting.*": "no old program stands beside this one any more", "word.*": "search is made anew", "latest.*": "it is worked out anew", "once.*": "what was done once in PostgreSQL says nothing of SQLite",
   "backup.*": "it is about copies of PostgreSQL", "call.asked": "only whoever sends the same call again within a week needs it, and nobody is at work while this is done", "call.answer": "the same", "change.kind": "the record says it", "change.now": "it is what the next line about the field has, or what stands there now",
 }
@@ -33,6 +34,7 @@ const NOWHERE: Record<string, string> = {
 /** What has to be so for a reason above to be true. Each asks for those of which it is not. */
 const BELIEFS: [string, string, string][] = [
   ["message.outsiders", "SELECT count(*)::text FROM message WHERE EXISTS (SELECT FROM unnest(outsiders) o WHERE lower(o) IS DISTINCT FROM lower(answer_to) AND strpos(lower(coalesce(others::text, '')), lower(o)) = 0)", "messages have somebody outside who is neither the one that they answer to nor among the others"],
+  ["mailed.email", "SELECT count(*)::text FROM mailed m LEFT JOIN letter l ON l.id = m.letter WHERE m.email IS NOT NULL AND lower(l.recipient) IS DISTINCT FROM lower(m.email)", "copies of mailings say an address that no letter of theirs has"],
   ["entry.hides", "SELECT count(*)::text FROM entry WHERE hides IS NOT NULL", "menu entries hide something in the way that was before"],
   ["resting.area", "SELECT count(*)::text FROM resting", "areas are still done by the old program"],
   ["call.answer", "SELECT count(*)::text FROM call WHERE began IS NOT NULL AND began::text = '{}' AND answer IS NULL AND due IS NOT NULL", "jobs have been begun outside and nobody knows how they ended, so somebody has to look first"],
@@ -92,7 +94,7 @@ const plan = new Map<string, Goes[]>(), special = new Set<string>(), nowhere: [s
 const said = (path: string) => NOWHERE[path] ?? NOWHERE[`${path.split(".")[0]}.*`]
 const FLOOR = new Set(["record", "change", "call", "part", "naming"])
 for (const [table, columns] of there) for (const { name, type } of columns.values()) {
-  const path = `${table}.${name}`, why = said(path)
+  const path = `${table}.${name}`, why = kinds.includes(table) && tables.get(`${table}_all`)?.has(name) ? undefined : said(path)
   if (why) { nowhere.push([path, why]); continue }
   if (FLOOR.has(table)) continue
   if (!kinds.includes(table)) { lost.push(path); continue }
@@ -126,7 +128,7 @@ const columns_in = (its: Goes[]) => [...its.flatMap((one) => (one.type === "pric
 // ── Records and acts ──
 
 interface Rec { uid: string; kind: string; madeAt: string; madeBy: string | null; madeVia: string | null; changedAt: string | null; changedBy: string | null; changedVia: string | null; trashedAt: string | null; id: number; made?: Act; changed?: Act; trashed?: Act; lines: Line[] }
-interface Act { at: string; by: string | null; via: string | null; why: string | null; acted: boolean; uid?: string; first?: Act; whole?: string; n: number; id: number }
+interface Act { at: string; by: string | null; via: string | null; why: string | null; acted: boolean; uid?: string; first?: Act; whole?: string; stays?: string; n: number; id: number; many?: number; given?: number }
 interface Line { n: number; act: Act; was: Record<string, Json> | null; now: Record<string, Json>; rule: boolean }
 const records = new Map<string, Rec>(), acts: Act[] = [], time = (column: string) => asked(column, "timestamptz")[0]
 for (const kind of kinds) for (const [uid, madeAt, madeBy, madeVia, changedAt, changedBy, changedVia, trashedAt] of await ask(`SELECT t.id::text, ${time("made_at")}, t.made_by::text, t.made_via, ${time("changed_at")}, t.changed_by::text, t.changed_via, ${time("trashed_at")} FROM "${kind}" t`))
@@ -144,22 +146,29 @@ if (special.has("reply.recipient")) for (const [reply, subject, recipient, copie
 }
 const letter_of = new Map(bare.map((one) => [one.reply, one.letter]))
 
-const calls = new Map<string, Act>(), besides = new Map<string, Act>(), erased: [string, string, Act][] = [], left = { gone: 0, empty: 0, gaps: 0 }
-const beside_of = (call: string | null, at: string, by: string | null, via: string | null, why: string | null, acted: boolean, n: number): Act => {
+/** Where the number of a record says which act made it, `id >> 10`, an act has so many numbers to give away. Elsewhere there is no end to them. */
+const bits = Number(now.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'record'").get()!.sql.match(/id >> (\d+)/)?.[1] ?? 0), room = bits ? 2 ** bits - 1 : Infinity
+
+const calls = new Map<string, Act>(), erased: [string, string, Act][] = [], left = { gone: 0, empty: 0, gaps: 0 }
+/** An act is what one hand writes in one go. When another hand has written in between, or a rule, the next is a new one, and so it is when one has
+ * written as much as its numbers have room for. */
+let current: { mark: string; act: Act; many: number } | undefined
+const act_of = (call: string | null, at: string, by: string | null, via: string | null, why: string | null, acted: boolean, n: number): Act => {
+  const mark = [call ?? at, by, via, why, acted].join("|")
+  if (current?.mark === mark && current.many < room - 1) { current.many++; return current.act }
   let first = call ? calls.get(call) : undefined
-  if (call && !first) { first = { at, by, via, why: null, acted: false, uid: call, n, id: 0 }; calls.set(call, first); acts.push(first) }
-  if (first && !why) return first
-  const mark = [call ?? "", call ? "" : at, by, via, why, acted].join("|"); let act = besides.get(mark)
-  if (!act) { act = { at, by, via, why, acted, first, n: n + 0.5, id: 0 }; besides.set(mark, act); acts.push(act) }
+  if (call && !first) { first = { at, by, via, why: null, acted: false, uid: call, n: n - 0.5, id: 0 }; calls.set(call, first); acts.push(first); if (!why) { current = { mark, act: first, many: 1 }; return first } }
+  const act: Act = { at, by, via, why, acted, first, n, id: 0 }
+  acts.push(act); current = { mark, act, many: 1 }
   return act
 }
 /** An act that nothing in history tells of, such as when somebody brought a record along from an earlier program. */
 const alone = new Map<string, Act>()
-const unsaid = (at: string, by: string | null, via: string | null): Act => { const mark = `${at}|${by}|${via}`; let act = alone.get(mark); if (!act) { act = { at, by, via, why: null, acted: false, n: 0, id: 0 }; alone.set(mark, act); acts.push(act) } return act }
+const unsaid = (at: string, by: string | null, via: string | null): Act => { const mark = `${at}|${by}|${via}`; let act = alone.get(mark); if (!act || (act.many ?? 0) >= room - 1) { act = { at, by, via, why: null, acted: false, n: -1, id: 0 }; alone.set(mark, act); acts.push(act) } act.many = (act.many ?? 0) + 1; return act }
 for (let after = "0"; ; ) {
   const lines = await ask(`SELECT t.n::text, ${time("at")}, t.call::text, t.by::text, t.via, t.rule, t.acted::text, t.kind, t.record::text, t.was::text, t.now::text FROM change t WHERE t.n > ${after} ORDER BY t.n LIMIT 20000`)
   for (const [n, at, call, by, via, rule, acted, kind, record, was, now_] of lines) {
-    const act = beside_of(call, at!, by, via, rule, acted === "true", Number(n)), next = JSON.parse(now_ ?? "{}")
+    const act = act_of(call, at!, by, via, rule, acted === "true", Number(n)), next = JSON.parse(now_ ?? "{}")
     if (next.erased === true) { erased.push([record!, kind!, act]); continue }
     const it = records.get(record!)
     if (!it) { left.gone++; continue }
@@ -169,19 +178,108 @@ for (let after = "0"; ; ) {
   if (lines.length < 20_000) break
   after = lines.at(-1)![0]!
 }
-for (const [id, cause] of await ask("SELECT c.id::text, c.cause::text FROM call c WHERE cause IS NOT NULL AND NOT EXISTS (SELECT FROM change x WHERE x.call = c.cause)")) { const act = calls.get(id!); if (act) act.whole = cause! }
+// What a call was a part of. Where an act can say why it is never taken back, it also says so of the call that left it to be done.
+const stays = tables.get("act")!.has("stays")
+for (const [id, cause] of await ask(`SELECT c.id::text, c.cause::text FROM call c WHERE cause IS NOT NULL${stays ? "" : " AND NOT EXISTS (SELECT FROM change x WHERE x.call = c.cause)"}`)) { const act = calls.get(id!); if (act) act.whole = cause! }
+if (stays) { for (const [id] of await ask("SELECT id::text FROM call WHERE began IS NOT NULL")) { const act = calls.get(id!); if (act) act.stays = "This has left Scope, so it cannot be taken back." } for (const [, , act] of erased) (act.first ?? act).stays = "What was erased cannot be brought back." }
 const near = (one: string | null, other: string | null) => one !== null && other !== null && Math.abs(Date.parse(one) - Date.parse(other)) < 1_000
 for (const it of records.values()) {
   const first = it.lines.find((one) => one.was === null)
-  it.made = first && near(first.act.at, it.madeAt) ? first.act : unsaid(it.madeAt, it.madeBy, it.madeVia)
+  // A record says when it was written and its line when the call began, which may have taken its time.
+  const by_it = first && first.act.by === it.madeBy && (first.act.why ?? first.act.via) === it.madeVia && Date.parse(it.madeAt) - Date.parse(first.act.at) < 600_000 && Date.parse(it.madeAt) >= Date.parse(first.act.at) - 1_000
+  it.made = by_it ? first!.act : unsaid(it.madeAt, it.madeBy, it.madeVia)
   const last = it.lines.findLast((one) => !one.rule && one.act.at === it.changedAt)
   it.changed = last?.act ?? (it.changedAt === null || near(it.changedAt, it.madeAt) ? it.made : unsaid(it.changedAt, it.changedBy, it.changedVia))
   if (it.trashedAt) it.trashed = it.lines.findLast((one) => one.now.trashed_at)?.act ?? unsaid(it.trashedAt, it.changedBy, it.changedVia)
 }
-acts.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.n - b.n))
+// Those that wrote stand in the order in which they wrote. By the clock, one that had waited for its turn would stand before what it found there.
+// The others come in between them by the clock.
+const wrote = acts.filter((one) => one.n >= 0).sort((a, b) => a.n - b.n), silent = acts.filter((one) => one.n < 0).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+acts.length = 0
+for (const one of wrote) { while (silent.length && silent[0].at < one.at) acts.push(silent.shift()!); acts.push(one) }
+acts.push(...silent)
 acts.forEach((one, i) => { one.id = i + 1 })
-;[...records.values()].sort((a, b) => (a.madeAt < b.madeAt ? -1 : a.madeAt > b.madeAt ? 1 : (a.lines[0]?.n ?? 0) - (b.lines[0]?.n ?? 0) || (a.uid < b.uid ? -1 : 1))).forEach((one, i) => { one.id = i + 1 })
 step(`${records.size} records, ${acts.length} acts and ${erased.length} that were erased`)
+
+// ── What each record holds ──
+
+/** What stands in a column, as it is written here. */
+function value(text: string | null, goes: Goes, at: string): unknown {
+  if (text === null) return null
+  if (goes.type === "uuid") { const id = records.get(text)?.id; if (id === undefined) throw new Stop(`${at} leads to ${text}, which is no record`); return id }
+  if (goes.type === "bool") return Number(text)
+  if (goes.type === "numeric" || goes.type === "int4" || goes.type === "int8") return number(text, at)
+  // How somebody put something aside ends in the moment that it stood at.
+  if (goes.column === "dismissed_as") return text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*$/, moment)
+  if (goes.type === "jsonb" || goes.type === "json" || goes.type.startsWith("_")) { const json = tight(text); return json === "[]" && !tables.get(goes.table)!.get(goes.at)!.needed ? null : json }
+  return text
+}
+/** The same as somebody at the door is told it, for history and for the proof. */
+function shown(text: string | null, goes: Goes, currency?: string | null): Json {
+  if (goes.holds?.type === "secret") return text === null ? null : true
+  if (text === null) return null
+  if (goes.type === "price") return { amount: hundredths(text, "") / 100, currency: currency! }
+  if (goes.type === "bool") return text === "1"
+  if (/^_|^json/.test(goes.type)) { const it = JSON.parse(text) as Json; return Array.isArray(it) && !it.length ? null : it }
+  if (/numeric|int/.test(goes.type)) return Number(text)
+  return goes.column === "dismissed_as" ? text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\S*$/, moment) : text
+}
+const rows = new Map<string, (string | null)[][]>(), states = new Map<string, Record<string, Json>>()
+for (const kind of kinds) {
+  if (said(`${kind}.*`)) continue
+  const all = plan.get(kind) ?? [], picks = all.flatMap((one) => asked(one.column, one.type)), its: (string | null)[][] = []
+  for (let after = "00000000-0000-0000-0000-000000000000"; ; ) {
+    const some = await ask(`SELECT t.id::text${picks.map((one) => `, ${one}`).join("")} FROM "${kind}" t WHERE t.id > '${after}' ORDER BY t.id LIMIT 5000`)
+    for (const row of some) {
+      const it = records.get(row[0]!)!, state: Record<string, Json> = { trashed_at: it.trashedAt }
+      let i = 1
+      for (const one of all) { if (kind === "reply" && one.column === "letter") row[i] ??= letter_of.get(it.uid) ?? null; state[one.column] = one.type === "price" ? shown(row[i], one, row[i + 1]) : shown(row[i], one); i += one.type === "price" ? 2 : 1 }
+      states.set(it.uid, state); its.push(row)
+    }
+    if (some.length < 5000) break
+    after = some.at(-1)![0]!
+  }
+  rows.set(kind, its)
+}
+step(`${[...rows.values()].reduce((sum, one) => sum + one.length, 0)} rows of ${rows.size} kinds read`)
+
+// ── History ──
+
+/** A line holds only what stood there before, so each has to join on to the next. Where something was written past history, such as by the program
+ * that brought the company over the last time, a line of its own says so in between. */
+interface Written { act: Act; record: Rec; was: string | null; n: number; id: number }
+const written: Written[] = [], gaps = new Map<string, number>()
+const telling = (it: Rec) => { const types = fields.get(it.kind)!; return (name: string, one: Json) => told(one, name === "trashed_at" ? "time" : (types.get(name)?.type ?? "text")) }
+for (const it of records.values()) {
+  const tell = telling(it), state = { ...(states.get(it.uid) ?? {}) }, is_own = (name: string) => name === "trashed_at" || (name in state && name !== "used_at")
+  for (const name of Object.keys(state)) state[name] = tell(name, state[name])
+  for (const line of [...it.lines].reverse()) {
+    const names = Object.keys(line.was === null ? state : line.now).filter(is_own), gap: Record<string, Json> = {}, after = { ...state }
+    for (const name of names) { const then = tell(name, line.now[name] ?? null); if (!same(then, state[name])) { gap[name] = then; state[name] = then } }
+    if (Object.keys(gap).length) {
+      left.gaps++
+      for (const name of Object.keys(gap)) gaps.set(`${it.kind}.${name}`, (gaps.get(`${it.kind}.${name}`) ?? 0) + 1)
+      if (process.argv.includes("--gaps")) console.log(`   ${it.kind} ${it.uid} line ${line.n}: ${JSON.stringify(gap)} became ${JSON.stringify(Object.keys(gap).map((name) => after[name]))}`)
+      written.push({ act: line.act, record: it, was: JSON.stringify(gap), n: line.n + 0.5, id: 0 })
+    }
+    if (line.was === null) { written.push({ act: line.act, record: it, was: null, n: line.n, id: 0 }); continue }
+    const was: Record<string, Json> = {}
+    for (const name of names) { was[name] = tell(name, line.was[name] ?? null); state[name] = was[name] }
+    if (names.length) written.push({ act: line.act, record: it, was: JSON.stringify(was), n: line.n, id: 0 }); else left.empty++
+  }
+}
+written.sort((a, b) => a.n - b.n)
+
+// ── Numbers ──
+
+/** The next number that an act gives to what it writes, records and lines in one count. */
+const numbered = (one: Act) => { one.given = (one.given ?? 0) + 1; if (one.given > room) throw new Stop(`An act of ${one.at} has written more than ${room} things`); return one.id * 2 ** bits + one.given }
+const by_making = [...records.values()].sort((a, b) => a.made!.id - b.made!.id || (a.madeAt < b.madeAt ? -1 : a.madeAt > b.madeAt ? 1 : (a.lines[0]?.n ?? 0) - (b.lines[0]?.n ?? 0) || (a.uid < b.uid ? -1 : 1)))
+if (bits) {
+  for (const one of written) if (one.was === null && one.record.made === one.act) one.record.id = numbered(one.act); else if (one.was !== null) one.id = numbered(one.act)
+  for (const one of by_making) if (!one.id) one.id = numbered(one.made!)
+  by_making.sort((a, b) => a.id - b.id)
+} else { by_making.forEach((one, i) => { one.id = i + 1 }); written.forEach((one, i) => { one.id = i + 1 }) }
 
 // ── Writing ──
 
@@ -190,84 +288,41 @@ now.run("BEGIN")
 // The empty one has the release's own records. The company has the same ones by the same ids, with what people have changed in them.
 for (const [name, columns] of tables) if (columns.get("id")?.to || ["change", "act", "record", "erased", "answer", "job"].includes(name)) now.run(`DELETE FROM "${name}"`)
 const member = (uid: string | null) => (uid === null ? null : (records.get(uid)?.id ?? null))
-const act = insert("act", ["id", "uid", "at", "by", "via", "why", "acted", "call", "whole"])
-for (const one of acts) act.run(one.id, one.uid ?? null, one.at, member(one.by), one.via, one.why, one.acted ? 1 : 0, one.first?.id ?? null, one.whole ?? null)
-const record = insert("record", ["id", "uid", "kind", "made", "changed", "trashed"])
-for (const one of [...records.values()].sort((a, b) => a.id - b.id)) record.run(one.id, one.uid, one.kind, one.made!.id, one.changed!.id, one.trashed?.id ?? 0)
+const act_has = ["id", "uid", "at", "by", "via", "why", "acted", "call", "whole", "stays"].filter((one) => tables.get("act")!.has(one)), act = insert("act", act_has)
+const act_written = (all: Record<string, unknown>) => act.run(...(act_has.map((name) => all[name] ?? null) as never[]))
+for (const one of acts) act_written({ id: one.id, uid: one.uid, at: one.at, by: member(one.by), via: one.via, why: one.why, acted: one.acted ? 1 : 0, call: one.first?.id, whole: one.whole, stays: one.stays })
+const record = insert("record", ["id", "uid", "kind", ...(bits ? [] : ["made"]), "changed", "trashed"])
+for (const one of by_making) record.run(one.id, one.uid, one.kind, ...(bits ? [] : [one.made!.id]), one.changed!.id, one.trashed?.id ?? 0)
 const gone = insert("erased", ["uid", "kind", "act"])
 for (const [uid, kind, one] of new Map(erased.map((one) => [one[0], one])).values()) if (!records.has(uid)) gone.run(uid, kind, one.id)
+const change = insert("change", ["id", ...(bits ? [] : ["act"]), "record", "was"])
+for (const one of written) if (!bits || one.was !== null) change.run(...([one.id, ...(bits ? [] : [one.act.id]), one.record.id, one.was] as never[]))
+step(`${written.length} lines of history. ${left.gaps} of them join what was written past it${gaps.size ? ` (${[...gaps].map(([name, n]) => `${name} ${n}`).join(", ")})` : ""}, ${left.empty} said only what fields had that are gone, and ${left.gone} were about kinds that go nowhere`)
 
 if (bare.length) { const letter = insert("letter_all", ["id", "trashed", "subject", "recipient", "copies", "sender", "sender_name", "goes_by", "sent_at", "held", "known_as"]); for (const one of bare) letter.run(records.get(one.letter)!.id, 0, one.subject ? `Re: ${one.subject}` : "", one.recipient, one.copies === null || one.copies === "[]" ? null : tight(one.copies), one.sender, one.senderName, "reply.send", one.ended === "sent" ? one.at : null, one.ended === "sent" ? null : one.ended === "held" ? "held" : "Nobody knows how it ended.", one.knownAs) }
-
-/** What stands in a column, as it is written here. */
-function value(text: string | null, goes: Goes, at: string): unknown {
-  if (text === null) return null
-  if (goes.type === "uuid") { const id = records.get(text)?.id; if (id === undefined) throw new Stop(`${at} leads to ${text}, which is no record`); return id }
-  if (goes.type === "bool") return Number(text)
-  if (goes.type === "numeric" || goes.type === "int4" || goes.type === "int8") return number(text, at)
-  if (goes.type === "jsonb" || goes.type === "json" || goes.type.startsWith("_")) { const json = tight(text); return json === "[]" && !tables.get(goes.table)!.get(goes.at)!.needed ? null : json }
-  return text
-}
-const counts = new Map<string, number>(), states = new Map<string, Record<string, Json>>()
-for (const kind of kinds) {
-  if (said(`${kind}.*`)) continue
+for (const [kind, its] of rows) {
   const all = plan.get(kind) ?? [], own = `${kind}_all`, places = [own, ...new Set(all.map((one) => one.table).filter((one) => one !== own))]
-  const picks = all.flatMap((one) => asked(one.column, one.type)), writes = new Map(places.map((place) => { const its = all.filter((one) => one.table === place); return [place, insert(place, ["id", ...(place === own ? ["trashed"] : []), ...columns_in(its)])] }))
-  let count = 0
-  for (let after = "00000000-0000-0000-0000-000000000000"; ; ) {
-    const rows = await ask(`SELECT t.id::text${picks.map((one) => `, ${one}`).join("")} FROM "${kind}" t WHERE t.id > '${after}' ORDER BY t.id LIMIT 5000`)
-    for (const row of rows) {
-      const it = records.get(row[0]!)!, values = new Map<string, unknown[]>(places.map((place) => [place, []])), state: Record<string, Json> = { trashed_at: it.trashedAt }, its_currency = new Map<string, string>()
-      let i = 1
-      for (const one of all) {
-        const at = `${kind}.${one.column} of ${it.uid}`, stood = row[i++], text = stood ?? (kind === "reply" && one.column === "letter" ? letter_of.get(it.uid)! : null)
-        if (one.type === "price") { const amount = text === null ? null : hundredths(text, at), currency = row[i++]; values.get(one.table)!.push(amount, ...(shares(one) ? [] : [amount === null ? null : currency]))
-          if (shares(one) && amount !== null) { const before = its_currency.get(one.table); if (before && before !== currency) throw new Stop(`${at} is in ${currency}, and the rest of it in ${before}`); its_currency.set(one.table, currency!) }
-          state[one.column] = amount === null ? null : { amount: amount / 100, currency: currency! }; continue }
-        const it_is = value(text, one, at)
-        values.get(one.table)!.push(it_is)
-        state[one.column] = one.holds?.type === "secret" ? (text === null ? null : true) : text === null || it_is === null ? null : one.type === "uuid" || !/bool|json|^_|numeric|int/.test(one.type) ? text : one.type === "bool" ? it_is === 1 : /json|^_/.test(one.type) ? JSON.parse(text) : Number(it_is)
+  const writes = new Map(places.map((place) => [place, insert(place, ["id", ...(place === own ? ["trashed"] : []), ...columns_in(all.filter((one) => one.table === place))])]))
+  for (const row of its) {
+    const it = records.get(row[0]!)!, values = new Map<string, unknown[]>(places.map((place) => [place, []])), its_currency = new Map<string, string>()
+    let i = 1
+    for (const one of all) {
+      const at = `${kind}.${one.column} of ${it.uid}`, text = row[i++]
+      if (one.type !== "price") { values.get(one.table)!.push(value(text, one, at)); continue }
+      const amount = text === null ? null : hundredths(text, at), currency = row[i++]
+      values.get(one.table)!.push(amount, ...(shares(one) ? [] : [amount === null ? null : currency]))
+      if (shares(one) && amount !== null) { const before = its_currency.get(one.table); if (before && before !== currency) throw new Stop(`${at} is in ${currency}, and the rest of it in ${before}`); its_currency.set(one.table, currency!) }
+    }
+    try {
+      for (const place of places) {
+        const them = values.get(place)!
+        if (all.some((one) => one.table === place && shares(one))) them.push(its_currency.get(place) ?? null)
+        if (place === own) writes.get(place)!.run(it.id, it.trashed?.id ?? 0, ...(them as never[])); else if (them.some((one) => one !== null)) writes.get(place)!.run(it.id, ...(them as never[]))
       }
-      states.set(it.uid, state)
-      try { for (const place of places) { const its = values.get(place)!; if (all.some((one) => one.table === place && shares(one))) its.push(its_currency.get(place) ?? null); if (place === own) writes.get(place)!.run(it.id, it.trashed?.id ?? 0, ...(its as never[])); else if (its.some((one) => one !== null)) writes.get(place)!.run(it.id, ...(its as never[])) } } catch (e) { throw new Stop(`The ${kind} ${it.uid} does not fit: ${(e as Error).message}`) }
-      count++
-    }
-    if (rows.length < 5000) break
-    after = rows.at(-1)![0]!
-  }
-  counts.set(kind, count)
-}
-step(`${[...counts.values()].reduce((sum, one) => sum + one, 0)} rows of ${counts.size} kinds`)
-
-// ── History ──
-
-/** A line holds only what stood there before, so each has to join on to the next. Where one was written past history, such as by the program that
- * brought the company over the last time, a line of its own says so in between. */
-interface Written { act: number; record: number; was: string | null; n: number }
-const written: Written[] = [], gaps = new Map<string, number>()
-for (const it of records.values()) {
-  const types = fields.get(it.kind)!, state = { ...states.get(it.uid)! }, is_own = (name: string) => name === "trashed_at" || (name in state && name !== "used_at")
-  const type = (name: string) => (name === "trashed_at" ? "time" : (types.get(name)?.type ?? "text")), tell = (name: string, value: Json) => told(value, type(name))
-  for (const name of Object.keys(state)) state[name] = tell(name, state[name])
-  for (const line of [...it.lines].reverse()) {
-    const names = line.was === null ? Object.keys(state).filter(is_own) : Object.keys(line.now).filter(is_own), gap: Record<string, Json> = {}, after = { ...state }
-    for (const name of names) { const then = tell(name, line.now[name] ?? null); if (!same(then, state[name])) { gap[name] = then; state[name] = then } }
-    if (Object.keys(gap).length) {
-      left.gaps++
-      for (const name of Object.keys(gap)) gaps.set(`${it.kind}.${name}`, (gaps.get(`${it.kind}.${name}`) ?? 0) + 1)
-      if (process.argv.includes("--gaps")) console.log(`   ${it.kind} ${it.uid} line ${line.n}: ${JSON.stringify(gap)} became ${JSON.stringify(Object.keys(gap).map((name) => after[name]))}`)
-      written.push({ act: line.act.id, record: it.id, was: JSON.stringify(gap), n: line.n + 0.5 })
-    }
-    if (line.was === null) { written.push({ act: line.act.id, record: it.id, was: null, n: line.n }); continue }
-    const was: Record<string, Json> = {}
-    for (const name of names) { was[name] = tell(name, line.was[name] ?? null); state[name] = was[name] }
-    if (names.length) written.push({ act: line.act.id, record: it.id, was: JSON.stringify(was), n: line.n }); else left.empty++
+    } catch (e) { throw new Stop(`The ${kind} ${it.uid} does not fit: ${(e as Error).message}`) }
   }
 }
-written.sort((a, b) => a.n - b.n)
-const change = insert("change", ["id", "act", "record", "was"])
-written.forEach((one, i) => change.run(i + 1, one.act, one.record, one.was))
-step(`${written.length} lines of history. ${left.gaps} of them join what was written past it${gaps.size ? ` (${[...gaps].map(([name, n]) => `${name} ${n}`).join(", ")})` : ""}, ${left.empty} said only what fields had that are gone, and ${left.gone} were about kinds that go nowhere`)
+step("all rows written")
 
 // ── What has a place of its own ──
 
@@ -291,7 +346,7 @@ if (jobs.length) {
   for (const [uid, via, role, cause, steps, due, tries, away, began_, trouble, at, by] of jobs) {
     const [one] = JSON.parse(steps!) as { do: string; with?: Record<string, Json> }[], about = Object.values(one.with ?? {}).find((id): id is string => typeof id === "string" && records.has(id))
     let left_by = cause ? calls.get(cause)?.id : undefined
-    if (!left_by) { left_by = ++n; act.run(n, null, at, member(by), via, null, 0, null, null) }
+    if (!left_by) { left_by = ++n; act_written({ id: n, at, by: member(by), via, acted: 0 }) }
     const all: Record<string, unknown> = { uid, does: one.do, input: JSON.stringify(one.with ?? {}), record: about ? records.get(about)!.id : null, act: left_by, role, due, tries: Number(tries), away: Number(away), began: columns.get("began")?.type === "INTEGER" ? (began_ ? 1 : 0) : began_, trouble }
     job.run(...(has.map((name) => all[name]) as never[]))
   }
@@ -318,7 +373,7 @@ for (const [path, question, what] of BELIEFS) { const [table, column] = path.spl
 const says = (what: string, there_: unknown, here: unknown) => { if (String(there_) !== String(here)) wrong.push(`${what}: ${there_} there and ${here} here`) }
 for (const one of now.query<{ table: string; rowid: number; parent: string }, []>("PRAGMA foreign_key_check").all().slice(0, 20)) wrong.push(`${one.table} ${one.rowid} leads to nothing in ${one.parent}`)
 for (const one of now.query<{ integrity_check: string }, []>("PRAGMA integrity_check").all()) if (one.integrity_check !== "ok") wrong.push(one.integrity_check)
-for (const [kind, count] of counts) { says(`rows of ${kind}`, count + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${kind}_all"`).get()!.n); says(`records of ${kind}`, (known.get(kind) ?? 0) + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, [string]>("SELECT count(*) AS n FROM record WHERE kind = ?").get(kind)!.n) }
+for (const [kind, { length: count }] of rows) { says(`rows of ${kind}`, count + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${kind}_all"`).get()!.n); says(`records of ${kind}`, (known.get(kind) ?? 0) + (kind === "letter" ? bare.length : 0), now.query<{ n: number }, [string]>("SELECT count(*) AS n FROM record WHERE kind = ?").get(kind)!.n) }
 // Each column by itself, added up by PostgreSQL there and by SQLite here: how many have something, and a sum over all of what it is.
 for (const [kind, all] of plan) for (const one of all) {
   const it = `t."${one.column}"`, at = `x."${one.at}"`, blank = /^_/.test(one.type) ? `NULLIF(cardinality(${it}), 0)` : /^json/.test(one.type) ? `NULLIF(${it}::text, '[]')` : one.type === "price" ? `(${it}).amount` : it
@@ -330,25 +385,23 @@ for (const [kind, all] of plan) for (const one of all) {
 // And every row by itself: what PostgreSQL says of it, against what is read back out of the file.
 for (const [kind, all] of plan) {
   const own = `${kind}_all`, others = [...new Set(all.map((one) => one.table).filter((one) => one !== own))]
-  const rows = now.query<Record<string, unknown>, []>(`SELECT r.uid AS "uid of it"${all.map((one, i) => { const at = `${one.table === own ? "t" : `"${one.table}"`}."${one.at}"`; return one.type === "uuid" ? `, (SELECT uid FROM record WHERE id = ${at}) AS "c${i}"` : one.type === "price" ? `, ${at} AS "c${i}", ${shares(one) ? `"${one.table}".currency` : `${at.slice(0, -1)}_in"`} AS "i${i}"` : `, ${at} AS "c${i}"` }).join("")} FROM "${own}" t JOIN record r ON r.id = t.id${others.map((one) => ` LEFT JOIN "${one}" ON "${one}".id = t.id`).join("")}`)
-  for (const row of rows.iterate()) {
+  const back = now.query<Record<string, unknown>, []>(`SELECT r.uid AS "uid of it"${all.map((one, i) => { const at = `${one.table === own ? "t" : `"${one.table}"`}."${one.at}"`; return one.type === "uuid" ? `, (SELECT uid FROM record WHERE id = ${at}) AS "c${i}"` : one.type === "price" ? `, ${at} AS "c${i}", ${shares(one) ? `"${one.table}".currency` : `${at.slice(0, -1)}_in"`} AS "i${i}"` : `, ${at} AS "c${i}"` }).join("")} FROM "${own}" t JOIN record r ON r.id = t.id${others.map((one) => ` LEFT JOIN "${one}" ON "${one}".id = t.id`).join("")}`)
+  for (const row of back.iterate()) {
     const state = states.get(row["uid of it"] as string)
-    if (!state && bare.some((one) => one.letter === row["uid of it"])) continue
-    if (!state) { wrong.push(`${kind} ${row["uid of it"]} is here and not there`); continue }
+    if (!state) { if (!bare.some((one) => one.letter === row["uid of it"])) wrong.push(`${kind} ${row["uid of it"]} is here and not there`); continue }
     all.forEach((one, i) => {
-      const has = row[`c${i}`] === "[]" ? null : row[`c${i}`], is: Json = has === null ? null : one.holds?.type === "secret" ? true : one.type === "bool" ? has === 1 : one.type === "price" ? { amount: Number(has) / 100, currency: String(row[`i${i}`]) } : /json|^_/.test(one.type) ? JSON.parse(String(has)) : /numeric|int/.test(one.type) ? Number(has) : String(has)
-      const was = /^_|^json/.test(one.type) && Array.isArray(state[one.column]) && !(state[one.column] as Json[]).length ? null : state[one.column]
-      if (!same(is, was)) wrong.push(`${kind}.${one.column} of ${row["uid of it"]}: ${JSON.stringify(was)?.slice(0, 80)} there and ${JSON.stringify(is).slice(0, 80)} here`)
+      const has = row[`c${i}`], is = has === null || has === undefined ? shown(null, one) : one.type === "price" ? { amount: Number(has) / 100, currency: String(row[`i${i}`]) } : shown(String(has), one)
+      if (!same(is, state[one.column])) wrong.push(`${kind}.${one.column} of ${row["uid of it"]}: ${JSON.stringify(state[one.column])?.slice(0, 80)} there and ${JSON.stringify(is)?.slice(0, 80)} here`)
     })
   }
 }
 // History as the new program tells it: what came instead of something is what the next line has, or what stands there now.
 {
   const lines = new Map<string, { id: number; was: string | null; at: string; by: string | null; via: string | null; why: string | null; call: string | null }[]>()
-  for (const one of now.query<any, []>("SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, coalesce(f.uid, a.uid) AS call FROM change c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id").iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
+  for (const one of now.query<any, []>(`SELECT c.id, r.uid, c.was, a.at, b.uid AS by, a.via, a.why, coalesce(f.uid, a.uid) AS call FROM (SELECT id, act, record, was FROM change${bits ? " UNION ALL SELECT id, made, id, NULL FROM record" : ""}) c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act LEFT JOIN act f ON f.id = a.call LEFT JOIN record b ON b.id = a.by ORDER BY c.id`).iterate()) lines.set(one.uid, [...(lines.get(one.uid) ?? []), one])
   let last = 0
   for (const it of records.values()) {
-    const state = { ...(states.get(it.uid) ?? {}) }, types = fields.get(it.kind)!, type = (name: string) => (name === "trashed_at" ? "time" : (types.get(name)?.type ?? "text")), tell = (name: string, value: Json) => told(value, type(name))
+    const state = { ...(states.get(it.uid) ?? {}) }, tell = telling(it)
     for (const name of Object.keys(state)) state[name] = tell(name, state[name])
     const mine = (lines.get(it.uid) ?? []).toReversed(), theirs = it.lines.toReversed()
     let i = 0
@@ -370,7 +423,8 @@ for (const [kind, all] of plan) {
   step(`${last} lines of history told again${wrong.length ? "" : ", and the same"}`)
 }
 for (const [uid] of erased) if (!records.has(uid) && !now.query("SELECT 1 FROM erased WHERE uid = ?").get(uid)) wrong.push(`${uid} was erased, and nothing says so here`)
-now.run("PRAGMA optimize"); now.run("ANALYZE"); now.run("VACUUM"); now.close(); await old.close()
+// No ANALYZE: where a column is empty in all rows SQLite would think its index worthless.
+now.run("VACUUM"); now.close(); await old.close()
 step(`the file has ${(Bun.file(to).size / 1048576).toFixed(1)} MB`)
 for (const [path, why] of nowhere) if (process.argv.includes("--why")) console.log(`   left there: ${path}, since ${why}`)
 if (rounded.length) console.log(`Not to the last digit, ${rounded.length} times: ${rounded.slice(0, 10).join("; ")}`)
