@@ -1,0 +1,54 @@
+/// How the database is laid out stands in `server/layout.sql`, as a new company gets it. The book makes it, so nobody writes there by hand: this test does, and fails
+/// when it was another one before. So a table or an index that comes or goes is seen in the change that brings it.
+namespace scope
+
+@derive(std.Json, Row)
+priv struct Laid { table: str, words: Option<str>, sql: str }
+
+/// Every table with its views and indexes behind it, first the floor and then what the book has made, by name.
+priv fn laid_out() -> str needs { Db } fails { Refusal } {
+    let out = "-- How a new company's database is laid out. `server/base/layout_tests.blood` writes this down: do not change it by hand.\n"
+    let before = ""
+    for one in rows<Laid>(sql"""
+        SELECT t.name AS "table", k.words, m.sql FROM (
+            SELECT name, sql, type, CASE type WHEN 'view' THEN coalesce((SELECT x.name FROM sqlite_master x WHERE x.name = m.name || '_all'), m.name) ELSE tbl_name END AS of FROM sqlite_master m WHERE sql IS NOT NULL) m
+          JOIN (SELECT m.name, m.rowid AS nr, (SELECT k.name FROM kind_all k WHERE m.name = k.name OR instr(m.name, k.name || '_') = 1 ORDER BY length(k.name) DESC LIMIT 1) AS kind FROM sqlite_master m WHERE m.type IN ('table', 'view')) t ON t.name = m.of
+          LEFT JOIN kind_all k ON t.name = k.name || '_all'
+        WHERE t.name NOT GLOB 'sqlite_*' AND t.name NOT GLOB 'word_*' AND t.name NOT GLOB 'search_*'
+        ORDER BY t.name IN ('act', 'record', 'change', 'erased', 'answer', 'job', 'part', 'word', 'search', 'once', 'naming') DESC, CASE WHEN t.kind IS NULL THEN t.name ELSE t.kind END, t.name NOT GLOB '*_all', t.name, m.type = 'index', m.type = 'view', m.name
+        """)? {
+        if one.table != before { out.push("\n"); if one.words is .Some(words) { out.push("-- $words\n") } }
+        before = one.table.clone()
+        out.push(in_lines(one.sql))
+        out.push(";\n")
+    }
+    out
+}
+
+/// A table with each of its columns on a line of its own. All else is short.
+priv fn in_lines(text: str) -> str {
+    if !text.starts_with("CREATE TABLE") { return text.clone() }
+    let (out, depth, from): (str, i64, u64) = ("", 0, 0)
+    for i in 0..text.len() {
+        match text.byte(i) {
+            '(' => { depth += 1; if depth == 1 { out.push(text[from..i + 1]); out.push("\n  "); from = i + 1 } },
+            ')' => { depth -= 1; if depth == 0 { out.push(text[from..i]); out.push("\n"); from = i } },
+            ',' if depth == 1 => { out.push(text[from..i + 1]); out.push("\n  "); from = i + 2 },
+            _ => (),
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+test "a new company's database is laid out as server/layout.sql says" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (now, place) = (laid_out()?, "server/layout.sql")
+            let before = if std.sys.Fs.exists(place)? { std.sys.Fs.read_text(place)? } else { "" }
+            if now == before { return }
+            std.sys.write_text(place, now)?
+            std.test.assert_msg(false, "The database is laid out in another way than server/layout.sql said. It is written there now: look at the difference, and let it go along with the change.")
+        }
+    }
+}
