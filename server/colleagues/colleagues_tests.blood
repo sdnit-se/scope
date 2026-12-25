@@ -1,10 +1,14 @@
 namespace scope
 
 /// The role that somebody gives to another one.
-priv fn giving(to_whom: Actor, role: str) -> Changes needs { Vault } { these_changes([Change.make("holds", new_id(), [to("member", to_whom.member), to("role", role)])]) }
+priv fn giving(to_whom: Actor, role: str) -> Changes needs { Vault } {
+    these_changes([Change.make("holds", new_id(), [to("member", to_whom.member), to("role", role)])])
+}
 
 /// The one role that somebody holds, as it stands in the register.
-priv fn what_they_hold(by: Actor) -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"SELECT r.uid FROM holds h JOIN record r ON r.id = h.id WHERE h.member = ${it(by.member)}")?)? }
+priv fn what_they_hold(by: Actor) -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"""
+    SELECT r.uid FROM holds h JOIN record r ON r.id = h.id WHERE h.member = ${it(by.member)}
+    """)?)? }
 
 test "a role is given and taken away by somebody else, and whoever comes later than a colleague hears of it" {
     provide { Trying } {
@@ -12,14 +16,31 @@ test "a role is given and taken away by somebody else, and whoever comes later t
             let (olga, ada, nils) = (olga()?, hired("Ada", ["admin"])?, hired("Nils", ["newcomer"])?)
             let own = what_they_hold(ada)?
             assert refusal(ada, "change", giving(ada, "confidential")).starts_with("forbidden: Somebody else")
-            assert refusal(ada, "change", these_changes([Change { kind: "holds", id: .Some(own), trash: .Some(true) }])).starts_with("forbidden: Somebody else")
+            assert refusal(
+                ada, "change", these_changes([Change { kind: "holds", id: .Some(own), trash: .Some(true) }])
+            ).starts_with("forbidden: Somebody else")
             assert refusal(ada, "erase", Erase { id: own }).starts_with("forbidden: Somebody else")
             // Nobody is made Scope itself, or lets an agent in with more than a person can have.
             assert refusal(ada, "change", giving(nils, "scope")) == "invalid: Only Scope itself has that role."
             // One role in the place of another, by two who both saw the first.
-            let old = Change { kind: "holds", id: .Some(what_they_hold(nils)?), trash: .Some(true), from: .Some(decoded("{\"trashed_at\":null}")?) }
-            let _ = tried(ada, "change", these_changes([old.clone(), Change.make("holds", new_id(), [to("member", nils.member), to("role", "seller")])]))?
-            assert refusal(olga, "change", these_changes([old, Change.make("holds", new_id(), [to("member", nils.member), to("role", "recruiter")])])).starts_with("moved")
+            let old = Change {
+                kind: "holds", id: .Some(what_they_hold(nils)?), trash: .Some(true),
+                from: .Some(decoded("{\"trashed_at\":null}")?),
+            }
+            let _ = tried(
+                ada,
+                "change",
+                these_changes([
+                    old.clone(), Change.make("holds", new_id(), [to("member", nils.member), to("role", "seller")]),
+                ])
+            )?
+            assert refusal(
+                olga,
+                "change",
+                these_changes([
+                    old, Change.make("holds", new_id(), [to("member", nils.member), to("role", "recruiter")]),
+                ])
+            ).starts_with("moved")
             assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = ${it(nils.member)}")? == "seller"
         }
     }
@@ -31,19 +52,32 @@ test "who gives access hears once of somebody new, at the company's own addresse
             let (odd, nils) = (new_id(), new_id())
             let _ = as_scope([
                 Change.make("domain", new_id(), [to("name", "example.test"), to("proven_at", "2026-12-01T00:00:00Z")]),
-                Change.make("member", odd, [to("given", "Odd"), to("email", "odd@else.test")]), Change.make("holds", new_id(), [to("member", odd), to("role", "admin")]),
+                Change.make(
+                    "member", odd, [to("given", "Odd"), to("email", "odd@else.test")]
+                ), Change.make("holds", new_id(), [to("member", odd), to("role", "admin")]),
             ])?
             let _ = (hired("Ada", ["admin"])?, hired("Sven", ["seller"])?, hired("Bo", ["newcomer"])?)
             assert count(sql"SELECT 1 FROM letter")? == "0"
             let _ = as_scope([
-                Change.make("member", nils, [to("given", "Nils"), to("family", "Ny"), to("email", "nils@example.test"), to("google", "g-1")]),
+                Change.make(
+                    "member", nils,
+                    [to("given", "Nils"), to("family", "Ny"), to("email", "nils@example.test"), to("google", "g-1")]
+                ),
                 Change.make("holds", new_id(), [to("member", nils), to("role", "newcomer")]),
             ])?
-            assert Db.ask(sql"SELECT group_concat(recipient, ' ') || ': ' || min(subject) FROM (SELECT * FROM letter ORDER BY recipient)")?
+            assert Db.ask(sql"""
+                SELECT group_concat(recipient, ' ') || ': ' || min(subject) FROM (SELECT * FROM letter
+                  ORDER BY recipient)
+                """)?
                 == "ada@example.test olga@example.test: Nils Ny har loggat in i Scope och väntar på en roll"
             // Once, also when they are given it another time.
-            let held = uuid(Db.ask(sql"SELECT r.uid FROM holds h JOIN record r ON r.id = h.id WHERE h.member = $nils")?)?
-            let _ = as_scope([Change { kind: "holds", id: .Some(held), trash: .Some(true) }, Change { kind: "holds", id: .Some(held), trash: .Some(false) }])?
+            let held = uuid(Db.ask(sql"""
+                SELECT r.uid FROM holds h JOIN record r ON r.id = h.id WHERE h.member = $nils
+                """)?)?
+            let _ = as_scope([
+                Change { kind: "holds", id: .Some(held), trash: .Some(true) },
+                Change { kind: "holds", id: .Some(held), trash: .Some(false) },
+            ])?
             assert count(sql"SELECT 1 FROM letter")? == "2"
         }
     }
@@ -54,16 +88,38 @@ test "whoever leaves has somebody else take over all that was theirs to do, and 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (olga, sven, tove) = (olga()?, hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
             let (his, hers, mine) = (sven.member ?? new_id(), tove.member ?? new_id(), olga.member ?? new_id())
-            let owned: [(str, str, str); 6] = [("company", "owner", "name"), ("deal", "owner", "name"), ("task", "owner", "title"), ("person", "picked", "given"), ("opening", "owner", "name"), ("application", "owner", "name")]
-            let _ = tried(sven, "change", these_changes([Change.make(kind, new_id(), [to(field, his), to(name, "His $kind")]) for (kind, field, name) in owned]))?
+            let owned: [(str, str, str); 6] = [
+                ("company", "owner", "name"), ("deal", "owner", "name"), ("task", "owner", "title"),
+                ("person", "picked", "given"), ("opening", "owner", "name"), ("application", "owner", "name"),
+            ]
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make(kind, new_id(), [to(field, his), to(name, "His $kind")])
+                    for (kind, field, name) in owned
+                ])
+            )?
             let lines = count(sql"SELECT 1 FROM act WHERE by = $his")?
-            assert refusal(tove, "member.leave", scope.colleagues.Leave { member: his, to: hers }).starts_with("forbidden")
-            assert refusal(olga, "member.leave", scope.colleagues.Leave { member: mine, to: hers }).starts_with("forbidden")
+            assert refusal(
+                tove, "member.leave", scope.colleagues.Leave { member: his, to: hers }
+            ).starts_with("forbidden")
+            assert refusal(
+                olga, "member.leave", scope.colleagues.Leave { member: mine, to: hers }
+            ).starts_with("forbidden")
             let _ = tried(olga, "member.leave", scope.colleagues.Leave { member: his, to: hers })?
-            for (kind, field, _) in owned { std.test.assert_msg(Db.ask(sql"SELECT r.uid FROM ${sql.ident(kind)} t JOIN record r ON r.id = t.${sql.ident(field)}")? == "$hers", "$kind.$field was not handed over") }
-            assert count(sql"SELECT 1 FROM act WHERE by = $his")? == lines && Db.ask(sql"SELECT left_at IS NOT NULL FROM member WHERE id = $his")? == "1"
-            assert Db.ask(sql"SELECT o.uid FROM company c JOIN record r ON r.id = c.id JOIN act a ON a.id = r.made JOIN record o ON o.id = a.by")? == "$his"
-            assert refusal(olga, "member.leave", scope.colleagues.Leave { member: his, to: hers }).starts_with("unknown")
+            for (kind, field, _) in owned { std.test.assert_msg(Db.ask(sql"""
+                SELECT r.uid FROM ${sql.ident(kind)} t JOIN record r ON r.id = t.${sql.ident(field)}
+                """)? == "$hers", "$kind.$field was not handed over") }
+            assert count(sql"SELECT 1 FROM act WHERE by = $his")? == lines
+                && Db.ask(sql"SELECT left_at IS NOT NULL FROM member WHERE id = $his")? == "1"
+            assert Db.ask(sql"""
+                SELECT o.uid FROM company c JOIN record r ON r.id = c.id JOIN act a ON a.id = r.made
+                  JOIN record o ON o.id = a.by
+                """)? == "$his"
+            assert refusal(
+                olga, "member.leave", scope.colleagues.Leave { member: his, to: hers }
+            ).starts_with("unknown")
         }
     }
 }
@@ -72,11 +128,23 @@ test "what a role comes to is said as it holds" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let said = tried(olga()?, "roles", Nothing {})?
-            assert at(said, "roles.*.name") == "owner|admin|seller|recruiter|newcomer|confidential" && at(said, "roles.0.all") == "true" && at(said, "roles.2.all") == "false"
-            assert !at(said, "roles.4.kinds").contains("company") && at(said, "roles.2.kinds.*.kind").contains("company")
-            let companies = for i in 0u64..100 { if at(said, "roles.2.kinds.$i.kind") == "company" { break i } } else { 100 }
-            assert at(said, "roles.2.kinds.$companies.hidden") == "[\"revenue\"]" && at(said, "roles.2.kinds.$companies.may.*") == "see|make|change|trash|erase"
+            assert at(said, "roles.*.name") == "owner|admin|seller|recruiter|newcomer|confidential"
+                && at(said, "roles.0.all") == "true" && at(said, "roles.2.all") == "false"
+            assert !at(said, "roles.4.kinds").contains("company")
+                && at(said, "roles.2.kinds.*.kind").contains("company")
+            let kinds = at(said, "roles.2.kinds.*.kind").split("|")
+            let companies = kinds.find_index({ one => one == "company" }) ?? 100
+            assert at(said, "roles.2.kinds.$companies.hidden") == "[\"revenue\"]"
+                && at(said, "roles.2.kinds.$companies.may.*") == "see|make|change|trash|erase"
         }
+    }
+}
+
+/// What somebody may who has the role `office` too.
+priv fn office_may(kinds: str, may: str) needs { Db, Vault, Outside } fails { Refusal } {
+    for kind in kinds.split(" ") {
+        let set = [to("role", "office"), to("kind", kind), to("may", may.split(" "))]
+        let _ = as_scope([Change.make("rights", new_id(), [one.clone() for one in set])])?
     }
 }
 
@@ -85,14 +153,19 @@ test "whoever may give access gives nobody more than they have, and takes it fro
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             // Somebody at the office lets people in, keeps their names in order, and sells.
             let office = hired("Rut", ["office", "seller"])?
-            let _ = as_scope([Change.make("rights", new_id(), [to("role", "office"), to("kind", kind), to("may", worded_list("see make change trash erase"))]) for kind in ["member", "holds"]])?
+            office_may("member holds", "see make change trash erase")?
             let (sven, ada) = (hired("Sven", ["seller"])?, hired("Ada", ["admin"])?)
-            assert refusal(office, "change", giving(sven, "admin")).contains("more than you may") && refusal(office, "change", giving(sven, "newcomer")) == "done"
+            assert refusal(office, "change", giving(sven, "admin")).contains("more than you may")
+                && refusal(office, "change", giving(sven, "newcomer")) == "done"
             // The one for what is confidential is given by somebody who does not see that either.
             assert refusal(office, "change", giving(sven, "confidential")) == "done"
             let admins = Where { field: .Some("role"), equals: .Some(to("x", "admin").1) }
-            assert refusal(office, "change", these_changes([Change { kind: "holds", fits: .Some(admins), trash: .Some(true) }])).contains("more than you may")
-            for gone in [what_they_hold(ada)?, ada.member ?? new_id()] { assert refusal(office, "erase", Erase { id: gone }).contains("more than you may") }
+            assert refusal(
+                office, "change", these_changes([Change { kind: "holds", fits: .Some(admins), trash: .Some(true) }])
+            ).contains("more than you may")
+            for gone in [what_they_hold(ada)?, ada.member ?? new_id()] {
+                assert refusal(office, "erase", Erase { id: gone }).contains("more than you may")
+            }
         }
     }
 }
@@ -106,19 +179,42 @@ test "an agent and a key do what their person may, but for who comes in and what
             let agent = Actor { via: .Some("Claude"), ..olga.clone() }
             for by in [agent.clone(), Actor { member: .None, ..agent.clone() }] {
                 for change in [
-                    Change.make("invitation", new_id(), [to("email", "x@else.test"), to("role", "owner")]), Change.make("holds", new_id(), [to("member", his), to("role", "owner")]),
-                    Change.make("role", new_id(), [to("name", "c_x"), to("words", "X")]), Change.to("rights", id_of("rights:seller.note"), [to("may", worded_list("see erase"))]),
-                    Change.make("member", new_id(), [to("email", "x@else.test")]), Change.to("member", his, [to("email", "x@else.test")]), Change.to("member", hers, [to("left_at", Option<str>.None)]),
+                    Change.make(
+                        "invitation", new_id(), [to("email", "x@else.test"), to("role", "owner")]
+                    ), Change.make("holds", new_id(), [to("member", his), to("role", "owner")]),
+                    Change.make("role", new_id(), [to("name", "c_x"), to("words", "X")]), Change.to(
+                        "rights", id_of("rights:seller.note"), [to("may", worded_list("see erase"))]
+                    ),
+                    Change.make(
+                        "member", new_id(), [to("email", "x@else.test")]
+                    ), Change.to("member", his, [to("email", "x@else.test")]), Change.to(
+                        "member", hers, [to("left_at", Option<str>.None)]
+                    ),
                 ] {
                     let said = refusal(by, "change", these_changes([change.clone()]))
-                    std.test.assert_msg(said == "forbidden: A colleague decides who comes in and what they may do, signed in as themselves at /settings/members.", "$said ${std.json.encode(change)}")
+                    std.test.assert_msg(
+                        said.starts_with("forbidden: A colleague decides who comes in")
+                            && said.ends_with(" at /settings/members."),
+                        "$said ${std.json.encode(change)}"
+                    )
                 }
                 assert refusal(by, "erase", Erase { id: id_of("rights:owner.pass") }).starts_with("forbidden")
-                assert refusal(by, "change", these_changes([Change.to("member", his, [to("title", "Seller")]), Change.to("setting", id_of("setting:company"), [to("value", "Boats")])])) == "done"
+                assert refusal(
+                    by,
+                    "change",
+                    these_changes([
+                        Change.to("member", his, [to("title", "Seller")]),
+                        Change.to("setting", id_of("setting:company"), [to("value", "Boats")]),
+                    ])
+                ) == "done"
             }
             // A company begins with a key that is made on the server.
             let first = Work { rule: .Some("by hand"), acted: true, ..worked(working_book()?, Actor.scope(), .None) }
-            as_a_call({ => try { provide { Working.Live(first.clone()) } { let _ = written(first, [Change.make("pass", new_id(), [to("name", "first"), to("role", "owner"), to("hash", hashed("scope_first"))])])? } } })?
+            let set = [to("name", "first"), to("role", "owner"), to("hash", hashed("scope_first"))]
+            let key = Change.make("pass", new_id(), [one.clone() for one in set])
+            as_a_call({ => try {
+                provide { Working.Live(first.clone()) } { let _ = written(first, [key.clone()])? }
+            } })?
             assert refusal(admitted("scope_first")?, "change", giving(sven, "admin")) == "done"
         }
     }

@@ -32,19 +32,29 @@ pub fn Actor.lesser(a: Actor) -> Option<str> {
 }
 
 /// So many days before a moment.
-priv fn sooner(now: str, days: u64) -> str { start_of("UTC", now, "now", "-$days days") }
+priv fn sooner(now: str, days: u64) -> str { moment_after(now, "-$days days") }
 
 /// Which zone a colleague `m` is in, or else the company.
-priv const ZONE: str = "coalesce(m.zone, (SELECT value ->> '$' FROM setting WHERE name = 'zone'), 'UTC')"
+priv const ZONE: str = "coalesce(m.zone, (SELECT value ->> '$' FROM setting WHERE lower(name) = 'zone'), 'UTC')"
 priv const ROLES: str = "(SELECT json_group_array(role) FROM holds h WHERE h.member = m.id)"
 
+/// When a way in `p` was last used, or else when it was made.
+pub const LAST_USED: str = """
+    coalesce((SELECT u.at FROM pass_used u WHERE u.id = p.id), (SELECT a.at FROM record r JOIN act a ON a.id = r.made WHERE r.id = p.id))
+    """
+
+/// Whether a way in `p` of a colleague opens something at this moment. One that has not been used for a month does not, and neither does an agent's after two.
+pub fn opens_at(moment: str) -> sql.Query {
+    sql"(p.ends_at IS NULL OR p.ends_at > $moment) AND ${sql.frag(LAST_USED)} > iif(p.name IS NULL, ${sooner(moment, 30)}, ${sooner(moment, 60)})"
+}
+
 /// A session is only its hash here, so a copy of the database lets nobody in.
-priv fn hashed(token: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash(token)) }
+pub fn hashed(token: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash(token)) }
 
 priv fn admitted(token: str) -> Actor needs { Db, Vault } fails { Refusal } {
     let by = let_in(hashed(token))?
     // One of a colleague that has not been used for a month opens nothing any more, so that is written down, though not at each call.
-    let _ = Db.ask(sql"INSERT INTO pass_used (id, at) SELECT p.id, :now FROM pass p WHERE p.hash = ${by.pass} ON CONFLICT (id) DO UPDATE SET at = excluded.at WHERE at < ${start_of("UTC", Db.now(), "now", "-5 minutes")}")?
+    let _ = Db.ask(sql"INSERT INTO pass_used (id, at) SELECT p.id, :now FROM pass p WHERE lower(p.hash) = ${by.pass} ON CONFLICT (id) DO UPDATE SET at = excluded.at WHERE at < ${start_of("UTC", Db.now(), "now", "-5 minutes")}")?
     by
 }
 
@@ -58,8 +68,7 @@ priv fn let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
     let found: Option<LetIn> = first(sql"""
         SELECT p.member, p.name AS via, iif(p.member IS NULL, json_array(p.role), ${sql.frag(ROLES)}) AS roles, iif(p.member IS NOT NULL, p.role, NULL) AS narrow, ${sql.frag(ZONE)} AS zone, p.hash AS pass
         FROM pass p LEFT JOIN member m ON m.id = p.member
-        WHERE p.hash = $hash AND (p.ends_at IS NULL OR p.ends_at > $now) AND (p.member IS NULL OR m.id IS NOT NULL AND m.left_at IS NULL
-          AND coalesce((SELECT u.at FROM pass_used u WHERE u.id = p.id), (SELECT a.at FROM record r JOIN act a ON a.id = r.made WHERE r.id = p.id)) > iif(p.name IS NULL, ${sooner(now, 30)}, ${sooner(now, 60)}))
+        WHERE lower(p.hash) = $hash AND iif(p.member IS NULL, p.ends_at IS NULL OR p.ends_at > $now, m.id IS NOT NULL AND m.left_at IS NULL AND ${opens_at(now)})
         """)?
     Actor.from(found ?? fail Refusal.new(.SignedOut, "You are signed out. Sign in to Scope again."))
 }

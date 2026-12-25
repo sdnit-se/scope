@@ -1,6 +1,6 @@
-/// Who works here and what they may see. The kinds `member`, `role`, `rights` and `holds` are in `base/ground.blood`, since nothing
-/// can be asked without them. What a role may do with the records of an area stands in that area, and once more in its `rights.txt`, which
-/// `base/rights_tests.blood` holds against what is so.
+/// Who works here and what they may see. The kinds `member`, `role`, `rights` and `holds` are in `base/ground.blood`,
+/// since nothing can be asked without them. What a role may do with the records of an area stands in that area, and
+/// once more in its `rights.txt`, which `base/rights_tests.blood` holds against what is so.
 namespace scope.colleagues
 
 pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
@@ -10,30 +10,36 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.role("recruiter", "Recruiter", false)
     // Whoever has just come in, until somebody has given them a role that sees something.
     b.role("newcomer", "Newcomer", false)
-    // Given to people by name, beside their other role. The star of `owner` and `admin` covers operations too, so one that is for this
-    // role alone asks whether the caller holds it.
+    // Given to people by name, beside their other role. The star of `owner` and `admin` covers operations too, so one
+    // that is for this role alone asks whether the caller holds it.
     b.role("confidential", "Confidential recruitment", false)
     for role in ["owner", "admin"] { b.right(role, "*", "see make change trash erase do", opens: "*") }
     for role in ["seller", "recruiter"] { b.right(role, "member", "see") }
 
-    b.rule("a-colleague-decides-who-comes-in", ["holds", "role", "rights", "invitation", "member"], [], by_hand, checks: true)?
+    b.rule(
+        "a-colleague-decides-who-comes-in", ["holds", "role", "rights", "invitation", "member"], [], by_hand,
+        checks: true
+    )?
     b.rule("nobody-changes-their-own-role", ["holds"], [], not_ones_own, checks: true)?
     b.rule("who-gives-access-hears-of-a-newcomer", ["holds"], ["role"], newcomer_told)?
     b.reads("roles", "What each role may see and have done, with everything counted together.", roles, open: .Granted)?
-    b.writes("member.leave",
-        "Has a colleague leave: they are signed out for good, somebody else takes over all that was theirs to do, and history keeps their name.",
+    let they = "they are signed out for good, somebody else takes over all that was theirs to do"
+    b.writes("member.leave", "Has a colleague leave: $they, and history keeps their name.",
         leave, open: .Granted, untried: "It takes somebody who sees every field with a colleague in it.")?
 }
 
-/// Whether a role may do or see something that whoever asks may not. They give it to nobody, or they could come in with it themselves. The one
-/// for what is confidential is given by name, by whoever gives roles and does not see that either.
+/// Whether a role may do or see something that whoever asks may not. They give it to nobody, or they could come in with
+/// it themselves. The one for what is confidential is given by name, by whoever gives roles and does not see that
+/// either.
 pub fn opens_more(role: str) -> bool needs { scope.Records } fails { scope.Refusal } {
     if role == "confidential" { return false }
     let mine = scope.Records.sights(scope.Records.by())?
     for theirs in scope.Records.sights(with_role([role.clone()]))? {
         if !mine.any({ one => one.covers(theirs) }) { return true }
     }
-    let does: Vec<Named> = scope.known(sql"SELECT kind AS name FROM rights WHERE role = $role AND ${scope.holds(sql"may", "do")}")?
+    let does: Vec<Named> = scope.known(
+        sql"SELECT kind AS name FROM rights WHERE role = $role AND ${scope.holds(sql"may", "do")}"
+    )?
     does.any { one => !scope.Records.may(one.name) }
 }
 
@@ -43,22 +49,28 @@ priv fn with_role(roles: Vec<str>) -> scope.Actor { scope.Actor { roles: roles.c
 @derive(std.Json, scope.Row)
 priv struct Named { name: str }
 
-/// Who may come in and what they may do is what outlasts the agent or the key that had changed it, and an agent reads what strangers write. So a
-/// colleague does it on the screen. A key that was made on the server itself may, since a company begins with one.
+/// Who may come in and what they may do is what outlasts the agent or the key that had changed it, and an agent reads
+/// what strangers write. So a colleague does it on the screen. A key that was made on the server itself may, since a
+/// company begins with one.
 priv fn by_hand(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
-    if by.in_person() || by.roles.contains("scope") || !lines.any({ line => line.rule.is_none() && lets_in(line) }) { return }
+    if by.in_person() || by.roles.contains("scope") || !lines.any({ line => line.rule.is_none() && lets_in(line) }) {
+        return
+    }
     let first: Vec<scope.One> = scope.known(sql"""
-        SELECT p.id FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made WHERE p.hash = ${by.pass} AND p.member IS NULL AND a.why = 'by hand'
+        SELECT p.id FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made
+          WHERE lower(p.hash) = ${by.pass} AND p.member IS NULL AND a.why = 'by hand'
         """)?
     if !first.is_empty() { return }
-    let why = "A colleague decides who comes in and what they may do, signed in as themselves at ${scope.Records.address()}/settings/members."
+    let there = "${scope.Records.address()}/settings/members"
+    let why = "A colleague decides who comes in and what they may do, signed in as themselves at $there."
     fail scope.Refusal.new(.Forbidden, why)
 }
 
 /// Of a colleague only the address does, by which they sign in, and that they are back.
 priv fn lets_in(line: scope.Done) -> bool {
-    line.kind != "member" || line.touched("email") || ["left_at", "trashed_at"].any { field => line.touched(field) && line.value(field).is_empty() }
+    line.kind != "member" || line.touched("email")
+        || ["left_at", "trashed_at"].any { field => line.touched(field) && line.value(field).is_empty() }
 }
 
 @derive(std.Json, scope.Row)
@@ -70,12 +82,16 @@ priv fn not_ones_own(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
         if line.rule.is_some() { continue }
         let there: Option<Held> = scope.known_one(sql"SELECT member, role FROM holds_all WHERE id = ${line.record}")?
         // One that was erased stands in the line alone.
-        let held = there ?? Held { member: scope.Id.parse(line.before("member")) ?? continue, role: line.before("role") }
+        let held = there ?? Held {
+            member: scope.Id.parse(line.before("member")) ?? continue, role: line.before("role"),
+        }
         // Whoever had one would be Scope itself, and pass by all that is checked.
         let its_own: Vec<Named> = scope.known(sql"SELECT name FROM role_all WHERE name = ${held.role} AND program")?
         if !its_own.is_empty() { fail scope.Refusal.on("role", "Only Scope itself has that role.") }
         if scope.Records.by().member == .Some(held.member) {
-            fail scope.Refusal.new(.Forbidden, "Somebody else changes your roles, so that you cannot lock yourself out.")
+            fail scope.Refusal.new(
+                .Forbidden, "Somebody else changes your roles, so that you cannot lock yourself out."
+            )
         }
         if opens_more(held.role)? { fail scope.Refusal.on("role", MORE) }
     }
@@ -91,13 +107,14 @@ priv struct Newcomer { id: scope.Id, name: Option<str>, given: Option<str>, emai
 @derive(std.Json, scope.Row)
 priv struct Giver { id: scope.Id, email: str, swedish: bool, roles: Vec<str> }
 
-/// Everybody who may give access gets one letter when somebody new has come in by themselves, at the company's own addresses only: it names a
-/// person. Those who were asked in have a role already.
+/// Everybody who may give access gets one letter when somebody new has come in by themselves, at the company's own
+/// addresses only: it names a person. Those who were asked in have a role already.
 priv fn newcomer_told(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     for line in lines {
         if !line.is_new() || line.value("role") != "newcomer" { continue }
         let found: Option<Newcomer> = scope.known_one(sql"""
-            SELECT m.id, r.name, m.given, m.email, a.at FROM holds h JOIN member m ON m.id = h.member JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made
+            SELECT m.id, r.name, m.given, m.email, a.at FROM holds h JOIN member m ON m.id = h.member
+              JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made
             WHERE h.id = ${line.record} AND m.google IS NOT NULL
             """)?
         let .Some(one) = found else { continue }
@@ -109,33 +126,57 @@ priv fn newcomer_told(lines: Vec<scope.Done>) needs { scope.Records } fails { sc
 /// Those who may give access and have an address at one of the company's domains.
 priv fn givers() -> Vec<Giver> needs { scope.Records } fails { scope.Refusal } {
     let all: Vec<Giver> = scope.known(sql"""
-        SELECT m.id, m.email, coalesce(m.language, 'sv') LIKE 'sv%' AS swedish, (SELECT json_group_array(h.role) FROM holds h WHERE h.member = m.id) AS roles FROM member m
-        WHERE m.left_at IS NULL AND EXISTS (SELECT 1 FROM domain d WHERE d.proven_at IS NOT NULL AND lower(d.name) = lower(substr(m.email, instr(m.email, '@') + 1)))
+        SELECT m.id, m.email, coalesce(m.language, 'sv') LIKE 'sv%' AS swedish, (SELECT json_group_array(h.role)
+          FROM holds h WHERE h.member = m.id) AS roles FROM member m
+        WHERE m.left_at IS NULL AND EXISTS (SELECT 1 FROM domain d WHERE d.proven_at IS NOT NULL
+          AND lower(d.name) = substr(m.email, instr(m.email, '@') + 1))
         ORDER BY m.email
         """)?
     let out: Vec<Giver> = []
-    for one in all { if scope.Records.sights(with_role(one.roles))?.any({ sight => sight.kind == "holds" && sight.may.contains("make") }) { out.push(one.clone()) } }
+    for one in all {
+        if scope.Records.sights(with_role(one.roles))?.any({
+            sight => sight.kind == "holds" && sight.may.contains("make")
+        }) {
+            out.push(one.clone())
+        }
+    }
     out
 }
 
 /// The letter that tells `giver` of somebody new.
-priv fn about_newcomer(one: Newcomer, giver: Giver) -> scope.letters.Letter needs { scope.Records } fails { scope.Refusal } {
+priv fn about_newcomer(
+    one: Newcomer, giver: Giver
+) -> scope.letters.Letter needs { scope.Records } fails { scope.Refusal } {
     let email = one.email.clone()
     let (name, first) = ((one.name ?? email).clone(), (one.given ?? email).clone())
     let at = scope.clock_in(scope.setting("zone") ?? "UTC", one.at)[11..16].clone()
     let link = "${scope.Records.address()}/access?person=${one.id}"
     let (subject, text) = if giver.swedish {
         ("$name har loggat in i Scope och väntar på en roll",
-            "$name ($email) loggade in i Scope för första gången kl. $at. $first ser ingenting än.\n\nVälj roll för $first:\n$link")
+            """
+            $name ($email) loggade in i Scope för första gången kl. $at. $first ser ingenting än.
+
+            Välj roll för $first:
+            $link
+            """)
     } else {
         ("$name has signed in to Scope and is waiting for a role",
-            "$name ($email) signed in to Scope for the first time at $at. $first sees nothing yet.\n\nChoose a role for $first:\n$link")
+            """
+            $name ($email) signed in to Scope for the first time at $at. $first sees nothing yet.
+
+            Choose a role for $first:
+            $link
+            """)
     }
-    scope.letters.Letter { id: told_by(one.id, giver.id)?, goes_by: "letter.send", to: giver.email.clone(), subject, text }
+    scope.letters.Letter {
+        id: told_by(one.id, giver.id)?, goes_by: "letter.send", to: giver.email.clone(), subject, text: text.trim(),
+    }
 }
 
 /// The id of that letter, so that nobody gets it twice.
-priv fn told_by(one: scope.Id, giver: scope.Id) -> scope.Id needs { scope.Records } fails { scope.Refusal } { scope.Records.id_for("newcomer:$one:$giver")? }
+priv fn told_by(one: scope.Id, giver: scope.Id) -> scope.Id needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.id_for("newcomer:$one:$giver")?
+}
 
 @derive(std.Json, scope.Row)
 priv struct When { at: Option<str> }
@@ -143,7 +184,9 @@ priv struct When { at: Option<str> }
 /// When the first of those who give access was told of somebody new.
 pub fn told_of(one: scope.Id) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
     let letters = [told_by(one, giver.id)? for giver in scope.known<scope.One>(sql"SELECT id FROM member_all")?]
-    let first: Option<When> = scope.known_one(sql"SELECT min(sent_at) AS at FROM letter WHERE id IN ${scope.these(letters)}")?
+    let first: Option<When> = scope.known_one(sql"""
+        SELECT min(sent_at) AS at FROM letter WHERE id IN ${scope.these(letters)}
+        """)?
     first?.at
 }
 
@@ -179,15 +222,21 @@ priv struct Fields { kind: str, names: Vec<str> }
 priv fn roles(_ask: scope.Nothing) -> Roles needs { scope.Records } fails { scope.Refusal } {
     let does = scope.holds(sql"may", "do")
     let all: Vec<RoleSums> = scope.known(sql"""
-        SELECT name, words, EXISTS (SELECT 1 FROM rights WHERE role = r.name AND kind = '*' AND $does) AS "all", '[]' AS kinds,
-          (SELECT json_group_array(kind) FROM (SELECT kind FROM rights WHERE role = r.name AND kind <> '*' AND $does ORDER BY kind)) AS does
+        SELECT name, words, EXISTS (SELECT 1 FROM rights WHERE role = r.name AND kind = '*'
+          AND $does) AS "all", '[]' AS kinds,
+          (SELECT json_group_array(kind) FROM (SELECT kind FROM rights WHERE role = r.name AND kind <> '*' AND $does
+            ORDER BY kind)) AS does
         FROM role r WHERE NOT program ORDER BY id
         """)?
-    let fields: Vec<Fields> = scope.known(sql"SELECT kind, json_group_array(name) AS names FROM (SELECT kind, name FROM field ORDER BY id) GROUP BY kind")?
+    let fields: Vec<Fields> = scope.known(sql"""
+        SELECT kind, json_group_array(name) AS names FROM (SELECT kind, name FROM field ORDER BY id) GROUP BY kind
+        """)?
     for role in mut all {
         for sight in scope.Records.sights(with_role([role.name.clone()]))? {
-            let of = fields.find_index { one => one.kind == sight.kind }
-            let hidden = if of is .Some(at) { [name.clone() for name in fields[at].names if !sight.sees.contains(name)] } else { [] }
+            let hidden: Vec<str> = []
+            for of in fields {
+                if of.kind == sight.kind { hidden = of.names.filter({ name => !sight.sees.contains(name) }) }
+            }
             role.kinds.push(RoleKind { kind: sight.kind.clone(), may: sight.may.clone(), hidden })
         }
     }
@@ -207,16 +256,21 @@ pub struct Leave {
 @derive(std.Json, scope.Row)
 priv struct Leads { kind: str, name: str }
 
-/// What somebody answers for goes to the other one: every field that people fill in with a colleague. What only says who did something once
-/// stays as it is, and so does what is private, such as somebody's own lists.
+/// What somebody answers for goes to the other one: every field that people fill in with a colleague. What only says
+/// who did something once stays as it is, and so does what is private, such as somebody's own lists.
 priv fn leave(ask: Leave) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
-    if scope.Records.by().member == .Some(ask.member) { fail scope.Refusal.new(.Forbidden, "Somebody else has you leave.") }
+    if scope.Records.by().member == .Some(ask.member) {
+        fail scope.Refusal.new(.Forbidden, "Somebody else has you leave.")
+    }
     if ask.member == ask.to { fail scope.Refusal.on("to", "Somebody else has to take over.") }
-    let there: Vec<scope.One> = scope.known(sql"SELECT id FROM member WHERE id IN ${scope.these([ask.member, ask.to])} AND left_at IS NULL")?
+    let there: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM member WHERE id IN ${scope.these([ask.member, ask.to])} AND left_at IS NULL
+        """)?
     if there.len() != 2 { fail scope.Refusal.new(.Unknown, "One of them does not work here.") }
     let all: Vec<Leads> = scope.known(sql"""
         SELECT f.kind, f.name FROM field f JOIN kind k ON k.name = f.kind
-        WHERE f.links = 'member' AND f.type = 'link' AND f.formula IS NULL AND NOT f.program AND NOT f.fixed AND k.mine IS NOT f.name ORDER BY f.id
+        WHERE f.links = 'member' AND f.type = 'link' AND f.formula IS NULL AND NOT f.program AND NOT f.fixed
+          AND k.mine IS NOT f.name ORDER BY f.id
         """)?
     let changes = [handed_over(one, ask) for one in all]
     changes.push(scope.Change.to("member", ask.member, [scope.to("left_at", scope.moment())]))
@@ -226,5 +280,7 @@ priv fn leave(ask: Leave) -> scope.Touched needs { scope.Records } fails { scope
 /// Every record that has the one who leaves in this field gets the other one there.
 priv fn handed_over(one: Leads, ask: Leave) -> scope.Change {
     let theirs = scope.Where { field: .Some(one.name.clone()), equals: .Some(scope.to("", ask.member).1) }
-    scope.Change { id: .None, fits: .Some(theirs), ..scope.Change.to(one.kind, ask.member, [scope.to(one.name, ask.to)]) }
+    scope.Change {
+        id: .None, fits: .Some(theirs), ..scope.Change.to(one.kind, ask.member, [scope.to(one.name, ask.to)]),
+    }
 }
