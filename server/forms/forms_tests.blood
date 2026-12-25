@@ -720,3 +720,29 @@ test "a page with an address of any length does not keep a form from being sorte
         }
     }
 }
+
+test "what may be read of a submission, and whom a visitor is known as, are the same when all that is worked out is made again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            let asa = r#"{"email":"asa@example.test","name":"Åsa","message":"Hej"}"#
+            form_sent("visit-0001", "site:contact", asa)?
+            wrote(sven, [Change.to("form", the_only("form")?, [to("sort", "application")])])?
+            form_sent("visit-0002", "site:contact", r#"{"email":"none","name":"Kim","message":"Kvastskaft"}"#)?
+            form_sent("visit-0003", "site:contact", "{}", "\"trap\":\"x\",")?
+            wrote(sven, [Change.to("form", the_only("form")?, [to("sort", "contact")])])?
+            let shown = "SELECT group_concat(concat_ws(' ', x.caught, r.name, x.said, x.page), '|' ORDER BY x.id) FROM submission_shown x JOIN record r ON r.id = x.id"
+            let before = Db.ask(sql.frag(shown))?
+            assert before.contains("Åsa") && !before.contains("Kvastskaft") && !before.contains("Kim")
+            // As it is in a company that has just come over.
+            for table in ["submission_shown", "person_email"] { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)}")? }
+            let _ = Db.ask(sql"UPDATE record SET name = NULL WHERE kind = 'submission'")?
+            let _ = as_a_call({ => try { made_anew(whole_book()?)? } })?
+            let after = Db.ask(sql.frag(shown))?
+            std.test.assert_msg(after == before, "$before\n$after")
+            // She is known again, and nobody is made a second time.
+            form_sent("visit-0004", "site:contact", asa)?
+            assert count(sql"SELECT 1 FROM person")? == "1"
+        }
+    }
+}

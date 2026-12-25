@@ -579,3 +579,22 @@ priv fn still_there(by: Actor, list: Id, people: Vec<Id>) -> Vec<Id> needs { Db,
         provide { Working.Live(w.clone()), Records.Live } { scope.audience.still_on(list, people)? }
     } })?
 }
+
+test "an address that somebody has for themselves is known by its domain, and one at a company is not taken for it" {
+    let own = "a@gmail.com A@Hotmail.SE a@live.com a@yahoo.co.uk a@outlook.com.br a@me.com a@telia.com a@proton.me"
+    let work = "a@acme.se a@mygmail.com a@gmail1.com a@mail.gmail.com a@gmail.example a@yahoo.com.test a@gmail a@telia.se"
+    for (all, private) in [(own, true), (work, false)] {
+        for email in worded_list(all) { std.test.assert_msg(scope.audience.is_private(email) == private, email) }
+    }
+}
+
+test "an address counts as the same however it is written, as it did before" {
+    provide { Libcrypto, Crypto.OpenSsl, std.sys.Random.Live } {
+        provide { Vault.Live(WORD) } {
+            // As sha256sum and PostgreSQL have it, and every yes and no from before is found by it.
+            let anna = "cf9794e832c05b7ad7a478c3441a956ef9a03be8210f3612675478a83cee7be1"
+            assert address_key("anna@acme.example") == anna && address_key(" Anna@Acme.Example ") == anna
+            assert address_key("Åsa.Öberg@Älvsjö.example") == "60d1829571d5de265aed4cc28811382f61afac3a993c95d244caebc61da50430"
+        }
+    }
+}
