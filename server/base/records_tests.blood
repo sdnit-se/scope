@@ -95,6 +95,23 @@ test "a figure names every kind that it goes by, or a page that shows it stands 
     }
 }
 
+test "the last act before a moment is found by halving, wherever it stands" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", ""), Db.Tried } {
+            say("CREATE TABLE act (id INTEGER PRIMARY KEY, at TEXT NOT NULL) STRICT;")?
+            for many in [0u64, 1, 2, 3, 100, 129] {
+                let _ = Db.ask(sql"DELETE FROM act")?
+                let _ = Db.ask(sql"WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $many) INSERT INTO act SELECT i, CAST(10000 + i * 2 AS TEXT) FROM n WHERE i <= $many")?
+                for at in 0..=many * 2 + 2 {
+                    let right = std.num.min(at / 2, many)
+                    let found = Db.ask(sql"SELECT ${acts_until("${10_000 + at}")}")?
+                    std.test.assert_msg(found == "$right", "of $many acts the last until $at is $found")
+                }
+            }
+        }
+    }
+}
+
 test "what was just made comes first where the latest changes do, and whoever made it changed it last" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

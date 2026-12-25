@@ -51,8 +51,15 @@ priv fn call_act(w: Work) -> i64 needs { Db, Working } fails { Refusal } {
     call
 }
 
-/// The last act that was over at a moment. Acts stand in the order of time, so it is found from the end, and needs no index.
-priv fn act_before(at: str) -> i64 needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT coalesce((SELECT id FROM act WHERE at <= $at ORDER BY id DESC LIMIT 1), 0)")?)? }
+/// The last act that was over at a moment, or 0: `r.changed > ${scope.acts_until(a_week_ago)}`. Acts have no gaps and stand in the order of time, so it is found by halving, in some
+/// twenty rows, and needs no index that every call would write.
+pub fn acts_until(at: str) -> sql.Query {
+    sql"""
+    (WITH RECURSIVE b (low, high) AS (SELECT 0, (SELECT coalesce(max(id), 0) + 1 FROM act) UNION ALL
+        SELECT iif(x.at <= $at, x.id, low), iif(x.at <= $at, high, x.id) FROM b JOIN act x ON x.id = (low + high) / 2 WHERE high - low > 1
+      ) SELECT max(low) FROM b)
+    """
+}
 
 /// The act that this is written in. What one hand writes in one go is one act, and when another has written in between, the first begins a new one: so whatever was written later has a
 /// higher number.
