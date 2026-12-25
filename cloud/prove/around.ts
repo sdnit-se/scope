@@ -40,7 +40,7 @@ try {
   is("a call gets there whole", asks.ok && last.size === 2 && last.method === "POST")
   is("nobody can write the lines that are ours", last.head["x-scope-takes"] === undefined && last.head["x-forwarded-for"] !== "6.6.6.6" && last.head["x-scope-call"]?.length === 36, last.head)
   is("but for the two that a website may sign with", last.head["x-scope-key"] === "site-1" && last.head["x-scope-signature"] === "t=1,v1=ab", last.head)
-  const through = async (word: string) => { await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { "x-real-ip": "203.0.113.9", "x-scope-front": word } }); return (await heard()).at(-1)!.head }
+  const through = async (word: string) => { await fetch(`${at}/do`, { method: "POST", body: "{}", headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.9", "x-scope-front": word } }); return (await heard()).at(-1)!.head }
   const told = await through(createHmac("sha256", "a word").update("scope: front").digest("hex")), made_up = await through("x".repeat(64))
   is("a server of ours that stands in front says who asks, and nobody else does", told["x-forwarded-for"] === "203.0.113.9" && made_up["x-forwarded-for"] !== "203.0.113.9" && told["x-scope-front"] === undefined, [told, made_up])
   is("and none of them goes out", ![...asks.headers.keys()].some((one) => one.startsWith("x-scope-")) && asks.headers.has("strict-transport-security"))

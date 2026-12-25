@@ -116,10 +116,14 @@ const signs = (env, what, given) => {
 }
 
 /**
- * Where somebody asks from. While another server of ours stands before this one, all of them come from there, and it says in `x-real-ip` who it was. Anybody can write such a
- * line, so it counts only with the word that both know, `./deploy NAME front`.
+ * Where somebody asks from. While another server of ours stands before this one, all of them come from there, and it says in `x-forwarded-for` who it was, last of all. (What
+ * it says in `x-real-ip` never comes here: Cloudflare writes its own in that.) Anybody can write such a line, so it counts only with the word that both know, `./deploy NAME front`.
  */
-const asks_from = (request, env) => (signs(env, "front", request.headers.get(`${OURS}front`)) && request.headers.get("x-real-ip")) || (request.headers.get("cf-connecting-ip") ?? "")
+const asks_from = (request, env) => {
+  const there = request.headers.get("cf-connecting-ip") ?? ""
+  if (!signs(env, "front", request.headers.get(`${OURS}front`))) return there
+  return (request.headers.get("x-forwarded-for") ?? "").split(",").map((one) => one.trim()).filter((one) => one && one !== there).pop() ?? there
+}
 
 /** A link that `./deploy` has made for a colleague, for as long as it says: into a new company, or for whoever has lost every other way. */
 const comes_in = async (url, env, ctx) => {
