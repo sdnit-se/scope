@@ -52,6 +52,13 @@ export class Company extends real.Company {
   async commanded(...all) { return this.counted(`command ${all[0].join(" ")}`, () => super.commanded(...all)) }
   /** Not through the meter. Whoever asks for rows gets them. */
   laid(texts) { return this.ctx.storage.transactionSync(() => texts.map((text) => this.sql.exec(text).toArray())) }
+  /** What one question costs, and how SQLite goes about it. */
+  tried(texts) {
+    return texts.map((text) => {
+      const plan = this.sql.exec(`EXPLAIN QUERY PLAN ${text}`).toArray().map((one) => one.detail), cursor = this.sql.exec(text), rows = cursor.toArray().length
+      return { rows, read: cursor.rowsRead, written: cursor.rowsWritten, plan }
+    })
+  }
 }
 
 /** R2 counts what writes and lists as one class, and what reads as another. */
@@ -61,7 +68,7 @@ export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
       const now = { bill, files, logged, alarms, begun }
-      if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT).laid(await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
+      if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).searchParams.has("tried") ? "tried" : "laid"](await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
       if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = alarms = begun = 0 }
       return Response.json(now)
     }

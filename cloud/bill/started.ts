@@ -21,6 +21,8 @@ export const office = async (program: string, front?: string) => {
     at, ask, log: () => said,
     command: async (...words: string[]) => (await ask("/command", { method: "POST", headers: { "x-scope-secret": WORD }, body: JSON.stringify(words) })).trim(),
     sql: async (...texts: string[]) => JSON.parse(await ask("/bill", { method: "POST", body: JSON.stringify(texts) })) as Record<string, unknown>[][],
+    /** What each of these questions costs, and how SQLite goes about it. */
+    tried: async (...texts: string[]) => JSON.parse(await ask("/bill?tried", { method: "POST", body: JSON.stringify(texts) })) as { rows: number; read: number; written: number; plan: string[] }[],
     bill: async () => JSON.parse(await ask("/bill", { method: "DELETE" })) as import("./bill.ts").Bill,
     ends: async () => { await it.ends(); rmSync(dir, { recursive: true, force: true }) },
   }
