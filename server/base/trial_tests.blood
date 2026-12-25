@@ -26,12 +26,24 @@ pub layer std.Log.Trouble: std.Log needs { std.Log } {
 
 priv const WORD: Words = Words { word: "a word for trials that is long enough" }
 
+/// The clock of a test, for what is another thing on another day.
+priv service Turned {
+    /// From here on each call is at this moment, and as much later as there were calls since.
+    fn it_is(at: str);
+}
+
 /// Every call is an errand of the host: it is begun, it stays or goes, and one that has to be done again is.
-pub layer Db.Tried: Db needs { host.Database, sqlite.Around, std.sys.Clock, std.Log } {
+pub layer Db.Tried: Db, Turned needs { host.Database, sqlite.Around, std.sys.Clock, std.Log } {
     let memory: std.sync.Mutex<Memory> = std.sync.Mutex.new(Memory.empty())
+    let turned: std.sync.Mutex<Option<i64>> = std.sync.Mutex.new(Option<i64>.None)
 
     fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
-    fn begins(knows: Vec<Unput>) { let _ = (try sqlite.Around.begins()).is_ok(); call_begun(memory, knows) }
+    fn begins(knows: Vec<Unput>) {
+        let _ = (try sqlite.Around.begins()).is_ok()
+        let at: Option<i64> = turned.with({ t => t })
+        call_begun(memory, at ?? std.sys.Clock.wall().ns / 1_000, knows)
+    }
+    fn it_is(at: str) { turned.with({ mut t => t = .Some(micros_of(at)) }); memory.with({ mut k => k.last = micros_of(at) }) }
     fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
     fn ends(how: Ending) { memory.with({ mut k => k.ending = how.clone() }) }
     fn ended() -> Ending {

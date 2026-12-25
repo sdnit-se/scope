@@ -40,7 +40,7 @@ pub fn Memory.empty() -> Memory { Memory {} }
 
 pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, std.sys.Clock, std.Log } {
     fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
-    fn begins(knows: Vec<Unput>) { call_begun(memory, knows) }
+    fn begins(knows: Vec<Unput>) { call_begun(memory, std.sys.Clock.wall().ns / 1_000, knows) }
     fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
     fn ends(how: Ending) { memory.with({ mut k => k.ending = how.clone() }) }
     fn ended() -> Ending { memory.with({ k => k.ending.clone() }) }
@@ -65,8 +65,7 @@ priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { h
     host.Database.text(text, values) catch { e => fail not_done(e, text) } ?? ""
 }
 
-priv fn call_begun(memory: std.sync.Mutex<Memory>, knows: Vec<Unput>) needs { std.sys.Clock } {
-    let now = std.sys.Clock.wall().ns / 1_000
+priv fn call_begun(memory: std.sync.Mutex<Memory>, now: i64, knows: Vec<Unput>) {
     memory.with({ mut k => {
         k.last = std.num.max(now, k.last + 1)
         k.knows = knows.clone()
