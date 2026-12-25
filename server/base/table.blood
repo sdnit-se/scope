@@ -26,10 +26,13 @@ priv fn tables_made(kinds: Vec<AKindHere>, fields: Vec<AFieldHere>) needs { Db }
             }
             let first = if i == 0 { "id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, trashed INTEGER NOT NULL DEFAULT 0" } else { "id INTEGER PRIMARY KEY REFERENCES \"${kind.name}_all\" ON DELETE CASCADE" }
             let _ = Db.ask(sql.frag("CREATE TABLE \"$table\" ($first${std.text.join([", \"$name\" $holds" for (name, holds) in columns], "")}) STRICT"))?
-            if i == 0 { let _ = Db.ask(sql.frag("CREATE VIEW \"${kind.name}\" AS SELECT * FROM \"$table\" WHERE NOT trashed"))? }
+            if i == 0 { let _ = Db.ask(sql.frag(plain_view(kind.name).text))? }
         }
     }
 }
+
+/// What goes by the plain name of a kind: all that is not in the trash. It says `NOT`, since SQLite takes `= 0` for a sharp test and then goes the wrong way round.
+priv fn plain_view(kind: str) -> Drawn { Drawn { what: "VIEW", name: kind.clone(), text: "CREATE VIEW \"$kind\" AS SELECT * FROM \"${kind}_all\" WHERE NOT trashed" } }
 
 /// The indexes that fields ask for by themselves: no two alike, and for each link the way back, without which every record that is erased reads whole tables. It has only the rows
 /// that lead somewhere. A link that an index which is `drawn` begins with has its way back already.
@@ -48,9 +51,9 @@ priv fn drawn_by_fields(fields: Vec<AFieldHere>, drawn: Vec<Drawn>) -> Vec<Drawn
     out
 }
 
-/// Makes the views and indexes that are named, all of which have a full stop in their names but for the views, anew where their words are others, and takes away those that nobody names any more.
+/// Makes the views and indexes that are named anew where their words are others, and takes away those that nobody names any more. All these indexes have a full stop in their names.
 priv fn drawn_made(drawn: Vec<Drawn>) needs { Db } fails { Refusal } {
-    let there = rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND instr(name, '.') > 0 OR type = 'view' AND sql NOT LIKE '%_all\" WHERE NOT trashed'")?
+    let there = rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND instr(name, '.') > 0 OR type = 'view'")?
     for one in there {
         if drawn.any({ d => d.name == one.name && one.sql == .Some(d.text.clone()) }) { continue }
         dropped(if (one.sql ?? "").starts_with("CREATE VIEW") { "VIEW" } else { "INDEX" }, one.name)?

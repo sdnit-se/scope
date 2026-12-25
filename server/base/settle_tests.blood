@@ -126,6 +126,30 @@ test "a release improves what nobody has touched, leaves what somebody has, and 
     }
 }
 
+test "a release makes anew whatever an earlier one has drawn otherwise, and brings a right more and another one changed" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let _ = tried(olga, "change", these_changes([Change.make("kind", new_id(), [to("name", "c_oath"), to("words", "Oaths"), to("label", "c_text")]), Change.make("person", new_id(), [to("given", "Åsa")])]))?
+            let whole = all_there()?
+            // Views of a kind, of the company's own too, a view with a name, and indexes, one of them called by a sentence, all in the words of another day.
+            let drawn = Db.ask(sql"SELECT group_concat(sql, char(10)) FROM sqlite_master WHERE type = 'index' AND name = 'They have that role already.'")?
+            for text in [
+                "DROP VIEW person", "CREATE VIEW person AS SELECT * FROM person_all WHERE trashed = 0", "DROP VIEW c_oath", "CREATE VIEW c_oath AS SELECT * FROM c_oath_all WHERE trashed = 0", "DROP VIEW candidate", "CREATE VIEW candidate AS SELECT 1 AS id",
+                "DROP INDEX \"They have that role already.\"", drawn.replace(", (1)", ""), "CREATE INDEX \"A sentence that nobody says any more.\" ON holds_all (member)", "DROP INDEX \"person.company\"", "CREATE INDEX \"person.company\" ON person_all (company)",
+            ] { let _ = Db.ask(sql.frag(text))? }
+            let _ = Db.ask(sql"DELETE FROM once WHERE name GLOB 'book *'")?
+            settled(whole_book()?)?
+            assert all_there()? == whole && at(tried(olga, "find", asking("person", r#"{"fields":["name"]}"#))?, "rows.*.name") == "Åsa"
+            let book = whole_book()?
+            book.right("newcomer", "company", "see")
+            for one in mut book.shape.rights { if one.role == "seller" && one.kind == "company" { one.may = ["see"] } }
+            settled(book)?
+            assert Db.ask(sql"SELECT group_concat(role || ' ' || may, ', ') FROM (SELECT role, may FROM rights WHERE kind = 'company' AND role IN ('newcomer', 'seller') ORDER BY role)")? == "newcomer [\"see\"], seller [\"see\"]"
+        }
+    }
+}
+
 test "a book that cannot hold is refused before anybody meets it" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
