@@ -94,7 +94,9 @@ export class Pair {
     await Promise.all([this.old, this.now].map((side, i) => side.must("scope", "change", { changes: settings.flatMap(([name, value, secret]) => {
       const id = rows[i].rows.find((one) => one.name === name)?.id
       if (!id) { this.lacks.add(`${side.name} has no setting ${name}`); return [] }
-      return [{ kind: "setting", id, set: { value: name === "mail" ? side.program.mail?.(side.outside) ?? side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@") : value, ...(secret ? { secret } : {}) } }]
+      const by_mail = [side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@"), secret] as const
+      const [is, sealed] = name === "mail" ? side.program.mail?.(side.outside) ?? by_mail : [value, secret]
+      return [{ kind: "setting", id, set: { value: is, ...(sealed ? { secret: sealed } : {}) } }]
     }) })))
     await this.compares()
     await this.forgets()

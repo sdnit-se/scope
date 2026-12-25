@@ -20,7 +20,7 @@ class InAnObject implements Program {
   up = "version"
   window = true
   /** An object has no line to a mail server, so its letters go to Amazon over the web. */
-  mail = () => "https://AKIAEXAMPLESMTP@email.eu-north-1.amazonaws.com"
+  mail = () => ["https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", "queue-secret"] as const
   private running?: Bun.Subprocess<"pipe", "pipe", "pipe">
   constructor(readonly folder: string) {}
 

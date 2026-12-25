@@ -16,7 +16,7 @@ export interface Program {
   /** Whether its news come by a WebSocket. */
   window?: boolean
   /** What the setting `mail` is there, for the world outside of that side. */
-  mail?: (outside: Record<string, string>) => string
+  mail?: (outside: Record<string, string>) => readonly [value: string, secret: string]
   /** An empty place, and a server in it. */
   begin(at: Place): Promise<void>
   /** What is there now is what `again` goes back to. */
