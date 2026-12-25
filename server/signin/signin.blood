@@ -213,9 +213,8 @@ priv fn ask_google(one: Asked) -> Told needs { scope.Outside, scope.Vault } fail
     let .Some(secret) = one.secret else { return Told { no: one.no.clone() } }
     let form = in_form([
         ("grant_type", "authorization_code"), ("code", one.code.clone()), ("client_id", one.client.clone()),
-        (
-            "client_secret", scope.Vault.open(secret)?
-        ), ("redirect_uri", one.redirect.clone()), ("code_verifier", one.proof.clone()),
+        ("client_secret", scope.Vault.open(secret)?), ("redirect_uri", one.redirect.clone()),
+        ("code_verifier", one.proof.clone()),
     ])
     let ask = scope.Ask {
         seconds: 9, ..scope.Ask.post(one.server, "application/x-www-form-urlencoded", std.bytes.of_str(form)),
@@ -300,10 +299,8 @@ priv fn newly_come(came: Came, told: Told, asks: Asks) -> scope.Id needs { scope
     let id = scope.Records.fresh()?
     let changes: Vec<scope.Change> = [
         scope.Change.make("member", id, [
-            scope.to("given", told.given), scope.to("family", told.family), scope.to("email", told.email), scope.to(
-                "language", came.language
-            ),
-            scope.to("google", told.sub),
+            scope.to("given", told.given), scope.to("family", told.family), scope.to("email", told.email),
+            scope.to("language", came.language), scope.to("google", told.sub),
         ]),
         scope.Change.make("holds", scope.Records.fresh()?, [scope.to("member", id), scope.to("role", asks.role)]),
     ]
@@ -322,17 +319,16 @@ priv fn second_needed() -> bool needs { scope.Records } { scope.setting<bool>("s
 priv const LASTS: u64 = 180
 
 /// Opens a session in this browser, in place of the one it had. Gives the cookies for it.
-priv fn session_for(
-    member: scope.Id, came: Came
-) -> Vec<scope.Header> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn session_for(member: scope.Id, came: Came) -> Vec<scope.Header>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
     let token = "sess_${url_text(scope.Vault.random(32))}"
     if scope.Records.by().pass is .Some(before) {
         ended(sql"lower(p.hash) = $before AND p.member IS NOT NULL", "replaced")?
     }
     let _ = scope.Records.put([scope.Change.make("pass", scope.Records.fresh()?, [
-        scope.to("hash", scope.hashed(token)), scope.to("member", member), scope.to(
-            "ends_at", scope.moment_after(scope.moment(), "$LASTS days")
-        ),
+        scope.to("hash", scope.hashed(token)), scope.to("member", member),
+        scope.to("ends_at", scope.moment_after(scope.moment(), "$LASTS days")),
         scope.to("browser", came.browser), scope.to("address", came.address),
     ])])?
     [scope.Header.cookie(scope.SESSION, token, LASTS * 86_400), scope.Header.cookie(WAY, "", 0)]

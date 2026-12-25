@@ -39,9 +39,8 @@ pub fn example(key: Vec<u8>, moment: i64) -> str needs { scope.Vault } { code_at
 
 /// The step that a code belongs to, now or half a minute off.
 priv fn step_of(secret: str, code: str, moment: i64) -> Option<i64> needs { scope.Vault } {
-    let key = std.enc.base32_decode_vec(
-        secret.replace("=", "").upper(), .StandardNoPad
-    ) catch { std.Malformed { .. } => return .None }
+    let letters = secret.replace("=", "").upper()
+    let key = std.enc.base32_decode_vec(letters, .StandardNoPad) catch { std.Malformed { .. } => return .None }
     for step in [moment / 30, moment / 30 - 1, moment / 30 + 1] { if code_at(key, step) == code { return .Some(step) } }
     .None
 }
@@ -61,9 +60,9 @@ priv fn codes_of(phone: Phone) -> Codes needs { scope.Records } {
 
 /// Whether the code is good, and writes down that it was given. A wrong one is no refusal, or that would not be written
 /// down.
-priv fn passes(
-    member: scope.Id, given: str
-) -> Option<scope.Refusal> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn passes(member: scope.Id, given: str) -> Option<scope.Refusal>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
     let .Some(phone) = phone_of(member)? else {
         return .Some(scope.Refusal.new(.Unknown, "There is no second factor."))
     }
@@ -71,9 +70,8 @@ priv fn passes(
     if codes.wrong.len() >= WRONG_CODES {
         return .Some(scope.Refusal.new(.Busy, "That was one wrong code too many. Wait a quarter of an hour."))
     }
-    let step = step_of(
-        scope.Vault.open(scope.Secret.found(phone.secret, "second.secret:${phone.id}"))?, bare(given), now()
-    )
+    let secret = scope.Vault.open(scope.Secret.found(phone.secret, "second.secret:${phone.id}"))?
+    let step = step_of(secret, bare(given), now())
     let good = step is .Some(at) && at > codes.last
     if step is .Some(at) && good { codes.last = at } else { codes.wrong.push(now()) }
     let _ = scope.Records.put([scope.Change.to("second", phone.id, [scope.to("codes", codes)])])?
@@ -89,20 +87,19 @@ priv struct Given { @std.Json(default) code: str, @std.Json(default) kept: str }
 @derive(std.Json)
 priv struct Entered { back: str }
 
-priv fn entered(
-    visit: scope.Visit, way: Way, member: scope.Id
-) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    scope.Page {
-        head: session_for(member, came_of(visit))?, ..scope.Page.json(200, Entered { back: way.back.clone() }),
-    }
+priv fn entered(visit: scope.Visit, way: Way, member: scope.Id) -> scope.Page
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let page = scope.Page.json(200, Entered { back: way.back.clone() })
+    scope.Page { head: session_for(member, came_of(visit))?, ..page }
 }
 
 priv fn no(e: scope.Refusal) -> scope.Page { scope.Page.json(e.status().to_u64(), e) }
 
 /// What somebody sends from the page for their code, on whose way in, and who they are.
-priv fn on_the_way(visit: scope.Visit) -> Option<(
-    Given, Way, scope.Id
-)> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn on_the_way(visit: scope.Visit) -> Option<(Given, Way, scope.Id)>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
     let given: Given = std.json.decode_bytes(visit.bytes()) catch {
         _ => fail scope.Refusal.new(.Invalid, "Send a code."),
     }
@@ -154,15 +151,13 @@ priv fn new_second(member: scope.Id) -> NewSecond needs { scope.Records, scope.V
 }
 
 /// Takes the new secret, if the code is from it.
-priv fn takes(
-    member: scope.Id, given: Given
-) -> Option<scope.Refusal> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let wrong = scope.Refusal.on(
-        "code", "That code is wrong. Scan the picture again, and look that the phone's clock is right."
-    )
-    let kept = scope.Vault.open(scope.Secret.found(
-        given.kept, "second:$member"
-    )) catch { scope.Refusal { .. } => return .Some(wrong) }
+priv fn takes(member: scope.Id, given: Given) -> Option<scope.Refusal>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let again = "Scan the picture again, and look that the phone's clock is right."
+    let wrong = scope.Refusal.on("code", "That code is wrong. $again")
+    let sealed = scope.Secret.found(given.kept, "second:$member")
+    let kept = scope.Vault.open(sealed) catch { scope.Refusal { .. } => return .Some(wrong) }
     let two = kept.split(" ")
     if (std.num.parse_i64(two[0]) ?? 0) < now() {
         return .Some(scope.Refusal.new(.Invalid, "It took too long. Begin again."))
