@@ -22,6 +22,8 @@ export interface Program {
   again(at: Place): Promise<void>
   /** Makes a key for a role on the server itself. */
   key(at: Place, name: string, role: string): Promise<string>
+  /** A session for a colleague, where they cannot sign in yet. */
+  session?(at: Place, email: string): Promise<string>
   end(at: Place): Promise<void>
 }
 
@@ -59,6 +61,8 @@ export class Side {
   /** The kinds that were heard of since somebody took them. */
   news = new Set<string>()
   heardAt = 0
+  /** How often the program broke off and did it when it was asked again. Each of these is one too many, and says nothing of what was asked. */
+  broke = 0
   private stand?: Bun.Subprocess
   private listening?: AbortController
   private asked = 0
@@ -147,7 +151,13 @@ export class Side {
     return { status: got.status, head: kept, body: read, ms: performance.now() - since }
   }
 
-  do(who: string, call: unknown): Promise<Got> { return this.ask("POST", "/do", { "content-type": "application/json", ...this.heads.get(who) }, JSON.stringify(call)) }
+  async do(who: string, call: unknown): Promise<Got> {
+    const once = () => this.ask("POST", "/do", { "content-type": "application/json", ...this.heads.get(who) }, JSON.stringify(call)), got = await once()
+    if (got.status !== 500 || (got.body as { code?: string }).code !== "broken") return got
+    const again = await once()
+    if (again.status !== 500) this.broke++
+    return again
+  }
 
   /** One operation as somebody, for whoever arranges a trial. */
   async must<T>(who: string, name: string, input: unknown = {}, more: object = {}): Promise<T> {

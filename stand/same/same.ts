@@ -11,7 +11,7 @@
 //
 // `--with=today` holds today's Scope against itself, which finds what is wrong with this and not with a server. .look/same gets everything that
 // differed, each with the fewest steps that show it, and what was never met.
-import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs"
+import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs"
 import type { Book } from "./book.ts"
 import { Chance } from "./chance.ts"
 import { flows } from "./flows.ts"
@@ -64,6 +64,7 @@ async function start(name: string): Promise<{ pair: Pair; end: () => Promise<voi
   for (const [step, came] of pair.first) for (const one of came.differs) { const it = `the company is made: ${mark(step, one)}`, there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, step, before: [], one, times: 1, came, few: [step] }) }
   return { pair, end: async () => { await pair.end(); await postgres.end() } }
 }
+const lacks = new Set<string>(), broke = new Map<string, number>()
 let company: string[] | undefined, begun: Pair["first"] | undefined
 /** What is each server's own, such as how many bytes its database takes. */
 const OWN = /^production\.look · answers#\.(bytes|backup)/
@@ -71,13 +72,13 @@ const OWN = /^production\.look · answers#\.(bytes|backup)/
 const times = new Map<string, { n: number; all: number; old: number; new: number }>()
 const ends: (() => Promise<void>)[] = []
 let over = false
-const stop = async (code: number) => { if (!over) { over = true; await Promise.all(ends.map((one) => one().catch(() => {}))); rmSync(folder, { recursive: true, force: true }) } process.exit(code) }
+const stop = async (code: number) => { if (!over) { over = true; await Promise.all(ends.map((one) => one().catch(() => {}))); for (const log of new Bun.Glob("*/{old,now}/log").scanSync(folder)) cpSync(`${folder}/${log}`, `${out}/logs/${log.replaceAll("/", "-")}`); rmSync(folder, { recursive: true, force: true }) } process.exit(code) }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void stop(1))
 
 /** A day in one area. */
 async function day(pair: Pair, { area, part }: { area: string; part: number }, all: Seen, types: Types): Promise<number> {
   // What this day itself has met says where it goes next, so that it is the same day whoever else is at work.
-  const seen = new Seen(book, types), chance = new Chance(`${seed} ${area} ${part}`), work = new Work(chance, pair.old, book, types, area, seen.all), until = performance.now() + seconds * 1000
+  const seen = new Seen(book, types), chance = new Chance(`${seed} ${area} ${part}`), work = new Work(chance, pair.old, book, types, area, seen.all, pair.absent), until = performance.now() + seconds * 1000
   const own = book.areas[area].does.filter((one) => book.does[one].open !== "Inside" && types.does.has(one) && !["find", "total", "beside", "search", "change", "undo", "erase", "changes", "timeline", "member.leave", "person.erase"].includes(one))
   let before: Step[] = [], count = 0
   await work.looks()
@@ -118,6 +119,9 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     await Promise.all(looks.map(go))
     if (writes) await go(writes)
   }
+  for (const what of pair.lacks) lacks.add(what)
+  if (pair.absent.size) lacks.add(`the new one has not ${[...pair.absent].join(", ")}`)
+  for (const side of [pair.old, pair.now]) if (side.broke) { broke.set(side.name, (broke.get(side.name) ?? 0) + side.broke); side.broke = 0 }
   for (const [what, one] of pair.match.notes) { const all = notes.get(what); if (all) all.times += one.times; else notes.set(what, { ...one }) }
   for (const one of seen.all) all.all.add(one)
   return count
@@ -212,6 +216,8 @@ try {
   console.log(`Never met: ${Object.keys(missing).map((name) => `${total(name)} ${name}`).join(", ")}. The list is .look/same/never-met.json.`)
   const slow = [...times].filter(([, one]) => one.n > 4).sort(([, x], [, y]) => y.all - x.all).slice(0, args.includes("--times") ? 40 : 0)
   for (const [what, one] of slow) console.log(`${what}: ${one.n} times, ${Math.round(one.all / one.n)} ms with all that is looked at, ${Math.round(one.old / one.n)} in the old one and ${Math.round(one.new / one.n)} in the new one`)
+  for (const what of lacks) console.log(`Lacking: ${what}.`)
+  for (const [name, n] of broke) console.log(`The ${name} one broke off ${n} times and did it when it was asked again.`)
   if (notes.size) console.log(`Differs and does not count: ${[...notes].map(([what, one]) => `${what} (${one.times}, first at ${shown(one.first, 90)})`).join("; ")}.`)
   await stop(found.size ? 1 : 0)
 } catch (e) { console.error(e); await stop(2) }

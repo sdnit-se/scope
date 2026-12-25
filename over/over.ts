@@ -181,7 +181,7 @@ for (let after = "0"; ; ) {
 // What a call was a part of. Where an act can say why it is never taken back, it also says so of the call that left it to be done.
 const stays = tables.get("act")!.has("stays")
 for (const [id, cause] of await ask(`SELECT c.id::text, c.cause::text FROM call c WHERE cause IS NOT NULL${stays ? "" : " AND NOT EXISTS (SELECT FROM change x WHERE x.call = c.cause)"}`)) { const act = calls.get(id!); if (act) act.whole = cause! }
-if (stays) { for (const [id] of await ask("SELECT id::text FROM call WHERE began IS NOT NULL")) { const act = calls.get(id!); if (act) act.stays = "This has left Scope, so it cannot be taken back." } for (const [, , act] of erased) (act.first ?? act).stays = "What was erased cannot be brought back." }
+if (stays) { for (const [id] of await ask("SELECT id::text FROM call WHERE began IS NOT NULL")) { const act = calls.get(id!); if (act) act.stays = "sent" } for (const [, , act] of erased) (act.first ?? act).stays = "erased" }
 const near = (one: string | null, other: string | null) => one !== null && other !== null && Math.abs(Date.parse(one) - Date.parse(other)) < 1_000
 for (const it of records.values()) {
   const first = it.lines.find((one) => one.was === null)

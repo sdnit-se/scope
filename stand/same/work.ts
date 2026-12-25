@@ -24,7 +24,7 @@ export class Work {
   n = 0
   private today = Date.now() - (Date.now() % 86_400_000)
 
-  constructor(readonly chance: Chance, readonly side: Side, readonly book: Book, readonly types: Types, readonly area: string, readonly met: Set<string> = new Set()) {}
+  constructor(readonly chance: Chance, readonly side: Side, readonly book: Book, readonly types: Types, readonly area: string, readonly met: Set<string> = new Set(), readonly absent: Set<string> = new Set()) {}
 
   /** Some of these fields, and rather those that nobody has met yet. */
   private fields(all: Field[], most: number, kind: string, what: "read" | "written"): Field[] {
@@ -54,7 +54,7 @@ export class Work {
   async sees(who: string): Promise<Kind[]> {
     if (!this.kinds.has(who)) {
       const got = await this.side.do(who, { steps: [{ do: "kinds" }] })
-      this.kinds.set(who, got.status === 200 ? (got.body as any).answers[0].kinds : [])
+      this.kinds.set(who, got.status === 200 ? (got.body as any).answers[0].kinds.filter((one: Kind) => !this.absent.has(one.name)).map((one: Kind) => ({ ...one, fields: one.fields.filter((field) => !this.absent.has(`${one.name}.${field.name}`)) })) : [])
     }
     return this.kinds.get(who)!
   }

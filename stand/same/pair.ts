@@ -93,19 +93,22 @@ export class Pair {
     const rows = await this.both((side) => side.must<{ rows: { id: string; name: string }[] }>("scope", "find", { kind: "setting", fields: ["name"], limit: 2000 }))
     await Promise.all([this.old, this.now].map((side, i) => side.must("scope", "change", { changes: settings.flatMap(([name, value, secret]) => {
       const id = rows[i].rows.find((one) => one.name === name)?.id
-      if (!id) throw new Error(`${side.name} has no setting ${name}.`)
+      if (!id) { this.lacks.add(`${side.name} has no setting ${name}`); return [] }
       return [{ kind: "setting", id, set: { value: name === "mail" ? side.program.mail?.(side.outside) ?? side.outside.smtps.replace("127.0.0.1", "localhost").replace("//", "//AKIAEXAMPLESMTP@") : value, ...(secret ? { secret } : {}) } }]
     }) })))
+    await this.compares()
     await this.forgets()
-    for (const call of [...calls,
+    for (const whole of [...calls,
       JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "ch_0123456789ab@in.example.test" } }] } }] }),
       JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "setting", id: "5c0be000-0000-4000-8000-000000000001", make: true, set: { name: "form.key.website", secret: "start-website" } }] } }] }),
     ]) {
+      const call = this.without(whole)
+      if (!JSON.parse(call).steps[0].with.changes.length) continue
       const came = await this.does({ who: "owner", call: { id: named(call), ...JSON.parse(call) }, about: "the company is made" })
-      if (came.old?.status !== 200) throw new Error(`The company cannot be made: ${JSON.stringify(came.old?.body)}`)
+      if (came.old?.status !== 200 && !this.now.program.window) throw new Error(`The company cannot be made: ${JSON.stringify(came.old?.body)}`)
       this.first.push([{ who: "owner", call: JSON.parse(call), about: "the company is made" }, came])
     }
-    await this.both(async (side) => { for (const who of ["admin", "seller", "colleague", "recruiter", "marketer"]) { const got = await side.signsIn(who, `${who}@scope.example.test`); if (!side.heads.has(who)) throw new Error(`${side.name} does not let ${who} in: ${got.status} ${got.head.location ?? JSON.stringify(got.body)}`) } })
+    await this.both(async (side) => { for (const who of ["admin", "seller", "colleague", "recruiter", "marketer"]) { const got = await side.signsIn(who, `${who}@scope.example.test`); if (!side.heads.has(who) && side.program.session) side.heads.set(who, { cookie: `twenty-session=${await side.program.session(side.place, `${who}@scope.example.test`)}`, origin: HOME }); if (!side.heads.has(who)) throw new Error(`${side.name} does not let ${who} in: ${got.status} ${got.head.location ?? JSON.stringify(got.body)}`) } })
     for (const role of ["seller", "recruiter", "admin"]) {
       const key = `scope_${role}-key-of-the-trial`, id = named(key)
       await this.both((side) => side.must("admin", "key.make", { id, name: `The ${role}'s program`, role, hash: createHash("sha256").update(key).digest("hex") }, { id: named(`make ${key}`) }))
@@ -123,6 +126,7 @@ export class Pair {
   /** Holds every record against the other's, with every field that it has, those in the trash too. */
   async sweep(count?: (kind: string, old: number, now: number) => void): Promise<Difference[]> {
     const kinds = await this.both((side) => side.must<{ kinds: { name: string; fields: { name: string; type: string }[] }[] }>("scope", "kinds"))
+    for (const all of kinds) all.kinds = all.kinds.filter((one) => !this.absent.has(one.name)).map((one) => ({ ...one, fields: one.fields.filter((field) => !this.absent.has(`${one.name}.${field.name}`)) }))
     const differs = this.match.differs(kinds[0].kinds, kinds[1].kinds, "kinds")
     const all = async (side: Side, kind: string, fields: string[], trashed: boolean) => {
       const out: { id: string }[] = []
@@ -222,6 +226,25 @@ export class Pair {
     if (step.call) return step.call.steps.every((one) => { const how = this.how[one.do]; return !how || how === "reads" })
     return step.visit?.method === "GET" && /^\/($|assets|scope\.ts|healthz|version|readyz|\.well-known|settings|objects)/.test(step.visit.path)
   }
+  /** Kinds and fields that only the old one has, as `kind` and `kind.field`. They are left out of what is asked and done, and named at the end. */
+  readonly absent = new Set<string>()
+  private async compares() {
+    const [old, now] = await this.both((side) => side.must<{ kinds: { name: string; fields: { name: string }[] }[] }>("scope", "kinds"))
+    for (const kind of old.kinds) {
+      const there = now.kinds.find((one) => one.name === kind.name)
+      if (!there) { this.absent.add(kind.name); continue }
+      for (const field of kind.fields) if (!there.fields.some((one) => one.name === field.name)) this.absent.add(`${kind.name}.${field.name}`)
+    }
+  }
+  /** The same changes without what only the old one has. */
+  private without(call: string): string {
+    const all = JSON.parse(call)
+    for (const step of all.steps) if (step.with?.changes) step.with.changes = step.with.changes.filter((one: { kind: string }) => !this.absent.has(one.kind)).map((one: { kind: string; set?: object }) => ({ ...one, ...(one.set ? { set: Object.fromEntries(Object.entries(one.set).filter(([name]) => !this.absent.has(`${one.kind}.${name}`))) } : {}) }))
+    return JSON.stringify(all)
+  }
+
+  /** What one of them does not have at all, such as an area that has not come over yet. */
+  readonly lacks = new Set<string>()
   /** How each operation goes about it, as the book says. */
   how: Record<string, string> = {}
 
@@ -293,9 +316,12 @@ export class Pair {
   /** Waits until nothing that is due is left in either. */
   async quiet(patience = 20_000) {
     await this.both(async (side) => {
+      let before = "", still = performance.now()
       for (const since = performance.now(); performance.now() - since < patience; await wait(8)) {
         const { jobs } = await side.must<{ jobs: { state: string; due?: string; does: string }[] }>("scope", "jobs")
-        const now = Date.now() + (await this.ahead())
+        const now = Date.now() + (await this.ahead()), stand = JSON.stringify(jobs.map((one) => [one.does, one.state]))
+        // One that does nothing about what is due will not do it in twenty seconds either.
+        if (stand !== before) { before = stand; still = performance.now() } else if (performance.now() - still > 1_500 && !jobs.some((one) => one.state === "under way")) { this.lacks.add(`${side.name} leaves jobs that are due`); return }
         if (!jobs.some((one) => one.state === "under way" || (one.state === "waiting" && one.due && Date.parse(one.due) <= now))) return
       }
     })

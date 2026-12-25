@@ -1,4 +1,5 @@
 // The new Scope as Cloudflare runs it: the real modules in workerd on this machine, with the object's own database in a folder.
+import { createHash, randomUUID } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs"
 import { HOME, root, said, SECRET, wait, type Place, type Program } from "./side.ts"
 
@@ -34,10 +35,25 @@ class InAnObject implements Program {
   async keep(at: Place) { await this.stop(); rmSync(`${at.folder}/at-first`, { recursive: true, force: true }); cpSync(`${at.folder}/kept`, `${at.folder}/at-first`, { recursive: true }); await this.start(at) }
   async again(at: Place) { await this.stop(); rmSync(`${at.folder}/kept`, { recursive: true, force: true }); cpSync(`${at.folder}/at-first`, `${at.folder}/kept`, { recursive: true }); await this.start(at) }
   async key(at: Place, name: string, role: string) {
+    // A question that is answered comes first: what one that is refused has begun is taken back, the laying out of the database too.
+    await this.knock(at)
     const got = await fetch(`http://127.0.0.1:${at.port}/command`, { method: "POST", headers: { "x-scope-secret": SECRET }, body: JSON.stringify(["key", name, role]) }), text = (await got.text()).trim()
-    if (!got.ok) throw new Error(`No key for ${role}: ${got.status} ${text}`)
-    return text
+    if (got.ok && text) return text
+    return await this.past_the_door(at, name, role)
   }
+  private async knock(at: Place) { const got = await fetch(`http://127.0.0.1:${at.port}/.well-known/oauth-protected-resource`); if (!got.ok) throw new Error(`The first question is answered with ${got.status} ${await got.text()}`) }
+  /** For as long as the program cannot make a key by itself: a line in its database, as it would write one. */
+  private async past_the_door(at: Place, name: string, role: string, member?: string): Promise<string> {
+    const ask = async (...texts: string[]) => { const got = await fetch(`http://127.0.0.1:${at.port}/bill`, { method: "POST", body: JSON.stringify(texts) }), text = await got.text(); if (!got.ok) throw new Error(`${texts}: ${text.slice(0, 500)}`); return JSON.parse(text) as Record<string, any>[][] }
+    const key = member ? `sess_${member.replace(/\W/g, "-")}` : `scope_${name.replaceAll(" ", "-")}-${role}`, hash = createHash("sha256").update(key).digest("hex"), now = "strftime('%Y-%m-%dT%H:%M:%S.000000Z', 'now')"
+    const [[{ sql }]] = await ask("SELECT sql FROM sqlite_master WHERE name = 'record'"), bits = Number(sql.match(/id >> (\d+)/)?.[1] ?? 0)
+    const [[{ id: act }]] = await ask(`INSERT INTO act (at, via, why, acted) VALUES (${now}, 'Scope', 'by hand', 1) RETURNING id`), id = bits ? act * 2 ** bits + 1 : undefined
+    const [[{ id: record }]] = await ask(`INSERT INTO record (${bits ? "id, " : "made, "}uid, kind, changed) VALUES (${id ?? act}, '${randomUUID()}', 'pass', ${act}) RETURNING id`)
+    await ask(`INSERT INTO pass_all (id, name, hash, role, member) VALUES (${record}, ${member ? "NULL" : `'${name}'`}, '${hash}', ${member ? "NULL" : `'${role}'`}, ${member ? `(SELECT id FROM member_all WHERE email = '${member}')` : "NULL"})`)
+    return key
+  }
+  /** A session for a colleague, for as long as nobody can be asked outside. */
+  async session(at: Place, email: string) { return await this.past_the_door(at, "", "", email) }
   async end() { await this.stop() }
 }
 export default (folder: string): Program => new InAnObject(folder)
