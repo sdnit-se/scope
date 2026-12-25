@@ -1,5 +1,6 @@
 // Asks two programs the same at their doors, today's and the new one that has the same company, and says how often they answer otherwise and how long each takes.
 //     bun over/asked.ts http://OLD KEY http://NEW KEY [--times=30] [--seed=1] [--of=200] [--show]
+// GATE opens the new one when it is a trial behind a word.
 // Nothing that stands in a record is printed: of what differs it says the kind, the field and how often. `--show` tells the first of each too, for an invented company.
 const flags = Object.fromEntries(process.argv.slice(2).filter((one) => one.startsWith("--")).map((one) => { const [, name, value] = one.match(/^--(\w+)=?(.*)$/)!; return [name, value || "1"] })), words = process.argv.slice(2).filter((one) => !one.startsWith("--"))
 const [there, there_key, here, here_key] = words, times = Number(flags.times ?? 30), of = Number(flags.of ?? 200)
@@ -11,7 +12,7 @@ const old: Place = { at: there.replace(/\/$/, ""), key: there_key }, now: Place 
 let asked = 0
 const ask = async (side: Place, name: string, input: unknown): Promise<{ ok: boolean; answer: any; ms: number }> => {
   asked++
-  const since = performance.now(), got = await fetch(`${side.at}/do`, { method: "POST", headers: { authorization: `Bearer ${side.key}`, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: name, ...(input ? { with: input } : {}) }] }) })
+  const since = performance.now(), got = await fetch(`${side.at}/do`, { method: "POST", headers: { authorization: `Bearer ${side.key}`, ...(side === now && process.env.GATE && { "x-gate": process.env.GATE }), "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: name, ...(input ? { with: input } : {}) }] }) })
   const text = await got.text(), ms = performance.now() - since, said = (() => { try { return JSON.parse(text) } catch { return { why: text.slice(0, 80) } } })()
   return { ok: got.ok, answer: got.ok ? (said.answers?.[0] ?? said) : { refused: said.code ?? said.why ?? got.status }, ms }
 }
