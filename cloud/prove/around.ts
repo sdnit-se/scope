@@ -75,10 +75,10 @@ try {
   await shelf("COPIES/db/one/00001", { method: "PUT", body: "a page" })
   is("a copy is laid there by hand, and taken again", (await (await shelf("COPIES/db/one/00001")).text()) === "a page" && JSON.stringify(await (await shelf("COPIES")).json()) === '[{"key":"db/one/00001","size":6}]')
   is("by nobody else, and nowhere else", (await shelf("COPIES", {}, "x".repeat(64))).status === 403 && (await shelf("ASSETS/index.html")).status === 404 && (await shelf("COPIES/none")).status === 404)
-  const link = (who: string, until: number, proof = signed(`in ${who} ${until}`)) => fetch(`${at}/in?${new URLSearchParams({ who, until: `${until}`, proof })}`, { redirect: "manual" }), soon = Date.now() + 60_000
+  const link = (who: string, until: number, proof = signed(`in ${who} ${until} `)) => fetch(`${at}/in?${new URLSearchParams({ who, until: `${until}`, proof })}`, { redirect: "manual" }), soon = Date.now() + 60_000
   const comes = await link("kim@example.com", soon)
   is("a link lets in whom it was made for", comes.status === 303 && comes.headers.get("location") === "/" && /twenty-session=in kim@example.com; Path=\/; .*HttpOnly/.test(comes.headers.get("set-cookie") ?? ""), [...comes.headers])
-  is("for as long as it says, and nobody else", (await link("kim@example.com", Date.now() - 1)).status === 403 && (await link("eve@example.com", soon, signed(`in kim@example.com ${soon}`))).status === 403 && (await link("kim@example.com", soon + 1, signed(`in kim@example.com ${soon}`))).status === 403)
+  is("for as long as it says, and nobody else", (await link("kim@example.com", Date.now() - 1)).status === 403 && (await link("eve@example.com", soon, signed(`in kim@example.com ${soon} `))).status === 403 && (await link("kim@example.com", soon + 1, signed(`in kim@example.com ${soon} `))).status === 403)
   await it.ends(); it = await begins({ held: true })
   is("while a company goes back in time nobody gets in", (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 503 && (await hand(["key"])).status === 200)
 
@@ -90,7 +90,9 @@ try {
   is("the front end's own files are behind it too", (await fetch(`${at}/assets/index-one.js`)).status === 403 && (await fetch(`${at}/releases.json`)).status === 403)
   const mine = await fetch(`${at}/assets/index-one.js`, { headers: { cookie } })
   is("and whoever has it gets them as anywhere", mine.status === 200 && mine.headers.get("cache-control") === "public, max-age=31536000, immutable" && (await fetch(`${at}/assets/index-old.js`, { headers: { cookie } })).status === 404, [mine.status, ...mine.headers])
-  is("a colleague's link opens a trial as well", (await link("kim@example.com", soon)).headers.getSetCookie().some((one) => one.startsWith(cookie)))
+  const trial = await link("kim@example.com", soon, signed(`in kim@example.com ${soon} sesame`))
+  is("a colleague's link opens a trial as well, for as long as the link holds", trial.headers.getSetCookie().some((one) => one.startsWith(cookie) && /Max-Age=[1-6]?\d;/.test(one)), trial.headers.getSetCookie())
+  is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)
 } catch (e) { failed++; console.log("FAIL", e); console.log(said.slice(-3_000)) } finally { await it.ends(); rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} did not hold` : "all of it holds")
 process.exit(failed ? 1 : 0)

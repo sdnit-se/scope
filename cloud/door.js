@@ -82,10 +82,12 @@ const signs = (env, what, given) => {
 /** A link that `./deploy` has made for a colleague, for as long as it says: into a new company, or for whoever has lost every other way. */
 const comes_in = async (url, env, ctx) => {
   const [who, until, proof] = ["who", "until", "proof"].map((name) => url.searchParams.get(name) ?? "")
-  if (!env.OBJECT || !signs(env, `in ${who} ${until}`, proof) || !(Date.now() < Number(until))) return no(403, "forbidden", "This link holds no longer. Ask whoever gave it to you for a new one.")
+  // With another word for a trial none of the links to it holds any more.
+  if (!env.OBJECT || !signs(env, `in ${who} ${until} ${env.GATE ?? ""}`, proof) || !(Date.now() < Number(until))) return no(403, "forbidden", "This link holds no longer. Ask whoever gave it to you for a new one.")
   const { status, said } = await company(env, ctx).commanded(["in", who])
   if (status !== 200) return new Response(said, { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
-  return goes_to_the_page(cookie(env, "twenty-session", said.trim(), YEAR / 2), ...(env.GATE ? [cookie(env, "gate", env.GATE, YEAR)] : []))
+  const seconds = env.GATE ? Math.ceil((Number(until) - Date.now()) / 1000) : YEAR / 2
+  return goes_to_the_page(cookie(env, "twenty-session", said.trim(), seconds), ...(env.GATE ? [cookie(env, "gate", env.GATE, seconds)] : []))
 }
 
 const objects = ({ JURISDICTION: where }, { exports: { Company } }) => (where ? Company.jurisdiction(where) : Company)

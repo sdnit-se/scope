@@ -87,3 +87,15 @@ test "every copy of a week stays, one a week of a month, and none that is older"
     let left = names.filter { one => !late.contains(one) }
     assert left == ["2026-12-02T02-40-00", "2026-12-03T02-40-00", "2026-12-10T02-40-00", "2026-12-17T02-40-00", "2026-12-24T02-40-00", "2026-12-25T02-40-00", "2026-12-26T02-40-00", "2026-12-27T02-40-00", "2026-12-28T02-40-00", "2026-12-29T02-40-00", "2026-12-30T02-40-00", "2026-12-31T02-40-00", "something else"]
 }
+
+test "a file that is gone stays among the copies for as long as somebody can go back to a moment when it was there" {
+    let day = 86_400_000
+    let first = due_to_files(["a/0", "a/1"], ["a/0", "b/0"], [], 100 * day)
+    assert first.comes == ["a/1"] && first.marks == ["gone/100/b/0"] && first.goes.is_empty()
+    let later = due_to_files(["a/0"], ["a/0", "b/0"], ["gone/100/b/0"], 131 * day)
+    assert later.comes.is_empty() && later.marks.is_empty() && later.goes.is_empty()
+    assert due_to_files(["a/0"], ["a/0", "b/0"], ["gone/100/b/0"], 132 * day).goes == ["files/b/0", "gone/100/b/0"]
+    // One that was put back is there like any other, and its mark goes.
+    let back = due_to_files(["a/0", "b/0"], ["a/0", "b/0"], ["gone/100/b/0"], 140 * day)
+    assert back.goes == ["gone/100/b/0"] && back.marks.is_empty() && back.comes.is_empty()
+}

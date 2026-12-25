@@ -11,7 +11,7 @@ export type Place = {
   jurisdiction?: "eu" | "us"
   /** Whether the account has R2. Without it nobody can send files, and there is no copy outside of the object. */
   files?: boolean
-  /** Whether nobody comes in without the word in `GATE`. */
+  /** Whether it is a trial: nobody comes in without the word in `GATE`, and nothing leaves it, no letter and no question to anybody's server. */
   gated?: boolean
   /** Whether the account has Cloudflare's free plan, which gives no more time than it gives everybody. */
   free?: boolean
@@ -50,7 +50,7 @@ export const worker = ({ name, address, jurisdiction, files = true, gated, free,
       EACH: limit(1, 3_000),
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
-      SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, text(value)])),
+      SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries({ ...(gated && { SCOPE_OUTSIDE: "nowhere" }), ...vars }).map(([key, value]) => [key, text(value)])),
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },

@@ -34,7 +34,7 @@ priv struct Round {
 }
 
 @derive(Copy, Eq, Show, std.Json)
-priv enum What { Page, Whole, Files, Tidy, Trial, Fetch }
+priv enum What { Page, Whole, Files, Tidy, Trial, Fetch, Bring }
 
 priv const MARK: str = "copies:"
 
@@ -108,6 +108,8 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
         },
         .Commanded { words, .. } => {
             if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } }
+            // Files that have gone since the moment that the company goes back to are there again before anybody asks for one.
+            if words[0] == "files-back" && words.len() == 1 { return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, [])) } }
             if words[0] == "copy" && words.len() == 1 { return begun(true) catch { e => refused(e.said) } }
         },
         _ => (),
@@ -166,7 +168,7 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
         .Whole => {
             let _ = said("UPDATE copy SET ended = ?, pages = ?, bytes = ?, trouble = NULL WHERE name = ?", [sql.int(now()), sql.int(round.n.to_i64()), sql.int(round.bytes.to_i64()), sql.text(round.copy)])?
             if round.asked { return .Some(host.Answer { body: std.bytes.of_str(round.copy) }) }
-            (.Files, "")
+            (.Files, "${now()}")
         },
         .Files => {
             let _ = said("UPDATE copy SET files = ? WHERE name = ?", [sql.int(std.num.parse_i64(text[2..].trim()) ?? 0), sql.text(round.copy)])?
@@ -184,6 +186,7 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
             host.Alarm.never()
             return .None
         },
+        .Bring => return .Some(host.Answer { body: std.slice.to_vec(bytes[3..]) }),
         .Fetch => return .None,
     }
     // From here on nobody has to wait: all of the copy is of one moment already.
@@ -253,7 +256,8 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
         match round.what {
             .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
-            .Files => std.bytes.of_str("ok ${files_copied()?}"),
+            .Files => std.bytes.of_str("ok ${files_copied(std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0)?}"),
+            .Bring => std.bytes.of_str("ok ${files_back()?}"),
             .Tidy => {
                 let here = Map.new<str, Vec<str>>()
                 for key in keys("r2://COPIES/db/")? { here.push_entry(key.split("/")[1].clone(), key.clone()) }
@@ -278,11 +282,53 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web } {
 
 /// Files that have come since the last time, each copied once, and those that are gone taken away once nobody can go back to a moment when they
 /// were there. Gives how many there are.
-priv fn files_copied() -> u64 needs { host.Web } fails { host.Refused } {
-    let (here, there): (Vec<str>, Set<str>) = (keys("r2://FILES/")?, Set.new())
-    for one in keys("r2://COPIES/files/")? { there.insert(one[6..].clone()) }
-    for one in here { if !there.contains(one) { let _ = asks("COPY", "r2://FILES/$one", [("to", "r2://COPIES/files/$one")], [])? } }
+priv fn files_copied(now: i64) -> u64 needs { host.Web } fails { host.Refused } {
+    let here = keys("r2://FILES/")?
+    let to_do = due_to_files(here, [one[6..].clone() for one in keys("r2://COPIES/files/")?], keys("r2://COPIES/gone/")?, now)
+    for one in to_do.comes { let _ = asks("COPY", "r2://FILES/$one", [("to", "r2://COPIES/files/$one")], [])? }
+    for one in to_do.marks { let _ = asks("PUT", "r2://COPIES/$one", [], [])? }
+    if !to_do.goes.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(to_do.goes)))? }
     here.len()
+}
+
+/// Every file that is gone and still among the copies, back to where files lie. Whoever was erased is erased again after this, and their files with them.
+priv fn files_back() -> u64 needs { host.Web } fails { host.Refused } {
+    let marks = keys("r2://COPIES/gone/")?
+    for one in marks { let _ = asks("COPY", "r2://COPIES/files/${marked(one).1}", [("to", "r2://FILES/${marked(one).1}")], [])? }
+    if !marks.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(marks)))? }
+    marks.len()
+}
+
+/// The day and the file that a mark names: `gone/DAY/FILE`, with days counted since 1970.
+priv fn marked(mark: str) -> (i64, str) {
+    let parts = mark.splitn("/", 3)
+    (std.num.parse_i64(parts[1]) ?? 0, parts[2].clone())
+}
+
+/// What a night has to do about files: those that come among the copies, the marks for those that have gone since the last time, and what goes for good, by
+/// its whole name.
+pub struct ForFiles { pub comes: Vec<str> = [], pub marks: Vec<str> = [], pub goes: Vec<str> = [] }
+
+/// `here` are the files that there are, `there` those among the copies, and `marks` say since when one of those has been gone. No copy is older than
+/// `LONGEST` and Cloudflare goes back no further, so a day after that nobody can need it.
+pub fn due_to_files(here: Vec<str>, there: Vec<str>, marks: Vec<str>, now: i64) -> ForFiles {
+    let out = ForFiles {}
+    let (are, copied, since): (Set<str>, Set<str>, Map<str, str>) = (Set.new(), Set.new(), Map.new())
+    for one in here { are.insert(one.clone()) }
+    for one in there { copied.insert(one.clone()) }
+    for mark in marks {
+        let (_, file) = marked(mark)
+        if are.contains(file) || !copied.contains(file) { out.goes.push(mark.clone()) } else { since.insert(file.clone(), mark.clone()) }
+    }
+    for one in here { if !copied.contains(one) { out.comes.push(one.clone()) } }
+    for one in there {
+        if are.contains(one) { continue }
+        match since.get(one) {
+            .None => out.marks.push("gone/${now / DAY}/$one"),
+            .Some(mark) => if now / DAY - marked(mark).0 > LONGEST / DAY + 1 { out.goes.push("files/$one"); out.goes.push(mark.clone()) },
+        }
+    }
+    out
 }
 
 // ── Putting one back ──
