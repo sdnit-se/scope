@@ -88,7 +88,7 @@ priv fn client(purpose: str) -> Client needs { scope.Records } fails { scope.Ref
 
 /// One for each purpose at most: `connected` makes them, and looks here first.
 priv fn held(member: Option<scope.Id>) -> Vec<Held> needs { scope.Records } fails { scope.Refusal } {
-    scope.known(sql"""
+    scope.known_unseen("It is one's own, or that of whoever a job works for.", sql"""
         SELECT c.id, c.purpose, c.account, c.key, c.ended_at IS NOT NULL AS ended, coalesce(c.changes, 0) AS changes,
           c.client, m.email
         FROM connection c JOIN member m ON m.id = c.member WHERE c.member = ${scope.it(member)} AND c.over_at IS NULL
@@ -284,8 +284,9 @@ priv struct Address { email: str }
 
 /// The address that a colleague signs in with, or nothing for whoever is none.
 priv fn signs_in_as(member: Option<scope.Id>) -> str needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<Address> = scope.known_one(sql"SELECT email FROM member WHERE id = ${scope.it(member)}")?
-    if found is .Some(one) { one.email.clone() } else { "" }
+    let own = sql"SELECT email FROM member WHERE id = ${scope.it(member)}"
+    let found: Vec<Address> = scope.known_unseen("It is one's own address.", own)?
+    if found.is_empty() { "" } else { found[0].email.clone() }
 }
 
 priv fn door(purpose: str) -> str {

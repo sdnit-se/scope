@@ -96,6 +96,9 @@ priv const SENT: str = """
     FROM note_mail x JOIN note_all n ON n.id = x.id JOIN record r ON r.id = x.id JOIN act m ON m.id = r.made
     """
 
+/// Why these questions may read what is closed to the caller.
+priv const OWN: str = "It asks only for mail that the caller has sent."
+
 priv fn me() -> sql.Query needs { scope.Records } { scope.it(scope.Records.by().member) }
 
 // ── What the panel begins with ──
@@ -232,7 +235,8 @@ priv fn plan(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { sc
         .Some("ask") if draft.asks => "asks",
         _ => "",
     }
-    let own: Option<Named> = scope.known_one(sql"SELECT coalesce(name, '') AS name FROM record WHERE id = ${me()}")?
+    let called = sql"SELECT coalesce(name, '') AS name FROM record WHERE id = ${me()}"
+    let own: Vec<Named> = scope.known_unseen("It is one's own name.", called)?
     let (_, _, read) = way_or_why("read")
     Plan {
         mail: Reviewed {
@@ -241,7 +245,7 @@ priv fn plan(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { sc
         },
         stands, adds: added(note, draft, measuring)?, send: scope.gmail.way("send")?, read,
         answers: if draft.answers is .Some(before) { .Some(answered(before)?) } else { .None },
-        own_name: (own ?? Named { name: "" }).name,
+        own_name: if own.is_empty() { "" } else { own[0].name.clone() },
     }
 }
 
@@ -351,7 +355,7 @@ priv struct At { at: str }
 /// When the caller sent one with that subject within the last hour. Nobody sends so many that it is not among the
 /// latest hundred.
 priv fn just_sent(subject: str, from: str) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<At> = scope.known(sql"""
+    let all: Vec<At> = scope.known_unseen(OWN, sql"""
         SELECT coalesce(x.mailed_at, m.at) AS at ${sql.frag(SENT)}
         WHERE x.id IN (SELECT id FROM note_mail ORDER BY id DESC LIMIT 100) AND x.sender = $from
           AND x.went IN ('sending', 'sent', 'unsure') AND n.heading = ${heading(subject)} AND m.by IS ${me()}
@@ -527,8 +531,8 @@ priv fn not_sent(heading: str) -> str {
     if heading.starts_with("Email: ") { "Email (not sent): ${heading[7..]}" } else { heading.clone() }
 }
 
-/// What the note of a mail that was sent is given with the id that Gmail gave that. When somebody has kept the same mail
-/// already that one has it, and this stays without.
+/// What the note of a mail that was sent is given with the id that Gmail gave that. When somebody has kept the same
+/// mail already that one has it, and this stays without.
 priv fn known_by(note: scope.Id, id: str) -> Vec<(str, std.json.Value)>
     needs { scope.Records } fails { scope.Refusal }
 {
@@ -553,7 +557,7 @@ pub struct Settle {
 }
 
 priv fn unsure() -> Vec<Earlier> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Earlier> = scope.known(sql"""
+    let all: Vec<Earlier> = scope.known_unseen(OWN, sql"""
         SELECT x.id AS note, coalesce(n.heading, '') AS subject, m.at ${sql.frag(SENT)}
         WHERE x.went IN ('sending', 'unsure') AND ${too_long()} AND m.by IS ${me()} AND n.trashed = 0
         ORDER BY x.id DESC LIMIT 20
@@ -565,11 +569,11 @@ priv fn unsure() -> Vec<Earlier> needs { scope.Records } fails { scope.Refusal }
 priv struct Doubt { mine: bool, open: bool, heading: str }
 
 priv fn settle(ask: Settle) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let found: Option<Doubt> = scope.known_one(sql"""
+    let found: Vec<Doubt> = scope.known_unseen("Of somebody else's it says only that it is theirs.", sql"""
         SELECT m.by IS ${me()} AS mine, ${too_long()} AS open, coalesce(n.heading, '') AS heading ${sql.frag(SENT)}
         WHERE x.id = ${ask.note} AND x.went IS NOT NULL
         """)?
-    let .Some(one) = found else { fail scope.Refusal.new(.Unknown, "There is no such mail.") }
+    let .Some(one) = found.get_view(0) else { fail scope.Refusal.new(.Unknown, "There is no such mail.") }
     if !one.mine { fail scope.Refusal.new(.Forbidden, "Only the one who sent a mail can say what became of it.") }
     if !one.open { fail scope.Refusal.new(.Taken, "It is known already whether that mail was sent.") }
     // Its job never goes again, whichever it was.
