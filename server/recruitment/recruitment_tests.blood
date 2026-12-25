@@ -205,6 +205,10 @@ test "how long a case is kept follows from its stages, its day, its hold and wha
             assert case_is(rut, two)? == "check - -"
             // What is seen here goes before a day that somebody writes.
             goes_to(rut, two, "offer hired")?
+            // The timeline tells of the stage, and not once more that this closed or opened the case.
+            let told = tried(rut, "timeline", scope.activity.Timeline { record: two })?
+            assert at(told, "entries.*.fields.*.name").contains("stage")
+                && !at(told, "entries.*.fields.*.name").contains("closed_at")
             case_set(rut, two, "closed_on", .Str { value: "2020-05-05" })?
             assert case_is(rut, two)?.starts_with("kept ${Db.now()[..10]}")
         }
@@ -322,6 +326,15 @@ test "a confidential note is read by those who hold the role and may open what i
                 ).starts_with("unknown")
                 assert refusal(who, "erase", Erase { id: note }).starts_with("unknown")
             }
+            // Neither does all that is kept about her, which somebody may ask for and take out. Whoever has the right
+            // hears that they are there.
+            for who in [olga.clone(), sven.clone()] {
+                let all = std.json.encode(tried(who, "person.all", scope.many.AllAbout { person: kim })?)
+                assert all.contains("$one") && !all.contains("$note") && !all.contains("$about_kim")
+                    && !all.contains("Kvastskaft")
+            }
+            let hers = tried(greta, "person.all", scope.many.AllAbout { person: kim })?
+            assert at(hers, "parts.*.kind").contains("sealed") && !std.json.encode(hers).contains("Kvastskaft")
             // Not even those who may read it get at the words by a question.
             for ask in [
                 r#"{"fields":["text"],"where":{"field":"text","has":"Kvast"}}"#,
@@ -416,7 +429,9 @@ test "what an applicant wrote is read by those who hold the role, and goes with 
                     tried(who, "changes", Since {})?, tried(who, "changes", Since { record: .Some(sent) })?,
                     tried(who, "timeline", scope.activity.Timeline { record: one })?,
                 ]
+                answers.push(tried(who, "person.all", scope.many.AllAbout { person: kim })?)
                 assert !std.json.encode(answers).contains("Kvastskaft")
+                    && !std.json.encode(answers).contains("Dammtrasa")
             }
             assert stands_where("Kvastskaft")? == "submission_said.body"
             // While somebody holds the case nothing of it goes, and afterwards it goes whole, from the trash too. The
@@ -541,7 +556,8 @@ test "a yes to the talent pool holds for a year, and a candidate without one nee
             assert case_says(rut, "person", kim, "pool")? == "null"
             closed_before(one, "1 year")?
             assert case_says(rut, "person", kim, "pool")? == "review"
-            for (after, pool) in [("0 days", "in"), ("-364 days", "in"), ("-367 days", "expired"), ("3 days", "review")] {
+            let days = [("0 days", "in"), ("-364 days", "in"), ("-367 days", "expired"), ("3 days", "review")]
+            for (after, pool) in days {
                 wrote(rut, [Change.to("person", kim, [to("pool_consent", moment_after(Db.now(), after)[..10])])])?
                 std.test.assert_msg(
                     case_says(rut, "person", kim, "pool")? == pool, "$after: ${case_says(rut, "person", kim, "pool")?}"
