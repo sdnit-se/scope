@@ -191,3 +191,35 @@ test "repeated work has one round ahead of it, each with an id of its own, also 
         }
     }
 }
+
+test "a night's round that was missed while Scope was down is done when it comes up" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let round = sql"SELECT uid FROM job WHERE every = 'calls.tidy'"
+            let missed = Db.ask(round)?
+            let ago = moment_after(Db.now(), "-2 minutes")
+            let _ = Db.ask(sql"UPDATE job SET due = $ago WHERE every = 'calls.tidy'")?
+            // It comes up with another release, which says anew when each round is due.
+            keep_of_itself("book", "an earlier one")?
+            settled(whole_book()?)?
+            let _ = worked_off()?
+            assert Db.ask(round)? == "${id_of("after $missed")}"
+            assert Db.ask(sql"SELECT due > ${Db.now()} FROM job WHERE every = 'calls.tidy'")? == "1"
+        }
+    }
+}
+
+test "what somebody left to be done and then left the company comes to whoever runs Scope" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
+            leave(sven, "change", a_task(new_id(), "Call"), "later")?
+            let gone = Change.to("member", sven.member ?? new_id(), [to("left_at", "2026-01-01T00:00:00Z")])
+            let _ = tried(olga, "change", these_changes([gone]))?
+            let _ = Db.ask(sql"UPDATE job SET tries = 7 WHERE uid = ${"${id_of("later")}"}")?
+            let _ = worked_off()?
+            assert at(tried(olga, "inbox", Nothing {})?, "items.*.kind") == "job"
+            assert at(tried(tove, "inbox", Nothing {})?, "items.*.kind") == ""
+        }
+    }
+}
