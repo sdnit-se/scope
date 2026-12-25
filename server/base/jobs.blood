@@ -31,10 +31,11 @@ priv fn timers(book: Book) needs { Db, Vault } fails { Refusal } {
 /// Where the company is, which decides when a night begins.
 priv fn zone_here() -> str needs { Db } fails { Refusal } { let zone = Db.ask(sql"SELECT value ->> '$$' FROM setting WHERE name = 'zone'")?; if zone.is_empty() { "UTC" } else { zone } }
 
-priv const STATE: str = "CASE WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
+/// How it stands with a job `j`, in SQL.
+pub const JOB_STATE: str = "CASE WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
 
 priv fn jobs_listed_now() -> Vec<Job> needs { Db } fails { Refusal } {
-    let found: Vec<AJob> = rows(sql"SELECT j.uid, j.does, ${sql.frag(STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500")?
+    let found: Vec<AJob> = rows(sql"SELECT j.uid, j.does, ${sql.frag(JOB_STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500")?
     [Job { id: uuid(one.uid)?, does: one.does.clone(), state: one.state.clone(), why: one.why.clone(), tries: one.tries, due: one.due.clone(), at: one.at.clone() } for one in found]
 }
 
