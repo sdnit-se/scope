@@ -1,7 +1,8 @@
 // The company as Cloudflare runs it, with a meter on it: what each operation, job and question costs, in what Cloudflare bills by. It stands where `main.js` does, for
-// the trials alone. `GET /bill` gives what has been counted, and `DELETE /bill` begins anew.
+// the trials alone, and that is called `real.js` then. `GET /bill` gives what has been counted, `DELETE /bill` begins anew, and `POST /bill` has the database do
+// something that is not counted, as when a company of true size is laid into it.
 import door from "./door.js"
-import * as real from "./main.js"
+import * as real from "./real.js"
 
 const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, questions: {} })
 let bill = {}, files = { a: 0, b: 0 }, logged = 0, alarms = 0, begun = 0
@@ -26,6 +27,7 @@ export class Company extends real.Company {
     const exec = (text, ...values) => { const cursor = sql.exec(text, ...values); this.open.push([text, cursor]); return cursor }
     const setAlarm = (...all) => { alarms++; return storage.setAlarm(...all) }
     this.open = []
+    this.sql = sql
     this.ctx = of(ctx, { storage: of(storage, { sql: of(sql, { exec }), setAlarm }) })
   }
   /** `name` is what it goes by when the program says nothing of it. */
@@ -47,6 +49,9 @@ export class Company extends real.Company {
     return this.counted(pathname.replace(/[0-9a-f-]{36}/g, "…"), () => super.fetch(request))
   }
   async alarm(...all) { return this.counted("alarm", () => super.alarm(...all)) }
+  async commanded(...all) { return this.counted(`command ${all[0].join(" ")}`, () => super.commanded(...all)) }
+  /** Not through the meter. Whoever asks for rows gets them. */
+  laid(texts) { return this.ctx.storage.transactionSync(() => texts.map((text) => this.sql.exec(text).toArray())) }
 }
 
 /** R2 counts what writes and lists as one class, and what reads as another. */
@@ -56,6 +61,7 @@ export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
       const now = { bill, files, logged, alarms, begun }
+      if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT).laid(await request.json())) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
       if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = alarms = begun = 0 }
       return Response.json(now)
     }
