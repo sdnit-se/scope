@@ -7,9 +7,9 @@ import { AMAZON, holding, INFO, stood, until } from "./stood.ts"
 
 const it = await stood(process.argv[2]!, process.argv[3]!), { tell, does, find, change, sven, taken, letters } = it, all_is = holding(), { is } = all_is
 /** A mail with these lines in its head, and what Resend calls it. */
-const comes = async (id: string, from: string, text: string, more: string[] = [], subject = "Båten"): Promise<string> => (await tell("resend/arrive", {
+const comes = async (id: string, from: string, text: string, more: string[] = [], subject = "Båten", at = new Date()): Promise<string> => (await tell("resend/arrive", {
   to: ["ch_0123456789ab@in.example.test"],
-  raw: [`From: ${from}`, `To: ${INFO}`, `Subject: ${subject}`, `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`, `Message-ID: <${id}>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", ...more, "", text, ""].join("\r\n"),
+  raw: [`From: ${from}`, `To: ${INFO}`, `Subject: ${subject}`, `Date: ${at.toUTCString().replace("GMT", "+0000")}`, `Message-ID: <${id}>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", ...more, "", text, ""].join("\r\n"),
 })).email_id
 const messages = async () => new Map<string, any>((await find(sven, "message", { fields: ["message_id", "thread", "body", "direction"] })).map((one) => [one.message_id, one]))
 const here = (id: string, seconds = 20) => until(async () => (await messages()).has(id), seconds), thread = async (id: string) => (await messages()).get(id)?.thread.id as string
@@ -30,7 +30,7 @@ try {
     is(`one in which the program breaks off ${what} is here within a minute all the same`, await here(id, 60), await jobs())
   }
   const poison = await comes("poison@kund.test", "Bo <bo@kund.test>", "Hej", [], "Poison")
-  await it.now().breaks(`"away":\\{.*${poison}`, 1_000)
+  await it.now().breaks(`^[\\x03\\x0b][^]*"away":\\{[^]*${poison}`, 1_000)
   await comes("after@kund.test", "Bo <bo@kund.test>", "Hej", [], "After")
   is("one in which it breaks off each time holds up no other", await here("after@kund.test", 45), await jobs())
   for (let i = 0; i < 9; i++) {
@@ -69,10 +69,9 @@ try {
   await comes("c1@kund.test", "Cia <cia@kund.test>", "Ett", [], "Segel"); await here("c1@kund.test")
   await comes("c2@kund.test", "Cia <cia@kund.test>", "Två", ["In-Reply-To: <c1@kund.test>"], "Re: Segel")
   is("three that come in another order than they were written are one conversation", (await here("c2@kund.test")) && new Set([await thread("c1@kund.test"), await thread("c2@kund.test"), await thread("c3@kund.test")]).size === 1, [...(await messages()).values()].filter((one) => one.message_id.startsWith("c")))
-  const many = (await messages()).size
-  await comes("a2@kund.test", "Kim <kim@kund.test>", "Tack!", [], "Re: Båten")
-  await comes("d1@kund.test", "Kim <kim@kund.test>", "Till", [], "Till"); await here("d1@kund.test")
-  is("a mail that comes twice is there once, and one with an id that was there and other words is there too", (await messages()).size === many + 2 || (await messages()).size === many + 1, [many, (await messages()).size])
+  const count = async () => (await find(sven, "message")).length, many = await count(), at = new Date()
+  for (const id of ["d1@kund.test", "d1@kund.test", "d2@kund.test"]) await comes(id, "Kim <kim@kund.test>", "Till", [], "Till", at)
+  is("a mail that comes twice is there once", (await here("d2@kund.test")) && (await count()) === many + 2, [many, await count()])
 
   // ── Amazon tells before it answers ──
 
