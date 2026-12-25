@@ -47,6 +47,7 @@ import {
 } from '@/records/form/takeTyped';
 import {
   isAwaited,
+  isSavedBefore,
   keepTyped,
   letGo,
   lettersLeft,
@@ -240,6 +241,9 @@ const Fields = ({ form, kind, page }: FormProps) => {
 
   // While a company is looked for, or a box is on its way, nothing has the keyboard that would hear it.
   const createWaiting = useStill(create);
+  useEffect(() => {
+    if (isSavedBefore()) void createWaiting();
+  }, [createWaiting]);
   useEffect(() => {
     const hear = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Enter' || !isAwaited()) return;
