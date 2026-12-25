@@ -340,7 +340,7 @@ priv fn hollow(field: Field) -> sql.Query {
 
 /// A field in which a text is looked for: the test for a row `t`, what is there to be read in SQL, as a list of texts, and what is `sought` in it, which is the
 /// text itself, or in a phone number the number that somebody may mean by it. A choice is read by its words.
-priv struct Place { field: str, fits: sql.Query, reads: sql.Query, sought: str, choices: Vec<Choice> = [] }
+priv struct Place { field: str, fits: sql.Query, reads: sql.Query, sought: str, choices: Vec<Choice> = [], links: bool = false }
 
 /// Whether a text stands in another, small letters or not. SQLite makes small only the letters that English has, so the others are helped where the text
 /// that is looked for has one. The spaces around it come from where somebody copied it.
@@ -384,7 +384,7 @@ priv fn places_of(by: Actor, kind: Kind, text: str, mut rests: Vec<str>) -> Vec<
                 // SQLite counts how deep a question is once more for each one inside it, but not through FROM, and takes a hundred.
                 let theirs = sql"SELECT o.id FROM record o WHERE ${sql.frag(field.open)} AND ${stands_in(text, sql.frag(field.called))}"
                 let fits = field.leads_to(sql"SELECT id FROM ($theirs)")
-                out.push(Place { field: name, fits, reads: sql"(SELECT json_group_array(${sql.frag(field.called)}) FROM record o WHERE ${if field.holds is .Links { sql"o.id IN (SELECT l.value FROM json_each($at) l)" } else { sql"o.id = $at" }} AND ${sql.frag(field.open)})", sought })
+                out.push(Place { field: name, fits, reads: sql"(SELECT json_group_array(${sql.frag(field.called)}) FROM record o WHERE ${if field.holds is .Links { sql"o.id IN (SELECT l.value FROM json_each($at) l)" } else { sql"o.id = $at" }} AND ${sql.frag(field.open)})", sought, links: true })
             },
             .Phone | .Phones => {
                 let part = part_of_number(text, field.country ?? "") ?? continue
@@ -416,7 +416,9 @@ priv fn matched(hand: Actor, kind: Kind, picked: str, sought: Vec<str>, mut rest
         let found: Vec<str> = []
         for k in 0..places.len() {
             let texts: Vec<Option<str>> = std.json.decode(std.json.encode(rows[i].get("$k") ?? .Null)) ?? []
-            let words = std.text.join([worded(places[k].choices, one ?? "") for one in texts if !(one ?? "").is_empty()], ", ")
+            // Of all that it leads to, those that are called so.
+            let those = [(one ?? "").clone() for one in texts if !(one ?? "").is_empty() && (!places[k].links || (one ?? "").lower().contains(places[k].sought.lower()))]
+            let words = std.text.join([worded(places[k].choices, one) for one in those], ", ")
             if around(words, places[k].sought) is .Some(quote) { found.push("{\"field\":\"${places[k].field}\",\"quote\":${std.json.encode(quote)}}") }
         }
         out.push("[${ids[i]},${std.json.encode("[${std.text.join(found, ",")}]")}]")
