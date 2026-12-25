@@ -61,7 +61,14 @@ const met = async (request, env, ctx) => {
   const body = request.body && (await whole(request))
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   const answer = await asked(env, ctx, { ...ask, body }, ["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
+  if (env.GATE && answer.status === 404 && url.pathname === "/do") return not_yet(answer)
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
+}
+
+/** While some areas are still on their way here, the screens ask a trial for what it does not know yet, and whoever looks at it is told so. */
+const not_yet = async (answer) => {
+  const said = await answer.text(), it = JSON.parse(said)
+  return dressed(answer, /^There is (nothing|no kind of record) called/.test(it.sentence) ? JSON.stringify({ ...it, sentence: "Den här delen är inte klar i provet än." }) : said)
 }
 
 const YEAR = 31_536_000

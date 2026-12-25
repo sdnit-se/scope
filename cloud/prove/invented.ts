@@ -114,6 +114,11 @@ const ALL: [string, string, string[], object?][] = [
 ]
 const order: Record<string, string[]> = { task: ["due"], note: ["-happened"], deal: [] }
 await act(admin)("change", { changes: ALL.flatMap(([name, kind, columns, more], place) => { const view = crypto.randomUUID(); return [{ kind: "view", id: view, make: true, set: { name, looks: "table", ask: { kind, order: order[kind] ?? ["name"] }, columns: columns.map((field) => ({ field, width: 180 })), place, ...more } }, { kind: "entry", id: crypto.randomUUID(), make: true, set: { target: view, place } }] }) })
+// What a trial cannot do yet is told where everybody looks first.
+const UNDONE = { "form.sort": "Formulär och det som kommer in från webbplatsen", "sort.settle": "Sortering av mejl", "mailings.turn": "Utskick" }
+const undone = (await Promise.all(Object.entries(UNDONE).map(([what, words]) => act(admin)(what, {}).then(() => "", (e) => (/inte klar i provet|There is nothing called/.test(e.message) ? `- ${words}` : ""))))).filter((one) => one), about = crypto.randomUUID()
+const body = `Ett påhittat företag: inget här finns på riktigt, och allt får ändras och slängas.\n\nInget lämnar provet. Inga mejl skickas, och Google, Kleer och andra tillfrågas inte.${undone.length ? `\n\n## Inte klart än\n\n${undone.join("\n")}` : ""}`
+await act(admin)("change", { changes: [{ kind: "note", id: about, make: true, set: { heading: "Om det här provet", body, sort: "note" } }, { kind: "entry", id: crypto.randomUUID(), make: true, set: { name: "Om det här provet", target: about, place: -1 } }] })
 const { rows: views } = await act(admin)("find", { kind: "view", fields: ["looks"], limit: 200 })
 await act(admin)("change", { changes: views.map((one: any) => ({ kind: "view", id: one.id, set: { icon: one.looks === "board" ? "IconLayoutKanban" : "IconList" } })) })
 console.log("and it is arranged as one that has worked here for years")
