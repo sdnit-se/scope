@@ -7,7 +7,7 @@ const since = performance.now(); await it.start(); const first = await it.ask("/
 console.log(`an empty database is brought to this release: ${(performance.now() - since).toFixed(0)} ms`)
 if (first.status >= 500) { console.log(first.status, first.text, it.said.slice(-3000)); await it.end(); process.exit(1) }
 const token = "a key for a trial", hash = createHash("sha256").update(token).digest("hex")
-await it.sql(`INSERT INTO record (uid, kind, name, made, changed) VALUES ('5c0be000-0000-4000-8000-00000000000f', 'pass', NULL, 1, 1)`)
+await it.sql(`INSERT INTO record (id, uid, kind, changed) VALUES (2 * 1048576 - 1, '5c0be000-0000-4000-8000-00000000000f', 'pass', 1)`)
 await it.sql(`INSERT INTO pass_all (id, name, hash, role) SELECT id, 'trial', '${hash}', 'owner' FROM record WHERE uid = '5c0be000-0000-4000-8000-00000000000f'`)
 const asks = (step) => it.ask("/do", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ steps: [step] }) })
 const make = await it.ask("/do", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: "change", with: { changes: Array.from({ length: 100 }, (_, i) => ({ kind: "company", id: `5c0be000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`, make: true, set: { name: `Company ${i}` } })) } }] }) })
