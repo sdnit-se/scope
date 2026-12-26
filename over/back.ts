@@ -81,6 +81,19 @@ for (const one of await run("SELECT kind || '.' || name AS name FROM field WHERE
 
 // ── Records ──
 
+// Today's was awake for half a minute after the move once, and sorted mail that the new one sorted too. What it made by itself since then gives way, since the new one has done that
+// work, and one mail is not sorted twice. What a person has made there nobody but a person can weigh.
+{
+  const until = [...acts.values()].reduce((last, one) => (one.id <= moved.act && one.at > last ? one.at : last), ""), known = new Set([...all_of<{ uid: string }>("SELECT uid FROM record"), ...all_of<{ uid: string }>("SELECT uid FROM erased")].map((one) => one.uid))
+  for (const kind of kinds) {
+    const alone = (await run(`SELECT id::text AS id, made_by::text AS by FROM "${kind}" WHERE made_at > $1::text::timestamptz`, until)).filter((one) => !known.has(one.id)), ids = alone.map((one) => one.id)
+    if (alone.some((one) => one.by)) throw new Stop(`Somebody has made ${alone.filter((one) => one.by).length} of ${kind} in today's Scope since the move, and the new one does not know them. Look at them first`)
+    if (!ids.length) continue
+    for (const [table, by] of [["change", "record"], ["word", "record"], ["latest", "id"], [kind, "id"], ["record", "id"]]) await run(`DELETE FROM "${table}" WHERE "${by}" IN (SELECT (json_array_elements_text($1::text::json))::uuid)`, JSON.stringify(ids))
+    for (const _ of ids) note(`of ${kind}, what today's had made by itself since the move, which the new one has done too`)
+  }
+}
+
 const bare = new Set((await run("SELECT encode(sha256(convert_to('the letter of ' || id::text, 'UTF8')), 'hex') AS hex FROM reply WHERE letter IS NULL")).map(({ hex }) => `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`))
 const mail_there = (await run("SELECT value #>> '{}' AS is FROM setting WHERE name = 'mail'"))[0]?.is as string | undefined
 const touched = new Set<string>(), made = new Set<string>(), skipped = new Set<string>()
