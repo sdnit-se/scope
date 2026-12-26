@@ -89,15 +89,30 @@ priv fn types_of(book: Book, by: Actor, names: Vec<str>) -> str needs { Db } fai
         }
     }
     taken.sort()
-    whole_types(book, does, kinds, std.text.join([known.texts[i].clone() for i in taken], "\n"))
+    let all_names = [one.name.clone() for one in all]
+    all_names.append_cloned([one.name.clone() for one in every])
+    let none = std.text.join(["// There is nothing called $name. ${or_nearest(name, all_names)}\n" for name in names if !all_names.contains(name)], "")
+    "${whole_types(book, does, kinds, std.text.join([known.texts[i].clone() for i in taken], "\n"))}$none"
 }
 
-/// A line for everything, for an agent that has not said what it is after.
-priv fn index(book: Book, by: Actor) -> str needs { Db } fails { Refusal } {
+priv fn has_words(line: str, words: Vec<str>, every: bool) -> bool {
+    let low = line.lower()
+    if every { words.all({ word => low.contains(word) }) } else { words.any({ word => low.contains(word) }) }
+}
+
+/// A line for everything, for an agent that has not said what it is after. With words it is the lines that have them all, and when none has, those that have any.
+priv fn index(book: Book, by: Actor, words: str = "") -> str needs { Db } fails { Refusal } {
     let (all, every) = offered(book, by)?
-    let does = std.text.join(["${one.name}: ${one.words}" for one in all if !(one.open is .Oneself | .InPerson) || by.in_person()], "\n")
-    let kinds = std.text.join(["${one.name}: ${one.words}, with ${std.text.join([field.name.clone() for field in one.fields if !field.common], ", ")}" for one in every], "\n")
-    "What can be done:\n$does\n\nKinds of record:\n$kinds\n"
+    let does = ["${one.name}: ${one.words}" for one in all if !(one.open is .Oneself | .InPerson) || by.in_person()]
+    let kinds = ["${one.name}: ${one.words}, with ${std.text.join([field.name.clone() for field in one.fields if !field.common], ", ")}" for one in every]
+    let looked = [word.lower() for word in words.split(" ") if !word.is_empty()]
+    if !looked.is_empty() {
+        let whole = does.any({ line => has_words(line, looked, true) }) || kinds.any({ line => has_words(line, looked, true) })
+        does.retain({ line => has_words(line, looked, whole) })
+        kinds.retain({ line => has_words(line, looked, whole) })
+        if does.is_empty() && kinds.is_empty() { return "Nothing here has any of these words. They are looked for as they are written, in English. Without words everything is listed.\n" }
+    }
+    "What can be done:\n${std.text.join(does, "\n")}\n\nKinds of record:\n${std.text.join(kinds, "\n")}\n"
 }
 
 priv const CLIENT: str = """

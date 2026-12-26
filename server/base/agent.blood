@@ -9,7 +9,7 @@ priv struct Message { @std.Json(raw, omit_empty) id: str, method: str, @std.Json
 priv struct Use { name: str, @std.Json(raw, omit_empty) arguments: str }
 
 @derive(std.Json)
-priv struct Wanted { @std.Json(omit_empty) names: Option<Vec<str>> = .None }
+priv struct Wanted { @std.Json(omit_empty) names: Option<Vec<str>> = .None, @std.Json(omit_empty) words: Option<str> = .None }
 
 @derive(std.Json)
 priv struct Text { @std.Json(rename: "type") kind: str, text: str }
@@ -39,13 +39,13 @@ priv struct VersedMeta {
 priv const COMPLETE: str = r#""resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"scope","version":"1"}}"#
 
 priv const HELLO: str = r#""capabilities":{"tools":{}},"serverInfo":{"name":"scope","version":"1"},
-"instructions":"Read scope_types first: without names it lists what there is, and with names it gives their TypeScript. Then have things done with scope_do. Send preview true first when a change is large or cannot be guessed, and then the same call with the same id and the seen you got as expect.""#
+"instructions":"Read scope_types first: it lists what there is to do and the kinds of record, with words only what has them, and with names it gives their TypeScript. Then have things done with scope_do, and name the fields you want. A long text comes as its beginning unless you send whole true. Send preview true first when a change is large or cannot be guessed, and then the same call with the same id and the seen you got as expect. The operation undo takes a call back by its id.""#
 
 priv const TOOLS: str = r#""tools":[
-{"name":"scope_types","description":"What there is to do here and which kinds of record there are. Without names, a list with a line each. With names, the TypeScript of those operations and kinds. With the name * everything.","inputSchema":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}}}},"annotations":{"readOnlyHint":true}},
+{"name":"scope_types","description":"What there is to do here and which kinds of record there are, a line each. With words, only the lines that have them. With names, the TypeScript of those operations and kinds.","inputSchema":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}},"words":{"type":"string"}}},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
 {"name":"scope_do","description":"Has one or more operations done together, all or none. The argument is a Call from scope_types and the result is an Answer.","inputSchema":{"type":"object","required":["steps"],"properties":{
-"id":{"type":"string","description":"A UUID you choose, the same when you try again"},"preview":{"type":"boolean"},"expect":{"type":"string"},"part_of":{"type":"string"},
-"steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}}}],"ttlMs":3600000,"cacheScope":"public""#
+"id":{"type":"string","description":"A UUID you choose, the same when you try again"},"preview":{"type":"boolean"},"expect":{"type":"string"},"part_of":{"type":"string"},"whole":{"type":"boolean","description":"Long texts in full"},
+"steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true}}],"ttlMs":3600000,"cacheScope":"public""#
 
 /// A page of somebody else's can have a browser ask a program on the same machine, whatever stands before it. So a browser that says which page sent it has to say Scope's.
 priv fn from_no_other_page(book: Book, head: str) fails { Refusal } {
@@ -139,17 +139,115 @@ priv fn shown_to_agent(said: Result<str, Refusal>) -> str {
     "{$COMPLETE,${std.json.encode(Shown { content: [Text { kind: "text", text }], wrong })[1..]}"
 }
 
+/// How much of a long text an agent reads when it has not asked for all of it, and how an excerpt ends.
+priv const BEGINS: u64 = 500
+priv const CUT: str = "Send whole true for all of it.]"
+
+/// An answer with each long text as its beginning and how long all of it is.
+priv fn briefly(answer: str) -> str {
+    if answer.len() <= BEGINS + 100 { return answer.clone() }
+    let .Some(value) = (try std.json.Value.parse(answer)).ok() else { return answer.clone() }
+    let out = ""
+    brief_into(value, mut out)
+    out
+}
+
+priv fn brief_into(v: std.json.Value, mut out: str) {
+    match v {
+        .Str { value } if value.len() > BEGINS + 100 => out.push(std.json.encode("${value[..value.floor_char_boundary(BEGINS)]}… [${value.char_count()} characters. $CUT")),
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                brief_into(items.get(i), mut out)
+            }
+            out.push("]")
+        },
+        .Object { keys, values } => {
+            out.push("{")
+            for i in 0..keys.len() {
+                out.push("${if i > 0 { "," } else { "" }}${std.json.encode(keys.get(i))}:")
+                brief_into(values.get(i), mut out)
+            }
+            out.push("}")
+        },
+        _ => out.push(v.encode()),
+    }
+}
+
+@derive(std.Json)
+priv struct OfKind { @std.Json(omit_empty) kind: Option<str> = .None }
+
+@derive(std.Json)
+priv struct OfKinds { @std.Json(omit_empty) kind: Option<str> = .None, @std.Json(omit_empty) changes: Vec<OfKind> = [] }
+
+/// The kinds that a step is about.
+priv fn kinds_in(step: Step) -> Vec<str> {
+    let about: OfKinds = std.json.decode(if step.input.is_empty() { "{}" } else { step.input }) catch { std.json.Bad { .. } => OfKinds {} }
+    let kinds: Vec<str> = []
+    if about.kind is .Some(kind) { kinds.push(kind.clone()) }
+    for one in about.changes { if one.kind is .Some(kind) { kinds.push(kind.clone()) } }
+    kinds
+}
+
+/// The operations of a call and the kinds that they are about: what an agent reads again when it wrote the call wrongly.
+priv fn asked_about(call: Call) -> Vec<str> {
+    let names: Vec<str> = []
+    for step in call.steps {
+        names.push(step.name.clone())
+        names.append_cloned(kinds_in(step))
+    }
+    once_each(names)
+}
+
+/// The names that an agent most likely meant by an operation, a kind or a field that is not there. They are looked for among what it may do and see itself, whoever
+/// said no: a rule that works as Scope sees fields that are closed to it.
+priv fn meant(book: Book, by: Actor, call: Call, e: Refusal) -> str needs { Db } {
+    let kinds = shapes(by) ?? []
+    for step in call.steps {
+        if book.operation(step.name).is_none() { return or_nearest(step.name, [one.name.clone() for one in doable(book, by) ?? []]) }
+        for name in kinds_in(step) {
+            let .Some(at) = kinds.find_index({ kind => kind.name == name }) else { return or_nearest(name, [kind.name.clone() for kind in kinds]) }
+            if e.field is .Some(field) && !kinds[at].fields.any({ one => one.name == field }) { return or_nearest(field, [one.name.clone() for one in kinds[at].fields]) }
+        }
+    }
+    ""
+}
+
+/// A refusal with what an agent does about it. A person is told in a sentence and knows the screens. An agent has two tools, so it is told which of them, and with what.
+/// `first` is said before it, such as the names that it may have meant.
+priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
+    let next = match e.code {
+        .Invalid => "Read what it takes, scope_types with names ${std.json.encode(names)}, and send scope_do again.",
+        .Unknown => "See what there is: scope_types lists the operations and kinds, with words only those that have them. find and search in scope_do look for records, and find with trashed true looks in the trash.",
+        .Forbidden => "No other call gets around this. Tell your person: it is theirs to do, or somebody's whose role may. The operation roles in scope_do says which role may what.",
+        .Moved => "Something else stands there now than this call went by. Read it again with find in scope_do before you decide what to do.",
+        .Taken => "Something else has that already. Look with find in scope_do for what is there, and change that one or choose another value. If it was the id or the part_of of the call, choose a new UUID.",
+        .Unsure => "Do not send it again yet. The operation jobs in scope_do says how it stands and what settles it.",
+        .Busy => "Send the same scope_do again, with the same id.",
+        .Unset => "Something that this needs has not been set up here. If the sentence names a setting, somebody who may change settings fills it in: change on the kind setting, in scope_do. Tell your person.",
+        .SignedOut | .Broken => "This is not about what you sent. Tell your person what you tried, and do not send it again.",
+    }
+    Refusal { next: .Some("$first$next"), ..e.clone() }
+}
+
 priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
     let ask: Use = std.json.decode(params) catch { e => fail Refusal.new(.Invalid, "The tool call cannot be read: ${e.format()}.") }
     match ask.name {
         "scope_types" => {
             let wanted: Wanted = std.json.decode(if ask.arguments.is_empty() { "{}" } else { ask.arguments }) catch { std.json.Bad { .. } => Wanted {} }
             let names = wanted.names ?? []
-            .Ended(if names.is_empty() { index(book, by)? } else if names.contains("*") { types(book, by)? } else { types_of(book, by, names)? })
+            .Ended(if names.is_empty() { index(book, by, wanted.words ?? "")? } else if names.contains("*") { types(book, by)? } else { types_of(book, by, names)? })
         },
         "scope_do" => {
-            let call: Call = std.json.decode(ask.arguments) catch { e => fail Refusal.new(.Invalid, "The call cannot be read: ${e.format()}.") }
-            taken_up(book, by_this_id(call, id), by)?
+            let call: Call = std.json.decode(ask.arguments) catch { e => fail with_next(Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."), ["find"]) }
+            // What an agent sends back as it read it would stand there in place of the whole.
+            if ask.arguments.contains(CUT) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. Read it with whole true, and send all of it."), asked_about(call)) }
+            let came = taken_up(book, by_this_id(call, id), by) catch { e => fail with_next(e, asked_about(call), meant(book, by, call, e)) }
+            match came {
+                .Ended(text) => .Ended(if call.whole { text.clone() } else { briefly(text) }),
+                .Away(away) => .Away(Away { brief: !call.whole, ..away.clone() }),
+            }
         },
         _ => fail Refusal.new(.Unknown, "There is no tool called ${ask.name}."),
     }
