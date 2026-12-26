@@ -48,7 +48,8 @@ export default { fetch: async (request, env) => request.url.includes("/its-own/"
     // Processor time that it has used, in ms.
     processor: () => { const all = readFileSync(`/proc/${child.pid}/stat`, "utf8").split(") ")[1].split(" "); return (Number(all[11]) + Number(all[12])) * 10 },
     async stop() { const gone = new Promise((r) => child.on("exit", r)); child.kill(); await gone },
-    async end() { await it.stop(); rmSync(here, { recursive: true }) },
+    // At once: asked politely it waits for every window that a test has left open, and that is for ever.
+    async end() { const gone = new Promise((r) => child.on("exit", r)); child.kill("SIGKILL"); await gone; rmSync(here, { recursive: true }) },
   }
   return it
 }
