@@ -116,11 +116,11 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
                 .Err(e) => return troubled(round, e.said),
             }
         },
-        .Commanded { words, .. } => {
+        .Commanded { words, comes } => {
             if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } }
             // Files that have gone since the moment that the company goes back to are there again before anybody asks for one.
             if words[0] == "files-back" && words.len() == 1 {
-                let gone = erased() catch { e => return refused(e.said) }
+                let gone = erased(comes) catch { e => return refused(e.said) }
                 return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, std.bytes.of_str(std.text.join(gone, "\n")))) }
             }
             // How the program stands, and how it stands with its copies.
@@ -362,9 +362,10 @@ priv fn all_copied(from: str, to: str, all: Vec<str>) needs { host.Web } fails {
     }
 }
 
-/// The ids of all that the company has ever erased, some at a time, since no text in an object is longer than 2 MB.
-priv fn erased() -> Vec<str> needs { host.Database } fails { host.Refused } {
-    let (all, after): (Vec<str>, i64) = ([], 0)
+/// The ids of all that was ever erased. `since` is what `erased` said before the company went back, or nothing: what came after that moment and was erased again is
+/// known to nobody else. A text in an object has 2 MB at most, so the others are asked for some at a time.
+priv fn erased(since: str) -> Vec<str> needs { host.Database } fails { host.Refused } {
+    let (all, after): (Vec<str>, i64) = ([line.trim().clone() for line in since.lines()], 0)
     while true {
         let some = said("SELECT max(id) || char(10) || group_concat(uid, char(10)) FROM (SELECT id, uid FROM erased WHERE id > ? ORDER BY id LIMIT 30000)", [sql.int(after)])?.split("\n")
         if some.len() < 2 { break }
@@ -374,15 +375,14 @@ priv fn erased() -> Vec<str> needs { host.Database } fails { host.Refused } {
     all
 }
 
-/// What is among the copies and not here, back to where files lie. Whoever was erased since is erased again after this, and their files with them. The next night
-/// takes the marks away of all that is here again.
+/// What is among the copies and not here, back to where files lie. The next night takes the marks away of all that is here again.
 priv fn files_back(erased: Vec<str>) -> u64 needs { host.Web } fails { host.Refused } {
     let lacks = due_back(keys("r2://FILES/")?, [one[6..].clone() for one in keys("r2://COPIES/files/")?], erased)
     all_copied("r2://COPIES/files/", "r2://FILES/", lacks)?
     lacks.len()
 }
 
-/// Which parts come back: `here` are those that there are, `there` those among the copies. One that was erased before the moment that the company goes back to
+/// Which parts come back: `here` are those that there are, `there` those among the copies. One that was ever erased
 /// stays away, since nothing would ever take it from here again, and goes from the copies when its time is up. All else comes back, whatever it is a part of, or it
 /// would be lost.
 pub fn due_back(here: Vec<str>, there: Vec<str>, erased: Vec<str>) -> Vec<str> {
