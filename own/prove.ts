@@ -37,7 +37,7 @@ class Own {
   async end(signal: NodeJS.Signals = "SIGTERM") { this.child!.kill(signal); await this.child!.exited; return this.child!.exitCode }
   log() { return Bun.file(`${this.folder}/log`).text() }
   /** What `scope` says when it is told to do this, beside the server. */
-  async says(words: string[], comes = "") { const it = Bun.spawn([scope, ...words], { env: this.env(), stdin: new Blob([comes]), stdout: "pipe", stderr: "pipe" }), [out, sorry] = await Promise.all([new Response(it.stdout).text(), new Response(it.stderr).text()]); return { code: await it.exited, said: out.trim(), sorry } }
+  async says(words: string[], comes = "", more: Record<string, string> = {}) { const it = Bun.spawn([scope, ...words], { env: this.env(more), stdin: new Blob([comes]), stdout: "pipe", stderr: "pipe" }), [out, sorry] = await Promise.all([new Response(it.stdout).text(), new Response(it.stderr).text()]); return { code: await it.exited, said: out.trim(), sorry } }
   async key(name = "owner", role = "owner") { return (await this.says(["key", name, role])).said }
   /** Looks for itself, past the server. */
   sql(text: string, ...values: any[]) { const it = new Database(this.file, { readonly: true }); it.run("PRAGMA busy_timeout = 5000"); try { return it.query(text).values(...values) as any[][] } finally { it.close() } }
@@ -280,6 +280,20 @@ const parts: Record<string, () => Promise<void>> = {
     await it.up({ SCOPE_OUTSIDE: "" }); await owner.act("erase", { id: on } as any)
     const there = async () => (await fetch(`${it.base}/file/${file}`, { headers })).status, parts = () => [...new Bun.Glob("**/*").scanSync(`${it.file}-files`)].length
     is("it is gone with its record", (await there()) === 404 && await until(() => !parts()), `${await there()}, ${parts()} parts are left ${JSON.stringify(it.sql("SELECT does, due, trouble FROM job WHERE every IS NULL"))}`); await it.end()
+  },
+
+  async "a whole copy on another machine"() {
+    const { it, token, owner } = await company({ SCOPE_COPIES: "", SCOPE_OUTSIDE: "" }), on = id(), file = id(), headers = { authorization: `Bearer ${token}` }, copies = `${it.folder}/copies`, sent = "what somebody has sent"
+    await it.end(); await it.up({ SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" })
+    await owner.make("company", { name: "Fjäll" }, on); await owner.make("file", { name: "a.txt" } as any, file)
+    await fetch(`${it.base}/file/${file}/0`, { method: "POST", headers, body: sent }); await owner.act("file.done", { id: file, on, size: sent.length, picture: false } as any)
+    const made = await it.says(["copy"], "", { SCOPE_COPIES: copies }); await wait(1_100) // Each is called after its second.
+    const again = await it.says(["copy"], "", { SCOPE_COPIES: copies })
+    is("a copy is made at once, as often as somebody likes", made.code === 0 && again.code === 0 && made.said !== again.said, `${made.said} ${again.said} ${made.sorry}`)
+    await it.end(); const other = new Own(), put = await other.says(["put-back", again.said], "", { SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" }); await other.up({ SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" })
+    const theirs = await other.key(), got = await fetch(`${other.base}/file/${file}`, { headers: { authorization: `Bearer ${theirs}` } })
+    is("with the word and the copies alone another machine has the company with its files", put.code === 0 && (await connect(other.base, theirs).find("company", { fields: ["name"] })).rows[0]?.name === "Fjäll" && got.status === 200 && (await got.text()) === sent, `${put.said}${put.sorry}`.slice(-200))
+    rmSync(`${other.file}-files`, { recursive: true }); is("a file that is lost is not there, and the line does not break", (await fetch(`${other.base}/file/${file}`, { headers: { authorization: `Bearer ${theirs}` } })).status === 404); await other.end()
   },
 
   async "a copy"() {

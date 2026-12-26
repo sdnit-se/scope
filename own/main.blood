@@ -127,6 +127,13 @@ pub layer Kept.Here: host.Kept {
     fn keep(number: u64) { box.store(number, .Release) }
 }
 
+priv fn commanded(words: Vec<str>, comes: str = "") -> str needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } fails { Stopped } {
+    let answer = carried_out(host.Errand { what: .Commanded { words: words.clone(), comes: comes.clone() } })
+    let said = std.text.from_utf8_lossy(answer.body)
+    if answer.status != 200 { fail Stopped { why: said } }
+    said
+}
+
 priv fn printed(said: str) needs { std.sys.Stdio } fails { Stopped } {
     std.sys.Stdio.write_out("$said\n") catch { std.sys.IoError { .. } => fail Stopped { why: "it could not be printed" } }
 }
@@ -146,13 +153,14 @@ pub fn main() -> u8 {
                     "serve" if args.len() == 1 => serve()?,
                     "link" if args.len() == 2 => printed(link_for(args[1]))?,
                     "copy" if args.len() == 2 => sqlite.Around.saved(args[1]) catch { e => fail Stopped { why: e.said.clone() } },
+                    "put-back" if args.len() == 2 => {
+                        let _ = commanded(args)?
+                        printed("${args[1]} is put back, with ${commanded(["files-back"])?} files")?
+                    },
                     _ => {
                         let comes = std.bytes.Bytes.new()
                         if what == "restored" { while (std.sys.Stdio.read_in(mut comes) ?? 0) > 0 {} }
-                        let answer = carried_out(host.Errand { what: .Commanded { words: args.clone(), comes: std.text.from_utf8_lossy(comes) } })
-                        let said = std.text.from_utf8_lossy(answer.body)
-                        if answer.status != 200 { fail Stopped { why: said } }
-                        printed(said)?
+                        printed(commanded(args, std.text.from_utf8_lossy(comes))?)?
                     },
                 }
             }

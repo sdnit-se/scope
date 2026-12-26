@@ -359,12 +359,15 @@ priv fn all_copied(from: str, to: str, all: Vec<str>) needs { host.Web } fails {
     }
 }
 
-/// Every file that is gone and still among the copies, back to where files lie. Whoever was erased is erased again after this, and their files with them.
+/// Every file that is among the copies and not here, back to where files lie: what was erased since, and all of them on another machine, where nothing is but the
+/// copies. Without them the next night would take all for erased. Whoever was erased is erased again after this, and their files with them.
 priv fn files_back() -> u64 needs { host.Web } fails { host.Refused } {
-    let marks = keys("r2://COPIES/gone/")?
-    all_copied("r2://COPIES/files/", "r2://FILES/", [marked(one).1.clone() for one in marks])?
+    let (here, marks): (Set<str>, Vec<str>) = (Set.new(), keys("r2://COPIES/gone/")?)
+    for one in keys("r2://FILES/")? { here.insert(one.clone()) }
+    let lacks = [one[6..].clone() for one in keys("r2://COPIES/files/")? if !here.contains(one[6..])]
+    all_copied("r2://COPIES/files/", "r2://FILES/", lacks)?
     if !marks.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(marks)))? }
-    marks.len()
+    lacks.len()
 }
 
 /// The day and the file that a mark names: `gone/DAY/FILE`, with days counted since 1970.
