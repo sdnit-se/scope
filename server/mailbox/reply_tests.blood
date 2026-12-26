@@ -108,7 +108,12 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let claude = token_of(agent_in(sven)?)?
             let ask = reply_to(thread, "sven@boats.test", "On Friday.")
             // It is told that the mail waits, until when, and how it is stopped. Nothing has left.
-            let first = calls(claude, Call { steps: [step("reply.write", ask)] })?
+            let once = Call { id: .Some(new_id()), steps: [step("reply.write", ask)] }
+            let first = calls(claude, once)?
+            // Its answer is lost, it sends the same once more a moment later, and hears the same.
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 seconds")} WHERE uid = ${"${once.id ?? new_id()}"}")?
+            let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+90 seconds")} WHERE does = 'reply.send'")?
+            assert at(calls(claude, once)?, "waits").contains("job.stop") && at(calls(claude, once)?, "later.0.id") == at(first, "later.0.id")
             std.test.assert_msg(at(first, "waits").contains("waits until 20") && at(first, "waits").contains("job.stop"), at(first, "waits"))
             assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "sending"
             // Its person stops it, and nobody else. When its time comes it has been thrown away, and says so.

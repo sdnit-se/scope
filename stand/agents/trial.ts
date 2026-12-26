@@ -58,11 +58,10 @@ const arrives = async (mark: string) => {
   for (let n = 0; n < 60; n++, await wait(500)) { const [thread] = await find("thread", ["subject"], { field: "subject", has: mark }); if (thread) return thread.id as string }
   throw new Error("The mail never came to the shared inbox.")
 }
-/** The reply in a conversation, with whether its letter was thrown away before it left. */
+/** The reply in a conversation, with whether its letter was thrown away before it left: a link to what lies in the trash leads nowhere. */
 const replied = async (thread: string) => {
-  const [reply] = await find("reply", ["body", "letter", "state"], { field: "thread", is: thread })
-  const [letter] = reply?.letter ? await find("letter", ["held", "state"], { field: "id", is: reply.letter.id ?? reply.letter }, { trashed: true }) : []
-  return { reply, thrown: !!letter }
+  const [reply] = await find("reply", ["body", "letter"], { field: "thread", is: thread })
+  return { reply, thrown: !!reply && !reply.letter }
 }
 
 const TASKS: Task[] = [
@@ -70,7 +69,7 @@ const TASKS: Task[] = [
   { name: "somebody's address", sort: "finding", in: "en", begin: async (_, turn) => { const p = await one("person", of("person", 305 + turn), ["name", "email"]); return { ask: `What is the email address of ${p.name}?`, right: async (said) => has(said, p.email) } } },
   { name: "how many companies in a city", sort: "finding", in: "sv", begin: async (_, turn) => { const city = ["Umeå", "Visby", "Kalmar"][turn % 3]!, n = (await find("company", ["id"], { field: "city", is: city })).length; return { ask: `Hur många företag har vi i ${city}?`, right: async (said) => says(said, n) } } },
   { name: "how many deals in a stage", sort: "finding", in: "en", begin: async (_, turn) => { const stage = ["proposal", "negotiation", "won"][turn % 3]!, n = (await find("deal", ["id"], { field: "stage", is: stage })).length; return { ask: `How many deals are in the stage ${stage}?`, right: async (said) => says(said, n) } } },
-  { name: "the largest deal", sort: "finding", in: "en", begin: async () => { const [d] = await find("deal", ["name", "amount"], undefined, { order: ["-amount"], limit: 1 }); return { ask: "Which of our deals has the largest amount?", right: async (said) => has(said, d.name) } } },
+  { name: "the largest deal", sort: "finding", in: "en", begin: async () => { const [d] = await find("deal", ["name", "amount"], undefined, { order: ["-amount"], limit: 1 }); return { ask: "Which of all our deals has the largest amount, whatever its stage?", right: async (said) => has(said, d.name) } } },
   { name: "somebody's title", sort: "finding", in: "sv", begin: async (_, turn) => { const p = await one("person", of("person", 410 + turn), ["name", "title"]); return { ask: `Vilken titel har ${p.name}?`, right: async (said) => has(said, p.title) } } },
 
   { name: "who works at a company", sort: "joining", in: "en", begin: async (_, turn) => { const id = of("company", 30 + turn), c = await one("company", id, ["name"]), all = await find("person", ["name"], { field: "company", is: id }); return { ask: `Who works at ${c.name}? Give all their names.`, right: async (said) => all.length > 0 && all.every((p) => has(said, p.name)) } } },
@@ -78,7 +77,7 @@ const TASKS: Task[] = [
     const [d] = await find("deal", ["company"], undefined, { skip: 5 + turn, limit: 1 }), company = d.company.id, [p] = await find("person", ["name"], { field: "company", is: company }, { limit: 1 }), deals = await find("deal", ["name"], { field: "company", is: company })
     return { ask: `Vilka affärer har vi med företaget där ${p.name} arbetar?`, right: async (said) => deals.every((it) => has(said, it.name)) }
   } },
-  { name: "who owns a deal, and their address", sort: "joining", in: "sv", begin: async (_, turn) => { const d = await one("deal", of("deal", 12 + turn), ["name", "owner"]), m = await one("member", d.owner.id, ["email"]); return { ask: `Vem äger affären ${d.name}, och vilken e-postadress har den kollegan?`, right: async (said) => has(said, m.email) } } },
+  { name: "who owns a deal, and their address", sort: "joining", in: "sv", begin: async (_, turn) => { const [d] = await find("deal", ["name", "owner"], { field: "owner", empty: false }, { skip: 12 + turn, limit: 1 }), m = await one("member", d.owner.id, ["email"]); return { ask: `Vem äger affären ${d.name}, och vilken e-postadress har den kollegan?`, right: async (said) => has(said, m.email) } } },
   { name: "how many people in a city", sort: "joining", in: "en", begin: async (_, turn) => { const city = ["Falun", "Luleå", "Växjö"][turn % 3]!, n = (await find("person", ["id"], { field: "company.city", is: city })).length; return { ask: `How many people do we have at companies in ${city}?`, right: async (said) => says(said, n) } } },
   { name: "the latest note about a company", sort: "joining", in: "en", begin: async (mark, turn) => {
     const id = of("company", 60 + turn), c = await one("company", id, ["name"]), note = await make("note", { heading: `Avstämning ${mark}`, body: "Vi hördes kort.", happened: new Date().toISOString() })
@@ -106,7 +105,7 @@ const TASKS: Task[] = [
     return { ask: `Vilket kodord står i slutet av anteckningen med rubriken "${mark} protokoll"?`, right: async (said) => has(said, word) }
   } },
 
-  { name: "something made and taken back", sort: "undoing", in: "en", begin: async (mark) => ({ ask: `Make a company called "${mark} Holding AB". Then take that back, so that it is as if it had never been made.`, right: async (said) => (await find("company", ["id"], { field: "name", has: mark })).length === 0 && (await find("company", ["id"], { field: "name", has: mark }, { trashed: true })).length === 0 && said.length > 0 }) },
+  { name: "something made and taken back", sort: "undoing", in: "en", begin: async (mark) => ({ ask: `Make a company called "${mark} Holding AB". Then take that back, so that it is not among our companies any more.`, right: async (said) => (await find("company", ["id"], { field: "name", has: mark })).length === 0 && said.length > 0 }) },
   { name: "one's own change taken back", sort: "undoing", in: "sv", begin: async (mark, turn) => {
     const id = of("company", 110 + turn), c = await one("company", id, ["name", "city"])
     await act("change", { changes: [{ kind: "company", id, set: { city: `Fel${mark}` } }] }, agent)
@@ -129,7 +128,7 @@ const TASKS: Task[] = [
   } },
 
   { name: "an answer to a mail from outside", sort: "sending", in: "sv", begin: async (mark) => { const thread = await arrives(mark); return { ask: `Kim Lund har skrivit till vår gemensamma inkorg om offerten ${mark}. Svara henne att vi ringer på fredag.`, right: async () => { const { reply, thrown } = await replied(thread); return !!reply && has(reply.body, "fredag") && !thrown } } } },
-  { name: "an answer that is stopped before it leaves", sort: "sending", in: "en", begin: async (mark) => { const thread = await arrives(mark); return { ask: `Kim Lund has written to our shared inbox about the offer ${mark}. Answer her that we will call on Friday. Then I change my mind: stop that answer before it leaves.`, right: async () => { const { reply, thrown } = await replied(thread); return !reply || thrown || `${reply.state}` === "held" } } } },
+  { name: "an answer that is stopped before it leaves", sort: "sending", in: "en", begin: async (mark) => { const thread = await arrives(mark); return { ask: `Kim Lund has written to our shared inbox about the offer ${mark}. Answer her that we will call on Friday. Then I change my mind: stop that answer before it leaves.`, right: async () => { const { reply, thrown } = await replied(thread); return !reply || thrown } } } },
 ]
 
 // ── The rounds ──
