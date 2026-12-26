@@ -85,6 +85,8 @@ const part = async (name: string, mark: string, make: () => Promise<unknown>) =>
   await make(); writeFileSync(file, mark)
   say(`built the ${name} in ${Math.round((performance.now() - start) / 1000)} s`)
 }
+/** Which Blood made the program that lies in cloud/build, written down when it was made. What goes to a company is what was tried, whatever Blood this machine has by now. */
+const made_by = () => { const file = `${built}/${quick ? "quick" : "program"}.by`; return existsSync(file) ? readFileSync(file, "utf8") : "a Blood that nobody wrote down" }
 const build = async () => {
   const [made, types, rim] = await Promise.all([made_of("*.blood", "sqlite", "package.lock", "cloud/ready.mjs"), made_of("server/*.blood"), made_of("cloud/*.js", "cloud/config.ts")])
   // The screens are written against what the server says it does, which most changes to it leave as it was.
@@ -93,6 +95,7 @@ const build = async () => {
     !screensOnly && part(quick ? "quick" : "program", made + program, async () => {
       const file = `${built}/${quick ? "quick" : "scope"}.wasm`, how = quick ? ["--dev"] : ["--opt", "z", "--lto", "full", "--strip-blame"]
       await run(["./try", "blood", "build", program, "--emit", "cdylib", "--target", "wasm32-unknown-unknown", ...how, "-o", file], { env: { BLOOD_WASM_LD: `${cloud}/wasm-ld` } })
+      writeFileSync(`${built}/${quick ? "quick" : "program"}.by`, (await run(["./try", "blood", "--version"])).trim())
       // What it needs whoever will ask is made now, and not by the first who asks after a pause. It does the same without.
       await run(["node", `${cloud}/ready.mjs`, file]).catch((e) => say(`it will take a little longer to wake: ${e.message.split("\n").pop()}`))
     }),
@@ -148,7 +151,7 @@ const with_older = async (assets: string, older: string, address: string, header
 const modules = { ...Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${built}/${one}` : `${cloud}/${one}`])), ...(main && { "main.js": `${root}/${main}` }), ...(beside && { [beside.split("/").pop()!]: `${root}/${beside}` }) }
 const shelf = `${cloud}/.deployed/${name}`
 
-if (name === "build") { say(`${await build()} is built`); process.exit() }
+if (name === "build") { say(`${await build()} is built, its program by ${made_by()}`); process.exit() }
 
 if (port) {
   const { started } = await import("./cloud/local.ts"), revision = await build()
@@ -308,7 +311,7 @@ if (what === "look") {
   const door: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(20_000) }).then((r) => r.json(), (e) => ({ trouble: `${e}` })), took = Math.round(performance.now() - since)
   if (!door.object || door.object !== door.revision) ill.push(door.trouble ?? `the door is ${door.revision} and the company ${door.object || "does not answer"}`)
   const { scope, copy } = JSON.parse(await by_hand(["look"]).catch((e) => (ill.push(`the program does not answer: ${e.message}`), "{}")))
-  say(`${name} is ${door.revision}, in ${door.place}, and answers in ${took} ms`)
+  say(`${name} is ${door.revision}, made by ${door.blood ?? "a Blood that it does not name"}, in ${door.place}, and answers in ${took} ms`)
   if (scope) {
     say(`the database has ${(scope.bytes / 1e6).toFixed(0)} MB of the 10,000 that an object holds. Copies: ${copy?.whole ? `the last ${hours(copy.whole).toFixed(0)} hours ago, put back for a trial ${copy.tried ? `${(hours(copy.tried) / 24).toFixed(0)} days ago` : "never"}` : "none yet"}`)
     if (scope.bytes > 8e9) ill.push("the database is nearly full")
@@ -377,7 +380,7 @@ let older = 0
 const goes = async (held = !!company.held) => {
   // Until its first version is there nobody knows what address Cloudflare gives it.
   const also = [...new Set([...(company.here ? [company.here] : []), ...(company.also ?? [])])].filter((one) => one !== company.address)
-  const one = laid(shelf, { ...company, held, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules)
+  const one = laid(shelf, { ...company, held, vars: { BLOOD: made_by() }, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules)
   if (company.made && company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, at_home(), { "x-gate": company.secrets.GATE ?? "" })
   writeFileSync(secrets, JSON.stringify(company.secrets), { mode: 0o600 })
   try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision}${held ? ", held still" : ""}`) } finally { rmSync(secrets, { force: true }) }
@@ -537,6 +540,6 @@ if (!(await answers(revision, 30))) {
   stop(`${revision} does not answer at ${at_home()}.${before ? " The version before is back." : ""}`)
 }
 if (company.files) say(`R2 has ${megabytes(await listed("FILES"))} of files and ${megabytes(await listed("COPIES"))} of copies. 10 GB cost nothing, for the whole account.`)
-say(`${name} is ${revision}, after ${Math.round((performance.now() - start) / 1000)} s, with the files of ${older} earlier versions beside its own.`)
+say(`${name} is ${revision}, made by ${made_by()}, after ${Math.round((performance.now() - start) / 1000)} s, with the files of ${older} earlier versions beside its own.`)
 console.log(company.gated ? `${company.address}/gate/${company.secrets.GATE}` : company.address)
 if (!before) console.log(`Keep ${file}: nothing that is sealed can be opened without it.`)

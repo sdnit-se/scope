@@ -12,7 +12,7 @@ const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.r
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
-const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
+const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
 let it = await begins()
 try {
   const heard = async () => (await (await fetch(`${at}/healthz`)).json()) as { method: string; path: string; head: Record<string, string>; size: number }[]
@@ -31,6 +31,8 @@ try {
   is("a built file is kept for a year", file.headers.get("cache-control") === "public, max-age=31536000, immutable", file.headers.get("cache-control"))
   is("whoever is no browser gets the page too", (await (await fetch(`${at}/objects/companies`, loads)).text()).includes("<title>Scope"))
   is("none of that has come to the object", (await heard()).length === 0)
+  const version = (await (await fetch(`${at}/version`)).json()) as any
+  is("a version says which one it is, and which Blood made its program", version.revision === "one" && version.blood === "blood 9.9.9", version)
   is("a browser that goes to one of the object's addresses gets there", (await (await fetch(`${at}/auth/google`, browses)).json() as any).is === "the object")
   is("nothing is at an address with a dot", (await fetch(`${at}/wp-login.php`, loads)).status === 404)
 
