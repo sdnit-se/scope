@@ -2,7 +2,7 @@
 // Holds the official conformance suite of the Model Context Protocol (github.com/modelcontextprotocol/conformance) against /mcp of the Scope that
 // `start` has, once for each version that is spoken there:
 //
-//     ./start company -- stand/agents/conform.ts               all of them
+//     ./start company -- stand/agents/conform.ts               all of them, and how an agent finds out where to ask to be let in
 //     ./start company -- stand/agents/conform.ts 2025-11-25    one of them, with any flags of the suite after it
 //
 // The suite knows no way of being let in, so for as long as it runs a door stands before /mcp that adds a key. A page that says it comes from that door is passed
@@ -37,9 +37,15 @@ try {
     const it = Bun.spawn(["npx", "--yes", SUITE, "server", "--url", `http://127.0.0.1:${door.port}/mcp`, ...VERSIONS[version]!, "--expected-failures", `${import.meta.dir}/conform-${version}.yml`, "-o", `${results}/${version}`, ...more], { stdio: ["ignore", "inherit", "inherit"] })
     if (await it.exited) failed++
   }
+  // How an agent finds out where and how to ask to be let in. Being let in takes somebody who says yes, which the suite has nobody for.
+  if (!only) {
+    console.log("\n── where to ask to be let in ──")
+    const it = Bun.spawn(["npx", "--yes", SUITE, "authorization", "--url", process.env.SCOPE_SERVER!, "--scenario", "authorization-server-metadata-endpoint", "-o", `${results}/authorization`, ...more], { stdio: ["ignore", "inherit", "inherit"] })
+    if (await it.exited) failed++
+  }
 } finally {
   door.stop(true)
   await by_hand("key", "end", "conformance")
 }
-console.log(failed ? `\n${failed} of ${versions.length} versions do not hold.` : `\nAll ${versions.length} hold.`)
+console.log(failed ? `\n${failed} of ${versions.length + (only ? 0 : 1)} do not hold.` : `\nAll ${versions.length + (only ? 0 : 1)} hold.`)
 process.exit(failed ? 1 : 0)

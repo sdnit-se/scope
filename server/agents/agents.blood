@@ -225,9 +225,10 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } f
         std.json.Bad { .. } => fail scope.Refusal.new(.Invalid, "What stands at the agent's address cannot be read."),
     }
     let name = scope.shortly((said.client_name ?? "").trim())
-    // Another's document, or one that a secret would go with, says nothing about whoever asks.
+    // Another's document says nothing about whoever asks, and neither does one that a secret goes with, which anybody can read there. One that signs with a key of its
+    // own is let in like the others: its code is good only for whoever began with it (PKCE), wherever it is sent.
     if said.client_id != .Some(ask.client_id.clone()) || name.is_empty() || said.redirect_uris.len() > 10
-        || !said.redirect_uris.all({ one => leads_back(one) }) || !((said.token_endpoint_auth_method ?? "none") == "none") {
+        || !said.redirect_uris.all({ one => leads_back(one) }) || (said.token_endpoint_auth_method ?? "").starts_with("client_secret") {
         fail scope.Refusal.new(
             .Invalid, "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
         )
