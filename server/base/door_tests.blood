@@ -67,23 +67,33 @@ test "an agent that is refused is told what to do next, and a name that is not t
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let claude = Actor { via: .Some("Claude"), ..hired("Sven", ["seller"])? }
             let asked: Vec<(str, str, str)> = [
-                (r#"{"steps":[{"do":"fin","with":{"kind":"deal"}}]}"#, "There is nothing called fin to do. Nearest: find.", "scope_types lists"),
-                (r#"{"steps":[{"do":"find","with":{"kind":"compny"}}]}"#, "called compny that you may see. Nearest: company.", "scope_types lists"),
-                (r#"{"steps":[{"do":"find","with":{"kind":"deal","fields":["ammount"]}}]}"#, "called ammount that you may see. Nearest: amount, account.", r#"scope_types with names [\"find\",\"deal\"]"#),
-                (r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","set":{"name":"x"}}]}}]}"#, "Say which record", r#"scope_types with names [\"change\",\"deal\"]"#),
+                (r#"{"steps":[{"do":"fin","with":{"kind":"deal"}}]}"#, "There is nothing called fin to do.\"", "Nearest to fin: find. See what there is: scope_types lists"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"compny"}}]}"#, "called compny that you may see.\"", "Nearest to compny: company. See what"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"deal","fields":["ammount"]}}]}"#, "called ammount that you may see.\"", r#"Nearest to ammount: amount, account. Read what it takes, scope_types with names [\"find\",\"deal\"]"#),
+                (r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","set":{"name":"x"}}]}}]}"#, "Say which record", r#""next":"Read what it takes, scope_types with names [\"change\",\"deal\"]"#),
                 (r#"{"step":[]}"#, "The call cannot be read", r#"scope_types with names [\"find\"]"#),
             ]
             for (call, sentence, next) in asked {
                 let (text, refused) = tool_gives(claude, "scope_do", call)?
                 std.test.assert_msg(refused && text.contains(sentence) && text.contains("\"next\":\"") && text.contains(next), text)
             }
+            // The nearest names are among what the agent itself may see, also when a rule that sees everything says no: revenue is closed to a seller.
+            let view = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"view\",\"id\":\"${new_id()}\",\"make\":true,\"set\":{\"name\":\"Large\",\"kind\":\"company\",\"ask\":{\"where\":{\"field\":\"revenu\",\"empty\":false}}}}]}}]}"
+            let (closed, _) = tool_gives(claude, "scope_do", view)?
+            std.test.assert_msg(closed.contains("\"code\":\"") && !closed.contains("revenue"), closed)
+            // What somebody else has changed meanwhile is read again, and no preview settles it.
+            let deal = new_id()
+            let _ = tried(claude, "change", these_changes([Change.make("deal", deal, [to("name", "One")])]))?
+            let stale = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$deal\",\"set\":{\"name\":\"Two\"},\"from\":{\"name\":\"Other\"}}]}}]}"
+            let (moved, _) = tool_gives(claude, "scope_do", stale)?
+            std.test.assert_msg(moved.contains("\"code\":\"moved\"") && moved.contains("Read it again with find") && !moved.contains("preview"), moved)
             let make = r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","id":"11111111-1111-4111-8111-111111111111","make":true,"set":{"name":"x"}}]}}]}"#
             let (no, _) = tool_gives(Actor { narrow: .Some("looks"), ..claude.clone() }, "scope_do", make)?
             std.test.assert_msg(no.contains("\"code\":\"forbidden\"") && no.contains("Tell your person"), no)
             // Whoever sits before a screen is told the sentence alone.
             assert !refusal(claude, "find", asking("compny", "{}")).contains("next")
             let (some, _) = tool_gives(claude, "scope_types", r#"{"names":["fin","deal"]}"#)?
-            assert some.contains("// There is nothing called fin. Nearest: find.") && some.contains("weighted: number | null")
+            assert some.contains("// There is nothing called fin. Nearest to fin: find.") && some.contains("weighted: number | null")
         }
     }
 }
