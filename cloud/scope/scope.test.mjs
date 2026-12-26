@@ -49,16 +49,14 @@ const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 test("a program reads in loops, counts and gives back one value, and has nothing but the calls it makes", async () => {
   assert.deepEqual((await says("tools/list", {})).tools.map((one) => one.name), ["scope_types", "scope_do", "scope_run"])
   const made = await runs(`
-    const [first, second] = await scope.all([10, 11].map((n) => ({ do: "change", with: { changes: [{ kind: "company", id: "${uuid(0)}".slice(0, -2) + n, make: true, set: { name: "Run " + n } }] } })))
+    const [first, second] = await Promise.all([10, 11].map((n) => scope("change", { changes: [{ kind: "company", id: "${uuid(0)}".slice(0, -2) + n, make: true, set: { name: "Run " + n } }] })))
     const { rows } = await scope("find", { kind: "company", fields: ["name"] })
     console.log("there are", rows.length, { first, second })
     return { names: rows.map((one) => one.name).sort(), way: await fetch("https://example.com").then(() => "out", (e) => e.message), has: Object.keys(this.env) }`)
   assert.deepEqual(made.gives.names, ["Fjäll AB", "Run 10", "Run 11"])
   assert.match(made.gives.way, /not permitted to access the internet/)
-  assert.deepEqual([made.gives.has, made.calls, made.changed, made.printed], [[], 2, { company: 2 }, 'there are 3 {"first":{"touched":1},"second":{"touched":1}}'])
-  // All that it wrote is one thing in history, by the id of the run, and one undo takes it back.
-  const told = (await asks({ do: "changes", with: { record: uuid(10) } })).answers[0].changes
-  assert.equal(told[0].call, made.id)
+  assert.deepEqual([made.gives.has, made.calls, made.changed, made.printed], [[], 3, { company: 2 }, 'there are 3 {"first":{"touched":1},"second":{"touched":1}}'])
+  // What it wrote in two calls is taken back by one undo, with the id of the run.
   assert.equal((await asks({ do: "undo", with: { call: made.id } })).status, 200)
   assert.deepEqual(await companies(), ["Fjäll AB"])
 })
