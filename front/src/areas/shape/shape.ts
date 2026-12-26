@@ -112,5 +112,3 @@ export const useUses = (kind: string) =>
     // not done again each time that somebody saves one.
     return { ...answer, rests: ['field', 'view', 'page', 'dashboard'] };
   }, kind).answer;
-
-export type AnyKind = keyof Kinds & string;

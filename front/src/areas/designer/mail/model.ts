@@ -14,8 +14,6 @@ export type Align = 'left' | 'center' | 'right';
 
 export type FontId = 'helvetica' | 'arial' | 'verdana' | 'trebuchet' | 'georgia' | 'times' | 'courier' | 'inter';
 
-export type FontChoice = FontId | '@head' | '@text';
-
 export type Net = 'linkedin' | 'youtube' | 'instagram' | 'facebook' | 'web';
 
 export type FieldId = 'firstName' | 'company' | 'title' | 'ownerName' | 'month' | 'bookingLink';

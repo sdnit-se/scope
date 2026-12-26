@@ -8,8 +8,6 @@ const DAY_MS = 86_400_000;
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
-export const dateText = (iso: string): string => day.format(new Date(iso));
-
 export const dateTimeText = (iso: string): string => dayAndTime.format(new Date(iso));
 
 export function relativeDay(iso: string, now: Date = new Date()): string {
@@ -24,8 +22,6 @@ export function relativeDay(iso: string, now: Date = new Date()): string {
 
   return day.format(then);
 }
-
-export const dayValue = (day: Date): string => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
 
 const wall = new Intl.DateTimeFormat(LOCALE, { timeZone: ZONE, dateStyle: 'short', timeStyle: 'short' });
 

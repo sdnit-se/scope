@@ -19,7 +19,6 @@ export enum PermissionFlagType {
 }
 
 export enum ViewType {
-  CALENDAR = 'CALENDAR',
   KANBAN = 'KANBAN',
   TABLE = 'TABLE',
 }
