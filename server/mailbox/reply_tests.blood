@@ -101,6 +101,35 @@ test "what somebody has looked at is what goes, once, to whoever wrote, with a c
     }
 }
 
+test "what an agent sends waits two minutes, in which it or its person takes it back, and what a person sends leaves at once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread, first, second) = (hired("Sven", ["seller"])?, kim_writes()?, new_id(), new_id())
+            let claude = token_of(agent_in(sven)?)?
+            let ask = reply_to(thread, "sven@boats.test", "On Friday.")
+            // It is told that the mail waits, until when, and how it is stopped. Nothing has left.
+            let told = at(calls(claude, Call { id: .Some(first), steps: [step("reply.write", ask)] })?, "waits")
+            std.test.assert_msg(told.contains("waits until 20") && told.contains("undo with the call $first"), told)
+            assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "sending"
+            // Its person takes it back, as they take back anything, and then no time brings it.
+            let _ = tried(sven, "undo", Undo { call: first })?
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now")?
+            assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "needs_reply"
+            // When nobody stops it, it leaves after two minutes and not before, and then it has left.
+            let _ = calls(claude, Call { id: .Some(second), steps: [step("reply.write", ask)] })?
+            let wait = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'reply.send'")?
+            assert wait == "120" && worked_off()? == 0
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now")?
+            assert worked_off()? == 1 && latest_letter().contains("On Friday.")
+                && refusal(claude, "undo", Undo { call: second }).starts_with("moved: This has left Scope")
+            // What a person sends with their own hands is told of no wait and leaves at once, whatever the call says that it comes through.
+            let invites = these_changes([Change.make("invitation", new_id(), [to("email", "nils@else.test"), to("role", "seller")])])
+            let own = calls(olga()?, Call { through: .Some("import"), steps: [step("change", invites)] })?
+            assert at(own, "waits") == "" && worked_off()? == 1 && latest_letter().starts_with("mail to nils@else.test")
+        }
+    }
+}
+
 test "two colleagues never both answer, and somebody who has looked looks again when more has been said" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

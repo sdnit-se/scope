@@ -40,6 +40,8 @@ pub struct Answer {
     pub later: Vec<Later>,
     /// Stands for exactly these changes.
     @std.Json(omit_empty) pub seen: Option<str>,
+    /// What of it has not happened yet, and how it is stopped until then.
+    @std.Json(omit_empty) pub waits: Option<str> = .None,
 }
 
 @derive(std.Json, Ts)
@@ -180,7 +182,10 @@ priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>) -> 
         let steps: Vec<Step> = [Step { name: one.does.clone(), input: one.input.clone() }]
         later.push(Later { id: uuid(one.uid)?, steps: std.json.encode(steps), due: one.due.clone() })
     }
-    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone() })
+    let last = Db.now()
+    for one in left { if one.due > last { last = one.due.clone() } }
+    let waits: Option<str> = if last > Db.now() { .Some("What this left to be done waits until $last. Until then undo with the call ${w.call} takes all of it back, and nothing has left.") } else { .None }
+    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), waits })
 }
 
 @derive(std.Json, Row)
