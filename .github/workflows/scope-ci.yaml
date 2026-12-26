@@ -1,13 +1,8 @@
 name: Scope CI
 
-# GitHub runs pull_request and pull_request_target for anyone's fork of a public repository; push needs write access. `merge_group` is the queue in
-# front of main: it tries the very commit that main becomes. So a branch has only its rules checked before it goes there, in scope-rules.yaml. One
-# called try/... is tried whole, for whoever wants to know without landing.
+# This branch is the server with PostgreSQL that sleeps in the cluster, for the way back until 11 January 2027. Nothing is built for it by itself. When it
+# needs a mend, push it here and then: gh workflow run scope-ci.yaml --ref cluster. That tries all of it, and builds, signs and publishes its image.
 on:
-  push:
-    branches: [main, 'try/**']
-    tags: ['**']
-  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -135,7 +130,7 @@ jobs:
           tag=tree-$(xargs git ls-tree HEAD -- <<< "$PATHS" | sha256sum | cut -c1-40)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$IMAGE:$tag") &&
-            gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main \
+            gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/cluster \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/scope-ci.yaml" --deny-self-hosted-runners --format json |
               jq -e --arg name "$IMAGE:$tag" 'any(.[].verificationResult.statement.subject[]; .name == $name)' >&2; then
             echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
@@ -274,7 +269,7 @@ jobs:
 
   publish:
     # An image that was there already gets the name of this commit too.
-    if: github.ref == 'refs/heads/main' && needs.changes.outputs.image == 'true' && !failure() && !cancelled()
+    if: github.ref == 'refs/heads/cluster' && needs.changes.outputs.image == 'true' && !failure() && !cancelled()
     needs: [changes, rules, image]
     runs-on: ubuntu-latest
     timeout-minutes: 15
