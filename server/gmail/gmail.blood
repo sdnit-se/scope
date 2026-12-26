@@ -1,7 +1,8 @@
-/// A colleague's own Google account, connected for one purpose at a time: to read, to send or to sort. Its key belongs to that person. No
-/// colleague, administrator or successor can use it, and it goes when they leave.
+/// A colleague's own Google account, connected for one purpose at a time: to read, to send or to sort. Its key belongs
+/// to that person. No colleague, administrator or successor can use it, and it goes when they leave.
 ///
-/// An operation that asks Gmail finds the way there in its first part, and goes it in the second, where there is no database:
+/// An operation that asks Gmail finds the way there in its first part, and goes it in the second, where there is no
+/// database:
 ///
 ///     let way = scope.gmail.way("read")?
 ///     let gmail = scope.gmail.opened(way)?
@@ -13,9 +14,13 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.setting("google.client", "The Google client that people sign in with and that sorts their mail: its id, and its secret as the secret value", .Text)
     b.setting("gmail.client", "The Google client that reads and sends mail for people: its id, and its secret as the secret value", .Text)
 
-    b.kind("connection", "Gmail connections", single: "Gmail connection", label: "account", mine: "member", whose: "member")
+    b.kind(
+        "connection", "Gmail connections", single: "Gmail connection",
+        label: "account", mine: "member", whose: "member",
+    )
     b.field("member", "Whose", .Link, to: "member", needed: true, fixed: true, program: true)
-    b.field("purpose", "For", .Choice, choices: "read=To read, send=To send, sort=To sort", needed: true, fixed: true, program: true)
+    let purposes = "read=To read, send=To send, sort=To sort"
+    b.field("purpose", "For", .Choice, choices: purposes, needed: true, fixed: true, program: true)
     b.field("account", "Google account", .Email, needed: true, program: true)
     b.field("changes", "May change labels", .Flag, program: true)
     b.field("client", "Google client", .Text, program: true)
@@ -24,21 +29,35 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("ended_at", "Ran out", .Time, program: true)
     // Nothing here uses it any more, and Google is still to be told.
     b.field("over_at", "Disconnected", .Time, program: true)
-    b.once("connection.once", "CREATE UNIQUE INDEX \"connection.once\" ON connection (member, purpose) WHERE trashed_at IS NULL AND over_at IS NULL; COMMENT ON INDEX \"connection.once\" IS 'Gmail is connected for that already.'")
     for role in ["seller", "recruiter"] {
         b.right(role, "connection", "see")
         for does in ["gmail.connect", "gmail.check", "gmail.disconnect"] { b.right(role, does, "do") }
     }
 
-    b.reads("gmail.connect", "Gives the address at Google where you connect your Gmail for a purpose. Only a browser where you are signed in to Scope can come back from there.", connect, open: .Granted, untried: "It needs a Google client that is set up.")?
-    b.sends("gmail.back", "Takes the answer that somebody brings back from Google.", back, exchange, connected, open: .Inside, untried: "It takes a visit from Google.")?
-    b.door("GET", "/auth/apps/callback", "gmail.back")
-    b.door("GET", "/rest/metadata/mail-sorting/google", "gmail.back")
-    b.sends("gmail.check", "Asks Google whether your connections still work, and marks those that have run out.", mine, alive, marked, open: .Granted, harmless: true)?
-    b.writes("gmail.disconnect", "Ends a connection of yours. Nothing here can use it from then on, and Google is told too.", disconnect, open: .Granted, untried: "It takes a connection of your own.")?
+    let back_from = "Only a browser where you are signed in to Scope can come back from there."
+    b.reads(
+        "gmail.connect", "Gives the address at Google where you connect your Gmail for a purpose. $back_from",
+        connect, open: .Granted, untried: "It needs a Google client that is set up.",
+    )?
+    b.sends(
+        "gmail.back", "Takes the answer that somebody brings back from Google.",
+        back, exchange, connected, open: .Inside, untried: "It takes a visit from Google.",
+    )?
+    for purpose in ["read", "sort"] { b.door("GET", door(purpose), "gmail.back") }
+    b.sends(
+        "gmail.check", "Asks Google whether your connections still work, and marks those that have run out.",
+        mine, alive, marked, open: .Granted, harmless: true,
+    )?
+    b.writes(
+        "gmail.disconnect", "Ends a connection of yours. Nothing here can use it from then on, and Google is told too.",
+        disconnect, open: .Granted, untried: "It takes a connection of your own.",
+    )?
     b.rule("leaver-has-no-gmail", ["member"], ["left_at", "trashed_at"], left)?
     b.rule("google-is-told", ["connection"], ["over_at"], told)?
-    b.sends("gmail.end", "Tells Google to end what was given for an account that nobody here uses any more.", over, end, gone, open: .Inside, harmless: true)?
+    b.sends(
+        "gmail.end", "Tells Google to end what was given for an account that nobody here uses any more.",
+        over, end, gone, open: .Inside, harmless: true,
+    )?
 }
 
 // ── The way to Gmail ──
@@ -50,41 +69,69 @@ pub struct Way { pub connection: scope.Id, pub account: str, pub purpose: str, k
 @derive(std.Json)
 priv struct Client { id: str, secret: scope.Secret, tokens: str, gmail: str }
 
-@derive(std.Json)
-priv struct Held { id: scope.Id, purpose: str, account: str, key: Option<str>, ended: bool, changes: bool, client: Option<str>, email: str }
+/// A connection that nobody has ended, with the address that its owner signs in with.
+@derive(std.Json, scope.Row)
+priv struct Held {
+    id: scope.Id, purpose: str, account: str, key: Option<str>, ended: bool, changes: bool, client: Option<str>,
+    email: str,
+}
 
 /// The Google client for a purpose, and where Google is.
 priv fn client(purpose: str) -> Client needs { scope.Records } fails { scope.Refusal } {
     let name = if purpose == "sort" { "google.client" } else { "gmail.client" }
-    Client { id: scope.setting(name)?, secret: scope.secret_of(name)?, tokens: scope.outside("oauth2.googleapis.com/")?, gmail: scope.outside("gmail.googleapis.com/gmail/v1/users/me/")? }
+    Client {
+        id: scope.setting(name)?, secret: scope.secret_of(name)?, tokens: scope.outside("oauth2.googleapis.com/")?,
+        gmail: scope.outside("gmail.googleapis.com/gmail/v1/users/me/")?,
+    }
 }
 
+/// One for each purpose at most: `connected` makes them, and looks here first.
 priv fn held(member: Option<scope.Id>) -> Vec<Held> needs { scope.Records } fails { scope.Refusal } {
-    scope.known(sql"SELECT c.id, purpose, account, key, ended_at IS NOT NULL AS ended, coalesce(changes, false) AS changes, client, m.email FROM connection c JOIN member m ON m.id = c.member WHERE c.member = $member AND over_at IS NULL AND c.trashed_at IS NULL")?
+    scope.known_unseen("It is one's own, or that of whoever a job works for.", sql"""
+        SELECT c.id, c.purpose, c.account, c.key, c.ended_at IS NOT NULL AS ended, coalesce(c.changes, 0) AS changes,
+          c.client, m.email
+        FROM connection c JOIN member m ON m.id = c.member WHERE c.member = ${scope.it(member)} AND c.over_at IS NULL
+        """)?
+}
+
+/// The key of a connection as it stands there, sealed to its place.
+priv fn key_of(connection: scope.Id, key: Option<str>) -> scope.Secret {
+    scope.Secret.found(key ?? "", "connection.key:$connection")
 }
 
 priv fn way_of(one: Held) -> Way needs { scope.Records } fails { scope.Refusal } {
-    Way { connection: one.id, account: one.account.clone(), purpose: one.purpose.clone(), key: scope.Secret.found(one.key ?? "", "connection.key:${one.id}"), client: client(one.purpose)? }
+    let (key, client) = (key_of(one.id, one.key), client(one.purpose)?)
+    Way { connection: one.id, account: one.account.clone(), purpose: one.purpose.clone(), key, client }
 }
 
-/// The caller's own connection for a purpose. Without one that works the refusal is about the field `gmail`, and says what to do.
-pub fn way(purpose: str) -> Way needs { scope.Records } fails { scope.Refusal } { way_for(scope.Records.by().member, purpose)? }
+/// The caller's own connection for a purpose. Without one that works the refusal is about the field `gmail`, and says
+/// what to do.
+pub fn way(purpose: str) -> Way needs { scope.Records } fails { scope.Refusal } {
+    way_for(scope.Records.by().member, purpose)?
+}
 
 /// The connection of a colleague that a job of Scope's own works for.
 pub fn way_for(member: Option<scope.Id>, purpose: str) -> Way needs { scope.Records } fails { scope.Refusal } {
-    let what = if purpose == "send" { "sending" } else if purpose == "sort" { "sorting" } else { "reading" }
+    let what = match purpose { "send" => "sending", "sort" => "sorting", _ => "reading" }
     for one in held(member)? {
         if one.purpose != purpose { continue }
-        if purpose != "sort" && one.account != one.email { fail no_way("Your Gmail for $what is connected to ${one.account}, but you sign in to Scope as ${one.email}. Connect ${one.email} instead.") }
+        if purpose != "sort" && one.account != one.email {
+            let but = "but you sign in to Scope as ${one.email}. Connect ${one.email} instead."
+            fail no_way("Your Gmail for $what is connected to ${one.account}, $but")
+        }
         if one.ended { fail ran_out(one.account) }
         return way_of(one)?
     }
     fail no_way("Your Gmail is not connected for $what.")
 }
 
-priv fn no_way(sentence: str) -> scope.Refusal { scope.Refusal { field: .Some("gmail"), ..scope.Refusal.new(.Forbidden, sentence) } }
+priv fn no_way(sentence: str) -> scope.Refusal {
+    scope.Refusal { field: .Some("gmail"), ..scope.Refusal.new(.Forbidden, sentence) }
+}
 
-priv fn ran_out(account: str) -> scope.Refusal { no_way("Google does not let Scope into ${account} any more. Connect it again.") }
+priv fn ran_out(account: str) -> scope.Refusal {
+    no_way("Google does not let Scope into $account any more. Connect it again.")
+}
 
 /// Whether a refusal says that there is no connection that works, so that trying again helps nobody.
 pub fn is_shut(e: scope.Refusal) -> bool { e.field == .Some("gmail") }
@@ -93,25 +140,41 @@ pub fn is_shut(e: scope.Refusal) -> bool { e.field == .Some("gmail") }
 pub struct Gmail { pub account: str, token: str, at: str }
 
 @derive(std.Json)
-priv struct Tokens { @std.Json(omit_empty) access_token: str = "", @std.Json(omit_empty) refresh_token: str = "", @std.Json(omit_empty) scope: str = "", @std.Json(omit_empty) error: str = "" }
+priv struct Tokens {
+    @std.Json(omit_empty) access_token: str = "", @std.Json(omit_empty) refresh_token: str = "",
+    @std.Json(omit_empty) scope: str = "", @std.Json(omit_empty) error: str = "",
+}
+
+priv fn busy(sentence: str) -> scope.Refusal { scope.Refusal.new(.Busy, sentence) }
 
 /// Goes the way.
 pub fn opened(way: Way) -> Gmail needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    let got = tokens(way.client, [("grant_type", "refresh_token"), ("refresh_token", scope.Vault.open(way.key)?)], true)?
+    let asked: Vec<(str, str)> = [("grant_type", "refresh_token"), ("refresh_token", scope.Vault.open(way.key)?)]
+    let got = tokens(way.client, asked, true)?
     if got.error == "invalid_grant" { fail ran_out(way.account) }
-    if got.access_token.is_empty() { fail scope.Refusal.new(.Busy, "Google gave no key to Gmail. Try again in a moment.") }
+    if got.access_token.is_empty() { fail busy("Google gave no key to Gmail. Try again in a moment.") }
     Gmail { account: way.account.clone(), token: got.access_token, at: way.client.gmail.clone() }
 }
 
 /// What Google says about a code or a key. That it knows neither is an answer too.
-priv fn tokens(client: Client, asked: Vec<(str, str)>, harmless: bool) -> Tokens needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+priv fn tokens(client: Client, asked: Vec<(str, str)>, harmless: bool) -> Tokens needs { scope.Outside, scope.Vault }
+    fails { scope.Refusal }
+{
     let all: Vec<(str, str)> = [("client_id", client.id.clone()), ("client_secret", scope.Vault.open(client.secret)?)]
     all.append_cloned(asked)
-    let got = scope.Outside.web(scope.Ask { harmless, seconds: 10, ..scope.Ask.post("${client.tokens}token", "application/x-www-form-urlencoded", std.bytes.of_str(form(all))) })?
-    if got.status >= 500 || got.status == 429 { fail scope.Refusal.new(.Busy, "Google does not answer right now. Try again in a moment.") }
-    let said: Tokens = std.json.decode_bytes(got.body) catch { std.json.Bad { .. } => fail scope.Refusal.new(.Busy, "Google gave an answer that cannot be read.") }
-    if said.error == "invalid_client" { fail scope.Refusal.new(.Unset, "Google does not know the client that is set up for this.") }
+    let got = scope.Outside.web(scope.Ask { harmless, seconds: 10, ..posted_form("${client.tokens}token", all) })?
+    if got.status >= 500 || got.status == 429 { fail busy("Google does not answer right now. Try again in a moment.") }
+    let said: Tokens = std.json.decode_bytes(got.body) catch {
+        std.json.Bad { .. } => fail busy("Google gave an answer that cannot be read."),
+    }
+    if said.error == "invalid_client" {
+        fail scope.Refusal.new(.Unset, "Google does not know the client that is set up for this.")
+    }
     said
+}
+
+priv fn posted_form(url: str, all: Vec<(str, str)>) -> scope.Ask {
+    scope.Ask.post(url, "application/x-www-form-urlencoded", std.bytes.of_str(form(all)))
 }
 
 /// `key=value&key=value`, as in an address or a form.
@@ -127,18 +190,29 @@ pub fn percent(text: str) -> str {
 pub fn Gmail.get<T: std.Json>(g: Gmail, path: str) -> T needs { scope.Outside } fails { scope.Refusal } {
     let got = scope.Outside.web(scope.Ask { seconds: 15, ..scope.Ask.get("${g.at}$path", [g.lets_in()]) })?
     if !got.good() { fail g.refused(got.status, std.text.from_utf8_lossy(got.body)) }
-    std.json.decode_bytes(got.body) catch { std.json.Bad { .. } => fail scope.Refusal.new(.Busy, "Gmail gave an answer that cannot be read.") }
+    std.json.decode_bytes(got.body) catch {
+        std.json.Bad { .. } => fail busy("Gmail gave an answer that cannot be read."),
+    }
 }
 
 /// Has Gmail do something. A refusal says that it was surely not done, unless its code is `Unsure`.
-pub fn Gmail.has_done<I: std.Json, T: std.Json>(g: Gmail, method: http.Method, path: str, ask: I) -> T needs { scope.Outside } fails { scope.Refusal } {
-    let got = scope.Outside.web(scope.Ask { method, ..scope.Ask.post("${g.at}$path", "application/json", std.bytes.of_str(std.json.encode(ask)), [g.lets_in()]) })?
+pub fn Gmail.has_done<I: std.Json, T: std.Json>(g: Gmail, method: http.Method, path: str, ask: I) -> T
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let body = std.bytes.of_str(std.json.encode(ask))
+    let asked = scope.Ask.post("${g.at}$path", "application/json", body, [g.lets_in()])
+    let got = scope.Outside.web(scope.Ask { method, ..asked })?
     if !got.good() {
         // Only these say that nothing came of it.
-        if got.status is 400 | 401 | 403 | 404 | 409 | 413 | 429 { fail g.refused(got.status, std.text.from_utf8_lossy(got.body)) }
-        fail scope.Refusal.new(.Unsure, "Gmail answered with an error (${got.status}), so nobody knows whether it did it.")
+        if got.status is 400 | 401 | 403 | 404 | 409 | 413 | 429 {
+            fail g.refused(got.status, std.text.from_utf8_lossy(got.body))
+        }
+        let what = "Gmail answered with an error (${got.status})"
+        fail scope.Refusal.new(.Unsure, "$what, so nobody knows whether it did it.")
     }
-    std.json.decode_bytes(got.body) catch { std.json.Bad { .. } => fail scope.Refusal.new(.Unsure, "Gmail did it, and gave an answer that cannot be read.") }
+    std.json.decode_bytes(got.body) catch {
+        std.json.Bad { .. } => fail scope.Refusal.new(.Unsure, "Gmail did it, and gave an answer that cannot be read."),
+    }
 }
 
 priv fn Gmail.lets_in(g: Gmail) -> scope.Header { scope.Header { name: "authorization", value: "Bearer ${g.token}" } }
@@ -150,7 +224,7 @@ priv fn Gmail.refused(g: Gmail, status: u16, body: str) -> scope.Refusal {
         403 if !body.lower().contains("ratelimitexceeded") => ran_out(g.account),
         404 => scope.Refusal.new(.Unknown, "That is not in Gmail any more."),
         400 | 409 | 413 => scope.Refusal.new(.Invalid, "Gmail does not take that."),
-        _ => scope.Refusal.new(.Busy, "Gmail has too much to do right now. Try again in a moment."),
+        _ => busy("Gmail has too much to do right now. Try again in a moment."),
     }
 }
 
@@ -169,43 +243,71 @@ pub struct Connect {
 pub struct There { pub url: str }
 
 priv const SCOPE: str = "https://www.googleapis.com/auth/gmail."
-priv const HALF_AN_HOUR: u64 = 1_800
+priv const HALF_AN_HOUR: i64 = 1_800
 
-priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let by = scope.Records.by()
-    let all: Vec<Held> = held(by.member)?
-    let member: Option<Address> = scope.known_one(sql"SELECT email, floor(extract(epoch FROM now()))::bigint AS now FROM member WHERE id = ${by.member}")?
-    let .Some(member) = member else { fail scope.Refusal.new(.Forbidden, "Only a colleague connects a Gmail of their own.") }
-    let account = if all.find_index({ one => one.purpose == ask.purpose && ask.purpose == "sort" }) is .Some(at) { all[at].account.clone() } else { member.email.clone() }
-    let what = match ask.purpose {
-        "read" => "openid email ${SCOPE}readonly",
-        "send" => "openid email ${SCOPE}send",
-        "sort" => if ask.changes { "${SCOPE}modify" } else { "${SCOPE}readonly" },
-        _ => fail scope.Refusal.on("purpose", "Gmail is connected to read, to send or to sort."),
-    }
-    let state = signed(by.member, if ask.purpose == "sort" && ask.changes { "change" } else { ask.purpose.clone() }, member.now)
-    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?${form([
-        ("client_id", client(ask.purpose)?.id), ("redirect_uri", "${scope.Records.address()}${door(ask.purpose)}"), ("response_type", "code"), ("scope", what), ("state", state.clone()), ("login_hint", account),
-        ("access_type", "offline"), ("prompt", "consent"), ("code_challenge_method", "S256"), ("code_challenge", std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(proof(state))), .UrlNoPad)),
-    ])}" }
+/// What Google has to let us do for a purpose.
+priv fn needed(purpose: str, changes: bool) -> str {
+    "$SCOPE${if purpose == "send" { "send" } else if changes { "modify" } else { "readonly" }}"
 }
 
-@derive(std.Json)
-priv struct Address { email: str, now: u64 }
+priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let member = scope.Records.by().member
+    let (email, sorts) = (signs_in_as(member)?, ask.purpose == "sort")
+    if email.is_empty() { fail scope.Refusal.new(.Forbidden, "Only a colleague connects a Gmail of their own.") }
+    if !(ask.purpose is "read" | "send" | "sort") {
+        fail scope.Refusal.on("purpose", "Gmail is connected to read, to send or to sort.")
+    }
+    let account = if sorts { sorted_in(held(member)?) ?? email } else { email }
+    let allows = needed(ask.purpose, sorts && ask.changes)
+    let state = signed(member, if sorts && ask.changes { "change" } else { ask.purpose.clone() }, now())
+    let asked = form([
+        ("client_id", client(ask.purpose)?.id), ("redirect_uri", "${scope.Records.address()}${door(ask.purpose)}"),
+        ("response_type", "code"), ("scope", if sorts { allows } else { "openid email $allows" }),
+        ("state", state.clone()), ("login_hint", account), ("access_type", "offline"), ("prompt", "consent"),
+        ("code_challenge_method", "S256"),
+        ("code_challenge", std.enc.base64_str(scope.Vault.hash(proof(state)), .UrlNoPad)),
+    ])
+    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked" }
+}
 
-priv fn door(purpose: str) -> str { if purpose == "sort" { "/rest/metadata/mail-sorting/google" } else { "/auth/apps/callback" } }
+/// The account whose mail is sorted, which need not be the one that somebody signs in with.
+priv fn sorted_in(all: Vec<Held>) -> Option<str> {
+    for one in all { if one.purpose == "sort" { return .Some(one.account.clone()) } }
+    .None
+}
 
-/// What goes to Google and comes back: the purpose, when, and a mark that only this Scope can make, and only for this colleague. So there is
-/// nothing to keep meanwhile, and nobody can have somebody else's browser connect an account.
-priv fn signed(member: Option<scope.Id>, purpose: str, at: u64) -> str needs { scope.Vault } {
-    "$purpose.$at.${std.enc.hex_str(scope.Vault.sign("gmail ${if member is .Some(id) { "$id" } else { "" }} $purpose $at"))}"
+priv fn now() -> i64 needs { scope.Records } { scope.seconds_of(scope.moment()) }
+
+@derive(std.Json, scope.Row)
+priv struct Address { email: str }
+
+/// The address that a colleague signs in with, or nothing for whoever is none.
+priv fn signs_in_as(member: Option<scope.Id>) -> str needs { scope.Records } fails { scope.Refusal } {
+    let own = sql"SELECT email FROM member WHERE id = ${scope.it(member)}"
+    let found: Vec<Address> = scope.known_unseen("It is one's own address.", own)?
+    if found.is_empty() { "" } else { found[0].email.clone() }
+}
+
+priv fn door(purpose: str) -> str {
+    if purpose == "sort" { "/rest/metadata/mail-sorting/google" } else { "/auth/apps/callback" }
+}
+
+/// What goes to Google and comes back: the purpose, when, and a mark that only this Scope can make, and only for this
+/// colleague. So there is nothing to keep meanwhile, and nobody can have somebody else's browser connect an account.
+priv fn signed(member: Option<scope.Id>, purpose: str, at: i64) -> str needs { scope.Vault } {
+    let who = if member is .Some(id) { "$id" } else { "" }
+    "$purpose.$at.${std.enc.hex_str(scope.Vault.sign("gmail $who $purpose $at"))}"
 }
 
 /// What Google asks for with the code, and has only seen the hash of.
-priv fn proof(state: str) -> str needs { scope.Vault } { std.enc.hex_str(scope.Vault.sign("gmail proof $state")) }
+priv fn proof(state: str) -> str needs { scope.Vault } {
+    std.enc.hex_str(scope.Vault.sign("gmail proof $state"))
+}
 
 @derive(std.Json)
-priv struct Brought { purpose: str, changes: bool, code: str, proof: str, client: Client, door: str, who: str, outcome: str }
+priv struct Brought {
+    purpose: str, changes: bool, code: str, proof: str, client: Client, door: str, who: str, outcome: str,
+}
 
 /// `account` is the one they chose, and `key` what lasts.
 @derive(std.Json)
@@ -214,15 +316,19 @@ priv struct Came { outcome: str, account: str = "", key: str = "" }
 priv fn back(visit: scope.Visit) -> Brought needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let (state, member) = (visit.asked("state") ?? "", scope.Records.by().member)
     let parts = state.split(".")
-    let word = parts[0].clone()
-    let purpose = if word == "change" { "sort" } else if word is "read" | "send" | "sort" { word.clone() } else { fail scope.Refusal.new(.Unknown, "There is nothing at this address.") }
-    let now: Option<Address> = scope.known_one(sql"SELECT coalesce((SELECT email FROM member WHERE id = $member), '') AS email, floor(extract(epoch FROM now()))::bigint AS now")?
-    let at = if parts.len() == 3 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
-    let ours = member.is_some() && signed(member, word, at) == state && at + HALF_AN_HOUR > (now ?? fail scope.Refusal.broken()).now
+    let purpose = match parts[0] {
+        "change" | "sort" => "sort",
+        "read" | "send" => parts[0].clone(),
+        _ => fail scope.Refusal.new(.Unknown, "There is nothing at this address."),
+    }
+    let at = if parts.len() == 3 { std.num.parse_i64(parts[1]) ?? 0 } else { 0 }
+    let ours = member.is_some() && signed(member, parts[0], at) == state && at > now() - HALF_AN_HOUR
     let code = visit.asked("code") ?? ""
+    let outcome = if !ours { "failed" } else if code.is_empty() { "cancelled" } else { "" }
     Brought {
-        purpose, changes: word == "change", outcome: if !ours { "failed" } else if code.is_empty() { "cancelled" } else { "" }, code, proof: proof(state), client: client(purpose)?,
-        door: "${scope.Records.address()}${door(purpose)}", who: scope.outside("openidconnect.googleapis.com/v1/userinfo")?,
+        purpose, changes: parts[0] == "change", outcome, code, proof: proof(state), client: client(purpose)?,
+        door: "${scope.Records.address()}${door(purpose)}",
+        who: scope.outside("openidconnect.googleapis.com/v1/userinfo")?,
     }
 }
 
@@ -232,45 +338,59 @@ priv struct Who { @std.Json(omit_empty) email: str = "" }
 @derive(std.Json)
 priv struct Profile { @std.Json(rename: "emailAddress") address: str }
 
-/// Whatever goes wrong here, the person comes back to the page they left and reads there what to do. Then what Google may have given is not
-/// used, and connecting again makes it anew.
+/// Whatever goes wrong here, the person comes back to the page they left and reads there what to do. Then what Google
+/// may have given is not used, and connecting again makes it anew.
 priv fn exchange(one: Brought) -> Came needs { scope.Outside, scope.Vault } {
     if !one.outcome.is_empty() { return Came { outcome: one.outcome.clone() } }
     try {
-        let got = tokens(one.client, [("grant_type", "authorization_code"), ("code", one.code.clone()), ("redirect_uri", one.door.clone()), ("code_verifier", one.proof.clone())], false)?
-        let needed = if one.purpose == "send" { "${SCOPE}send" } else if one.changes { "${SCOPE}modify" } else { "${SCOPE}readonly" }
+        let got = tokens(one.client, [
+            ("grant_type", "authorization_code"), ("code", one.code.clone()), ("redirect_uri", one.door.clone()),
+            ("code_verifier", one.proof.clone()),
+        ], false)?
         // Somebody can take away a tick at Google.
-        if got.refresh_token.is_empty() || got.access_token.is_empty() || !got.scope.split(" ").contains(needed) { return Came { outcome: "failed" } }
+        let lets = got.scope.split(" ").contains(needed(one.purpose, one.changes))
+        if got.refresh_token.is_empty() || got.access_token.is_empty() || !lets { return Came { outcome: "failed" } }
         let gmail = Gmail { account: "", token: got.access_token.clone(), at: one.client.gmail.clone() }
-        let account = if one.purpose == "sort" { gmail.get<Profile>("profile")?.address } else { Gmail { at: "", ..gmail }.get<Who>(one.who)?.email }
-        if account.is_empty() { Came { outcome: "failed" } } else { Came { outcome: "connected", account: account.lower(), key: got.refresh_token.clone() } }
+        let account = if one.purpose == "sort" { gmail.get<Profile>("profile")?.address } else {
+            Gmail { at: "", ..gmail }.get<Who>(one.who)?.email
+        }
+        if account.is_empty() { return Came { outcome: "failed" } }
+        Came { outcome: "connected", account: account.lower(), key: got.refresh_token.clone() }
     } catch { scope.Refusal { .. } => Came { outcome: "failed" } }
 }
 
 priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    if came.outcome != "connected" { return led_back(one.purpose, came.outcome) }
     let member = scope.Records.by().member
-    let all: Vec<Held> = if came.outcome == "connected" { held(member)? } else { [] }
-    let outcome = came.outcome.clone()
-    let email: Option<Address> = scope.known_one(sql"SELECT email, 0 AS now FROM member WHERE id = $member")?
-    let before = all.find_index({ held => held.purpose == one.purpose })
-    let right = if one.purpose != "sort" { (email ?? Address { email: "", now: 0 }).email } else if before is .Some(at) { all[at].account.clone() } else { came.account.clone() }
-    if outcome == "connected" {
-        scope.Records.acting("gmail-connected")?
-        let set: Vec<(str, std.json.Value)> = [scope.to("account", came.account), scope.to("changes", one.changes), scope.to("client", one.client.id), scope.to("key", came.key), scope.to("ended_at", std.json.Value.Null)]
-        if came.account != right {
-            // It is no use here, so Google is told so at once.
-            outcome = "wrong"
-            let lost = scope.Records.fresh()?
-            set.append_cloned([scope.to("member", member), scope.to("purpose", one.purpose), scope.to("over_at", scope.moment()?)])
-            let _ = scope.Records.put([scope.Change.make("connection", lost, set)])?
-        } else if before is .Some(at) { let _ = scope.Records.put([scope.Change.to("connection", all[at].id, set)])? } else {
-            set.append_cloned([scope.to("member", member), scope.to("purpose", one.purpose)])
-            let _ = scope.Records.put([scope.Change.make("connection", scope.Records.fresh()?, set)])?
-        }
+    let all = held(member)?
+    let right = if one.purpose == "sort" { sorted_in(all) ?? came.account } else { signs_in_as(member)? }
+    let set: Vec<(str, std.json.Value)> = [
+        scope.to("account", came.account), scope.to("changes", one.changes), scope.to("client", one.client.id),
+        scope.to("key", came.key), scope.to("ended_at", std.json.Value.Null),
+    ]
+    scope.Records.acting("gmail-connected")?
+    let before = all.find_index { held => held.purpose == one.purpose }
+    if came.account == right && before is .Some(at) {
+        let _ = scope.Records.put([scope.Change.to("connection", all[at].id, set)])?
+        return led_back(one.purpose, "connected")
     }
-    let page = if one.purpose == "sort" { "/settings/mail-sorting?gmail=" } else { "/settings/app-preferences?purpose=${one.purpose}&gmail=" }
-    let more = if outcome == "wrong" { "&chose=${percent(came.account)}&needed=${percent(right)}" } else { "" }
-    scope.Page { status: 302, kind: "text/plain", head: [scope.Header { name: "location", value: "${scope.Records.address()}$page$outcome$more" }, scope.Header { name: "cache-control", value: "no-store" }, scope.Header { name: "referrer-policy", value: "no-referrer" }] }
+    set.append_cloned([scope.to("member", member), scope.to("purpose", one.purpose)])
+    // Another account is no use here, so Google is told so at once.
+    if came.account != right { set.push(scope.to("over_at", scope.moment())) }
+    let _ = scope.Records.put([scope.Change.make("connection", scope.Records.fresh()?, set)])?
+    if came.account == right { return led_back(one.purpose, "connected") }
+    led_back(one.purpose, "wrong&chose=${percent(came.account)}&needed=${percent(right)}")
+}
+
+/// Back to the page where they pressed the button, with how it went.
+priv fn led_back(purpose: str, outcome: str) -> scope.Page needs { scope.Records } {
+    let page = if purpose == "sort" { "mail-sorting?" } else { "app-preferences?purpose=$purpose&" }
+    let leads = "${scope.Records.address()}/settings/${page}gmail=$outcome"
+    let head: Vec<scope.Header> = [
+        scope.Header { name: "location", value: leads }, scope.Header { name: "cache-control", value: "no-store" },
+        scope.Header { name: "referrer-policy", value: "no-referrer" },
+    ]
+    scope.Page { status: 302, kind: "text/plain", head }
 }
 
 // ── Whether it still works ──
@@ -281,14 +401,18 @@ priv struct Ways { ways: Vec<Way> }
 @derive(std.Json)
 priv struct Shut { shut: Vec<scope.Id>, open: Vec<scope.Id> }
 
-priv fn mine(_ask: scope.Nothing) -> Ways needs { scope.Records } fails { scope.Refusal } { Ways { ways: [way_of(one)? for one in held(scope.Records.by().member)?] } }
+priv fn mine(_ask: scope.Nothing) -> Ways needs { scope.Records } fails { scope.Refusal } {
+    Ways { ways: [way_of(one)? for one in held(scope.Records.by().member)?] }
+}
 
 priv fn alive(all: Ways) -> Shut needs { scope.Outside, scope.Vault } {
     let out = Shut { shut: [], open: [] }
     // What cannot be asked now is left as it is.
     for one in all.ways {
-        let went = try opened(one)
-        if went is .Err(e) { if is_shut(e) { out.shut.push(one.connection) } } else { out.open.push(one.connection) }
+        match (try opened(one)) {
+            .Ok(_) => out.open.push(one.connection),
+            .Err(e) => if is_shut(e) { out.shut.push(one.connection) },
+        }
     }
     out
 }
@@ -296,19 +420,21 @@ priv fn alive(all: Ways) -> Shut needs { scope.Outside, scope.Vault } {
 priv fn marked(_all: Ways, said: Shut) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     for one in said.shut { ended(one)? }
     scope.Records.acting("gmail-checked")?
-    let again: Vec<Only> = scope.known(sql"SELECT id FROM connection WHERE id = ANY (${scope.listed(["$id" for id in said.open])}::uuid[]) AND ended_at IS NOT NULL")?
-    for one in again { let _ = scope.Records.put([scope.Change.to("connection", one.id, [scope.to("ended_at", std.json.Value.Null)])])? }
+    marks(sql"id IN ${scope.these(said.open)} AND ended_at IS NOT NULL", "ended_at", "")?
     scope.Nothing {}
 }
 
-@derive(Copy, std.Json)
-priv struct Only { id: scope.Id }
+/// Writes a time into every connection that `which` fits, or takes it out again when there is none.
+priv fn marks(which: sql.Query, field: str, at: str) needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<scope.One> = scope.known(sql"SELECT id FROM connection WHERE $which")?
+    let _ = scope.Records.put([scope.Change.to("connection", one.id, [scope.to(field, at)]) for one in all])?
+}
 
-/// Writes down that Google does not take the key any more, for an operation that has found out. It acts as Scope from then on.
+/// Writes down that Google does not take the key any more, for an operation that has found out. It acts as Scope from
+/// then on.
 pub fn ended(connection: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("gmail-ran-out")?
-    let still: Vec<Only> = scope.known(sql"SELECT id FROM connection WHERE id = $connection AND ended_at IS NULL AND over_at IS NULL")?
-    for one in still { let _ = scope.Records.put([scope.Change.to("connection", one.id, [scope.to("ended_at", scope.moment()?)])])? }
+    marks(sql"id = $connection AND ended_at IS NULL AND over_at IS NULL", "ended_at", scope.moment())?
 }
 
 // ── Ending it ──
@@ -318,55 +444,71 @@ pub fn ended(connection: scope.Id) needs { scope.Records } fails { scope.Refusal
 pub struct Disconnect { pub connection: scope.Id }
 
 priv fn disconnect(ask: Disconnect) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    if !held(scope.Records.by().member)?.any({ one => one.id == ask.connection }) { fail scope.Refusal.new(.Unknown, "You have no such connection.") }
+    let own = held(scope.Records.by().member)?.any { one => one.id == ask.connection }
+    if !own { fail scope.Refusal.new(.Unknown, "You have no such connection.") }
     scope.Records.acting("gmail-disconnected")?
-    let _ = scope.Records.put([scope.Change.to("connection", ask.connection, [scope.to("over_at", scope.moment()?)])])?
+    marks(sql"id = ${ask.connection}", "over_at", scope.moment())?
     scope.Nothing {}
 }
 
 /// Nobody inherits a colleague's mail.
 priv fn left(members: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let theirs: Vec<Only> = scope.known(sql"SELECT c.id FROM connection c JOIN member m ON m.id = c.member WHERE m.id = ANY (${scope.listed(["${one.record}" for one in members])}::uuid[]) AND (m.left_at IS NOT NULL OR m.trashed_at IS NOT NULL) AND c.over_at IS NULL")?
-    for one in theirs { let _ = scope.Records.put([scope.Change.to("connection", one.id, [scope.to("over_at", scope.moment()?)])])? }
+    let who = scope.these([one.record for one in members])
+    let theirs = sql"member IN $who AND member NOT IN (SELECT id FROM member WHERE left_at IS NULL)"
+    marks(sql"$theirs AND over_at IS NULL", "over_at", scope.moment())?
 }
 
-/// An account at one Google client. Whether ending one connection ends all that the same account gave the same client is not known, so Google
-/// is told of any only when none of them is used any more. Then all of them are ended, whichever way it is. One that came from the old program
-/// does not say which client it was given to, so it may be the same.
-@derive(std.Json, scope.Ts)
+/// An account at one Google client. Whether ending one connection ends all that the same account gave the same client
+/// is not known, so Google is told of any only when none of them is used any more. Then all of them are ended,
+/// whichever way it is. One that came from the old program does not say which client it was given to, so it may be the
+/// same.
+@derive(std.Json, scope.Ts, scope.Row)
 @std.Json(deny_unknown_fields)
 pub struct Given { pub account: str, pub client: str }
 
-priv const UNUSED: str = "FROM connection c WHERE c.over_at IS NOT NULL AND NOT EXISTS (SELECT FROM connection o WHERE o.account = c.account AND (o.client = c.client) IS NOT FALSE AND o.over_at IS NULL)"
+priv const UNUSED: str = """
+    FROM connection c WHERE c.over_at IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM connection o
+      WHERE o.account = c.account AND (o.client = c.client) IS NOT FALSE AND o.over_at IS NULL)
+    """
 
 priv fn told(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Given> = scope.known(sql"SELECT DISTINCT account, coalesce(client, '') AS client ${sql.frag(UNUSED)} AND c.id = ANY (${scope.listed(["${one.record}" for one in connections])}::uuid[])")?
-    for one in all { scope.later("gmail.end", one, "gmail.end:${one.account}:${one.client}:${connections[0].n}")? }
+    let these = scope.these([one.record for one in connections])
+    let all: Vec<Given> = scope.known(sql"""
+        SELECT DISTINCT c.account, coalesce(c.client, '') AS client ${sql.frag(UNUSED)} AND c.id IN $these
+        """)?
+    let why = connections[0].n
+    for one in all { scope.later("gmail.end", one, "gmail.end:${one.account}:${one.client}:$why")? }
 }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Lost { id: scope.Id, key: Option<str> }
 
 @derive(std.Json)
 priv struct Ends { at: str, ids: Vec<scope.Id>, keys: Vec<scope.Secret> }
 
 priv fn over(ask: Given) -> Ends needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Lost> = scope.known(sql"SELECT c.id, c.key ${sql.frag(UNUSED)} AND c.account = ${ask.account} AND coalesce(c.client, '') = ${ask.client}")?
-    Ends { at: scope.outside("oauth2.googleapis.com/revoke")?, ids: [one.id for one in all], keys: [scope.Secret.found(one.key ?? "", "connection.key:${one.id}") for one in all if one.key.is_some()] }
+    let all: Vec<Lost> = scope.known(sql"""
+        SELECT c.id, c.key ${sql.frag(UNUSED)} AND c.account = ${ask.account} AND coalesce(c.client, '') = ${ask.client}
+        """)?
+    let keys = [key_of(one.id, one.key) for one in all if one.key.is_some()]
+    Ends { at: scope.outside("oauth2.googleapis.com/revoke")?, ids: [one.id for one in all], keys }
 }
 
 priv fn end(all: Ends) -> scope.Nothing needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
     for key in all.keys {
-        let got = scope.Outside.web(scope.Ask { harmless: true, ..scope.Ask.post(all.at, "application/x-www-form-urlencoded", std.bytes.of_str(form([("token", scope.Vault.open(key)?)]))) })?
+        let ask = posted_form(all.at, [("token", scope.Vault.open(key)?)])
+        let got = scope.Outside.web(scope.Ask { harmless: true, ..ask })?
         // Google says 400 about a key that it does not know any more, and that is as good.
-        if !got.good() && got.status != 400 { fail scope.Refusal.new(.Busy, "Google has not been told yet that a Gmail connection is over.") }
+        let took = got.good() || got.status == 400
+        if !took { fail busy("Google has not been told yet that a Gmail connection is over.") }
     }
     scope.Nothing {}
 }
 
 priv fn gone(all: Ends, _done: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("gmail-ended")?
-    let there: Vec<Only> = scope.known(sql"SELECT id FROM connection WHERE id = ANY (${scope.listed(["$id" for id in all.ids])}::uuid[])")?
-    for one in there { scope.Records.erase(one.id)? }
+    let there: Vec<scope.One> = scope.known(sql"SELECT id FROM connection WHERE id IN ${scope.these(all.ids)}")?
+    if !there.is_empty() { scope.Records.erase_all([one.id for one in there])? }
     scope.Nothing {}
 }

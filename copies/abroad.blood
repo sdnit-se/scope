@@ -1,0 +1,88 @@
+/// The copies once more, outside of whoever keeps the company, so that an account that is lost is not a company that is lost: at Amazon, in a bucket where the
+/// key that lies here may only add and list. It can neither read nor take away, so whoever breaks in here cannot reach them. All of it is sealed with the
+/// word that the company was put here with.
+///
+/// Nothing is ever deleted from here. The bucket itself lets go of everything that is `STAYS` old, and what is still needed is sent again before that. So
+/// a copy of each night is there for a month, and a file that was erased here is gone there by itself.
+namespace copies
+
+/// For so many days the bucket keeps what it gets. `./deploy NAME abroad` tells it so.
+pub const STAYS: i64 = 30
+/// A file that is still here is sent once more when it has lain there for so long, in nights that are spread over a week.
+priv const AGAIN: i64 = 20
+/// So many files go in one round, and then it is looked again what is missing.
+priv const AT_ONCE: u64 = 500
+
+/// Where it goes: `https://KEY@BUCKET.s3.ZONE.amazonaws.com/FOLDER`, and the secret of that key.
+priv struct Abroad { bucket: str, folder: str, zone: str, key: amazon.Key }
+
+priv fn abroad() -> Option<Abroad> needs { host.Settings, std.sys.Clock } {
+    let place = host.Settings.setting("ABROAD") ?? ""
+    let scheme = place.split_once("://") catch { NotFound => return .None }
+    let two = scheme.after.split_once("@") catch { NotFound => return .None }
+    let (bucket, folder): (str, str) = match try two.after.split_once("/") { .Ok(some) => (some.before.clone(), "${std.text.trim_matches(some.after, "/")}/"), .Err(_) => (two.after.clone(), "") }
+    let at = "${scheme.before}://$bucket"
+    let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%dT%H%M%SZ")
+    .Some(Abroad { zone: amazon.zone_of(at) ?? "eu-north-1", bucket: at, folder, key: amazon.Key { id: two.before.clone(), secret: host.Settings.setting("ABROAD_SECRET") ?? "", stamp } })
+}
+
+/// Something that lies there, and on which day it came, counted since 1970.
+@derive(Eq, Show)
+pub struct Lies { pub key: str, pub day: i64 }
+
+/// What a page of Amazon's list says, and where the next one begins.
+pub fn listed(page: str) -> (Vec<Lies>, str) {
+    let out: Vec<Lies> = []
+    for one in page.split("<Contents>").slice(1, page.split("<Contents>").len()) {
+        let at = std.time.parse_rfc3339(within(one, "LastModified")) catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
+        out.push(Lies { key: within(one, "Key"), day: at.ns / 1_000_000 / DAY })
+    }
+    (out, if within(page, "IsTruncated") == "true" { within(page, "NextContinuationToken") } else { "" })
+}
+
+priv fn within(text: str, name: str) -> str {
+    let after = text.split_once("<$name>") catch { NotFound => return "" }
+    let two = after.after.split_once("</$name>") catch { NotFound => return "" }
+    two.before.clone()
+}
+
+/// Which of these files are to be sent: those that are not there, and those that lie there for so long that they go soon. Not all of those on the same night.
+pub fn to_send(here: Vec<str>, there: Vec<Lies>, today: i64) -> Vec<str> {
+    let since: Map<str, i64> = Map.new()
+    for one in there { since.insert(one.key.clone(), one.day) }
+    [one.clone() for one in here if today - (since.get(one) ?? 0) > AGAIN + (std.hash.fnv1a(one) % 7).to_i64()]
+}
+
+priv fn asked_there(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
+    let url = "${it.bucket}/$more"
+    let head = amazon.signed(method, url, [], body, it.zone, "s3", it.key) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
+    asks(method, url, head, body)?
+}
+
+/// Sends the copy of this name and the files that are due. Gives how many of those are still to be sent.
+priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs { host.Web, host.Crypto, host.Settings, std.sys.Random } fails { host.Refused } {
+    let (folder, there, from): (str, Vec<Lies>, str) = (it.folder.clone(), [], "")
+    loop {
+        // The names stand in their order, as the signature wants them.
+        let next = if from.is_empty() { "" } else { "continuation-token=${in_address(from)}&" }
+        let (some, more) = listed(std.text.from_utf8_lossy(asked_there(it, "GET", "?${next}list-type=2&prefix=${in_address(folder)}", [])?.body))
+        for one in some { there.push(Lies { key: one.key[folder.len()..].clone(), day: one.day }) }
+        if more.is_empty() { break }
+        from = more
+    }
+    // A copy that is whole says so last, there as here.
+    let pages = keys("r2://COPIES/db/$copy/")?
+    if !there.any({ one => one.key == "db/$copy/whole" }) {
+        for one in pages { if !one.ends_with("/whole") { let _ = asked_there(it, "PUT", "$folder$one", asks("GET", "r2://COPIES/$one", [], [])?.body)? } }
+        let _ = asked_there(it, "PUT", "${folder}db/$copy/whole", asks("GET", "r2://COPIES/db/$copy/whole", [], [])?.body)?
+    }
+    // Only what is still here: one that was erased is not sent again, though the copies here have it for a month.
+    let files = to_send(["files/$one" for one in keys("r2://FILES/")?], there, now / DAY)
+    for i in 0..std.num.min(files.len(), AT_ONCE) {
+        let bytes = asks("GET", "r2://FILES/${files[i][6..]}", [], [])?.body
+        let _ = asked_there(it, "PUT", "$folder${files[i]}", sealed_bytes(files[i], bytes))?
+    }
+    files.len() - std.num.min(files.len(), AT_ONCE)
+}
+
+priv fn in_address(text: str) -> str { let out = ""; std.enc.push_percent(mut out, text, .Component); out }

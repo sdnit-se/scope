@@ -1,0 +1,113 @@
+namespace scope
+
+test "what was due to leave when a backup was made waits until somebody has looked" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, letter) = (working_book()?, write_letter(hired("Siv", ["seller"])?, "Due")?)
+            assert as_a_call({ => try restored(book, "") })?.starts_with("0 were erased again, and 1 things")
+            due_now()?
+            let _ = worked_off()?
+            assert Posted.posted().is_empty() && fate(letter)? == "unsure not sent"
+            // Somebody has seen that it never went.
+            let _ = tried(olga()?, "job.again", ThisJob { job: id_of("letter:$letter") })?
+            assert worked_off()? == 1 && fate(letter)? == "done sent"
+        }
+    }
+}
+
+test "of a letter that was due or in hand when a backup was made somebody may say that it arrived, and so does Amazon's report" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, olga, siv) = (working_book()?, olga()?, hired("Siv", ["seller"])?)
+            let (seen, told) = (write_letter(siv, "Seen")?, write_letter(siv, "Told")?)
+            // The backup was made between the moment when one was taken up and when it went.
+            let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "3 minutes")}, trouble = $UNDER_WAY WHERE uid = ${"${id_of("letter:$seen")}"}")?
+            assert as_a_call({ => try restored(book, "") })?.contains("2 things")
+            assert fate(seen)? == "unsure not sent" && fate(told)? == "unsure not sent"
+            assert letter_settled(olga, seen, true) == "done" && fate(seen)? == "done sent"
+            amazon_may_call()?
+            let delivery = r#","delivery":{"timestamp":"2026-12-24T10:00:00Z","recipients":["kund@example.test"]}"#
+            assert amazon_tells("m1", event_of(told, "Delivery", delivery, "kund@example.test"))? == 200
+            assert fate(told)? == "done sent"
+            // Neither of them goes again.
+            due_now()?
+            assert worked_off()? == 0 && Posted.posted().is_empty()
+        }
+    }
+}
+
+test "a mailing that may have gone since the backup was made waits for somebody to look, and one for later goes on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let (olga, book) = (olga()?, working_book()?)
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 0..103])?
+            assert pressed(olga, mail_to(olga, list, "business")?).len() == 36
+            assert pressed(olga, mail_to(olga, list, "business")?, .Some("2126-01-01T08:00:00Z")).len() == 36
+            // The backup was made when the first fifty had gone.
+            assert due_one(book) && mail_out()?.len() == 50
+            let _ = as_a_call({ => try restored(book, "") })?
+            assert all_done()? == 0 && mail_out()?.len() == 50
+            let when = "coalesce(substr(due, 1, 4), 'waits for us')"
+            let stands = "SELECT $when AS one FROM job WHERE does = 'mailing.send'"
+            assert Db.ask(sql"""
+                SELECT group_concat(one || ' ' || n, ', ') FROM (SELECT one, count(*) AS n FROM (${sql.frag(stands)})
+                  GROUP BY 1)
+                """)? == "2126 3, waits for us 2"
+            // Somebody has seen that the others never went.
+            for job in Db.ask(sql"SELECT group_concat(uid, ' ') FROM job WHERE due IS NULL")?.split(" ") {
+                let _ = tried(olga, "job.again", ThisJob { job: uuid(job)? })?
+            }
+            assert all_done()? == 2 && mail_out()?.len() == 103
+        }
+    }
+}
+
+test "whoever was shut out since a backup was made stays out when it is put back, and whoever comes in still does" {
+    provide { Trying, Vault.Live(WORD) } {
+        let (nils, siv, eva) = (new_id(), new_id(), new_id())
+        let (ended, narrowed, stays) = (new_id(), new_id(), new_id())
+        let (lost, spent) = (new_id(), new_id())
+        let copy = "${trial()?}.${new_id()}"
+        let gone = ""
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let made: Vec<Change> = []
+            for (id, name) in [(nils, "Nils"), (siv, "Siv"), (eva, "Eva")] {
+                made.push(Change.make("member", id, [
+                    to("given", name), to("email", "${name.lower()}@example.test"),
+                ]))
+                made.push(Change.make("holds", new_id(), [to("member", id), to("role", "seller")]))
+            }
+            made.push(Change.make("holds", lost, [to("member", siv), to("role", "admin")]))
+            for (id, token) in [(ended, "ended"), (narrowed, "narrowed"), (stays, "stays")] {
+                made.push(Change.make("pass", id, [
+                    to("name", token), to("hash", hashed("scope_$token")), to("role", "admin"),
+                ]))
+            }
+            made.push(Change.make("invitation", spent, [to("email", "ulf@example.test"), to("role", "admin")]))
+            let _ = as_scope(made)?
+            sqlite.Around.saved(copy)?
+            let now = Db.now()
+            let _ = as_scope([
+                Change.to("member", nils, [to("left_at", now)]), Change.to("pass", ended, [to("ends_at", now)]),
+                Change.to("pass", narrowed, [to("role", "seller")]), Change.to("invitation", spent, [to("ends_at", now)]),
+                Change { kind: "holds", id: .Some(lost), trash: .Some(true) },
+            ])?
+            gone = as_a_call({ => try gone_since() })?
+        }
+        provide { sqlite.Database.File("", copy), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            assert (try admitted("scope_ended")).is_ok()
+            let book = working_book()?
+            let said = as_a_call({ => try restored(book, gone) })?
+            assert said.contains("5 ways in that had been shut since are shut again") && !said.contains("is open again")
+            assert (try admitted("scope_ended")).is_err()
+            assert admitted("scope_narrowed")?.roles == ["seller"] && admitted("scope_stays")?.roles == ["admin"]
+            assert Db.ask(sql"SELECT group_concat(given, ' ') FROM member WHERE left_at IS NOT NULL")? == "Nils"
+            assert Db.ask(sql"SELECT count(*) FROM invitation WHERE ends_at IS NULL OR ends_at > :now")? == "0"
+            assert Db.ask(sql"SELECT group_concat(h.role) FROM holds h WHERE h.member = $siv")? == "seller"
+            // Once more it finds nothing to do.
+            assert as_a_call({ => try restored(book, gone) })?.contains("0 ways in that had been shut")
+        }
+        std.sys.Fs.remove(copy)?
+    }
+}

@@ -2,85 +2,129 @@
 namespace scope
 
 test "a visit gives what came with it" {
-    let visit = Visit { method: "GET", names: [], query: "code=a%2Fb&state=x", head: "Host: x\r\nX-Key:  k \r\n", content: "aGk=" }
-    assert visit.header("x-key") == .Some("k") && visit.header("host") == .Some("x") && visit.header("y").is_none() && visit.asked("code") == .Some("a/b") && visit.asked("nothing").is_none() && visit.bytes() == b"hi"
+    let visit = Visit {
+        method: "GET", names: [], query: "code=a%2Fb&state=x", head: "Host: x\r\nX-Key:  k \r\n", content: "aGk=",
+    }
+    assert visit.header("x-key") == .Some("k") && visit.header("host") == .Some("x") && visit.header("y").is_none()
+        && visit.asked("code") == .Some("a/b") && visit.asked("nothing").is_none() && visit.bytes() == b"hi"
     let both = "Cookie: x=y; twenty-session=a; __Host-twenty-session=b\r\n"
-    assert session_in(both, false) == .Some("b") && session_in(both, true) == .Some("a") && session_in("Cookie: twenty-session=a\r\n", false).is_none() && session_in("Cookie: xtwenty-session=a\r\n", true).is_none()
+    assert session_in(both, false) == .Some("b") && session_in(both, true) == .Some("a")
+        && session_in("Cookie: twenty-session=a\r\n", false).is_none()
+        && session_in("Cookie: xtwenty-session=a\r\n", true).is_none()
 }
 
 /// What an agent gets for a message, or the error in it.
 priv fn agent_says(by: Actor, method: str, params: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
-    decoded(spoken(working_book()?, by, std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"))?)?
+    decoded(spoken(
+        whole_book()?, by,
+        std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}")
+    )?)?
 }
 
 test "an agent finds out what there is, reads the types of what it needs, and has it done as its person" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let claude = Actor { via: .Some("Claude"), ..hired("Sven", ["seller"])? }
-            assert at(agent_says(claude, "tools/list", "{}")?, "result.tools.*.name") == "scope_types|scope_do" && at(agent_says(claude, "nonsense", "{}")?, "error.code") == "-32601"
-            let index = at(agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{}}"#)?, "result.content.0.text")
-            assert index.contains("find: Rows of one kind") && index.contains("deal: Deals, with name, company") && !index.contains("job.again") && !index.contains("calls.tidy") && !index.contains("revenue")
-            let some = at(agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{"names":["total","deal"]}}"#)?, "result.content.0.text")
-            assert some.contains("export interface Total ") && some.contains("export interface Where ") && some.contains("weighted: number | null") && !some.contains("interface Since") && some.len() * 3 < types(whole_book()?, claude)?.len()
-            let id = new_id()?
-            let told = agent_says(claude, "tools/call", "{\"name\":\"scope_do\",\"arguments\":{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$id\",\"make\":true,\"set\":{\"name\":\"By Claude\"}}]}}]}}")?
-            assert at(told, "result.isError") == "false" && Db.ask(sql"SELECT made_via FROM deal")? == "Claude"
-            let wrong = agent_says(claude, "tools/call", r#"{"name":"scope_do","arguments":{"steps":[{"do":"find","with":{"kind":"deal","colour":"red"}}]}}"#)?
+            assert at(agent_says(claude, "tools/list", "{}")?, "result.tools.*.name") == "scope_types|scope_do"
+                && at(agent_says(claude, "nonsense", "{}")?, "error.code") == "-32601"
+            let index = at(
+                agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{}}"#)?, "result.content.0.text"
+            )
+            assert index.contains("find: Rows of one kind") && index.contains("deal: Deals, with name, company")
+                && !index.contains("job.again") && !index.contains("calls.tidy") && !index.contains("revenue")
+            let some = at(
+                agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{"names":["total","deal"]}}"#)?,
+                "result.content.0.text"
+            )
+            assert some.contains("export interface Total ") && some.contains("export interface Where ")
+                && some.contains("weighted: number | null") && !some.contains("interface Since")
+                && some.len() * 3 < types(whole_book()?, claude)?.len()
+            let id = new_id()
+            let told = agent_says(
+                claude,
+                "tools/call",
+                "{\"name\":\"scope_do\",\"arguments\":{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$id\",\"make\":true,\"set\":{\"name\":\"By Claude\"}}]}}]}}"
+            )?
+            let via = Db.ask(sql"SELECT a.via FROM deal d JOIN record r ON r.id = d.id JOIN act a ON a.id = r.made")?
+            assert at(told, "result.isError") == "false" && via == "Claude"
+            let wrong = agent_says(
+                claude, "tools/call",
+                r#"{"name":"scope_do","arguments":{"steps":[{"do":"find","with":{"kind":"deal","colour":"red"}}]}}"#
+            )?
             assert at(wrong, "result.isError") == "true" && at(wrong, "result.content.0.text").contains("colour")
         }
     }
 }
 
-test "a field that another cell has just made is in the types at once" {
+test "a field that somebody has just made is in the types at once" {
     provide { Trying } {
-        let place = trial()?
-        provide { Db.Session(place), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (olga, book) = (olga()?, whole_book()?)
-            // This cell has read what a deal holds, and remembers it.
-            let _ = tried(olga, "find", asking("deal", r#"{"fields":["name"]}"#))?
+            // What a deal holds has been read before, and is remembered.
             assert !types(book, olga)?.contains("c_budget")
-            provide { Db.Session(place) } { let _ = tried(olga, "change", these([Change.make("field", new_id()?, [to("kind", "deal"), to("words", "Budget"), to("type", "number"), to("name", "c_budget")])]))? }
-            assert types(book, olga)?.contains("c_budget: number | null") && index(book, olga)?.contains("c_budget") && types_of(book, olga, ["deal"])?.contains("c_budget")
+            let _ = tried(olga, "change", these_changes([
+                Change.make(
+                    "field", new_id(),
+                    [to("kind", "deal"), to("words", "Budget"), to("type", "number"), to("name", "c_budget")]
+                ),
+            ]))?
+            assert types(book, olga)?.contains("c_budget: number | null") && index(book, olga)?.contains("c_budget")
             // What links and secrets are written in comes along.
-            assert types_of(book, olga, ["deal"])?.contains("export interface Linked") && types_of(book, olga, ["deal"])?.contains("export interface Money") && types_of(book, olga, ["setting"])?.contains("export type Secret")
+            let (deal, setting) = (types_of(book, olga, ["deal"])?, types_of(book, olga, ["setting"])?)
+            for part in ["c_budget", "export interface Linked", "export interface Money"] { assert deal.contains(part) }
+            assert setting.contains("export type Secret")
         }
     }
 }
 
 test "what the front end is written against, which no database is asked for, is all that a new Scope has" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let book = whole_book()?
-            let all = first_types(book)?
+            let all = first_types(book)
             // Scope itself sees everything, and writes what nobody else does.
-            let (here, there) = (all.replace("readonly ", "").lines(), types(book, Actor.scope())?.replace("readonly ", "").lines())
-            for i in 0..there.len() { std.test.assert_msg(i < here.len() && here[i] == there[i], "there it is ${there[i]}") }
+            let (here, there) = (
+                all.replace("readonly ", "").lines(), types(book, Actor.scope())?.replace("readonly ", "").lines()
+            )
+            for i in 0..there.len() {
+                std.test.assert_msg(i < here.len() && here[i] == there[i], "there it is ${there[i]}")
+            }
             assert here.len() == there.len()
             let lines: Set<str> = Set.new()
             for line in all.lines() { let _ = lines.insert(line.clone()) }
-            for line in types(book, olga()?)?.lines() { std.test.assert_msg(lines.contains(line), "the owner has $line") }
+            for line in types(book, olga()?)?.lines() {
+                std.test.assert_msg(lines.contains(line), "the owner has $line")
+            }
         }
     }
 }
 
 test "everything in the types has a name of its own, or TypeScript would make one thing of two" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let names: Set<str> = Set.new()
             for line in types(whole_book()?, olga()?)?.lines() {
                 let words = line.replace("<", " ").replace("(", " ").split(" ")
-                if words[0] == "export" { std.test.assert_msg(names.insert(words[2].clone()), "${words[2]} is there twice") }
+                if words[0] == "export" {
+                    std.test.assert_msg(names.insert(words[2].clone()), "${words[2]} is there twice")
+                }
             }
-            assert names.contains("Kinds") && names.contains("Operations") && names.contains("ManyMerge")
+            assert names.contains("Kinds") && names.contains("Operations") && names.contains("ColleaguesLeave")
         }
     }
 }
 
 test "a session is no key, and a key is let in as what it is" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, book) = (hired("Sven", ["seller"])?, whole_book()?)
-            Db.say("BEGIN; SELECT set_config('scope.who', '{\"via\":\"trial\"}', true); INSERT INTO pass (id, hash, member, name) SELECT gen_random_uuid(), encode(sha256(t::bytea), 'hex'), '${sven.member ?? new_id()?}', n FROM (VALUES ('sess_sven', NULL), ('scope_claude', 'Claude')) x (t, n); COMMIT")?
+            let _ = as_scope([
+                Change.make("pass", new_id(), [to("hash", hashed("sess_sven")), to("member", sven.member)]),
+                Change.make(
+                    "pass", new_id(),
+                    [to("hash", hashed("scope_claude")), to("member", sven.member), to("name", "Claude")]
+                ),
+            ])?
             assert (try caller(book, "Authorization: Bearer sess_sven\r\n", "POST")) is .Err(e) && e.code is .SignedOut
             let claude = caller(book, "Authorization: Bearer scope_claude\r\n", "POST")?
             assert claude.via == .Some("Claude") && claude.member == sven.member && admitted("sess_sven")?.in_person()

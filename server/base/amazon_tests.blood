@@ -1,0 +1,87 @@
+/// Letters over the web, at the pretended Amazon, which checks every signature by itself.
+namespace scope
+
+priv const BY_WEB: str = "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com"
+
+/// The moment as Amazon wants it, some minutes from now.
+priv fn stamp_in(minutes: i64) -> str needs { std.sys.Clock } { std.time.format_civil(std.time.utc(std.time.Timestamp { ns: std.sys.Clock.wall().ns + minutes * 60_000_000_000 }), "%Y%m%dT%H%M%SZ") }
+
+priv const PLAIN: str = "From: crm@scope.example.test\nSubject: Hi\n\n.dot\nlast\n"
+
+priv fn over_the_web(stamp: str, password: str = "queue-secret", from: str = "crm@scope.example.test", message: str = PLAIN) -> str needs { Outside } {
+    let letter = RawLetter.begun(from, ["kim@kund.example.test", "copy@scope.example.test"], message.len())
+    letter.push_str(message)
+    hand_letter(BY_WEB, password, stamp, move letter) catch { e => said_no(e) }
+}
+
+test "a letter goes to Amazon over the web, and only what is wrong with it is a no for good" {
+    provide { Trying, Outside.Pretend } {
+        let now = stamp_in(0)
+        let said = over_the_web(now)
+        assert said.starts_with("250 Ok 0110") && said.len() == 67
+        let sent = Posted.told("GET /letters", "")?
+        assert at(sent, "0.raw") == "From: crm@scope.example.test\r\nSubject: Hi\r\n\r\n.dot\r\nlast\r\n" && at(sent, "0.to.1") == "copy@scope.example.test" && at(sent, "0.from") == "crm@scope.example.test"
+        // A large one, whose parts would show it if one of them ended with a mark of its own.
+        let long = "From: crm@scope.example.test\n\n${std.text.join(["line $i of a long letter" for i in 0u64..20_000], "\n")}"
+        assert over_the_web(now, "queue-secret", "crm@scope.example.test", long).starts_with("250 ") && at(Posted.told("GET /letters", "")?, "1.raw") == long.replace("\n", "\r\n")
+
+        assert over_the_web(now, "wrong").starts_with("unset: Amazon said no: UnrecognizedClientException") && over_the_web(stamp_in(-9)).starts_with("unset: ")
+        assert over_the_web(now, "queue-secret", "crm@elsewhere.test").starts_with("invalid: Amazon said no: MessageRejected")
+        for (status, comes) in [(429u16, "busy: "), (503, "busy: "), (500, "unsure: "), (400, "invalid: "), (200, "unsure: ")] {
+            Posted.answers("outbound-emails", status, "{}")
+            assert over_the_web(now).starts_with(comes)
+        }
+        for door in ["https://email.eu-north-1.amazonaws.com", "https://KEY@localhost", "smtps://u@mail.example.test:465", ""] {
+            let letter = RawLetter.begun("a@b.test", ["a@b.test"], 0)
+            assert !takes_letters(door) && (try hand_letter(door, "", now, move letter)) is .Err(e) && e.code is .Unset
+        }
+    }
+}
+
+priv fn one_of_many(to: str, data: str, id: str) -> str {
+    let lines = "\"ReplacementHeaders\":[{\"Name\":\"List-Unsubscribe\",\"Value\":\"<https://a.test/$id>\"}]"
+    let marks = "\"ReplacementTags\":[{\"Name\":\"letter\",\"Value\":\"$id\"}]"
+    let said = "\"ReplacementEmailContent\":{\"ReplacementTemplate\":{\"ReplacementTemplateData\":$data}}"
+    "{\"Destination\":{\"ToAddresses\":[\"$to\"]},$lines,$marks,$said}"
+}
+
+/// Two letters as `SendBulkEmail` takes them, the second to whoever stands here.
+priv fn two_letters(second: str, place: str = "page") -> Vec<u8> {
+    let says = "\"page\":\"<b>å</b>\""
+    let data = [std.json.encode("{\"subject\":\"Hej $one\",$says,\"text\":\"$one\"}") for one in ["Kim", "Bo"]]
+    let content = "{\"Subject\":\"{{subject}}\",\"Html\":\"{{$place}}\",\"Text\":\"{{text}}\"}"
+    let picture = "{\"ContentId\":\"p1\",\"ContentType\":\"image/png\",\"FileName\":\"p1.png\",\"RawContent\":\"AAEC\"}"
+    let mould = "\"DefaultContent\":{\"Template\":{\"TemplateContent\":$content,\"Attachments\":[$picture]}}"
+    let entries = "${one_of_many("kim@kund.example.test", data[0], "one")},${one_of_many(second, data[1], "two")}"
+    std.bytes.of_str("{\"FromEmailAddress\":\"CRM <crm@scope.example.test>\",$mould,\"BulkEmailEntries\":[$entries]}")
+}
+
+priv fn many_there(move body: Vec<u8>) -> str needs { Outside, std.sys.Clock } {
+    match (try hand_many(BY_WEB, "queue-secret", stamp_in(0), move body)) {
+        .Ok(.Some(all)) => std.text.join(
+            ["${one.status}${if one.message_id.is_empty() { "" } else { " with an id" }}" for one in all], ", "
+        ),
+        .Ok(.None) => "no such door",
+        .Err(e) => said_no(e),
+    }
+}
+
+test "many letters go to Amazon at once, each with its own, and a key that may not do that is told apart from a no" {
+    provide { Trying, Outside.Pretend } {
+        assert many_there(two_letters("bo@kund.example.test")) == "SUCCESS with an id, SUCCESS with an id"
+        let sent = Posted.told("GET /letters", "")?
+        assert at(sent, "1.to.0") == "bo@kund.example.test"
+            && at(sent, "1.raw").contains("List-Unsubscribe: <https://a.test/two>\r\n")
+        assert at(sent, "0.raw").contains(std.enc.base64_str("<b>å</b>", .Standard))
+            && at(sent, "0.raw").contains("Content-ID: <p1>")
+        // One that cannot be taken holds up no other.
+        assert many_there(two_letters("bo@kund.example.test", "nothing")) == "INVALID_PARAMETER, INVALID_PARAMETER"
+        for (status, comes) in [(429u16, "busy: "), (500, "unsure: "), (400, "invalid: "), (200, "unsure: ")] {
+            Posted.answers("outbound-bulk-emails", status, "{}")
+            assert many_there(two_letters("bo@kund.example.test")).starts_with(comes)
+        }
+        let _ = Posted.told("DELETE /ways", "")?
+        let _ = Posted.told("POST /amazon/many", "{\"may\":false}")?
+        assert many_there(two_letters("bo@kund.example.test")) == "no such door"
+    }
+}

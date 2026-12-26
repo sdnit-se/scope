@@ -1,0 +1,174 @@
+/// What an errand is promised here, with a program that does one small thing at each address. An object promises the same: `cloud/trial`.
+namespace own
+
+pub layer Program.Trial: Program needs { host.Database, host.Alarm, host.Windows, std.sys.Clock } {
+    fn answered(errand: host.Errand) -> host.Answer { tried(errand) catch { e => host.Answer { end: .Goes, status: 409, body: std.bytes.of_str(e.said) } } }
+}
+
+priv fn said(text: str) -> host.Answer { host.Answer { head: [("content-type", "text/plain")], body: std.bytes.of_str(text) } }
+priv fn write(what: str) needs { host.Database } fails { host.Refused } { let _ = host.Database.text("INSERT INTO said (what) VALUES (?)", [sql.text(what)])? }
+
+priv fn tried(errand: host.Errand) -> host.Answer needs { host.Database, host.Alarm, host.Windows, std.sys.Clock } fails { host.Refused } {
+    match errand.what {
+        .Asked { head, body } => {
+            let what = head.split(" ")[1].clone()
+            match what {
+                "/make" => { let _ = host.Database.text("CREATE TABLE said (n INTEGER PRIMARY KEY, what TEXT)", [])?; said("made") },
+                "/said" => said(host.Database.text("SELECT group_concat(what, ' ' ORDER BY n) FROM said", [])? ?? ""),
+                "/stays" => { write("stays")?; host.Windows.tell("sealed stays mark:you mark:me"); said("yes") },
+                "/goes" => { write("goes")?; host.Windows.tell("goes"); host.Answer { end: .Goes, ..said("gone") } },
+                "/again" => { write("again")?; if errand.again is .Some(knows) { said(std.text.from_utf8_lossy(knows)) } else { host.Answer { end: .Again(std.bytes.of_str("knows")) } } },
+                "/on" => { write("one")?; host.Answer { end: .On(std.bytes.of_str("on")) } },
+                "/outside" => { write("two")?; host.Answer { end: .Outside(std.bytes.of_str("job")) } },
+                "/alarm" => { host.Alarm.at(std.sys.Clock.wall().ns / 1_000_000 + 30); said("set") },
+                "/live" => host.Answer { status: 101, head: [("x-scope-hears", "stays mark:me")] },
+                "/file/a/0" | "/file/a/1" => {
+                    let (has, takes) = (after(head, "x-scope-has: "), after(head, "x-scope-takes: "))
+                    if takes.is_empty() { return host.Answer { head: [("x-scope-takes", what[6..].clone())], ..said("") } }
+                    host.Answer { status: 201, ..said("$takes has $has and begins with ${std.text.from_utf8_lossy(body)}") }
+                },
+                "/whole" => host.Answer { head: [("x-scope-pours", "a 0 1048580"), ("x-mine", "yes")] },
+                "/piece" => host.Answer { status: 206, head: [("x-scope-pours", "a 1048574 1048578")] },
+                "/echo" => host.Answer { status: 201, ..said("${head.lines().len()} ${body.len()}") },
+                "/signed" => said("${after(head, "X-Scope-Key: ")} ${after(head, "x-scope-signature: ")}"),
+                _ => host.Answer { status: 404 },
+            }
+        },
+        .Woken => { write("woken")?; said("") },
+        .Outside { job } => said("did ${std.text.from_utf8_lossy(job)}"),
+        .Ready | .Begun | .Commanded { .. } => said(""),
+        .Back { job, got } => { write("back")?; said("${std.text.from_utf8_lossy(job)}: ${std.text.from_utf8_lossy(got ?? [])}") },
+    }
+}
+
+/// What stands after these words in its line.
+priv fn after(head: str, words: str) -> str {
+    for line in head.lines() { if line.starts_with(words) { return line[words.len()..].trim().clone() } }
+    ""
+}
+
+priv fn got_at(what: str) -> str needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } { std.text.from_utf8_lossy(carried_out(host.Errand { what: .Asked { head: "GET $what HTTP/1.1\n", body: [] } }).body) }
+
+test "what an errand wrote stays or goes, it is done again, goes on by itself, and comes back from outside in a transaction of its own" {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial } {
+            assert got_at("/make") == "made" && got_at("/stays") == "yes" && got_at("/goes") == "gone" && got_at("/again") == "knows"
+            assert got_at("/on") == "on: " && got_at("/outside") == "job: did job"
+            assert got_at("/said") == "stays again one back two back"
+            assert got_at("/nowhere") == ""
+        }
+    }
+}
+
+test "the moment that is set wakes one lane, and a closed server wakes nobody" {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial } {
+            let _ = got_at("/make")
+            let _ = got_at("/alarm")
+            let since = std.sys.Clock.now()
+            assert Later.moment() && std.sys.Clock.now() - since >= 20_000_000
+            Later.close()
+            assert !Later.moment()
+        }
+    }
+}
+
+/// Sends this and gives what came back until the line was closed, or for as long as `enough` says no.
+priv fn sent_and_read(line: std.os.Fd, bytes: str, enough: str) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.send(line, bytes)?
+    let (got, until) = (std.bytes.Bytes.new(), std.sys.Clock.now() + 5_000_000_000)
+    while std.sys.Clock.now() < until && !std.text.from_utf8_lossy(got).contains(enough) { if std.sys.Net.recv_upto(line, mut got, 65_536)? == 0 { break } }
+    std.text.from_utf8_lossy(got)
+}
+
+priv fn asked_over(port: u16, bytes: str) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let line = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move line)
+    sent_and_read(line, bytes, "\0")?
+}
+
+test "a browser gets what the program says, a page where nobody stands, and a window hears what is told" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, sqlite.Kept, scope.Libcrypto, http.SseHub.None } {
+        let front = std.r#test.TempDir.with_prefix("own")?
+        defer std.r#test.TempDir.close_quiet(move front)
+        std.sys.write_text("${front.path()}/index.html", "<p>the page</p>")?
+        std.sys.Fs.make_dir_all("${front.path()}/assets")?
+        std.sys.write_text("${front.path()}/assets/a.js", "a()")?
+        let set: Vec<(str, str)> = [("SCOPE_FILES", "${front.path()}/files")]
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here(set), scope.Crypto.OpenSsl } {
+            provide { Pours.FromFolder, Lines, Hands(front.path()) } {
+                let workers = http.WorkerPool.new(hands())?
+                defer workers.release()
+                let (server, handle) = http.BoundServer.bind(listening(http.LOOPBACK, 0))?
+                defer handle.release()
+                let port = server.port()
+                let _ = got_at("/make")
+                scope {
+                    let working = fork { workers.run() }
+                    defer working.join_ok()
+                    defer workers.close()
+                    let asking = fork {
+                        let mine = handle.share()
+                        defer mine.release()
+                        defer mine.shutdown()
+                        let ends = "Host: x\r\nConnection: close\r\n"
+                        let echo = asked_over(port, "POST /echo HTTP/1.1\r\n${ends}X-Scope-Call: mine\r\nContent-Length: 5\r\n\r\nhello")?
+                        assert echo.starts_with("HTTP/1.1 201") && echo.contains("text/plain") && echo.ends_with("4 5")
+                        // However it is written, nobody else writes a line of ours.
+                        for odd in [" X-Scope-Call: mine", "\tX-Scope-Call: mine", "X-Scope-Call : mine", "X-One: 1\rX-Scope-Call: mine"] {
+                            let got = asked_over(port, "POST /echo HTTP/1.1\r\n$ends$odd\r\nContent-Length: 5\r\n\r\nhello")?
+                            std.test.assert_msg(got.starts_with("HTTP/1.1 400") || got.ends_with("4 5"), "$odd: $got")
+                        }
+                        // A website may call the two lines that it signs with as we call ours.
+                        let signs = "X-Scope-Key: site-1\r\nx-scope-signature: v1=ab\r\n"
+                        assert asked_over(port, "GET /signed HTTP/1.1\r\n$ends$signs\r\n")?.ends_with("site-1 v1=ab")
+                        assert asked_over(port, "GET /outside HTTP/1.1\r\n$ends\r\n")?.ends_with("job: did job") && asked_over(port, "GET /readyz HTTP/1.1\r\n$ends\r\n")?.ends_with("ready")
+                        assert asked_over(port, "GET /deals/5 HTTP/1.1\r\n$ends\r\n")?.ends_with("<p>the page</p>") && asked_over(port, "GET /assets/a.js HTTP/1.1\r\n$ends\r\n")?.contains("immutable")
+                        assert asked_over(port, "POST /deals/5 HTTP/1.1\r\n${ends}Content-Length: 0\r\n\r\n")?.starts_with("HTTP/1.1 404")
+                        // A file goes up in parts and comes down whole or in a piece, and what is between Scope and this nobody hears.
+                        let part = "Content-Length: 1048576\r\n\r\n${std.text.join(["12345678" for _ in 0u64..131_072], "")}"
+                        assert asked_over(port, "POST /file/a/0 HTTP/1.1\r\n$ends$part")?.contains("a/0 has 1048576 and begins with 12345678")
+                        assert asked_over(port, "POST /file/a/1 HTTP/1.1\r\n${ends}Content-Length: 4\r\n\r\nabcd")?.ends_with("a/1 has 4 and begins with ")
+                        let whole = asked_over(port, "GET /whole HTTP/1.0\r\nHost: x\r\n\r\n")?
+                        assert whole.ends_with("5678abcd") && whole.len() > 1_048_580 && whole.contains("yes") && !whole.lower().contains("x-scope")
+                        assert asked_over(port, "GET /piece HTTP/1.0\r\nHost: x\r\n\r\n")?.ends_with("\r\n\r\n78ab")
+                        let window = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                        defer std.sys.Net.close_quiet(move window)
+                        let let_in = sent_and_read(window, "GET /live HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${std.enc.base64_str("the sample nonce", .Standard)}\r\n\r\n", "\r\n\r\n")?
+                        assert let_in.starts_with("HTTP/1.1 101") && let_in.lower().contains("s3pplmbitxaq9kygzzhzrbk+xoo=") && !let_in.contains("x-scope")
+                        let _ = asked_over(port, "GET /stays HTTP/1.1\r\n$ends\r\n")?
+                        let heard = sent_and_read(window, "", "mark")?
+                        assert heard.contains("stays mark") && !heard.contains("sealed") && !heard.contains(":")
+                    }
+                    let well: Option<()> = provide { http.WorkerLane.FromPool(workers), http.Ticker.None, http.PipeLane.None } { try server.run() }
+                    let went = asking.join()
+                    if went is .Err(e) { let _ = dbg(std.text.show(e)) }
+                    assert went.is_ok() && well.is_some()
+                }
+            }
+        }
+    }
+}
+
+test "what lies beside the database is reached by the same words as at Cloudflare, and nobody gets out of its folder" {
+    let dir = provide { std.sys.Host } { std.r#test.TempDir.with_prefix("own")? }
+    defer provide { std.sys.Host } { std.r#test.TempDir.close_quiet(move dir) }
+    provide { std.sys.Host, std.Log.Null, Settings.Here([("SCOPE_FILES", "${dir.path()}/files"), ("SCOPE_COPIES", "${dir.path()}/copies")]) } {
+        assert to_it("PUT", "r2://FILES/a/0", "one").0 == 204 && to_it("PUT", "r2://FILES/a/1", "two").0 == 204 && to_it("PUT", "r2://FILES/ab/0", "x").0 == 204
+        assert to_it("GET", "r2://FILES/a/1") == (200, "two") && to_it("GET", "r2://FILES/a/2").0 == 404 && to_it("GET", "r2://NOWHERE/a").0 == 501
+        assert to_it("LIST", "r2://FILES/a/").1 == r#"[{"key":"a/0","size":3},{"key":"a/1","size":3}]"# && to_it("LIST", "r2://COPIES/db/") == (200, "[]")
+        let copy = near(host.Request { method: "COPY", url: "r2://FILES/a/0", head: [("to", "r2://COPIES/files/a/0")], body: [], seconds: 1 })
+        assert copy.status == 204 && to_it("GET", "r2://COPIES/files/a/0") == (200, "one")
+        let many = near(host.Request { method: "COPY", url: "r2://FILES/", head: [("to", "r2://COPIES/files/")], body: std.bytes.of_str(r#"["a/1","ab/0","gone/0"]"#), seconds: 1 })
+        assert many.status == 204 && to_it("GET", "r2://COPIES/files/a/1") == (200, "two") && to_it("GET", "r2://COPIES/files/ab/0") == (200, "x")
+        assert to_it("DELETE", "r2://FILES/a/", r#"["a/0","a/1","../../nothing"]"#).0 == 204 && to_it("LIST", "r2://FILES/").1.contains("ab/0")
+        for key in ["../out", "%2e%2e/out", "a/../../out", "/etc/passwd"] { assert to_it("PUT", "r2://FILES/$key", "x").0 == 501 }
+        assert to_it("POST", "object://company/", "[]").0 == 403
+    }
+}
+
+priv fn to_it(method: str, url: str, body: str = "") -> (u16, str) needs { std.sys.Fs, std.sys.Process, host.Settings, std.Log } {
+    let got = near(host.Request { method: method.clone(), url: url.clone(), head: [], body: std.bytes.of_str(body), seconds: 1 })
+    let text = std.text.from_utf8_lossy(got.body)
+    (got.status, text)
+}

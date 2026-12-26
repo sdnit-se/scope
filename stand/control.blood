@@ -16,6 +16,7 @@
 /// | `GET resend/told` | What Resend told, and what came of it |
 /// | `POST amazon/report` | `{message, kind, recipient}`: Amazon has more to say about a letter |
 /// | `POST amazon/queue` | `{queue, body}`: anything at all comes to stand in a queue |
+/// | `POST amazon/many` | `{may}`: whether the key may hand over many letters at once |
 /// | `GET amazon/queue` | What waits in the queues, and what was put aside |
 /// | `POST kleer` | Other books, as in the setup |
 /// | `POST cloudflare` | Another judgement, as in the setup |
@@ -36,6 +37,8 @@ priv struct TellForget { account: str }
 priv struct TellArrive { raw: str, to: Vec<str> }
 @derive(std.Json) @std.Json(deny_unknown_fields)
 priv struct TellQueue { queue: str, body: str }
+@derive(std.Json) @std.Json(deny_unknown_fields)
+priv struct TellMany { may: bool }
 
 pub fn World.told(mut w: World, asked: Asked, now: i64) -> Answer {
     // A cookie goes to every port of its machine.
@@ -105,6 +108,11 @@ pub fn World.does(mut w: World, asked: Asked, now: i64) -> Answer fails { Wrong,
             let ask: TellQueue = std.json.decode(body)?
             if !w.amazon.has_queue(ask.queue) { fail Wrong { why: "Amazon has no queue ${ask.queue}." } }
             w.puts_in_queue(ask.queue, ask.body, now)
+            object([])
+        },
+        "POST /amazon/many" => {
+            let ask: TellMany = std.json.decode(body)?
+            w.amazon.setup.many = ask.may
             object([])
         },
         "GET /amazon/queue" => object([("waiting", shown(w.amazon.queue)), ("aside", shown(w.amazon.aside))]),

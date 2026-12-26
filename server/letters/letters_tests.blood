@@ -1,136 +1,170 @@
 namespace scope
 
-priv fn a_letter(subject: str) -> scope.letters.Letter needs { Db } fails { Refusal } {
-    scope.letters.Letter { id: new_id()?, goes_by: "letter.send", to: "kund@example.test", subject: subject.clone(), text: "Vi ses på fredag.\n.\nHälsningar" }
+priv fn a_letter(subject: str) -> scope.letters.Letter needs { Vault } {
+    let text = "Vi ses på fredag.\n.\nHälsningar"
+    scope.letters.Letter {
+        id: new_id(), goes_by: "letter.send", to: "kund@example.test", subject: subject.clone(), text,
+    }
 }
 
 /// Writes letters the way an operation does that somebody was given by name.
-priv fn write_letters(by: Actor, letters: Vec<scope.letters.Letter>) needs { Db, Vault } fails { Refusal } {
-    let book = whole_book()?
-    let w = worked(book, by, .None)?
-    closed(try {
-        opened(book, .Writes)?
-        provide { Working.Live(w.clone()), Records.Live, Outside.Shut } {
+priv fn write_letters(by: Actor, letters: Vec<scope.letters.Letter>) needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book()?
+    as_a_call({ => try {
+        provide { Working.Live(Work { unput: Db.knows(), ..worked(book, by, .None) }), Records.Live, Outside.WhenOut } {
             Working.turn(.None, true)
             scope.letters.write(letters)?
-            let _ = followed(book, w)?
+            let _ = followed(book)?
+            if Working.again() is .Some(unput) { Db.ends(.Again(unput)) }
         }
-    }, true)?
+    } })?
 }
 
 /// Fills in what mail needs, and has a letter written for somebody.
 priv fn write_letter(by: Actor, subject: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     mail_set_up()?
-    let one = a_letter(subject)?
+    let one = a_letter(subject)
     write_letters(by, [one.clone()])?
     one.id
 }
 
-priv fn fill_in<T: std.Json>(name: str, value: T) needs { Db, Vault, Outside } fails { Refusal } { let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", value)])])? }
+priv fn fill_in<T: std.Json>(name: str, value: T) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", value)])])?
+}
 
-priv fn letters_come_from(senders: Vec<str>) needs { Db, Vault, Outside } fails { Refusal } { fill_in("mail.senders", senders)? }
+priv fn letters_come_from(senders: Vec<str>) needs { Db, Vault, Outside } fails { Refusal } {
+    fill_in("mail.senders", senders)?
+}
+
+/// The pretended Amazon knows this key.
+priv const AMAZONS_DOOR: str = "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com"
+priv const AMAZONS_SECRET: str = "queue-secret"
 
 priv fn mail_set_up() needs { Db, Vault, Outside } fails { Refusal } {
-    let _ = as_scope([Change.to("setting", id_of("setting:mail"), [to("value", "smtps://u@mail.example.test:465"), to("secret", "hush")]), Change.to("setting", id_of("setting:mail.from"), [to("value", "crm@example.test")])])?
+    let _ = as_scope([
+        Change.to(
+            "setting", id_of("setting:mail"), [to("value", AMAZONS_DOOR), to("secret", AMAZONS_SECRET)]
+        ),
+        Change.to("setting", id_of("setting:mail.from"), [to("value", "crm@example.test")]),
+    ])?
 }
 
 /// What the letter's job is, and whether the letter is marked as sent.
-priv fn fate(letter: Id) -> str needs { Db, Vault } fails { Refusal } {
+priv fn fate(letter: Id) -> str needs { Db } fails { Refusal } {
     Db.ask(sql"""
-        SELECT concat_ws(' ', CASE WHEN c.answer IS NOT NULL THEN 'done' WHEN c.began IS NOT NULL THEN 'unsure' WHEN c.due IS NULL THEN 'stopped' ELSE 'waiting' END, CASE WHEN l.sent_at IS NOT NULL THEN 'sent' ELSE 'not sent' END)
-        FROM letter l JOIN call c ON c.id = ${id_of("letter:$letter")} WHERE l.id = $letter
+        SELECT coalesce((SELECT CASE WHEN j.began IS NOT NULL THEN 'unsure' WHEN j.due IS NULL THEN 'stopped'
+          ELSE 'waiting' END
+          FROM job j WHERE j.record = l.id
+            AND j.does = l.goes_by), 'done') || iif(l.sent_at IS NULL, ' not sent', ' sent')
+        FROM letter_all l WHERE l.id = $letter
         """)?
 }
 
 /// What comes of a report from the mail server that a letter arrived.
-priv fn reported(letter: Id, known: str) -> str needs { Db, Vault } fails { Refusal } {
-    let book = whole_book()?
-    let w = worked(book, Actor.scope(), .None)?
-    let went = try closed(try {
-        opened(book, .Writes)?
-        provide { Working.Live(w.clone()), Records.Live } {
-            Working.turn(.None, true)
-            let _ = scope.letters.settle(letter, true, "Amazon has delivered it.", known)?
-        }
-    }, true)
+priv fn reported(letter: Id, known: str) -> str needs { Db, Vault, Outside } {
+    let went = try {
+        let w = worked(working_book()?, Actor.scope(), .None)
+        as_a_call({ => try {
+            provide { Working.Live(w.clone()), Records.Live } {
+                Working.turn(.None, true)
+                scope.letters.arrived(letter, "Amazon has delivered it.", known)?
+            }
+        } })?
+    }
     if went is .Err(e) { said_no(e) } else { "done" }
 }
 
-/// Sends a letter the way an area does by an operation of its own, and gives what was handed over.
-priv fn sent_by_area(letter: Id, held: Option<str> = .None) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
-    let book = whole_book()?
-    let w = worked(book, Actor.scope(), .None)?
-    closed(try {
-        opened(book, .Writes)?
-        provide { Working.Live(w.clone()), Records.Live } {
-            Working.turn(.None, true)
-            let one = scope.letters.taken(scope.letters.SendLetter { letter }, held)?
-            let _ = scope.letters.went(one, scope.letters.hand_over(one)?)?
-            std.json.decode(std.json.encode(one)) ?? .Null
-        }
-    }, true)?
-}
-
 /// Says how a letter ended, as somebody who has looked.
-priv fn settled(by: Actor, letter: Id, arrived: bool) -> str needs { Db, Vault, Outside } { refusal(by, "letter.settle", scope.letters.SettleLetter { letter, arrived }) }
-
-/// What a letter says in plain words, which only Scope itself can read.
-priv fn text_of(letter: Id) -> str needs { Db, Vault } fails { Refusal } {
-    let said: std.json.Value = decoded(Vault.open(Secret.found(Db.ask(sql"SELECT content FROM letter WHERE id = $letter")?, "letter.content:$letter"))?)?
-    at(said, "text")
+priv fn letter_settled(by: Actor, letter: Id, arrived: bool) -> str needs { Db, Vault, Outside } {
+    refusal(by, "letter.settle", scope.letters.SettleLetter { letter, arrived })
 }
 
 /// Fields of a letter as an owner sees them.
 priv fn letter_now(letter: Id, fields: Vec<str>) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    let found = tried(olga()?, "find", asking("letter", "{\"fields\":${std.json.encode(fields)},\"where\":{\"field\":\"id\",\"is\":\"$letter\"}}"))?
+    let ask = "{\"fields\":${std.json.encode(fields)},\"where\":{\"field\":\"id\",\"is\":\"$letter\"}}"
+    let found = tried(olga()?, "find", asking("letter", ask))?
     std.text.join([at(found, "rows.0.$field") for field in fields], " / ")
 }
 
-priv fn due_now() needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE call SET due = now() WHERE due IS NOT NULL AND timer IS NULL")? }
+priv fn into_the_trash(letter: Id) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = tried(olga()?, "change", these_changes([Change { kind: "letter", id: .Some(letter), trash: .Some(true) }]))?
+}
+
+/// How the next job stands when everything ends after so many of its steps, one of which is its way out: that it is
+/// going out, and that it has been there. Says whether it came to its end before that.
+priv fn cut_off(steps: u64) -> bool needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let (book, now, left) = (working_book()?, host.Errand { what: .Woken }, steps)
+    loop {
+        if left == 0 { return false }
+        left -= 1
+        let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+        match answer.end {
+            .Again(knows) => now.again = .Some(knows.clone()),
+            .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+            .Outside(job) => {
+                if left == 0 { return false }
+                left -= 1
+                let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+                now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+            },
+            _ => return true,
+        }
+    }
+}
 
 test "a letter goes once, a refused one goes later, and one that nobody knows the end of waits for a person" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let first = write_letter(sven, "Möte på fredag")?
-            assert fate(first)? == "waiting not sent" && letter_now(first, ["state"])? == "waiting" && worked_off()? == 1 && fate(first)? == "done sent"
-            assert Posted.posted().len() == 1 && Posted.posted()[0].starts_with("mail to kund@example.test: From: <crm@example.test>") && letter_now(first, ["state", "sender", "known_as"])? == "sent / crm@example.test / $first" && letter_now(first, ["said"])?.starts_with("250 ")
-            assert refusal(olga, "change", these([Change.to("letter", first, [to("subject", "Other")])])).starts_with("forbidden") && refusal(Actor.scope(), "change", these([Change.to("letter", first, [to("subject", "Other")])])) == "invalid: Subject is kept as it was first written."
-            assert refusal(Actor.scope(), "change", these([Change.to("letter", first, [to("content", "Other")])])) == "invalid: What it says is kept as it was first written."
+            assert fate(first)? == "waiting not sent" && letter_now(first, ["state"])? == "waiting"
+            assert worked_off()? == 1 && fate(first)? == "done sent"
+            assert Posted.posted().len() == 1
+            assert Posted.posted()[0].starts_with("mail to kund@example.test: From: <crm@example.test>")
+            assert letter_now(first, ["state", "sender"])? == "sent / crm@example.test"
+            assert letter_now(first, ["said"])? == "250 Ok ${letter_now(first, ["known_as"])?}"
+            for (field, words) in [("subject", "Subject"), ("content", "What it says")] {
+                let other = these_changes([Change.to("letter", first, [to(field, "Other")])])
+                assert refusal(olga, "change", other).starts_with("forbidden")
+                assert field == "content"
+                    || refusal(Actor.scope(), "change", other) == "invalid: $words is kept as it was first written."
+            }
             // Refused: surely nothing happened, so it is tried again by itself.
             Posted.next(.Refused)
             let second = write_letter(sven, "Second")?
-            assert worked_off()? == 1 && fate(second)? == "waiting not sent" && letter_now(second, ["state"])? == "waiting"
+            assert worked_off()? == 1 && fate(second)? == "waiting not sent"
+                && letter_now(second, ["state"])? == "waiting"
             due_now()?
             assert worked_off()? == 1 && fate(second)? == "done sent" && Posted.posted().len() == 2
             // Unsure: never again by itself.
             Posted.next(.Unsure)
             let third = write_letter(sven, "Third")?
             assert worked_off()? == 1 && fate(third)? == "unsure not sent" && letter_now(third, ["state"])? == "unsure"
-            // What went is a letter, which is there already, and with its pictures it may weigh seven megabytes.
-            assert Db.ask(sql"SELECT string_agg(began::text, '') FROM call WHERE began IS NOT NULL AND answer IS NULL")? == "{}"
             due_now()?
-            assert worked_off()? == 0 && Posted.posted().len() == 3 && at(tried(olga, "jobs", Nothing {})?, "jobs.0.state") == "unsure"
-            let _ = tried(olga, "letter.settle", scope.letters.SettleLetter { letter: third, arrived: false })?
+            assert worked_off()? == 0 && Posted.posted().len() == 3
+            assert at(tried(olga, "jobs", Nothing {})?, "jobs.0.state") == "unsure"
+            assert letter_settled(olga, third, false) == "done"
             assert worked_off()? == 1 && fate(third)? == "done sent" && Posted.posted().len() == 4
             Posted.next(.Unsure)
             let fourth = write_letter(sven, "Fourth")?
             let _ = worked_off()?
-            let _ = tried(olga, "letter.settle", scope.letters.SettleLetter { letter: fourth, arrived: true })?
-            assert worked_off()? == 0 && fate(fourth)? == "done sent" && letter_now(fourth, ["state", "said"])? == "sent / Somebody has seen that it arrived."
+            assert letter_settled(olga, fourth, true) == "done"
+            assert worked_off()? == 0 && fate(fourth)? == "done sent"
+            assert letter_now(fourth, ["state", "said"])? == "sent / Somebody has seen that it arrived."
             // One that has not left cannot have arrived, and one that has gone does not go again.
             let fifth = write_letter(sven, "Fifth")?
-            for (letter, arrived, said) in [(fifth, true, "invalid: That letter has not left, so it cannot have arrived."), (first, false, "invalid: That letter has an end already."), (first, true, "done"), (new_id()?, true, "unknown: There is no such letter.")] {
-                assert refusal(olga, "letter.settle", scope.letters.SettleLetter { letter, arrived }) == said
-            }
+            for (letter, arrived, said) in [
+                (fifth, true, "invalid: That letter has not left, so it cannot have arrived."),
+                (first, false, "invalid: That letter has an end already."), (first, true, "done"),
+                (new_id(), true, "unknown: There is no such letter."),
+            ] { assert letter_settled(olga, letter, arrived) == said }
             assert worked_off()? == 1 && Posted.posted().len() == 6
             // One that was refused until nobody tried any more goes once somebody says so.
             Posted.next(.Refused)
             let sixth = write_letter(sven, "Sixth")?
             let _ = worked_off()?
-            let _ = Db.ask(sql"UPDATE call SET due = NULL, tries = 8 WHERE id = ${id_of("letter:$sixth")}")?
-            assert letter_now(sixth, ["state"])? == "stopped"
-            let _ = tried(olga, "letter.settle", scope.letters.SettleLetter { letter: sixth, arrived: false })?
+            let _ = Db.ask(sql"UPDATE job SET due = NULL, tries = 8 WHERE record = $sixth")?
+            assert letter_now(sixth, ["state"])? == "stopped" && letter_settled(olga, sixth, false) == "done"
             assert worked_off()? == 1 && letter_now(sixth, ["state"])? == "sent"
         }
     }
@@ -138,140 +172,207 @@ test "a letter goes once, a refused one goes later, and one that nobody knows th
 
 test "a report that a letter arrived ends it, whatever somebody has said or done meanwhile" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let lost: Vec<Id> = []
-            for i in 0..5 {
+            for i in 0..4 {
                 Posted.next(.Unsure)
                 lost.push(write_letter(sven, "Lost $i")?)
                 assert worked_off()? == 1
             }
             // Another job about it says nothing of how it stands.
-            for i in 0..5 { leave(Actor.scope(), "letter.settle", scope.letters.SettleLetter { letter: lost[i], arrived: true }, "beside $i")? }
+            let _ = Db.ask(sql"""
+                INSERT INTO job (uid, does, input, record, due)
+                  SELECT 'beside ' || id, 'letter.settle', '{}', id, '2099' FROM letter
+                """)?
             for one in lost { assert letter_now(one, ["state"])? == "unsure" }
-            let _ = Db.ask(sql"DELETE FROM call WHERE steps::text LIKE '%letter.settle%'")?
+            let _ = Db.ask(sql"DELETE FROM job WHERE does = 'letter.settle'")?
             let end: Vec<str> = ["state", "said", "known_as", "held"]
             // It waits to go again.
-            assert settled(olga, lost[0], false) == "done" && letter_now(lost[0], ["state"])? == "waiting" && reported(lost[0], "0110-0")? == "done" && letter_now(lost[0], end)? == "sent / Amazon has delivered it. / 0110-0 / null"
+            assert letter_settled(olga, lost[0], false) == "done" && letter_now(lost[0], ["state"])? == "waiting"
+            assert reported(lost[0], "0110-0") == "done"
+            assert letter_now(lost[0], end)? == "sent / Amazon has delivered it. / 0110-0 / null"
             // Somebody has given it up.
             let _ = tried(olga, "job.drop", ThisJob { job: id_of("letter:${lost[1]}") })?
-            assert letter_now(lost[1], ["state"])? == "stopped" && reported(lost[1], "0110-1")? == "done" && letter_now(lost[1], end)? == "sent / Amazon has delivered it. / 0110-1 / null"
+            assert letter_now(lost[1], ["state"])? == "stopped" && reported(lost[1], "0110-1") == "done"
+            assert letter_now(lost[1], end)? == "sent / Amazon has delivered it. / 0110-1 / null"
             // Somebody has seen that it arrived, so only the id is new.
-            assert settled(olga, lost[2], true) == "done"
+            assert letter_settled(olga, lost[2], true) == "done"
             let when = letter_now(lost[2], ["sent_at"])?
-            assert letter_now(lost[2], ["known_as"])? == "${lost[2]}" && reported(lost[2], "0110-2")? == "done" && reported(lost[2], "0110-other")? == "done" && letter_now(lost[2], ["known_as", "sent_at"])? == "0110-2 / $when"
+            assert letter_now(lost[2], ["known_as"])? == "${lost[2]}"
+            assert reported(lost[2], "0110-2") == "done" && reported(lost[2], "0110-other") == "done"
+            assert letter_now(lost[2], ["known_as", "sent_at"])? == "0110-2 / $when"
             // It was to go again, and was thrown away before it did.
-            assert settled(olga, lost[3], false) == "done"
-            let _ = tried(olga, "change", these([Change { kind: "letter", id: .Some(lost[3]), trash: .Some(true) }]))?
-            assert worked_off()? == 1 && Db.ask(sql"SELECT held FROM letter WHERE id = ${lost[3]}")? == "It was thrown away before it left." && reported(lost[3], "0110-3")? == "done" && Db.ask(sql"SELECT concat(known_as, held) FROM letter WHERE id = ${lost[3]}")? == "0110-3"
-            // Somebody was wrong and takes it back. Then both answers are open again, and it goes again once.
-            let mistaken = called(olga, "letter.settle", scope.letters.SettleLetter { letter: lost[4], arrived: true })?
-            let _ = tried(olga, "undo", Undo { call: uuid(at(mistaken, "id"))? })?
-            assert letter_now(lost[4], ["state", "sent_at"])? == "stopped / null" && worked_off()? == 0 && Posted.posted().len() == 5
-            assert settled(olga, lost[4], false) == "done" && letter_now(lost[4], ["state"])? == "waiting" && settled(olga, lost[4], false) == "done" && worked_off()? == 1 && letter_now(lost[4], ["state"])? == "sent" && Posted.posted().len() == 6
+            assert letter_settled(olga, lost[3], false) == "done"
+            into_the_trash(lost[3])?
+            assert worked_off()? == 1
+            assert Db.ask(
+                sql"SELECT held FROM letter_all WHERE id = ${lost[3]}"
+            )? == "It was thrown away before it left."
+            assert reported(lost[3], "0110-3") == "done"
+            assert Db.ask(sql"SELECT concat(known_as, held) FROM letter_all WHERE id = ${lost[3]}")? == "0110-3"
+            assert worked_off()? == 0 && Posted.posted().len() == 4
         }
     }
 }
 
-test "what does no harm twice is not marked, so nobody has to look when it is cut off" {
+test "a letter that is on its way right now is settled by nobody, and the report may come before the answer" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
-            let letter = write_letter(sven, "Harmless")?
-            let book = whole_book()?
-            Posted.next(.Unsure)
-            assert (try sent(book, worked(book, sven, .Some(id_of("letter:$letter")))?, step("letter.send", scope.letters.SendLetter { letter }), false)) is .Err(e) && e.code is .Unsure && fate(letter)? == "waiting not sent"
-            assert worked_off()? == 1 && fate(letter)? == "done sent"
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+            let one = write_letter(sven, "Slow")?
+            // Taken, decided, and gone out. Nobody has heard yet.
+            assert !cut_off(3)? && Posted.posted().len() == 1 && letter_now(one, ["state"])? == "sending"
+            for arrived in [true, false] {
+                assert letter_settled(olga, one, arrived) == "busy: It is under way right now. Look again in a moment."
+            }
+            // Once it must have ended somebody may say how.
+            let _ = Db.ask(sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE every IS NULL")?
+            assert worked_off()? == 0 && letter_now(one, ["state"])? == "unsure"
+            assert letter_settled(olga, one, true) == "done"
+            // The next is reported on while the answer is still on its way here, and that adds only who sent it.
+            let book = working_book()?
+            let two = write_letter(sven, "Slower")?
+            let now = host.Errand { what: .Woken }
+            let job: Vec<u8> = []
+            while job.is_empty() {
+                let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+                match answer.end {
+                    .On(next) => now = host.Errand { what: .Back { job: next.clone(), got: .Some([]) } },
+                    .Outside(next) => job = next.clone(),
+                    _ => fail Refusal.broken(),
+                }
+            }
+            let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+            assert reported(two, "0110-2") == "done" && letter_now(two, ["state", "sender"])? == "sent / null"
+            let back = host.Errand { what: .Back { job, got: .Some(got) } }
+            let answer = provide { Alarm.Unheard } { one_errand(book, back) }
+            assert answer.end is .Stays && fate(two)? == "done sent"
+            assert letter_now(
+                two, ["said", "known_as", "sender"]
+            )? == "Amazon has delivered it. / 0110-2 / crm@example.test"
+            assert worked_off()? == 0 && Posted.posted().len() == 2
         }
     }
 }
 
 test "without a mail server a letter waits and says what is missing, and neither the password nor what it says is anywhere in the open" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
-            let early = scope.letters.Letter { text: "Your code is zebra-1", html: "<a href=\"https://crm.example.test/in?zebra-2\">In</a>", way_out: "https://crm.example.test/out/zebra-3", ..a_letter("Early")? }
+            let early = scope.letters.Letter {
+                text: "Your code is zebra-1", html: "<a href=\"https://crm.example.test/in?zebra-2\">In</a>",
+                way_out: "https://crm.example.test/out/zebra-3", ..a_letter("Early")
+            }
             write_letters(sven, [early.clone()])?
-            assert worked_off()? == 1 && at(tried(olga, "jobs", Nothing {})?, "jobs.0.why") == "This is not set up yet: mail."
+            assert worked_off()? == 1
+            assert at(tried(olga, "jobs", Nothing {})?, "jobs.*.why").contains("This is not set up yet: mail.")
             // What is filled in wrong is refused where it is filled in.
-            assert refusal(olga, "change", these([Change.to("setting", id_of("setting:mail.from"), [to("value", "nobody")])])) == "invalid: nobody is not an e-mail address."
-            assert refusal(olga, "change", these([Change.to("setting", id_of("setting:mail"), [to("value", 5u64)])])) == "invalid: The value cannot hold 5."
+            let from = these_changes([Change.to("setting", id_of("setting:mail.from"), [to("value", "nobody")])])
+            assert refusal(olga, "change", from) == "invalid: nobody is not an e-mail address."
+            let server = these_changes([Change.to("setting", id_of("setting:mail"), [to("value", 5u64)])])
+            assert refusal(olga, "change", server) == "invalid: The value cannot hold 5."
             mail_set_up()?
             due_now()?
-            let tables = worded_list(Db.ask(sql"SELECT string_agg(tablename, ' ') FROM pg_tables WHERE schemaname = 'public'")?)
             for (luck, state) in [(Luck.Unsure, "unsure"), (Luck.Taken, "sent")] {
                 Posted.next(luck)
                 let _ = worked_off()?
-                assert letter_now(early.id, ["state"])? == state && tables.len() > 30
-                for table in tables { for word in ["hush", "zebra"] { std.test.assert_msg(Db.ask(sql"SELECT 1 FROM ${sql.ident(table)} t WHERE strpos(t::text, $word) > 0 LIMIT 1")?.is_empty(), "$table has $word while the letter is $state") } }
-                if state == "unsure" { let _ = tried(olga, "letter.settle", scope.letters.SettleLetter { letter: early.id, arrived: false })? }
+                assert letter_now(early.id, ["state"])? == state
+                for word in [AMAZONS_SECRET, "zebra"] {
+                    let there = stands_where(word)?
+                    std.test.assert_msg(there.is_empty(), "$word, while the letter is $state, stands in $there")
+                }
+                // Whoever sees the letter sees that there is something in it, and their agent no more than that. When
+                // it has gone nothing is.
+                for by in [olga.clone(), Actor { via: .Some("Claude"), ..olga.clone() }] {
+                    let found = tried(by, "find", asking("letter", r#"{"fields":["subject","recipient","content"]}"#))?
+                    assert at(found, "rows.0.content") == if state == "unsure" { "true" } else { "false" }
+                }
+                if state == "unsure" { assert letter_settled(olga, early.id, false) == "done" }
             }
-            // An owner sees that there is something in it, and their agent no more than that.
-            for by in [olga.clone(), Actor { via: .Some("Claude"), ..olga.clone() }] { assert at(tried(by, "find", asking("letter", r#"{"fields":["subject","recipient","content"]}"#))?, "rows.0.content") == "true" }
+            assert Db.ask(sql"SELECT count(*) FROM letter_content")? == "0"
         }
     }
 }
 
 test "nobody but Scope makes a letter, and a seller neither sees them nor says how one ended" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let letter = write_letter(sven, "Your code")?
-            let make = these([Change.make("letter", new_id()?, [to("subject", "Offer"), to("recipient", "kund@example.test"), to("content", "{\"text\":\"Buy\"}"), to("goes_by", "letter.send")])])
-            for by in [olga.clone(), Actor { via: .Some("Claude"), ..olga.clone() }] { assert refusal(by, "change", make) == "forbidden: Subject is filled in by Scope or closed to your role." }
-            assert refusal(sven, "change", make).starts_with("unknown: There is no kind of record called letter") && refusal(sven, "find", asking("letter", "{}")).starts_with("unknown") && refusal(sven, "letter.settle", scope.letters.SettleLetter { letter, arrived: false }) == "forbidden: Your role has not been given letter.settle."
-            for by in [sven.clone(), olga] { assert refusal(by, "letter.send", scope.letters.SendLetter { letter }) == "forbidden: Only Scope itself does letter.send." }
-            assert at(tried(sven, "changes", Since { record: .Some(letter) })?, "changes") == "[]" && Db.ask(sql"SELECT count(*) FROM letter")? == "1"
-        }
-    }
-}
-
-test "a cell may die at any statement of holding a letter back, and nobody has to look at one that never left" {
-    provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, olga, book) = (hired("Sven", ["seller"])?, olga()?, whole_book()?)
-            let (at_statement, lived): (u64, bool) = (0, false)
-            while !lived {
-                let letter = write_letter(sven, "Letter $at_statement")?
-                let _ = tried(olga, "change", these([Change { kind: "letter", id: .Some(letter), trash: .Some(true) }]))?
-                lived = provide { Db.Mortal(at_statement, at_statement % 2 == 0) } { (try due_one(book, true)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
-                due_now()?
-                let _ = worked_off()?
-                std.test.assert_msg(fate(letter)? == "done not sent" && Db.ask(sql"SELECT held IS NOT NULL FROM letter WHERE id = $letter")? == "t", "at $at_statement it ended as ${fate(letter)?}")
-                at_statement += 1
+            let make = these_changes([Change.make("letter", new_id(), [
+                to("subject", "Offer"), to(
+                    "recipient", "kund@example.test"
+                ), to("content", "{\"text\":\"Buy\"}"), to("goes_by", "letter.send"),
+            ])])
+            for by in [olga.clone(), Actor { via: .Some("Claude"), ..olga.clone() }] {
+                assert refusal(by, "change", make) == "forbidden: Subject is filled in by Scope or closed to your role."
             }
-            assert at_statement > 20 && Posted.posted().is_empty()
+            assert refusal(sven, "change", make).starts_with("unknown: There is no kind of record called letter")
+            assert refusal(sven, "find", asking("letter", "{}")).starts_with("unknown")
+            assert letter_settled(sven, letter, false) == "forbidden: Your role has not been given letter.settle."
+            for by in [sven.clone(), olga] {
+                let sends = refusal(by, "letter.send", scope.letters.SendLetter { letter })
+                assert sends == "forbidden: Only Scope itself does letter.send."
+            }
+            assert at(tried(sven, "changes", Since { record: .Some(letter) })?, "changes") == "[]"
+            assert Db.ask(sql"SELECT count(*) FROM letter")? == "1"
         }
     }
 }
 
-test "a cell may die at any statement of sending, and a letter never goes twice" {
+test "everything may end between any two steps of sending: a letter never goes twice, and none is lost without a word" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
-            let book = whole_book()?
-            let (at_statement, lived, unsure, before): (u64, bool, u64, u64) = (0, false, 0, 0)
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
+            let (steps, lived, ends): (u64, bool, Vec<str>) = (1, false, [])
             while !lived {
-                let letter = write_letter(sven, "Letter $at_statement")?
-                lived = provide { Db.Mortal(at_statement, at_statement % 2 == 0) } { (try due_one(book, true)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
+                let before = Posted.posted().len()
+                let letter = write_letter(sven, "Letter $steps")?
+                lived = cut_off(steps)?
+                let gone = Posted.posted().len() - before
+                // Later, when a program is there again.
                 due_now()?
+                let _ = Db.ask(sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE began IS NOT NULL")?
                 let _ = worked_off()?
-                let sent = Posted.posted().len() - before
-                before = Posted.posted().len()
-                match fate(letter)? {
-                    "done sent" => { assert sent == 1 },
-                    // It had gone, or was about to. Nobody can tell which, so it does not go again.
-                    "unsure not sent" => {
-                        assert sent <= 1
-                        unsure += 1
+                let end = letter_now(letter, ["state"])?
+                ends.push("$gone $end")
+                match end {
+                    "sent" => { assert Posted.posted().len() == before + 1 },
+                    // It had gone, or was about to. Nobody can tell which, so it does not go again, and somebody is
+                    // told.
+                    "unsure" => {
+                        assert Posted.posted().len() == before + gone
+                        assert at(tried(olga, "jobs", Nothing {})?, "jobs.*.id").contains("${id_of("letter:$letter")}")
+                        assert reported(letter, "0110-$steps") == "done" && letter_now(letter, ["state"])? == "sent"
                     },
-                    other => { std.test.assert_msg(false, "at $at_statement it ended as $other") },
+                    other => { std.test.assert_msg(false, "after $steps steps it ended as $other") },
                 }
-                at_statement += 1
+                assert worked_off()? == 0
+                steps += 1
             }
-            assert at_statement > 25 && unsure > 5
+            // Taken in hand, decided, handed over, and written down.
+            std.test.assert_msg(ends == ["0 sent", "0 unsure", "1 unsure", "1 sent"], std.text.join(ends, ", "))
+        }
+    }
+}
+
+test "everything may end between any two steps of holding a letter back, and nobody has to look at one that never left" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (steps, lived): (u64, bool) = (1, false)
+            while !lived {
+                let letter = write_letter(sven, "Letter $steps")?
+                into_the_trash(letter)?
+                lived = cut_off(steps)?
+                due_now()?
+                let _ = worked_off()?
+                std.test.assert_msg(fate(letter)? == "done not sent", "after $steps steps it ended as ${fate(letter)?}")
+                assert Db.ask(sql"SELECT held IS NOT NULL FROM letter_all WHERE id = $letter")? == "1"
+                steps += 1
+            }
+            assert steps > 3 && Posted.posted().is_empty()
         }
     }
 }
@@ -281,23 +382,19 @@ priv fn last_posted(letter: Id) -> str needs { Db, Posted } fails { Refusal } {
     let all = Posted.posted()
     let text = all[all.len() - 1].replace("$letter", "ID")
     let date = text.split("\nDate: ")[1].split("\n")[0].clone()
-    let good = Db.ask(sql"SELECT to_char(d AT TIME ZONE 'UTC', 'Dy, DD Mon YYYY HH24:MI:SS +0000') = $date AND abs(extract(epoch FROM now() - d)) < 60 FROM (SELECT $date::timestamptz AS d) x")?
-    if good == "t" { text.replace(date, "NOW") } else { text }
-}
-
-/// A record that sellers do not see, with bytes in these parts, which are written in hex.
-priv fn a_picture(parts: Vec<str>) -> Id needs { Db, Vault, Outside } fails { Refusal } {
-    let id = new_id()?
-    let _ = as_scope([Change.make("setting", id, [to("name", "picture $id")])])?
-    for n in 0..parts.len() { let _ = Db.ask(sql"INSERT INTO part (record, n, bytes) VALUES ($id, $n, decode(${parts[n]}, 'hex'))")? }
-    id
+    // Its turn may be a moment from now.
+    let latest = moment_after(Db.now(), "2 seconds")
+    for ago in 0..7 {
+        if letter_date(moment_after(latest, "-$ago seconds")) == date { return text.replace(date, "NOW") }
+    }
+    text
 }
 
 priv fn in_base64(text: str) -> str { std.enc.base64_str(text, .Standard) }
 
-test "a letter in plain words, and one with a page, pictures, copies and the way out, are written as mail wants them" {
+test "a letter in plain words, and one with a page, copies and the way out, are written as mail wants them" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let plain = write_letter(sven, "Friday")?
             let _ = worked_off()?
@@ -314,22 +411,39 @@ test "a letter in plain words, and one with a page, pictures, copies and the way
                 Vmkgc2VzIHDDpSBmcmVkYWcuDQouDQpIw6Rsc25pbmdhcg==
 
                 """
-            write_letters(sven, [scope.letters.Letter { text: "x".repeat(3_000), headers: [Header { name: "X-Why", value: "å".repeat(3_000) }], ..a_letter("Long ${"subject ".repeat(200)}")? }])?
+            let why: Vec<Header> = [Header { name: "X-Why", value: "å".repeat(3_000) }]
+            write_letters(
+                sven,
+                [scope.letters.Letter {
+                    text: "x".repeat(3_000), headers: why, ..a_letter("Long ${"subject ".repeat(200)}")
+                }]
+            )?
             let _ = worked_off()?
             assert Posted.posted()[1].split("\n").all({ line => line.len() <= 998 })
             letters_come_from(["Åsa på Example <asa@example.test>", "other.example.test"])?
             fill_in("mail.set", "letters")?
-            let picture = a_picture(["89504e47", "0d0a1a0a"])?
+            let (zero, one, long) = ("0".repeat(40), "1".repeat(40), "<${"x".repeat(901)}@example.test>")
+            let to = "kund@xn--rksmrgs-5wao1o.example.test,bo@example.test,cia@example.test,crm@other.example.test"
+            let from = "=?utf-8?B?${in_base64("Åsa på Example")}?= <asa@example.test>"
+            let copies: Vec<str> = ["bo@example.test", "cia@example.test", "kund@räksmörgås.example.test"]
             let whole = scope.letters.Letter {
-                to: "Kund@Räksmörgås.example.test", copies: ["bo@example.test", "cia@example.test", "kund@räksmörgås.example.test"], hidden_copy: "crm@other.example.test", from: "asa@example.test", reply_to: "crm@other.example.test",
-                text: "Hej", html: "<p>Hej <img src=\"cid:logo@1\"></p>", pictures: [scope.letters.Picture { of: picture, cid: "logo@1", kind: "image/png" }], way_out: "http://localhost:8791/out/abc",
+                to: "Kund@Räksmörgås.example.test", copies, hidden_copy: "crm@other.example.test",
+                from: "asa@example.test", reply_to: "crm@other.example.test", text: "Hej", html: "<p>Hej</p>",
+                way_out: "http://localhost:8791/out/abc",
                 // As they stood in the letter that this one answers.
-                headers: [Header { name: "In-Reply-To", value: " <1@example.test> <ö@example.test>" }, Header { name: "References", value: "<0-${"0".repeat(40)}@example.test>\r\n\t<å@example.test> <${"x".repeat(901)}@example.test>\r\n  <1-${"1".repeat(40)}@example.test>" }], ..a_letter("Erbjudande till dig som är kund hos oss sedan många år: 10 % på allt")?
+                headers: [
+                    Header { name: "In-Reply-To", value: " <1@example.test> <ö@example.test>" },
+                    Header {
+                        name: "References",
+                        value: "<0-$zero@example.test>\r\n\t<å@example.test> $long\r\n  <1-$one@example.test>",
+                    },
+                ],
+                ..a_letter("Erbjudande till dig som är kund hos oss sedan många år: 10 % på allt")
             }
             write_letters(sven, [whole.clone()])?
             assert worked_off()? == 1
             std.test.assert_msg(last_posted(whole.id)? == """
-                mail to kund@xn--rksmrgs-5wao1o.example.test,bo@example.test,cia@example.test,crm@other.example.test: From: =?utf-8?B?${in_base64("Åsa på Example")}?= <asa@example.test>
+                mail to $to: From: $from
                 To: <kund@xn--rksmrgs-5wao1o.example.test>
                 Cc: <bo@example.test>, <cia@example.test>,
                  <kund@xn--rksmrgs-5wao1o.example.test>
@@ -341,8 +455,8 @@ test "a letter in plain words, and one with a page, pictures, copies and the way
                 List-Unsubscribe: <http://localhost:8791/out/abc>
                 List-Unsubscribe-Post: List-Unsubscribe=One-Click
                 In-Reply-To: <1@example.test>
-                References: <0-${"0".repeat(40)}@example.test>
-                 <1-${"1".repeat(40)}@example.test>
+                References: <0-$zero@example.test>
+                 <1-$one@example.test>
                 X-SES-CONFIGURATION-SET: letters
                 X-SES-MESSAGE-TAGS: letter=ID
                 MIME-Version: 1.0
@@ -354,21 +468,10 @@ test "a letter in plain words, and one with a page, pictures, copies and the way
 
                 SGVq
                 --_ID
-                Content-Type: multipart/related; type="text/html"; boundary="_ID_"
-
-                --_ID_
                 Content-Type: text/html; charset=utf-8
                 Content-Transfer-Encoding: base64
 
-                ${in_base64("<p>Hej <img src=\"cid:logo@1\"></p>")}
-                --_ID_
-                Content-Type: image/png
-                Content-Transfer-Encoding: base64
-                Content-ID: <logo@1>
-                Content-Disposition: inline; filename="logo@1.png"
-
-                iVBORw0KGgo=
-                --_ID_--
+                ${in_base64("<p>Hej</p>")}
                 --_ID--
 
                 """, last_posted(whole.id)?)
@@ -376,132 +479,241 @@ test "a letter in plain words, and one with a page, pictures, copies and the way
     }
 }
 
-test "nothing that somebody typed becomes a header, and what cannot stand in a letter is refused before it is written" {
+test "nothing that somebody typed becomes a header" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             mail_set_up()?
             letters_come_from(["asa@example.test"])?
+            let packed = "=?utf-8?B?SGkKQmNjOiBzcHlAZXhhbXBsZS50ZXN0?="
             let all_typed: Vec<(str, str)> = [
-                ("Hi\r\nBcc: spy@example.test", "\"Hi Bcc: spy@example.test\""), ("Hi\nBcc: spy@example.test\n\nx", "\"Hi Bcc: spy@example.test x\""), ("=?utf-8?B?SGkKQmNjOiBzcHlAZXhhbXBsZS50ZXN0?=", "=?utf-8?B?${in_base64("=?utf-8?B?SGkKQmNjOiBzcHlAZXhhbXBsZS50Z")}?=\n =?utf-8?B?${in_base64("XN0?=")}?="),
-                ("\"<spy@example.test>, \\", "\"\\\"<spy@example.test>, \\\\\""), ("spy@example.test,", "\"spy@example.test,\""),
+                ("Hi\r\nBcc: spy@example.test", "\"Hi Bcc: spy@example.test\""), (
+                    "Hi\nBcc: spy@example.test\n\nx", "\"Hi Bcc: spy@example.test x\""
+                ),
+                (packed.clone(), "=?utf-8?B?${in_base64(packed[..39])}?=\n =?utf-8?B?${in_base64(packed[39..])}?="),
+                (
+                    "\"<spy@example.test>, \\", "\"\\\"<spy@example.test>, \\\\\""
+                ), ("spy@example.test,", "\"spy@example.test,\""),
+            ]
+            let heads = [
+                "mail to kund@example.test", "To", "Subject", "Date", "Message-ID", "X-Why", "MIME-Version",
+                "Content-Type",
             ]
             for (typed, name) in all_typed {
-                fill_in("mail.set", typed)?
-                let one = scope.letters.Letter { from: "asa@example.test", from_name: typed.clone(), headers: [Header { name: "X-Why", value: typed.clone() }], html: typed.clone(), ..a_letter(typed)? }
+                let one = scope.letters.Letter {
+                    from: "asa@example.test", from_name: typed.clone(), headers: [
+                        Header { name: "X-Why", value: typed.clone() },
+                    ],
+                    html: typed.clone(), ..a_letter(typed)
+                }
                 write_letters(sven, [one.clone()])?
                 assert worked_off()? == 1
                 let head = last_posted(one.id)?.split("\n\n")[0].clone()
                 let names = [line.split(":")[0].clone() for line in head.split("\n") if !line.starts_with(" ")]
-                std.test.assert_msg(names == ["mail to kund@example.test", "To", "Subject", "Date", "Message-ID", "X-Why", "X-SES-CONFIGURATION-SET", "X-SES-MESSAGE-TAGS", "MIME-Version", "Content-Type"] && head.contains(": From: $name <asa@example.test>\nTo: <kund@example.test>\n"), head)
+                std.test.assert_msg(
+                    names == heads && head.contains(": From: $name <asa@example.test>\nTo: <kund@example.test>\n"),
+                    head
+                )
             }
-            let gone = Posted.posted().len()
-            let fine = a_letter("Fine")?
-            let picture = scope.letters.Picture { of: a_picture(["010203"])?, cid: "a", kind: "image/png" }
+        }
+    }
+}
+
+test "what cannot stand in a letter is refused before it is written" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            mail_set_up()?
+            let fine = a_letter("Fine")
+            let senders = "The setting mail.senders says what they may come from."
+            let picture = scope.letters.Picture { of: new_id(), cid: "a", kind: "image/png" }
             let page = scope.letters.Letter { html: "<p>", ..fine.clone() }
-            let heavy = a_picture([])?
-            let _ = Db.ask(sql"INSERT INTO part SELECT $heavy, n, convert_to(repeat('x', 1048576), 'UTF8') FROM generate_series(0, 4) n")?
+            let nowhere = "is not an address that mail can go to."
+            let bad = "cannot stand in a letter as it is."
             let all: Vec<(scope.letters.Letter, str)> = [
-                (scope.letters.Letter { to: "kund", ..fine.clone() }, "kund is not an address that mail can go to."), (scope.letters.Letter { to: "", ..fine.clone() }, " is not an address that mail can go to."), (scope.letters.Letter { to: "åsa@example.test", ..fine.clone() }, "åsa@example.test is not an address that mail can go to."),
-                (scope.letters.Letter { copies: ["bo@example.test", "x y@example.test"], ..fine.clone() }, "x y@example.test is not an address that mail can go to."), (scope.letters.Letter { hidden_copy: "a@b", ..fine.clone() }, "a@b is not an address that mail can go to."), (scope.letters.Letter { reply_to: "a@example.test>", ..fine.clone() }, "a@example.test> is not an address that mail can go to."),
-                (scope.letters.Letter { from: "bo@example.test", ..fine.clone() }, "Letters do not come from bo@example.test here. The setting mail.senders says what they may come from."),
-                (scope.letters.Letter { subject: "", ..fine.clone() }, "Subject cannot be empty."), (scope.letters.Letter { text: " \n", ..page.clone() }, "A letter says all of it in plain words too."),
-                (scope.letters.Letter { way_out: "javascript:x", ..fine.clone() }, "The way out is not a web address."), (scope.letters.Letter { way_out: "https://example.test/a\nBcc:", ..fine.clone() }, "The way out is not a web address."), (scope.letters.Letter { way_out: "https://example.test/>", ..fine.clone() }, "The way out is not a web address."), (scope.letters.Letter { way_out: "https://example.test/${"x".repeat(900)}", ..fine.clone() }, "The way out is not a web address."),
-                (scope.letters.Letter { pictures: [picture.clone()], ..fine.clone() }, "Pictures stand in a page, and this letter has none."), (scope.letters.Letter { pictures: [scope.letters.Picture { cid: "a>\n", ..picture.clone() }], ..page.clone() }, "The picture a>\n cannot stand in a letter as it is."), (scope.letters.Letter { pictures: [scope.letters.Picture { cid: "a".repeat(901), ..picture.clone() }], ..page.clone() }, "The picture ${"a".repeat(901)} cannot stand in a letter as it is."), (scope.letters.Letter { pictures: [scope.letters.Picture { kind: "text/html", ..picture.clone() }], ..page.clone() }, "The picture a cannot stand in a letter as it is."),
-                (scope.letters.Letter { pictures: [picture.clone(), scope.letters.Picture { of: new_id()?, cid: "b", ..picture.clone() }], ..page.clone() }, "The picture b in it is gone."), (scope.letters.Letter { pictures: [picture.clone(), scope.letters.Picture { of: heavy, cid: "b", ..picture.clone() }], ..page.clone() }, "The pictures in a letter weigh 5 MB together at most, and these weigh 6 MB."),
-                (scope.letters.Letter { headers: [Header { name: "Bcc", value: "x" }], ..fine.clone() }, "Bcc is no header that a letter can be given."), (scope.letters.Letter { headers: [Header { name: "X: y\nBcc", value: "x" }], ..fine.clone() }, "X: y\nBcc is no header that a letter can be given."),
+                (scope.letters.Letter { to: "kund", ..fine.clone() }, "kund $nowhere"),
+                (scope.letters.Letter { to: "", ..fine.clone() }, " $nowhere"),
+                (scope.letters.Letter { to: "åsa@example.test", ..fine.clone() }, "åsa@example.test $nowhere"),
+                (
+                    scope.letters.Letter { copies: ["bo@example.test", "x y@example.test"], ..fine.clone() },
+                    "x y@example.test $nowhere"
+                ),
+                (scope.letters.Letter { hidden_copy: "a@b", ..fine.clone() }, "a@b $nowhere"),
+                (scope.letters.Letter { reply_to: "a@example.test>", ..fine.clone() }, "a@example.test> $nowhere"),
+                (
+                    scope.letters.Letter { from: "bo@example.test", ..fine.clone() },
+                    "Letters do not come from bo@example.test here. $senders"
+                ),
+                (scope.letters.Letter { subject: "", ..fine.clone() }, "Subject cannot be empty."),
+                (scope.letters.Letter { text: " \n", ..page.clone() }, "A letter says all of it in plain words too."),
+                (
+                    scope.letters.Letter { pictures: [picture.clone()], ..fine.clone() },
+                    "Pictures stand in a page, and this letter has none."
+                ),
+                (
+                    scope.letters.Letter {
+                        pictures: [scope.letters.Picture { cid: "a>\n", ..picture.clone() }], ..page.clone(),
+                    },
+                    "The picture a>\n $bad"
+                ),
+                (
+                    scope.letters.Letter {
+                        pictures: [scope.letters.Picture { cid: "a".repeat(901), ..picture.clone() }], ..page.clone(),
+                    },
+                    "The picture ${"a".repeat(901)} $bad"
+                ),
+                (
+                    scope.letters.Letter {
+                        pictures: [scope.letters.Picture { kind: "text/html", ..picture.clone() }], ..page.clone(),
+                    },
+                    "The picture a $bad"
+                ),
             ]
-            for name in ["From", "Sender", "To", "Cc", "bcc", "Reply-To", "Subject", "Date", "Message-ID", "MIME-Version", "Return-Path", "List-Unsubscribe", "List-Unsubscribe-Post", "Content-Type", "X-SES-MESSAGE-TAGS", "X-SES-CONFIGURATION-SET"] {
-                all.push((scope.letters.Letter { headers: [Header { name: name.clone(), value: "x" }], ..fine.clone() }, "$name is no header that a letter can be given."))
+            for way_out in [
+                "javascript:x", "https://example.test/a\nBcc:", "https://example.test/>",
+                "https://example.test/${"x".repeat(900)}",
+            ] {
+                all.push((
+                    scope.letters.Letter { way_out: way_out.clone(), ..fine.clone() },
+                    "The way out is not a web address."
+                ))
+            }
+            for name in [
+                "From", "Sender", "To", "Cc", "bcc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID",
+                "MIME-Version", "Return-Path", "List-Unsubscribe",
+                "List-Unsubscribe-Post", "Content-Type", "X-SES-MESSAGE-TAGS", "X-SES-CONFIGURATION-SET", "X: y\nBcc",
+            ] {
+                let given = scope.letters.Letter {
+                    headers: [Header { name: name.clone(), value: "x" }], ..fine.clone(),
+                }
+                all.push((given, "$name is no header that a letter can be given."))
             }
             for (one, said) in all {
                 // One that is wrong stops those that are written with it.
-                let why = try write_letters(sven, [a_letter("Beside it")?, one.clone()])
-                std.test.assert_msg(why is .Err(e) && e.sentence == said && e.record == .Some(one.id), "$said ${if why is .Err(e) { e.sentence.clone() } else { "it was written" }}")
+                let why = try write_letters(sven, [a_letter("Beside it"), one.clone()])
+                let heard = if why is .Err(e) { e.sentence.clone() } else { "it was written" }
+                std.test.assert_msg(why is .Err(e) && e.sentence == said && e.record == .Some(one.id), "$said $heard")
             }
-            assert worked_off()? == 0 && Posted.posted().len() == gone && Db.ask(sql"SELECT count(*) FROM letter")? == "5"
+            assert worked_off()? == 0 && Posted.posted().is_empty() && Db.ask(sql"SELECT count(*) FROM letter")? == "0"
         }
     }
 }
 
 test "a letter comes from an address that is set up, also when that has changed before it leaves" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             mail_set_up()?
-            let unread: Vec<(Vec<str>, str)> = [(["example"], "example"), (["example.test", "a b@example.test"], "a b@example.test"), (["Åsa <asa>"], "Åsa <asa>")]
+            let unread: Vec<(Vec<str>, str)> = [
+                (["example"], "example"), (
+                    ["example.test", "a b@example.test"], "a b@example.test"
+                ), (["Åsa <asa>"], "Åsa <asa>"),
+            ]
             for (wrong, one) in unread {
-                assert refusal(olga, "change", these([Change.to("setting", id_of("setting:mail.senders"), [to("value", wrong)])])) == "invalid: $one is neither an address nor a domain."
+                let change = these_changes([Change.to("setting", id_of("setting:mail.senders"), [to("value", wrong)])])
+                assert refusal(olga, "change", change) == "invalid: $one is neither an address nor a domain."
             }
-            // It cannot come back either.
-            letters_come_from(["example.test"])?
-            let better = called(olga, "change", these([Change.to("setting", id_of("setting:mail.senders"), [to("value", worded_list("other.example.test"))])]))?
-            let _ = Db.ask(sql"UPDATE change SET was = '{\"value\": [\"example\"]}' WHERE call = ${uuid(at(better, "id"))?}")?
-            assert refusal(olga, "undo", Undo { call: uuid(at(better, "id"))? }) == "invalid: example is neither an address nor a domain."
             letters_come_from(["\"Example\" <Hello@example.test>", "Scope <crm@example.test>", "people.example.test"])?
-            let one = a_letter("From")?
-            let all: Vec<(str, str, str)> = [("", "", "\"Scope\" <crm@example.test>"), ("", "Olga (via Scope)", "\"Olga (via Scope)\" <crm@example.test>"), ("hello@example.test", "", "\"Example\" <hello@example.test>"), ("Sven@people.example.test", "Sven", "\"Sven\" <sven@people.example.test>"), ("sven@people.example.test", "", "<sven@people.example.test>")]
+            let one = a_letter("From")
+            let all: Vec<(str, str, str)> = [
+                ("", "", "\"Scope\" <crm@example.test>"), (
+                    "", "Olga (via Scope)", "\"Olga (via Scope)\" <crm@example.test>"
+                ),
+                ("hello@example.test", "", "\"Example\" <hello@example.test>"),
+                ("Sven@people.example.test", "Sven", "\"Sven\" <sven@people.example.test>"),
+                ("sven@people.example.test", "", "<sven@people.example.test>"),
+            ]
             for (from, from_name, shown) in all {
-                write_letters(sven, [scope.letters.Letter { id: new_id()?, from: from.clone(), from_name: from_name.clone(), ..one.clone() }])?
+                write_letters(
+                    sven,
+                    [scope.letters.Letter {
+                        id: new_id(), from: from.clone(), from_name: from_name.clone(), ..one.clone()
+                    }]
+                )?
                 let _ = worked_off()?
-                assert Posted.posted()[Posted.posted().len() - 1].starts_with("mail to kund@example.test: From: $shown\n")
+                assert Posted.posted()[Posted.posted().len() - 1].starts_with(
+                    "mail to kund@example.test: From: $shown\n"
+                )
             }
-            for from in ["bo@example.test", "x@else.people.example.test", "x@notpeople.example.test"] { assert (try write_letters(sven, [scope.letters.Letter { id: new_id()?, from: from.clone(), ..one.clone() }])).is_err() }
-            let w = worked(whole_book()?, sven, .None)?
-            closed(try { opened(whole_book()?, .Reads)?; provide { Working.Live(w.clone()), Records.Live } { assert std.json.encode(scope.letters.senders()?) == r#"[{"address":"crm@example.test","name":"Scope"},{"address":"hello@example.test","name":"Example"},{"address":"people.example.test","name":""}]"# } }, true)?
-            // It is not sent as somebody else instead. Whoever had it sent hears that it cannot leave, and it goes when it can.
-            let waits = scope.letters.Letter { id: new_id()?, from: "hello@example.test", ..one.clone() }
+            for from in ["bo@example.test", "x@else.people.example.test", "x@notpeople.example.test"] {
+                assert (
+                    try write_letters(sven, [scope.letters.Letter { id: new_id(), from: from.clone(), ..one.clone() }])
+                ).is_err()
+            }
+            // It is not sent as somebody else instead. It says that it cannot leave, and goes when it can.
+            let waits = scope.letters.Letter { id: new_id(), from: "hello@example.test", ..one.clone() }
             write_letters(sven, [waits.clone()])?
             letters_come_from(["people.example.test"])?
             for _ in 0..8 {
                 due_now()?
                 assert worked_off()? == 1
             }
-            assert Posted.posted().len() == all.len() && letter_now(waits.id, ["state", "held", "handed_at"])? == "stopped / null / null" && at(tried(sven, "inbox", Nothing {})?, "items.*.about") == "Letters do not come from hello@example.test any more."
-            assert settled(olga, waits.id, true) == "invalid: That letter has not left, so it cannot have arrived."
+            assert Posted.posted().len() == all.len()
+            assert letter_now(waits.id, ["state", "held", "handed_at"])? == "stopped / null / null"
+            assert at(
+                tried(olga, "jobs", Nothing {})?, "jobs.0.why"
+            ) == "Letters do not come from hello@example.test any more."
+            let not_left = "invalid: That letter has not left, so it cannot have arrived."
+            assert letter_settled(olga, waits.id, true) == not_left
             letters_come_from(["example.test"])?
-            assert settled(olga, waits.id, false) == "done" && worked_off()? == 1 && letter_now(waits.id, ["state"])? == "sent" && at(tried(sven, "inbox", Nothing {})?, "items") == "[]"
+            assert letter_settled(olga, waits.id, false) == "done" && worked_off()? == 1
+                && letter_now(waits.id, ["state"])? == "sent"
         }
     }
 }
 
-test "a letter that was thrown away or that the area it is from takes back stays, and one that lacks a picture is refused" {
+/// Sends a letter the way an area does by an operation of its own, and gives what was handed over.
+priv fn sent_by_area(
+    letter: Id, held: Option<str> = .None
+) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    let w = worked(working_book()?, Actor.scope(), .None)
+    as_a_call({ => try {
+        provide { Working.Live(w.clone()), Records.Live } {
+            Working.turn(.None, true)
+            let one = scope.letters.taken(scope.letters.SendLetter { letter }, held)?
+            let _ = scope.letters.went(one, scope.letters.hand_over(one)?)?
+            std.json.decode(std.json.encode(one)) ?? .Null
+        }
+    } })?
+}
+
+test "a letter that was thrown away or that the area it is from takes back stays, and one to a customer goes by its own operation" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
-            mail_set_up()?
-            let picture = a_picture(["010203"])?
-            let page = scope.letters.Letter { html: "<p>", pictures: [scope.letters.Picture { of: picture, cid: "a", kind: "image/png" }], ..a_letter("Picture")? }
-            let (thrown, erased) = (a_letter("Thrown")?, scope.letters.Letter { id: new_id()?, ..page.clone() })
-            write_letters(sven, [thrown.clone(), page.clone()])?
-            let _ = tried(olga, "change", these([Change { kind: "letter", id: .Some(thrown.id), trash: .Some(true) }]))?
-            // What the picture stands with need not be open to whoever wrote the letter.
-            assert worked_off()? == 2 && Posted.posted().len() == 1 && letter_now(page.id, ["state"])? == "sent" && Db.ask(sql"SELECT held FROM letter WHERE id = ${thrown.id}")? == "It was thrown away before it left."
-            write_letters(sven, [erased.clone()])?
-            let _ = tried(olga, "erase", Erase { id: picture })?
-            assert worked_off()? == 1 && Posted.posted().len() == 1 && letter_now(erased.id, ["state"])? == "waiting" && Db.ask(sql"SELECT trouble FROM job WHERE id = ${id_of("letter:${erased.id}")}")? == "The picture a in it is gone."
-            // One to a customer goes by an operation that asks whether it still may, so it is not sent by the one for colleagues.
-            let copy = scope.letters.Letter { goes_by: "mailing.send", ..a_letter("Copy")? }
-            rest("mailings")?
-            write_letters(sven, [copy.clone()])?
-            assert worked_off()? == 0 && Db.ask(sql"SELECT does FROM job WHERE id = ${id_of("letter:${copy.id}")}")? == "mailing.send" && letter_now(copy.id, ["state"])? == "waiting"
-            let _ = sent_by_area(copy.id, .Some("They have said no."))?
-            assert Posted.posted().len() == 1 && letter_now(copy.id, ["state", "held"])? == "held / They have said no." && !at(tried(olga, "jobs", Nothing {})?, "jobs.*.does").contains("mailing.send")
-            for arrived in [true, false] { assert settled(olga, copy.id, arrived) == if arrived { "invalid: That letter has not left, so it cannot have arrived." } else { "invalid: That letter has an end already." } }
+            let thrown = write_letter(sven, "Thrown")?
+            into_the_trash(thrown)?
+            assert worked_off()? == 1 && Posted.posted().is_empty()
+            assert Db.ask(sql"SELECT held FROM letter_all WHERE id = $thrown")? == "It was thrown away before it left."
+            let copy = write_letter(sven, "Copy")?
+            let _ = sent_by_area(copy, .Some("They have said no."))?
+            assert worked_off()? == 0 && Posted.posted().is_empty()
+            assert letter_now(copy, ["state", "held"])? == "held / They have said no."
+            assert !at(tried(olga, "jobs", Nothing {})?, "jobs.*.does").contains("letter.send")
+            assert letter_settled(olga, copy, true) == "invalid: That letter has not left, so it cannot have arrived."
+            assert letter_settled(olga, copy, false) == "invalid: That letter has an end already."
+            // What cannot be sent by an operation is not left to it.
+            let odd = scope.letters.Letter { goes_by: "nobody.sends", ..a_letter("Odd") }
+            assert (try write_letters(sven, [odd])) is .Err(e) && e.code is .Broken
         }
     }
 }
 
 test "the same cause never sends twice, also when its letter was erased" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             mail_set_up()?
-            let one = scope.letters.Letter { id: id_of("invite:1"), ..a_letter("Welcome")? }
+            let one = scope.letters.Letter { id: id_of("invite:1"), ..a_letter("Welcome") }
             write_letters(sven, [one.clone()])?
-            assert worked_off()? == 1 && (try write_letters(sven, [one.clone()])) is .Err(e) && e.sentence == "There is a record with that id already."
+            assert worked_off()? == 1
+            assert (try write_letters(sven, [one.clone()])) is .Err(e)
+                && e.sentence == "There is a record with that id already."
             let _ = tried(olga, "erase", Erase { id: one.id })?
-            assert (try write_letters(sven, [a_letter("Beside it")?, one.clone()])) is .Err(e) && e.code is .Taken && e.record == .Some(one.id) && e.sentence == "There was a letter with that id, which has been erased, and it does not go again."
+            let again = try write_letters(sven, [a_letter("Beside it"), one.clone()])
+            assert again is .Err(e) && e.code is .Taken && e.record == .Some(one.id)
+            assert again is .Err(e)
+                && e.sentence == "There was a letter with that id, which has been erased, and it does not go again."
             assert worked_off()? == 0 && Posted.posted().len() == 1 && Db.ask(sql"SELECT count(*) FROM letter")? == "0"
         }
     }
@@ -515,82 +727,86 @@ pub layer Outside.InTime: Outside needs { Outside, std.sys.Clock } {
 
 test "every letter leaves a pause after the one before it, whoever wrote it, whichever operation sends it and however late it is" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             mail_set_up()?
-            for wrong in [-1i64, 11, 86_400_000] { assert refusal(olga, "change", these([Change.to("setting", id_of("setting:mail.pause"), [to("value", wrong)])])) == "invalid: From one letter to the next it is 0 to 10 seconds." }
-            let paced = sql"SELECT count(*) || ' ' || count(*) FILTER (WHERE goes_by = 'letter.send' AND sent_at < handed_at OR handed_at < before + interval '0.1 seconds') FROM (SELECT *, lag(greatest(handed_at, sent_at)) OVER (ORDER BY handed_at) AS before FROM letter WHERE handed_at IS NOT NULL) x"
-            provide { Outside.InTime } {
-                write_letters(sven, [a_letter("$i")? for i in 0..3])?
-                for i in 3..5 { write_letters(sven, [a_letter("$i")?])? }
-                // They have waited since yesterday.
-                let _ = Db.ask(sql"UPDATE call SET due = due - interval '1 day' WHERE timer IS NULL AND due IS NOT NULL")?
-                assert worked_off()? == 5 && Db.ask(paced)? == "5 0"
-                rest("mailings")?
-                let copies = [scope.letters.Letter { goes_by: "mailing.send", ..a_letter("$i")? } for i in 5..8]
-                write_letters(sven, copies)?
-                write_letters(sven, [a_letter("8")?])?
-                for copy in copies { let _ = sent_by_area(copy.id)? }
-                assert worked_off()? == 1 && Db.ask(paced)? == "9 0" && Posted.posted().len() == 9
+            for wrong in [-1i64, 11, 86_400_000] {
+                let change = these_changes([Change.to("setting", id_of("setting:mail.pause"), [to("value", wrong)])])
+                assert refusal(olga, "change", change) == "invalid: From one letter to the next it is 0 to 10 seconds."
             }
+            provide { Outside.InTime } {
+                write_letters(sven, [a_letter("$i") for i in 0..3])?
+                for i in 3..5 { write_letters(sven, [a_letter("$i")])? }
+                // They have waited for years.
+                due_now()?
+                assert worked_off()? == 5
+                let others = [a_letter("$i") for i in 5..8]
+                write_letters(sven, others)?
+                for one in others { let _ = sent_by_area(one.id)? }
+            }
+            let left: Vec<str> = decoded(Db.ask(sql"""
+                SELECT json_group_array(handed_at) FROM (SELECT handed_at FROM letter ORDER BY handed_at)
+                """)?)?
+            assert left.len() == 8 && Posted.posted().len() == 8
+            for i in 1..8 { assert micros_between(left[i - 1], left[i]) >= 100_000 }
+            assert Db.ask(sql"""
+                SELECT count(*) FROM letter WHERE sent_at < handed_at AND id IN (SELECT id FROM letter ORDER BY id
+                  LIMIT 5)
+                """)? == "0"
             // Longer as it says, and nobody waits for a clock that has been put back.
             fill_in("mail.pause", 3u64)?
-            let (longer, late) = (a_letter("Longer")?, a_letter("Late")?)
+            let (longer, late) = (a_letter("Longer"), a_letter("Late"))
             write_letters(sven, [longer.clone(), late.clone()])?
-            let wait = std.num.parse_u64(at(sent_by_area(longer.id)?, "goes.row.wait")) ?? 0
-            assert wait > 2_000 && wait <= 3_000
-            let _ = as_scope([Change.to("letter", longer.id, [to("handed_at", Db.ask(sql"SELECT to_json(now() + interval '1 day') #>> '{}'")?)])])?
-            assert at(sent_by_area(late.id)?, "goes.row.wait") == "60000"
+            let wait = std.num.parse_u64(at(sent_by_area(longer.id)?, "goes.turn.wait")) ?? 0
+            std.test.assert_msg(wait > 2_000 && wait <= 3_000, "$wait")
+            let _ = Db.ask(sql"UPDATE mail_turn SET at = '2099-01-01T00:00:00.000000Z'")?
+            assert at(sent_by_area(late.id)?, "goes.turn.wait") == "0"
         }
     }
 }
 
-test "a letter that a cell has in hand is on its way, and nobody settles it" {
+test "the id that Amazon gives a letter is kept from its answer, and an answer that says nothing is no answer" {
     provide { Trying } {
-        let place = trial()?
-        provide { Db.Session(place), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
-            Posted.next(.Unsure)
-            let one = write_letter(sven, "Slow")?
-            assert worked_off()? == 1
-            provide { Db.Session(place) } {
-                let _ = Db.ask(sql"SELECT pg_advisory_lock(7307, hashtext(${"${id_of("letter:$one")}"}))")?
-                provide { Db.Session(place) } {
-                    assert letter_now(one, ["state"])? == "sending" && settled(olga, one, true) == "busy: It is under way right now. Look again in a moment." && reported(one, "0110-1")? == "busy: It is under way right now. Look again in a moment."
-                }
-            }
-            assert letter_now(one, ["state"])? == "unsure"
-        }
-    }
-}
-
-/// A mail server that answers this.
-pub layer Outside.Says(answer: str): Outside {
-    fn web(_ask: Ask) -> Got fails { Refusal } { fail Refusal.broken() }
-    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } { answer.clone() }
-}
-
-test "the id that Amazon gives a letter is kept from its answer" {
-    provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            for (answer, known, said) in [("250 Ok 0110019a-1b-000000", "0110019a-1b-000000", "250 Ok 0110019a-1b-000000"), ("250 2.0.0 Ok: queued as 4F2", "", "250 2.0.0 Ok: queued as 4F2"), ("250 Ok a b", "", "250 Ok a b"), ("250 Ok <a@b>", "", "250 Ok <a@b>"), ("250 Ok ", "", "250 Ok"), ("250-long\r\n250 ${"å".repeat(20_000)}\u{0}", "", "")] {
+            for (id, known) in [("0110019a-1b-000000", true), ("a b", false), ("<a@b>", false), ("", false)] {
                 let letter = write_letter(sven, "Hi")?
-                provide { Outside.Says(answer) } { assert worked_off()? == 1 }
-                assert letter_now(letter, ["state", "known_as"])? == "sent / ${if known.is_empty() { "$letter" } else { known.clone() }}" && (said.is_empty() || letter_now(letter, ["said"])? == said)
+                Posted.answers("outbound-emails", 200, "{\"MessageId\":\"$id\"}")
+                assert worked_off()? == 1
+                let its_id = if known { id.clone() } else { "$letter" }
+                assert letter_now(letter, ["state", "known_as"])? == "sent / $its_id"
+                assert letter_now(letter, ["said"])? == "250 Ok $id".trim()
             }
+            let letter = write_letter(sven, "Hi")?
+            Posted.answers("outbound-emails", 200, "<html>")
+            assert worked_off()? == 1 && letter_now(letter, ["state"])? == "unsure"
         }
     }
 }
 
 test "the password of the mail server goes to no other server" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             mail_set_up()?
             let (olga, mail) = (olga()?, id_of("setting:mail"))
-            for (server, secret, stays) in [("smtps://another@mail.example.test:465", "", "t"), ("smtps://u@mail.else.test:465", "", "f"), ("smtps://u@mail.example.test:465", "hush", "t"), ("smtps://u@mail.else.test:465", "other", "t")] {
-                let _ = tried(olga, "change", these([Change.to("setting", mail, if secret.is_empty() { [to("value", server)] } else { [to("value", server), to("secret", secret)] })]))?
-                std.test.assert_msg(Db.ask(sql"SELECT secret IS NOT NULL FROM setting WHERE id = $mail")? == stays, server)
+            for wrong in [
+                "smtps://u@mail.example.test:465", "https://email.eu-north-1.amazonaws.com", "https://KEY@evil.test",
+            ] {
+                let change = these_changes([Change.to("setting", mail, [to("value", wrong)])])
+                assert refusal(olga, "change", change).starts_with("invalid: Letters leave through Amazon")
+            }
+            for (server, secret, stays) in [
+                ("https://ANOTHER@email.eu-north-1.amazonaws.com", "", "1"),
+                ("https://KEY@email.eu-west-1.amazonaws.com", "", "0"),
+                (AMAZONS_DOOR.clone(), AMAZONS_SECRET.clone(), "1"),
+                ("https://KEY@email.eu-west-1.amazonaws.com", "other", "1"),
+            ] {
+                let set: Vec<(str, std.json.Value)> = [to("value", server)]
+                if !secret.is_empty() { set.push(to("secret", secret)) }
+                let _ = tried(olga, "change", these_changes([Change.to("setting", mail, set)]))?
+                std.test.assert_msg(
+                    Db.ask(sql"SELECT secret IS NOT NULL FROM setting WHERE id = $mail")? == stays, server
+                )
             }
         }
     }

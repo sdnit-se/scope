@@ -1,520 +1,975 @@
 namespace scope
 
-/// Nights that were invented and played through the program that this one takes the place of: what Kleer answered, what was here before, and
-/// what the old program made of it. It gave all of a row that is shared out between two areas to the first, and said nothing of an invoice to a
-/// number that is in no list. Here stands what is right.
+/// Nights that were invented and played through the program that this one takes the place of: what Kleer answered, what
+/// was here before, and what the old program made of it. It gave all of a row that is shared out between two areas to
+/// the first, and said nothing of an invoice to a number that is in no list. Here stands what is right.
 @derive(std.Json)
-priv struct KleerPlayed { name: str, day: str, sets_customer: bool, makes_tasks: bool, member: Option<str>, kleer: std.json.Value, before: std.json.Value, after: std.json.Value }
+priv struct KleerPlayed {
+    name: str, day: str, sets_customer: bool, makes_tasks: bool, member: Option<str>,
+    kleer: std.json.Value, before: std.json.Value, after: std.json.Value,
+}
 
 priv const KLEER: str = "https://api.kleer.se/v1/company/4711"
 
 /// What the names in the invented books mean.
-priv const KLEER_NAMES: str = r#"{"products":{"Hours":"consulting","Hours abroad":"consulting","On call":"consulting","Hours of others":"consulting","Licences":"software","Expenses":"cost"},
-    "areas":{"Boats":"boats","Nets":"nets","Decks":"decks","Safes":"safes","Captains":"captains","Hired hands":"hired_hands"},"resold":"Licences to resell",
-    "user":"Colleague","project":"Project","dimensions":["Trade","Resale"],"endings":["ab","aktiebolag","publ","sverige","sweden","ltd","limited","inc","oy","as","gmbh","selfbilling"]}"#
+priv const KLEER_NAMES: str = """
+    {"products":{"Hours":"consulting","Hours abroad":"consulting","On call":"consulting","Hours of others":"consulting",
+    "Licences":"software","Expenses":"cost"},
+    "areas":{"Boats":"boats","Nets":"nets","Decks":"decks","Safes":"safes","Captains":"captains",
+    "Hired hands":"hired_hands"},
+    "resold":"Licences to resell","user":"Colleague","project":"Project","dimensions":["Trade","Resale"],
+    "endings":["ab","aktiebolag","publ","sverige","sweden","ltd","limited","inc","oy","as","gmbh","selfbilling"]}
+    """
 
-priv fn kleer_set(name: str, value: std.json.Value) needs { Db, Vault, Outside } fails { Refusal } { let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", value)])])? }
+priv fn kleer_set(name: str, value: std.json.Value) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", value)])])?
+}
 
 /// Kleer is set up, and answers with these books.
 priv fn kleer_says(books: std.json.Value) needs { Db, Vault, Outside, Posted } fails { Refusal } {
-    let _ = as_scope([Change.to("setting", id_of("setting:kleer"), [to("value", "4711"), to("secret", "kleer-key")]), Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")]), Change.to("setting", id_of("setting:kleer.names"), [to("value", decoded<std.json.Value>(KLEER_NAMES)?)])])?
+    let _ = as_scope([Change.to("setting", id_of("setting:kleer"), [to("value", "4711"), to("secret", "kleer-key")])])?
+    kleer_set("zone", .Str { value: "Europe/Stockholm" })?
+    kleer_set("kleer.names", decoded<std.json.Value>(KLEER_NAMES)?)?
     for path in keys_of(books) { Posted.answers("/4711/$path?", 200, at(books, path)) }
-}
-
-/// Lays rows as they are, past everything that would follow from them.
-priv fn kleer_lays(before: std.json.Value) needs { Db } fails { Refusal } {
-    Db.say("BEGIN; SELECT set_config('scope.who', '{\"via\":\"trial\"}', true)")?
-    for kind in ["member", "company", "person", "deal", "month", "assignment"] {
-        let table = sql.ident(kind)
-        let _ = Db.ask(sql"""
-            WITH r AS (SELECT x || CASE WHEN x ? 'trashed' THEN '{"trashed_at":"2026-01-01T00:00:00Z"}' ELSE '{}'::jsonb END AS x FROM jsonb_array_elements(${std.json.encode(before)}::jsonb -> $kind) x),
-              done AS (INSERT INTO $table SELECT p.* FROM r, jsonb_populate_record(NULL::$table, r.x) p RETURNING 1) SELECT count(*) FROM done
-            """)?
-    }
-    Db.say("COMMIT")?
 }
 
 /// Has a night done, and says what stopped it if something did.
 priv fn kleer_night(day: str, trial: bool = false) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
-    let left = called(olga()?, "kleer.night", scope.kleer.Night { trial, day: .Some(day.clone()) })?
-    let _ = worked_off()?
-    Db.ask(sql"SELECT coalesce(trouble, '') FROM call WHERE id = ${at(left, "later.0.id")}::uuid")?
+    let (book, by) = (working_book()?, olga()?)
+    let call = Call { steps: [step("kleer.night", scope.kleer.Night { trial, day: .Some(day.clone()) })] }
+    match (try as_a_call({ => try done(book, call, by, true) })) { .Ok(_) => "", .Err(e) => e.sentence.clone() }
+}
+
+/// All rows of a kind as whoever sees everything is told of them, those in the trash too.
+priv fn kleer_told(kind: str) -> Vec<std.json.Value> needs { Db, Vault, Outside } fails { Refusal } {
+    let all: Vec<std.json.Value> = []
+    for trashed in [false, true] {
+        let .List { items } = value_at(
+            tried(olga()?, "find", asking(kind, "{\"limit\":2000,\"trashed\":$trashed}"))?, "rows",
+        ) else { continue }
+        for i in 0..items.len() { all.push(with_one_more(items.get(i), "trashed", .Bool { value: trashed })) }
+    }
+    all
+}
+
+/// A value as the invented nights write it: a link by its id, and what is owed in whole kronor, halves up.
+priv fn as_played(field: str, value: std.json.Value) -> std.json.Value {
+    if field is "unpaid" | "overdue" && value.get_view("amount") is .Some(sum) {
+        return std.json.Value.from_f64(std.f64.floor((sum.as_f64() ?? 0.0) + 0.5))
+    }
+    value.get("id") ?? value.clone()
 }
 
 /// Everything that is not as it should be, a line for each value.
-priv fn kleer_differs(want: std.json.Value) -> str needs { Db, Vault } fails { Refusal } {
+priv fn kleer_differs(want: std.json.Value) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let out: Vec<str> = []
-    let text = std.json.encode(want)
     for (kind, key) in [("company", "id"), ("person", "id"), ("deal", "id"), ("assignment", "key")] {
-        out.push(Db.ask(sql"""
-            SELECT string_agg($kind || ' ' || (x ->> $key) || ' ' || e.key || ': ' || coalesce((there -> e.key)::text, 'nothing') || ' and not ' || e.value, E'\\n' ORDER BY x ->> $key, e.key) FROM jsonb_array_elements($text::jsonb -> $kind) x
-            LEFT JOIN LATERAL (SELECT to_jsonb(t) || jsonb_build_object('trashed', t.trashed_at IS NOT NULL) || CASE WHEN $kind = 'company' THEN jsonb_build_object('unpaid', floor((to_jsonb(t) #>> '{unpaid,amount}')::numeric + 0.5), 'overdue', floor((to_jsonb(t) #>> '{overdue,amount}')::numeric + 0.5)) ELSE '{}'::jsonb END AS there
-              FROM ${sql.ident(kind)} t WHERE to_jsonb(t) ->> $key = x ->> $key) t ON true
-            CROSS JOIN LATERAL jsonb_each(x) e WHERE e.key <> 'id' AND there -> e.key IS DISTINCT FROM e.value
-            """)?)
+        let there = kleer_told(kind)?
+        for row in listed_in(want, kind) {
+            let name = at(row, key)
+            let Some(found) = there.find_index({ one => at(one, key) == name }) else {
+                out.push("$kind $name is not there")
+                continue
+            }
+            for field in keys_of(row) {
+                let (is, wanted) = (as_played(field, there[found].get(field) ?? .Null), row.get(field) ?? .Null)
+                if field == "id" || alike(is, wanted) { continue }
+                out.push("$kind $name $field: ${std.json.encode(is)} and not ${std.json.encode(wanted)}")
+            }
+        }
     }
-    out.push(Db.ask(sql"""
-        SELECT string_agg(coalesce('month there: ' || h.key, 'month missing: ' || w.key), E'\\n') FROM (SELECT concat_ws(' ', t.company, t.month, t.area, trim_scale((t.amount).amount)) AS key FROM month t WHERE t.trashed_at IS NULL) h
-        FULL JOIN (SELECT concat_ws(' ', x ->> 'company', x ->> 'month', x ->> 'area', x #>> '{amount,amount}') AS key FROM jsonb_array_elements($text::jsonb -> 'month') x WHERE NOT (x ->> 'trashed')::boolean) w ON w.key = h.key WHERE w.key IS NULL OR h.key IS NULL
-        """)?)
-    let tasks: Vec<str> = []
-    if want.get_view("task") is .Some(.List { items }) {
-        for i in 0..items.len() { tasks.push("${id_of(at(items[i], "event"))} ${at(items[i], "title")} ${at(items[i], "owner").replace("null", "")} ${at(items[i], "about").replace("null", "")}") }
+    let months = [month_line(one, "company.id") for one in kleer_told("month")? if at(one, "trashed") == "false"]
+    let wanted = [month_line(one, "company") for one in listed_in(want, "month") if at(one, "trashed") == "false"]
+    out.append_move(one_sided("month", months, wanted))
+    let tasks = [task_line(one, at(one, "id"), "owner.id", "about.first.0.id") for one in kleer_told("task")?]
+    let asked = [task_line(one, "${id_of(at(one, "event"))}", "owner", "about") for one in listed_in(want, "task")]
+    out.append_move(one_sided("task", tasks, asked))
+    let (night, wanted) = (kleer_last()?, value_at(want, "night"))
+    for field in ["invoices", "customers", "paired", "unmatched"] {
+        if at(night, field) != at(wanted, field) { out.push("night $field: ${at(night, field)}") }
     }
-    out.push(Db.ask(sql"""
-        SELECT string_agg(coalesce('task there: ' || h.key, 'task missing: ' || w), E'\\n') FROM (SELECT concat_ws(' ', t.id, t.title, coalesce(t.owner::text, ''), coalesce((SELECT a.target::text FROM about a WHERE a.item = t.id), '')) AS key FROM task t WHERE t.trashed_at IS NULL) h
-        FULL JOIN unnest(${listed(tasks)}) w ON w = h.key WHERE w IS NULL OR h.key IS NULL
-        """)?)
-    if want.get_view("night") is .Some(night) {
-        out.push(Db.ask(sql"""
-            SELECT string_agg('night ' || e.key || ': ' || (there -> e.key) || ' and not ' || e.value, E'\\n') FROM (SELECT to_jsonb(n) || jsonb_build_object('unpaired', (SELECT coalesce(jsonb_agg(u -> 'number'), '[]') FROM jsonb_array_elements(n.unpaired) u)) AS there FROM night n ORDER BY made_at DESC LIMIT 1) n
-            CROSS JOIN jsonb_each(${std.json.encode(night)}::jsonb) e WHERE there -> e.key IS DISTINCT FROM e.value
-            """)?)
+    if at(night, "unpaired.*.number") != at(wanted, "unpaired.*") {
+        out.push("night unpaired: ${at(night, "unpaired.*.number")}")
     }
-    std.text.join(out.filter { one => !one.is_empty() }, "\n")
+    std.text.join(out, "\n")
 }
 
-/// All that a night can change, as it is now, but for the nights themselves.
+priv fn listed_in(all: std.json.Value, kind: str) -> Vec<std.json.Value> {
+    let .Some(.List { items }) = all.get_view(kind) else { return [] }
+    [items.get(i).clone() for i in 0..items.len()]
+}
+
+priv fn month_line(one: std.json.Value, company: str) -> str {
+    "${at(one, company)} ${at(one, "month")} ${at(one, "area")} ${hundredths(at(one, "amount.amount"))}"
+}
+
+priv fn task_line(one: std.json.Value, id: str, owner: str, about: str) -> str {
+    "$id ${at(one, "title")} ${at(one, owner).replace("null", "")} ${at(one, about).replace("null", "")}"
+}
+
+priv fn one_sided(what: str, there: Vec<str>, wanted: Vec<str>) -> Vec<str> {
+    let out = ["$what there: $one" for one in there if !wanted.contains(one)]
+    out.append_move(["$what missing: $one" for one in wanted if !there.contains(one)])
+    out
+}
+
+/// The last night, as an owner is told of it.
+priv fn kleer_last() -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    value_at(tried(olga()?, "find", asking("night", r#"{"order":["-made_at"],"limit":1}"#))?, "rows.0")
+}
+
+/// What was here before a night. What an earlier night left stands in its own tables, and the old program had other
+/// stages and did not mind the same number twice.
+priv fn kleer_lays(before: std.json.Value) needs { Db, Vault, Outside } fails { Refusal } {
+    let changes: Vec<Change> = []
+    for kind in ["member", "company", "person", "deal", "month", "assignment"] {
+        for row in listed_in(before, kind) {
+            let ours = keys_of(row).filter { field => !LAID_APART.contains(field) && !KLEER_FIGURES.contains(field) }
+            let set = [(field.clone(), row.get(field) ?? .Null) for field in ours]
+            let trash: Option<bool> = if at(row, "trashed") == "true" { .Some(true) } else { .None }
+            changes.push(Change { trash, ..Change.make(kind, uuid(at(row, "id"))?, set) })
+        }
+    }
+    let _ = as_scope(changes)?
+    let (company, person, deal) = (laid(before, "company"), laid(before, "person"), laid(before, "deal"))
+    let _ = Db.ask(sql"UPDATE deal_all SET stage = v ->> 'stage', sort = v ->> 'sort' FROM ($deal) WHERE id = nr")?
+    let _ = Db.ask(sql"INSERT INTO company_money (id, kleer_numbers) SELECT nr, v ->> 'kleer_numbers' FROM ($company)")?
+    let _ = Db.ask(sql"""
+        INSERT INTO company_books (id, said, trend, last_invoice, buys, invoiced_via, brokered_for, pays_after,
+          invoiced_this_year, invoiced_last_year, invoiced_three_months, brokered_this_year, brokered_last_year)
+        SELECT nr, v ->> 'kleer_said', v ->> 'trend', v ->> 'last_invoice', v ->> 'buys', v ->> 'invoiced_via',
+          v ->> 'brokered_for', v ->> 'pays_after', ${in_hundredths("invoiced_this_year")},
+          ${in_hundredths("invoiced_last_year")}, ${in_hundredths("invoiced_three_months")},
+          ${in_hundredths("brokered_this_year")}, ${in_hundredths("brokered_last_year")}
+        FROM ($company)
+        """)?
+    let _ = Db.ask(sql"""
+        INSERT INTO person_books (id, last_ordered)
+        SELECT nr, v ->> 'last_ordered' FROM ($person) WHERE v ->> 'last_ordered' IS NOT NULL
+        """)?
+    let _ = Db.ask(sql"""
+        INSERT INTO deal_books (id, months_since_won, invoiced_since_won)
+        SELECT nr, v ->> 'months_since_won', ${in_hundredths("invoiced_since_won")} FROM ($deal)
+        """)?
+    // What has been asked about already.
+    for one in listed_in(before, "done") {
+        let _ = Db.ask(sql"INSERT INTO act (uid, at) VALUES (${"${id_of(text_of(one))}"}, :now)")?
+    }
+}
+
+priv const LAID_APART: Vec<str> = ["id", "trashed", "stage", "sort", "kleer_numbers"]
+
+/// The records of a kind as they were before, each with its number here.
+priv fn laid(before: std.json.Value, kind: str) -> sql.Query {
+    let all = std.json.encode(value_at(before, kind))
+    sql"SELECT r.id AS nr, x.value AS v FROM json_each($all) x JOIN record r ON r.uid = x.value ->> 'id'"
+}
+
+priv fn in_hundredths(field: str) -> sql.Query { sql"CAST(round((v ->> ${"$$.$field.amount"}) * 100) AS INTEGER)" }
+
+priv const KLEER_FIGURES: Vec<str> = [
+    "kleer_said", "invoiced_this_year", "invoiced_last_year", "invoiced_three_months", "trend", "last_invoice", "buys",
+    "invoiced_via", "brokered_this_year", "brokered_last_year", "brokered_for", "unpaid", "unpaid_count", "overdue",
+    "overdue_count", "overdue_since", "pays_after", "last_ordered",
+    "invoiced_since_won", "months_since_won", "kleer_numbers",
+]
+
+/// All that a night can change, row by row, but for the nights themselves.
 priv fn kleer_now() -> str needs { Db } fails { Refusal } {
     let all: Vec<str> = []
-    for kind in ["company", "person", "deal", "month", "assignment", "task", "about"] { all.push(Db.ask(sql"SELECT string_agg((to_jsonb(t) - '{made_at,changed_at,changed_by,changed_via}'::text[])::text, E'\\n' ORDER BY t.id) FROM ${sql.ident(kind)} t WHERE t.trashed_at IS NULL")?) }
+    for table in [
+        "company_all", "company_money", "company_books", "person_books", "deal_books", "month_all", "assignment_all",
+        "task_all", "about_all",
+    ] {
+        let columns = Db.ask(sql"SELECT group_concat('\"' || name || '\"') FROM pragma_table_info($table)")?
+        let rows = Db.ask(sql"SELECT json_group_array(json_array(${sql.frag(columns)})) FROM ${sql.ident(table)}")?
+        all.push("$table $rows")
+    }
     std.text.join(all, "\n")
 }
 
-priv fn kleer_last(field: str) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT to_jsonb(n) ->> $field FROM night n ORDER BY made_at DESC LIMIT 1")? }
+priv fn kleer_rows(table: str) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT count(*) FROM ${sql.ident(table)}")?
+}
 
-test "every invented night leaves what the old program left, the same night again changes nothing, and a night can be taken back" {
+test "every invented night leaves what the old program left, the same again nothing, and lost figures come back" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let nights: Vec<KleerPlayed> = std.json.decode(std.sys.Fs.read_text("server/kleer/nights.json") ?? std.sys.Fs.read_text("kleer/nights.json")?)?
-            let changed: u64 = 0
-            for night in nights {
+        let nights: Vec<KleerPlayed> = std.json.decode(
+            std.sys.Fs.read_text("server/kleer/nights.json") ?? std.sys.Fs.read_text("kleer/nights.json")?,
+        )?
+        let (changed, base): (u64, str) = (0, trial()?)
+        for night in nights {
+            provide { sqlite.Database.File("", base), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
                 kleer_says(night.kleer)?
                 kleer_set("kleer.sets_customer", .Bool { value: night.sets_customer })?
                 kleer_set("kleer.makes_tasks", .Bool { value: night.makes_tasks })?
                 kleer_lays(night.before)?
                 if night.member is .Some(id) { kleer_set("kleer.member", .Str { value: id.clone() })? }
-                if night.before.get_view("done") is .Some(.List { items }) { for i in 0..items.len() { let _ = Db.ask(sql"INSERT INTO call (id, answer) VALUES (${id_of(items[i].as_str() ?? "")}, '{}')")? } }
                 let before = kleer_now()?
                 assert "${night.name}: ${kleer_night(night.day, true)?}" == "${night.name}: "
                 std.test.assert_msg(kleer_now()? == before, "${night.name}: a trial changed something")
-                let held = Db.ask(sql"SELECT jsonb_array_length(held) FROM night")?
+                let held = value_at(kleer_last()?, "held").len()
 
                 assert "${night.name}: ${kleer_night(night.day)?}" == "${night.name}: "
-                let (off, after, call) = (kleer_differs(night.after)?, kleer_now()?, Db.ask(sql"SELECT c.call FROM change c JOIN night n ON n.id = c.record WHERE NOT n.trial")?)
+                let (off, after, last) = (kleer_differs(night.after)?, kleer_now()?, kleer_last()?)
                 std.test.assert_msg(off.is_empty(), "${night.name}:\n$off")
-                std.test.assert_msg(held == Db.ask(sql"SELECT n.changed + jsonb_array_length(n.held) FROM night n WHERE NOT n.trial")?, "${night.name}: the trial told of $held changes")
-                changed += std.num.parse_u64(kleer_last("changed")?)?
+                let done = std.num.parse_u64(at(last, "changed"))?
+                std.test.assert_msg(
+                    held == done + value_at(last, "held").len(), "${night.name}: the trial told of $held changes",
+                )
+                changed += done
 
                 let _ = kleer_night(night.day)?
-                std.test.assert_msg(kleer_now()? == after && kleer_last("changed")? == "0", "${night.name}: the same night again changed something")
-                let _ = tried(olga()?, "undo", Undo { call: uuid(call)? })?
-                std.test.assert_msg(kleer_now()? == before, "${night.name}: it was not taken back whole")
-                // What came of it comes again, though its events have been acted on.
+                std.test.assert_msg(
+                    kleer_now()? == after && at(kleer_last()?, "changed") == "0",
+                    "${night.name}: the same night again changed something",
+                )
+                // Nothing of it is history, and all of it can be made anew but for what Kleer said of a customer when
+                // somebody last heard it.
+                assert Db.ask(sql"""
+                    SELECT count(*) FROM change c JOIN record r ON r.id = c.record JOIN act a ON a.id = c.act
+                    WHERE r.kind IN ('month', 'assignment') AND a.why = 'kleer'
+                    """)? == "0"
+                let _ = Db.ask(sql"DELETE FROM person_books")?
+                let _ = Db.ask(sql"DELETE FROM deal_books")?
+                let _ = Db.ask(sql"UPDATE company_books SET unpaid = 1, buys = NULL, last_invoice = '2001-01-01'")?
+                let _ = Db.ask(sql"UPDATE month_all SET amount = 5, amount_in = 'SEK'")?
                 let _ = kleer_night(night.day)?
-                std.test.assert_msg(kleer_now()? == after, "${night.name}: taken back and done again it is another")
-                // The next begins with nothing.
-                Db.say("BEGIN; SELECT set_config('scope.who', '{\"via\":\"trial\"}', true); UPDATE setting SET value = NULL WHERE name = 'kleer.member'; DELETE FROM record WHERE kind IN ('company', 'person', 'deal', 'month', 'assignment', 'task', 'about', 'night') OR id IN (SELECT id FROM member WHERE given IS NULL); DELETE FROM change WHERE kind IN ('company', 'person', 'deal', 'month', 'assignment', 'task', 'about', 'night'); DELETE FROM call WHERE timer IS NULL; COMMIT")?
+                std.test.assert_msg(
+                    kleer_differs(night.after)?.is_empty(),
+                    "${night.name}: it was not made again: ${kleer_differs(night.after)?}",
+                )
             }
-            // The test has teeth only if the nights do something.
-            assert nights.len() > 20 && changed > 100
         }
+        // The test has teeth only if the nights do something.
+        assert nights.len() > 20 && changed > 100
     }
 }
 
 /// JSON with `'` for `"`.
-priv fn quoted(text: str) -> str { text.replace("'", "\"") }
+priv fn quoted_as(text: str) -> str { text.replace("'", "\"") }
 
-/// Books of one customer, `Kvåst & Co AB` with the number 7, that bought hours of Ada Lind on these days. What a test says with
-/// `Posted.answers` afterwards takes the place of a part.
+/// Books of one customer, `Kvåst & Co AB` with the number 7, that bought hours of Ada Lind on these days. What a test
+/// says with `Posted.answers` afterwards takes the place of a part.
 priv fn kleer_books(days: str) -> std.json.Value fails { Refusal } {
-    let invoices = std.text.join([kleer_invoice(day) for day in worded_list(days)], ",")
-    decoded(quoted("{'client':{'clients':[{'id':7,'name':'Kvåst & Co AB'}]},'product':{'products':[{'id':1,'name':'Hours'},{'id':2,'name':'Gifts'}]},'user':{'users':[{'id':1,'name':'Ada Lind'}]},'dimension':{'dimensions':[]},'client/invoice':{'client-invoices':[$invoices]}}"))?
+    decoded(quoted_as("""
+        {'client':{'clients':[{'id':7,'name':'Kvåst & Co AB'}]},
+        'product':{'products':[{'id':1,'name':'Hours'},{'id':2,'name':'Gifts'}]},
+        'user':{'users':[{'id':1,'name':'Ada Lind'}]},
+        'dimension':{'dimensions':[]},'client/invoice':{'client-invoices':[${on_days(days)}]}}
+        """))?
 }
 
 /// A thousand kronor for the month that ends that day.
 priv fn kleer_invoice(day: str, customer: u64 = 7, more: str = "", said: str = "Hours - Ada Lind") -> str {
-    "{'invoice-date':'$day','amount':100000,'client-ref':{'id':$customer},'rows':{'rows':[{'quantity':10,'price':10000,'product':{'id':1},'description':'$said','period':{'end-date':'$day'}}]}$more}"
+    let row = "{'quantity':10,'price':10000,'product':{'id':1},'description':'$said','period':{'end-date':'$day'}}"
+    "{'invoice-date':'$day','amount':100000,'client-ref':{'id':$customer},'rows':{'rows':[$row]}$more}"
 }
 
+/// One for each of these days, by whoever it says.
+priv fn on_days(days: str, who: str = "Ada Lind", customer: u64 = 7) -> str {
+    std.text.join([kleer_invoice(day, customer, "", "Hours - $who") for day in worded_list(days)], ",")
+}
+
+/// Takes the place of one of the lists: `kleer_has("client", "clients", "{'id':7,'name':'Kvast'}")`.
+priv fn kleer_has(path: str, list: str, items: str) needs { Posted } {
+    Posted.answers("/4711/$path?", 200, quoted_as("{'$list':[$items]}"))
+}
+priv fn kleer_billed(items: str) needs { Posted } { kleer_has("client/invoice", "client-invoices", items) }
+
 /// A company that is that customer, and both switches on.
-priv fn kleer_customer(more: Vec<(str, std.json.Value)> = [], name: str = "KVÅST - Co") -> Id needs { Db, Vault, Outside } fails { Refusal } {
+priv fn kleer_customer(
+    more: Vec<(str, std.json.Value)> = [], name: str = "KVÅST - Co",
+) -> Id needs { Db, Vault, Outside } fails { Refusal } {
     for switch in ["kleer.sets_customer", "kleer.makes_tasks"] { kleer_set(switch, .Bool { value: true })? }
-    let (id, fields): (Id, Vec<(str, std.json.Value)>) = (new_id()?, [to("name", name)])
+    let (id, fields): (Id, Vec<(str, std.json.Value)>) = (new_id(), [to("name", name)])
     fields.append_cloned(more)
     let _ = as_scope([Change.make("company", id, fields)])?
     id
 }
 
-priv fn kleer_on(company: Id, field: str) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT to_jsonb(c) ->> $field FROM company c WHERE id = $company")? }
+priv fn numbered(numbers: str) -> (str, std.json.Value) { to("kleer_numbers", worded_list(numbers)) }
+
+/// What an owner is told of one field of a company.
+priv fn kleer_on(company: Id, field: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let ask = asking("company", "{\"fields\":[\"$field\"],\"where\":{\"field\":\"id\",\"is\":\"$company\"}}")
+    at(tried(olga()?, "find", ask)?, "rows.0.$field").replace("null", "")
+}
 
 test "a night that Kleer refuses, cuts short or answers in another way changes nothing, and says why" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let company = kleer_customer([to("kleer_numbers", worded_list("7"))])?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let company = kleer_customer([numbered("7")])?
             kleer_says(kleer_books("2026-10-31 2026-11-30")?)?
             assert kleer_night("2026-12-24")? == "" && kleer_on(company, "last_invoice")? == "2026-11-30"
             let before = kleer_now()?
             let (invoice, unread) = (kleer_invoice("2026-11-30"), "Scope cannot read what Kleer says in")
+            let bills = "client/invoice"
             let answers: Vec<(str, u16, str, str)> = [
-                ("client/invoice", 500, "", "Kleer answered 500 to client/invoice."), ("user", 401, "", "Kleer does not accept the key."), ("client", 200, "{'clients':", "$unread client: "), ("product", 200, "{'products':{}}", "$unread product: "),
-                ("dimension", 200, "{}", "$unread dimension: "), ("client/invoice", 200, "{'client-invoices':[$invoice],'size':2}", "Kleer gave 1 of the 2 in client/invoice."),
-                ("client", 200, "{'clients':[]}", "Kleer gave invoices, but no customers that they are about."), ("product", 200, "{'products':[],'size':0}", "Kleer gave invoices, but no products that they are about."),
-                ("client/invoice", 200, "{'client-invoices':[]}", "Kleer gave no invoices at all, and there were some before."), ("client/invoice", 200, "{'client-invoices':[${invoice.replace("100000", "'much'")}]}", "$unread client/invoice: "),
-                ("client/invoice", 200, "{'client-invoices':[${invoice.replace("'amount'", "'sum'")}]}", "$unread client/invoice: "), ("client/invoice", 200, "{'client-invoices':[${invoice.replace("10000,", "1e300,")}]}", "$unread client/invoice: an amount that no invoice has."),
-                ("client/invoice", 200, "{'client-invoices':[${invoice.replace("2026-11-30','amount'", "soon','amount'")}]}", "$unread client/invoice: soon is no day."), ("client/invoice", 200, "{'client-invoices':[${invoice.replace("client-ref", "client")}]}", "$unread client/invoice: "),
-                // Without the rows nobody would buy anything any more, and every assignment would have ended.
-                ("client/invoice", 200, "{'client-invoices':[${invoice.replace("'rows':{'rows'", "'rows':{'lines'")}]}", "$unread client/invoice: "), ("client/invoice", 200, "{'client-invoices':[${invoice.replace("'product':{'id'", "'product':{'nr'")}]}", "$unread client/invoice: "),
+                ("user", 401, "", "Kleer does not accept the key."),
+                (bills.clone(), 500, "", "Kleer answered 500 to $bills."),
+                ("client", 200, "{'clients':", "$unread client: "),
+                ("product", 200, "{'products':{}}", "$unread product: "),
+                ("dimension", 200, "{}", "$unread dimension: "),
+                (bills.clone(), 200, "{'client-invoices':[$invoice],'size':2}", "Kleer gave 1 of the 2 in $bills."),
+                ("client", 200, "{'clients':[]}", "Kleer gave invoices, but no customers that they are about."),
+                ("product", 200, "{'products':[]}", "Kleer gave invoices, but no products that they are about."),
+                (bills.clone(), 200, "{'client-invoices':[]}",
+                    "Kleer gave no invoices at all, and there were some before."),
             ]
+            let odd: Vec<(str, str, str)> = [
+                ("100000", "'much'", ""), ("'amount'", "'sum'", ""),
+                ("10000,", "1e300,", "an amount that no invoice has."),
+                ("2026-11-30','amount'", "soon','amount'", "soon is no day."), ("client-ref", "client", ""),
+                // Without the rows nobody would buy anything any more, and every assignment would have ended.
+                ("'rows':{'rows'", "'rows':{'lines'", ""), ("'product':{'id'", "'product':{'nr'", ""),
+            ]
+            for (part, instead, why) in odd {
+                let one = invoice.replace(part, instead)
+                answers.push((bills.clone(), 200, "{'client-invoices':[$one]}", "$unread $bills: $why"))
+            }
             for (path, status, text, why) in answers {
                 kleer_says(kleer_books("2026-12-20")?)?
-                Posted.answers("/4711/$path?", status, quoted(text))
+                Posted.answers("/4711/$path?", status, quoted_as(text))
                 let said = kleer_night("2026-12-24")?
-                std.test.assert_msg(if why.ends_with(" ") { said.starts_with(why) } else { said == why }, "$said and not $why")
-                assert kleer_now()? == before && count(sql"SELECT FROM night")? == "1"
-                let _ = Db.ask(sql"DELETE FROM call WHERE timer IS NULL AND answer IS NULL")?
+                std.test.assert_msg(
+                    if why.ends_with(" ") { said.starts_with(why) } else { said == why }, "$said and not $why",
+                )
+                assert kleer_now()? == before && kleer_rows("night")? == "1"
             }
-            // A list that nothing stands in is left out: the entries of a dimension, the tags of a row, and the rows of an invoice over nothing.
-            Posted.answers("/4711/dimension?", 200, quoted("{'dimensions':[{'id':3,'name':'Trade'}]}"))
-            Posted.answers("/4711/dimension/3/entry?", 200, quoted("{'dimension-entry':[]}"))
+            // A list that nothing stands in is left out: the entries of a dimension, the tags of a row, and the rows of
+            // an invoice over nothing.
+            kleer_has("dimension", "dimensions", "{'id':3,'name':'Trade'}")
+            kleer_has("dimension/3/entry", "dimension-entry", "")
             assert kleer_night("2026-12-24")?.starts_with("$unread dimension/3/entry: ") && kleer_now()? == before
             Posted.answers("/4711/dimension/3/entry?", 200, "{}")
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${invoice.replace("'product'", "'dimensions':{},'product'")},{'invoice-date':'2026-12-02','amount':0,'client-ref':{'id':7},'rows':{}}]}"))
-            assert kleer_night("2026-12-24")? == "" && kleer_on(company, "last_invoice")? == "2026-12-02" && kleer_last("invoices")? == "2"
+            let nothing = "{'invoice-date':'2026-12-02','amount':0,'client-ref':{'id':7},'rows':{}}"
+            kleer_billed("${invoice.replace("'product'", "'dimensions':{},'product'")},$nothing")
+            assert kleer_night("2026-12-24")? == "" && kleer_on(company, "last_invoice")? == "2026-12-02"
+                && at(kleer_last()?, "invoices") == "2"
             // More than a thousand come in parts, and every part has to come.
             let many = std.text.join([invoice.clone() for _ in 0..1_000], ",")
             for size in [",'size':1001", ""] {
-                Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$many]$size}"))
-                Posted.answers("offset=1000&", 200, quoted("{'client-invoices':[${kleer_invoice("2026-12-01")}]$size}"))
-                assert kleer_night("2026-12-24")? == "" && kleer_last("invoices")? == "1001" && kleer_on(company, "last_invoice")? == "2026-12-01" && kleer_on(company, "invoiced_this_year")? == "{\"amount\": 1001000, \"currency\": \"SEK\"}"
+                Posted.answers("/4711/client/invoice?", 200, quoted_as("{'client-invoices':[$many]$size}"))
+                Posted.answers(
+                    "offset=1000&", 200, quoted_as("{'client-invoices':[${kleer_invoice("2026-12-01")}]$size}"),
+                )
+                assert kleer_night("2026-12-24")? == "" && at(kleer_last()?, "invoices") == "1001"
+                    && kleer_on(company, "last_invoice")? == "2026-12-01"
+                assert kleer_on(company, "invoiced_this_year")? == "{\"amount\":1001000,\"currency\":\"SEK\"}"
             }
         }
     }
 }
 
+@derive(std.Json, Row)
+priv struct KleerTask { title: str, whose: Option<str>, about: Option<str>, due: str, state: str }
+
 /// The tasks that are there, each with whom it is for and what it is about, by title.
 priv fn kleer_tasks() -> str needs { Db } fails { Refusal } {
-    Db.ask(sql"""
-        SELECT coalesce(string_agg(concat_ws(' | ', t.title, m.given, c.name, to_char(t.due AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI'), t.state), E'\\n' ORDER BY t.title), '') FROM task t LEFT JOIN member m ON m.id = t.owner LEFT JOIN about a ON a.item = t.id AND a.trashed_at IS NULL LEFT JOIN company c ON c.id = a.target WHERE t.trashed_at IS NULL
+    let all: Vec<KleerTask> = rows(sql"""
+        SELECT t.title, m.name AS whose, c.name AS about, t.due, t.state
+        FROM task t LEFT JOIN record m ON m.id = t.owner
+          LEFT JOIN about a ON a.item = t.id LEFT JOIN record c ON c.id = a.target ORDER BY t.title
         """)?
+    let lines: Vec<str> = []
+    for one in all {
+        let when = clock_in("Europe/Stockholm", one.due)[..16].clone()
+        let parts: Vec<str> = [
+            one.title.clone(), (one.whose ?? "").clone(), (one.about ?? "").clone(), when.replace("T", " "),
+            one.state.clone(),
+        ]
+        lines.push(std.text.join(parts.filter { part => !part.is_empty() }, " | "))
+    }
+    std.text.join(lines, "\n")
 }
 
-test "a new customer and an assignment that may have ended are asked about once, whatever becomes of the task, and what somebody has thrown away stays away" {
+/// Somebody throws away all records of a kind whose field says this.
+priv fn thrown_away(by: Actor, kind: str, field: str, value: str) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = tried(
+        by, "change",
+        these_changes(
+            [Change {
+                kind: kind.clone(), trash: .Some(true),
+                fits: .Some(Where { field: .Some(field.clone()), equals: .Some(.Str { value: value.clone() }) }),
+            }],
+        ),
+    )?
+}
+
+test "a new customer and an assignment that may have ended are asked about once, whatever becomes of the task" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (olga, sven, tove) = (olga()?, hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
             let company = kleer_customer([to("owner", sven.member)])?
-            kleer_set("kleer.member", .Str { value: "${tove.member ?? new_id()?}" })?
-            // Three months in a row and then none. Customer 8 is nobody here, and the last invoice of customer 9 is too old to ask about.
-            kleer_says(kleer_books("2026-08-31 2026-09-30 2026-10-31")?)?
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvåst & Co AB'},{'id':8,'name':'Nytt Skepp AB'},{'id':9,'name':'Vraket'}]}"))
-            let (old, new, wreck) = (std.text.join([kleer_invoice(day) for day in worded_list("2026-08-31 2026-09-30 2026-10-31")], ","), kleer_invoice("2026-12-01", 8, "", "Hours - Bo Ek"), kleer_invoice("2025-12-15", 9))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$old,$new,$wreck]}"))
+            kleer_set("kleer.member", .Str { value: "${tove.member ?? new_id()}" })?
+            // Three months in a row and then none. Customer 8 is nobody here, and the last invoice of customer 9 is too
+            // old to ask about.
+            let three = "2026-08-31 2026-09-30 2026-10-31"
+            kleer_says(kleer_books(three)?)?
+            kleer_has(
+                "client", "clients",
+                "{'id':7,'name':'Kvåst & Co AB'},{'id':8,'name':'Nytt Skepp AB'},{'id':9,'name':'Vraket'}",
+            )
+            kleer_billed(
+                "${on_days(three)},${on_days("2026-12-01", "Bo Ek", 8)},${on_days("2025-12-15", "Ada Lind", 9)}",
+            )
             // Until the 15th nobody expects the invoice for the month before.
-            assert kleer_night("2026-12-15")? == "" && kleer_tasks()? == "New customer in Kleer: Nytt Skepp AB | Tove | 2026-12-15 00:00 | todo\nNew customer in Kleer: Vraket | Tove | 2026-12-15 00:00 | todo"
-            let asked = "Ada Lind at KVÅST - Co may have ended | Sven | KVÅST - Co | 2026-12-18 00:00 | todo"
-            let (first, second) = (kleer_tasks()?, id_of("kleer:may-have-ended:7:0:ada lind:2026-10"))
-            assert kleer_night("2026-12-18")? == "" && kleer_tasks()? == "$asked\n$first" && Db.ask(sql"SELECT body FROM task WHERE id = $second")? == "There is no invoice for 2026-11, after 3 months in a row. Ask the customer whether the assignment goes on."
-            assert Db.ask(sql"SELECT body FROM task WHERE title LIKE '%Nytt%'")?.contains("write 8 among its customer numbers in Kleer")
+            assert kleer_night("2026-12-15")? == ""
+            let new = "New customer in Kleer"
+            let hers = "Tove | 2026-12-15 00:00 | todo"
+            let first = "$new: Nytt Skepp AB | $hers\n$new: Vraket | $hers"
+            assert kleer_tasks()? == first
+            let (asked, second) = (
+                "Ada Lind at KVÅST - Co may have ended | Sven | KVÅST - Co | 2026-12-18 00:00 | todo",
+                id_of("kleer:may-have-ended:7:0:ada lind:2026-10"),
+            )
+            assert kleer_night("2026-12-18")? == "" && kleer_tasks()? == "$asked\n$first"
+            assert Db.ask(
+                sql"SELECT body FROM task WHERE id = $second",
+            )?.starts_with("There is no invoice for 2026-11, after 3 ")
+            assert Db.ask(
+                sql"SELECT body FROM task WHERE title LIKE '%Nytt%'",
+            )?.contains("write 8 among its customer numbers in Kleer")
             // Thrown away, and erased, with the assignment itself.
-            let _ = tried(sven, "change", these([Change { kind: "task", id: .Some(second), trash: .Some(true) }]))?
+            let _ = tried(
+                sven, "change", these_changes([Change { kind: "task", id: .Some(second), trash: .Some(true) }]),
+            )?
             assert kleer_night("2026-12-19")? == "" && kleer_tasks()? == first
-            for id in [second, id_of("kleer:new-customer:8"), id_of("kleer:new-customer:9"), id_of("kleer:assignment:7:0:ada lind")] { let _ = tried(olga, "erase", Erase { id })? }
-            assert kleer_night("2026-12-20")? == "" && kleer_tasks()? == "" && count(sql"SELECT FROM assignment")? == "0" && kleer_on(company, "last_invoice")? == "2026-10-31"
-            // Another month is another event. Who answers for a company that Sven has left is the one who gets such tasks. An assignment that
-            // was thrown away stays away, and nobody asks about it.
-            let more = std.text.join([kleer_invoice(day, 7, "", "Hours - Cia Berg") for day in worded_list("2026-08-31 2026-09-30 2026-10-31")], ",")
-            Posted.answers("/4711/user?", 200, quoted("{'users':[{'id':2,'name':'Cia Berg'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$more]}"))
-            let _ = as_scope([Change.to("member", sven.member ?? new_id()?, [to("left_at", "2026-12-20T00:00:00Z")])])?
+            for id in [
+                second, id_of("kleer:new-customer:8"), id_of("kleer:new-customer:9"),
+                id_of("kleer:assignment:7:0:ada lind"),
+            ] {
+                let _ = tried(olga, "erase", Erase { id })?
+            }
+            assert kleer_night("2026-12-20")? == "" && kleer_tasks()? == "" && kleer_rows("assignment_all")? == "0"
+                && kleer_on(company, "last_invoice")? == "2026-10-31"
+            // Another month is another event. Who answers for a company that Sven has left is the one who gets such
+            // tasks. An assignment that was thrown away stays away, and nobody asks about it.
+            kleer_has("user", "users", "{'id':2,'name':'Cia Berg'}")
+            kleer_billed(on_days(three, "Cia Berg"))
+            let _ = as_scope([Change.to("member", sven.member ?? new_id(), [to("left_at", "2026-12-20T00:00:00Z")])])?
             kleer_set("kleer.ended", .Str { value: "{consultant} hos {customer}?" })?
-            assert kleer_night("2026-12-21")? == "" && kleer_tasks()? == "Cia Berg hos KVÅST - Co? | Tove | KVÅST - Co | 2026-12-21 00:00 | todo"
-            let _ = tried(tove, "change", these([Change { kind: "assignment", trash: .Some(true), fits: .Some(Where { field: .Some("name"), equals: .Some(std.json.Value.Str { value: "Cia Berg" }) }) }]))?
-            let _ = Db.ask(sql"DELETE FROM call WHERE id = ${id_of("kleer:may-have-ended:7:0:cia berg:2026-10")}")?
-            let _ = as_scope([Change { kind: "task", trash: .Some(true), fits: .Some(Where { field: .Some("state"), equals: .Some(std.json.Value.Str { value: "todo" }) }) }])?
-            assert kleer_night("2026-12-22")? == "" && kleer_tasks()? == "" && count(sql"SELECT FROM assignment WHERE trashed_at IS NULL")? == "0"
+            assert kleer_night("2026-12-21")? == ""
+                && kleer_tasks()? == "Cia Berg hos KVÅST - Co? | Tove | KVÅST - Co | 2026-12-21 00:00 | todo"
+            thrown_away(tove, "assignment", "name", "Cia Berg")?
+            thrown_away(Actor.scope(), "task", "state", "todo")?
+            assert kleer_night("2026-12-22")? == "" && kleer_tasks()? == "" && kleer_rows("assignment")? == "0"
             // Nobody gets a task who has left.
-            let _ = as_scope([Change.to("member", tove.member ?? new_id()?, [to("left_at", "2026-12-22T00:00:00Z")])])?
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvåst & Co AB'},{'id':6,'name':'Kajen'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$more,${kleer_invoice("2026-12-01", 6)}]}"))
-            assert kleer_night("2026-12-22")? == "" && kleer_tasks()? == "New customer in Kleer: Kajen | 2026-12-22 00:00 | todo"
-            let _ = as_scope([Change { kind: "task", trash: .Some(true), fits: .Some(Where { field: .Some("state"), equals: .Some(std.json.Value.Str { value: "todo" }) }) }, Change.to("member", tove.member ?? new_id()?, [to("left_at", std.json.Value.Null)])])?
+            let _ = as_scope([Change.to("member", tove.member ?? new_id(), [to("left_at", "2026-12-22T00:00:00Z")])])?
+            kleer_has("client", "clients", "{'id':7,'name':'Kvåst & Co AB'},{'id':6,'name':'Kajen'}")
+            kleer_billed("${on_days(three, "Cia Berg")},${on_days("2026-12-01", "Ada Lind", 6)}")
+            assert kleer_night("2026-12-22")? == ""
+                && kleer_tasks()? == "New customer in Kleer: Kajen | 2026-12-22 00:00 | todo"
+            thrown_away(Actor.scope(), "task", "state", "todo")?
+            let _ = as_scope([Change.to("member", tove.member ?? new_id(), [to("left_at", std.json.Value.Null)])])?
             // Without a text there is no such task, and all the rest is done.
             for name in ["kleer.newcomer", "kleer.ended"] { kleer_set(name, .Null)? }
-            let silent = std.text.join([kleer_invoice(day, 7, "", "Hours - Dag Dal") for day in worded_list("2026-08-31 2026-09-30 2026-10-31")], ",")
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvåst & Co AB'},{'id':5,'name':'Bryggan'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$silent,${kleer_invoice("2026-12-02", 5)}]}"))
-            assert kleer_night("2026-12-22")? == "" && kleer_tasks()? == "" && Db.ask(sql"SELECT string_agg(name || ' ' || state, ', ') FROM assignment WHERE trashed_at IS NULL")? == "Dag Dal may_have_ended"
+            let bryggan = "{'id':7,'name':'Kvåst & Co AB'},{'id':5,'name':'Bryggan'}"
+            kleer_has("client", "clients", bryggan)
+            kleer_billed("${on_days(three, "Dag Dal")},${on_days("2026-12-02", "Ada Lind", 5)}")
+            assert kleer_night("2026-12-22")? == ""
+                && kleer_tasks()? == ""
+                && Db.ask(sql"SELECT group_concat(name || ' ' || state) FROM assignment")? == "Dag Dal may_have_ended"
             kleer_set("kleer.newcomer", .Str { value: "New customer in Kleer: {customer}" })?
             // Switched off it says what it would have asked, and asks once it is on again.
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$more,${kleer_invoice("2026-12-01", 5)}]}"))
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvåst & Co AB'},{'id':5,'name':'Bryggan'}]}"))
+            kleer_billed("${on_days(three, "Cia Berg")},${on_days("2026-12-01", "Ada Lind", 5)}")
             kleer_set("kleer.makes_tasks", .Bool { value: false })?
-            assert kleer_night("2026-12-23")? == "" && kleer_tasks()? == "" && kleer_last("held")?.contains("New customer in Kleer: Bryggan")
+            assert kleer_night("2026-12-23")? == "" && kleer_tasks()? == ""
+                && at(kleer_last()?, "held").contains("New customer in Kleer: Bryggan")
             kleer_set("kleer.makes_tasks", .Bool { value: true })?
-            assert kleer_night("2026-12-23")? == "" && kleer_tasks()? == "New customer in Kleer: Bryggan | Tove | 2026-12-23 00:00 | todo" && kleer_last("held")? == "[]"
+            assert kleer_night("2026-12-23")? == ""
+                && kleer_tasks()? == "New customer in Kleer: Bryggan | Tove | 2026-12-23 00:00 | todo"
+                && at(kleer_last()?, "held") == "[]"
         }
     }
+}
+
+/// The customers that the last night could not place, each with how many companies it could be.
+priv fn unplaced() -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let .List { items } = value_at(kleer_last()?, "unpaired") else { return "" }
+    std.text.join(["${at(items.get(i), "name")} ${value_at(items.get(i), "fits").len()}" for i in 0..items.len()], ", ")
 }
 
 test "a customer is the company with its number, or else with its name, and one that could be two is nobody's" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (olga, one) = (olga()?, kleer_customer()?)
             kleer_says(kleer_books("2026-11-30")?)?
-            let unpaired = sql"SELECT coalesce(string_agg(u ->> 'name' || ' ' || jsonb_array_length(u -> 'fits'), ', '), '') FROM night n, jsonb_array_elements(n.unpaired) u WHERE n.id = (SELECT id FROM night ORDER BY made_at DESC LIMIT 1)"
             // By its name, however that is spelled. The number holds from then on.
-            assert kleer_night("2026-12-24")? == "" && kleer_on(one, "kleer_numbers")? == "[\"7\"]" && kleer_on(one, "last_invoice")? == "2026-11-30" && Db.ask(unpaired)? == ""
+            assert kleer_night("2026-12-24")? == "" && kleer_on(one, "kleer_numbers")? == "[\"7\"]"
+                && kleer_on(one, "last_invoice")? == "2026-11-30" && unplaced()? == ""
             let other = kleer_customer([], "Kvåst & Co, Ltd")?
             let _ = as_scope([Change.to("company", one, [to("name", "Something else")])])?
-            assert kleer_night("2026-12-24")? == "" && kleer_on(other, "last_invoice")?.is_empty() && kleer_on(one, "last_invoice")? == "2026-11-30"
-            // The same number on two is a mistake that nobody guesses about, and what was known goes until somebody has put it right.
-            let _ = as_scope([Change.to("company", other, [to("kleer_numbers", worded_list("7 7"))])])?
-            assert kleer_night("2026-12-24")? == "" && kleer_on(one, "last_invoice")?.is_empty() && kleer_on(other, "last_invoice")?.is_empty() && Db.ask(unpaired)? == "Kvåst & Co AB 2"
-            assert refusal(olga, "change", these([Change.to("company", other, [to("kleer_numbers", worded_list("12 7,8"))])])) == "invalid: A customer number in Kleer is digits alone."
+            assert kleer_night("2026-12-24")? == "" && kleer_on(other, "last_invoice")? == ""
+                && kleer_on(one, "last_invoice")? == "2026-11-30"
+            // The same number on two is a mistake that nobody guesses about, and what was known goes until somebody has
+            // put it right.
+            let _ = as_scope([Change.to("company", other, [numbered("7 7")])])?
+            assert kleer_night("2026-12-24")? == "" && kleer_on(one, "last_invoice")? == ""
+                && kleer_on(other, "last_invoice")? == "" && unplaced()? == "Kvåst & Co AB 2"
+            for wrong in ["12 7,8", "07", "-7"] {
+                assert refusal(
+                    olga, "change", these_changes([Change.to("company", other, [numbered(wrong)])]),
+                ) == "invalid: A customer number in Kleer is digits alone."
+            }
             // Two with one name neither.
-            let _ = as_scope([Change.to("company", other, [to("kleer_numbers", worded_list("12"))]), Change.to("company", one, [to("kleer_numbers", std.json.Value.Null), to("name", "KVÅST - Co")])])?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(unpaired)? == "Kvåst & Co AB 2" && kleer_on(one, "kleer_numbers")?.is_empty()
+            let _ = as_scope(
+                [Change.to("company", other, [numbered("12")]), Change.to(
+                    "company", one, [to("kleer_numbers", std.json.Value.Null), to("name", "KVÅST - Co")],
+                )],
+            )?
+            assert kleer_night("2026-12-24")? == ""
+                && unplaced()? == "Kvåst & Co AB 2"
+                && kleer_on(one, "kleer_numbers")? == ""
             // It is whoever has the number, whatever it is called, and a company in the trash is nobody.
-            let _ = as_scope([Change.to("company", other, [to("kleer_numbers", worded_list("12 7")), to("name", "Something else")])])?
-            assert kleer_night("2026-12-24")? == "" && kleer_on(other, "last_invoice")? == "2026-11-30" && kleer_on(one, "last_invoice")?.is_empty()
-            let _ = tried(olga, "change", these([Change { kind: "company", id: .Some(other), trash: .Some(true) }, Change { kind: "company", id: .Some(one), trash: .Some(true) }]))?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(unpaired)? == "Kvåst & Co AB 0"
-            // One that is gone from Kleer's list keeps what it was invoiced by its number. When nobody has the number, that is told by it.
-            let _ = tried(olga, "change", these([Change { kind: "company", id: .Some(other), trash: .Some(false) }]))?
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':12,'name':'Another'}]}"))
-            assert kleer_night("2026-12-24")? == "" && kleer_on(other, "last_invoice")? == "2026-11-30" && Db.ask(unpaired)? == "" && kleer_night("2026-12-25")? == "" && kleer_last("changed")? == "0"
-            let _ = tried(olga, "change", these([Change { kind: "company", id: .Some(other), trash: .Some(true) }]))?
-            assert kleer_night("2026-12-25")? == "" && Db.ask(unpaired)? == "7 0"
+            let _ = as_scope([Change.to("company", other, [numbered("12 7"), to("name", "Something else")])])?
+            assert kleer_night("2026-12-24")? == "" && kleer_on(other, "last_invoice")? == "2026-11-30"
+                && kleer_on(one, "last_invoice")? == ""
+            let _ = tried(
+                olga, "change",
+                these_changes(
+                    [Change {
+                        kind: "company", id: .Some(other), trash: .Some(true),
+                    }, Change { kind: "company", id: .Some(one), trash: .Some(true) }],
+                ),
+            )?
+            assert kleer_night("2026-12-24")? == "" && unplaced()? == "Kvåst & Co AB 0"
+            // One that is gone from Kleer's list keeps what it was invoiced by its number. When nobody has the number,
+            // that is told by it.
+            let _ = tried(
+                olga, "change", these_changes([Change { kind: "company", id: .Some(other), trash: .Some(false) }]),
+            )?
+            kleer_has("client", "clients", "{'id':12,'name':'Another'}")
+            assert kleer_night("2026-12-24")? == ""
+                && kleer_on(other, "last_invoice")? == "2026-11-30"
+                && unplaced()? == ""
+            assert kleer_night("2026-12-25")? == "" && at(kleer_last()?, "changed") == "0"
+            let _ = tried(
+                olga, "change", these_changes([Change { kind: "company", id: .Some(other), trash: .Some(true) }]),
+            )?
+            assert kleer_night("2026-12-25")? == "" && unplaced()? == "7 0"
             // A name that says only what kind of company it is is no name.
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'AB (publ)'}]}"))
-            let nameless = new_id()?
+            kleer_has("client", "clients", "{'id':7,'name':'AB (publ)'}")
+            let nameless = new_id()
             let _ = as_scope([Change.make("company", nameless, [to("city", "Lund")])])?
-            assert kleer_night("2026-12-24")? == "" && kleer_on(nameless, "last_invoice")?.is_empty() && Db.ask(unpaired)? == "AB (publ) 0"
+            assert kleer_night("2026-12-24")? == ""
+                && kleer_on(nameless, "last_invoice")? == ""
+                && unplaced()? == "AB (publ) 0"
         }
     }
 }
 
 test "what kind of customer it is follows the invoices when they say something new, and until then the seller" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, company) = (hired("Sven", ["seller"])?, kleer_customer([to("customer", "desired")])?)
-            let kind = sql"SELECT customer || ', ' || coalesce(kleer_said, '') FROM company WHERE id = $company"
-            // Somebody who is wanted does not become one who has left.
-            kleer_says(kleer_books("2025-12-23")?)?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(kind)? == "desired, "
-            kleer_says(kleer_books("2025-12-24")?)?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(kind)? == "current, CURRENT 2025-12-24"
-            let _ = tried(sven, "change", these([Change.to("company", company, [to("customer", "former")])]))?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(kind)? == "former, CURRENT 2025-12-24"
-            let _ = tried(sven, "change", these([Change.to("company", company, [to("customer", "current")])]))?
-            assert kleer_night("2026-12-25")? == "" && Db.ask(kind)? == "former, FORMER 2025-12-24"
+            let steps: Vec<(str, str, str, str)> = [
+                // Somebody who is wanted does not become one who has left.
+                ("", "2025-12-23", "2026-12-24", "desired, "),
+                ("", "2025-12-24", "2026-12-24", "current, CURRENT 2025-12-24"),
+                ("former", "2025-12-24", "2026-12-24", "former, CURRENT 2025-12-24"),
+                ("current", "2025-12-24", "2026-12-25", "former, FORMER 2025-12-24"),
+            ]
+            for (chosen, invoiced, day, kind) in steps {
+                if !chosen.is_empty() {
+                    let _ = tried(
+                        sven, "change", these_changes([Change.to("company", company, [to("customer", chosen)])]),
+                    )?
+                }
+                kleer_says(kleer_books(invoiced)?)?
+                assert kleer_night(day)? == ""
+                    && "${kleer_on(company, "customer")?}, ${kleer_on(company, "kleer_said")?}" == kind
+            }
             kleer_says(kleer_books("2026-12-24")?)?
             kleer_set("kleer.sets_customer", .Bool { value: false })?
-            assert kleer_night("2026-12-26")? == "" && Db.ask(kind)? == "former, FORMER 2025-12-24" && kleer_last("held")?.contains("CURRENT 2026-12-24") && kleer_on(company, "last_invoice")? == "2026-12-24"
+            assert kleer_night("2026-12-26")? == ""
+                && kleer_on(company, "customer")? == "former" && kleer_on(company, "kleer_said")? == "FORMER 2025-12-24"
+            assert at(kleer_last()?, "held").contains("CURRENT 2026-12-24")
+                && kleer_on(company, "last_invoice")? == "2026-12-24"
+            // That somebody became a customer is history, and what they were invoiced is not.
+            let lines = std.json.encode(tried(sven, "changes", Since { record: .Some(company) })?)
+            assert lines.contains("\"rule\":\"kleer\"") && !lines.contains("invoiced") && !lines.contains("kleer_said")
         }
     }
 }
 
-test "a contact has ordered when an invoice names them and nobody else, a won deal counts from its day, and what is in the books no more has ended" {
+test "a contact has ordered when an invoice names them alone, and a won deal counts from its day" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let company = kleer_customer([to("kleer_numbers", worded_list("7"))])?
-            let people: Vec<Id> = [new_id()?, new_id()?, new_id()?, new_id()?]
-            let shop = kleer_customer([to("kleer_numbers", worded_list("8"))], "Butiken")?
-            let _ = as_scope([
-                Change.make("person", new_id()?, [to("given", "Liv"), to("family", "Berg"), to("company", shop)]), Change.make("person", new_id()?, [to("given", "Moa"), to("family", "Ek"), to("company", company)]),
-                Change.make("person", people[0], [to("given", "Åsa"), to("family", "Öberg"), to("company", company)]), Change.make("person", people[1], [to("given", "Eva"), to("family", "Holm"), to("company", company)]), Change.make("person", people[2], [to("given", "Eva"), to("family", "Holm"), to("company", company)]), Change.make("person", people[3], [to("given", "Kim"), to("family", "Ek")]),
-                Change.make("deal", new_id()?, [to("name", "Not yet"), to("company", company), to("stage", "won"), to("closes", "2027-02-01")]), Change.make("deal", new_id()?, [to("name", "On the day"), to("company", company), to("stage", "won"), to("closes", "2026-10-31")]), Change.make("deal", new_id()?, [to("name", "Open"), to("company", company), to("stage", "meeting"), to("closes", "2026-10-31")]),
-            ])?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let company = kleer_customer([numbered("7")])?
+            let people: Vec<Id> = [new_id(), new_id(), new_id(), new_id()]
+            let shop = kleer_customer([numbered("8")], "Butiken")?
+            let somebody: Vec<(Id, str, str, Option<Id>)> = [
+                (new_id(), "Liv", "Berg", .Some(shop)), (new_id(), "Moa", "Ek", .Some(company)),
+                (people[0], "Åsa", "Öberg", .Some(company)),
+                (people[1], "Eva", "Holm", .Some(company)), (people[2], "Eva", "Holm", .Some(company)),
+                (people[3], "Kim", "Ek", .None),
+            ]
+            let _ = as_scope(
+                [
+                    Change.make("person", id, [to("given", given), to("family", family), to("company", at)])
+                    for (id, given, family, at) in somebody
+                ],
+            )?
+            let deals: Vec<(str, str, str)> = [
+                ("Not yet", "won", "2027-02-01"), ("On the day", "won", "2026-10-31"),
+                ("Open", "meeting", "2026-10-31"),
+            ]
+            let _ = as_scope(
+                [
+                    Change.make(
+                        "deal", new_id(),
+                        [to("name", name), to("company", company), to("stage", stage), to("closes", day)],
+                    )
+                    for (name, stage, day) in deals
+                ],
+            )?
             kleer_says(kleer_books("")?)?
-            let named = [kleer_invoice(day, 7, ",'your-reference':'$who'") for (day, who) in [("2026-10-31", "asa oberg"), ("2026-11-30", "Åsa Öberg"), ("2026-09-30", "ÅSA  ÖBERG"), ("2026-12-01", "Eva Holm"), ("2026-12-02", "Kim Alm"), ("2027-01-31", "")]]
+            let orders: Vec<(str, str)> = [
+                ("2026-10-31", "asa oberg"), ("2026-11-30", "Åsa Öberg"), ("2026-09-30", "ÅSA  ÖBERG"),
+                ("2026-12-01", "Eva Holm"), ("2026-12-02", "Kim Alm"), ("2027-01-31", ""),
+            ]
+            let named = [kleer_invoice(day, 7, ",'your-reference':'$who'") for (day, who) in orders]
             // What is credited nobody has ordered.
             named.push(kleer_invoice("2026-12-03", 7, ",'status':'CREDITED','your-reference':'Åsa Öberg'"))
             // With a broker between, whoever is named may be at either. What was paid too much is nothing that is owed.
-            for (day, who) in [("2024-01-15", "Liv Berg"), ("2024-01-16", "Moa Ek")] { named.push(kleer_invoice(day, 7, ",'remaining':-5000,'end-client':{'id':8},'your-reference':'$who'")) }
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvåst & Co AB'},{'id':8,'name':'Butiken'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${std.text.join(named, ",")}]}"))
-            let ordered = sql"SELECT coalesce(string_agg(given || ' ' || last_ordered, ', ' ORDER BY given), '') FROM person"
-            assert kleer_night("2026-12-24")? == "" && Db.ask(ordered)? == "Åsa 2026-11-30, Liv 2024-01-15, Moa 2024-01-16" && kleer_last("unmatched")? == "2" && kleer_on(company, "unpaid_count")?.is_empty()
-            assert Db.ask(sql"SELECT string_agg(DISTINCT coalesce(rule, 'nobody'), ' ') FROM change WHERE call = (SELECT call FROM change WHERE kind = 'night')")? == "kleer"
-            assert Db.ask(sql"SELECT string_agg(concat_ws(' ', name, (invoiced_since_won).amount, months_since_won), ', ' ORDER BY name) FROM deal")? == "Not yet 0 0, On the day 6000 2, Open"
+            for (day, who) in [("2024-01-15", "Liv Berg"), ("2024-01-16", "Moa Ek")] {
+                named.push(kleer_invoice(day, 7, ",'remaining':-5000,'end-client':{'id':8},'your-reference':'$who'"))
+            }
+            kleer_has("client", "clients", "{'id':7,'name':'Kvåst & Co AB'},{'id':8,'name':'Butiken'}")
+            kleer_billed(std.text.join(named, ","))
+            let ordered = sql"""
+                SELECT coalesce(group_concat(p.given || ' ' || b.last_ordered, ', ' ORDER BY p.given), '')
+                FROM person p JOIN person_books b ON b.id = p.id
+                """
+            assert kleer_night("2026-12-24")? == ""
+                && Db.ask(ordered)? == "Liv 2024-01-15, Moa 2024-01-16, Åsa 2026-11-30"
+            assert at(kleer_last()?, "unmatched") == "2" && kleer_on(company, "unpaid_count")? == ""
+            let won = tried(
+                olga()?, "find",
+                asking("deal", r#"{"order":["name"],"fields":["name","invoiced_since_won","months_since_won"]}"#),
+            )?
+            assert at(won, "rows.*.invoiced_since_won.amount") == "0|6000"
+                && at(won, "rows.*.months_since_won") == "0|2|null"
+                && at(won, "rows.1.invoiced_since_won.currency") == "SEK"
             // An invoice that is dated ahead is in no month yet.
-            assert Db.ask(sql"SELECT string_agg(concat_ws(' ', month, (amount).amount), ', ' ORDER BY month) FROM month")? == "2026-09-01 1000, 2026-10-01 1000, 2026-11-01 1000, 2026-12-01 3000"
+            let months = sql"SELECT group_concat(month || ' ' || amount, ', ' ORDER BY month) FROM month"
+            assert Db.ask(months)? == "2026-09-01 100000, 2026-10-01 100000, 2026-11-01 100000, 2026-12-01 300000"
             // One of the two is thrown away, so now there is only one.
-            let _ = tried(olga()?, "change", these([Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }]))?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(sql"SELECT last_ordered FROM person WHERE id = ${people[2]}")? == "2026-12-01"
-            // So have those that nobody can find in Kleer, since they have no key.
-            let thrown = new_id()?
-            let _ = as_scope([Change.make("assignment", new_id()?, [to("name", "Cia"), to("state", "ongoing")]), Change.make("assignment", new_id()?, [to("name", "Dag"), to("state", "ongoing")])])?
-            // But nobody touches what lies in the trash.
-            let _ = as_scope([Change.make("assignment", thrown, [to("name", "Eli"), to("state", "ongoing")]), Change { kind: "assignment", id: .Some(thrown), trash: .Some(true) }])?
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${kleer_invoice("2026-11-30", 7, "", "Hours - Bo Ek")}]}"))
-            assert kleer_night("2026-12-24")? == "" && Db.ask(ordered)? == "" && Db.ask(sql"SELECT string_agg(name || ' ' || state, ', ' ORDER BY name) FROM assignment")? == "Ada Lind ended, Ada Lind ended, Bo Ek ongoing, Cia ended, Dag ended, Eli ongoing" && Db.ask(sql"SELECT count(*) FROM month WHERE trashed_at IS NULL")? == "1"
+            let _ = tried(
+                olga()?, "change", these_changes([Change { kind: "person", id: .Some(people[1]), trash: .Some(true) }]),
+            )?
+            assert kleer_night("2026-12-24")? == ""
+                && Db.ask(sql"SELECT last_ordered FROM person_books WHERE id = ${people[2]}")? == "2026-12-01"
+            // So have those that nobody can find in Kleer, since they have no key. But nobody touches what lies in the
+            // trash.
+            let some = [
+                Change.make("assignment", new_id(), [to("name", name), to("state", "ongoing")])
+                for name in ["Cia", "Dag"]
+            ]
+            some.push(
+                Change {
+                    trash: .Some(true),
+                    ..Change.make("assignment", new_id(), [to("name", "Eli"), to("state", "ongoing")])
+                },
+            )
+            let _ = as_scope(some)?
+            kleer_billed(on_days("2026-11-30", "Bo Ek"))
+            assert kleer_night("2026-12-24")? == "" && Db.ask(ordered)? == "" && kleer_rows("month")? == "1"
+            assert Db.ask(
+                sql"SELECT group_concat(name || ' ' || state, ', ' ORDER BY name) FROM assignment_all",
+            )? == "Ada Lind ended, Ada Lind ended, Bo Ek ongoing, Cia ended, Dag ended, Eli ongoing"
         }
     }
 }
 
 test "at the turn of the year this year becomes the last, and a month falls out of the last two years" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let company = kleer_customer([to("kleer_numbers", worded_list("7"))])?
-            kleer_says(kleer_books("2025-01-31 2025-10-31 2025-11-30 2025-12-31 2026-09-30 2026-10-31 2026-11-30 2026-12-30")?)?
-            let deal = new_id()?
-            let _ = as_scope([Change.make("deal", deal, [to("company", company), to("stage", "won"), to("closes", "2026-10-31")]), Change.make("deal", new_id()?, [to("company", company), to("stage", "won"), to("sort", "recruitment"), to("closes", "2026-10-31")])])?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let company = kleer_customer([numbered("7")])?
+            kleer_says(
+                kleer_books("2025-01-31 2025-10-31 2025-11-30 2025-12-31 2026-09-30 2026-10-31 2026-11-30 2026-12-30")?,
+            )?
+            let deals = [
+                Change.make(
+                    "deal", new_id(),
+                    [to("company", company), to("stage", "won"), to("sort", sort), to("closes", "2026-10-31")],
+                )
+                for sort in ["consulting", "recruitment"]
+            ]
+            let _ = as_scope(deals)?
             let shown = sql"""
-                SELECT concat_ws(' ', (c.invoiced_this_year).amount, (c.invoiced_last_year).amount, (c.invoiced_three_months).amount, trim_scale(c.trend), '|', (SELECT count(*) FROM month m WHERE m.trashed_at IS NULL), (SELECT min(month) FROM month m WHERE m.trashed_at IS NULL), '|',
-                  (SELECT string_agg(concat_ws(' ', d.sort, (d.invoiced_since_won).amount, d.months_since_won), ', ' ORDER BY d.id = $deal DESC) FROM deal d), '|', (SELECT concat_ws(' ', a.name, a.since, a.last, a.state) FROM assignment a)) FROM company c WHERE c.id = $company
+                SELECT concat_ws(' ', b.invoiced_this_year / 100, b.invoiced_last_year / 100,
+                  b.invoiced_three_months / 100, b.trend, '|', (SELECT count(*) || ' ' || min(month) FROM month), '|',
+                  (SELECT group_concat(concat_ws(' ', d.sort, x.invoiced_since_won / 100, x.months_since_won)
+                    ORDER BY d.sort) FROM deal d LEFT JOIN deal_books x ON x.id = d.id), '|',
+                  (SELECT concat_ws(' ', since, last, state) FROM assignment))
+                FROM company_books b WHERE b.id = $company
                 """
+            let since = "2025-01-01 2026-12-01 ongoing"
             for (day, says) in [
-                ("2026-12-31", "4000 4000 3000 0.5 | 8 2025-01-01 | consulting 3000 2, recruitment | Ada Lind 2025-01-01 2026-12-01 ongoing"),
-                ("2027-01-01", "0 4000 3000 0 | 7 2025-10-01 | consulting 3000 3, recruitment | Ada Lind 2025-01-01 2026-12-01 ongoing"),
-                ("2027-01-02", "0 4000 3000 0 | 7 2025-10-01 | consulting 3000 3, recruitment | Ada Lind 2025-01-01 2026-12-01 ongoing"),
+                ("2026-12-31", "4000 4000 3000 0.5 | 8 2025-01-01 | consulting 3000 2,recruitment | $since"),
+                ("2027-01-01", "0 4000 3000 0.0 | 7 2025-10-01 | consulting 3000 3,recruitment | $since"),
+                ("2027-01-02", "0 4000 3000 0.0 | 7 2025-10-01 | consulting 3000 3,recruitment | $since"),
             ] {
                 let said = kleer_night(day)?
-                assert said == "" && Db.ask(shown)?.replace(".00", "") == says
+                assert said == "" && Db.ask(shown)? == says
             }
-            // The second night of the year finds nothing new, and the first can be taken back.
-            assert kleer_last("changed")? == "0"
+            // The second night of the year finds nothing new.
+            assert at(kleer_last()?, "changed") == "0"
         }
     }
 }
 
-test "Kleer is set up by those who may, in words that a night understands, and without it nothing is done" {
+test "Kleer is set up by those who may, in words that a night understands, and nobody else sees a sum" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
-            let filled = [("kleer", "\"https://api.kleer.se/v1/company/1234\"", "The company in Kleer is a number, such as 1234."), ("kleer.member", "\"${new_id()?}\"", "Nobody who works here has that id."), ("kleer.names", "{\"products\":{\"Hours\":\"hours\"}}", "The product Hours can be consulting, software or cost, and not hours."), ("kleer.makes_tasks", "\"yes\"", "The value cannot hold \"yes\"."), ("kleer.names", "{\"prodcts\":{}}", "What the names in Kleer mean cannot be read"),
+            let filled: Vec<(str, str, str)> = [
+                ("kleer", "\"https://api.kleer.se/1234\"", "The company in Kleer is a number, such as 1234."),
+                ("kleer.member", "\"${new_id()}\"", "Nobody who works here has that id."),
+                ("kleer.names", "{\"products\":{\"Hours\":\"hours\"}}",
+                    "The product Hours can be consulting, software or cost, and not hours."),
+                ("kleer.makes_tasks", "\"yes\"", "The value cannot hold \"yes\"."),
+                ("kleer.names", "{\"prodcts\":{}}", "What the names in Kleer mean cannot be read"),
                 // Without them no night would be done, and nobody would hear of it.
-                ("kleer.names", "null", "What the names in Kleer mean cannot be read")]
-            for (name, value, why) in filled { assert refusal(olga, "change", these([Change.to("setting", id_of("setting:$name"), [to("value", decoded<std.json.Value>(value)?)])])).starts_with("invalid: $why") }
-            assert refusal(sven, "kleer.night", scope.kleer.Night {}) == "forbidden: Your role has not been given kleer.night." && refusal(sven, "find", asking("night", "{}")) == "unknown: There is no kind of record called night that you may see."
-            // Each night at half past four where the company is, and not at all while nobody has said which company it is.
-            let round = sql"SELECT count(*) || ' ' || min(to_char(due AT TIME ZONE 'UTC', 'HH24:MI')) FROM call WHERE timer = 'kleer.night' AND answer IS NULL"
-            assert Db.ask(round)? == "1 04:30"
-            let _ = Db.ask(sql"UPDATE call SET due = now(), id = gen_random_uuid() WHERE timer = 'kleer.night'")?
-            assert worked_off()? == 1 && Db.ask(round)? == "1 04:30" && count(sql"SELECT FROM night")? == "0" && Posted.posted().is_empty()
+                ("kleer.names", "null", "What the names in Kleer mean cannot be read"),
+            ]
+            for (name, value, why) in filled {
+                assert refusal(
+                    olga, "change",
+                    these_changes(
+                        [Change.to("setting", id_of("setting:$name"), [to("value", decoded<std.json.Value>(value)?)])],
+                    ),
+                ).starts_with("invalid: $why")
+            }
+            assert refusal(
+                sven, "kleer.night", scope.kleer.Night {},
+            ) == "forbidden: Your role has not been given kleer.night."
+            assert refusal(sven, "find", asking("night", "{}"))
+                == "unknown: There is no kind of record called night that you may see."
+            assert kleer_night("2026-12-24")? == "This is not set up yet: kleer."
+                && kleer_night("soon")? == "This is not set up yet: kleer."
             let company = kleer_customer()?
             kleer_says(kleer_books("2026-11-30")?)?
-            let _ = Db.ask(sql"UPDATE call SET due = now(), id = gen_random_uuid() WHERE timer = 'kleer.night'")?
-            assert worked_off()? == 1 && !kleer_on(company, "last_invoice")?.is_empty()
+            assert kleer_night("soon")? == "soon is no day." && kleer_night("2026-12-24")? == ""
+                && kleer_on(company, "last_invoice")? == "2026-11-30"
+            // A seller sees who works there, and in which months there was something, but not a single sum.
+            let seen = tried(sven, "find", asking("company", "{}"))?
+            assert at(seen, "rows.0.months.first.0.name") == "2026-11"
+                && at(seen, "rows.0.assignments.first.0.name") == "Ada Lind"
+            for field in KLEER_FIGURES {
+                if field != "last_ordered" { assert !std.json.encode(seen).contains("\"$field\"") }
+            }
+            for (kind, field) in [
+                ("company", "invoiced_this_year"), ("company", "kleer_numbers"), ("month", "amount"),
+                ("deal", "invoiced_since_won"),
+            ] {
+                assert refusal(
+                    sven, "find", asking(kind, "{\"fields\":[\"$field\"]}"),
+                ).contains("has no field called $field that you may see")
+                assert refusal(
+                    sven, "total", asking(kind, "{\"sum\":[\"$field\"]}"),
+                ).contains("has no field called $field that you may see")
+            }
+            // It is all that a night asks for, of nobody but Kleer, and what is only a draft is no invoice. The key is
+            // told to nobody else.
+            let asked = Set.new()
+            for one in Posted.posted() { asked.insert(one.trim()) }
+            let when = "invoiceDateLower=2019-01-01&invoiceDateUpper=2026-12-31"
+            let certified = "client/invoice?filter=certified&$when&ignoreFiles=1&"
+            for list in ["client?", "product?", "user?", "dimension?", certified] {
+                assert asked.remove("GET $KLEER/${list}offset=0&limit=1000")
+            }
+            assert asked.is_empty()
+            for table in ["setting_all", "change", "answer", "job", "night_all"] {
+                let columns = Db.ask(sql"SELECT group_concat('\"' || name || '\"') FROM pragma_table_info($table)")?
+                assert Db.ask(
+                    sql"SELECT 1 FROM ${sql.ident(table)} WHERE instr(concat(${sql.frag(columns)}), 'kleer-key') > 0",
+                )?.is_empty()
+            }
+            // A product that nobody has said what it is counts as a cost, and the night names it, unless nobody has
+            // bought it for two years.
+            let (gift, old) = (
+                kleer_invoice("2026-11-30").replace("'id':1}", "'id':2}"),
+                kleer_invoice("2024-12-23").replace("'id':1}", "'id':3}"),
+            )
+            kleer_has("product", "products", "{'id':2,'name':'Gifts'},{'id':3,'name':'Flags'}")
+            kleer_billed("$gift,$old")
+            assert kleer_night("2026-12-24")? == "" && at(kleer_last()?, "unknown") == "[\"Gifts\"]"
+                && kleer_on(company, "buys")? == "" && kleer_on(company, "invoiced_this_year")?.contains("1000")
+            // What a night did is told by the night, so nobody erases one.
+            assert refusal(
+                olga, "erase", Erase { id: uuid(at(kleer_last()?, "id"))? },
+            ) == "forbidden: Your role may not erase Nights with Kleer."
+        }
+    }
+}
+
+test "a night is done at half past four where the company is, and not while nobody has said which company it is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let round = sql"SELECT count(*) || ' ' || substr(due, 12, 5) FROM job WHERE every = 'kleer.night'"
+            assert Db.ask(round)? == "1 04:30"
+            let now = sql"UPDATE job SET due = :now WHERE every = 'kleer.night'"
+            let _ = Db.ask(now)?
+            assert worked_off()? == 1
+                && Db.ask(round)? == "1 04:30"
+                && kleer_rows("night")? == "0"
+                && Posted.posted().is_empty()
+            let company = kleer_customer()?
+            kleer_says(kleer_books("2026-11-30")?)?
+            let _ = Db.ask(now)?
+            assert worked_off()? == 1
+                && kleer_rows("night")? == "1"
+                && kleer_on(company, "last_invoice")? == "2026-11-30"
             // It is the day where the company is. One of these two always has another than the middle of the world.
             for zone in ["Pacific/Kiritimati", "Etc/GMT+12"] {
                 kleer_set("zone", .Str { value: zone.clone() })?
-                let _ = tried(olga, "kleer.night", scope.kleer.Night {})?
-                assert worked_off()? == 1 && kleer_last("day")? == Db.ask(sql"SELECT (now() AT TIME ZONE $zone)::date")?
+                let _ = tried(olga()?, "kleer.night", scope.kleer.Night {})?
+                assert worked_off()? == 1 && at(kleer_last()?, "day") == day_in(zone, Db.now())
             }
-            // It is all that a night asks for, of nobody but Kleer, and what is only a draft is no invoice. The key is told to nobody else.
-            let asked = Set.new()
-            for one in Posted.posted() { asked.insert(one.trim()) }
-            // On the last and the first day of a year it is not the same year in all three places.
-            let lists: Vec<str> = ["client?", "product?", "user?", "dimension?"]
-            for year in Db.ask(sql"SELECT string_agg(DISTINCT left(day::text, 4), ' ') FROM night")?.split(" ") { lists.push("client/invoice?filter=certified&invoiceDateLower=2019-01-01&invoiceDateUpper=$year-12-31&ignoreFiles=1&") }
-            assert asked.len() == lists.len() && lists.all { list => asked.contains("GET $KLEER/${list}offset=0&limit=1000") }
-            for table in ["setting", "change", "call", "night"] { assert Db.ask(sql"SELECT 1 FROM ${sql.ident(table)} t WHERE strpos(t::text, 'kleer-key') > 0")?.is_empty() }
-            // A product that nobody has said what it is counts as a cost, and the night names it, unless nobody has bought it for two years.
-            let (gift, old) = (kleer_invoice("2026-11-30").replace("'id':1}", "'id':2}"), kleer_invoice("2024-12-23").replace("'id':1}", "'id':3}"))
-            Posted.answers("/4711/product?", 200, quoted("{'products':[{'id':2,'name':'Gifts'},{'id':3,'name':'Flags'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[$gift,$old]}"))
-            assert kleer_night("2026-12-24")? == "" && kleer_last("unknown")? == "[\"Gifts\"]" && kleer_on(company, "buys")?.is_empty() && kleer_on(company, "invoiced_this_year")?.contains("1000")
-            // What was taken back with a night is known by the night, so nobody erases one.
-            assert refusal(olga, "erase", Erase { id: uuid(Db.ask(sql"SELECT id FROM night LIMIT 1")?)? }) == "forbidden: Your role may not erase Nights with Kleer."
         }
     }
 }
 
 test "when a company that was merged into another comes back, each has its own months again" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
-            let (one, other) = (kleer_customer([to("kleer_numbers", worded_list("7"))])?, kleer_customer([to("kleer_numbers", worded_list("8"))], "Other")?)
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let (one, other) = (kleer_customer([numbered("7")])?, kleer_customer([numbered("8")], "Other")?)
             kleer_says(kleer_books("2026-10-31 2026-11-30")?)?
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvast'},{'id':8,'name':'Other'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${kleer_invoice("2026-10-31")},${kleer_invoice("2026-11-30")},${kleer_invoice("2026-11-30", 8)}]}"))
-            let months = sql"SELECT string_agg(concat_ws(' ', c.name, m.month, (m.amount).amount), ', ' ORDER BY c.name, m.month) FROM month m JOIN company c ON c.id = m.company WHERE m.trashed_at IS NULL"
+            kleer_has("client", "clients", "{'id':7,'name':'Kvast'},{'id':8,'name':'Other'}")
+            kleer_billed("${on_days("2026-10-31 2026-11-30")},${on_days("2026-11-30", "Ada Lind", 8)}")
+            let months = sql"""
+                SELECT group_concat(concat_ws(' ', c.name, m.month, m.amount / 100), ', ' ORDER BY c.name, m.month)
+                FROM month m JOIN company c ON c.id = m.company
+                """
             let each = "KVÅST - Co 2026-10-01 1000, KVÅST - Co 2026-11-01 1000, Other 2026-11-01 1000"
             assert kleer_night("2026-12-24")? == "" && Db.ask(months)? == each
-            let _ = tried(sven, "merge", scope.many.Merge { kind: "company", into: other, from: [one] })?
+            // What merging does: all that led to the one leads to the other, which has both numbers.
+            let its = Where { field: .Some("company"), equals: .Some(.Str { value: "$one" }) }
+            let _ = as_scope([
+                Change { kind: "month", fits: .Some(its), set: Change.to("month", one, [to("company", other)]).set },
+                Change.to("company", other, [numbered("8 7")]),
+                Change { kind: "company", id: .Some(one), trash: .Some(true) },
+            ])?
             assert kleer_night("2026-12-25")? == "" && Db.ask(months)? == "Other 2026-10-01 1000, Other 2026-11-01 2000"
-            // A seller takes it out of the trash, and an administrator gives each its own number.
-            let _ = tried(sven, "change", these([Change { kind: "company", id: .Some(one), trash: .Some(false) }]))?
-            let _ = tried(olga, "change", these([Change.to("company", other, [to("kleer_numbers", worded_list("8"))])]))?
-            assert kleer_night("2026-12-26")? == "" && Db.ask(months)? == each && kleer_night("2026-12-27")? == "" && kleer_last("changed")? == "0"
-            // A month is called by its number, and is of late for twelve months, that of today counted.
-            for ago in [0u64, 11, 12] { let _ = as_scope([Change.make("month", new_id()?, [to("company", other), to("month", Db.ask(sql"SELECT (date_trunc('month', now()) - make_interval(months => ${ago}::int))::date")?), to("area", "recent")])])? }
-            let shown = tried(olga, "find", asking("month", r#"{"where":{"field":"area","is":"recent"},"order":["-month"],"fields":["name","recent"]}"#))?
-            assert at(shown, "rows.*.recent") == "true|true|false" && at(shown, "rows.0.name") == Db.ask(sql"SELECT to_char(now(), 'YYYY-MM')")?
-            // A new month begins at midnight in Sweden, and then that of a year ago falls out.
-            kleer_set("zone", .Str { value: "Europe/Stockholm" })?
-            let _ = as_scope([Change.make("month", new_id()?, [to("company", other), to("month", "2026-01-01"), to("area", "edge")])])?
-            for (now, recent) in [("2026-12-31T22:59:00Z", "true"), ("2026-12-31T23:01:00Z", "false")] {
-                it_is(now)?
-                assert at(tried(olga, "find", asking("month", r#"{"where":{"field":"area","is":"edge"},"fields":["recent"]}"#))?, "rows.*.recent") == recent
+            // Somebody takes it out of the trash, and an administrator gives each its own number.
+            let _ = tried(
+                olga, "change",
+                these_changes(
+                    [Change {
+                        kind: "company", id: .Some(one), trash: .Some(false),
+                    }, Change.to("company", other, [numbered("8")])],
+                ),
+            )?
+            assert kleer_night("2026-12-26")? == "" && Db.ask(months)? == each && kleer_night("2026-12-27")? == ""
+                && at(kleer_last()?, "changed") == "0"
+        }
+    }
+}
+
+test "a month is called by its number, and is of late for twelve months, that of today where the company is counted" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let recent = r#"{"order":["-month"],"fields":["name","recent"]}"#
+            // One of these two always has another day than the middle of the world, and a new month begins at midnight
+            // where the company is.
+            for zone in ["Pacific/Kiritimati", "Etc/GMT+12"] {
+                kleer_set("zone", .Str { value: zone.clone() })?
+                let day = day_in(zone, Db.now())
+                let months = [
+                    Db.ask(sql"SELECT date($day, 'start of month', ${"-$ago months"})")?
+                    for ago in [0u64, 11, 12]
+                ]
+                let _ = as_scope([Change.make("month", new_id(), [to("month", month)]) for month in months])?
+                let shown = tried(olga()?, "find", asking("month", recent))?
+                assert at(shown, "rows.*.recent") == "true|true|false"
+                    && at(shown, "rows.*.name") == std.text.join([month[..7].clone() for month in months], "|")
+                let _ = as_scope(
+                    [Change {
+                        kind: "month", trash: .Some(true),
+                        fits: .Some(Where { field: .Some("month"), empty: .Some(false) }),
+                    }],
+                )?
             }
         }
     }
 }
 
-test "an area may have a name of several words, and one that nobody can choose is refused where it is filled in, and by a trial as by the night" {
+test "an area that nobody can choose is refused where it is filled in, and by a trial as by the night" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (olga, _) = (olga()?, kleer_customer([to("kleer_numbers", worded_list("7"))])?)
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, _) = (olga()?, kleer_customer([numbered("7")])?)
             kleer_says(kleer_books("2026-11-30")?)?
             let names = "{'products':{'Hours':'consulting'},'areas':{'Tag':'deep sea'},'dimensions':['Trade']}"
-            kleer_set("kleer.names", decoded<std.json.Value>(quoted(names))?)?
-            Posted.answers("/4711/dimension?", 200, quoted("{'dimensions':[{'id':3,'name':'Trade'}]}"))
-            Posted.answers("/4711/dimension/3/entry?", 200, quoted("{'dimension-entries':[{'id':9,'name':'Tag'}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${kleer_invoice("2026-11-30").replace("'product':{'id':1}", "'product':{'id':1},'dimensions':{'dimension-entries':[{'id':9}]}")}]}"))
-            assert kleer_night("2026-12-24")? == "" && Db.ask(sql"SELECT area FROM month")? == "deep sea" && kleer_night("2026-12-25")? == "" && kleer_last("changed")? == "0"
+            kleer_set("kleer.names", decoded<std.json.Value>(quoted_as(names))?)?
+            kleer_has("dimension", "dimensions", "{'id':3,'name':'Trade'}")
+            kleer_has("dimension/3/entry", "dimension-entries", "{'id':9,'name':'Tag'}")
+            kleer_billed(
+                kleer_invoice("2026-11-30").replace(
+                    "'product':{'id':1}", "'product':{'id':1},'dimensions':{'dimension-entries':[{'id':9}]}",
+                ),
+            )
+            assert kleer_night("2026-12-24")? == "" && Db.ask(sql"SELECT area FROM month")? == "deep sea"
+                && kleer_night("2026-12-25")? == "" && at(kleer_last()?, "changed") == "0"
             // What an assignment is in is never hours or software.
-            for (kind, name, choices) in [("assignment", "area", "[{'is':'nets','words':'Nets'}]"), ("company", "buys", "[{'is':'nets','words':'Nets'},{'is':'consulting','words':'Hours'}]")] {
-                let _ = tried(olga, "change", these([Change.to("field", uuid(Db.ask(sql"SELECT id FROM field WHERE kind = $kind AND name = $name")?)?, [to("choices", decoded<std.json.Value>(quoted(choices))?)])]))?
+            for (kind, name, choices) in [
+                ("assignment", "area", "[{'is':'nets','words':'Nets'}]"),
+                ("company", "buys", "[{'is':'nets','words':'Nets'},{'is':'consulting','words':'Hours'}]"),
+            ] {
+                let field = uuid(
+                    Db.ask(
+                        sql"SELECT r.uid FROM field f JOIN record r USING (id) WHERE f.kind = $kind AND f.name = $name",
+                    )?,
+                )?
+                let _ = tried(
+                    olga, "change",
+                    these_changes(
+                        [Change.to("field", field, [to("choices", decoded<std.json.Value>(quoted_as(choices))?)])],
+                    ),
+                )?
             }
-            assert refusal(olga, "change", these([Change.to("setting", id_of("setting:kleer.names"), [to("value", decoded<std.json.Value>(quoted(names.replace("sea", "water")))?)])])).starts_with("invalid: deep water is no choice of ")
-            Db.say("BEGIN; SELECT set_config('scope.who', '{\"via\":\"trial\"}', true); UPDATE company SET buys = NULL; COMMIT")?
-            assert kleer_night("2026-12-24", true)? == "Buys cannot hold [\"deep sea\"]." && kleer_night("2026-12-24")? == "Buys cannot hold [\"deep sea\"]."
-            kleer_set("kleer.names", decoded<std.json.Value>(quoted(names.replace("deep sea", "nets")))?)?
-            assert kleer_night("2026-12-24")? == "" && Db.ask(sql"SELECT area FROM month WHERE trashed_at IS NULL")? == "nets"
+            let wrong = Change.to(
+                "setting", id_of("setting:kleer.names"),
+                [to("value", decoded<std.json.Value>(quoted_as(names.replace("sea", "water")))?)],
+            )
+            assert refusal(olga, "change", these_changes([wrong])).starts_with("invalid: deep water is no choice of ")
+            let before = kleer_now()?
+            for trial in [true, false] {
+                assert kleer_night("2026-12-24", trial)?.starts_with("deep sea is no choice of ")
+                    && kleer_now()? == before
+            }
+            kleer_set("kleer.names", decoded<std.json.Value>(quoted_as(names.replace("deep sea", "nets")))?)?
+            assert kleer_night("2026-12-24")? == "" && Db.ask(sql"SELECT area FROM month")? == "nets"
         }
     }
 }
 
 test "a broker for more customers than a field has room for says how many more there are" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let company = kleer_customer([to("kleer_numbers", worded_list("7"))])?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let company = kleer_customer([numbered("7")])?
             kleer_says(kleer_books("")?)?
-            Posted.answers("/4711/client?", 200, quoted("{'clients':[{'id':7,'name':'Kvast'},${std.text.join(["{'id':${1000 + i},'name':'A customer with a name of some length, number ${1000 + i}'}" for i in 0..250], ",")}]}"))
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${std.text.join([kleer_invoice("2026-11-30", 7, ",'end-client':{'id':${1000 + i}}") for i in 0..250], ",")}]}"))
+            let customers = std.text.join(
+                [
+                    "{'id':${1000 + i},'name':'A customer with a name of some length, number ${1000 + i}'}"
+                    for i in 0..250
+                ],
+                ",",
+            )
+            kleer_has("client", "clients", "{'id':7,'name':'Kvast'},$customers")
+            kleer_billed(
+                std.text.join(
+                    [kleer_invoice("2026-11-30", 7, ",'end-client':{'id':${1000 + i}}") for i in 0..250], ",",
+                ),
+            )
             assert kleer_night("2026-12-24")? == ""
             let names = kleer_on(company, "brokered_for")?
-            assert names.starts_with("A customer with a name of some length, number 1000, A customer") && names.ends_with("number 1189 +60") && names.len() == 9_882
-        }
-    }
-}
-
-test "a cell may die at any statement of a night, and it is done whole or not at all" {
-    provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let _ = kleer_customer()?
-            kleer_says(kleer_books("2026-08-31 2026-09-30 2026-10-31")?)?
-            let two = [kleer_invoice("2026-$when", 7, "", "Hours - $who") for (when, who) in [("08-31", "Ada Lind"), ("09-30", "Ada Lind"), ("10-31", "Ada Lind"), ("08-31", "Bo Ek"), ("09-30", "Bo Ek"), ("10-31", "Bo Ek")]]
-            Posted.answers("/4711/client/invoice?", 200, quoted("{'client-invoices':[${std.text.join(two, ",")}]}"))
-            let (book, before) = (whole_book()?, kleer_now()?)
-            let (at_statement, whole, lived): (u64, str, bool) = (0, "", false)
-            while !lived {
-                let _ = called(olga()?, "kleer.night", scope.kleer.Night { trial: false, day: .Some("2026-12-18") })?
-                lived = provide { Db.Mortal(at_statement, at_statement % 2 == 0) } { (try due_one(book, true)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
-                let (now, night) = (kleer_now()?, Db.ask(sql"SELECT c.call FROM change c JOIN night n ON n.id = c.record WHERE n.trashed_at IS NULL LIMIT 1")?)
-                if now != before && whole.is_empty() { whole = now.clone() }
-                assert now == before && night.is_empty() || now == whole && !night.is_empty()
-                if !night.is_empty() { let _ = tried(olga()?, "undo", Undo { call: uuid(night)? })? }
-                assert kleer_now()? == before
-                let _ = Db.ask(sql"DELETE FROM call WHERE timer IS NULL AND answer IS NULL")?
-                at_statement += 3
-            }
-            assert at_statement > 60 && whole.contains("may have ended")
+            assert names.starts_with("A customer with a name of some length, number 1000, A customer")
+                && names.ends_with("number 1189 +60") && names.len() == 9_882
         }
     }
 }

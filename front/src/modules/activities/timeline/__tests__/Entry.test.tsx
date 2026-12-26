@@ -63,7 +63,7 @@ afterEach(() => jest.restoreAllMocks());
 
 /** The server, on which these were changed in the same call. */
 const changedWith = (...changes: { kind: string; id: string }[]) =>
-  jest.spyOn(scope, 'act').mockResolvedValue({ changes } as never);
+  jest.spyOn(scope, 'act').mockResolvedValue({ changes, answer: { touched: changes.length } } as never);
 const deals = (...ids: string[]) => ids.map((one) => ({ kind: 'deal', id: one }));
 const stage = {
   calls: ['later', 'first'],

@@ -8,69 +8,116 @@ priv fn a_sorted_mailbox() -> Sorting needs { Db, Vault, Outside, Posted } fails
     google_set_up()?
     let _ = as_scope([Change.to("setting", id_of("setting:sorting"), [to("value", "acc"), to("secret", "token")])])?
     let connection = connected_to_gmail(sven, "sort", "sven@example.test", true)?
-    let labels = [Change.make("label", new_id()?, [to("member", sven.member), to("key", key), to("name", if key == "nyhetsbrev" { "Letters" } else { key.clone() }), to("on", true), to("leaves", key == "nyhetsbrev")]) for key in scope.sorting.BUILT_IN]
-    let _ = tried(sven, "change", these(labels))?
+    let labels = [Change.make("label", new_id(), [
+        to("member", sven.member), to("key", key), to("on", true), to("leaves", key == "nyhetsbrev"),
+        to("name", if key == "nyhetsbrev" { "Letters" } else { key.clone() }),
+    ]) for key in scope.sorting.BUILT_IN]
+    let _ = tried(sven, "change", these_changes(labels))?
     Posted.answers("/token", 200, r#"{"access_token":"for an hour"}"#)
     Posted.answers("settings/sendAs", 200, r#"{"sendAs":[{"sendAsEmail":"sven@example.test","isPrimary":true}]}"#)
     Posted.answers("/profile", 200, r#"{"emailAddress":"sven@example.test","historyId":"100"}"#)
-    Posted.answers("/labels", 200, r#"{"id":"Label_1","labels":[{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_9","name":"LETTERS","type":"user"}]}"#)
+    Posted.answers(
+        "/labels",
+        200,
+        r#"{"id":"Label_1","labels":[{"id":"INBOX","name":"INBOX","type":"system"},{"id":"Label_9","name":"LETTERS","type":"user"}]}"#
+    )
     Posted.answers("/modify", 200, r#"{"id":"it"}"#)
     Posted.answers("q=in%3Asent", 200, "{}")
     judges("newsletter", 0.95)
     Sorting { sven, connection }
 }
 
+/// The one that has this in a field, the latest when there are several.
+priv fn the_sorted(field: str, value: str) -> Id needs { Db } fails { Refusal } {
+    uuid(Db.ask(sql"""
+        SELECT r.uid FROM sorted s JOIN record r ON r.id = s.id WHERE s.${sql.ident(field)} = $value ORDER BY s.id DESC
+          LIMIT 1
+        """)?)?
+}
+
 /// What the model says of every mail from now on.
 priv fn judges(what: str, sure: f64, now: f64 = 0.0) needs { Posted } {
     let noul = [("needs_me", 0.0f64), ("now", now), ("money", 0.0), ("recruiting", 0.0), ("many", 0.9)]
-    Posted.answers("/run/@cf/cloudflare/clef", 200, "{\"result\":{\"answers\":{\"who\":{\"choice\":\"vendor\",\"probabilities\":{\"vendor\":0.9}},\"what\":{\"choice\":\"$what\",\"probabilities\":{\"$what\":$sure}},${std.text.join(["\"${one.0}\":{\"noul\":${one.1}}" for one in noul], ",")}}}}")
+    Posted.answers(
+        "/run/@cf/cloudflare/clef",
+        200,
+        "{\"result\":{\"answers\":{\"who\":{\"choice\":\"vendor\",\"probabilities\":{\"vendor\":0.9}},\"what\":{\"choice\":\"$what\",\"probabilities\":{\"$what\":$sure}},${std.text.join(["\"${one.0}\":{\"noul\":${one.1}}" for one in noul], ",")}}}}"
+    )
 }
 
 /// A mail in Gmail, as it is when it is looked at from now on.
-priv fn in_gmail(id: str, labels: str = "\"INBOX\"", from: str = "News <news@letters.test>", subject: str = "Ten offers") needs { Posted } {
+priv fn in_gmail(
+    id: str, labels: str = "\"INBOX\"", from: str = "News <news@letters.test>", subject: str = "Ten offers"
+) needs { Posted } {
     let whole = "{\"id\":\"$id\",\"threadId\":\"t$id\",\"labelIds\":[$labels],\"historyId\":\"5\",\"snippet\":\"Buy now\",\"payload\":{\"headers\":[{\"name\":\"From\",\"value\":${std.json.encode(from)}},{\"name\":\"To\",\"value\":\"sven@example.test\"},{\"name\":\"Subject\",\"value\":${std.json.encode(subject)}},{\"name\":\"Date\",\"value\":\"Mon, 21 Dec 2026 09:00:00 +0100\"},{\"name\":\"List-Id\",\"value\":\"<letters.test>\"}]}}"
     Posted.answers("messages/$id?", 200, whole)
 }
 
 /// New mail since the last look.
 priv fn arrived(ids: Vec<str>, place: str) needs { Posted } {
-    Posted.answers("/history?", 200, "{\"historyId\":\"$place\",\"history\":[${std.text.join(["{\"id\":\"1\",\"messagesAdded\":[{\"message\":{\"id\":\"$id\"}}]}" for id in ids], ",")}]}")
+    Posted.answers(
+        "/history?",
+        200,
+        "{\"historyId\":\"$place\",\"history\":[${std.text.join(["{\"id\":\"1\",\"messagesAdded\":[{\"message\":{\"id\":\"$id\"}}]}" for id in ids], ",")}]}"
+    )
 }
 
-/// A round comes, whatever the clock says, and everything that follows from it is done.
+/// The next look comes, whatever the clock says, and everything that follows from it is done.
 priv fn next_look() needs { Db, Vault, Outside, std.Log } fails { Refusal } {
-    Db.say("SELECT set_config('scope.who', '{\"rule\":\"trial\"}', false); UPDATE connection SET checked_at = checked_at - interval '5 minutes', tried_at = tried_at - interval '5 minutes'; UPDATE call SET due = now() WHERE answer IS NULL AND timer IS NULL AND due IS NOT NULL")?
-    let _ = tried_inside("sort.round")?
+    due_now()?
     let _ = worked_off()?
 }
 
-priv fn tried_inside(does: str) -> str needs { Db, Vault, Outside } fails { Refusal } { done(working_book()?, Call { steps: [step(does, Nothing {})] }, Actor.scope(), true)? }
+priv fn tried_inside(does: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (book, call) = (working_book()?, Call { steps: [step(does, Nothing {})] })
+    as_a_call({ => try done(book, call, Actor.scope(), true) })?
+}
 
-priv fn stands() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT coalesce(string_agg(concat_ws(' ', message, state, array_to_string(added, '+'), CASE WHEN \"left\" THEN 'left' END), ', ' ORDER BY message), '') FROM sorted")? }
+/// Every mail that was sorted, with how it stands, what was put on it, and whether it left.
+priv fn stands() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT coalesce(group_concat(one, ', '), '') FROM (SELECT concat_ws(' ', message, state,
+          (SELECT group_concat(value, '+') FROM json_each(added)), iif("left", 'left', NULL)) AS one FROM sorted
+            ORDER BY message, id)
+        """)?
+}
+
+/// Whether the mailbox sorts itself, why not, how far it has come, and how often it has failed.
+priv fn mailbox() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT concat_ws(' ', iif(c.sorts, 'on', 'off'), c.stopped, p.place, c.failures) FROM connection c
+          LEFT JOIN sorting_place p ON p.id = c.id
+        """)?
+}
 
 priv fn asked_out(part: str) -> u64 needs { Posted } { Posted.posted().filter({ one => one.contains(part) }).len() }
 
 test "new mail gets its label, and what is only sent out leaves the inbox" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             assert tried(box.sven, "sort.on", Nothing {})? != std.json.Value.Null
-            assert worked_off()? == 2 && Db.ask(sql"SELECT place FROM connection")? == "100" && stands()?.is_empty()
+            assert worked_off()? == 2 && mailbox()? == "on 100 0" && stands()?.is_empty()
             in_gmail("a1")
             in_gmail("a2", "\"INBOX\",\"STARRED\"")
             in_gmail("a3", "\"SENT\"")
             arrived(["a1", "a2", "a3"], "110")
             next_look()?
-            assert stands()? == "a1 done Label_9 left, a2 done Label_9" && Db.ask(sql"SELECT place FROM connection")? == "110"
-            assert asked_out("messages/a1/modify {\"addLabelIds\":[\"Label_9\"],\"removeLabelIds\":[\"INBOX\"]}") == 1 && asked_out("messages/a2/modify {\"addLabelIds\":[\"Label_9\"],\"removeLabelIds\":[]}") == 1
+            assert stands()? == "a1 done Label_9 left, a2 done Label_9" && mailbox()? == "on 110 0"
+            assert asked_out("messages/a1/modify {\"addLabelIds\":[\"Label_9\"],\"removeLabelIds\":[\"INBOX\"]}") == 1
+                && asked_out("messages/a2/modify {\"addLabelIds\":[\"Label_9\"],\"removeLabelIds\":[]}") == 1
             // The label has its own name again in Gmail, whatever its capitals were there.
             assert Db.ask(sql"SELECT gmail || ' ' || called FROM label WHERE key = 'nyhetsbrev'")? == "Label_9 Letters"
             let seen = tried(box.sven, "sort.history", scope.sorting.AskHistory {})?
-            assert at(seen, "entries.*.sender") == "News <news@letters.test>|News <news@letters.test>" && at(seen, "entries.0.subject") == "Ten offers" && at(seen, "undoable") == "2" && at(seen, "entries.*.held").contains("starred")
+            assert at(seen, "entries.*.sender") == "News <news@letters.test>|News <news@letters.test>"
+                && at(seen, "entries.0.subject") == "Ten offers" && at(seen, "undoable") == "2"
+                && at(seen, "entries.*.held").contains("starred")
             // Nobody else sees any of it, and nothing of it can be read in the database.
             let olga = olga()?
-            assert at(tried(olga, "sort.history", scope.sorting.AskHistory {})?, "entries") == "[]" && at(tried(olga, "find", asking("sorted", "{}"))?, "rows") == "[]" && at(tried(olga, "find", asking("label", "{}"))?, "rows") == "[]"
-            assert !Db.ask(sql"SELECT string_agg(s::text, ' ') FROM sorted s")?.contains("news@") && !Db.ask(sql"SELECT string_agg(concat(was, now), ' ') FROM change")?.contains("Ten offers") && !Db.ask(sql"SELECT coalesce(string_agg(concat(steps, answer, began), ' '), '') FROM call")?.contains("Ten offers")
+            assert at(tried(olga, "sort.history", scope.sorting.AskHistory {})?, "entries") == "[]"
+                && at(tried(olga, "find", asking("sorted", "{}"))?, "rows") == "[]"
+                && at(tried(olga, "find", asking("label", "{}"))?, "rows") == "[]"
+            for text in ["news@", "Ten offers"] { assert stands_where(text)? == "" }
             // It is sorted once, also when it is found again.
             next_look()?
             assert asked_out("/modify") == 2
@@ -80,7 +127,7 @@ test "new mail gets its label, and what is only sent out leaves the inbox" {
 
 test "nothing is passed over when reading fails, and after twelve times it stops and says so" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
@@ -89,17 +136,17 @@ test "nothing is passed over when reading fails, and after twelve times it stops
             arrived(["a1", "a2"], "110")
             Posted.answers("messages/a2?", 503, "")
             next_look()?
-            assert stands()?.is_empty() && Db.ask(sql"SELECT place || ' ' || failures FROM connection")? == "100 1"
+            assert stands()?.is_empty() && mailbox()? == "on 100 1"
             Posted.answers("/run/@cf/cloudflare/clef", 429, "{\"errors\":[{\"code\":4006}]}")
             in_gmail("a2")
             next_look()?
-            assert Db.ask(sql"SELECT failures FROM connection")? == "2"
+            assert mailbox()? == "on 100 2"
             judges("newsletter", 0.95)
             next_look()?
-            assert stands()? == "a1 done Label_9 left, a2 done Label_9 left" && Db.ask(sql"SELECT place || ' ' || failures FROM connection")? == "110 0"
+            assert stands()? == "a1 done Label_9 left, a2 done Label_9 left" && mailbox()? == "on 110 0"
             Posted.answers("/history?", 500, "")
             for _ in 0..12 { next_look()? }
-            assert Db.ask(sql"SELECT concat_ws(' ', sorts, stopped, place) FROM connection")? == "f failing 110"
+            assert mailbox()? == "off failing 110 12"
             let before = asked_out("/history?")
             next_look()?
             assert asked_out("/history?") == before
@@ -107,22 +154,24 @@ test "nothing is passed over when reading fails, and after twelve times it stops
     }
 }
 
-test "a mail that the model never takes does not keep the others waiting for long, and a server that is silent is not asked fifty times" {
+test "a mail that the model never takes does not hold up the others for long, and one that is silent is not asked fifty times" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
-            for id in ["a1", "a2", "a3", "a4", "a5"] { in_gmail(id, "\"INBOX\"", "x".repeat(50_000), "y".repeat(50_000)) }
+            for id in ["a1", "a2", "a3", "a4", "a5"] {
+                in_gmail(id, "\"INBOX\"", "x".repeat(50_000), "y".repeat(50_000))
+            }
             arrived(["a1", "a2", "a3", "a4", "a5"], "110")
             Posted.answers("/run/@cf/cloudflare/clef", 503, "")
             next_look()?
             assert asked_out("/run/@cf/cloudflare/clef") == 3 && Posted.posted().all({ one => one.len() < 20_000 })
             Posted.answers("/run/@cf/cloudflare/clef", 400, "{}")
             for _ in 0..5 { next_look()? }
-            assert Db.ask(sql"SELECT concat_ws(' ', place, failures) FROM connection")? == "100 6"
+            assert mailbox()? == "on 100 6"
             next_look()?
-            assert Db.ask(sql"SELECT concat_ws(' ', place, failures, sorts) FROM connection")? == "110 0 t" && stands()?.is_empty()
+            assert mailbox()? == "on 110 0" && stands()?.is_empty()
             Posted.answers("messages/a", 503, "")
             arrived(["a1", "a2", "a3", "a4", "a5"], "120")
             let before = asked_out("/messages/a")
@@ -132,25 +181,27 @@ test "a mail that the model never takes does not keep the others waiting for lon
     }
 }
 
-test "it stops at once without access, or when Gmail has forgotten the position, and begins from now when it is turned on again" {
+test "it stops without access or when Gmail has forgotten the position, and begins from now when it is turned on again" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
             Posted.answers("/history?", 404, "")
             next_look()?
-            assert Db.ask(sql"SELECT concat_ws(' ', sorts, stopped) FROM connection")? == "f forgotten"
+            assert mailbox()? == "off forgotten 100 1"
             Posted.answers("/profile", 200, r#"{"historyId":"900"}"#)
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
-            assert Db.ask(sql"SELECT concat_ws(' ', sorts, stopped, place) FROM connection")? == "t 900"
+            assert mailbox()? == "on 900 0"
             Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
             next_look()?
-            assert Db.ask(sql"SELECT concat_ws(' ', sorts, stopped, ended_at IS NOT NULL) FROM connection")? == "f access t"
+            assert mailbox()? == "off access 900 1"
+                && count(sql"SELECT 1 FROM connection WHERE ended_at IS NOT NULL")? == "1"
             // It waits in his inbox until he has done something about it.
             let waits = inbox_of(box.sven)?.items
-            assert waits.len() == 1 && waits[0].kind == "connection" && waits[0].about == "sven@example.test" && waits[0].state == "Google does not let Scope in" && inbox_of(olga()?)?.items.is_empty()
+            assert waits.len() == 1 && waits[0].kind == "connection" && waits[0].about == "sven@example.test"
+                && waits[0].state == "Google does not let Scope in" && inbox_of(olga()?)?.items.is_empty()
             assert refusal(box.sven, "sort.on", Nothing {}).starts_with("forbidden: Google does not let Scope into")
         }
     }
@@ -158,7 +209,7 @@ test "it stops at once without access, or when Gmail has forgotten the position,
 
 test "a change that nobody knows the end of stops the sorting, and its owner decides" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
@@ -168,44 +219,48 @@ test "a change that nobody knows the end of stops the sorting, and its owner dec
             Posted.answers("messages/a3/modify", 429, "")
             next_look()?
             // One that Gmail surely did not make is tried again, and so is not lost.
-            assert stands()? == "a1 done Label_9 left, a2 unsure Label_9 left, a3 meant" && Db.ask(sql"SELECT concat_ws(' ', sorts, stopped) FROM connection")? == "f unsure"
+            assert stands()? == "a1 done Label_9 left, a2 unsure Label_9 left, a3 meant"
+                && mailbox()? == "off unsure 110 0"
             Posted.answers("messages/a3/modify", 200, "{\"id\":\"a3\"}")
             next_look()?
             assert stands()?.ends_with("a3 done Label_9 left")
-            let unsure = uuid(Db.ask(sql"SELECT id FROM sorted WHERE state = 'unsure'")?)?
-            assert refusal(olga()?, "sort.settle", scope.sorting.SettleSorted { sorted: unsure, undo: true }).starts_with("forbidden:")
+            let unsure = the_sorted("state", "unsure")?
+            assert refusal(
+                olga()?, "sort.settle", scope.sorting.SettleSorted { sorted: unsure, undo: true }
+            ).starts_with("forbidden:")
             // It was made after all, and is taken back.
             in_gmail("a2", "\"Label_9\"")
             Posted.answers("messages/a2/modify", 200, "{\"id\":\"a2\"}")
             let _ = tried(box.sven, "sort.settle", scope.sorting.SettleSorted { sorted: unsure, undo: true })?
             let _ = worked_off()?
-            assert stands()?.contains("a2 undone") && asked_out("messages/a2/modify {\"addLabelIds\":[\"INBOX\"],\"removeLabelIds\":[\"Label_9\"]}") == 1
-            assert refusal(box.sven, "sort.settle", scope.sorting.SettleSorted { sorted: unsure, undo: false }).starts_with("unknown:")
+            assert stands()?.contains("a2 undone")
+                && asked_out("messages/a2/modify {\"addLabelIds\":[\"INBOX\"],\"removeLabelIds\":[\"Label_9\"]}") == 1
+            assert refusal(
+                box.sven, "sort.settle", scope.sorting.SettleSorted { sorted: unsure, undo: false }
+            ).starts_with("unknown:")
         }
     }
 }
 
-test "when the cell dies between writing down and changing, nothing is done twice and somebody is asked" {
+test "when the program ends between writing down and changing, nothing is done twice and somebody is asked" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
             in_gmail("a1")
             arrived(["a1"], "110")
-            let _ = tried_inside("sort.round")?
-            Db.say("SELECT set_config('scope.who', '{\"rule\":\"trial\"}', false); UPDATE connection SET checked_at = now() - interval '9 minutes'")?
-            let book = whole_book()?
-            let _ = tried_inside("sort.round")?
-            assert due_one(book, true)?
-            assert stands()? == "a1 meant"
+            due_now()?
+            let book = working_book()?
+            assert due_one(book) && stands()? == "a1 meant"
             // The next job begins, and then there is nothing more of it.
-            Db.say("SELECT set_config('scope.who', '{\"rule\":\"trial\"}', false); UPDATE sorted SET state = 'going'; UPDATE call SET began = '{}', tries = 1 WHERE steps::text LIKE '%sort.apply%' AND answer IS NULL")?
+            let _ = Db.ask(sql"UPDATE sorted_all SET state = 'going'")?
+            let _ = Db.ask(sql"UPDATE job SET tries = 1, trouble = $UNDER_WAY WHERE does = 'sort.apply'")?
             next_look()?
-            assert stands()? == "a1 unsure" && Db.ask(sql"SELECT stopped FROM connection")? == "unsure" && asked_out("/modify") == 0
-            let id = uuid(Db.ask(sql"SELECT id FROM sorted")?)?
+            assert stands()? == "a1 unsure" && mailbox()? == "off unsure 110 0" && asked_out("/modify") == 0
             in_gmail("a1", "\"INBOX\"")
-            let _ = tried(box.sven, "sort.settle", scope.sorting.SettleSorted { sorted: id, undo: true })?
+            let settles = scope.sorting.SettleSorted { sorted: the_sorted("message", "a1")?, undo: true }
+            let _ = tried(box.sven, "sort.settle", settles)?
             let _ = worked_off()?
             // It was never made, so there is nothing to take back.
             assert stands()? != "a1 unsure" && asked_out("/modify") == 0
@@ -215,7 +270,7 @@ test "when the cell dies between writing down and changing, nothing is done twic
 
 test "undoing takes back what sorting did, and leaves what its owner has changed since" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
@@ -226,19 +281,26 @@ test "undoing takes back what sorting did, and leaves what its owner has changed
             in_gmail("a1", "\"Label_9\"")
             in_gmail("a2", "\"Label_9\",\"INBOX\"")
             in_gmail("a3", "\"Label_9\"")
-            let one = uuid(Db.ask(sql"SELECT id FROM sorted WHERE message = 'a1'")?)?
+            let one = the_sorted("message", "a1")?
             let _ = tried(box.sven, "sort.undo", scope.sorting.UndoSorting { sorted: .Some(one) })?
             let _ = worked_off()?
-            assert stands()? == "a1 undone Label_9 left, a2 done Label_9 left, a3 done Label_9 left" && Db.ask(sql"SELECT sorts FROM connection")? == "t"
-            assert refusal(box.sven, "sort.undo", scope.sorting.UndoSorting { sorted: .Some(one) }).starts_with("unknown:")
+            assert stands()? == "a1 undone Label_9 left, a2 done Label_9 left, a3 done Label_9 left"
+                && mailbox()?.starts_with("on")
+            assert refusal(
+                box.sven, "sort.undo", scope.sorting.UndoSorting { sorted: .Some(one) }
+            ).starts_with("unknown:")
             assert std.json.encode(tried(box.sven, "sort.undo", scope.sorting.UndoSorting {})?) == r#"{"touched":2}"#
             let _ = worked_off()?
-            assert stands()? == "a1 undone Label_9 left, a2 kept Label_9 left, a3 undone Label_9 left" && Db.ask(sql"SELECT sorts FROM connection")? == "f"
+            assert stands()? == "a1 undone Label_9 left, a2 kept Label_9 left, a3 undone Label_9 left"
+                && mailbox()?.starts_with("off")
             // One that was undone can be sorted again, and both are remembered.
             in_gmail("a1")
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a1", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = tried(
+                box.sven, "sort.mail",
+                scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a1", labels: .Some(["nyhetsbrev"]) }] }
+            )?
             let _ = worked_off()?
-            assert Db.ask(sql"SELECT string_agg(state, ' ' ORDER BY made_at, state DESC) FROM sorted WHERE message = 'a1'")? == "undone done"
+            assert stands()?.starts_with("a1 undone Label_9 left, a1 done Label_9,")
             // Disconnecting leaves nothing of it here.
             let _ = tried(box.sven, "gmail.disconnect", scope.gmail.Disconnect { connection: box.connection })?
             let _ = worked_off()?
@@ -249,34 +311,70 @@ test "undoing takes back what sorting did, and leaves what its owner has changed
 
 test "a preview changes nothing, and what would leave the inbox is looked at once more when it is sorted" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             Posted.answers("messages?maxResults=200", 200, r#"{"messages":[{"id":"a1"},{"id":"a2"},{"id":"a3"}]}"#)
             for id in ["a1", "a2"] { in_gmail(id) }
             in_gmail("a3", "\"INBOX\"", "Kim <kim@boats.test>", "Lunch")
             let latest = tried(box.sven, "sort.list", Nothing {})?
             assert at(latest, "ids.*") == "a1|a2|a3" && at(latest, "own.*") == "sven@example.test"
-            let labels: Vec<scope.sorting.Label> = [scope.sorting.Label { key: key.clone(), name: key.clone(), on: true, leaves: key == "nyhetsbrev" } for key in scope.sorting.BUILT_IN]
-            let seen = tried(box.sven, "sort.preview", scope.sorting.Preview { ids: ["a1", "a2", "a3"], own: ["sven@example.test"], labels })?
-            assert at(seen, "mails.*.verdict.leaves") == "true|true|true" && at(seen, "unread") == "0" && asked_out("/modify") == 0
-            let picks: Vec<scope.sorting.Pick> = [scope.sorting.Pick { message: at(seen, "mails.$i.evidence.mail.id"), seen: .Some(std.json.decode(at(seen, "mails.$i.evidence.seen"))?) } for i in 0..2u64]
+            let labels = [scope.sorting.Label {
+                key: key.clone(), name: key.clone(), on: true, leaves: key == "nyhetsbrev",
+            } for key in scope.sorting.BUILT_IN]
+            let seen = tried(
+                box.sven, "sort.preview",
+                scope.sorting.Preview { ids: ["a1", "a2", "a3"], own: ["sven@example.test"], labels }
+            )?
+            assert at(seen, "mails.*.verdict.leaves") == "true|true|true" && at(seen, "unread") == "0"
+                && asked_out("/modify") == 0
+            let picks: Vec<scope.sorting.Pick> = [scope.sorting.Pick {
+                message: at(seen, "mails.$i.evidence.mail.id"),
+                seen: .Some(std.json.decode(at(seen, "mails.$i.evidence.seen"))?),
+            } for i in 0..2u64]
             picks.push(scope.sorting.Pick { message: "a3", labels: .Some(["kunder"]) })
             // Meanwhile one has been starred, and somebody at the other has become a customer.
             in_gmail("a1", "\"INBOX\",\"STARRED\"")
-            let _ = tried(box.sven, "change", these([Change.make("person", new_id()?, [to("given", "Nea"), to("email", "news@letters.test"), to("known_as", worded_list("customer"))])]))?
+            let _ = tried(
+                box.sven,
+                "change",
+                these_changes([Change.make("person", new_id(), [to("given", "Nea"), to("email", "news@letters.test"), to("known_as", worded_list("customer"))])])
+            )?
             let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: picks })?
             let models = asked_out("/run/@cf")
             let _ = worked_off()?
             assert stands()? == "a1 done Label_9, a2 done Label_9, a3 done Label_1"
             // The model was not asked again, and what was chosen by hand stays in the inbox.
-            assert asked_out("/run/@cf") == models && Db.ask(sql"SELECT string_agg(coalesce(held, '') || source, ' ' ORDER BY message) FROM sorted")? == "starredinbox knowninbox correction"
-            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a9", labels: .Some(["none"]) }] }).starts_with("invalid:")
+            assert asked_out("/run/@cf") == models && Db.ask(sql"""
+                SELECT group_concat(coalesce(held, '') || source, ' ' ORDER BY message) FROM sorted
+                """)? == "starredinbox knowninbox correction"
+            assert refusal(
+                box.sven, "sort.mail",
+                scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a9", labels: .Some(["none"]) }] }
+            ).starts_with("invalid:")
             // Other labels are held against what was found, without asking Gmail or the model.
             let before = Posted.posted().len()
-            let again = tried(box.sven, "sort.decide", scope.sorting.DecideAgain { mails: std.json.decode("[${at(seen, "mails.0.evidence")}]")?, labels: [scope.sorting.Label { key: "mine", name: "Mine", on: true, leaves: false, asks: "Offers" }] })?
+            let again = tried(
+                box.sven,
+                "sort.decide",
+                scope.sorting.DecideAgain {
+                    mails: std.json.decode("[${at(seen, "mails.0.evidence")}]")?,
+                    labels: [
+                        scope.sorting.Label { key: "mine", name: "Mine", on: true, leaves: false, asks: "Offers" },
+                    ],
+                }
+            )?
             assert at(again, "mails.0.unasked.*") == "mine" && Posted.posted().len() == before
             Posted.answers("/run/@cf/cloudflare/clef", 200, r#"{"result":{"answers":{"label0":{"noul":0.93}}}}"#)
-            let told = tried(box.sven, "sort.decide", scope.sorting.DecideAgain { ask: true, mails: std.json.decode("[${at(seen, "mails.0.evidence")}]")?, labels: [scope.sorting.Label { key: "mine", name: "Mine", on: true, leaves: false, asks: "Offers" }] })?
+            let told = tried(
+                box.sven,
+                "sort.decide",
+                scope.sorting.DecideAgain {
+                    ask: true, mails: std.json.decode("[${at(seen, "mails.0.evidence")}]")?,
+                    labels: [
+                        scope.sorting.Label { key: "mine", name: "Mine", on: true, leaves: false, asks: "Offers" },
+                    ],
+                }
+            )?
             assert at(told, "mails.0.verdict.labels.*") == "mine" && at(told, "mails.0.unasked") == "[]"
         }
     }
@@ -284,46 +382,185 @@ test "a preview changes nothing, and what would leave the inbox is looked at onc
 
 test "labels hold together, and a new name is given to the label in Gmail too" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let of = label_called(box.sven, "kunder")?
-            let make = Change.make("label", new_id()?, [to("member", box.sven.member), to("key", "boats"), to("name", "Boats"), to("on", true)])
-            for (change, why) in [(Change.to("label", of, [to("name", "LETTERS")]), "different name"), (Change.to("label", of, [to("name", "a/b")]), "without slashes"), (Change.to("label", of, [to("leaves", true)]), "exact rule"), (make, "Say what belongs under Boats")] { std.test.assert_msg(refusal(box.sven, "change", these([change.clone()])).contains(why), why) }
-            assert refusal(box.sven, "change", these([Change { kind: "label", fits: .Some(std.json.decode(r#"{"field":"on","is":true}"#)?), set: .Some(std.json.decode(r#"{"on":false}"#)?) }])).contains("at least one label")
+            let make = Change.make(
+                "label", new_id(),
+                [to("member", box.sven.member), to("key", "boats"), to("name", "Boats"), to("on", true)]
+            )
+            for (change, why) in [
+                (Change.to("label", of, [to("name", "LETTERS")]), "different name"),
+                (Change.to("label", of, [to("name", "a/b")]), "without slashes"),
+                (Change.to("label", of, [to("leaves", true)]), "exact rule"), (make, "Say what belongs under Boats"),
+            ] {
+                std.test.assert_msg(refusal(box.sven, "change", these_changes([change.clone()])).contains(why), why)
+            }
+            assert refusal(
+                box.sven,
+                "change",
+                these_changes([Change { kind: "label", fits: .Some(std.json.decode(r#"{"field":"on","is":true}"#)?), set: .Some(std.json.decode(r#"{"on":false}"#)?) }])
+            ).contains("at least one label")
             let _ = as_scope([Change.to("label", of, [to("gmail", "Label_1"), to("called", "kunder")])])?
-            let _ = tried(box.sven, "change", these([Change.to("label", of, [to("name", "Customers")])]))?
-            assert worked_off()? == 1 && asked_out("PATCH https://gmail.googleapis.com/gmail/v1/users/me/labels/Label_1 {\"name\":\"Customers\"}") == 1 && Db.ask(sql"SELECT called FROM label WHERE id = $of")? == "Customers"
+            let _ = tried(box.sven, "change", these_changes([Change.to("label", of, [to("name", "Customers")])]))?
+            assert worked_off()? == 1
+                && asked_out(
+                    "PATCH https://gmail.googleapis.com/gmail/v1/users/me/labels/Label_1 {\"name\":\"Customers\"}"
+                ) == 1
+                && Db.ask(sql"SELECT called FROM label WHERE id = $of")? == "Customers"
             // Without the right to change labels nothing is sorted, and it says what is missing.
             let _ = as_scope([Change.to("connection", box.connection, [to("changes", false)])])?
-            assert refusal(box.sven, "sort.on", Nothing {}) == "forbidden: Google has only let Scope read your mail. Let it change labels too."
+            assert refusal(
+                box.sven, "sort.on", Nothing {}
+            ) == "forbidden: Google has only let Scope read your mail. Let it change labels too."
         }
     }
 }
 
-priv fn label_called(by: Actor, key: str) -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"SELECT id FROM label WHERE member = ${by.member} AND key = $key")?)? }
+priv fn label_called(by: Actor, key: str) -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"""
+    SELECT r.uid FROM label l JOIN record r ON r.id = l.id WHERE l.member = ${it(by.member)} AND l.key = $key
+    """)?)? }
 
 /// Mail that has been sorted for months.
-priv fn sorted_for_months(member: str, many: u64) needs { Db } fails { Refusal } {
-    Db.say("""
-        SET session_replication_role = replica; CREATE TEMP TABLE s AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, $many) i; INSERT INTO record SELECT id, 'sorted' FROM s;
-        INSERT INTO sorted (id, made_at, member, message, state, added, "left") SELECT id, now() - i * interval '1 minute', '$member', to_hex(i), 'done', '{Label_9}', true FROM s;
-        DROP TABLE s; RESET session_replication_role; ANALYZE
-        """)?
+priv fn sorted_for_months(member: Option<Id>, many: u64) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.make("sorted", new_id(), [
+        to("member", member), to("message", "${1_000 + i}"), to("state", "done"), to("added", worded_list("Label_9")),
+        to("left", true), to("sender", "Kim"), to("subject", "Nr $i"),
+    ]) for i in 0..many])?
 }
 
 test "whoever has had mail sorted for months can undo all of it, and disconnect" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
-            sorted_for_months(Db.ask(sql"SELECT member FROM connection")?, 1_200)?
+            sorted_for_months(box.sven.member, 1_200)?
             // The old program did not say of each which labels it got.
-            Posted.answers("messages?maxResults=200", 200, r#"{"messages":[{"id":"1"},{"id":"zz"}]}"#)
-            assert at(tried(box.sven, "sort.list", Nothing {})?, "done") == r#"[{"message":"1","keys":[]}]"#
-            assert std.json.encode(tried(box.sven, "sort.undo", scope.sorting.UndoSorting {})?) == r#"{"touched":1200}"# && count(sql"SELECT FROM sorted WHERE state = 'undoing'")? == "1200"
+            Posted.answers("messages?maxResults=200", 200, r#"{"messages":[{"id":"1000"},{"id":"zz"}]}"#)
+            assert at(tried(box.sven, "sort.list", Nothing {})?, "done") == r#"[{"message":"1000","keys":[]}]"#
+            assert std.json.encode(tried(box.sven, "sort.undo", scope.sorting.UndoSorting {})?) == r#"{"touched":1200}"#
+                && count(sql"SELECT 1 FROM sorted WHERE state = 'undoing'")? == "1200"
             let _ = tried(box.sven, "gmail.disconnect", scope.gmail.Disconnect { connection: box.connection })?
-            assert count(sql"SELECT FROM label")? == "0"
+            assert count(sql"SELECT 1 FROM label")? == "0"
             let _ = worked_off()?
-            assert count(sql"SELECT FROM sorted")? == "0"
+            assert count(sql"SELECT 1 FROM sorted")? == "0"
+        }
+    }
+}
+
+/// Google has a topic of the company's, and tells of new mail for a week from now.
+priv fn gmail_tells() needs { Db, Vault, Outside, Posted } fails { Refusal } {
+    let _ = as_scope([
+        Change.to(
+            "setting", id_of("setting:gmail.topic"),
+            [to("value", "projects/boats/topics/mail"), to("secret", GMAIL_WORD)]
+        ),
+    ])?
+    let until = seconds_of(moment_after(Db.now(), "7 days")) * 1_000
+    Posted.answers("/watch", 200, "{\"historyId\":\"100\",\"expiration\":\"$until\"}")
+}
+priv const GMAIL_WORD: str = "a-word-that-nobody-guesses"
+
+/// Gmail calls, and is told so with a status.
+priv fn gmail_calls(place: u64, account: str = "sven@example.test", word: str = GMAIL_WORD) -> u16
+    needs { Db, Vault, Outside, std.Log } fails { Refusal }
+{
+    let news = std.enc.base64_str(std.bytes.of_str("{\"emailAddress\":\"$account\",\"historyId\":$place}"), .Standard)
+    let body = std.bytes.of_str("{\"message\":{\"data\":\"$news\",\"messageId\":\"1\"},\"subscription\":\"s\"}")
+    let visit = Errand.Visit {
+        does: "sort.hear", method: "POST", names: [word.clone()], query: "", head: "Host: x\r\n", body,
+    }
+    let book = working_book()?
+    as_a_call({ => Result<u16, Refusal>.Ok(run(book, visit).status) })?
+}
+
+test "Gmail tells of new mail itself, and then nobody looks, but once a night and when something went wrong" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (box, looks) = (a_sorted_mailbox()?, sql"SELECT 1 FROM job WHERE does = 'sort.read'")
+            gmail_tells()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            assert mailbox()? == "on 100 0" && asked_out("/watch {\"topicName\":\"projects/boats/topics/mail\"") == 1
+                && count(looks)? == "0"
+            let told = asking("connection", r#"{"fields":["told_until","place"]}"#)
+            assert at(
+                tried(box.sven, "find", told)?, "rows.0.told_until"
+            ).starts_with(moment_after(Db.now(), "7 days")[..10])
+                && at(tried(box.sven, "find", told)?, "rows.0.place") == "100"
+            in_gmail("a1")
+            arrived(["a1"], "110")
+            assert gmail_calls(110)? == 204
+            let _ = worked_off()?
+            assert stands()? == "a1 done Label_9 left" && mailbox()? == "on 110 0" && count(looks)? == "0"
+            // A page that shows how far it has come rests on that alone, and no inbox does.
+            assert at(tried(box.sven, "find", told)?, "rests.*").contains("sorting_place")
+            assert !inbox_of(box.sven)?.rests.contains("sorting_place")
+            // What we have changed there ourselves is told as well. It is no new mail, and nothing is written for it.
+            arrived([], "112")
+            let (before, asked) = (Db.writes(), asked_out("/history?"))
+            assert gmail_calls(112)? == 204 && Db.writes() == before && asked_out("/history?") == asked + 1
+            // Nor is what we know already, what is about somebody else, or what comes without the word.
+            assert gmail_calls(110)? == 204 && gmail_calls(113, "kim@example.test")? == 204
+                && gmail_calls(113, "sven@example.test", "a-word-that-somebody-guessed")? == 404
+            assert Db.writes() == before && asked_out("/history?") == asked + 1
+            // When it does not go well there is another look in a while, and until then nobody has to be told.
+            Posted.answers("/history?", 503, "")
+            assert gmail_calls(120)? == 204 && gmail_calls(121)? == 204 && mailbox()? == "on 110 1"
+                && asked_out("/history?") == asked + 2 && count(looks)? == "1"
+            in_gmail("a2")
+            arrived(["a2"], "121")
+            next_look()?
+            assert stands()? == "a1 done Label_9 left, a2 done Label_9 left" && mailbox()? == "on 121 0"
+                && count(looks)? == "0"
+            // The watch ends after a week, and is asked for again some days before.
+            let _ = tried_inside("sort.night")?
+            let _ = worked_off()?
+            assert asked_out("/watch") == 1
+            let _ = Db.ask(sql"UPDATE sorting_place SET watched_until = ${moment_after(Db.now(), "2 days")}")?
+            let _ = tried_inside("sort.night")?
+            let _ = worked_off()?
+            assert asked_out("/watch") == 2 && count(looks)? == "0"
+        }
+    }
+}
+
+test "of the latest five hundred it is remembered who wrote and about what, and all can be undone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            sorted_for_months(box.sven.member, 720)?
+            let known = sql"SELECT 1 FROM sorted WHERE sender IS NOT NULL AND subject IS NOT NULL"
+            for _ in 0..2 {
+                let _ = tried_inside("sort.night")?
+                assert count(known)? == "500"
+                    && Db.ask(sql"SELECT min(message) FROM sorted WHERE sender IS NOT NULL")? == "1220"
+            }
+            assert at(
+                tried(box.sven, "sort.history", scope.sorting.AskHistory { limit: .Some(1) })?, "undoable"
+            ) == "720"
+        }
+    }
+}
+
+test "an agent that was let in with less than its colleague does not learn from a preview who is a customer" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = as_scope([
+                Change.make(
+                    "person", new_id(), [to("email", "news@letters.test"), to("known_as", worded_list("customer"))]
+                ),
+                Change.make("role", new_id(), [to("name", "c_mail"), to("words", "Mail alone")]),
+                Change.make(
+                    "rights", new_id(),
+                    [to("role", "c_mail"), to("kind", "sort.preview"), to("may", worded_list("do"))]
+                ),
+            ])?
+            in_gmail("a1")
+            let ask = scope.sorting.Preview { ids: ["a1"], own: ["sven@example.test"], labels: [] }
+            let agent = Actor { via: .Some("Claude"), narrow: .Some("c_mail"), ..box.sven.clone() }
+            assert at(tried(box.sven, "sort.preview", ask)?, "mails.0.evidence.sender") == "customer"
+            assert at(tried(agent, "sort.preview", ask)?, "mails.0.evidence.sender") == "unknown"
         }
     }
 }

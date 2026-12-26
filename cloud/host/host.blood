@@ -1,0 +1,168 @@
+/// What Scope stands on. An object at Cloudflare has one layer for each of these and a server of one's own another, and nothing above knows
+/// which. The time, chance and the log are Blood's own services: `std.sys.Clock`, `std.sys.Random` and `std.Log`.
+namespace host
+
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// Two may not be alike. `said` names the columns.
+    Alike,
+    /// Something it links to is not there, or something links to it.
+    Link,
+    /// A CHECK. `said` is its name.
+    Rule,
+    /// Something is empty that may not be. `said` names the column.
+    Empty,
+    /// What a trigger says with `raise`.
+    Told,
+    /// More than the database takes: too many values, too long a text, no room left.
+    TooMuch,
+    /// The question itself is wrong.
+    Wrong,
+}
+
+/// Why the database would not do it. The statement that was refused has written nothing, and the call may go on.
+pub struct Refused { pub why: Why, pub said: str }
+
+/// What the program is woken for.
+pub struct Errand {
+    pub what: What,
+    /// What it said the first time, when it asked to have the same errand `Again`.
+    pub again: Option<Vec<u8>> = .None,
+}
+
+pub enum What {
+    /// Nobody asks anything yet: the program makes ready what it needs whoever will ask. There is no database, no setting and no world. For an object it
+    /// is done when the program is built, and every instance is born with what it left in its memory.
+    Ready,
+    /// Somebody asks. `head` is the first line and the headers, as HTTP/1.1 writes them.
+    Asked { head: str, body: Vec<u8> },
+    /// The moment has come that `Alarm` was set to.
+    Woken,
+    /// Whoever carries the program out has just begun, and this comes before anything else. So nothing is outside any more, and what was when the last one
+    /// ended never comes `Back`. Nobody else can say this: it would be untrue beside one that is at work.
+    Begun,
+    /// Something is to be done that reaches outside. There is no transaction and no `Database` here, and only here there is a `Web`.
+    Outside { job: Vec<u8> },
+    /// Somebody who has the word that Scope was put here with has it do something with their own hands, such as `["key", NAME, ROLE]`, and `comes` is what
+    /// they have given to it. The body of the answer is what it says to them, and the status 200 when it was done.
+    Commanded { words: Vec<str>, comes: str },
+    /// That is over. `got` is the body that it answered with, or nothing when it broke off and nobody knows how far it came. The program may also have
+    /// broken off as it went on with it in here, and then nothing stays of what it wrote.
+    Back { job: Vec<u8>, got: Option<Vec<u8>> },
+}
+
+/// Each errand is one transaction in the database, begun and ended around the program. It ends in one of these ways, and `Goes` when the program breaks off.
+pub enum End {
+    /// What it wrote stays.
+    Stays,
+    /// Nothing that it wrote stays: it was only a look, or was refused halfway.
+    Goes,
+    /// The same, and it is to be done once more from the beginning, knowing this.
+    Again(Vec<u8>),
+    /// What it wrote stays, and this comes `Back` at once, in a transaction of its own.
+    On(Vec<u8>),
+    /// What it wrote stays, and this has to be done outside before anybody is answered. Others are served meanwhile, and then the program is
+    /// woken with what came `Back`. All that it has to know then has to stand in the job.
+    Outside(Vec<u8>),
+    /// The same, but nobody else is served until this errand has ended: for a copy, whose pages have to be of one moment.
+    Alone(Vec<u8>),
+}
+
+/// `status`, `head` and `body` count only for an errand that ends here. One with 101 lets in a window that has asked to listen, and its body is the first
+/// that it hears.
+pub struct Answer { pub end: End = .Stays, pub status: u16 = 200, pub head: Vec<(str, str)> = [], pub body: Vec<u8> = [] }
+
+/// The database of the company. It answers before the next line runs, and nobody else writes before the errand has ended. Values stand as `?`.
+pub shareable service Database {
+    /// The first column of the first row as text. Nothing when there is no row or no value. The cheapest way to have many rows is
+    /// to have the database write them as one JSON text.
+    fn text(text: str, values: [sql.Val]) -> Option<str> fails { Refused };
+    fn rows(text: str, values: [sql.Val]) -> sql.Rows fails { Refused };
+    /// How many bytes all of it takes.
+    fn size() -> u64;
+    /// What a question reads, before it is asked: `table column view` for each, where the view is the one through which it is read, if any. In an object nobody can
+    /// say it, and there this is empty.
+    fn reads(_text: str) -> Vec<str> fails { Refused } { [] }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Digest { Sha1, Sha256 }
+
+/// How many bytes it gives.
+pub fn Digest.size(how: Digest) -> u64 { if how is .Sha256 { 32 } else { 20 } }
+
+/// What others have checked: OpenSSL there, and what Node calls `crypto` here.
+pub shareable service Crypto {
+    fn digest(how: Digest, data: [u8]) -> Vec<u8>;
+    fn hmac(how: Digest, key: [u8], data: [u8]) -> Vec<u8>;
+    /// AES-256-GCM: the sealed text with its tag of 16 bytes behind it. `at` only has to be the same again when it is opened.
+    fn seal(key: [u8], nonce: [u8], at: [u8], data: [u8]) -> Vec<u8>;
+    /// Nothing when somebody has touched the text or its place.
+    fn unseal(key: [u8], nonce: [u8], at: [u8], sealed: [u8]) -> Option<Vec<u8>>;
+}
+
+/// The one time at which somebody wakes the program, if nobody comes before. What is set last holds.
+pub shareable service Alarm {
+    /// In milliseconds since 1970.
+    fn at(moment: i64);
+    fn never();
+}
+
+/// What the program knows from one errand to the next, for as long as it is the same program: the number of a box of its own, or 0.
+pub shareable service Kept {
+    fn kept() -> u64;
+    fn keep(box: u64);
+}
+
+/// What was set when Scope was put here, such as `SCOPE_ADDRESS`. Nothing when it was not, or is empty.
+pub shareable service Settings { fn setting(name: str) -> Option<str>; }
+
+/// What a window hears of `what` that may hear these `words`: those that stand there, each once. Of `mark.brief:WHO` it hears `mark.brief`, if it may hear
+/// `mark:WHO`: what follows a colon is for the comparison alone, and what follows a full stop is not compared.
+pub fn heard_by(words: str, what: str) -> str {
+    let (may, out): (Vec<str>, Vec<str>) = (words.split(" "), [])
+    for one in what.split(" ") {
+        let name = one.split(":")[0].clone()
+        let asked = "${name.split(".")[0]}${one[name.len()..]}"
+        if may.contains(asked) && !out.contains(name) { out.push(name) }
+    }
+    std.text.join(out, " ")
+}
+
+/// The windows that are open.
+pub shareable service Windows {
+    /// Tells each of them those of these words that it may hear, as `heard_by` says. The answer that let it in had them in a line of its head, `x-scope-hears`, which
+    /// stays here. It goes out when the errand has ended and what it wrote stays.
+    fn tell(what: str);
+    /// Hangs up on all of them, with `bye` as the last word. Each comes again by itself and is asked again who it is, so somebody who may not listen any more is out.
+    fn hang_up();
+}
+
+/// One question to a server on the web.
+pub struct Request {
+    pub method: str, pub url: str, pub head: Vec<(str, str)>, pub body: Vec<u8>, pub seconds: u64,
+    /// How many bytes the body of the answer may have. All of it has to lie in the program's memory, which is 64 MB in an object.
+    pub most: u64 = 33_554_432,
+    /// Whether somebody else has said where to ask, so that the question must not find its way to what only the machine itself can reach.
+    pub stranger: bool = false,
+}
+pub struct Response {
+    pub status: u16, pub head: Vec<(str, str)>, pub body: Vec<u8>,
+    /// Not when there was more than was asked for. Then nothing of the body is here, and the rest is what the other server said.
+    pub whole: bool = true,
+}
+
+/// How far a question came that got no whole answer.
+@derive(Copy, Eq, Show)
+pub enum Lost {
+    /// Surely nothing has happened.
+    Before,
+    /// Nobody knows.
+    Unsure,
+}
+
+/// Other servers. A program that waits for one stands still in the middle of its work while others are served.
+pub shareable service Web {
+    fn ask(request: Request) -> Response fails { Lost };
+    fn rest(milliseconds: u64);
+}

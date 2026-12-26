@@ -8,7 +8,7 @@ import { MailPanel, useOneAtATime } from '~/areas/mail/MailPanel';
 import { word } from '~/areas/word';
 
 const sources = async (list: Id) => {
-  const [lists, views] = await Promise.all([
+  const [lists, views, { answer: following }] = await Promise.all([
     scope.find('list', { fields: ['name', 'view'], where: { field: 'id', is: list } }),
     scope.find('view', {
       fields: ['name', 'owner'],
@@ -16,10 +16,18 @@ const sources = async (list: Id) => {
       order: ['name'],
       limit: 2000,
     }),
+    scope.act('list.follows', {}),
   ]);
 
-  return { list: lists.rows[0], views: views.rows, rests: [...lists.rests, ...views.rests] };
+  return {
+    list: lists.rows[0],
+    follows: following.lists.includes(list),
+    views: views.rows,
+    rests: [...lists.rests, ...views.rests],
+  };
 };
+
+const CLOSED = 'closed';
 
 /** Beside a mailing list: whether its people are picked by hand, or are whoever a view of people shows. */
 export default function Source() {
@@ -32,7 +40,10 @@ export default function Source() {
   const [isSaved, setIsSaved] = useState(false);
 
   const now = answer?.list?.view ?? null;
-  const picked = chosen ?? now?.id ?? '';
+  // A colleague's own view is closed to everybody else, and the list follows it all the same.
+  const isClosed = answer?.follows === true && now === null;
+  const was = isClosed ? CLOSED : (now?.id ?? '');
+  const picked = chosen ?? was;
   const byHand = t`Picked by hand`;
   const isGone =
     picked !== '' && answer?.views.every((view) => view.id !== picked);
@@ -85,20 +96,23 @@ export default function Source() {
             </select>
           </label>
           <p>
-            {t`Now:`} {now ? (now.name
+            {t`Now:`}{' '}
+            {now?.name
               ? word(now.name)
-              : t`A view that you cannot see`) : byHand}
+              : now || isClosed
+                ? t`A view that you cannot see`
+                : byHand}
           </p>
           <div className="actions">
             <button
               type="button"
               className="primary"
-              disabled={busy || isGone || picked === (now?.id ?? '')}
+              disabled={busy || isGone || picked === was}
               onClick={() => void save()}
             >{t`Save`}</button>
             <button
               type="button"
-              disabled={busy || picked !== (now?.id ?? '')}
+              disabled={busy || picked !== was}
               onClick={() => void look()}
             >{t`Count them now`}</button>
           </div>

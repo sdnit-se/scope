@@ -1,0 +1,58 @@
+namespace scope
+
+test "a word is the same however it is written" {
+    for (said, kept) in [
+        ("Åsa  Öberg", " asa oberg "), ("  A\u{30a}SA!", " asa "), ("", ""), ("%+", ""), ("Þór Großmann", " thor grossmann "), ("Sigurður Łukasz Đorđe Kjær Bjørn", " sigurdur lukasz dorde kjar bjorn "), ("ŒUVRE œuvre ĳs ﬁn", " oeuvre oeuvre ijs fin "),
+        ("070-123 45", " 070 123 45 "), ("asa.lund@fjord.example", " asa lund fjord example "), ("O'Brien & Co", " o brien co "), ("Fjord\u{ad}byn", " fjordbyn "), ("Йожеф Ёлка ΆΓΙΟΣ 王明", " иожеф елка αγιοσ 王明 "), ("𝗔𝗻𝗻𝗮 Ａｎｎａ ²", " anna anna 2 "), ("Ənvər", " anvar "), ("5€ → 😀", " 5 "),
+    ] { std.test.assert_msg(plain(said) == kept, "$said is${plain(said)}") }
+}
+
+/// The forms of each word, with a stroke between two and a comma between words, and what is needed all together in brackets.
+priv fn forms(words: str) -> str { std.text.join(["${std.text.join(one.forms, "|")}${if one.apart.is_empty() { "" } else { "(${std.text.join(one.apart, " ")})" }}" for one in meant_by(words, "SE")], ",") }
+
+test "a word may be meant in several ways, and a number in groups is one word" {
+    for (said, meant) in [
+        ("Åsa öb", "asa,ob"), ("asa ASA", "asa"), ("", ""), ("%", ""), ("0701", "0701|46701"), ("701", "701|46701"), ("4567", "4567|464567|e7654"), ("45 67", "4567|464567|e7654(45 67)"), ("asa 4567", "asa,4567|464567|e7654"),
+        ("+46 (0)70 12", "4607012|467012|464607012|e2107064(46 0 70 12)"), ("2024 20", "202420|46202420|e024202(2024 20)"), ("070-123 45 67", "0701234567|46701234567(070 123 45 67)"),
+    ] { std.test.assert_msg(forms(said) == meant, "$said is ${forms(said)}") }
+}
+
+priv fn heard(word: str) -> str {
+    let out: Vec<u8> = []
+    sounded(word, mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+test "names that sound alike are heard as one" {
+    for (one, other) in [("carlsson", "karlsson"), ("lindqvist", "lindkvist"), ("lindquist", "lindqvist"), ("sophia", "sofia"), ("christina", "kristina"), ("thomas", "tomas"), ("mattsson", "matsson"), ("wikstrom", "vikstrom"), ("claes", "klas"), ("ericsson", "eriksson"), ("jacob", "jakob"), ("haakan", "hakan"), ("goeran", "goran"), ("alexander", "aleksander")] {
+        std.test.assert_msg(heard(one) == heard(other), "$one is heard as ${heard(one)} and $other as ${heard(other)}")
+        // No letter is heard that the quick look at what is written does not count with.
+        let (all, letters): (Vec<u64>, u64) = (heard_letters(), 0)
+        for c in std.bytes.of_str(one) { letters |= all[c.to_u64()] }
+        assert letters_in(std.bytes.of_str(heard(one))) & ~letters == 0
+    }
+    assert heard("lind") != heard("lund")
+}
+
+test "a slip is counted once, and what is still to be written is told" {
+    let rows = new_rows()
+    let all: Vec<(str, str, u64, (u64, u64))> = [
+        ("anderson", "anderson", 2, (0, 0)), ("ander", "anderson", 1, (0, 3)), ("andreson", "anderson", 2, (1, 0)), ("andrson", "anderson", 2, (1, 0)), ("anderrson", "anderson", 2, (1, 0)), ("anderdon", "anderson", 2, (1, 0)), ("nadersno", "anderson", 2, (2, 0)),
+        ("lund", "lind", 1, (1, 0)), ("berg", "erg", 1, (1, 0)), ("a", "b", 1, (1, 0)), ("volvooo", "volvo", 1, (2, 0)),
+    ]
+    for (written, word, most, says) in all { std.test.assert_msg(slips_to(std.bytes.of_str(written), std.bytes.of_str(word), most, mut rows) == says, "$written to $word") }
+}
+
+test "slips are as many as by the long way round" (seed: u64, mut t: std.Tape) {
+    let rows = new_rows()
+    for _ in 0u64..60 {
+        let (written, word): (Vec<u8>, Vec<u8>) = ([], [])
+        for _ in 0u64..1 + t.pick(9) { written.push(97 + t.pick(4).to_u8()) }
+        for _ in 0u64..1 + t.pick(12) { word.push(97 + t.pick(4).to_u8()) }
+        for most in [1u64, 2] {
+            let least = most + 1
+            for n in 0..=word.len() { if std.text.damerau_levenshtein(std.text.from_utf8_lossy(written), std.text.from_utf8_lossy(word.view_of()[..n]), most) is .Some(d) { least = std.num.min(least, d) } }
+            assert slips_to(written, word, most, mut rows).0 == least
+        }
+    }
+}

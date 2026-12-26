@@ -2,143 +2,241 @@ namespace scope
 
 priv const RESEND_WORD: str = "whsec_c2VjcmV0"
 
+/// Fills in a setting, also one of an area that is not there.
+priv fn filled<T: std.Json>(name: str, field: str, value: T) -> Change needs { Db, Vault } fails { Refusal } {
+    let id = id_of("setting:$name")
+    let there = !Db.ask(sql"SELECT 1 FROM setting_all WHERE id = $id")?.is_empty()
+    if there {
+        Change.to("setting", id, [to(field, value)])
+    } else {
+        Change.make("setting", id, [to("name", name), to(field, value)])
+    }
+}
+
 /// A shared mailbox, with everything that mail in and out needs.
 priv fn shared_mailbox() -> Id needs { Db, Vault, Outside } fails { Refusal } {
-    let mailbox = new_id()?
+    let mailbox = new_id()
     let senders: Vec<str> = ["Boats <hello@boats.test>", "boats.test"]
     let _ = as_scope([
-        Change.to("setting", id_of("setting:resend"), [to("secret", "re_example")]), Change.to("setting", id_of("setting:delivery.key"), [to("secret", RESEND_WORD)]),
-        Change.to("setting", id_of("setting:mail"), [to("value", "smtps://u@mail.example.test:465"), to("secret", "hush")]), Change.to("setting", id_of("setting:mail.from"), [to("value", "hello@boats.test")]),
-        Change.to("setting", id_of("setting:mail.senders"), [to("value", senders)]), Change.to("setting", id_of("setting:mailings.domains"), [to("value", worded_list("boats.test example.test"))]),
-        Change.make("mailbox", mailbox, [to("name", "Info"), to("address", "info@boats.test"), to("forwards_to", "ch_0123456789ab@in.example.test")]),
+        filled("resend", "secret", "re_example")?, filled("delivery.key", "secret", RESEND_WORD)?,
+        Change.to(
+            "setting", id_of("setting:mail"), [to("value", AMAZONS_DOOR), to("secret", AMAZONS_SECRET)]
+        ),
+        filled("mail.from", "value", "hello@boats.test")?, filled("mail.senders", "value", senders)?,
+        filled("mailings.domains", "value", worded_list("boats.test example.test"))?,
+        Change.make("mailbox", mailbox, [
+            to("name", "Info"), to("address", "info@boats.test"), to("forwards_to", "ch_0123456789ab@in.example.test"),
+        ]),
     ])?
     mailbox
 }
 
 /// Resend tells of a mail, signed as it signs, and gives the status of the answer.
-priv fn mail_told(mail: str, to: str = "ch_0123456789ab@in.example.test", word: str = RESEND_WORD, late: i64 = 0) -> u64 needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
-    let at = Db.ask(sql"SELECT floor(extract(epoch FROM now()))::bigint + $late")?
-    let body = "{\"type\":\"email.received\",\"created_at\":\"2026-12-24T10:00:00Z\",\"data\":{\"email_id\":\"$mail\",\"received_for\":[\"$to\"],\"to\":[\"info@boats.test\",null],\"subject\":\"x\"}}"
+priv fn mail_told(mail: str, to: str = "ch_0123456789ab@in.example.test", word: str = RESEND_WORD, late: i64 = 0) -> u16
+    needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal }
+{
+    let at = seconds_of(Db.now()) + late
+    let whom = "\"received_for\":[\"$to\"],\"to\":[\"info@boats.test\",null]"
+    let data = "{\"email_id\":\"$mail\",$whom,\"subject\":\"x\"}"
+    let body = "{\"type\":\"email.received\",\"created_at\":\"2026-12-24T10:00:00Z\",\"data\":$data}"
     let key = std.enc.base64_decode_vec(word.strip_prefix("whsec_") ?? "", .Standard) ?? []
     let mark = std.enc.base64_str(Vault.hmac(.Sha256, key, std.bytes.of_str("msg_$mail.$at.$body")), .Standard)
-    let head = "Host: crm.example.test\r\nsvix-id: msg_$mail\r\nsvix-timestamp: $at\r\nsvix-signature: v1,AAAA v1,$mark\r\n"
-    run(working_book()?, .Visit { does: "delivery.take", method: "POST", names: [], query: "", head, body: std.bytes.of_str(body) }).status.to_u64()
+    let heads = "svix-id: msg_$mail\nsvix-timestamp: $at\nsvix-signature: v1,AAAA v1,$mark\n"
+    door_says("POST /webhooks/messaging/resend", heads, body)?
 }
 
 @derive(std.Json)
 priv struct AtResend { raw: str, to: Vec<str> }
 
 /// Resend has a mail for the shared mailbox, written as mail is, and gives what it knows it by.
-priv fn at_resend(source: str) -> str needs { Posted } fails { Refusal } { at(Posted.told("POST /resend/arrive", std.json.encode(AtResend { raw: source.clone(), to: ["ch_0123456789ab@in.example.test"] }))?, "email_id") }
+priv fn at_resend(source: str) -> str needs { Posted } fails { Refusal } {
+    let whom: Vec<str> = ["ch_0123456789ab@in.example.test"]
+    at(Posted.told("POST /resend/arrive", std.json.encode(AtResend { raw: source.clone(), to: whom }))?, "email_id")
+}
 
 /// A mail comes to the shared mailbox and is fetched.
-priv fn arrives(source: str) -> str needs { Db, Vault, Outside, Posted, std.Log, std.sys.Clock, std.test.Asserts } fails { Refusal } {
+priv fn arrives(source: str) -> str
+    needs { Db, Vault, Outside, Posted, std.Log, std.sys.Clock, std.test.Asserts } fails { Refusal }
+{
     let mail = at_resend(source)?
     assert mail_told(mail)? == 200
     let _ = worked_off()?
-    let trouble = Db.ask(sql"SELECT string_agg(trouble, ' ') FROM job WHERE does = 'mail.fetch'")?
+    let trouble = Db.ask(sql"SELECT group_concat(trouble, ' ') FROM job WHERE does = 'mail.fetch'")?
     std.test.assert_msg(trouble.is_empty(), trouble)
     mail
 }
 
 /// The date of a mail some minutes from now.
-priv fn mail_date(minutes: i64) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT to_char(now() AT TIME ZONE 'UTC' + make_interval(mins => $minutes::int), 'Dy, DD Mon YYYY HH24:MI:SS +0000')")? }
+priv fn mail_date(minutes: i64) -> str needs { Db } { letter_date(moment_after(Db.now(), "$minutes minutes")) }
 
-priv fn plain_mail(from: str, id: str, more: str, text: str, minutes: i64 = 0) -> str needs { Db } fails { Refusal } { "From: $from\r\nTo: info@boats.test\r\nSubject: The boat\r\nDate: ${mail_date(minutes)?}\r\nMessage-ID: <$id>\r\n$more\r\n$text\r\n" }
+priv fn plain_mail(from: str, id: str, more: str, text: str, minutes: i64 = 0) -> str needs { Db } {
+    let heads = "From: $from\r\nTo: info@boats.test\r\nSubject: The boat\r\nDate: ${mail_date(minutes)}\r\n"
+    "${heads}Message-ID: <$id>\r\n$more\r\n$text\r\n"
+}
+
+/// A mail as it stands on a page, with the ends of lines that mail has.
+priv fn as_mail(text: str) -> str { text.replace("\n", "\r\n") }
+
+/// All of a file as it lies where files lie.
+priv fn bytes_kept(name: str) -> str needs { Db, Outside } fails { Refusal } {
+    let of = Db.ask(sql"""
+        SELECT r.uid || ' ' || f.size FROM file f JOIN record r ON r.id = f.id WHERE f.name = $name
+        """)?.split(" ")
+    let out: Vec<u8> = []
+    for n in 0..parts_of(std.num.parse_u64(of[1]) ?? 0) { out.append_copy(Outside.part(uuid(of[0])?, n)?) }
+    std.text.from_utf8_lossy(out)
+}
 
 /// The conversations as somebody sees them.
-priv fn threads(by: Actor, fields: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { tried(by, "find", asking("thread", "{\"fields\":$fields,\"order\":[\"-latest\"]}"))? }
+priv fn threads(by: Actor, fields: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    tried(by, "find", asking("thread", "{\"fields\":$fields,\"order\":[\"-latest\"]}"))?
+}
 
 test "a mail stands once on a timeline that takes several pages, wherever it came between what else has happened" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-            let (sven, _, kim) = (hired("Sven", ["seller"])?, shared_mailbox()?, new_id()?)
-            let _ = tried(sven, "change", these([Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test")])]))?
-            for id in ["a1@kund.test", "a2@kund.test"] { let _ = arrives(plain_mail("Kim <kim@kund.test>", id, "", id)?)? }
-            Db.say("BEGIN; ALTER TABLE message DISABLE TRIGGER keep; UPDATE message SET made_at = now() - interval '25 minutes' WHERE body = 'a2@kund.test'; ALTER TABLE message ENABLE TRIGGER keep; COMMIT")?
-            Db.say("INSERT INTO change (at, kind, record, was, now) SELECT now() + make_interval(secs => i - 2000), 'person', '$kim', '{\"title\": \"a\"}', '{\"title\": \"b\"}' FROM generate_series(1, 2100) i")?
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, kim) = (hired("Sven", ["seller"])?, shared_mailbox()?, new_id())
+            let _ = tried(
+                sven, "change",
+                these_changes([Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test")])])
+            )?
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "First"))?
+            // Another comes in the middle of much else.
+            for n in 0..2_100 {
+                let title = if n % 2 == 0 { "a" } else { "b" }
+                let _ = tried(sven, "change", these_changes([Change.to("person", kim, [to("title", title)])]))?
+                if n == 1_000 { let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", "", "Second"))? }
+            }
             let (before, found): (Option<u64>, Vec<u64>) = (.None, [])
             loop {
-                let page: scope.activity.Happenings = decoded(std.json.encode(tried(sven, "timeline", scope.activity.Timeline { record: kim, before })?))?
+                let page: scope.activity.Happenings = decoded(std.json.encode(
+                    tried(sven, "timeline", scope.activity.Timeline { record: kim, before })?
+                ))?
                 found.push(page.entries.filter({ one => one.kind == "message" }).len())
                 before = page.more
                 if before.is_none() { break }
             }
-            std.test.assert_msg(found == [1, 1, 0], std.json.encode(found))
+            // The last thousand changes are newer than both.
+            std.test.assert_msg(found == [0, 1, 1], std.json.encode(found))
         }
     }
 }
 
 test "a mail to the shared address is told of, fetched and kept once, and stands on whoever wrote it" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
-            let (kim, kund, deal) = (new_id()?, new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([Change.make("company", kund, [to("name", "Kund")]), Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test"), to("company", kund)]), Change.make("deal", deal, [to("name", "Boats"), to("contact", kim)])]))?
+            let (kim, kund, deal) = (new_id(), new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("company", kund, [to("name", "Kund")]),
+                    Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test"), to("company", kund)]),
+                    Change.make("deal", deal, [to("name", "Boats"), to("contact", kim)]),
+                ])
+            )?
             // Google writes itself as the sender of what goes through a group.
-            let first = arrives(plain_mail("\"'Kim Lund' via Info\" <info@boats.test>", "a1@kund.test", "Reply-To: Kim Lund <kim@kund.test>\r\nCc: Bo <bo@kund.test>, sven@example.test\r\n", "Is the boat ready?\r\n\r\nOn Monday Sven wrote:\r\n> On Friday.")?)?
+            let first = arrives(plain_mail(
+                "\"'Kim Lund' via Info\" <info@boats.test>", "a1@kund.test",
+                "Reply-To: Kim Lund <kim@kund.test>\r\nCc: Bo <bo@kund.test>, sven@example.test\r\n",
+                "Is the boat ready?\r\n\r\nOn Monday Sven wrote:\r\n> On Friday."
+            ))?
             let list = threads(sven, r#"["subject","state","who","address","person","words","mailbox"]"#)?
-            assert at(list, "rows.*.state") == "needs_reply" && at(list, "rows.0.who") == "Kim Lund" && at(list, "rows.0.address") == "kim@kund.test" && at(list, "rows.0.person.name") == "Kim" && at(list, "rows.0.subject") == "The boat" && at(list, "rows.0.words") == "Is the boat ready?"
-            let mail = tried(sven, "find", asking("message", r#"{"fields":["body","quoted","sender_name","others","direction"]}"#))?
-            assert at(mail, "rows.0.body") == "Is the boat ready?" && at(mail, "rows.0.quoted").contains("On Friday.") && at(mail, "rows.0.others.*.address") == "bo@kund.test" && at(mail, "rows.0.sender_name") == "Kim Lund"
-            assert at(tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.kind").split("|").len() == 3
+            assert at(list, "rows.*.state") == "needs_reply" && at(list, "rows.0.who") == "Kim Lund"
+                && at(list, "rows.0.address") == "kim@kund.test" && at(list, "rows.0.person.name") == "Kim"
+                && at(list, "rows.0.subject") == "The boat" && at(list, "rows.0.words") == "Is the boat ready?"
+            let mail = tried(
+                sven, "find", asking("message", r#"{"fields":["body","quoted","sender_name","others","direction"]}"#)
+            )?
+            assert at(mail, "rows.0.body") == "Is the boat ready?" && at(mail, "rows.0.quoted").contains("On Friday.")
+                && at(mail, "rows.0.others.*.address") == "bo@kund.test" && at(mail, "rows.0.sender_name") == "Kim Lund"
+            assert at(
+                tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.kind"
+            ).split("|").len() == 3
             // What has happened with her tells of the mail when it came, and not that something was linked.
-            assert at(tried(sven, "timeline", scope.activity.Timeline { record: kim })?, "entries.*.kind") == "message|person" && at(tried(sven, "timeline", scope.activity.Timeline { record: kim })?, "entries.0.name") == "The boat"
+            assert at(
+                tried(sven, "timeline", scope.activity.Timeline { record: kim })?, "entries.*.kind"
+            ) == "message|person"
+                && at(tried(sven, "timeline", scope.activity.Timeline { record: kim })?, "entries.0.name") == "The boat"
             // It counts as no activity.
             assert at(tried(sven, "find", asking("person", r#"{"fields":["latest"]}"#))?, "rows.0.latest") == "null"
             // Told of again, and once more under another name at Resend, it is the same mail.
             assert mail_told(first)? == 200 && worked_off()? == 0
-            let again = plain_mail("Kim <kim@kund.test>", "a0@kund.test", "", "Is the boat ready?", -9)?
+            let again = plain_mail("Kim <kim@kund.test>", "a0@kund.test", "", "Is the boat ready?", -9)
             for _ in 0u64..2 { let _ = arrives(again)? }
-            assert count(sql"SELECT FROM message")? == "2" && count(sql"SELECT FROM thread")? == "2"
+            assert count(sql"SELECT 1 FROM message")? == "2" && count(sql"SELECT 1 FROM thread")? == "2"
             // Her answer finds its conversation by what it answers, whatever its subject.
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "Hello?", 1)?.replace("Subject: The boat", "Subject: Other words"))?
-            assert count(sql"SELECT FROM thread")? == "2" && count(sql"SELECT FROM message")? == "3"
+            let more = plain_mail("Kim <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "Hello?", 1)
+            let _ = arrives(more.replace("Subject: The boat", "Subject: Other words"))?
+            assert count(sql"SELECT 1 FROM thread")? == "2" && count(sql"SELECT 1 FROM message")? == "3"
         }
     }
 }
 
 test "somebody whose program gives all mail the same id is heard each time" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = shared_mailbox()?
             for (n, text) in [(1i64, "One"), (2, "Two"), (3, "Three")] {
-                let source = plain_mail("Shop <shop@kund.test>", "order@kund.test", "", text, n)?
+                let source = plain_mail("Shop <shop@kund.test>", "order@kund.test", "", text, n)
                 for _ in 0u64..2 { let _ = arrives(source)? }
             }
-            assert Db.ask(sql"SELECT string_agg(body || ' ' || (message_id = 'order@kund.test'), ', ' ORDER BY at) FROM message")? == "One true, Two false, Three false" && count(sql"SELECT FROM thread")? == "3"
+            assert Db.ask(sql"""
+                SELECT group_concat(body || ' ' || (message_id = 'order@kund.test'), ', ' ORDER BY at) FROM message
+                """)? == "One 1, Two 0, Three 0" && count(sql"SELECT 1 FROM thread")? == "3"
         }
     }
 }
 
 test "a mail that is too large stands there with all but its files, and so does what comes when too much has come in a day" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
             let files = "Content-Type: multipart/mixed; boundary=b\r\n"
-            let body = "--b\r\n\r\nHere it is, Åsa\r\n--b\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=boat.zip\r\n\r\nPK\r\n--b--"
+            let body = as_mail("""
+                --b
+
+                Here it is, Åsa
+                --b
+                Content-Type: application/zip
+                Content-Disposition: attachment; filename=boat.zip
+
+                PK
+                --b--
+                """)
             Posted.answers("message.eml", 413, "")
-            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a1@kund.test", "${files}References: <a0@kund.test>\r\nCc: Bo <bo@kund.test>\r\n", body, -5)?)?
+            let _ = arrives(plain_mail(
+                "Kim Lund <kim@kund.test>", "a1@kund.test",
+                "${files}References: <a0@kund.test>\r\nCc: Bo <bo@kund.test>\r\n", body, -5
+            ))?
             let _ = Posted.told("DELETE /ways", "")?
             let all = r#"{"fields":["answer_name","subject","body","message_id","others","left_out"],"order":["-at"]}"#
             let one = tried(sven, "find", asking("message", all))?
-            assert at(one, "rows.0.answer_name") == "Kim Lund" && at(one, "rows.0.subject") == "The boat" && at(one, "rows.0.body") == "Here it is, Åsa" && at(one, "rows.0.message_id") == "a1@kund.test" && at(one, "rows.0.others.*.address") == "bo@kund.test" && at(one, "rows.0.left_out.*") == "boat.zip"
-            assert Db.ask(sql"SELECT refers[1] || ' ' || (at < now() - interval '4 minutes') FROM message")? == "a0@kund.test true" && count(sql"SELECT FROM file")? == "0"
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", files, body, -4)?)?
-            assert count(sql"SELECT FROM file")? == "2" && at(tried(sven, "find", asking("message", all))?, "rows.0.left_out") == "[]"
-            Db.say("SET session_replication_role = replica; UPDATE file SET size = 300000000 WHERE name = 'boat.zip'; RESET session_replication_role")?
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a3@kund.test", files, body, -3)?)?
-            let _ = arrives(plain_mail("Bo <bo@kund.test>", "b1@kund.test", files, body, -2)?)?
-            assert at(tried(sven, "find", asking("message", all))?, "rows.1.left_out.*") == "boat.zip" && count(sql"SELECT FROM file")? == "4"
+            assert at(one, "rows.0.answer_name") == "Kim Lund" && at(one, "rows.0.subject") == "The boat"
+                && at(one, "rows.0.body") == "Here it is, Åsa" && at(one, "rows.0.message_id") == "a1@kund.test"
+                && at(one, "rows.0.others.*.address") == "bo@kund.test" && at(one, "rows.0.left_out.*") == "boat.zip"
+            assert Db.ask(sql"SELECT refers ->> '$$[0]' FROM message")? == "a0@kund.test"
+                && count(sql"SELECT 1 FROM file")? == "0"
+            assert Db.ask(sql"SELECT at FROM message")? < moment_after(Db.now(), "-4 minutes")
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", files, body, -4))?
+            assert count(sql"SELECT 1 FROM file")? == "2"
+                && at(tried(sven, "find", asking("message", all))?, "rows.0.left_out") == "[]"
+            let _ = Db.ask(sql"UPDATE file_all SET size = 300000000 WHERE name = 'boat.zip'")?
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a3@kund.test", files, body, -3))?
+            let _ = arrives(plain_mail("Bo <bo@kund.test>", "b1@kund.test", files, body, -2))?
+            assert at(tried(sven, "find", asking("message", all))?, "rows.1.left_out.*") == "boat.zip"
+                && count(sql"SELECT 1 FROM file")? == "4"
         }
     }
 }
 
 test "nobody but Resend is heard, and nothing comes in for an address that is no shared mailbox" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let mailbox = shared_mailbox()?
-            assert mail_told("m1", "ch_0123456789ab@in.example.test", "whsec_b3RoZXI=")? == 401 && mail_told("../../domains")? < 300 && worked_off()? == 0
+            assert mail_told("m1", "ch_0123456789ab@in.example.test", "whsec_b3RoZXI=")? == 401
+                && mail_told("../../domains")? < 300 && worked_off()? == 0
             assert mail_told("m2", "other@in.example.test")? == 200 && worked_off()? == 1 && Posted.posted().is_empty()
             let _ = as_scope([Change { kind: "mailbox", id: .Some(mailbox), trash: .Some(true) }])?
             assert mail_told("m3")? == 200 && worked_off()? == 1 && Posted.posted().is_empty()
@@ -148,125 +246,268 @@ test "nobody but Resend is heard, and nothing comes in for an address that is no
 
 test "a mail that cannot be fetched is asked for again, and somebody hears when it never comes" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (_, olga) = (shared_mailbox()?, olga()?)
-            let mail = at_resend(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hello")?)?
+            let mail = at_resend(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hello"))?
             Posted.answers("/emails/receiving/", 503, "")
-            assert mail_told(mail)? == 200 && worked_off()? == 1 && count(sql"SELECT FROM message")? == "0"
+            assert mail_told(mail)? == 200 && worked_off()? == 1 && count(sql"SELECT 1 FROM message")? == "0"
             for _ in 0..5 { due_now()?; let _ = worked_off()? }
-            assert inbox_item(olga, "mail.fetch")?.about == "Resend answers 503 when it is asked for a mail."
+            assert at(tried(olga, "jobs", Nothing {})?, "jobs.*.why").contains(
+                "Resend answers 503 when it is asked for a mail."
+            )
             let _ = Posted.told("DELETE /ways", "")?
             due_now()?
-            assert worked_off()? == 1 && count(sql"SELECT FROM message")? == "1" && inbox_of(olga)?.items.is_empty()
+            assert worked_off()? == 1 && count(sql"SELECT 1 FROM message")? == "1"
+            assert !at(tried(olga, "jobs", Nothing {})?, "jobs.*.does").contains("mail.fetch")
         }
     }
 }
 
 test "files are kept, a mail without an id is known by its contents, and what a mail server calls spam lies in the trash" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
             let data = std.enc.base64_str("%PDF-1.7 a drawing", .Standard)
-            let source = "From: =?utf-8?Q?=C3=85sa?= <asa@fjall.test>\r\nTo: info@boats.test\r\nSubject: =?utf-8?B?UsOlc2Vnbw==?=\r\nDate: ${mail_date(0)?}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>See <b>this</b></p><script>alert(1)</script>\r\n--b\r\nContent-Type: application/pdf; name=\"drawing.pdf\"\r\nContent-Disposition: attachment; filename=\"drawing.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n$data\r\n--b\r\nContent-Type: message/rfc822; name=\"before.eml\"\r\nContent-Disposition: attachment; filename=\"before.eml\"\r\n\r\nSubject: Before\r\n\r\nHi\r\n--b--\r\n"
-            let _ = arrives(source)?
+            let source = as_mail("""
+                From: =?utf-8?Q?=C3=85sa?= <asa@fjall.test>
+                To: info@boats.test
+                Subject: =?utf-8?B?UsOlc2Vnbw==?=
+                Date: ${mail_date(0)}
+                MIME-Version: 1.0
+                Content-Type: multipart/mixed; boundary="b"
+
+                --b
+                Content-Type: text/html; charset=utf-8
+
+                <p>See <b>this</b></p><script>alert(1)</script>
+                --b
+                Content-Type: application/pdf; name="drawing.pdf"
+                Content-Disposition: attachment; filename="drawing.pdf"
+                Content-Transfer-Encoding: base64
+
+                $data
+                --b
+                Content-Type: message/rfc822; name="before.eml"
+                Content-Disposition: attachment; filename="before.eml"
+
+                Subject: Before
+
+                Hi
+                --b--
+
+                """)
+            let first = arrives(source)?
             let _ = arrives(source)?
             let mail = tried(sven, "find", asking("message", r#"{"fields":["body","message_id","subject"]}"#))?
             assert at(mail, "rows.*.subject") == "Råsegno" || at(mail, "rows.*.subject").starts_with("R")
             assert at(mail, "rows.0.message_id").starts_with("sha256:") && at(mail, "rows.0.body") == "See this"
-            assert at(tried(sven, "find", asking("file", r#"{"fields":["name","type"],"order":["name"]}"#))?, "rows.*.type") == "application/octet-stream|application/pdf|message/rfc822"
-            assert Db.ask(sql"SELECT convert_from(p.bytes, 'UTF8') FROM part p JOIN file f ON f.id = p.record WHERE f.name = 'drawing.pdf'")? == "%PDF-1.7 a drawing"
-            let _ = arrives(plain_mail("Cheap <cheap@pills.test>", "s1@pills.test", "X-Spam-Flag: YES\r\n", "Buy")?)?
-            assert at(threads(sven, r#"["who"]"#)?, "rows.*.who") == "Åsa" && count(sql"SELECT FROM thread WHERE trashed_at IS NOT NULL")? == "1"
+            assert at(
+                tried(sven, "find", asking("file", r#"{"fields":["name","type"],"order":["name"]}"#))?, "rows.*.type"
+            ) == "application/octet-stream|application/pdf|message/rfc822"
+            assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
+            // One who fetched it so slowly that somebody else has done so meanwhile takes nothing away.
+            let whom: Vec<str> = ["ch_0123456789ab@in.example.test"]
+            leave(sven, "mail.fetch", scope.mailbox.FetchMail { mail: first, to: whom }, "once more")?
+            let _ = worked_off()?
+            assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
+            // The mail itself is there as it came, but for what is kept beside it.
+            let original = bytes_kept(Db.ask(sql"SELECT name FROM file WHERE type = 'message/rfc822'")?)?
+            assert original.contains("alert(1)") && !original.contains(data)
+            let _ = arrives(plain_mail("Cheap <cheap@pills.test>", "s1@pills.test", "X-Spam-Flag: YES\r\n", "Buy"))?
+            assert at(threads(sven, r#"["who"]"#)?, "rows.*.who") == "Åsa"
+                && count(sql"SELECT 1 FROM thread_all WHERE trashed <> 0")? == "1"
         }
     }
 }
 
 test "somebody who is added later has what they wrote before, and a candidate's mail stands on nobody else" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hello")?)?
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hello"))?
             assert at(threads(sven, r#"["person"]"#)?, "rows.0.person") == "null"
-            let (kim, kund) = (new_id()?, new_id()?)
-            let _ = tried(sven, "change", these([Change.make("company", kund, [to("name", "Kund")]), Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test")])]))?
-            assert at(threads(sven, r#"["person"]"#)?, "rows.0.person.name") == "Kim" && at(tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.name") == "Kim"
-            let _ = tried(sven, "change", these([Change.to("person", kim, [to("company", kund)])]))?
-            assert at(tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.kind").contains("company")
+            let (kim, kund) = (new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("company", kund, [to("name", "Kund")]),
+                    Change.make("person", kim, [to("given", "Kim"), to("email", "kim@kund.test")]),
+                ])
+            )?
+            assert at(threads(sven, r#"["person"]"#)?, "rows.0.person.name") == "Kim"
+                && at(tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.name") == "Kim"
+            let _ = tried(sven, "change", these_changes([Change.to("person", kim, [to("company", kund)])]))?
+            assert at(
+                tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.kind"
+            ).contains("company")
             // What somebody has taken off stays off.
-            let _ = tried(sven, "change", these([Change { kind: "about", trash: .Some(true), fits: .Some(Where { field: .Some("made_at"), empty: .Some(false) }) }]))?
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", "References: <a1@kund.test>\r\n", "Again", 1)?)?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([Change {
+                    kind: "about", trash: .Some(true),
+                    fits: .Some(Where { field: .Some("made_at"), empty: .Some(false) }),
+                }])
+            )?
+            let _ = arrives(plain_mail(
+                "Kim <kim@kund.test>", "a2@kund.test", "References: <a1@kund.test>\r\n", "Again", 1
+            ))?
             assert at(tried(sven, "find", asking("about", "{}"))?, "rows.*.id") == ""
-            let _ = tried(sven, "change", these([Change.make("person", new_id()?, [to("given", "Rut"), to("email", "rut@kund.test"), to("company", kund), to("candidate", "hot_lead")])]))?
-            let _ = arrives(plain_mail("Rut <rut@kund.test>", "r1@kund.test", "", "I look for work")?)?
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("person", new_id(), [
+                        to("given", "Rut"), to("email", "rut@kund.test"), to("company", kund),
+                        to("candidate", "hot_lead"),
+                    ]),
+                ])
+            )?
+            let _ = arrives(plain_mail("Rut <rut@kund.test>", "r1@kund.test", "", "I look for work"))?
             assert at(tried(sven, "find", asking("about", r#"{"fields":["target"]}"#))?, "rows.*.target.name") == "Rut"
         }
     }
 }
 
-test "a mail with a file in many parts is kept whole, and a cell may die at any statement of it" {
+test "a mail with a file in many parts is kept whole, and everything may end between any two steps of it" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = shared_mailbox()?
-            let file = std.enc.base64_str("0123456789abcdef".repeat(100_000), .Standard)
-            let source = "From: Kim <kim@kund.test>\r\nTo: info@boats.test\r\nSubject: Large\r\nMessage-ID: <big@kund.test>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nLook\r\n--b\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=boat.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n$file\r\n--b--\r\n"
+            let file = std.enc.base64_str("0123456789abcdef".repeat(250_000), .Standard)
+            let source = as_mail("""
+                From: Kim <kim@kund.test>
+                To: info@boats.test
+                Subject: Large
+                Message-ID: <big@kund.test>
+                MIME-Version: 1.0
+                Content-Type: multipart/mixed; boundary=b
+
+                --b
+                Content-Type: text/plain
+
+                Look
+                --b
+                Content-Type: application/zip
+                Content-Disposition: attachment; filename=boat.zip
+                Content-Transfer-Encoding: base64
+
+                $file
+                --b--
+
+                """)
             let _ = arrives(source)?
-            assert Db.ask(sql"SELECT string_agg(f.size || ' ' || (SELECT sum(octet_length(bytes)) FROM part WHERE record = f.id), ', ' ORDER BY f.size) FROM file f")? == "${source.len() - file.len()} ${source.len() - file.len()}, 1600000 1600000"
-            let (at_statement, lived): (u64, bool) = (0, false)
+            // The file apart, and the mail as it came without it.
+            let weighs = Db.ask(sql"SELECT group_concat(size, ' ' ORDER BY size) FROM file")?
+            assert weighs == "${source.len() - file.len()} 4000000"
+            assert bytes_kept("boat.zip")? == "0123456789abcdef".repeat(250_000)
+            assert bytes_kept("Large.eml")? == source.replace(file, "")
+            let (steps, lived): (u64, bool) = (1, false)
             while !lived {
-                let id = "mortal-$at_statement"
-                assert mail_told(at_resend(plain_mail("Kim <kim@kund.test>", "$id@kund.test", "", "Hello")?)?)? == 200
-                lived = provide { Db.Mortal(at_statement, at_statement % 2 == 0) } { (try due_one(working_book()?, true)).is_ok() && Db.alive() }
-                Db.say("ROLLBACK")?
+                let id = "cut-$steps@kund.test"
+                assert mail_told(at_resend(plain_mail("Kim <kim@kund.test>", id, "", "Hello"))?)? == 200
+                lived = cut_off(steps)?
                 due_now()?
+                let _ = Db.ask(sql"UPDATE job SET due = '2020-01-01T00:00:00.000000Z' WHERE every IS NULL")?
                 let _ = worked_off()?
-                assert Db.ask(sql"SELECT count(*) || ' ' || count(DISTINCT f.id) FROM message m JOIN file f ON f.\"on\" = m.id WHERE m.message_id = ${"$id@kund.test"}")? == "1 1"
-                at_statement += 1
+                let there = Db.ask(sql"""
+                    SELECT count(*) || ' ' || count(DISTINCT f.id) FROM message m JOIN file f ON f."on" = m.id
+                    WHERE m.message_id = $id
+                    """)?
+                std.test.assert_msg(there == "1 1", "after $steps steps: $there")
+                steps += 1
             }
-            assert at_statement > 15
+            assert steps > 4
         }
     }
 }
 
 test "a mail comes in however much somebody has written in it, and a file in it is what its bytes are" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hej")?)?
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", "", "Hej"))?
             let ids = std.text.join(["<$i@kund.test>" for i in 0..50_000], "")
-            let long = "Reply-To: \"${"y".repeat(20_000)}\" <kim@kund.test>\r\nReferences: $ids <a1@kund.test>\r\nContent-Type: multipart/mixed; boundary=b\r\n"
-            let files = "--b\r\n\r\nHej igen\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=\"${"n".repeat(12_000)}.html\"\r\n\r\n<script>x</script>\r\n--b--"
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a2@kund.test", long, files)?.replace("Subject: The boat", "Subject: ${"re:".repeat(200_000)} ${"x ".repeat(10_000)}"))?
+            let long = as_mail("""
+                Reply-To: "${"y".repeat(20_000)}" <kim@kund.test>
+                References: $ids <a1@kund.test>
+                Content-Type: multipart/mixed; boundary=b
+
+                """)
+            let files = as_mail("""
+                --b
+
+                Hej igen
+                --b
+                Content-Type: image/png
+                Content-Disposition: attachment; filename="${"n".repeat(12_000)}.html"
+
+                <script>x</script>
+                --b--
+                """)
+            let subject = "Subject: ${"re:".repeat(200_000)} ${"x ".repeat(10_000)}"
+            let mail = plain_mail("Kim <kim@kund.test>", "a2@kund.test", long, files)
+            let _ = arrives(mail.replace("Subject: The boat", subject))?
             let list = threads(sven, r#"["words"]"#)?
-            assert at(list, "rows.*.words") == "Hej igen" && Db.ask(sql"SELECT length(subject) || ' ' || length(answer_name) || ' ' || cardinality(refers) FROM message WHERE message_id = 'a2@kund.test'")? == "1000 1000 20"
-            assert Db.ask(sql"SELECT type || ' ' || length(name) || ' ' || right(name, 6) FROM file WHERE name LIKE 'nn%'")? == "text/html 241 n.html"
+            assert at(list, "rows.*.words") == "Hej igen" && Db.ask(sql"""
+                SELECT length(subject) || ' ' || length(answer_name) || ' ' || json_array_length(refers) FROM message
+                  WHERE message_id = 'a2@kund.test'
+                """)? == "1000 1000 20"
+            assert Db.ask(sql"""
+                SELECT type || ' ' || length(name) || ' ' || substr(name, -6) FROM file WHERE name LIKE 'nn%'
+                """)? == "text/html 241 n.html"
             // The list reads the texts of all in it, and would be slow for everybody.
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a3@kund.test", "", "Hej åter\r\n${"åä ".repeat(200_000)}")?)?
-            assert Db.ask(sql"SELECT left(body, 8) || ' ' || octet_length(body) / 1000 || ' ' || right(body, 15) FROM message WHERE message_id = 'a3@kund.test'")? == "Hej åter 60  the original.]"
+            let _ = arrives(plain_mail(
+                "Kim <kim@kund.test>", "a3@kund.test", "", "Hej åter\r\n${"åä ".repeat(200_000)}"
+            ))?
+            assert Db.ask(sql"""
+                SELECT substr(body, 1, 8) || ' ' || (octet_length(body) / 1000) || ' ' || substr(body, -15) FROM message
+                  WHERE message_id = 'a3@kund.test'
+                """)? == "Hej åter 60  the original.]"
         }
     }
 }
 
 test "a mail that names thousands of people and holds thousands of files is kept in no time, since nobody saves anything meanwhile" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = shared_mailbox()?
-            let files = "--c\r\nContent-Type: application/x\r\nContent-Disposition: attachment; filename=a\r\n\r\nx\r\n".repeat(200)
-            let many = "Cc: ${std.text.join(["p$i@many.test" for i in 0..20_000], ", ")}\r\nContent-Type: multipart/mixed; boundary=b\r\n"
-            let _ = arrives(plain_mail("Kim <kim@kund.test>", "a1@kund.test", many, "--b\r\n\r\nHej\r\n${"--b\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n$files--c--\r\n".repeat(20)}")?)?
-            assert Db.ask(sql"SELECT body || ' ' || cardinality(outsiders) || ' ' || (SELECT count(*) FROM file) FROM message")? == "Hej 501 101"
+            let file = "Content-Type: application/x\r\nContent-Disposition: attachment; filename=a\r\n\r\nx\r\n"
+            let files = "--c\r\n$file".repeat(200)
+            let all = std.text.join(["p$i@many.test" for i in 0..20_000], ", ")
+            let many = "Cc: $all\r\nContent-Type: multipart/mixed; boundary=b\r\n"
+            let within = "--b\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n$files--c--\r\n".repeat(20)
+            let _ = arrives(plain_mail(
+                "Kim <kim@kund.test>",
+                "a1@kund.test",
+                many,
+                "--b\r\n\r\nHej\r\n$within"
+            ))?
+            assert Db.ask(sql"""
+                SELECT body || ' ' || json_array_length(others) || ' ' || (SELECT count(*) FROM file) FROM message
+                """)? == "Hej 500 101"
         }
     }
 }
 
 test "two who answer the same mail of a colleague's have a conversation each, unless they were in it together" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _) = (hired("Sven", ["seller"])?, shared_mailbox()?)
-            for (n, name) in [(1u64, "eva"), (2, "ulf")] { let _ = arrives(plain_mail("$name@$name.test", "a1@$name.test", "References: <news@example.test>\r\n", "Yes, $name", n.to_i64())?)? }
+            for (n, name) in [(1u64, "eva"), (2, "ulf")] {
+                let _ = arrives(plain_mail(
+                    "$name@$name.test", "a1@$name.test", "References: <news@example.test>\r\n", "Yes, $name",
+                    n.to_i64()
+                ))?
+            }
             assert at(threads(sven, r#"["address"]"#)?, "rows.*.address") == "ulf@ulf.test|eva@eva.test"
             // She writes once more, and so does somebody whom she had beside her.
-            let _ = arrives(plain_mail("eva@eva.test", "a2@eva.test", "References: <news@example.test>\r\nCc: bo@eva.test\r\n", "Hello?", 3)?)?
-            let _ = arrives(plain_mail("bo@eva.test", "a3@eva.test", "References: <news@example.test>\r\n", "Hello!", 4)?)?
+            let _ = arrives(plain_mail(
+                "eva@eva.test", "a2@eva.test", "References: <news@example.test>\r\nCc: bo@eva.test\r\n", "Hello?", 3
+            ))?
+            let _ = arrives(plain_mail(
+                "bo@eva.test", "a3@eva.test", "References: <news@example.test>\r\n", "Hello!", 4
+            ))?
             assert at(threads(sven, r#"["address"]"#)?, "rows.*.address") == "bo@eva.test|ulf@ulf.test"
         }
     }

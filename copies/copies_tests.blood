@@ -1,0 +1,181 @@
+/// What goes into a copy comes out of it, in the library that an object has and with what an object refuses.
+namespace copies
+
+priv bundle Trying = { std.sys.Host, sqlite.Kept }
+
+/// All pages of what is there now.
+priv fn copied() -> Vec<str> needs { host.Database } fails { host.Refused } {
+    let (pages, place): (Vec<str>, Option<Place>) = ([], .Some(Place {}))
+    while place is .Some(at) {
+        let (text, next) = page(at)?
+        pages.push(text)
+        place = next
+    }
+    pages
+}
+
+/// What a database says of itself, in one text, and the beginning of each value.
+priv fn whole() -> str needs { host.Database } fails { host.Refused } {
+    let all: Vec<str> = [said("SELECT group_concat(type || ' ' || name || ' ' || coalesce(sql, ''), '; ' ORDER BY name) FROM sqlite_schema WHERE name NOT LIKE 'found%'", [])?]
+    for one in tables()?.tables {
+        if !one.by.is_empty() { all.push("${one.name}: ${said("SELECT group_concat(quote(uid) || quote(n), '; ' ORDER BY uid) FROM ${quoted(one.name)}", [])?}"); continue }
+        for from in 0..(one.columns.len() + 29) / 30 {
+            let names = std.text.join(["substr(quote(${quoted(column.name)}), 1, 80)" for column in one.columns.slice(from * 30, std.num.min(from * 30 + 30, one.columns.len()))], ", ")
+            all.push("${one.name}: ${said("SELECT group_concat(line, '; ' ORDER BY n) FROM (SELECT rowid AS n, concat_ws(',', rowid, $names) AS line FROM ${quoted(one.name)})", [])?}")
+        }
+    }
+    std.text.join(all, "\n")
+}
+
+test "what goes into a copy comes out of it as it was" {
+    provide { Trying } {
+        let (pages, was): (Vec<str>, str) = ([], "")
+        provide { sqlite.Database.File("", "") } {
+            for one in [
+                "CREATE TABLE act (id INTEGER PRIMARY KEY, at TEXT NOT NULL) STRICT",
+                "CREATE TABLE \"odd \"\"name\" (id INTEGER PRIMARY KEY, of INTEGER REFERENCES act (id), \"a b\" TEXT, loose ANY, bytes BLOB, half REAL, twice INTEGER GENERATED ALWAYS AS (of * 2)) STRICT",
+                "CREATE TABLE empty (id INTEGER PRIMARY KEY, x TEXT) STRICT",
+                "CREATE TABLE keyed (uid TEXT, n INTEGER, PRIMARY KEY (uid, n)) STRICT, WITHOUT ROWID", "INSERT INTO keyed VALUES ('b', 1), ('a', 2), ('a', 1)",
+                "CREATE INDEX odd_of ON \"odd \"\"name\" (of)", "CREATE VIEW late AS SELECT * FROM act WHERE id > 1", "CREATE TRIGGER no BEFORE DELETE ON act BEGIN SELECT raise(ABORT, 'acts stay'); END",
+                "CREATE VIRTUAL TABLE found USING fts5 (text, content='', contentless_delete=1)", "INSERT INTO found (rowid, text) VALUES (1, 'some words')",
+                "INSERT INTO act VALUES (-5, 'a'), (1, 'b'), (9007199254740993, 'far')",
+            ] { let _ = said(one, [])? }
+            let _ = said("INSERT INTO \"odd \"\"name\" (of, \"a b\", loose, bytes, half) VALUES (1, ?, ?, ?, ?), (-5, '{\"hex\":\"00\"}', 5, NULL, 5.0), (NULL, NULL, 5.0, x'', 1e300), (1, '', '5', NULL, -0.1)", [sql.text("å\0\"\\ \n 💧"), sql.bytes(b"\x00\xff"), sql.bytes(b"\x01"), sql.real(0.1)])?
+            was = whole()?
+            pages = copied()?
+        }
+        assert pages.len() == 3 && pages[0].starts_with("{\"scope\":1,") && !pages[1].contains("some words")
+        provide { sqlite.Database.File("", "") } {
+            for one in pages { if put(pages[0], one)? is .Some(counts) { assert [(one.table.clone(), one.rows) for one in counts] == [("act", 3), ("odd \"name", 4), ("empty", 0), ("keyed", 3)] } }
+            assert whole()? == was
+        }
+        // A page that has gone missing is noticed.
+        provide { sqlite.Database.File("", "") } {
+            let _ = put(pages[0], pages[0])?
+            assert (try put(pages[0], pages[2])) is .Err(e) && e.said == "act has 0 rows, and had 3 when it was copied"
+        }
+    }
+}
+
+/// Each page goes in by an errand, and that is one transaction.
+priv fn put_as_an_errand(first: str, page: str) -> Option<Vec<Count>> needs { host.Database, sqlite.Around } fails { host.Refused } {
+    sqlite.Around.begins()?
+    let went = try put(first, page)
+    sqlite.Around.ends(went.is_ok())?
+    went?
+}
+
+priv fn asked(all: Vec<str>) needs { host.Database } fails { host.Refused } { for one in all { let _ = said(one, [])? } }
+
+test "links that lead to a later table, to a later row of their own or round in a ring come back, and one that leads nowhere is told of" {
+    provide { Trying } {
+        let (pages, was): (Vec<str>, str) = ([], "")
+        provide { sqlite.Database.File("", "") } {
+            asked([
+                "CREATE TABLE listed (id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person (id)) STRICT",
+                "CREATE TABLE person (id INTEGER PRIMARY KEY, value TEXT, at INTEGER REFERENCES company) STRICT",
+                "CREATE TABLE company (id INTEGER PRIMARY KEY, within INTEGER REFERENCES company (id), chief INTEGER REFERENCES person (id)) STRICT",
+                "INSERT INTO company (id) VALUES (1), (2), (3)", "INSERT INTO person VALUES (1, 'a', 2), (2, NULL, NULL), (3, 'c', 1)",
+                // Each belongs to the one after it, and the last to itself.
+                "UPDATE company SET within = min(id + 1, 3), chief = id", "INSERT INTO listed (person) SELECT id FROM person",
+            ])?
+            was = whole()?
+            pages = copied()?
+        }
+        provide { sqlite.Database.File("", "") } {
+            for one in pages { let _ = put_as_an_errand(pages[0], one)? }
+            assert whole()? == was
+        }
+        let rows: Map<u64, u64> = Map.new()
+        for one in pages { assert seen(mut rows, pages[0], one)? == (one == pages[pages.len() - 1]) }
+        for i in 0u64..3 { assert (rows.get(i) ?? 0) == 3 }
+        rows.insert(1, 2)
+        assert (try seen(mut rows, pages[0], pages[pages.len() - 1])) is .Err(e) && e.said == "person has 2 rows, and had 3 when it was copied"
+
+        let (without, last) = (pages[1].replace("[[3,3]]", "[[3,9]]"), pages[pages.len() - 1].clone())
+        assert without != pages[1]
+        provide { sqlite.Database.File("", "") } {
+            for one in [pages[0].clone(), without] { let _ = put_as_an_errand(pages[0], one)? }
+            assert (try put_as_an_errand(pages[0], last)) is .Err(e) && e.said == "listed cannot be put back: FOREIGN KEY constraint failed"
+        }
+    }
+}
+
+test "a table of many columns, rows of any size and more of them than a page holds" {
+    provide { Trying } {
+        let (pages, was): (Vec<str>, str) = ([], "")
+        let names = ["c$i" for i in 0u64..95]
+        provide { sqlite.Database.File("", "") } {
+            let _ = said("CREATE TABLE wide (${std.text.join(names, ", ")})", [])?
+            let _ = said("INSERT INTO wide (c0, c29, c30, c94) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000) SELECT i, 'x' || i, i * 1.5, NULL FROM n", [])?
+            let _ = said("CREATE TABLE long (id INTEGER PRIMARY KEY, text TEXT)", [])?
+            let _ = said("INSERT INTO long (text) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12) SELECT hex(zeroblob(i * 200000)) FROM n", [])?
+            was = whole()?
+            pages = copied()?
+        }
+        assert pages.len() > 4
+        for one in pages { assert one.len() < 8_000_000 }
+        provide { sqlite.Database.File("", "") } {
+            for one in pages { let _ = put(pages[0], one)? }
+            assert whole()? == was && said("SELECT max(length(text)) || '' FROM long", [])? == "4800000"
+        }
+    }
+}
+
+test "every copy of a week stays, one a week of a month, and none that is older" {
+    // At 02:40 of each day of November and December, until the 31st.
+    let names: Vec<str> = []
+    for month in 11u64..13 { for day in 1u64..32 { if month == 12 || day < 31 { names.push("2026-$month-${if day < 10 { "0" } else { "" }}${day}T02-40-00") } } }
+    names.push("something else")
+    let late = gone(names, 1_798_686_000_000) // 2026-12-31T03:00Z
+    let left = names.filter { one => !late.contains(one) }
+    assert left == ["2026-12-02T02-40-00", "2026-12-03T02-40-00", "2026-12-10T02-40-00", "2026-12-17T02-40-00", "2026-12-24T02-40-00", "2026-12-25T02-40-00", "2026-12-26T02-40-00", "2026-12-27T02-40-00", "2026-12-28T02-40-00", "2026-12-29T02-40-00", "2026-12-30T02-40-00", "2026-12-31T02-40-00", "something else"]
+}
+
+test "a file that is gone stays among the copies for as long as somebody can go back to a moment when it was there" {
+    let day = 86_400_000
+    let first = due_to_files(["a/0", "a/1"], ["a/0", "b/0"], [], 100 * day)
+    assert first.comes == ["a/1"] && first.marks == ["gone/100/b/0"] && first.goes.is_empty()
+    let later = due_to_files(["a/0"], ["a/0", "b/0"], ["gone/100/b/0"], 131 * day)
+    assert later.comes.is_empty() && later.marks.is_empty() && later.goes.is_empty()
+    assert due_to_files(["a/0"], ["a/0", "b/0"], ["gone/100/b/0"], 132 * day).goes == ["files/b/0", "gone/100/b/0"]
+    // One that was put back is there like any other, and its mark goes.
+    let back = due_to_files(["a/0", "b/0"], ["a/0", "b/0"], ["gone/100/b/0"], 140 * day)
+    assert back.goes == ["gone/100/b/0"] && back.marks.is_empty() && back.comes.is_empty()
+}
+
+test "what is missing abroad is sent, and what lies there is sent again before the bucket lets go of it" {
+    let page = "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>crm/files/a/0</Key><LastModified>2026-12-25T01:40:00.000Z</LastModified><Size>9</Size></Contents><Contents><Key>crm/db/x/whole</Key><LastModified>2026-12-26T01:40:00.000Z</LastModified></Contents><NextContinuationToken>1ueG/x=</NextContinuationToken></ListBucketResult>"
+    let (some, more) = listed(page)
+    assert more == "1ueG/x=" && some == [Lies { key: "crm/files/a/0", day: 20_812 }, Lies { key: "crm/db/x/whole", day: 20_813 }]
+    assert listed("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>").0.is_empty()
+
+    let files = ["files/$i/0" for i in 0u64..100]
+    let there = [Lies { key: one.clone(), day: 1_000 } for one in files]
+    assert to_send(files, [], 1_000).len() == 100 && to_send(files, there, 1_000 + AGAIN).is_empty()
+    // They go again over a week, and each before it is lost.
+    let nights = [to_send(files, there, 1_001 + AGAIN + night).len() for night in 0i64..8]
+    assert nights[0] > 0 && nights[0] < 40 && nights[6] == 100 && AGAIN + 7 < STAYS
+}
+
+test "a copy says what each table comes to, and what was changed on the way does not go in" {
+    provide { Trying } {
+        let (pages, was): (Vec<str>, Vec<Count>) = ([], [])
+        provide { sqlite.Database.File("", "") } {
+            asked(["CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT) STRICT", "CREATE VIRTUAL TABLE words USING fts5 (body, content = '')", "INSERT INTO words (rowid, body) VALUES (1, 'x')",
+                "INSERT INTO note (body) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200) SELECT 'nummer ' || i FROM n"])?
+            was = sums()?
+            pages = copied()?
+        }
+        assert was.len() == 1 && was[0].rows == 1_200
+        provide { sqlite.Database.File("", "") } {
+            for one in pages { let _ = put(pages[0], one)? }
+            assert sums()? == was && said("SELECT count(*) || '' FROM words", [])? == "0"
+        }
+        provide { sqlite.Database.File("", "") } {
+            let why = ""
+            for one in pages { let went = try put(pages[0], one.replace("nummer 700\"", "nummer 701\"")); if went is .Err(e) { why = e.said.clone() } }
+            assert why == "note is not what it was when it was copied"
+        }
+    }
+}

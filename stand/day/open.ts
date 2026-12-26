@@ -3,10 +3,11 @@
 //
 //     bun stand/day/open.ts FOLDER [THE OLD ONE'S]     reads what day.ts has left in a folder again, and writes open.md beside this
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { screens, stored, UNKNOWN, type Change } from "./compare.ts"
+import { SAME, screens, stored, UNKNOWN, type Change } from "./compare.ts"
 
-/** What somebody did and what came of it. `reloaded` is what the page said when it had been loaded again, if it was wrong before. */
-export interface Done { step: string; part: string; stuck?: string; screen: string; reloaded?: string; stored: Change[]; ms: number }
+/** What somebody did and what came of it. `reloaded` is what the page said when it had been loaded again, if it was wrong before, `asked` how often their page asked the
+ * server for what, and `others` how often everybody else's open pages did meanwhile. */
+export interface Done { step: string; part: string; stuck?: string; screen: string; reloaded?: string; stored: Change[]; ms: number; asked?: Record<string, number>; others?: Record<string, number> }
 export interface Day { began: number; steps: Done[] }
 
 /** Where the menu is what somebody looks at. */
@@ -14,7 +15,7 @@ const menu = (step: string) => /signs in$|folder of the menu$|at \/settings\/pro
 
 /** `names` leads from the ids that came on the old side to those here, and grows from step to step. */
 export function differs(then: Done, it: Done, names: Map<string, string>, began: [number, number]) {
-  const none = !!(then.stuck || it.stuck) || UNKNOWN.some(([page]) => page.test(it.step))
+  const none = !!(then.stuck || it.stuck) || (!SAME && UNKNOWN.some(([page]) => page.test(it.step)))
   return { screen: none ? [] : screens(then.screen, it.screen, menu(it.step), it.step), reloaded: none || it.reloaded === undefined ? undefined : screens(then.screen, it.reloaded, menu(it.step), it.step), stored: stored(then.stored, it.stored, names, began, it.step) }
 }
 
@@ -42,8 +43,8 @@ export const each = (day: Day, other: Day | undefined) => {
 }
 export const holds = (day: Day, other: Day | undefined) => each(day, other).filter((one) => one.mark === "ok").length
 
-/** Writes open.md: what does not hold, by the part of Scope that it belongs to, with the old tables that `move` leaves behind so far. */
-export function list(folder: string, old = `${process.env.COMPANY ?? `${process.env.HOME}/work/company`}/day`) {
+/** Writes open.md: what does not hold, by the part of Scope that it belongs to. */
+export function list(folder: string, old = `${process.env.OLD ?? `${process.env.HOME}/work/company`}/day`) {
   const read = (path: string): Day | undefined => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined), root = `${import.meta.dir}/../..`
   // What a company writes in its news and its mail is its own, and this list is for everybody.
   const own = (lines: string[]) => (lines.every((line) => /^(\d+ × )?(stuck: |There is|The page|It is)/.test(line)) ? lines : [`${lines.length} lines differ, in words that are the company's own`])
@@ -60,9 +61,6 @@ export function list(folder: string, old = `${process.env.COMPANY ?? `${process.
     for (const one of wrong) for (const line of new Set(one.lines)) many.set(line, (many.get(line) ?? 0) + 1)
     if (wrong.length) says(part, `${wrong.length} of ${mine.length} pages say something else, such as for the ${wrong[0].it.step}`, [...many].sort((a, b) => b[1] - a[1]).map(([line, n]) => `${n} × ${line}`), 30)
   }
-  const moved = `${root}/.blood/start/company/moved`, behind = new Map<string, Set<string>>()
-  if (existsSync(moved)) for (const [, table, part] of readFileSync(moved, "utf8").matchAll(/^the table (\S+): (\S+) lays it, and does not yet$/gm)) behind.set(part, (behind.get(part) ?? new Set()).add(table))
-  for (const [part, tables] of behind) says(part, "`move` leaves these old tables behind", [[...tables].join(", ")])
   const git = (...said: string[]) => Bun.spawnSync(["git", ...said], { cwd: root }).stdout.toString().trim(), at = git("log", "-1", "--format=%h, %s", git("merge-base", "HEAD", "origin/main")), count = (all: { mark: string }[]) => `${all.filter((one) => one.mark === "ok").length} of ${all.length}`
   writeFileSync(`${import.meta.dir}/open.md`, [`# What does not hold yet\n\nWritten by \`day.ts\` on the main of ${at}: ${count(steps)} steps hold, and ${count(pages)} pages. \`-\` is what the old program has, and \`+\` what is here instead. What is meant to be otherwise stands with its reason in \`MEANT\` in compare.ts, and no longer here.\n`,
     ...[...parts].sort(([a], [b]) => a.localeCompare(b)).map(([part, all]) => `## ${part}\n\n${all.join("\n")}\n`)].join("\n"))

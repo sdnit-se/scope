@@ -1,0 +1,186 @@
+/// Each path tries one thing. `trial.mjs` asks them and says what has to come of it.
+namespace cloud.trial
+
+@export("scope_call")
+pub fn call(errand: [u8]) {
+    provide { cloud.Rim } { provide { cloud.Object } { cloud.leaves(answered(cloud.came(errand))) } }
+}
+
+priv fn page(text: str) -> host.Answer { host.Answer { body: std.bytes.of_str(text) } }
+
+priv fn answered(errand: host.Errand) -> host.Answer
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, std.sys.Clock, std.sys.Random, std.Log }
+{
+    match errand.what {
+        .Asked { head, body } => {
+            // What stands before the object lets only Scope's own addresses through, and `/s/` is one of them.
+            let words = (head.split(" ")[1]).replace("/s/", "/").split("/")
+            let many = std.num.parse_u64(words[words.len() - 1]) ?? 0
+            tried(words[1], many, head, body, errand.again) catch { e => host.Answer { end: .Goes, status: 409, body: std.bytes.of_str("${e.why}: ${e.said}") } }
+        },
+        .Woken => {
+            std.Log.info("woken", [.Int("at", std.sys.Clock.wall().ns)])
+            let _ = host.Database.text("INSERT INTO said (what) VALUES ('woken')", []) catch { e => return host.Answer { end: .Goes, body: std.bytes.of_str(e.said) } }
+            host.Windows.tell("woken")
+            page("")
+        },
+        .Ready | .Begun => page(""),
+        .Commanded { words, comes } => if words[0] == "no" { host.Answer { end: .Goes, ..page("no") } } else { page("${words.len()} ${std.text.join(words, "+")}<$comes>") },
+        .Outside { job } => host.Answer { body: outside(std.text.from_utf8_lossy(job)) },
+        .Back { job, got } => {
+            let path = std.text.from_utf8_lossy(job).split("/")
+            page("${path[path.len() - 1]}: ${std.text.from_utf8_lossy(got ?? std.bytes.of_str("broke off"))}")
+        },
+    }
+}
+
+/// Asks others twice, the second time with what the first said, in plain lines.
+priv fn outside(url: str) -> Vec<u8> needs { host.Web, std.sys.Clock } {
+    if url.ends_with("/trap") { let _ = [1u64][url.len()] }
+    if url.starts_with("deep/") { return std.bytes.of_str("${deep(std.num.parse_u64(url[5..]) ?? 0)}") }
+    std.sys.Clock.sleep(std.time.millis(1))
+    if url.contains("/large") {
+        let most: u64 = if url.contains("/large/30000000") { 33_554_432 } else { 100_000 }
+        let got = host.Web.ask(host.Request { method: "GET", url: url.clone(), head: [], body: [], seconds: 5, most }) catch { e => return std.bytes.of_str("$e") }
+        return std.bytes.of_str("${got.status} ${got.whole} ${got.body.len()}")
+    }
+    let first = host.Web.ask(host.Request { method: "GET", url: url.clone(), head: [("x-turn", "1")], body: [], seconds: 5 }) catch { e => return std.bytes.of_str("$e") }
+    let second = host.Web.ask(host.Request { method: "POST", url: url.clone(), head: [("x-turn", "2")], body: first.body.clone(), seconds: 5 }) catch { e => return std.bytes.of_str("$e") }
+    std.bytes.of_str("${first.status} ${second.status} ${std.text.from_utf8_lossy(second.body)}")
+}
+
+priv const RECORD: str = "json_object('id', id, 'name', name, 'email', email, 'phone', phone, 'city', city, 'owner', owner, 'amount', amount, 'made', made, 'changed', changed, 'note', note)"
+
+priv fn tried(what: str, many: u64, head: str, body: Vec<u8>, again: Option<Vec<u8>>) -> host.Answer
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, std.sys.Clock, std.sys.Random, std.Log } fails { host.Refused }
+{
+    match what {
+        "make" => {
+            let _ = host.Database.text("CREATE TABLE IF NOT EXISTS said (n INTEGER PRIMARY KEY, what TEXT NOT NULL, one TEXT UNIQUE, CONSTRAINT not_long CHECK (length(what) < 100)) STRICT", [])?
+            let _ = host.Database.text("CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, name TEXT, email TEXT, phone TEXT, city TEXT, owner INTEGER, amount INTEGER, made INTEGER, changed INTEGER, note TEXT) STRICT", [])?
+            let _ = host.Database.text("CREATE TABLE IF NOT EXISTS part (of INTEGER REFERENCES said (n)) STRICT", [])?
+            let _ = host.Database.text("""
+                WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+                INSERT OR IGNORE INTO item SELECT i, 'Company number ' || i, 'post' || i || '@example.com', '+46 8 ' || (100000 + i), 'Göteborg', i % 9, i * 137, 1766600000000 + i, 1766700000000 + i, 'A note of some length about what was said, as they are' FROM n
+                """, [sql.int(many.to_i64())])?
+            page("made")
+        },
+        "split" => host.Answer { head: [("x-one", "1\r\nx-scope-pours: a 0 1\nx-two: 2")] },
+        "echo" => host.Answer { status: 201, head: [("x-head", "${head.lines().len()}")], body: body.clone() },
+        "values" => {
+            let given = [sql.int(5), sql.real(5.5), sql.text("å\0b"), sql.bytes(b"\x00\xff"), sql.null(), sql.bool(true), sql.int(std.i64.MAX), sql.int(-7), sql.int(9)]
+            let back = host.Database.rows("SELECT ?, ?, ?, ?, ?, ?, CAST(? AS TEXT), -?, '?' -- ?\n, typeof(?1), json_array(?1, ?2, ?8), ?1 || '', ? /* ? */", given)?
+            page("${back.items[0].vals}")
+        },
+        "refused" => {
+            let all: Vec<str> = []
+            for text in ["INSERT INTO said (n, what, one) VALUES (900, 'a', 'x'), (901, 'a', 'x')", "INSERT INTO said (what) VALUES (NULL)", "INSERT INTO said (what) VALUES (hex(zeroblob(80)))", "INSERT INTO part VALUES (77777)", "SELEC 1", "BEGIN"] {
+                all.push(match try host.Database.text(text, []) { .Ok(_) => "taken", .Err(e) => "${e.why} ${e.said}" })
+            }
+            page(std.text.join(all, "\n"))
+        },
+        // What is written before each of these must be gone afterwards, but for the first.
+        "stays" | "goes" | "again" | "traps" => {
+            let _ = host.Database.text("INSERT INTO said (what) VALUES (?)", [sql.text(what)])?
+            host.Windows.tell("sealed $what mark:you mark.brief:me")
+            if what == "goes" { return host.Answer { end: .Goes, ..page("gone") } }
+            if what == "again" && again.is_none() { return host.Answer { end: .Again(std.bytes.of_str("knows")) } }
+            if what == "traps" { let _ = [1u64][many] }
+            page("${host.Database.text("SELECT count(*) FROM said WHERE what = ?", [sql.text(what)])? ?? ""} ${std.text.from_utf8_lossy(again ?? [])}")
+        },
+        "said" => page(host.Database.text("SELECT group_concat(what, ' ' ORDER BY n) FROM said", [])? ?? ""),
+        "outside" => host.Answer { end: .Outside(body.clone()) },
+        "on" => {
+            let _ = host.Database.text("INSERT INTO said (what) VALUES ('on')", [])?
+            host.Answer { end: .On(std.bytes.of_str("a/further")) }
+        },
+        "crypto" => {
+            let (key, nonce) = (host.Crypto.digest(.Sha256, b"key"), std.slice.to_vec(host.Crypto.digest(.Sha1, b"nonce").view_of()[..12]))
+            let sealed = host.Crypto.seal(key, nonce, b"here", b"a secret")
+            let touched = sealed.clone()
+            touched[0] = touched[0] ^ 1
+            let opened = std.text.from_utf8_lossy(host.Crypto.unseal(key, nonce, b"here", sealed) ?? [])
+            let refused = host.Crypto.unseal(key, nonce, b"there", sealed).is_none() && host.Crypto.unseal(key, nonce, b"here", touched).is_none()
+            let chance = (std.sys.Random.bytes(16) ?? []) != (std.sys.Random.bytes(16) ?? [])
+            page("${std.enc.hex_str(sealed)} $opened $refused $chance ${std.enc.hex_str(host.Crypto.hmac(.Sha256, b"key", b"data"))} ${std.enc.hex_str(host.Crypto.hmac(.Sha1, b"key", b"data"))}")
+        },
+        "alarm" => {
+            host.Alarm.at(std.sys.Clock.wall().ns / 1_000_000 + many.to_i64())
+            page("set")
+        },
+        // At the very moment that somebody names.
+        "alarm-at" => {
+            host.Alarm.at(many.to_i64())
+            page("set")
+        },
+        // Whoever opens this path as a WebSocket is let in by this answer.
+        // It may hear of these, and with a number behind it of its own marks too and of so many kinds more.
+        "live" => {
+            let words: Vec<str> = if many == 0 { ["stays", "woken"] } else { ["stays", "woken", "mark:me"] }
+            for i in 0..many { words.push("another_kind_$i") }
+            host.Answer { status: 101, head: [("x-scope-hears", std.text.join(words, " "))], body: std.bytes.of_str("first") }
+        },
+        "hang-up" => {
+            host.Windows.hang_up()
+            if many == 1 { host.Answer { end: .Goes, ..page("gone") } } else { page("hung up") }
+        },
+        "deep" => page("${deep(many)}"),
+        // As much memory as that many megabytes, all of it written.
+        "memory" => {
+            let all: Vec<u8> = Vec.filled(many * 1_048_576, 7)
+            page("${all.len()}")
+        },
+        // From here on each does the same as many times as the path says, for the time that it takes.
+        "nothing" => {
+            let sum: f64 = 0.0
+            for _ in 0..many { sum += std.sys.Clock.now().to_f64() }
+            page("${sum > 0.0}")
+        },
+        "select" => times(many, { _ => host.Database.text("SELECT 'a'", [])? })?,
+        "record" => times(many, { i => host.Database.text("SELECT $RECORD FROM item WHERE id = ?", [sql.int((1 + i % 40_000).to_i64())])? })?,
+        "cells" => {
+            let sum: u64 = 0
+            for i in 0..many { sum += host.Database.rows("SELECT * FROM item WHERE id = ?", [sql.int((1 + i % 40_000).to_i64())])?.items[0].vals.len() }
+            page("$sum")
+        },
+        "hundred" => times(many, { i => host.Database.text("SELECT json_group_array($RECORD) FROM item WHERE id BETWEEN ? AND ? + 99", between(i))? })?,
+        "thousand" => times(many, { i => host.Database.text("SELECT json_group_array($RECORD) FROM item WHERE id BETWEEN ? AND ? + 999", between(i))? })?,
+        "hundred-cells" => {
+            let sum: u64 = 0
+            for i in 0..many { sum += host.Database.rows("SELECT * FROM item WHERE id BETWEEN ? AND ? + 99", between(i))?.items.len() }
+            page("$sum")
+        },
+        "thousand-cells" => {
+            let sum: u64 = 0
+            for i in 0..many { sum += host.Database.rows("SELECT * FROM item WHERE id BETWEEN ? AND ? + 999", between(i))?.items.len() }
+            page("$sum")
+        },
+        "write" => times(many, { i => host.Database.text("UPDATE item SET amount = amount + 1 WHERE id = ?", [sql.int((1 + i % 40_000).to_i64())])? })?,
+        "hmac" => {
+            let sum: u64 = 0
+            for _ in 0..many { sum += host.Crypto.hmac(.Sha256, b"key", b"data").len() }
+            page("$sum")
+        },
+        _ => page("There is no $what."),
+    }
+}
+
+/// Calls itself so many times, with something of its own to keep in each.
+@inline(never)
+priv fn deep(n: u64) -> u64 {
+    if n == 0 { return 0 }
+    let own: [u64; 8] = [n; 8]
+    deep(n - 1) + own[n % 8] % 2
+}
+
+priv fn between(i: u64) -> [sql.Val; 2] {
+    let from = sql.int((1 + i * 97 % 39_000).to_i64())
+    [from.clone(), from]
+}
+
+/// How many bytes all of the answers have together.
+priv fn times(many: u64, ask: u64 -> Option<str> from {} fails E) -> host.Answer fails E {
+    let sum: u64 = 0
+    for i in 0..many { sum += (ask(i)? ?? "").len() }
+    page("$sum")
+}

@@ -1,64 +1,138 @@
-/// Whether what is done all day reads only what it needs, however much there is: the lists that people open in the morning, a customer with all
-/// that has happened, a search, a note that is saved, and who on a list a mailing goes to. PostgreSQL counts the rows that each of them reads. It is not to read all that is
-/// there where there is a way round, so what goes over most of a table here has none, and would take ten times as long with ten times the rows.
+/// Whether what is done all day reads only what it needs, however much there is: the lists that people open in the morning, a
+/// customer with all that has happened, a search, a note that is saved, and who on a list a mailing goes to. What counts is the
+/// rows that Cloudflare would count. Each has as many as it needs in a company of some years, and half as many again. When it
+/// reads more, it has lost its way through an index, and would take ten times as long with ten times the rows.
 namespace scope
 
-/// A company's years in a moment: 1,000 people at 200 companies, 5,000 notes about them, and a mailing list with 100 of them on it.
-priv const YEARS: str = """
-    SET session_replication_role = replica;
-    CREATE TEMP TABLE c AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, 200) i; CREATE TEMP TABLE p AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, 1000) i;
-    CREATE TEMP TABLE n AS SELECT gen_random_uuid() AS id, i FROM generate_series(1, 5000) i; CREATE TEMP TABLE a AS SELECT gen_random_uuid() AS id, n.id AS item, p.id AS target FROM n JOIN p ON p.i = n.i % 1000 + 1;
-    CREATE TEMP TABLE d AS SELECT gen_random_uuid() AS id, i FROM p; CREATE TEMP TABLE l AS SELECT gen_random_uuid() AS id; CREATE TEMP TABLE o AS SELECT gen_random_uuid() AS id, p.id AS person FROM p WHERE i <= 100;
-    INSERT INTO record SELECT id, 'company' FROM c UNION ALL SELECT id, 'person' FROM p UNION ALL SELECT id, 'note' FROM n UNION ALL SELECT id, 'about' FROM a UNION ALL SELECT id, 'address' FROM d UNION ALL SELECT id, 'list' FROM l UNION ALL SELECT id, 'listed' FROM o;
-    INSERT INTO company (id, made_at, name) SELECT id, now(), 'Company ' || i FROM c;
-    INSERT INTO person (id, made_at, given, family, company, email) SELECT p.id, now(), 'Given', 'Family' || p.i, c.id, 'p' || p.i || '@acme.example' FROM p JOIN c ON c.i = p.i % 200 + 1;
-    INSERT INTO address (id, made_at, key) SELECT id, now(), address_key('p' || i || '@acme.example') FROM d;
-    INSERT INTO list (id, made_at, name) SELECT id, now(), 'News' FROM l; INSERT INTO listed (id, made_at, list, person) SELECT o.id, now(), l.id, o.person FROM o, l;
-    INSERT INTO note (id, made_at, heading, body, sort, happened) SELECT id, now() - i * interval '1 hour', CASE WHEN i % 2 = 0 THEN 'About ' || i END, 'We spoke of boat' || i || ' and more', 'call', now() - i * interval '1 hour' FROM n;
-    INSERT INTO about (id, made_at, item, target) SELECT id, now(), item, target FROM a;
-    INSERT INTO change (at, kind, record, now) SELECT now(), 'note', id, '{"sort":"call"}' FROM n; INSERT INTO change (at, kind, record, now) SELECT now(), 'about', id, '{"item":"x"}' FROM a;
-    INSERT INTO word SELECT id, 'body', 'note', words(body) FROM note; INSERT INTO word SELECT id, 'family', 'person', words(family) FROM person;
-    SELECT keep_latest('{}', array(SELECT DISTINCT target FROM about));
-    RESET session_replication_role; ANALYZE; SET enable_seqscan = off
-    """
+/// How many there are of each in the company below: some three or four years of nine people.
+priv const PEOPLE: i64 = 1_000
+priv const COMPANIES: i64 = 200
+priv const NOTES: i64 = 5_000
 
-@derive(std.Json)
-priv struct ReadSoFar { name: str, there: u64, read: u64 }
+priv fn all_new(kind: str, act: i64) -> sql.Query { sql"FROM record WHERE kind = $kind AND changed > $act" }
 
-/// How many rows have been read of each table that grows by the day, and how many there are.
-priv fn read_so_far() -> Vec<ReadSoFar> needs { Db } fails { Refusal } {
-    let _ = Db.ask(sql"SELECT pg_stat_force_next_flush()")?
-    rows(sql"SELECT relname AS name, n_live_tup AS there, seq_tup_read + idx_tup_fetch AS read FROM pg_stat_user_tables WHERE relname IN ('note', 'about', 'change', 'word', 'record', 'address') ORDER BY 1")?
+/// Makes that company in a moment, past everything that looks at what is written. Each note comes from an act of its own, and
+/// everything else from one for all of its kind.
+priv fn years() needs { Db } fails { Refusal } {
+    let act: i64 = decoded(Db.ask(sql"SELECT max(id) FROM act")?)?
+    let acts = 7 + NOTES
+    let _ = Db.ask(sql"""
+        WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $acts) INSERT INTO act (id, at, via)
+        SELECT $act + i, strftime('%Y-%m-%dT%H:%M:%S.000000Z', '2026-12-01', '-' || ($acts - i) || ' hours'), 'import' FROM n
+        """)?
+    let (company, person, about) = ((act + 1) * ROOM, (act + 2) * ROOM, (act + 3) * ROOM)
+    let (address, list, listed) = ((act + 4) * ROOM, (act + 5) * ROOM, (act + 6) * ROOM)
+    let thread = (act + 7) * ROOM
+    let note = sql.frag("((${act + 7} + i) * $ROOM + 1)")
+    for (kind, number, many, name) in [
+        ("company", sql"($company + i)", COMPANIES, "'Company ' || i"), ("person", sql"($person + i)", PEOPLE, "'Given Family' || i"),
+        ("note", note, NOTES, "'About ' || i"), ("about", sql"($about + i)", NOTES, "NULL"),
+        ("address", sql"($address + i)", PEOPLE, "NULL"), ("list", sql"($list + i)", 1, "'News'"),
+        ("listed", sql"($listed + i)", 100, "NULL"), ("thread", sql"($thread + i)", 100, "'Boats'"),
+        ("message", sql"($thread + 500 + i)", 100, "NULL"),
+    ] {
+        let _ = Db.ask(sql"""
+            WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $many)
+            INSERT INTO record (id, uid, kind, name, changed)
+            SELECT $number, printf('%08d-0000-4000-8000-%012d', $number / $ROOM, $number % $ROOM), $kind,
+              ${sql.frag(name)}, $number / $ROOM FROM n
+            """)?
+    }
+    let i = sql.frag("(id % $ROOM)")
+    let nth = sql.frag("(id / $ROOM - ${act + 7})")
+    for one in [
+        sql"INSERT INTO company_all (id, name) SELECT id, name ${all_new("company", act)}",
+        sql"""
+            INSERT INTO person_all (id, given, family, company, email)
+            SELECT id, 'Given', 'Family' || $i, $company + $i % $COMPANIES + 1, 'p' || $i || '@acme.example' ${all_new("person", act)}
+            """,
+        sql"INSERT INTO address_all (id, key) SELECT id, 'key' || $i ${all_new("address", act)}",
+        sql"""
+            INSERT INTO person_email (email, person, hash)
+            SELECT 'p' || $i || '@acme.example', id, 'key' || $i ${all_new("person", act)}
+            """,
+        sql"""
+            INSERT INTO note_all (id, heading, sort, happened)
+            SELECT id, name, 'call', (SELECT at FROM act WHERE act.id = record.id / $ROOM) ${all_new("note", act)}
+            """,
+        sql"INSERT INTO note_text (id, body) SELECT id, 'We spoke of boat' || $nth || ' and more' ${all_new("note", act)}",
+        sql"""
+            INSERT INTO about_all (id, item, target)
+            SELECT id, (${act + 7} + $i) * $ROOM + 1, $person + $i % $PEOPLE + 1 ${all_new("about", act)}
+            """,
+        sql"INSERT INTO list_all (id, name) SELECT id, name ${all_new("list", act)}",
+        sql"INSERT INTO listed_all (id, list, person) SELECT id, $list + 1, $person + $i ${all_new("listed", act)}",
+        sql"INSERT INTO thread_all (id, subject) SELECT id, name ${all_new("thread", act)}",
+        sql"""
+            INSERT INTO message_all (id, thread, direction, answer_to, at)
+            SELECT id, id - 500, 'in', 'p' || ($i - 500) || '@acme.example', '2026-12-01T00:00:00.000000Z' ${all_new("message", act)}
+            """,
+        sql"INSERT INTO thread_now (id, last, at) SELECT thread, id, at FROM message_all",
+        sql"INSERT INTO search (rowid, name) SELECT id, lower(name) ${all_new("person", act)}",
+        sql"""
+            INSERT INTO search_long (rowid, text)
+            SELECT id, 'we spoke of boat' || $nth || ' and more' ${all_new("note", act)}
+            """,
+        sql"""
+            INSERT INTO latest (id, at, candidate)
+            SELECT l.target, max(n.happened), 0 FROM about l JOIN note n ON n.id = l.item GROUP BY 1
+            """,
+    ] { let _ = Db.ask(one)? }
 }
 
 test "what is done all day reads only what it needs, however much there is" {
     provide { Trying } {
-        provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            Db.say(YEARS)?
-            let (person, note, list) = (uuid(Db.ask(sql"SELECT id FROM person WHERE family = 'Family7'")?)?, new_id()?, uuid(Db.ask(sql"SELECT id FROM list")?)?)
-            let about = "{\"field\":\"about\",\"is\":\"$person\"}"
-            let done: Vec<(str, Step)> = [
-                ("people by latest activity", step("find", asking("person", r#"{"fields":["name","company","latest"],"order":["-latest"]}"#))),
-                ("companies by latest activity", step("find", asking("company", r#"{"fields":["name","latest"],"order":["-latest"]}"#))),
-                ("one person", step("find", asking("person", "{\"where\":{\"field\":\"id\",\"is\":\"$person\"}}"))),
-                ("what has happened with them", step("timeline", ThisOne { record: person })),
-                ("the notes about them", step("find", asking("note", "{\"fields\":[\"title\",\"body\"],\"order\":[\"-happened\"],\"where\":$about}"))),
-                ("the newest notes", step("find", asking("note", r#"{"fields":["title","about"],"order":["-made_at"]}"#))),
-                ("notes by when it was", step("find", asking("note", r#"{"fields":["title","about"],"order":["-happened"]}"#))),
-                ("notes by title", step("find", asking("note", r#"{"fields":["title"],"order":["title"]}"#))),
-                ("notes by title, from the end", step("find", asking("note", r#"{"fields":["title"],"order":["-title"]}"#))),
-                ("a search", step("search", Search { words: "boat77" })),
-                ("who on a list a mailing goes to", step("audience", scope.audience.AskAudience { list })),
-                ("a new note", step("change", these([Change.make("note", note, [to("body", "Met")]), about_it(note, person)?]))),
-                ("a person who is changed", step("change", these([Change.to("person", person, [to("title", "Chief")])]))),
+            as_a_call({ => try years() })?
+            let (person, note, list) = (
+                uuid(Db.ask(sql"SELECT r.uid FROM person p JOIN record r ON r.id = p.id WHERE p.family = 'Family7'")?)?, new_id(),
+                uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = 'list'")?)?
+            )
+            let changed = new_id()
+            let theirs = "{\"field\":\"about\",\"is\":\"$person\"}"
+            let done: Vec<(str, u64, Step)> = [
+                ("people by latest activity", 7_000,
+                    step("find", asking("person", r#"{"fields":["name","company","latest"],"order":["-latest"]}"#))),
+                ("companies by latest activity", 13_000,
+                    step("find", asking("company", r#"{"fields":["name","latest"],"order":["-latest"]}"#))),
+                ("people by name", 1_200, step("find", asking("person", r#"{"fields":["name","company"],"order":["name"]}"#))),
+                ("one person", 50, step("find", asking("person", "{\"where\":{\"field\":\"id\",\"is\":\"$person\"}}"))),
+                ("what has happened with them", 1_200, step("timeline", ThisOne { record: person })),
+                ("the notes about them", 80,
+                    step("find", asking("note", "{\"fields\":[\"title\",\"body\"],\"order\":[\"-happened\"],\"where\":$theirs}"))),
+                ("the newest notes", 2_250, step("find", asking("note", r#"{"fields":["title","about"],"order":["-made_at"]}"#))),
+                ("notes by when they were changed", 2_550,
+                    step("find", asking("note", r#"{"fields":["title","about"],"order":["-changed_at"]}"#))),
+                ("notes by when it was", 2_550,
+                    step("find", asking("note", r#"{"fields":["title","about"],"order":["-happened"]}"#))),
+                ("notes by title", 1_050, step("find", asking("note", r#"{"fields":["title"],"order":["title"]}"#))),
+                ("notes by title, from the end", 1_050, step("find", asking("note", r#"{"fields":["title"],"order":["-title"]}"#))),
+                ("a search", 200, step("search", Search { words: "boat77" })),
+                ("who on a list a mailing goes to", 3_200, step("audience", scope.audience.AskAudience { list })),
+                ("a new note", 750,
+                    step("change", these_changes([Change.make("note", note, [to("body", "Met")]), about_it(note, person)?]))),
+                ("a person who is changed", 50,
+                    step("change", these_changes([Change.to("person", person, [to("title", "Chief")])]))),
+                ("the same taken back", 570, step("undo", Undo { call: changed })),
+                ("the conversations", 1_350, step("find", asking("thread", r#"{"fields":["subject","person"]}"#))),
             ]
             let slow: Vec<str> = []
-            for (what, does) in done {
-                let before = read_so_far()?
-                let _ = calls(sven, Call { steps: [does.clone()] })?
-                let after = read_so_far()?
-                for i in 0..after.len() { if (after[i].read - before[i].read) * 4 > after[i].there { slow.push("$what reads ${after[i].read - before[i].read} rows of ${after[i].name}, which has ${after[i].there}") } }
+            for (what, most, does) in done {
+                // What is worked out once and then known is not counted.
+                let once = does.name == "change" || does.name == "undo"
+                if !once { let _ = calls(sven, Call { steps: [does.clone()] })? }
+                let before = sqlite.Around.read()
+                let id = if what == "a person who is changed" { changed } else { new_id() }
+                let asked = Call { steps: [does.clone()], id: .Some(id) }
+                let _ = calls(sven, asked) catch {
+                    e => {
+                        slow.push("$what is refused: ${e.sentence}")
+                        continue
+                    }
+                }
+                let read = sqlite.Around.read() - before
+                if read > most { slow.push("$what reads $read rows, and $most are enough") }
             }
             std.test.assert_msg(slow.is_empty(), std.text.join(slow, "\n"))
         }

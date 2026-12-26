@@ -7,9 +7,10 @@
 //     ./start company anew -- stand/day/day.ts --walk               no work, but every page that a menu leads to, as each of them
 //     ./start company anew -- stand/day/day.ts --browser=webkit     in Safari, or `firefox`: see front/browser.ts
 //     ./start company anew -- stand/day/day.ts --slow=300           on a line where each answer takes so many milliseconds more
+//     ./start company anew -- stand/day/day.ts --against=ANOTHER/day.json --same     against a day of this very program, where nothing is meant to be otherwise
 //
 // .look/day gets `day.json` with everything that was seen, and a picture of each page that somebody was stuck on. A step that fails does not
-// keep the rest from being done. The record of the old program's day lies beside the company, in COMPANY/day. It is made once, so the
+// keep the rest from being done. The record of the old program's day lies in OLD/day, or ~/work/company/day. It is made once, so the
 // clock of Scope and of the browser goes back to when that was. Another place to work in, such as the old program itself, is a file with a
 // `Side`: day.ts SIDE.json [--against=OTHER/day.json] [--out=FOLDER].
 //
@@ -24,9 +25,10 @@ import type { Page } from "playwright-core"
 import { launch, phone as phones, settle } from "../../front/browser.ts"
 import { apart } from "./apart.ts"
 import { changes, timeless, type Rows } from "./compare.ts"
-import { again, APPLICATION, click, COMPANY, DEAL, go, heading, id, LIST, PERSON, rest, shifted, TASK, then, took, wait, watch } from "./hands.ts"
+import { again, APPLICATION, calls, click, COMPANY, DEAL, go, heading, id, LIST, PERSON, rest, shifted, TASK, then, took, wait, watch } from "./hands.ts"
 import { differs, each, holds, list, says_so, type Day, type Done } from "./open.ts"
 import { outside } from "./outside.ts"
+import { as_scope, reads } from "./scope.ts"
 import { steps, type Who } from "./steps.ts"
 
 interface Side {
@@ -36,12 +38,9 @@ interface Side {
   people: { who: Who; email?: string; password?: string; session?: string }[]
   /** How the website signs what visitors write, and what it calls its form. */
   site: { headers: string; key: string; secret: string; form: string }
-  /** The new program's database that holds what was done, and a command that brings it up to date first. */
-  database?: string
-  settle?: string
 }
 
-const root = `${import.meta.dir}/../..`, company = process.env.COMPANY ?? `${process.env.HOME}/work/company`, args = process.argv.slice(2)
+const root = `${import.meta.dir}/../..`, company = process.env.OLD ?? `${process.env.HOME}/work/company`, args = process.argv.slice(2)
 const said = (name: string) => args.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3), read = (path: string) => JSON.parse(readFileSync(path, "utf8"))
 const file = args.find((one) => !one.startsWith("--")), out = said("out") ?? `${root}/.look/day`, only = said("only")
 const walks = args.includes("--walk"), kept = walks ? "walk.json" : "day.json"
@@ -50,7 +49,7 @@ const against = said("against") ?? (!file && existsSync(`${company}/day/${kept}`
 /** What the website calls its form for questions, and the folders of the menu, in this company. */
 const { form, folders }: { form: string; folders: string[] } = existsSync(`${company}/site.json`) ? read(`${company}/site.json`) : { form: "website:contact", folders: [] }
 const side: Side = file ? read(file) : {
-  origin: process.env.SCREENS!, database: process.env.SCOPE_DATABASE_URL, site: { headers: "x-scope", key: "website", secret: "start-website", form },
+  origin: process.env.SCREENS!, site: { headers: "x-scope", key: "website", secret: "start-website", form },
   people: ["seller", "colleague", "recruiter", "marketer", "admin"].map((who) => ({ who, session: `start-${who}` })),
 }
 
@@ -58,8 +57,10 @@ if (!process.env.IN_DAY) {
   const all = [...steps, ...outside].map(([who, what]) => `${who} ${what}`)
   if (only && !walks && !all.some((one) => new RegExp(only).test(one))) { console.log(`No step has these words. There are:\n${all.join("\n")}`); process.exit(1) }
   await Bun.$`bun install --silent --frozen-lockfile`.cwd(import.meta.dir)
-  // `start` has set the clock to when the other day was, before anything began. The browser and what stands here follow it.
-  const clock = process.env.CLOCK, told = other && clock ? readFileSync(clock, "utf8").trim() : "0", shift = parseFloat(told) * (told.endsWith("d") ? 86_400 : 1)
+  // It is made as many days ago as the other day was, and the hours are left as they are. The browser and what stands here follow that.
+  const clock = process.env.CLOCK, shift = other && clock ? -86_400 * Math.round((Date.now() - other.began) / 86_400_000) : 0
+  // A Scope that stands never lets its time go back, so it starts again.
+  if (shift) { writeFileSync(clock!, `${shift}`); await fetch(process.env.AGAIN!, { method: "POST" }) }
   const code = await apart(JSON.stringify(side), { IN_DAY: String(shift * 1000) })
   if (clock) writeFileSync(clock, "0")
   process.exit(code)
@@ -71,16 +72,22 @@ const day: Day = { began: Date.now(), steps: [] }, starts: [number, number] = [o
 const usual = main && new Map(each(main, other).map((one) => [one.it.step, one] as const))
 let anew = 0
 
-/** Everything in the database but the history and the program's own. */
+/** Everything in the database but the history and the program's own, each field that is stored and none that is worked out. */
 async function rows(): Promise<Rows> {
-  if (!side.database) return new Map()
-  if (side.settle) {
-    const child = Bun.spawn(["bash", "-c", side.settle], { stdout: "ignore", stderr: "pipe" }), sorry = await new Response(child.stderr).text()
-    if (await child.exited) throw new Error(sorry.slice(-600))
+  const all: Rows = new Map()
+  if (side.old) return all
+  const columns = await reads<{ kind: string; name: string }>(`SELECT k.name AS kind, c.name FROM kind k JOIN sqlite_schema t ON t.type = 'table' AND t.name IN (k.name || '_all', k.name || '_text') JOIN pragma_table_info(t.name) c
+    WHERE k.name NOT IN ('kind', 'field', 'rights', 'role', 'pass', 'setting') ORDER BY k.name`)
+  for (const kind of new Set(columns.map((one) => one.kind))) {
+    const names = columns.filter((one) => one.kind === kind).map((one) => one.name), fields = names.filter((one) => one !== "id" && one !== "trashed" && !(one.endsWith("_in") && names.includes(one.slice(0, -3))))
+    for (const trashed of [false, true]) for (let after: string | undefined; ; ) {
+      const found: Record<string, any>[] = (await as_scope("find", { kind, fields: [...fields, "made_at", "made_by", "trashed_at"], limit: 2_000, trashed, ...(after && { after }) })).rows
+      // What leads to another record is told with its name.
+      for (const row of found) all.set(row.id, { kind, row: Object.fromEntries(Object.entries(row).map(([name, one]) => [name, one && typeof one === "object" && "id" in one && "name" in one ? one.id : one])) })
+      if (found.length < 2_000) break
+      after = found.at(-1)!.id
+    }
   }
-  const sql = new Bun.SQL(side.database, { max: 1 }), all: Rows = new Map()
-  for (const { name } of await sql`SELECT name FROM kind WHERE name NOT IN ('kind', 'field', 'rights', 'role', 'pass', 'setting') ORDER BY name`) for (const { row } of await sql.unsafe(`SELECT to_jsonb(t) AS row FROM "${name}" t`)) all.set(row.id, { kind: name, row })
-  await sql.close()
   return all
 }
 
@@ -177,9 +184,17 @@ const world = async (what: string, body?: unknown) => {
 
 let before = walks ? new Map() : await rows()
 
+/** What was asked for since the last time, by this page or by all the others. */
+const counted = (page: Page | undefined, own: boolean) => {
+  const all: Record<string, number> = {}
+  for (const one of calls) if ((one.page === page) === own) all[one.what] = (all[one.what] ?? 0) + 1
+  return all
+}
+
 async function does(step: string, part: string, who: Who, how: () => Promise<Page | void>) {
   const it: Done = { step, part, screen: "", stored: [], ms: 0 }, then = other?.steps.find((one) => one.step === step), since = performance.now()
   for (const page of pages.values()) took.set(page, 0)
+  calls.length = 0
   const page = (await how().catch((e) => { it.stuck = String(e.message).split("\n").slice(0, 3).join(" ").trim() })) ?? pages.get(who)
   if (it.stuck) await page?.screenshot({ path: `${out}/${day.steps.length + 1}.png` }).catch(() => {})
   if (page && !it.stuck) {
@@ -196,6 +211,7 @@ async function does(step: string, part: string, who: Who, how: () => Promise<Pag
     // What is right only when the page has been loaded again was not heard of live.
     if (wrong()) { await again(page).catch(() => {}); it.reloaded = await look(page) } else if (it.screen === on_main?.screen) it.reloaded = on_main.reloaded
   }
+  Object.assign(it, { asked: counted(page, true), others: counted(page, false) })
   const after = await rows()
   it.stored = changes(before, after)
   before = after
@@ -237,10 +253,12 @@ if (walks) {
       const step = `${who} at ${to}`, then = other?.steps.find((one) => one.step === step), it: Done = { step, part: PARTS.find(([one]) => one.test(to))?.[1] ?? "menu", screen: "", stored: [], ms: 0 }
       if (only && !new RegExp(only).test(step)) continue
       took.set(page, 0)
+      calls.splice(0, calls.length, ...calls.filter((one) => one.page !== page))
       await go(page, to).catch(() => go(page, to)).catch((e) => { it.stuck = String(e.message).split("\n")[0] })
       it.ms = Math.round(took.get(page) ?? 0)
       const wrong = async () => { it.screen = await look(page); return then && !then.stuck && it.screen !== usual?.get(step)?.it.screen && differs(then, it, names, starts).screen.length }
       for (const since = Date.now(); (await wrong()) && Date.now() - since < 3_000; ) await wait(300)
+      it.asked = counted(page, true)
       tells(it, then)
     }
   }))

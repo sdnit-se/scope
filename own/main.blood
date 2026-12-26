@@ -1,0 +1,165 @@
+/// `scope serve` is the whole server: one process, one file with the database in it, and one errand at a time. `scope copy FILE` writes a
+/// backup while others work, and `scope link EMAIL` a link that lets a colleague in. Whatever else is said is done by Scope itself: `scope key NAME ROLE` and
+/// `scope in EMAIL` give what a program lets itself in with, `scope settle` makes the database this release's without serving it, and `scope types` prints what the front end is written against.
+namespace own
+
+/// All that is served here. The rest of this program knows nothing else of it, and is tried with another.
+priv shareable service Program { fn answered(errand: host.Errand) -> host.Answer; }
+
+/// Scope with its nightly copy around it, as an object has it.
+pub layer Program.Scope: Program
+    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+{
+    fn answered(errand: host.Errand) -> host.Answer {
+        let (address, somewhere) = (host.Settings.setting("SCOPE_ADDRESS") ?? "", host.Settings.setting("SCOPE_COPIES").is_some())
+        provide { copies.Copied.Here(address, somewhere), host.Alarm.WithCopies } { copies.answered(errand, { one => scope.answered(one) }) }
+    }
+}
+
+priv struct Stopped { why: str }
+
+/// `all` is read once, since C lets no two threads look at the environment safely.
+pub layer Settings.Here(all: Vec<(str, str)>): host.Settings {
+    fn setting(name: str) -> Option<str> {
+        for one in all { if one.0 == name && !one.1.is_empty() { return .Some(one.1.clone()) } }
+        .None
+    }
+}
+
+priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } { [(name.clone(), std.sys.Env.var(name) ?? "") for name in ["SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE", "SCOPE_OUTSIDE", "SCOPE_FILES", "SCOPE_COPIES", "SCOPE_REVISION"]] }
+
+/// Nobody may write while an errand is at work, and what it wrote stays or goes as a whole.
+priv shareable service Turn { fn begins(); fn ends(); }
+
+pub layer Turn.One: Turn {
+    let free: std.sync.Semaphore = std.sync.Semaphore.new(1)
+    fn begins() { free.acquire(1) }
+    fn ends() { free.release(1) }
+}
+
+/// An errand from its beginning to its end: a transaction, and when it wants something done outside, that and another transaction. While the
+/// world is asked nobody waits for it, unless it has to be alone, and then until it wants something for which it has not. A program that breaks off ends this process with whatever was not finished,
+/// and whoever watches over it starts it again.
+priv fn carried_out(errand: host.Errand) -> host.Answer needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } {
+    let (now, mine, alone): (host.Errand, bool, bool) = (errand.clone(), false, false)
+    defer { if mine { Turn.ends() } }
+    loop {
+        if !mine { Turn.begins(); mine = true }
+        let answer = transacted(now)
+        // What it wants done outside without being alone, nobody has to wait for, such as the files of a copy.
+        alone = answer.end is .Alone(_) || alone && !(answer.end is .Outside(_))
+        if !alone { Turn.ends(); mine = false }
+        match answer.end {
+            .Stays | .Goes => return answer,
+            .Again(knowing) => now.again = .Some(knowing.clone()),
+            .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+            .Outside(job) | .Alone(job) => {
+                let got = Program.answered(host.Errand { what: .Outside { job: job.clone() } }).body.clone()
+                now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+            },
+        }
+    }
+}
+
+priv const BROKEN: str = r#"{"code":"broken","sentence":"Something went wrong on the server. It has been logged."}"#
+
+priv fn transacted(errand: host.Errand) -> host.Answer needs { Program, Later, Windows, sqlite.Around, std.Log } {
+    let broken = host.Answer { end: .Goes, status: 500, body: std.bytes.of_str(BROKEN) }
+    sqlite.Around.begins() catch { e => { std.Log.error("no transaction", [.Str("why", e.said)]); return broken } }
+    let answer = Program.answered(errand)
+    let stays = !(answer.end is .Goes | .Again(_))
+    sqlite.Around.ends(stays) catch { e => { std.Log.error("a transaction did not end", [.Str("why", e.said)]); return broken } }
+    Later.over(stays)
+    answer
+}
+
+/// What an errand wants done once what it wrote stays: whom to tell, and when to wake it.
+priv shareable service Later {
+    fn over(stays: bool);
+    /// Waits until the moment that was set, however often it is set again meanwhile, and gives `false` when the server is to end.
+    fn moment() -> bool;
+    /// Whether the server still stands after so many milliseconds.
+    fn stands_after(milliseconds: i64) -> bool;
+    fn close();
+}
+
+/// In milliseconds since 1970, or 0 when there is nothing to wake for.
+priv struct Wants { alarm: Option<i64> = .None, tells: Vec<str> = [], hangs_up: bool = false }
+
+pub layer Later.Kept: Later, host.Alarm, host.Windows needs { Windows, std.sys.Clock } {
+    let wants: std.sync.Mutex<Wants> = std.sync.Mutex.new(Wants {})
+    let due: std.sync.Atomic<i64> = std.sync.Atomic.new(0)
+    let bell: std.sync.Semaphore = std.sync.Semaphore.new(0)
+    let closed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let ended: std.sync.Semaphore = std.sync.Semaphore.new(0)
+
+    fn at(moment: i64) { wants.with({ mut w => w.alarm = .Some(moment) }) }
+    fn never() { wants.with({ mut w => w.alarm = .Some(0) }) }
+    fn tell(what: str) { wants.with({ mut w => w.tells.push(what.clone()) }) }
+    fn hang_up() { wants.with({ mut w => w.hangs_up = true }) }
+    fn over(stays: bool) {
+        let now = wants.with({ mut w => std.mem.replace(mut w, Wants {}) })
+        if !stays { return }
+        if now.alarm is .Some(moment) { due.store(moment, .Release); bell.release(1) }
+        if now.hangs_up { Windows.hang_up() } else { for one in now.tells { Windows.say(one) } }
+    }
+    fn moment() -> bool {
+        loop {
+            if closed.load(.Acquire) { return false }
+            let (wall, moment) = (std.sys.Clock.wall().ns / 1_000_000, due.load(.Acquire))
+            if moment > 0 && moment <= wall { due.store(0, .Release); return true }
+            let _ = bell.acquire_timeout(1, std.time.millis(if moment > 0 { std.num.min(moment - wall, 60_000) } else { 60_000 }))
+        }
+    }
+    fn stands_after(milliseconds: i64) -> bool {
+        let _ = ended.acquire_timeout(1, std.time.millis(milliseconds))
+        !closed.load(.Acquire)
+    }
+    fn close() { closed.store(true, .Release); bell.release(LANES); ended.release(1) }
+}
+
+/// How many jobs may be under way at once. All but one may wait for the world.
+priv const LANES: u64 = 3
+
+pub layer Kept.Here: host.Kept {
+    let box: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn kept() -> u64 { box.load(.Acquire) }
+    fn keep(number: u64) { box.store(number, .Release) }
+}
+
+priv fn printed(said: str) needs { std.sys.Stdio } fails { Stopped } {
+    std.sys.Stdio.write_out("$said\n") catch { std.sys.IoError { .. } => fail Stopped { why: "it could not be printed" } }
+}
+
+pub fn main() -> u8 {
+    provide { Room, std.os.Libc, std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Json }), sqlite.Kept, scope.Libcrypto, Ssl } {
+        // OpenSSL writes to sockets itself, so a server that hangs up would otherwise end this one.
+        let quiet = std.sys.ignore_sigpipe_scoped() catch { std.os.Errno { .. } => return 1 }
+        defer std.sys.SigpipeGuard.restore(move quiet)
+        let args = std.os.args()
+        try {
+            let what = args.get(0) ?? ""
+            // What the types are written from is the program alone.
+            let file = if what == "types" { "" } else { std.sys.Env.var_non_empty("SCOPE_DATABASE") ?? "scope.db" }
+            provide { Windows.Open, sqlite.Database.File(file, ""), Turn.One, Settings.Here(settings()), scope.Crypto.OpenSsl, http.DnsLookup, Web.Direct, Later.Kept, Kept.Here, Program.Scope } {
+                match what {
+                    "serve" if args.len() == 1 => serve()?,
+                    "link" if args.len() == 2 => printed(link_for(args[1]))?,
+                    "copy" if args.len() == 2 => sqlite.Around.saved(args[1]) catch { e => fail Stopped { why: e.said.clone() } },
+                    _ => {
+                        let comes = std.bytes.Bytes.new()
+                        if what == "restored" { while (std.sys.Stdio.read_in(mut comes) ?? 0) > 0 {} }
+                        let answer = carried_out(host.Errand { what: .Commanded { words: args.clone(), comes: std.text.from_utf8_lossy(comes) } })
+                        let said = std.text.from_utf8_lossy(answer.body)
+                        if answer.status != 200 { fail Stopped { why: said } }
+                        printed(said)?
+                    },
+                }
+            }
+            0
+        } catch {
+            Stopped { why } => { std.Log.error("stopped", [.Str("why", why)]); 1 },
+            host.Refused { said, .. } => { std.Log.error("stopped", [.Str("why", said)]); 1 },
+        }
+    }
+}

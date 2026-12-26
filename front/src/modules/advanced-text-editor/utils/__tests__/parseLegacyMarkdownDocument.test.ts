@@ -24,6 +24,20 @@ const opened = (typed: string) => {
   };
 };
 
+it('shows what a visitor wrote in a form as they wrote it, as the server lays it into a note', () => {
+  const { html, text } = opened(
+    [
+      String.raw`- **message**: Hi \<b\>bold\</b\> \<img src=x onerror=alert(1)\> \*you\*\ `.trimEnd(),
+      String.raw`  \# no heading !\[x\](<https://bad.example/p.png>)`,
+    ].join('\n'),
+  );
+
+  expect(text).toContain('Hi <b>bold</b> <img src=x onerror=alert(1)> *you*');
+  expect(text).toContain('# no heading ![x](https://bad.example/p.png)');
+  expect(html).not.toMatch(/<(img|h1)/);
+  expect(html.match(/<strong>/g)).toHaveLength(1);
+});
+
 it('opens a note that was typed as plain text with every line and word of it', () => {
   const typed = [
     'Called Kim Lund <kim@boats.example>',

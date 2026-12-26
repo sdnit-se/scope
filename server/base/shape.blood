@@ -1,6 +1,79 @@
-/// Kinds of record and their fields, as one caller may see them. They are records too, so what Scope brings and what a
-/// company adds differ in nothing but who made them.
+/// Kinds of record and their fields, as one caller may see them. They are records too, so what Scope brings and what a company adds differ in nothing but who made
+/// them. Together with roles and rights they are the shape, which is remembered until somebody changes it.
 namespace scope
+
+/// Everything there is, whoever may see it. The fields of a kind stand together, in the order in which they are shown.
+@derive(std.Json)
+pub struct Shape { kinds: Vec<AKindHere> = [], fields: Vec<AFieldHere> = [], roles: Vec<ARoleHere> = [], rights: Vec<ARightHere> = [] }
+
+/// Puts the fields of each kind together, in the order in which they come.
+pub fn Shape.ordered(mut s: Shape) {
+    let of: Map<str, Vec<AFieldHere>> = Map.new()
+    for one in move std.mem.take(mut s.fields) { of.push_entry(one.kind.clone(), one) }
+    for kind in mut s.kinds {
+        let own = of.remove(kind.name) ?? []
+        kind.at = s.fields.len()
+        kind.many = own.len()
+        s.fields.append_move(move own)
+    }
+}
+
+pub fn Shape.of(s: Shape, kind: AKindHere) -> [AFieldHere] from { s } { s.fields.view_of()[kind.at..kind.at + kind.many] }
+
+pub fn Shape.kind(s: Shape, name: str) -> Option<view AKindHere> { s.kinds.get_view(s.kinds.find_index({ one => one.name == name }) ?? s.kinds.len()) }
+
+@derive(std.Json, Row)
+pub struct AKindHere {
+    name: str, words: str, single: Option<str>, icon: Option<str>, description: Option<str>, opens: Option<str>, label: str,
+    mine: Option<str>, @std.Json(rename: "on") seen_with: Option<str>, whose: Option<str>, stays: Option<str>, trashed: bool = false,
+    /// What only the book says: the fields that make up its name, when they are more than the one that it is called by.
+    called: Vec<str> = [],
+    /// Where its fields stand in the shape.
+    at: u64 = 0, many: u64 = 0,
+}
+
+/// The records that decide who sees a row of it. When both ends of something decide, both.
+pub fn AKindHere.on(k: AKindHere) -> Vec<str> { worded_list(k.seen_with ?? "") }
+
+@derive(std.Json, Row)
+pub struct AFieldHere {
+    kind: str, name: str, words: str, icon: Option<str>, description: Option<str>, @std.Json(rename: "type") holds: Holds, links: Option<str>, choices: Option<Vec<Choice>>, goes_by: Option<std.json.Value>, shown: Option<std.json.Value>,
+    formula: Option<str>, reads: Option<Vec<str>>, one: bool, closed: bool, needed: bool, fixed: bool, program: bool, searched: bool, trashed: bool = false,
+    /// What only the book says: the table beside that of its kind in which it stands, and what a new record has when nobody says.
+    beside: str = "", given: str = "",
+}
+
+/// What a figure is worked out from.
+pub fn AFieldHere.sources(f: AFieldHere) -> Vec<str> { if f.reads is .Some(all) { all.clone() } else { [] } }
+
+@derive(std.Json, Row)
+priv struct ARoleHere { name: str, words: str, program: bool, trashed: bool }
+
+@derive(std.Json, Row)
+priv struct ARightHere { role: str, kind: str, may: Vec<str>, opens: Vec<str>, trashed: bool }
+
+/// What every record has beside its own fields.
+priv const IN_EVERY_KIND: [(str, str, Holds); 8] = [
+    ("id", "Id", .Id), ("made_at", "Creation date", .Time), ("made_by", "Created by", .Link), ("made_via", "Created through", .Text),
+    ("changed_at", "Last update", .Time), ("changed_by", "Updated by", .Link), ("changed_via", "Updated through", .Text), ("trashed_at", "In the trash since", .Time),
+]
+
+/// The value of one of them in SQL, for a row `t` and its record `r`.
+priv fn common_at(name: str) -> str {
+    match name {
+        "id" => "t.id",
+        // The same as `r.made`, and nobody has to open the register for it.
+        "made_at" => "(SELECT a.at FROM act a WHERE a.id = t.id / $ROOM)",
+        "made_by" => "(SELECT a.by FROM act a WHERE a.id = t.id / $ROOM)",
+        "made_via" => "(SELECT coalesce(a.why, a.via) FROM act a WHERE a.id = t.id / $ROOM)",
+        "changed_at" => "(SELECT a.at FROM act a WHERE a.id = r.changed)",
+        "changed_by" => "(SELECT a.by FROM act a WHERE a.id = r.changed)",
+        "changed_via" => "(SELECT coalesce(a.why, a.via) FROM act a WHERE a.id = r.changed)",
+        _ => "(SELECT a.at FROM act a WHERE a.id = nullif(t.trashed, 0))",
+    }
+}
+
+// ── What a field holds ──
 
 /// What a field holds.
 @derive(Copy, Eq, Show, std.Json, Ts)
@@ -34,23 +107,43 @@ pub enum Holds {
     @std.Json(rename: "id") Id,
 }
 
-/// How PostgreSQL keeps it, and how a screen or an agent gets it.
-pub fn Holds.forms(h: Holds) -> (str, str) {
+/// How a screen or an agent gets it.
+pub fn Holds.told_as(h: Holds) -> str {
     match h {
-        .Text | .Prose | .Email | .Phone | .Web | .Choice => ("text", "string"),
-        .Money => ("price", "Money"),
-        .Number => ("numeric", "number"),
-        .Flag => ("boolean", "boolean"),
-        .Date => ("date", "string"),
-        .Time => ("timestamptz", "string"),
-        .Choices | .Emails | .Phones => ("text[]", "string[]"),
-        .Link | .Any => ("uuid", "Linked"),
-        .Links => ("uuid[]", "Links"),
-        .Data => ("jsonb", "unknown"),
-        .Secret => ("text", "Secret"),
-        .Id => ("uuid", "Id"),
+        .Text | .Prose | .Email | .Phone | .Web | .Choice | .Date | .Time => "string",
+        .Money => "Money",
+        .Number => "number",
+        .Flag => "boolean",
+        .Choices | .Emails | .Phones => "string[]",
+        .Link | .Any => "Linked",
+        .Links => "Links",
+        .Data => "unknown",
+        .Secret => "Secret",
+        .Id => "Id",
     }
 }
+
+/// Whether it holds several values, as a list in JSON.
+pub fn Holds.several(h: Holds) -> bool { h is .Choices | .Emails | .Phones | .Links }
+
+/// The columns that keep a field, with what each may hold. This is the only place that says so. A name goes with the currency for money, which is kept
+/// in hundredths. A number is of any type, or 5 would come back as 5.0. Nothing happens by itself to a link whose
+/// record is erased: `erased` walks each of them, so that rules and history hear of it, and one that it forgets is refused here.
+priv fn columns_of(f: AFieldHere) -> Vec<(str, str)> {
+    let name = f.name.clone()
+    match f.holds {
+        .Money => [(name, "INTEGER"), ("${f.name}_in", "TEXT CHECK ((\"${f.name}\" IS NULL) = (\"${f.name}_in\" IS NULL))")],
+        .Number => [(name, "ANY CHECK (typeof(\"${f.name}\") <> 'text')")],
+        .Flag => [(name, "INTEGER CHECK (\"${f.name}\" IN (0, 1))")],
+        .Link => [(name, "INTEGER REFERENCES \"${f.links ?? ""}_all\"")],
+        .Any => [(name, "INTEGER REFERENCES record")],
+        .Data | .Choices | .Emails | .Phones => [(name, "TEXT CHECK (json_valid(\"${f.name}\"))")],
+        .Links | .Id => [],
+        _ => [(name, "TEXT")],
+    }
+}
+
+// ── What somebody sees ──
 
 /// One value a choice may have. `is` never changes, and the rest may at any time.
 @derive(std.Json, Ts)
@@ -89,8 +182,10 @@ pub struct Field {
     @std.Json(omit_empty) pub reads: Option<Vec<str>>,
     /// For a phone number: the country in which it needs no code, as two letters.
     @std.Json(omit_empty) pub country: Option<str> = .None,
-    /// How the linked record is named in SQL, when the caller may see it. For a name that something may stand in for: what the caller is told.
-    @std.Json(omit_empty) pub named: Option<str>,
+    /// For a link, what gives the name of the record `o` that it leads to, in SQL, and the test for whether the caller may see that one. For a name that
+    /// something may stand in for: what the caller is told.
+    @std.Json(omit_empty) pub called: str = "",
+    @std.Json(omit_empty) pub open: str = "",
     /// Whether two records may not share it.
     pub one: bool,
     pub needed: bool,
@@ -103,7 +198,7 @@ pub struct Field {
 
 /// A field that only says what it holds.
 pub fn Field.plain(name: str, words: str, holds: Holds) -> Field {
-    Field { name: name.clone(), words: words.clone(), holds, links: .None, choices: .None, formula: .None, reads: .None, named: .None, one: false, needed: false, fixed: false, common: false, sets: true }
+    Field { name: name.clone(), words: words.clone(), holds, links: .None, choices: .None, formula: .None, reads: .None, one: false, needed: false, fixed: false, common: false, sets: true }
 }
 
 @derive(std.Json, Ts)
@@ -124,53 +219,409 @@ pub struct Kind {
     pub fields: Vec<Field>,
 }
 
+/// What somebody may see and do with a kind.
+pub struct Sight {
+    pub kind: str, pub may: Vec<str>, pub sees: Set<str>,
+    /// The fields that stay closed to them.
+    pub closed: Vec<str> = [],
+    priv sets: Set<str>,
+}
+
+/// Whether whoever has this may do and see all that the other one does.
+pub fn Sight.covers(mine: Sight, other: Sight) -> bool {
+    mine.kind == other.kind && other.may.all({ one => mine.may.contains(one) }) && other.sees.items_view().all({ one => mine.sees.contains(one) })
+}
+
+/// All of a caller that decides what they may see.
 @derive(std.Json)
-priv struct Shaped { name: str, @std.Json(raw) kind: str }
+priv struct Seer { member: Option<Id>, roles: Vec<str>, narrow: Option<str> }
 
-/// The kinds `by` may see, or the one named. What takes long is to find out what they may see at all, so all of it is remembered at once.
-/// Every call reads this again, and most of what a field could say it does not, so that is left out.
-priv fn shapes(by: Actor, name: str = "") -> Vec<Kind> needs { Db } fails { Refusal } {
-    let who = seen_by(by)
-    if Db.recall("kinds $who") is .Some(names) { return [decoded(Db.recall("kind $one $who") ?? fail Refusal.broken())? for one in worded_list(names) if name is "" || one == name] }
-    let kept = Db.makes_room()
-    let all: Vec<Shaped> = rows(shaping(by, if kept { "" } else { name })?)?
-    if kept {
-        for one in all { Db.remember("kind ${one.name} $who", one.kind) }
-        Db.remember("kinds $who", std.text.join([one.name.clone() for one in all], " "))
+pub fn Seer.of(by: Actor) -> Seer { Seer { member: by.member, roles: by.roles.clone(), narrow: by.narrow.clone() } }
+
+/// The role that Scope itself works in, for which nothing is closed.
+priv fn is_scope(by: Actor) -> bool { by.roles.contains("scope") }
+
+/// The kinds `by` may see, or the one named.
+priv fn shapes(by: Actor, name: str = "") -> Vec<Kind> from {} needs { Db } fails { Refusal } {
+    let (who, which, out): (str, str, Vec<Kind>) = (introduced(by)?, name.clone(), [])
+    Db.keep({ mut k => { out = k.told_to(who, which) } })
+    out
+}
+
+priv fn shape(by: Actor, name: str) -> Kind from {} needs { Db } fails { Refusal } {
+    let found = shapes(by, name)?
+    if name.is_empty() || found.is_empty() { fail Refusal.new(.Unknown, "There is no kind of record called $name that you may see.") }
+    found.swap_remove(0) ?? fail Refusal.broken()
+}
+
+/// The lines of a role for a kind: its own line goes before the one for every kind.
+priv fn line_for(s: Shape, role: str, what: str) -> Option<ARightHere> {
+    if s.roles.any({ one => one.name == role && one.trashed }) { return .None }
+    let all: Option<ARightHere> = .None
+    for one in s.rights { if one.role == role && !one.trashed { if one.kind == what { return .Some(one.clone()) } else if one.kind == "*" { all = .Some(one.clone()) } } }
+    all
+}
+
+/// Whether somebody has a right that is not about a kind, such as an operation that is given by name.
+priv fn may(by: Actor, what: str) -> bool needs { Db } fails { Refusal } {
+    if is_scope(by) { return true }
+    on_shape({ s => by.roles.any({ role => does(s, role, what) }) && (by.narrow.is_none() || does(s, by.narrow ?? "", what)) })?
+}
+
+priv fn does(s: Shape, role: str, what: str) -> bool { if line_for(s, role, what) is .Some(line) { line.may.contains("do") } else { false } }
+
+/// What a role sees of a kind, before it is asked what its figures come from.
+priv fn opened_by(s: Shape, role: str, kind: AKindHere) -> Option<(Vec<str>, Set<str>)> {
+    if kind.trashed { return .None }
+    let line = line_for(s, role, kind.name)?
+    let open: Set<str> = Set.new()
+    if line.may.contains("see") {
+        for field in s.of(kind) { if !field.trashed && (!field.closed || line.opens.contains("*") || line.opens.contains(field.name)) { let _ = open.insert(field.name.clone()) } }
+        for one in IN_EVERY_KIND { let _ = open.insert(one.0.clone()) }
     }
-    [decoded(one.kind)? for one in all if name is "" || one.name == name]
+    .Some((line.may.clone(), open))
 }
 
-/// All of a caller that decides what they see.
-priv fn seen_by(by: Actor) -> str { std.json.encode(Seer.of(by)) }
-
-/// What the field `l` says, in SQL, to whoever sees the fields in `s.sees`. While it is empty the field that it names with `or=` stands in for
-/// it, for those who may see that one.
-priv fn called_in_sql(l: str) -> str {
-    let its = "coalesce($l.formula, 't.' || quote_ident($l.name))"
-    "(CASE WHEN $l.shown ->> 'or' = ANY (s.sees) THEN format('coalesce(nullif(%s, %L), t.%I)', $its, '', $l.shown ->> 'or') ELSE $its END)"
+/// What somebody may see and do, kind by kind. Several roles add up. A narrower one, for an agent let in with less than its person has, takes away.
+/// What nobody has opened is closed, and a figure is hidden with anything it is worked out from. A kind or field in the trash is there for Scope itself
+/// alone, so what an administrator turns off keeps what comes in meanwhile.
+priv fn sights(s: Shape, by: Actor) -> Vec<Sight> {
+    let all: Vec<Sight> = []
+    for kind in s.kinds {
+        let (may, sees): (Vec<str>, Set<str>) = ([], Set.new())
+        if is_scope(by) {
+            may = worded_list("see make change trash erase do")
+            for field in s.of(kind) { let _ = sees.insert(field.name.clone()) }
+            for one in IN_EVERY_KIND { let _ = sees.insert(one.0.clone()) }
+        } else {
+            for role in by.roles { if opened_by(s, role, kind) is .Some(two) { may.append_cloned(two.0); for name in two.1.items_view() { let _ = sees.insert(name.clone()) } } }
+            if by.narrow is .Some(less) {
+                let two = opened_by(s, less, kind) ?? ([], Set.new())
+                may.retain({ one => two.0.contains(one) })
+                let both: Set<str> = Set.new()
+                for name in sees.items_view() { if two.1.contains(name) { let _ = both.insert(name.clone()) } }
+                sees = both
+            }
+        }
+        if !sees.is_empty() { all.push(Sight { kind: kind.name.clone(), may: once_each(may), sees, sets: Set.new() }) }
+    }
+    let paths: Set<str> = Set.new()
+    for one in all { for name in one.sees.items_view() { let _ = paths.insert("${one.kind}.$name") } }
+    for one in mut all {
+        let .Some(kind) = s.kind(one.kind) else { continue }
+        for field in s.of(kind) {
+            if !one.sees.contains(field.name) { continue }
+            if field.formula.is_some() {
+                if field.sources().any({ read => !read.ends_with(".*") && !paths.contains(if read.contains(".") { read.clone() } else { "${one.kind}.$read" }) }) { let _ = one.sees.remove(field.name) }
+            } else if !field.program || is_scope(by) { let _ = one.sets.insert(field.name.clone()) }
+        }
+        one.closed = [field.name.clone() for field in s.fields if field.kind == one.kind && !field.trashed && !one.sees.contains(field.name)]
+    }
+    all
 }
 
-priv fn shaping(by: Actor, name: str) -> sql.Query needs { Db } fails { Refusal } {
-    sql"""
-        WITH s AS MATERIALIZED (SELECT x.*, guard(x.kind, ${listed(by.roles)}, ${by.member}, array(SELECT kind FROM ${sight(by)?} y)) AS guard FROM ${sight(by)?} x),
-          -- Whoever sees a record and not what it is called may link to it all the same, and is told an empty name.
-          named AS MATERIALIZED (SELECT k.name, CASE WHEN l.name IS NULL THEN quote_literal('') ELSE ${sql.frag(called_in_sql("l"))} END AS label, s.guard
-            FROM s JOIN kind k ON k.name = s.kind LEFT JOIN every_field l ON l.kind = k.name AND l.name = k.label AND l.name = ANY (s.sees))
-        SELECT x.name, row_to_json(x) AS kind FROM (SELECT k.name, k.words, k.single, k.icon, k.description, k.opens, k.label, s.may, s.guard AS guarded, (
-          SELECT coalesce(json_agg(json_strip_nulls(json_build_object('name', f.name, 'words', f.words, 'icon', f.icon, 'description', f.description, 'type', f.type, 'links', f.links, 'choices', f.choices, 'shown', f.shown, 'formula', f.formula, 'reads', f.reads,
-              'country', CASE WHEN f.type IN ('phone', 'phones') OR f.shown ->> 'as' = 'phone' THEN own_country() END, 'one', f.one, 'needed', f.needed, 'fixed', f.fixed, 'common', f.common, 'sets', f.name = ANY (s.sets), 'named', CASE
-              WHEN f.type IN ('link', 'links') AND f.links IS NOT NULL THEN (SELECT format('SELECT t.id, (%s)::text AS name FROM %I t WHERE t.trashed_at IS NULL AND %s', label, name, guard) FROM named WHERE name = f.links)
-              WHEN f.type IN ('any', 'links') THEN (SELECT 'CASE r.kind ' || string_agg(format('WHEN %L THEN (SELECT coalesce((%s)::text, %L) FROM %I t WHERE t.id = r.id AND t.trashed_at IS NULL AND %s)', name, label, '', name, guard), ' ') || ' END' FROM named)
-              WHEN f.shown ->> 'or' = ANY (s.sees) THEN ${sql.frag(called_in_sql("f"))} END))
-            ORDER BY f.common, f.made_at, f.nr), '[]') FROM every_field f WHERE f.kind = k.name AND f.name = ANY (s.sees)) AS fields
-        FROM kind k JOIN s ON s.kind = k.name WHERE $name IN ('', k.name) ORDER BY k.made_at, k.name) x
-        """
+/// The test in SQL for the rows `t` of a kind that somebody may see at all: not those that belong to somebody else, nor those on a record that is
+/// closed to them. Every reading and every writing carries it.
+priv fn guarded(s: Shape, c: Caller, kind: AKindHere) -> str {
+    if c.is_scope { return "true" }
+    let (me, tests): (str, Vec<str>) = (c.me.clone(), [])
+    if kind.mine is .Some(mine) { tests.push("(t.\"$mine\" IS NULL OR t.\"$mine\" = $me)") }
+    if !kind.on().is_empty() {
+        let there = std.text.join(["t.\"$end\" IS NOT NULL" for end in kind.on()], " AND ")
+        // What a key has made is nobody's, and only those who are nobody see it.
+        let hand = if me == "0" { "NULL" } else { me.clone() }
+        tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $hand)")
+        for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, c, "o")}))") }
+    }
+    if tests.is_empty() { "true" } else { paired(tests, " AND ") }
 }
 
-priv fn shape(by: Actor, name: str) -> Kind needs { Db } fails { Refusal } {
-    let found = shapes(by, if name.is_empty() { "?" } else { name })?
-    found.swap_remove(0) catch { _ => fail Refusal.new(.Unknown, "There is no kind of record called $name that you may see.") }
+/// Whether somebody may see the record `r` at all, whatever its kind: they see that kind, it is nobody else's, and so on for what it is seen with itself, all the way
+/// up. A file on a message goes by the conversation. Nothing is seen with a record that has several ends, such as a link. It is one CASE, since SQLite counts how
+/// deep a question is once for each that stands within another.
+priv fn open_record(s: Shape, c: Caller, r: str) -> str {
+    if c.is_scope { return "true" }
+    let here = [one.clone() for one in s.kinds if one.on().len() < 2 && c.sights.any({ sight => sight.kind == one.name })]
+    let hung = [one.clone() for one in here if one.on().len() == 1]
+    let open = open_by_itself(here, r, c.me)
+    if hung.is_empty() { return open }
+    let (names, ways) = (quoted_names(hung), ["WHEN '${one.name}' THEN (SELECT \"${one.on()[0]}\" FROM \"${one.name}_all\" WHERE id = q.id)" for one in hung])
+    let up = "SELECT $r.id UNION SELECT CASE q.kind ${std.text.join(ways, " ")} END FROM up JOIN record q ON q.id = up.id WHERE q.kind IN ($names)"
+    let shut = "SELECT 1 FROM up LEFT JOIN record q ON q.id = up.id WHERE ${open_by_itself(here, "q", c.me)} IS NOT TRUE"
+    "CASE WHEN $r.kind IN ($names) THEN NOT EXISTS (WITH RECURSIVE up (id) AS ($up) $shut) ELSE $open END"
+}
+
+priv fn open_by_itself(kinds: Vec<AKindHere>, r: str, me: str) -> str {
+    let ways: Vec<str> = []
+    for kind in kinds { if kind.mine is .Some(mine) { ways.push("WHEN '${kind.name}' THEN NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me)") } }
+    let plain = "$r.kind IN (${quoted_names([one.clone() for one in kinds if one.mine.is_none()])})"
+    if ways.is_empty() { plain } else { "(CASE $r.kind ${std.text.join(ways, " ")} ELSE $plain END)" }
+}
+
+priv fn quoted_names(kinds: Vec<AKindHere>) -> str { std.text.join(["'${one.name}'" for one in kinds], ", ") }
+
+/// Many tests joined two by two, since SQLite takes no question that is more than a hundred deep, and each one more in a row is one deeper.
+priv fn paired(tests: Vec<str>, by: str) -> str {
+    let half = tests.len() / 2
+    if half < 2 { std.text.join(tests, by) } else { "(${paired(tests.slice(0, half), by)})$by(${paired(tests.slice(half, tests.len()), by)})" }
+}
+
+// ── What is known between two questions ──
+
+/// What a program knows of the shape. It is born with the book's, and asks what this company has made of that once.
+pub struct ShapeKnown {
+    priv book: Shape = Shape {},
+    /// As it is here, when that is another one.
+    priv here: Option<Shape> = .None,
+    /// Where a phone number needs no code.
+    priv country: str = "",
+    priv asked: bool = false,
+    /// Whether this very call has changed it. Then it is asked again when the next one begins, since this one may still be taken back.
+    priv changed: bool = false,
+    priv callers: Map<str, Caller> = Map.new(),
+    /// What people, companies and deals are called, by the kinds, for search. When this very call has `renamed` one of them it is read again in the next one, for the same reason.
+    priv names: Map<str, str> = Map.new(),
+    priv renamed: bool = false,
+}
+
+/// Somebody who asks, with the kinds that they have asked for as they see them. `me` is their number, since whose rows are theirs stands so in a question.
+pub struct Caller { is_scope: bool, me: str, sights: Vec<Sight>, kinds: Map<str, Kind> = Map.new(), finders: Map<str, Finder> = Map.new() }
+
+pub fn Caller.sees(c: Caller, kind: str, field: str) -> bool { c.sights.any({ one => one.kind == kind && one.sees.contains(field) }) }
+
+/// How many different callers are remembered: colleagues, and agents that were let in with less.
+priv const MOST_CALLERS: u64 = 64
+
+pub fn ShapeKnown.now(k: ShapeKnown) -> view Shape from { k } { match k.here { .Some(shape) => shape, .None => k.book } }
+
+/// The book's own is taken for it, which is all there is while a database is brought to it.
+pub fn ShapeKnown.goes_by(mut k: ShapeKnown, book: Shape) {
+    k.book = book.clone()
+    k.book.ordered()
+    k.here = .None
+    k.asked = true
+    k.callers = Map.new()
+    k.names = Map.new()
+}
+
+pub fn ShapeKnown.forgets(mut k: ShapeKnown) { k.here = .None; k.asked = false; k.changed = true; k.callers = Map.new() }
+
+pub fn ShapeKnown.begins(mut k: ShapeKnown) {
+    if std.mem.replace(mut k.renamed, false) { k.names = Map.new() }
+    if std.mem.replace(mut k.changed, false) { k.here = .None; k.asked = false; k.callers = Map.new() }
+}
+
+/// The kind of this name as somebody sees it, or all that they see. Each is worked out when it is asked for, since few ask for more than some.
+priv fn ShapeKnown.told_to(mut k: ShapeKnown, who: str, name: str) -> Vec<Kind> {
+    let (out, fresh): (Vec<Kind>, Vec<Kind>) = ([], [])
+    if k.callers.get_view(who) is .Some(c) {
+        for sight in c.sights {
+            if !name.is_empty() && sight.kind != name { continue }
+            if c.kinds.lookup(sight.kind) is .Some(kind) { out.push(kind) } else if k.now().kind(sight.kind) is .Some(kind) { fresh.push(kind_told(k.now(), k.country, c, kind, sight)); out.push(fresh[fresh.len() - 1].clone()) }
+        }
+    }
+    let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => for one in fresh { c.kinds.insert(one.name.clone(), one.clone()) } })
+    out
+}
+
+/// What stands in this database otherwise than in the book: every kind, field, role and right that is not in it or says something else, whoever has made it so, and which of the
+/// book's are not here any more. The one function that writes keeps it in `self` in the same moment, so whoever begins anew has one row to read and not a thousand.
+@derive(std.Json)
+priv struct Otherwise { shape: Shape = Shape {}, gone: Vec<str> = [], country: str = "" }
+
+/// The shape as all of its rows say.
+priv fn shape_there() -> Shape needs { Db } fails { Refusal } {
+    Shape {
+        kinds: rows(sql"""
+            SELECT name, words, single, icon, description, opens, label, mine, "on", whose, stays, trashed <> 0 AS trashed, '[]' AS called, 0 AS at, 0 AS many
+            FROM kind_all ORDER BY id
+            """)?,
+        fields: rows(sql"""
+            SELECT kind, name, words, icon, description, type, links, choices, goes_by, shown, formula, reads, one, closed, needed, fixed, program, searched,
+              trashed <> 0 AS trashed, '' AS beside, '' AS given FROM field_all ORDER BY id
+            """)?,
+        roles: rows(sql"SELECT name, words, program, trashed <> 0 AS trashed FROM role_all ORDER BY id")?,
+        rights: rows(sql"""
+            SELECT role, kind, coalesce(may, '[]') AS may, coalesce(opens, '[]') AS opens, trashed <> 0 AS trashed FROM rights_all ORDER BY id
+            """)?,
+    }
+}
+
+/// All that a shape says that stands in a row, each with what it is called by: two that have the same here are the same.
+pub fn Shape.lines(s: Shape) -> Vec<(str, str)> {
+    let all = [("kind ${one.name}", std.json.encode(AKindHere { called: [], at: 0, many: 0, ..one.clone() })) for one in s.kinds]
+    for one in s.fields { all.push(("field ${one.kind}.${one.name}", std.json.encode(AFieldHere { beside: "", given: "", ..one.clone() }))) }
+    for one in s.roles { all.push(("role ${one.name}", std.json.encode(one))) }
+    for one in s.rights { all.push(("right ${one.role}.${one.kind}", std.json.encode(one))) }
+    all
+}
+
+priv fn otherwise(book: Shape, there: Shape) -> Otherwise {
+    let (in_book, here, other): (Map<str, str>, Set<str>, Set<str>) = (Map.new(), Set.new(), Set.new())
+    for one in book.lines() { in_book.insert(one.0.clone(), one.1.clone()) }
+    for one in there.lines() {
+        let _ = here.insert(one.0.clone())
+        if in_book.lookup(one.0) != .Some(one.1.clone()) { let _ = other.insert(one.0.clone()) }
+    }
+    let shape = Shape {
+        kinds: [one.clone() for one in there.kinds if other.contains("kind ${one.name}")],
+        fields: [one.clone() for one in there.fields if other.contains("field ${one.kind}.${one.name}")],
+        roles: [one.clone() for one in there.roles if other.contains("role ${one.name}")],
+        rights: [one.clone() for one in there.rights if other.contains("right ${one.role}.${one.kind}")],
+    }
+    Otherwise { shape, gone: [one.clone() for one in in_book.keys_view() if !here.contains(one)] }
+}
+
+priv fn otherwise_kept() needs { Db } fails { Refusal } {
+    let (there, all) = (shape_there()?, Otherwise {})
+    Db.look({ k => { all = otherwise(k.book, there) } })
+    all.country = Db.ask(sql"SELECT upper(value ->> '$$') FROM setting WHERE lower(name) = 'country'")?
+    keep_of_itself("shape", std.json.encode(all))?
+}
+
+/// The shape of a book in this database. What only the book says of a kind or a field stays.
+priv fn Shape.with(s: Shape, here: Otherwise) -> Shape {
+    let (out, own): (Shape, view Shape) = (s.clone(), here.shape)
+    out.kinds.retain({ one => !here.gone.contains("kind ${one.name}") })
+    out.fields.retain({ one => !here.gone.contains("field ${one.kind}.${one.name}") })
+    out.roles.retain({ one => !here.gone.contains("role ${one.name}") })
+    out.rights.retain({ one => !here.gone.contains("right ${one.role}.${one.kind}") })
+    for one in own.kinds {
+        let .Some(at) = out.kinds.find_index({ k => k.name == one.name }) else { out.kinds.push(one.clone()); continue }
+        out.kinds[at] = AKindHere { called: out.kinds[at].called.clone(), ..one.clone() }
+    }
+    for one in own.fields {
+        let .Some(at) = out.fields.find_index({ f => f.kind == one.kind && f.name == one.name }) else { out.fields.push(one.clone()); continue }
+        out.fields[at] = AFieldHere { beside: out.fields[at].beside.clone(), given: out.fields[at].given.clone(), ..one.clone() }
+    }
+    for one in own.roles { if out.roles.find_index({ r => r.name == one.name }) is .Some(at) { out.roles[at] = one.clone() } else { out.roles.push(one.clone()) } }
+    for one in own.rights {
+        let at = out.rights.find_index({ r => r.role == one.role && r.kind == one.kind })
+        if at is .Some(nr) { out.rights[nr] = one.clone() } else { out.rights.push(one.clone()) }
+    }
+    out.ordered()
+    out
+}
+
+/// Sees to it that the shape is known as it is here now.
+priv fn shape_known() needs { Db } fails { Refusal } {
+    let asked = false
+    Db.look({ k => { asked = k.asked } })
+    if !asked { shape_is(Db.ask(sql"SELECT value FROM self WHERE name = 'shape'")?)? }
+}
+
+/// Takes what `self` has of it.
+priv fn shape_is(text: str) needs { Db } fails { Refusal } {
+    let here: Otherwise = if text.is_empty() { Otherwise {} } else { decoded(text)? }
+    let same = here.shape.lines().is_empty() && here.gone.is_empty()
+    Db.keep({ mut k => {
+        k.here = if same { .None } else { .Some(k.book.with(here)) }
+        k.country = here.country.clone()
+        k.asked = true
+        k.callers = Map.new()
+    } })
+}
+
+/// Looks at the shape where it lies.
+priv fn on_shape<R>(look: Shape -> R from {}) -> R needs { Db } fails { Refusal } {
+    shape_known()?
+    let out: Option<R> = .None
+    Db.look({ k => { out = .Some(look(k.now())) } })
+    out ?? fail Refusal.broken()
+}
+
+/// All of it, for somebody who takes it along. That copies a thousand fields.
+priv fn whole_shape() -> Shape needs { Db } fails { Refusal } { on_shape({ s => s.clone() })? }
+
+/// Where this company is, in two letters, for a number without its code.
+priv fn country_here() -> str needs { Db } fails { Refusal } {
+    let country = ""
+    shape_known()?
+    Db.look({ k => { country = k.country.clone() } })
+    country
+}
+
+/// Sees to it that somebody is known who asks, and gives the name that they are known by.
+priv fn introduced(by: Actor) -> str needs { Db } fails { Refusal } {
+    shape_known()?
+    let (who, known) = (std.json.encode(Seer.of(by)), false)
+    Db.look({ k => { known = k.callers.contains(who) } })
+    if known { return who }
+    let me = if by.member is .Some(id) { Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")? } else { "" }
+    Db.keep({ mut k => {
+        let sights = sights(k.now(), by)
+        if k.callers.len() >= MOST_CALLERS { k.callers = Map.new() }
+        k.callers.insert(who.clone(), Caller { is_scope: is_scope(by), me: if me.is_empty() { "0" } else { me.clone() }, sights })
+    } })
+    who
+}
+
+/// A kind as somebody sees it, field by field.
+priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sight) -> Kind {
+    let fields: Vec<Field> = []
+    for field in s.of(kind) {
+        if !sight.sees.contains(field.name) { continue }
+        let (called, open) = named_in_sql(s, c, kind, field)
+        let phone = field.holds is .Phone | .Phones || shown_word(field.shown, "as") == "phone"
+        fields.push(Field {
+            name: field.name.clone(), words: field.words.clone(), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: field.choices.clone(), shown: field.shown.clone(),
+            formula: if field.beside.is_empty() { field.formula.clone() } else { .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id") },
+            reads: if field.formula.is_some() { .Some(field.sources()) } else { .None }, country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
+            called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
+        })
+    }
+    for (name, words, holds) in IN_EVERY_KIND {
+        let link = holds is .Link
+        let plain = AFieldHere { kind: kind.name.clone(), name: name.clone(), words: words.clone(), icon: .None, description: .None, holds, links: if link { .Some("member") } else { .None }, choices: .None, shown: .None, goes_by: .None, formula: .None, reads: .None, one: false, closed: false, needed: false, fixed: true, program: true, searched: false }
+        let (called, open) = if link { named_in_sql(s, c, kind, plain) } else { ("", "") }
+        fields.push(Field { formula: .Some(common_at(name)), links: plain.links.clone(), called, open, common: true, sets: false, ..Field.plain(name, words, holds) })
+    }
+    Kind { name: kind.name.clone(), words: kind.words.clone(), single: kind.single.clone(), icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), guarded: guarded(s, c, kind), fields }
+}
+
+priv fn shown_word(shown: Option<std.json.Value>, key: str) -> str { if shown is .Some(all) && all.get_view(key) is .Some(.Str { value }) { value.clone() } else { "" } }
+
+/// What a record is called, in SQL for its record `o`, to whoever sees these fields. Where a kind's rows are somebody's own or seen with another record,
+/// `record` has no name, and its own table is asked. While a name is empty the field that it names with `or=` stands in for it, for those who
+/// may see that one. Whoever sees a record and not what it is called may link to it all the same, and is told an empty name.
+priv fn called_in_sql(s: Shape, kind: AKindHere, sees: Set<str>) -> str {
+    if !sees.contains(kind.label) { return "''" }
+    let fields = s.of(kind)
+    let .Some(at) = fields.find_index({ one => one.name == kind.label }) else { return if kind.label == "id" { "o.uid" } else { "(SELECT ${common_at(kind.label)} FROM \"${kind.name}_all\" t JOIN record r ON r.id = t.id WHERE t.id = o.id)" } }
+    let label = (fields[at].formula ?? "t.\"${kind.label}\"").clone()
+    let own = if kind.mine.is_none() && kind.on().is_empty() { "o.name" } else { "(SELECT $label FROM \"${kind.name}_all\" t WHERE t.id = o.id)" }
+    let other = shown_word(fields[at].shown, "or")
+    if other.is_empty() || !sees.contains(other) { own } else { "coalesce($own, (SELECT t.\"$other\" FROM \"${kind.name}_all\" t WHERE t.id = o.id))" }
+}
+
+priv fn guard_of(s: Shape, c: Caller, kind: AKindHere) -> str {
+    let guard = guarded(s, c, kind)
+    if guard == "true" { "" } else { "EXISTS (SELECT 1 FROM \"${kind.name}_all\" t WHERE t.id = o.id AND $guard)" }
+}
+
+/// How the record `o` that a field leads to is called, and whether the caller may see it: both empty when they see none of its kind. One that leads to any kind can be
+/// asked about these `only`. The `+` keeps SQLite from going by the kind, where it reads every record of a kind to find the few whose numbers it has.
+priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, only: Option<Vec<str>> = .None) -> (str, str) {
+    if !(field.holds is .Link | .Any | .Links) {
+        let other = shown_word(field.shown, "or")
+        let sees = !other.is_empty() && c.sees(kind.name, other)
+        return (if sees { "coalesce(nullif(${field.formula ?? "t.\"${field.name}\""}, ''), t.\"$other\")" } else { "" }, "")
+    }
+    if field.links is .Some(to_kind) {
+        let (Some(at), Some(there)) = (c.sights.find_index({ one => one.kind == to_kind }), s.kind(to_kind)) else { return ("", "") }
+        let guard = if !c.is_scope && there.on().len() == 1 { open_record(s, c, "o") } else { guard_of(s, c, there) }
+        return (called_in_sql(s, there, c.sights[at].sees), "NOT o.trashed AND +o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
+    }
+    let named: Vec<str> = []
+    for sight in c.sights {
+        if only is .Some(some) && !some.contains(sight.kind) { continue }
+        let .Some(there) = s.kind(sight.kind) else { continue }
+        let called = called_in_sql(s, there, sight.sees)
+        if called != "o.name" { named.push("WHEN '${sight.kind}' THEN $called") }
+    }
+    let seen = std.text.join(["'${one.kind}'" for one in c.sights if only.is_none() || (only ?? []).contains(one.kind)], ", ")
+    let open = "NOT o.trashed AND +o.kind IN ($seen) AND ${open_record(s, c, "o")}"
+    ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", open)
 }
 
 pub fn Kind.needs(k: Kind, right: str) fails { Refusal } {
@@ -187,41 +638,79 @@ pub fn Kind.field(k: Kind, name: str) -> view Field fails { Refusal } {
 /// The test for the rows `t` that the caller may see at all.
 pub fn Kind.guard(k: Kind) -> sql.Query { sql.frag(k.guarded) }
 
-/// The field's value in SQL, for a row called `t`.
+/// The rows of a kind as `t`, each with its record as `r`. In the trash is what has been thrown away.
+/// Every row has its record. It is a LEFT JOIN so that SQLite leaves `record` out where nothing of it is asked.
+pub fn Kind.rows(k: Kind) -> sql.Query { sql"${sql.ident("${k.name}_all")} t LEFT JOIN record r ON r.id = t.id" }
+
+/// The field's value in SQL, for a row called `t` and its record `r`.
 pub fn Field.at(f: Field) -> sql.Query { if f.formula is .Some(text) { sql"(${sql.frag(text)})" } else { sql"t.${sql.ident(f.name)}" } }
 
-/// The value as an answer carries it: a link with the name of what it leads to, if the caller may see that and it is not
-/// in the trash.
+/// The table that a field stands in when that is not the one of its kind, for whoever reads all of them at once.
+pub fn Field.stands_in(f: Field) -> Option<str> {
+    if f.common || f.reads.is_some() { return .None }
+    let after = (try (f.formula?).split_once("\" FROM \"")).ok()?.after.clone()
+    .Some(after.split("\"")[0].clone())
+}
+
+/// The currency beside an amount, wherever that stands.
+pub fn Field.currency(f: Field) -> sql.Query { if f.formula is .Some(text) { sql"(${sql.frag(text.replace("\"${f.name}\"", "\"${f.name}_in\""))})" } else { sql"t.${sql.ident("${f.name}_in")}" } }
+
+/// The value as JSON, as an answer carries it: a link with the name of what it leads to, if the caller may see that and it is not in the trash.
 pub fn Field.told(f: Field) -> sql.Query {
     match f.holds {
-        .Secret => sql"${f.at()} IS NOT NULL",
-        .Link | .Any => {
-            let .Some(name) = f.named else { return sql"NULL::json" }
-            if f.holds is .Link { return sql"(SELECT json_build_object('id', x.id, 'name', x.name) FROM (${sql.frag(name)}) x WHERE x.id = ${f.at()})" }
-            sql"(SELECT json_build_object('id', x.id, 'kind', x.kind, 'name', x.name) FROM (SELECT r.id, r.kind, ${sql.frag(name)} AS name FROM record r WHERE r.id = ${f.at()}) x WHERE x.name IS NOT NULL)"
-        },
-        .Links => {
-            let .Some(name) = f.named else { return sql"NULL::json" }
-            let there = if f.links.is_some() { sql"SELECT o.nr, x.id, x.name, NULL::text AS kind FROM unnest(${f.at()}) WITH ORDINALITY o (id, nr) JOIN (${sql.frag(name)}) x ON x.id = o.id" } else {
-                sql"SELECT o.nr, r.id, ${sql.frag(name)} AS name, r.kind FROM unnest(${f.at()}) WITH ORDINALITY o (id, nr) JOIN record r ON r.id = o.id"
-            }
-            sql"""
-                (SELECT json_build_object('count', count(*), 'first', coalesce(json_agg(json_strip_nulls(json_build_object('id', id, 'kind', kind, 'name', name)) ORDER BY nr) FILTER (WHERE nr <= 10), '[]'))
-                  FROM (SELECT row_number() OVER (ORDER BY y.nr) AS nr, y.id, y.name, y.kind FROM ($there) y WHERE y.name IS NOT NULL OR y.kind IS NULL) z)
-                """
-        },
-        _ => if f.named is .Some(text) { sql"(${sql.frag(text)})" } else { f.at() },
+        .Secret => sql"iif(${f.at()} IS NULL, 'false', 'true')",
+        .Link | .Any | .Links if f.open.is_empty() => sql"'null'",
+        .Link => sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        .Any => sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        // CROSS, so that SQLite goes from what leads here to its records. It would rather read all people, since `open` names their kind, to find the four of a company.
+        .Links => sql"""
+            (SELECT json_object('count', count(*), 'first', json(coalesce(json_group_array(json(one)) FILTER (WHERE nr <= 10), '[]'))) FROM (
+              SELECT ${if f.links.is_some() { sql"json_object('id', o.uid, 'name', ${sql.frag(f.called)})" } else { sql"json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})" }} AS one, row_number() OVER (ORDER BY l.key) AS nr
+              FROM json_each(${f.at()}) l CROSS JOIN record o ON o.id = l.value WHERE ${sql.frag(f.open)} ORDER BY l.key))
+            """,
+        _ => f.kept_as_json(),
     }
 }
 
+/// The value itself as JSON: what history has of it, and what is sent back to be written.
+pub fn Field.kept_as_json(f: Field) -> sql.Query {
+    let at = f.at()
+    match f.holds {
+        .Flag => sql"CASE $at WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END",
+        .Money => f.sum_as_json(),
+        // What somebody has emptied is an empty list, and what nobody has ever filled in is nothing. Whoever filters takes both for empty.
+        .Choices | .Emails | .Phones | .Data => sql"coalesce($at, 'null')",
+        .Secret => sql"iif($at IS NULL, 'null', 'true')",
+        .Link | .Any => sql"coalesce(json_quote((SELECT uid FROM record WHERE id = $at)), 'null')",
+        .Id => sql"json_quote(r.uid)",
+        _ => sql"json_quote(${if f.called.is_empty() { at } else { sql"(${sql.frag(f.called)})" }})",
+    }
+}
+
+/// An amount stands in this four times, so it is worked out once beforehand, or a list of a hundred with seven sums would look
+/// up three thousand rows. One that stands in a table of its own is there with its currency.
+priv fn Field.sum_as_json(f: Field) -> sql.Query {
+    let column = "SELECT x.\"${f.name}\" FROM "
+    let both = match f.formula {
+        .Some(text) if text.starts_with(column) => {
+            sql.frag("SELECT x.\"${f.name}\" AS v, x.\"${f.name}_in\" AS c FROM ${text[column.len()..]}")
+        },
+        _ => sql"SELECT ${f.at()} AS v, ${f.currency()} AS c",
+    }
+    sql"""
+        coalesce((SELECT json_object('amount', iif(v % 100 = 0, v / 100, v / 100.0), 'currency', c)
+          FROM ($both) WHERE v IS NOT NULL), 'null')
+        """
+}
+
 /// The formula of a field that holds the records of `kind` whose `link` leads here, such as the people of a company.
-pub fn linking(kind: str, link: str) -> str { "array(SELECT o.id FROM \"$kind\" o WHERE o.\"$link\" = t.id AND o.trashed_at IS NULL ORDER BY o.made_at, o.id)" }
+pub fn linking(kind: str, link: str) -> str { "SELECT json_group_array(id) FROM (SELECT o.id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)" }
 
 /// The same for those at the other end of a record that is nothing but a link, such as what a note is about.
-pub fn linking_by(kind: str, link: str, other: str) -> str { "array(SELECT o.\"$other\" FROM \"$kind\" o WHERE o.\"$link\" = t.id AND o.trashed_at IS NULL ORDER BY o.made_at, o.id)" }
+pub fn linking_by(kind: str, link: str, other: str) -> str { "SELECT json_group_array(id) FROM (SELECT o.\"$other\" AS id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)" }
 
-/// The name of a linked record, for sorting.
+/// The key of the name of a linked record, for sorting.
 pub fn Field.name_of(f: Field) -> sql.Query {
-    let .Some(name) = f.named else { return sql"NULL::text" }
-    sql"(SELECT x.name FROM (${sql.frag(name)}) x WHERE x.id = ${f.at()})"
+    if f.open.is_empty() { return sql"NULL" }
+    sql"(SELECT ${sorted_as(sql.frag(f.called))} FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)})"
 }

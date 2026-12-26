@@ -1,17 +1,17 @@
-/// How anything here is tried: against a real PostgreSQL, in a database of its own, the way it is asked in earnest but for HTTP.
+/// How anything here is tried: in a company of its own, in memory, the way it is asked in earnest but for HTTP.
 ///
 ///     test "what must hold" {
 ///         provide { Trying } {
-///             provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
+///             provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
 ///                 let sven = hired("Sven", ["seller"])?
-///                 let _ = tried(sven, "change", these([Change.make("task", new_id()?, [to("title", "Call")])]))?
+///                 let _ = tried(sven, "change", these_changes([Change.make("task", new_id(), [to("title", "Call")])]))?
 ///                 assert at(tried(sven, "find", asking("task", "{}"))?, "rows.0.title") == "Call"
 ///             }
 ///         }
 ///     }
 namespace scope
 
-priv bundle Trying = { std.sys.Host, std.Log.Null, std.Log.Trouble, Crypto, Ssl, Trials.Dropped }
+priv bundle Trying = { std.sys.Host, std.Log.Null, std.Log.Trouble, Libcrypto, Crypto.OpenSsl, sqlite.Kept }
 
 /// Says what went wrong, which only shows when a test fails.
 pub layer std.Log.Trouble: std.Log needs { std.Log } {
@@ -24,143 +24,110 @@ pub layer std.Log.Trouble: std.Log needs { std.Log } {
     ..
 }
 
-priv const WORD: str = "a word for trials that is long enough"
+priv const WORD: Words = Words { word: "a word for trials that is long enough" }
 
-/// The databases of one test, which end with it.
-priv service Trials { fn made(name: str); }
-
-pub layer Trials.Dropped: Trials needs { std.sys.Host, std.Log } {
-    let names: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
-    defer drop_trials(move names)
-    fn made(name: str) { names.with({ mut all => all.push(name.clone()) }) }
+/// The clock of a test, for what is another thing on another day.
+priv service Turned {
+    /// From here on each call is at this moment, and as much later as there were calls since.
+    fn it_is(at: str);
 }
 
-priv fn drop_trials(move names: std.sync.Mutex<Vec<str>>) needs { std.sys.Host, std.Log } {
-    let all = names.into_inner()
-    if all.is_empty() { return }
-    try { provide { Db.Session(trials_at()?) } { for name in all { Db.say("DROP DATABASE $name WITH (FORCE)")? } } } catch {
-        Stopped { why, .. } => { let _ = dbg(why) },
-        Refusal { sentence, .. } => { let _ = dbg(sentence) },
+/// Every call is an errand of the host: it is begun, it stays or goes, and one that has to be done again is.
+pub layer Db.Tried: Db, Turned needs { host.Database, sqlite.Around, std.sys.Clock, std.Log } {
+    let memory: std.sync.Mutex<Memory> = trial_memory()
+    let turned: std.sync.Mutex<Option<i64>> = std.sync.Mutex.new(Option<i64>.None)
+
+    fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
+    fn reads(query: sql.Query) -> Vec<str> fails { Refusal } { read_by(memory, query)? }
+    fn begins(knows: Vec<Unput>) {
+        let _ = (try sqlite.Around.begins()).is_ok()
+        let at: Option<i64> = turned.with({ t => t })
+        call_begun(memory, at ?? std.sys.Clock.wall().ns / 1_000, knows)
+    }
+    fn it_is(at: str) { turned.with({ mut t => t = .Some(micros_of(at)) }); memory.with({ mut k => k.last = micros_of(at) }) }
+    fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
+    fn ends(how: Ending) { memory.with({ mut k => if !(k.ending is .Again(_)) { k.ending = how.clone() } }) }
+    fn ended() -> Ending {
+        let end = memory.with({ k => k.ending.clone() })
+        let _ = (try sqlite.Around.ends(end is .Stays)).is_ok()
+        end
+    }
+    fn now() -> str { moment_text(memory.with({ k => k.last })) }
+    fn writes() -> u64 { memory.with({ k => k.writes }) }
+    fn touches(kinds: Vec<str>, shuts: bool) { memory.with({ mut k => touch(mut k, kinds, shuts) }) }
+    fn size() -> u64 { host.Database.size() }
+    fn look(at: ShapeKnown -> ()) { memory.with({ k => at(k.shape) }) }
+    fn keep(more: (mut ShapeKnown) -> ()) { memory.with({ mut k => more(mut k.shape) }) }
+}
+
+/// A program is born with the shape of its book, and a test has the one that the company was made of.
+priv fn trial_memory() -> std.sync.Mutex<Memory> needs { host.Database } {
+    // Where the company is only being made there is no such table yet, and its book is read there anyhow.
+    let text: Option<str> = host.Database.text("SELECT value FROM self WHERE name = 'trial'", []) ?? Option<str>.None
+    std.sync.Mutex.new(Memory { shape: ShapeKnown { book: std.json.decode(text ?? "{}") ?? Shape {} } })
+}
+
+/// Has something done as one call, as often as it asks for that.
+priv fn as_a_call<T>(does: () -> Result<T, Refusal> from {}) -> T needs { Db } fails { Refusal } {
+    let knows: Vec<Unput> = []
+    loop {
+        Db.begins(knows)
+        let went = does()
+        if went.is_err() { Db.ends(.Goes) }
+        if Db.ended() is .Again(more) && went.is_ok() { knows = more.clone(); continue }
+        match move went { .Ok(value) => return value, .Err(e) => fail e }
     }
 }
 
-/// The PostgreSQL that the trials of all programs share. SCOPE_TRIAL_URL may lead to another one that holds nothing else.
-priv fn trials_at() -> pg.Config needs { std.sys.Env } fails { Stopped } {
-    pg.Config.from_url(std.sys.Env.var_non_empty("SCOPE_TRIAL_URL") ?? "postgres://postgres@127.0.0.1:29019/postgres?sslmode=disable") catch { _ => fail Stopped { exit: 1, why: "SCOPE_TRIAL_URL is not a PostgreSQL URL" } }
+/// Brings the database to what a book says, as the first errand of a program does.
+priv fn settled(book: Book) needs { Db, Vault, std.Log } fails { Refusal } {
+    let it = itself()?
+    as_a_call({ => try settle(book, it) })?
 }
 
-/// A new database with the whole book in it.
-priv fn trial() -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } { new_trial(true)? }
-
-/// A new database with nothing in it.
-priv fn empty_one() -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } { new_trial(false)? }
-
-priv fn new_trial(whole: bool) -> pg.Config needs { std.sys.Host, std.Log, Crypto, Trials } fails { Stopped, Refusal } {
-    let config = trials_at()?
-    let name = made_there(config, whole) catch {
-        Stopped { exit, .. } if exit == UNAVAILABLE => {
-            // Nobody has tried anything for a while. `try` stands at the top of the repository.
-            let command = std.sys.Command { args: ["-c", "until [ -x try ] || [ \"$$PWD\" = / ]; do cd ..; done; exec ./try postgres"], ..std.sys.command("bash") }
-            let started = std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail Stopped { exit: 1, why: "bash cannot be run: ${kind.message()}" } }
-            if !(started.status is .Code(0)) { let _ = dbg("no PostgreSQL to try with: ${started.stderr}") }
-            made_there(config, whole)?
-        },
-        Stopped { exit, why } => { let _ = dbg(why.clone()); fail Stopped { exit, why } },
-        e => fail e,
-    }
-    Trials.made(name)
-    pg.Config { database: name, ..config }
-}
-
-/// A copy of the first database, which is made once for all that would make the same: it is named after the program's own floor, which `try` puts
-/// into SCOPE_TRIAL_BASE, and after all that the areas bring. Without `try` each run makes one, named after the place of the program.
-priv fn made_there(config: pg.Config, whole: bool) -> str needs { std.sys.Host, std.Log, Crypto } fails { Stopped, Refusal } {
-    let run = "${std.hash.fnv1a(std.sys.Process.self_path() ?? "")}"
-    provide { Db.Session(config) } {
-        let from = "template1"
-        if whole {
-            let book = provide { Vault.Live(WORD) } { whole_book()? }
-            from = "base_${std.sys.Env.var_non_empty("SCOPE_TRIAL_BASE") ?? run}_${brought(book)}"
-            if !is_there(from)? {
-                Db.say("SET lock_timeout = '60s'; SET statement_timeout = '60s'; SELECT pg_advisory_lock(7306, hashtext('$from'))")?
-                if !is_there(from)? {
-                    // What one test could not make the others of its run need not try.
-                    Db.say("CREATE TABLE IF NOT EXISTS unmade (name text, why text)")?
-                    let why = Db.ask(sql"SELECT why FROM unmade WHERE name = $run")?
-                    if why.is_empty() && (try first_database(config, book, from)) is .Err(e) {
-                        why = e.sentence.clone()
-                        let _ = Db.ask(sql"INSERT INTO unmade VALUES ($run, $why)")?
-                    }
-                    if !why.is_empty() { fail Stopped { exit: 1, why: "the first database cannot be made: $why" } }
-                }
-                Db.say("SELECT pg_advisory_unlock(7306, hashtext('$from'))")?
-            }
-        }
-        let name = new_name()?
-        Db.say("CREATE DATABASE $name TEMPLATE $from STRATEGY file_copy")?
-        name
+/// A company with the whole book in it, which is made once for all that would make the same: it is named after the program's own floor, which `try` puts into
+/// SCOPE_TRIAL_BASE, and after all that the areas bring. Each test begins with a copy in memory.
+priv fn trial() -> str needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept } fails { Refusal, host.Refused, std.sys.IoError } {
+    let dir = "${std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.cache"}/scope-trials"
+    std.sys.Fs.make_dir_all(dir)?
+    provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
+        let book = whole_book() catch { e => { let _ = dbg(said_no(e)); fail e.clone() } }
+        let place = "$dir/${std.sys.Env.var_non_empty("SCOPE_TRIAL_BASE") ?? "${std.hash.fnv1a(std.sys.Process.self_path() ?? "")}"}-${brought_by(book)}.db"
+        if std.sys.Fs.exists(place)? { return place }
+        settled(book) catch { e => { let _ = dbg("the company cannot be made: ${said_no(e)}"); fail e.clone() } }
+        // Somebody has to be able to change the rights, or nobody may be hired. They work in Sweden, where a number begins with a zero.
+        as_a_call({ => try {
+            let w = Work { rule: .Some("trial"), acted: true, ..worked(book, Actor.scope(), .None) }
+            let first = new_id()
+            provide { Working.Live(w.clone()) } { let _ = written(w, [Change.to("setting", id_of("setting:country"), [to("value", "SE")]), Change.make("member", first, [to("given", "Olga"), to("email", "olga@example.test"), to("zone", "Europe/Stockholm")]), Change.make("holds", new_id(), [to("member", first), to("role", "owner")])])? }
+            // Whatever is repeated waits for ten years, or a round that comes just now would be counted among what a test has left to be done.
+            let _ = Db.ask(sql"UPDATE job SET due = '2099' || substr(due, 5) WHERE every IS NOT NULL")?
+        } }) catch { e => { let _ = dbg("nobody can be hired: ${said_no(e)}"); fail e.clone() } }
+        let _ = Db.ask(sql"INSERT INTO self (name, value) VALUES ('trial', ${std.json.encode(book.shape)})")?
+        let making = "$place.${std.hash.fnv1a("${new_id()}")}"
+        sqlite.Around.saved(making)?
+        std.sys.Fs.rename(making, place)?
+        place
     }
 }
 
-/// All in a book that shapes a database.
-priv fn brought(book: Book) -> u64 {
-    let all = ["${one.kind} ${one.path} ${one.added} ${one.set.text()}" for one in book.brings]
-    for one in book.onces { all.push("${one.name} ${one.breaks} ${one.text}") }
-    for one in book.does { all.push("${one.name} ${one.every}") }
-    std.hash.fnv1a(std.text.join(all, "\n"))
+/// Where nobody is there to be asked.
+pub layer Outside.Nobody: Outside {
+    fn web(move _ask: Ask) -> Got fails { Refusal } { fail nowhere() }
 }
 
-/// With the second after which it is nobody's, unless somebody is in it still.
-priv fn new_name() -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT 'trial_' || floor(extract(epoch FROM now()) + 60) || '_' || replace(gen_random_uuid()::text, '-', '')")? }
-
-priv fn is_there(database: str) -> bool needs { Db } fails { Refusal } { !Db.ask(sql"SELECT 1 FROM pg_database WHERE datname = $database")?.is_empty() }
-
-priv fn first_database(config: pg.Config, book: Book, name: str) needs { std.sys.Host, std.Log, Crypto, Db } fails { Refusal } {
-    // Those before the latest are of programs that nobody tries any more, and whoever was killed has left databases behind.
-    let old = Db.ask(sql"""
-        SELECT string_agg(datname, ' ') FROM (SELECT datname, row_number() OVER (PARTITION BY left(datname, 4) ORDER BY oid DESC) AS nr FROM pg_database d WHERE datname ~ '^(base|(trial|prove)_[0-9]{10})_' AND NOT EXISTS (SELECT FROM pg_stat_activity a WHERE a.datname = d.datname)) x
-        WHERE CASE WHEN datname LIKE 'base%' THEN nr > 24 ELSE split_part(datname, '_', 2)::bigint < extract(epoch FROM now()) END
-        """)?
-    for one in worded_list(old) { Db.say("DROP DATABASE IF EXISTS $one")? }
-    // It ends like a trial when whoever makes it is killed.
-    let making = new_name()?
-    Db.say("CREATE DATABASE $making STRATEGY file_copy")?
-    try { provide { Db.Session(pg.Config { database: making.clone(), ..config.clone() }), Vault.Live(WORD) } {
-        settle(book)?
-        // Somebody has to be able to change the rights, or nobody may be hired.
-        Db.say(WRITE)?
-        let first = new_id()?
-        let w = Work { rule: .Some("trial"), acted: true, ..worked(book, Actor.scope(), .None)? }
-        // They work in Sweden, where a number begins with a zero.
-        let _ = written(w, [Change.to("setting", id_of("setting:country"), [to("value", "SE")]), Change.make("member", first, [to("given", "Olga"), to("email", "olga@example.test"), to("zone", "Europe/Stockholm")]), Change.make("holds", new_id()?, [to("member", first), to("role", "owner")])])?
-        no_nights()?
-        Db.say("COMMIT")?
-    } } catch {
-        Stopped { why, .. } => fail Refusal.new(.Broken, why),
-        e => fail e,
-    }
-    Db.say("ALTER DATABASE $making RENAME TO $name")?
-}
-
-/// Whatever is repeated waits for ten years, or a round that comes just now would be counted among what a test has left to be done. When Scope
-/// starts anew they are as they were.
-priv fn no_nights() needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE call SET due = due + interval '10 years' WHERE timer IS NOT NULL")? }
-
-/// As if it were this time from here on, for all that asks PostgreSQL. It stands still.
-priv fn it_is(at: str) needs { Db } fails { Refusal } { Db.say("CREATE SCHEMA IF NOT EXISTS clock; CREATE OR REPLACE FUNCTION clock.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$$$ SELECT '$at'::timestamptz $$$$; SET search_path = clock, pg_catalog, public")? }
-
-priv fn new_id() -> Id needs { Db } fails { Refusal } { uuid(Db.ask(sql"SELECT gen_random_uuid()")?)? }
+priv fn new_id() -> Id needs { Vault } { drawn_id() }
 
 /// The owner that every trial begins with.
-priv fn olga() -> Actor needs { Db } fails { Refusal } { colleague(uuid(Db.ask(sql"SELECT id FROM member WHERE given = 'Olga'")?)?, "")?.with_own_hands() }
+priv fn olga() -> Actor needs { Db } fails { Refusal } { colleague(uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = 'member' AND name = 'Olga'")?)?, "")?.with_own_hands() }
 
 /// A new colleague with these roles, as they come from their own browser.
 priv fn hired(name: str, roles: Vec<str>) -> Actor needs { Db, Vault, Outside } fails { Refusal } {
-    let id = new_id()?
+    let id = new_id()
     let changes: Vec<Change> = [Change.make("member", id, [to("given", name), to("email", "${name.lower()}@example.test"), to("zone", "Europe/Stockholm")])]
     for role in roles {
-        if Db.ask(sql"SELECT 1 FROM role WHERE name = $role")?.is_empty() { changes.push(Change.make("role", new_id()?, [to("name", role), to("words", role)])) }
-        changes.push(Change.make("holds", new_id()?, [to("member", id), to("role", role)]))
+        if Db.ask(sql"SELECT 1 FROM role WHERE name = $role")?.is_empty() { changes.push(Change.make("role", new_id(), [to("name", role), to("words", role)])) }
+        changes.push(Change.make("holds", new_id(), [to("member", id), to("role", role)]))
     }
     let _ = as_scope(changes)?
     colleague(id, "")?.with_own_hands()
@@ -174,20 +141,96 @@ priv fn as_scope(changes: Vec<Change>) -> std.json.Value needs { Db, Vault, Outs
 /// Has one operation done, and gives the answer of it.
 priv fn tried<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { value_at(called(by, does, input)?, "answers.0") }
 
+/// Has somebody write these, the way that a screen does.
+priv fn wrote(by: Actor, changes: Vec<Change>) needs { Db, Vault, Outside } fails { Refusal } { let _ = tried(by, "change", these_changes(changes))? }
+
+/// Into the trash.
+priv fn binned(kind: str, id: Id) -> Change { Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) } }
+
+/// What somebody finds, at `path` in the answer: `finds(sven, "task", r#"{"fields":["title"]}"#, "rows.*.title")`.
+priv fn finds(by: Actor, kind: str, more: str, path: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "find", asking(kind, more))?, path) }
+
+/// Every column of every table that has this text in it somewhere.
+priv fn stands_where(text: str) -> str needs { Db } fails { Refusal } {
+    let out: Vec<str> = []
+    let all: Vec<Column> = rows(sql"""
+        SELECT m.name AS "table", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+        WHERE m.type = 'table' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND substr(m.name, 1, 4) NOT IN ('word', '_cf_')
+        """)?
+    for one in all {
+        if Db.ask(sql"""
+            SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(${sql.ident(one.name)}, $text) > 0 LIMIT 1
+            """)? == "1" { out.push("${one.table}.${one.name}") }
+    }
+    std.text.join(out, " ")
+}
+
 /// The same with the whole answer: what changed, what was left to be done, and what it `seen`s.
 priv fn called<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { calls(by, Call { steps: [step(does, input)] })? }
 
 priv fn step<I: std.Json>(does: str, input: I) -> Step { Step { name: does.clone(), input: std.json.encode(input) } }
 
 priv fn calls(by: Actor, call: Call) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book()?
     // A refusal that a test did not expect ends it without a word, so it is said here.
-    decoded(provide { Db.Patient } { done(working_book()?, call, by) catch { e => { let _ = dbg(said_no(e)); fail e.clone() } } })?
+    decoded(as_a_call({ => try done(book, call, by) }) catch { e => { let _ = dbg(said_no(e)); fail e.clone() } })?
 }
 
-/// Nobody waits for the lock of a trial, and the machine may be busy, so a call may take its time.
-pub layer Db.Patient: Db needs { Db } {
-    fn hurry(_soon: bool) {}
-    ..
+/// The time has come for all that is left to be done, but for what is repeated.
+priv fn due_now() needs { Db } fails { Refusal } { let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due IS NOT NULL AND every IS NULL")? }
+
+/// Has done what stands behind a door, and gives the page as a visitor gets it.
+priv fn visited(book: Book, by: Actor, does: str, visit: Visit) -> Reply needs { Db, Vault, Outside } fails { Refusal } {
+    as_page(does, attended(book, by, does, std.json.encode(visit))?)?
+}
+
+/// Does what is due until nothing is, and says how many jobs that were. Each goes the way that a host takes with it.
+priv fn worked_off() -> u64 needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let (book, count) = (working_book()?, 0u64)
+    while count < 200 && due_one(book) { count += 1 }
+    count
+}
+
+/// Does the next job that is due to its end, and says whether there was one.
+priv fn due_one(book: Book) -> bool needs { Db, Vault, Outside, std.Log } {
+    let (now, did) = (host.Errand { what: .Woken }, false)
+    loop {
+        let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+        match answer.end {
+            .Again(knows) => now.again = .Some(knows.clone()),
+            .On(job) => { did = true; now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } } },
+            .Outside(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some(in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))) } },
+            _ => return did,
+        }
+    }
+}
+
+pub layer Alarm.Unheard: host.Alarm { fn at(_moment: i64) {}  fn never() {} }
+
+/// What somebody gets who comes to a door, done as the host does it.
+priv fn at_door(errand: Errand) -> Reply needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let (book, knows): (Book, Vec<Unput>) = (working_book()?, [])
+    loop {
+        Db.begins(knows)
+        let reply = run(book, errand)
+        let end = Db.ended()
+        if end is .Again(more) { knows = more.clone(); continue }
+        return reply
+    }
+}
+
+priv fn field_id(kind: str, field: str) -> Id needs { Db } fails { Refusal } {
+    uuid(Db.ask(sql"SELECT r.uid FROM field_all f JOIN record r ON r.id = f.id WHERE f.kind = $kind AND f.name = $field")?)?
+}
+
+/// Somebody without this program calls at an address, and gets this status.
+priv fn door_says(
+    line: str, heads: str, body: str
+) -> u16 needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal } {
+    let asked = host.Errand {
+        what: .Asked { head: "$line HTTP/1.1\nhost: crm.example.test\n$heads", body: std.bytes.of_str(body) },
+    }
+    (provide { Alarm.Unheard } { one_errand(working_book()?, asked) }).status
 }
 
 /// Why an operation is refused, as `code: sentence`, or `done` when it is not.
@@ -203,14 +246,24 @@ priv fn said_no(e: Refusal) -> str { "${std.json.encode(e.code).replace("\"", ""
 /// `with` for `find` and `total`, such as `asking("deal", r#"{"order":["-amount"]}"#)`.
 priv fn asking(kind: str, more: str) -> std.json.Value { std.json.decode("{\"kind\":\"$kind\"${if more == "{}" { "" } else { "," }}${more[1..]}") ?? .Null }
 
-priv fn these(changes: Vec<Change>) -> Changes { Changes { changes: changes.clone() } }
+priv fn these_changes(changes: Vec<Change>) -> Changes { Changes { changes: changes.clone() } }
 
-/// Has everything done that is due, and what is left by it, and says how many jobs that were.
-priv fn worked_off() -> u64 needs { Db, Vault, Outside, std.Log } fails { Refusal } {
-    let book = working_book()?
-    let count: u64 = 0
-    while count < 100 && (due_one(book, false)? || due_one(book, true)?) { count += 1 }
-    count
+/// A company with a deal in it, sold by `by`.
+priv fn deal_with_company(by: Actor, name: str) -> (Id, Id) needs { Db, Vault, Outside } fails { Refusal } {
+    let (company, deal) = (new_id(), new_id())
+    let _ = tried(by, "change", these_changes([Change.make("company", company, [to("name", name), to("customer", "desired")]), Change.make("deal", deal, [to("name", "Deal with $name"), to("company", company), to("stage", "proposal")])]))?
+    (company, deal)
+}
+
+priv fn count(query: sql.Query) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT count(*) FROM ($query) x")? }
+
+/// Every column in which this stands, in small letters. What the search goes by keeps no text that could be read.
+priv fn says_so(text: str) -> str needs { Db } fails { Refusal } {
+    let out: Vec<str> = []
+    for one in rows<Column>(sql"SELECT m.name AS \"table\", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND m.name NOT LIKE 'word\\_%' ESCAPE '\\'")? {
+        if !Db.ask(sql"SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(lower(${sql.ident(one.name)}), $text) > 0 LIMIT 1")?.is_empty() { out.push("${one.table}.${one.name}") }
+    }
+    std.text.join(out, " ")
 }
 
 /// What stands at `path` in an answer, such as `rows.*.name`. Several values are joined by `|`.
@@ -254,7 +307,11 @@ pub enum Luck { Taken, Refused, Unsure }
 
 priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.sys.Fs } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
     let there: stand.Setup = std.json.decode(std.sys.Fs.read_text("stand/world.json")?)?
-    std.sync.Mutex.new(stand.World.new(stand.Setup { mail: stand.MailSetup { user: "u", password: "hush" }, ..there }, stand_time())?)
+    // Amazon sends for nobody whose address it has not been shown.
+    let senders = there.amazon.senders.clone()
+    senders.append_cloned(["example.test", "other.example.test", "people.example.test", "boats.test"])
+    let amazon = stand.AmazonSetup { senders, ..there.amazon.clone() }
+    std.sync.Mutex.new(stand.World.new(stand.Setup { amazon, ..there }, stand_time())?)
 }
 
 priv fn stand_time() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
@@ -263,30 +320,39 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
     let world: std.sync.Mutex<stand.World> = trial_world()?
     let bag: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     let luck: std.sync.Mutex<Luck> = std.sync.Mutex.new(Luck.Taken)
+    let files: std.sync.Mutex<Map<str, Vec<u8>>> = std.sync.Mutex.new(Map.new())
 
-    fn web(ask: Ask) -> Got fails { Refusal } {
+    fn web(move ask: Ask) -> Got fails { Refusal } {
         // A link that the world gave leads to the world, which has no name here: `https:///host/path`.
         let to = ask.url.strip_prefix("https://") ?? ask.url
         let (now, asked) = (stand_time(), stand.Asked.new(http.method_name(ask.method), "/${to.strip_prefix("/") ?? to}", [stand.Line.new(one.name, one.value) for one in ask.head], ask.body, true))
         told_of_next(world, luck, asked.what())?
-        bag.with({ mut all => all.push("${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}") })
-        let turn = world.with({ mut w => w.web(asked, now) })
-        if !(turn.end is .Whole) { fail unreached(.Request { method: ask.method, url: ask.url.clone(), kind: .Transport { detail: "the line broke" } }, ask.harmless) }
+        let (turn, letter): (stand.Turn<stand.Answer>, Option<stand.Letter>) = world.with({ mut w => {
+            let before = w.letters.len()
+            let turn = w.web(asked, now)
+            (turn, w.letters.get_cloned(before))
+        } })
+        // A letter is told of as it came to Amazon, and not as the question that brought it.
+        let said = "${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}"
+        if letter is .Some(one) { said = "mail to ${std.text.join(one.to, ",")}: ${one.raw.replace("\r\n", "\n")}" }
+        bag.with({ mut all => all.push(said.clone()) })
+        if !(turn.end is .Whole) { fail unreached(false, ask.harmless) }
         let headers = http.ClientHeaders.new()
         for one in turn.answer.lines { headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") } }
         Got { status: turn.answer.status, body: turn.answer.body.clone(), headers }
     }
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } {
-        let (now, user, whole) = (stand_time(), server_of(server)?.user, std.text.from_utf8_lossy(message))
-        told_of_next(world, luck, "smtp .")?
-        let (went, took) = world.with({ mut w => { let before = w.letters.len(); (w.posts(user, password, from, to, whole, now), w.letters.len() > before) } })
-        if took { bag.with({ mut all => all.push("mail to ${std.text.join(to, ",")}: $whole") }) }
-        match went {
-            .Taken { said } => said.clone(),
-            .Refused { said } => fail refused_by(said),
-            .Gone => fail away(),
-            .Unknown => fail Refusal.new(.Unsure, "The line broke."),
-        }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } {
+        let found: Option<Vec<u8>> = files.with({ all => all.lookup("$file/$n") })
+        found ?? fail Refusal.new(.Unknown, "That part of the file is not there.")
+    }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } {
+        files.with({ mut all => all.insert("$file/$n", bytes.clone()) })
+    }
+    fn drop_file(file: Id) fails { Refusal } {
+        files.with({ mut all => {
+            let gone = [key.clone() for key in all.keys_view() if key.starts_with("$file/")]
+            for key in gone { let _ = all.remove(key) }
+        } })
     }
     fn posted() -> Vec<str> { bag.with({ all => all.clone() }) }
     fn next(way: Luck) { luck.with({ mut l => l = way }) }
@@ -306,3 +372,8 @@ priv fn told_of_next(world: std.sync.Mutex<stand.World>, luck: std.sync.Mutex<Lu
     if way is .Refused { fail Refusal.new(.Busy, "Nobody is there.") }
     if way is .Unsure { world.with({ mut w => w.behaves(stand.Way { to: what.clone(), how: .Lose }) }) }
 }
+
+priv fn chosen(text: str) -> Vec<Choice> { [Choice.of(one) for one in text.split(", ")] }
+
+/// A value as it is written in JSON.
+priv fn json_of(text: str) -> std.json.Value { std.json.decode(text) ?? .Null }

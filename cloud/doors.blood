@@ -1,0 +1,49 @@
+/// The one door by which the rim comes in, for whoever has a program: `@export("scope_call") pub fn call(errand: [u8]) { cloud.served(errand, { .. }) }`.
+namespace cloud
+
+/// Everything that a program finds in an object.
+pub bundle Object = { Database.Object, Crypto.Object, Clock.Object, Random.Object, Log.Object, Alarm.Object, Windows.Object, Web.Object, Kept.Object, Settings.Object }
+
+/// The errand as the rim writes it: what it is for, how long what it said the last time is, that, and for a request how long its head is.
+pub fn came(bytes: [u8]) -> host.Errand {
+    let at: u64 = 1
+    let again = std.slice.to_vec(host.next_bytes(bytes, mut at))
+    let what: host.What = match bytes[0] & 7 {
+        0 => {
+            let head = std.text.from_utf8_lossy(host.next_bytes(bytes, mut at))
+            .Asked { head, body: std.slice.to_vec(bytes[at..]) }
+        },
+        1 => .Woken,
+        2 => .Outside(std.slice.to_vec(bytes[at..])),
+        6 => .Ready,
+        7 => .Begun,
+        5 => {
+            let words = std.text.from_utf8_lossy(host.next_bytes(bytes, mut at)).split("\0")
+            .Commanded { words, comes: std.text.from_utf8_lossy(bytes[at..]) }
+        },
+        kind => {
+            let job = std.slice.to_vec(host.next_bytes(bytes, mut at))
+            .Back { job, got: if kind == 3 { .Some(std.slice.to_vec(bytes[at..])) } else { .None } }
+        },
+    }
+    host.Errand { what, again: if bytes[0] & 8 != 0 { .Some(again) } else { .None } }
+}
+
+pub fn leaves(answer: host.Answer) needs { Rim } {
+    let (end, body): (u8, [u8]) = match answer.end {
+        .Stays => (0, answer.body),
+        .Goes => (1, answer.body),
+        .Again(knowing) => (2, knowing),
+        .Outside(job) => (3, job),
+        .Alone(job) => (4, job),
+        .On(job) => (5, job),
+    }
+    let head = lines_of(answer.head)
+    let out = std.bytes.Bytes.with_capacity(7 + head.len() + body.len())
+    out.push_byte(end)
+    out.push_u16_le(answer.status)
+    out.push_u32_le(head.len().to_u32())
+    out.push_str(head)
+    out.push_bytes(body)
+    Rim.answer(out)
+}

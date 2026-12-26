@@ -1,5 +1,5 @@
-/// Keeping a mail that was sent or received elsewhere: it is found in a colleague's own Gmail, or its source is pasted, and becomes a note on
-/// the records that they choose. Nothing is kept of the mailbox but what somebody picks.
+/// Keeping a mail that was sent or received elsewhere: it is found in a colleague's own Gmail, or its source is pasted,
+/// and becomes a note on the records that they choose. Nothing is kept of the mailbox but what somebody picks.
 namespace scope.mail
 
 // ── Looking in Gmail ──
@@ -17,7 +17,10 @@ pub struct SearchMail {
 pub struct Hits { pub hits: Vec<Hit>, @std.Json(omit_empty) pub next: Option<str> }
 
 @derive(std.Json, scope.Ts)
-pub struct Hit { pub id: str, pub thread: str, pub from: str, pub to: str, pub subject: str, @std.Json(omit_empty) pub at: Option<str>, pub begins: str }
+pub struct Hit {
+    pub id: str, pub thread: str, pub from: str, pub to: str, pub subject: str,
+    @std.Json(omit_empty) pub at: Option<str>, pub begins: str,
+}
 
 @derive(std.Json)
 priv struct Search { way: scope.gmail.Way, text: str, after: str }
@@ -25,20 +28,45 @@ priv struct Search { way: scope.gmail.Way, text: str, after: str }
 priv const HITS: u64 = 15
 
 priv fn ask_for(ask: SearchMail) -> Search needs { scope.Records } fails { scope.Refusal } {
-    if ask.text.trim().is_empty() || ask.text.len() > 1_000 { fail scope.Refusal.on("text", "Write what to look for in Gmail.") }
-    Search { way: scope.gmail.way("read")?, text: ask.text.trim().clone(), after: (ask.after ?? "").clone() }
+    let text = ask.text.trim().clone()
+    if text.is_empty() || text.len() > 1_000 { fail scope.Refusal.on("text", "Write what to look for in Gmail.") }
+    Search { way: scope.gmail.way("read")?, text, after: (ask.after ?? "").clone() }
+}
+
+@derive(std.Json)
+priv struct Listed {
+    @std.Json(omit_empty) messages: Vec<GmailMessage> = [],
+    @std.Json(rename: "nextPageToken", omit_empty) next: str = "",
+}
+
+/// A message in Gmail with some of its headers and nothing of what it says.
+priv struct Headed { mail: GmailMessage, heads: Vec<scope.Header> }
+
+priv fn headed(gmail: scope.gmail.Gmail, id: str, names: str) -> Headed
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let asked = std.text.join(["&metadataHeaders=$name" for name in names.split(" ")], "")
+    let mail: GmailMessage = gmail.get("messages/$id?format=metadata$asked")?
+    Headed { heads: if mail.payload is .Some(part) { part_in_gmail(part).heads } else { [] }, mail }
 }
 
 priv fn search(one: Search) -> Hits needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
     let gmail = scope.gmail.opened(one.way)?
-    let found: Listed = gmail.get("messages?maxResults=$HITS&q=${scope.gmail.percent(one.text)}${if one.after.is_empty() { "" } else { "&pageToken=${scope.gmail.percent(one.after)}" }}")?
+    let more = if one.after.is_empty() { "" } else { "&pageToken=${scope.gmail.percent(one.after)}" }
+    let found: Listed = gmail.get("messages?maxResults=$HITS&q=${scope.gmail.percent(one.text)}$more")?
     let hits: Vec<Hit> = []
     for each in found.messages {
-        let whole: GmailMessage = gmail.get("messages/${each.id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date") catch { scope.Refusal { code: .Unknown, .. } => continue, _ => ? }
-        if whole.labels.contains("DRAFT") { continue }
-        let heads = if whole.payload is .Some(part) { part_in_gmail(part).heads } else { [] }
-        let said = moment_in(head_in(heads, "date"))
-        hits.push(Hit { id: whole.id.clone(), thread: whole.thread.clone(), from: readable(head_in(heads, "from")), to: readable(head_in(heads, "to")), subject: readable(head_in(heads, "subject")), at: if said.is_some() { said } else { came_at(whole.came) }, begins: plainly(whole.snippet) })
+        let one = headed(gmail, each.id, "From To Subject Date") catch {
+            scope.Refusal { code: .Unknown, .. } => continue,
+            _ => ?,
+        }
+        if one.mail.labels.contains("DRAFT") { continue }
+        let said = moment_in(head_in(one.heads, "date"))
+        hits.push(Hit {
+            id: one.mail.id.clone(), thread: one.mail.thread.clone(), from: readable(head_in(one.heads, "from")),
+            to: readable(head_in(one.heads, "to")), subject: readable(head_in(one.heads, "subject")),
+            at: if said.is_some() { said } else { came_at(one.mail.came) }, begins: plainly(one.mail.snippet),
+        })
     }
     Hits { hits, next: if found.next.is_empty() { .None } else { .Some(found.next.clone()) } }
 }
@@ -93,25 +121,37 @@ priv const LONGEST_THREAD: u64 = 25
 pub const LONGEST_KEPT: u64 = 60_000
 
 priv fn pick(ask: Open) -> Picked needs { scope.Records } fails { scope.Refusal } {
-    let picked: Vec<str> = [(one ?? "").clone() for one in [ask.message.clone(), ask.thread.clone(), ask.source.clone()] if one.is_some()]
-    if picked.len() != 1 { fail scope.Refusal.new(.Invalid, "Pick a message, a conversation or the source of a mail.") }
-    if ask.source.is_none() { if picked[0].is_empty() || !std.bytes.of_str(picked[0]).all({ c => std.enc.hex_nibble(c).is_some() }) { fail scope.Refusal.new(.Invalid, "That is no message in Gmail.") } }
-    Picked { ask: ask.clone(), way: if ask.source.is_some() { .None } else { .Some(scope.gmail.way("read")?) } }
+    let picked: Vec<str> = []
+    for one in [ask.message.clone(), ask.thread.clone(), ask.source.clone()] {
+        if one is .Some(text) { picked.push(text.clone()) }
+    }
+    let wrong = scope.Refusal.new(.Invalid, "Pick a message, a conversation or the source of a mail.")
+    if picked.len() != 1 { fail wrong }
+    if ask.source.is_some() { return Picked { ask: ask.clone(), way: .None } }
+    let is_id = !picked[0].is_empty() && std.bytes.of_str(picked[0]).all({ c => std.enc.hex_nibble(c).is_some() })
+    if !is_id { fail scope.Refusal.new(.Invalid, "That is no message in Gmail.") }
+    Picked { ask: ask.clone(), way: .Some(scope.gmail.way("read")?) }
 }
 
 @derive(std.Json)
 priv struct Thread { @std.Json(omit_empty) messages: Vec<GmailMessage> = [] }
 
 priv fn read_picked(one: Picked) -> Read needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    let no = scope.Refusal.new(.Invalid, "This does not look like the source of a mail. In Gmail: open the mail and choose Show original, and then Copy to clipboard.")
-    if one.ask.source is .Some(source) { return Read { mails: [message_of(part_of(std.bytes.of_str(source.trim_start()))) ?? fail no], own: [] } }
+    if one.ask.source is .Some(source) {
+        let mail = message_of(part_of(std.bytes.of_str(source.trim_start())))
+        let how = "In Gmail: open the mail and choose Show original, and then Copy to clipboard."
+        let no = scope.Refusal.new(.Invalid, "This does not look like the source of a mail. $how")
+        return Read { mails: [mail ?? fail no], own: [] }
+    }
     let .Some(way) = one.way else { fail scope.Refusal.broken() }
     let gmail = scope.gmail.opened(way)?
     let ids: Vec<str> = if one.ask.message is .Some(id) { [id.clone()] } else {
-        let thread: Thread = gmail.get("threads/${one.ask.thread ?? ""}?format=minimal")?
-        [each.id.clone() for each in thread.messages]
+        [each.id.clone() for each in gmail.get<Thread>("threads/${one.ask.thread ?? ""}?format=minimal")?.messages]
     }
-    if ids.len() > LONGEST_THREAD { fail scope.Refusal.new(.Invalid, "There are ${ids.len()} mails in that conversation. At most $LONGEST_THREAD are kept at once, so pick those you want one by one.") }
+    if ids.len() > LONGEST_THREAD {
+        let many = "There are ${ids.len()} mails in that conversation. At most $LONGEST_THREAD are kept at once"
+        fail scope.Refusal.new(.Invalid, "$many, so pick those you want one by one.")
+    }
     let mails: Vec<Message> = []
     for id in ids {
         // Files come apart from this, so it does not matter how large they are.
@@ -126,27 +166,53 @@ priv fn read_picked(one: Picked) -> Read needs { scope.Outside, scope.Vault } fa
     Read { mails, own }
 }
 
-@derive(std.Json)
-priv struct There { id: scope.Id, name: str }
-
 priv fn show(one: Picked, read: Read) -> Opened needs { scope.Records } fails { scope.Refusal } {
-    let ours = ours(read.own)?
-    let (addresses, folk): (Vec<str>, Vec<Person>) = ([], [])
-    for mail in read.mails { for who in everybody(mail) { if !ours.has(who.address) && !addresses.contains(who.address) { addresses.push(who.address.clone()); folk.push(who.clone()) } } }
-    let kept: Vec<There> = scope.known(sql"SELECT id, message_id AS name FROM note WHERE message_id = ANY (${scope.listed([mail.id.clone() for mail in read.mails])}) AND trashed_at IS NULL")?
-    let links = proposed(one.ask.about, addresses, scope.once_each([mail.thread.clone() for mail in read.mails]))?
-    let known: Vec<Named> = scope.known(sql"SELECT DISTINCT a AS name FROM unnest(${scope.listed(addresses)}) a JOIN person p ON lower(p.email) = a OR a = ANY (p.more_emails) WHERE p.trashed_at IS NULL")?
-    let fallback: Option<scope.Id> = if links.find_index({ link => link.kind == "company" && !link.recruiting }) is .Some(at) { .Some(links[at].id) } else { .None }
-    let strangers: Vec<Stranger> = []
+    let (ours, folk): (Ours, Vec<Person>) = (ours(read.own)?, [])
+    for mail in read.mails { for who in everybody(mail) {
+        if !ours.has(who.address) && !folk.any({ other => other.address == who.address }) { folk.push(who.clone()) }
+    } }
+    let threads = scope.once_each([mail.thread.clone() for mail in read.mails])
+    let links = proposed(one.ask.about, [who.address.clone() for who in folk], threads)?
+    let mails: Vec<Kept> = []
+    for mail in read.mails {
+        let before = kept_before(mail.id)?
+        let note: Option<scope.Id> = if before is .Some(there) && !there.trashed { .Some(there.id) } else { .None }
+        mails.push(Kept { mail: mail.clone(), direction: direction(mail, ours), note })
+    }
+    let found_in = if one.way is .Some(way) { "Gmail (${way.account})" } else { "Pasted message source" }
+    Opened { mails, found_in, strangers: strangers(folk, links)?, links }
+}
+
+/// Those of them who are nobody here, each with the company that they are likely to be at.
+priv fn strangers(folk: Vec<Person>, links: Vec<Proposed>) -> Vec<Stranger>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let at_hand = links.find_index { link => link.kind == "company" && !link.recruiting }
+    let out: Vec<Stranger> = []
     for who in folk {
-        if known.any({ each => each.name == who.address }) { continue }
-        let theirs: Vec<Company> = if is_public(who.address) { [] } else { let all: Vec<Company> = scope.known(sql"SELECT id FROM company WHERE trashed_at IS NULL AND lower(regexp_replace(domain, '^(https?://)?(www\\.)?|/.*$$', '', 'g')) = ${who.address.split("@")[1]} ORDER BY made_at LIMIT 1")?; mine_to_see("company", all) }
-        strangers.push(Stranger { address: who.address.clone(), name: who.name.clone(), company: if theirs.is_empty() { fallback } else { .Some(theirs[0].id) } })
+        if !whose(who.address)?.is_empty() { continue }
+        let company = company_at(who.address)?
+        if company.is_none() && at_hand is .Some(at) { company = .Some(links[at].id) }
+        out.push(Stranger { address: who.address.clone(), name: who.name.clone(), company })
     }
-    Opened {
-        mails: [Kept { mail: mail.clone(), direction: direction(mail, ours), note: if kept.find_index({ each => each.name == mail.id }) is .Some(at) { .Some(kept[at].id) } else { .None } } for mail in read.mails],
-        found_in: if one.way is .Some(way) { "Gmail (${way.account})" } else { "Pasted message source" }, links, strangers,
-    }
+    out
+}
+
+/// The people who have an address.
+priv fn whose(address: str) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<scope.One> = scope.known_unseen("Whoever has the mail hears only whether they are known here.", sql"""
+        SELECT p.id FROM person_email e JOIN person p ON p.id = e.person WHERE e.email = $address
+        """)?
+    [one.id for one in all]
+}
+
+/// The company whose name on the web stands in somebody's address, as far as the caller may see it.
+priv fn company_at(address: str) -> Option<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    if is_public(address) { return .None }
+    let at = sql"SELECT id FROM company WHERE lower(domain) = ${domain_of(address)}"
+    let all: Vec<scope.One> = scope.known_unseen(ONLY_SEEN, at)?
+    let seen = seen("company", [one.id for one in all])
+    if seen.is_empty() { .None } else { .Some(seen[0].id) }
 }
 
 priv fn everybody(mail: Message) -> Vec<Person> {
@@ -161,117 +227,235 @@ priv fn everybody(mail: Message) -> Vec<Person> {
 /// The addresses and the domains that are the company's own.
 pub struct Ours { addresses: Vec<str>, domains: Vec<str> }
 
-pub fn Ours.has(o: Ours, address: str) -> bool { o.addresses.contains(address) || o.domains.contains(address.split("@")[address.split("@").len() - 1]) }
+pub fn Ours.has(o: Ours, address: str) -> bool {
+    o.addresses.contains(address) || o.domains.contains(domain_of(address))
+}
 
-/// A colleague's every address counts: the one they sign in with, any at a domain that colleagues have, and `more`, which are the caller's
-/// own in Gmail. A domain where anybody can have an address is nobody's.
+/// What stands behind the `@`.
+priv fn domain_of(address: str) -> str {
+    let parts = address.split("@")
+    parts[parts.len() - 1].clone()
+}
+
+@derive(std.Json, scope.Row)
+priv struct Named { name: str }
+
+/// A colleague's every address counts: the one they sign in with, any at a domain that colleagues have, and `more`,
+/// which are the caller's own in Gmail. A domain where anybody can have an address is nobody's.
 pub fn ours(more: Vec<str> = []) -> Ours needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Named> = scope.known(sql"SELECT DISTINCT lower(email) AS name FROM member WHERE email IS NOT NULL")?
+    let every = sql"SELECT email AS name FROM member_all"
+    let all: Vec<Named> = scope.known_unseen("It only says who is one of us.", every)?
     let addresses = [one.name.clone() for one in all]
-    let domains = scope.once_each([one.split("@")[1].clone() for one in addresses if !is_public(one)])
+    let domains = scope.once_each([domain_of(one) for one in addresses if !is_public(one)])
     addresses.append_cloned(more)
     Ours { addresses, domains }
 }
 
 priv const PUBLIC: Vec<str> = [
-    "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "aol.com", "myyahoo.com", "hey.com", "zoho.com", "yandex.com", "yandex.ru", "mail.com", "msn.com", "comcast.net", "tuta.com", "tutanota.com", "web.de",
-    "telia.com", "telia.se", "bredband.net", "comhem.net", "bahnhof.se", "spray.se",
+    "gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "proton.me", "protonmail.com", "pm.me", "aol.com",
+    "myyahoo.com", "hey.com", "zoho.com", "yandex.com", "yandex.ru", "mail.com", "msn.com", "comcast.net", "tuta.com",
+    "tutanota.com", "web.de", "telia.com", "telia.se", "bredband.net", "comhem.net", "bahnhof.se", "spray.se",
 ]
 
 /// Whether anybody can have an address there.
 pub fn is_public(address: str) -> bool {
-    let domain = address.split("@")[address.split("@").len() - 1].clone()
+    let domain = domain_of(address)
     PUBLIC.contains(domain) || domain.split(".")[0] is "hotmail" | "outlook" | "live" | "yahoo" | "gmx" | "fastmail"
 }
 
 pub fn direction(mail: Message, ours: Ours) -> str {
     let .Some(from) = mail.from else { return "received" }
     if !ours.has(from.address) { return "received" }
-    if mail.to.any({ one => !ours.has(one.address) }) || mail.cc.any({ one => !ours.has(one.address) }) { "sent" } else { "internal" }
+    let theirs = mail.to.any({ one => !ours.has(one.address) }) || mail.cc.any({ one => !ours.has(one.address) })
+    if theirs { "sent" } else { "internal" }
 }
 
 // ── Whom and what it is about ──
 
-@derive(Copy, std.Json)
-priv struct Company { id: scope.Id }
+/// Why these questions may ask more than the caller sees: `seen` goes over what they found.
+priv const ONLY_SEEN: str = "Of what is found only what the caller may see is shown."
 
-/// Of these records those that the caller may see.
-priv fn mine_to_see(kind: str, all: Vec<Company>) -> Vec<Company> needs { scope.Records } {
-    if all.is_empty() { return [] }
-    let ids = std.text.join([std.json.encode("${one.id}") for one in all], ",")
-    let found: Vec<Company> = try { scope.Records.find(scope.question("{\"kind\":\"$kind\",\"fields\":[],\"where\":{\"field\":\"id\",\"is\":[$ids]}}")?)?.each()? } catch { scope.Refusal { .. } => [] }
-    found
+@derive(std.Json)
+priv struct Called { id: scope.Id, name: Option<str> = .None, email: Option<str> = .None }
+
+/// The records of a kind that fit a test, as far as the caller may see them. To whom the kind is closed there are none.
+priv fn found(kind: str, fields: Vec<str>, which: scope.Where, order: Vec<str> = []) -> Vec<Called>
+    needs { scope.Records }
+{
+    let ask = scope.Find {
+        kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(which.clone()), order: .Some(order.clone()),
+        limit: .Some(500),
+    }
+    try { scope.Records.find(ask)?.each<Called>()? } catch { scope.Refusal { .. } => [] }
 }
 
-@derive(std.Json)
-priv struct Line { id: scope.Id, kind: str, why: str, usual: bool, recruiting: bool }
+priv fn is_one_of(field: str, ids: Vec<scope.Id>) -> scope.Where {
+    scope.Where { field: .Some(field.clone()), equals: .Some(scope.to(field, ids).1) }
+}
 
-@derive(std.Json)
-priv struct Called { id: scope.Id, name: Option<str> }
+/// Of these records of a kind those that the caller may see, with what they are called. A note is not called anything
+/// here.
+priv fn seen(kind: str, ids: Vec<scope.Id>) -> Vec<Called> needs { scope.Records } {
+    if ids.is_empty() { return [] }
+    found(kind, if kind == "note" { [] } else { ["name"] }, is_one_of("id", ids))
+}
 
-/// The records that a mail can be kept on, the likeliest first: the open one and its company, those in the mail and theirs, and what earlier
-/// mail in the same conversation is on. Only those that the caller may see.
-priv fn proposed(about: scope.Id, addresses: Vec<str>, threads: Vec<str>) -> Vec<Proposed> needs { scope.Records } fails { scope.Refusal } {
-    let lines: Vec<Line> = scope.known(sql"""
-        WITH folk AS (SELECT p.id, p.company FROM person p WHERE p.trashed_at IS NULL AND (lower(p.email) = ANY (${scope.listed(addresses)}) OR p.more_emails && ${scope.listed(addresses)})),
-          line AS (
-            SELECT $about::uuid AS id, 1 AS nr, 'open' AS why, true AS usual
-            UNION ALL SELECT company, 2, 'its_company', true FROM deal WHERE id = $about
-            UNION ALL SELECT company, 2, 'its_company', true FROM person WHERE id = $about
-            UNION ALL SELECT contact, 3, 'its_contact', false FROM deal WHERE id = $about
-            UNION ALL SELECT id, 4, 'in_mail', true FROM folk
-            UNION ALL SELECT company, 5, 'company_of_somebody', true FROM folk
-            UNION ALL SELECT a.target, 6, 'same_thread', NOT EXISTS (SELECT FROM person p WHERE p.id = a.target) FROM note n JOIN about a ON a.item = n.id AND a.trashed_at IS NULL WHERE n.thread_id = ANY (${scope.listed(threads)}) AND n.trashed_at IS NULL),
-          one AS (SELECT DISTINCT ON (l.id) l.*, r.kind FROM line l JOIN record r ON r.id = l.id WHERE r.kind IN ('person', 'company', 'deal') ORDER BY l.id, l.nr),
-          job AS (SELECT EXISTS (SELECT FROM deal WHERE id = $about AND sort = 'recruitment') OR EXISTS (SELECT FROM one WHERE kind = 'person' AND is_candidate(id)) AS yes)
-        SELECT id, kind, why, usual AND NOT (kind = 'company' AND job.yes) AS usual, kind = 'company' AND job.yes AS recruiting FROM one, job ORDER BY nr, id
+/// What the record that was open leads to.
+@derive(std.Json, scope.Row)
+priv struct Leads { kind: str, company: Option<scope.Id>, contact: Option<scope.Id>, recruits: bool }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Works { id: scope.Id, company: Option<scope.Id> }
+
+@derive(std.Json, scope.Row)
+priv struct Told { id: scope.Id, kind: str }
+
+/// Records that a mail may be kept on, each once, by the first reason that there is.
+priv struct Line { id: scope.Id, kind: str, why: str, usual: bool }
+
+priv fn add(mut lines: Vec<Line>, id: Option<scope.Id>, kind: str, why: str, usual: bool) {
+    let .Some(id) = id else { return }
+    if !KEPT_ON.contains(kind) || lines.any({ line => line.id == id }) { return }
+    lines.push(Line { id, kind: kind.clone(), why: why.clone(), usual })
+}
+
+priv const KEPT_ON: Vec<str> = ["person", "company", "deal"]
+
+/// The records that a mail can be kept on, the likeliest first: the open one and its company, those in the mail and
+/// theirs, and what earlier mail in the same conversation is on. Only those that the caller may see.
+priv fn proposed(about: scope.Id, addresses: Vec<str>, threads: Vec<str>) -> Vec<Proposed>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let gone = scope.Refusal.new(.Unknown, "That record is gone, or closed to you.")
+    let open: Vec<Leads> = scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT r.kind, coalesce(d.company, p.company) AS company, d.contact, d.sort IS 'recruitment' AS recruits
+        FROM record r LEFT JOIN deal_all d ON d.id = r.id LEFT JOIN person_all p ON p.id = r.id WHERE r.id = $about
         """)?
-    let names: Map<str, str> = Map.new()
-    for kind in ["person", "company", "deal"] {
-        let ids = [std.json.encode("${line.id}") for line in lines if line.kind == kind]
-        if ids.is_empty() { continue }
-        let seen: Vec<Called> = try { scope.Records.find(scope.question("{\"kind\":\"$kind\",\"fields\":[\"name\"],\"limit\":500,\"where\":{\"field\":\"id\",\"is\":[${std.text.join(ids, ",")}]}}")?)?.each()? } catch { scope.Refusal { .. } => [] }
-        for one in seen { names.insert("${one.id}", (one.name ?? "").clone()) }
-    }
+    let .Some(open) = open.get_view(0) else { fail gone }
+    let folk: Vec<Works> = scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT DISTINCT p.id, p.company FROM person_email e JOIN person p ON p.id = e.person
+        WHERE e.email IN ${scope.listed(addresses)} ORDER BY p.id
+        """)?
+    // Few notes are mails, so it begins with those, which SQLite cannot know.
+    let same_thread: Vec<Told> = if threads.is_empty() { [] } else { scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT DISTINCT r.id, r.kind FROM note_mail x CROSS JOIN note n ON n.id = x.id
+          CROSS JOIN about a ON a.item = n.id CROSS JOIN record r ON r.id = a.target
+        WHERE x.thread_id IN ${scope.listed(threads)} ORDER BY r.id
+        """)? }
+    let lines: Vec<Line> = []
+    add(mut lines, .Some(about), open.kind, "open", true)
+    add(mut lines, open.company, "company", "its_company", true)
+    add(mut lines, open.contact, "person", "its_contact", false)
+    for who in folk { add(mut lines, .Some(who.id), "person", "in_mail", true) }
+    for who in folk { add(mut lines, who.company, "company", "company_of_somebody", true) }
+    for one in same_thread { add(mut lines, .Some(one.id), one.kind, "same_thread", one.kind != "person") }
+    let people = [line.id for line in lines if line.kind == "person"]
+    let recruiting = open.recruits || !candidates_among(people)?.is_empty()
+    let called: Vec<Called> = []
+    for kind in KEPT_ON { called.append_move(seen(kind, [line.id for line in lines if line.kind == kind])) }
     let out: Vec<Proposed> = []
-    for line in lines { if names.get_view("${line.id}") is .Some(name) { out.push(Proposed { id: line.id, kind: line.kind.clone(), name: name.to_owned(), why: line.why.clone(), usual: line.usual, recruiting: line.recruiting }) } }
-    if out.is_empty() || out[0].id != about { fail scope.Refusal.new(.Unknown, "That record is gone, or closed to you.") }
+    for line in lines {
+        let .Some(at) = called.find_index({ one => one.id == line.id }) else { continue }
+        let off = recruiting && line.kind == "company"
+        out.push(Proposed {
+            id: line.id, kind: line.kind.clone(), name: (called[at].name ?? "").clone(), why: line.why.clone(),
+            usual: line.usual && !off, recruiting: off,
+        })
+    }
+    if out.is_empty() || out[0].id != about { fail gone }
     out
 }
 
-/// Who a mail from a record goes to. Of a company with several contacts they are given to choose from. Somebody who has applied for a job
-/// here is never among those.
+/// Those of these people who have applied for a job here.
+priv fn candidates_among(people: Vec<scope.Id>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<scope.One> = scope.known_unseen("It only keeps mail about recruitment away from customers.", sql"""
+        SELECT r.id FROM record r
+        WHERE r.id IN ${scope.these(people)} AND EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
+        """)?
+    [one.id for one in all]
+}
+
+/// Who a mail from a record goes to. Of a company with several contacts they are given to choose from. Somebody who has
+/// applied for a job here is never among those.
 priv fn recipients(about: scope.Id) -> (Vec<str>, Vec<Person>) needs { scope.Records } fails { scope.Refusal } {
     // Seen by whoever asks, or refused.
     let _ = proposed(about, [], [])?
-    let one: Vec<Person> = scope.known(sql"SELECT lower(p.email) AS address, concat_ws(' ', p.given, p.family) AS name FROM person p WHERE p.email <> '' AND p.trashed_at IS NULL AND (p.id = $about OR p.id = (SELECT contact FROM deal WHERE id = $about))")?
-    if !one.is_empty() { return ([one[0].address.clone()], []) }
-    let all: Vec<Person> = scope.known(sql"SELECT lower(p.email) AS address, concat_ws(' ', p.given, p.family) AS name FROM person p WHERE p.company = $about AND p.email <> '' AND p.trashed_at IS NULL AND NOT is_candidate(p.id) ORDER BY 2, 1 LIMIT 100")?
-    if all.len() == 1 { ([all[0].address.clone()], []) } else { ([], all) }
+    let contact: Vec<scope.One> = scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT contact AS id FROM deal WHERE id = $about AND contact IS NOT NULL
+        """)?
+    let one = with_address(is_one_of("id", if contact.is_empty() { [about] } else { [contact[0].id] }))
+    if !one.is_empty() { return ([(one[0].email ?? "").clone()], []) }
+    let there = with_address(is_one_of("company", [about]))
+    let candidates = candidates_among([who.id for who in there])?
+    there.retain { who => !candidates.contains(who.id) }
+    if there.len() == 1 { return ([(there[0].email ?? "").clone()], []) }
+    there.truncate(100)
+    ([], [named_person(who) for who in there])
 }
+
+/// People who have an address, by name.
+priv fn with_address(which: scope.Where) -> Vec<Called> needs { scope.Records } {
+    let has = scope.Where { field: .Some("email"), empty: .Some(false) }
+    found("person", ["name", "email"], scope.Where { all: .Some([which.clone(), has]) }, ["name", "email"])
+}
+
+/// Somebody without a name is found by their address, which says nothing more as a name.
+priv fn named_person(who: Called) -> Person {
+    let (address, name) = ((who.email ?? "").clone(), (who.name ?? "").clone())
+    Person { name: if name == address { "" } else { name }, address }
+}
+
+/// The subject of a mail, which a note has as `Email: ` and that.
+priv fn subject_in(heading: str) -> str { heading.strip_prefix("Email: ") ?? heading }
 
 /// The ten latest mails on a record that can be answered.
 priv fn earlier(about: scope.Id) -> Vec<Earlier> needs { scope.Records } fails { scope.Refusal } {
-    let all: Vec<Company> = scope.known(sql"SELECT n.id FROM about a JOIN note n ON n.id = a.item WHERE a.target = $about AND a.trashed_at IS NULL AND n.trashed_at IS NULL AND (n.message_id IS NOT NULL OR n.went IN ('sent', 'unsure')) AND n.went IS DISTINCT FROM 'not_sent' ORDER BY coalesce(n.mailed_at, n.happened) DESC NULLS LAST, n.id LIMIT 10")?
-    let mine = mine_to_see("note", all)
-    scope.known(sql"SELECT id AS note, regexp_replace(coalesce(heading, ''), '^Email: ', '') AS subject, coalesce(mailed_at, happened) AS at FROM note WHERE id = ANY (${scope.listed(["${one.id}" for one in mine])}::uuid[]) ORDER BY 3 DESC NULLS LAST, id")?
+    let all: Vec<Earlier> = scope.known_unseen(ONLY_SEEN, sql"""
+        SELECT n.id AS note, coalesce(n.heading, '') AS subject, coalesce(x.mailed_at, n.happened) AS at
+        FROM about a CROSS JOIN note_mail x ON x.id = a.item CROSS JOIN note n ON n.id = x.id
+        WHERE a.target = $about AND x.went IS NOT 'not_sent'
+          AND (x.message_id IS NOT NULL OR x.went IN ('sent', 'unsure'))
+        ORDER BY 3 DESC NULLS LAST, n.id DESC LIMIT 10
+        """)?
+    let mine = seen("note", [one.note for one in all])
+    all.retain { one => mine.any({ each => each.id == one.note }) }
+    [Earlier { subject: subject_in(one.subject), ..one.clone() } for one in all]
 }
 
 /// What it takes to answer the mail in a note.
 priv fn answered(note: scope.Id) -> Reply needs { scope.Records } fails { scope.Refusal } {
-    if mine_to_see("note", [Company { id: note }]).is_empty() { fail scope.Refusal.on("answers", "The mail that you answer is not here any more.") }
-    let one: Option<Reply> = scope.known_one(sql"SELECT regexp_replace(coalesce(heading, ''), '^Email: ', '') AS subject, coalesce(message_id, '') AS id, coalesce(thread_id, message_id, '') AS thread FROM note WHERE id = $note AND sort = 'email'")?
-    one ?? fail scope.Refusal.on("answers", "That note is no mail that can be answered.")
+    if seen("note", [note]).is_empty() {
+        fail scope.Refusal.on("answers", "The mail that you answer is not here any more.")
+    }
+    let all: Vec<Reply> = scope.known_unseen("The caller sees that note.", sql"""
+        SELECT coalesce(n.heading, '') AS subject, coalesce(x.message_id, '') AS id,
+          coalesce(x.thread_id, x.message_id, '') AS thread
+        FROM note n LEFT JOIN note_mail x ON x.id = n.id WHERE n.id = $note AND n.sort = 'email'
+        """)?
+    if all.is_empty() { fail scope.Refusal.on("answers", "That note is no mail that can be answered.") }
+    Reply { subject: subject_in(all[0].subject), ..all[0].clone() }
 }
 
-/// The links from a note to the records that were chosen, each with an id that says the same about the same.
-priv fn linked(note: scope.Id, to_these: Vec<scope.Id>) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
-    let ids = scope.once_each(["$id" for id in to_these])
+/// The links that a note still lacks to the records that were chosen.
+priv fn linked(note: scope.Id, to_these: Vec<scope.Id>) -> Vec<scope.Change>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let ids: Vec<scope.Id> = []
+    for id in to_these { if !ids.contains(id) { ids.push(id) } }
     if ids.len() > 30 { fail scope.Refusal.on("links", "A mail is kept on 30 records at most.") }
-    let odd: Vec<Named> = scope.known(sql"SELECT coalesce(kind, 'nothing') AS name FROM unnest(${scope.listed(ids)}::uuid[]) i LEFT JOIN record r ON r.id = i WHERE kind IS NULL OR kind NOT IN ('person', 'company', 'deal') LIMIT 1")?
-    if !odd.is_empty() { fail scope.Refusal.on("links", "A mail is kept on people, companies and deals.") }
-    let all: Vec<Company> = scope.known(sql"SELECT i AS id FROM unnest(${scope.listed(ids)}::uuid[]) WITH ORDINALITY x (i, nr) WHERE NOT EXISTS (SELECT FROM about a WHERE a.item = $note AND a.target = i AND a.trashed_at IS NULL) ORDER BY nr")?
-    [scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", note), scope.to("target", one.id)]) for one in all]
+    let fit: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM record WHERE id IN ${scope.these(ids)} AND kind IN ${scope.listed(KEPT_ON)}
+        """)?
+    if fit.len() != ids.len() { fail scope.Refusal.on("links", "A mail is kept on people, companies and deals.") }
+    let there: Vec<scope.One> = scope.known_unseen("Nobody hears which links there are, only how many are new.", sql"""
+        SELECT target AS id FROM about WHERE item = $note
+        """)?
+    let out: Vec<scope.Change> = []
+    for id in ids {
+        if there.any({ one => one.id == id }) { continue }
+        out.push(scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", note), scope.to("target", id)]))
+    }
+    out
 }
 
 // ── Keeping it ──
@@ -290,7 +474,10 @@ pub struct Log {
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct NewPerson { pub address: str, pub given: str, pub family: str, @std.Json(omit_empty) pub company: Option<scope.Id> = .None }
+pub struct NewPerson {
+    pub address: str, pub given: str, pub family: str,
+    @std.Json(omit_empty) pub company: Option<scope.Id> = .None,
+}
 
 @derive(Copy, std.Json, scope.Ts)
 pub struct Logged {
@@ -303,78 +490,155 @@ pub struct Logged {
     pub people: u64,
 }
 
-@derive(Copy, std.Json)
+@derive(Copy, std.Json, scope.Row)
 priv struct Before { id: scope.Id, trashed: bool }
+
+/// The note that a mail is already, also when that is in the trash.
+priv fn kept_before(id: str) -> Option<Before> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<Before> = scope.known_unseen("Whoever has the mail hears that it is kept already.", sql"""
+        SELECT n.id, n.trashed <> 0 AS trashed FROM note_mail x JOIN note_all n ON n.id = x.id
+        WHERE lower(x.message_id) = lower($id)
+        """)?
+    all.get_cloned(0)
+}
 
 /// The same mail is kept once in the whole company. Keeping it again adds the links that it lacks.
 priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } {
-    if ask.mails.is_empty() || ask.mails.len() > LONGEST_THREAD { fail scope.Refusal.on("mails", "Pick between one mail and $LONGEST_THREAD.") }
-    if ask.links.is_empty() && ask.people.is_empty() { fail scope.Refusal.on("links", "Choose at least one contact, company or deal.") }
+    if ask.mails.is_empty() || ask.mails.len() > LONGEST_THREAD {
+        fail scope.Refusal.on("mails", "Pick between one mail and $LONGEST_THREAD.")
+    }
+    if ask.links.is_empty() && ask.people.is_empty() {
+        fail scope.Refusal.on("links", "Choose at least one contact, company or deal.")
+    }
     let (out, links, ours) = (Logged { kept: 0, again: 0, linked: 0, people: 0 }, ask.links.clone(), ours()?)
-    let in_them: Vec<str> = []
-    for one in ask.mails { for who in everybody(one.mail) { in_them.push(who.address.clone()) } }
     for one in ask.people {
-        let address = scope.mail_address(one.address) ?? fail scope.Refusal.on("people", "${one.address} is not an e-mail address.")
-        if !in_them.contains(address) || ours.has(address) { fail scope.Refusal.on("people", "Only somebody outside the company who is in the mail is made a contact.") }
-        let there: Vec<Company> = scope.known(sql"SELECT id FROM person WHERE trashed_at IS NULL AND (lower(email) = $address OR $address = ANY (more_emails))")?
-        if there.is_empty() {
-            let id = scope.Records.fresh()?
-            let given = if one.given.trim().is_empty() { address.split("@")[0].clone() } else { one.given.trim().clone() }
-            let _ = scope.Records.put([scope.Change.make("person", id, [scope.to("given", given), scope.to("family", one.family.trim()), scope.to("email", address), scope.to("company", one.company)])])?
-            links.push(id)
-            out.people += 1
-        }
-        for each in there { links.push(each.id) }
+        let there = whose(outsider(ask, one, ours)?)?
+        if there.is_empty() { there.push(made_person(one)?); out.people += 1 }
+        links.append_cloned(there)
     }
     let facts: Vec<scope.Change> = []
     for one in ask.mails {
-        let (mail, id) = (one.mail.clone(), bare_id(one.mail.id))
+        let id = bare_id(one.mail.id)
         if id.is_empty() { fail scope.Refusal.on("mails", "A mail is kept as it was opened, with its id.") }
-        let before: Option<Before> = scope.known_one(sql"SELECT id, trashed_at IS NOT NULL AS trashed FROM note WHERE message_id = $id")?
-        if before is .Some(there) {
-            if there.trashed { fail scope.Refusal { record: .Some(there.id), ..scope.Refusal.new(.Taken, "${scope.shortly(mail.subject)} was kept before, and that note is in the trash. Take it back there to add links.") } }
-            if mine_to_see("note", [Company { id: there.id }]).is_empty() { fail scope.Refusal.new(.Taken, "${scope.shortly(mail.subject)} is kept already, on a record that you may not see.") }
-            let more = linked(there.id, links)?
-            if !more.is_empty() { let _ = scope.Records.put(more)? }
+        if kept_before(id)? is .Some(there) {
+            out.linked += kept_again(there, one.mail, links)?
             out.again += 1
-            out.linked += more.len()
             continue
         }
-        let note = scope.Records.fresh()?
-        // The note and its links are the colleague's own, and only what makes it a mail is Scope's.
-        let changes: Vec<scope.Change> = [scope.Change.make("note", note, [scope.to("heading", heading(without_own_links(mail.subject)?)), scope.to("body", kept_text(mail, ask.found_in)?), scope.to("sort", "email"), scope.to("happened", mail.at)])]
-        changes.append_cloned(linked(note, links)?)
-        let _ = scope.Records.put(changes)?
+        let note = kept_now(one.mail, ask.found_in, links)?
         out.kept += 1
+        let said = one.direction is "received" | "sent" | "internal"
+        let way = if said { one.direction.clone() } else { direction(one.mail, ours) }
         facts.push(scope.Change.to("note", note, [
-            scope.to("sender", if mail.from is .Some(from) { from.address.clone() } else { "" }), scope.to("direction", if one.direction is "received" | "sent" | "internal" { one.direction.clone() } else { direction(mail, ours) }), scope.to("message_id", id),
-            scope.to("thread_id", if mail.thread.is_empty() { id.clone() } else { mail.thread.clone() }), scope.to("mailed_at", mail.at),
+            scope.to("sender", if one.mail.from is .Some(from) { from.address.clone() } else { "" }),
+            scope.to("direction", way), scope.to("message_id", id), scope.to("mailed_at", one.mail.at),
+            scope.to("thread_id", if one.mail.thread.is_empty() { id.clone() } else { one.mail.thread.clone() }),
         ]))
     }
     if !facts.is_empty() { scope.Records.acting("mail-kept")?; let _ = scope.Records.put(facts)? }
     out
 }
 
-/// A mail as a note says it: who, whom and when, and then the text.
-priv fn kept_text(mail: Message, found_in: str) -> str needs { scope.Records } fails { scope.Refusal } {
-    let lines: Vec<str> = ["**From:** ${if mail.from is .Some(from) { called(from) } else { "Unknown" }}", "**To:** ${all_called(mail.to)}"]
-    if !mail.cc.is_empty() { lines.push("**Cc:** ${all_called(mail.cc)}") }
-    let clock: Option<At> = scope.known_one(sql"SELECT to_char(${mail.at}::timestamptz AT TIME ZONE ${scope.Records.by().zone}, 'YYYY-MM-DD HH24:MI') AS at WHERE ${mail.at}::text IS NOT NULL")?
-    lines.push("**Sent:** ${if clock is .Some(it) { it.at.clone() } else { "Unknown" }}")
-    if !mail.files.is_empty() { lines.push("**Attachments (not stored):** ${std.text.join([plain("${one.name} (${size(one.bytes)})") for one in mail.files], ", ")}") }
-    lines.push("**Logged from:** ${plain(scope.shortly(found_in))}")
-    let text = without_own_links(mail.text)?
-    if text.len() > LONGEST_KEPT { text = "${text[..text.floor_char_boundary(LONGEST_KEPT)]}\n\n[Cut after $LONGEST_KEPT characters. All of it is still in the mailbox.]" }
-    let parts = [std.text.join([plain(line) for line in one.split("\n")], "\\\n") for one in text.replace("\r\n", "\n").split("\n\n")]
-    "${std.text.join(lines, "\\\n")}\n\n---\n\n${if text.is_empty() { "_No text body._" } else { std.text.join(parts, "\n\n") }}"
+/// The address of somebody who is to be made a contact, if they are in one of the mails and not one of us.
+priv fn outsider(ask: Log, one: NewPerson, ours: Ours) -> str fails { scope.Refusal } {
+    let .Some(address) = scope.mail_address(one.address) else {
+        fail scope.Refusal.on("people", "${one.address} is not an e-mail address.")
+    }
+    let in_them = ask.mails.any { each => everybody(each.mail).any({ who => who.address == address }) }
+    if !in_them || ours.has(address) {
+        fail scope.Refusal.on("people", "Only somebody outside the company who is in the mail is made a contact.")
+    }
+    address
 }
 
-priv fn called(who: Person) -> str { plain(if who.name.is_empty() { who.address.clone() } else { "${who.name} <${who.address}>" }) }
-priv fn all_called(all: Vec<Person>) -> str { if all.is_empty() { "—" } else { std.text.join([called(one) for one in all], ", ") } }
-priv fn size(bytes: u64) -> str { if bytes >= 1_000_000 { "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB" } else { "${std.num.max(1, (bytes + 500) / 1_000)} kB" } }
+priv fn made_person(one: NewPerson) -> scope.Id needs { scope.Records } fails { scope.Refusal } {
+    let (id, address, given) = (scope.Records.fresh()?, one.address.trim().lower(), one.given.trim().clone())
+    let _ = scope.Records.put([scope.Change.make("person", id, [
+        scope.to("given", if given.is_empty() { address.split("@")[0].clone() } else { given }),
+        scope.to("family", one.family.trim()), scope.to("email", address), scope.to("company", one.company),
+    ])])?
+    id
+}
 
-/// Text whose signs mean nothing but themselves in a note. An address in it is a link, and keeps its signs, since it would lead elsewhere
-/// with others.
+/// Adds the links that a mail lacks which is kept already, and says how many.
+priv fn kept_again(there: Before, mail: Message, links: Vec<scope.Id>) -> u64
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let called = scope.shortly(mail.subject)
+    if there.trashed {
+        let why = "$called was kept before, and that note is in the trash. Take it back there to add links."
+        fail scope.Refusal { record: .Some(there.id), ..scope.Refusal.new(.Taken, why) }
+    }
+    if seen("note", [there.id]).is_empty() {
+        fail scope.Refusal.new(.Taken, "$called is kept already, on a record that you may not see.")
+    }
+    let more = linked(there.id, links)?
+    let _ = scope.Records.put(more)?
+    more.len()
+}
+
+/// The note and its links, which are the colleague's own. Only what makes it a mail is Scope's.
+priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>) -> scope.Id
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let note = scope.Records.fresh()?
+    let changes: Vec<scope.Change> = [scope.Change.make("note", note, [
+        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in)),
+        scope.to("sort", "email"), scope.to("happened", mail.at),
+    ])]
+    changes.append_move(linked(note, links)?)
+    let _ = scope.Records.put(changes)?
+    note
+}
+
+/// A mail as a note says it: who, whom and when, and then the text.
+priv fn kept_text(mail: Message, found_in: str) -> str needs { scope.Records } {
+    let lines: Vec<str> = [
+        "**From:** ${if mail.from is .Some(from) { called(from) } else { "Unknown" }}",
+        "**To:** ${all_called(mail.to)}",
+    ]
+    if !mail.cc.is_empty() { lines.push("**Cc:** ${all_called(mail.cc)}") }
+    lines.push("**Sent:** ${shown_there(mail.at)}")
+    if !mail.files.is_empty() {
+        let files = [plain("${one.name} (${size(one.bytes)})") for one in mail.files]
+        lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}")
+    }
+    lines.push("**Logged from:** ${plain(scope.shortly(found_in))}")
+    let text = without_own_links(mail.text)
+    if text.len() > LONGEST_KEPT {
+        let cut = "[Cut after $LONGEST_KEPT characters. All of it is still in the mailbox.]"
+        text = "${text[..text.floor_char_boundary(LONGEST_KEPT)]}\n\n$cut"
+    }
+    let parts: Vec<str> = []
+    for one in text.replace("\r\n", "\n").split("\n\n") {
+        parts.push(std.text.join([plain(line) for line in one.split("\n")], "\\\n"))
+    }
+    let said = if text.is_empty() { "_No text body._" } else { std.text.join(parts, "\n\n") }
+    "${std.text.join(lines, "\\\n")}\n\n---\n\n$said"
+}
+
+/// When it was, as a clock shows it where the caller is.
+priv fn shown_there(at: Option<str>) -> str needs { scope.Records } {
+    let moment = scope.moment_of(at ?? "") catch { std.Malformed { .. } => return "Unknown" }
+    let clock = scope.clock_in(scope.Records.by().zone, moment)
+    "${clock[..10]} ${clock[11..16]}"
+}
+
+priv fn called(who: Person) -> str {
+    plain(if who.name.is_empty() { who.address.clone() } else { "${who.name} <${who.address}>" })
+}
+
+priv fn all_called(all: Vec<Person>) -> str {
+    if all.is_empty() { "—" } else { std.text.join([called(one) for one in all], ", ") }
+}
+
+priv fn size(bytes: u64) -> str {
+    if bytes >= 1_000_000 { return "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB" }
+    "${std.num.max(1, (bytes + 500) / 1_000)} kB"
+}
+
+/// Text whose signs mean nothing but themselves in a note. An address in it is a link, and keeps its signs, since it
+/// would lead elsewhere with others.
 pub fn plain(line: str) -> str {
     let (out, word) = ("", "")
     for c in line.chars() {
@@ -385,52 +649,73 @@ pub fn plain(line: str) -> str {
     }
     out.push(linked_word(word))
     let bare = out.trim_start()
+    let from = out.len() - bare.len()
     // A dash or a number first in a line would make a list.
-    if bare.starts_with("- ") || bare.starts_with("+ ") { return "${out[..out.len() - bare.len()]}\\$bare" }
+    if bare.starts_with("- ") || bare.starts_with("+ ") { return "${out[..from]}\\$bare" }
     let digits = std.text.skip_bytes(bare, 0, { c => c >= '0' && c <= '9' })
-    if digits > 0 && bare[digits..].starts_with(". ") { return "${out[..out.len() - bare.len()]}${bare[..digits]}\\${bare[digits..]}" }
-    out
+    if digits == 0 || !bare[digits..].starts_with(". ") { return out }
+    "${out[..from]}${bare[..digits]}\\${bare[digits..]}"
 }
 
 priv fn spelled(text: str) -> str {
     let out = ""
     for c in text.chars() {
-        if c == '\\' || c == '`' || c == '*' || c == '_' || c == '[' || c == ']' || c == '<' || c == '>' || c == '#' || c == '|' || c == '~' { out.push("\\") }
+        if c is '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|' | '~' { out.push("\\") }
         out.push(std.text.from_scalar(c))
     }
     out
 }
 
-/// A word with the address in it as a link, without what stands around that, as in `(https://example.com).` or `E-mail:kim@example.com`.
+/// A word with the address in it as a link, without what stands around that, as in `(https://example.com).` or
+/// `E-mail:kim@example.com`.
 priv fn linked_word(word: str) -> str {
     let low = std.text.ascii_lower_str(word)
     let web = low.contains("http://") || low.contains("https://") || low.contains("www.")
     if !web && !word.contains("@") { return spelled(word) }
-    let from = if web { std.num.min(low.find("http") ?? word.len(), low.find("www.") ?? word.len()) } else { low.rfind(":") ?? 0 }
+    let from = if !web { low.rfind(":") ?? 0 } else {
+        std.num.min(low.find("http") ?? word.len(), low.find("www.") ?? word.len())
+    }
     let inner = std.text.trim_matches(word[from..].clone(), "()[]{}'.,;:!?*").clone()
-    let (at, bytes, begins) = (from + (word[from..].find(inner) ?? 0), std.bytes.of_str(inner), std.text.ascii_lower_str(inner))
-    let bare = begins.starts_with("www.")
-    let leads = if web { bare || begins.starts_with("http://") || begins.starts_with("https://") } else { scope.mail_address(inner).is_some() && bytes.all({ c => std.text.is_ascii_alnum(c) || c is '.' | '_' | '-' | '+' | '@' }) }
+    let at = from + (word[from..].find(inner) ?? 0)
     // With one of these in it, it would be no link but all that somebody wants it to be.
-    if !leads || bytes.any({ c => c < ' ' || c is '\\' | '`' | 127 }) { return spelled(word) }
+    let odd = std.bytes.of_str(inner).any { c => c < ' ' || c is '\\' | '`' | 127 }
+    if odd || !(if web { leads_to_page(inner) } else { is_plain_address(inner) }) { return spelled(word) }
+    let bare = std.text.ascii_lower_str(inner).starts_with("www.")
     "${spelled(word[..at])}<${if bare { "http://" } else { "" }}$inner>${spelled(word[at + inner.len()..])}"
 }
 
-/// A link with which the recipient says what they want of our mail is theirs. In a note a colleague could press it for them. Other mail
-/// programs wrap links in their own, so it is looked for inside those too.
-priv fn without_own_links(text: str) -> str needs { scope.Records } fails { scope.Refusal } {
+priv fn leads_to_page(text: str) -> bool {
+    let low = std.text.ascii_lower_str(text)
+    ["www.", "http://", "https://"].any { begins => low.starts_with(begins) }
+}
+
+priv fn is_plain_address(text: str) -> bool {
+    let signs = std.bytes.of_str(text).all { c => std.text.is_ascii_alnum(c) || c is '.' | '_' | '-' | '+' | '@' }
+    signs && scope.mail_address(text).is_some()
+}
+
+/// A link with which the recipient says what they want of our mail is theirs. In a note a colleague could press it for
+/// them. Other mail programs wrap links in their own, so it is looked for inside those too.
+priv fn without_own_links(text: str) -> str needs { scope.Records } {
     let host = scope.Records.address().replace("https://", "").replace("http://", "")
     if host.is_empty() || !text.contains("//") && !text.contains("%2") { return text.clone() }
-    let lines = [std.text.join([if is_own_link(word, host) { "(personal link removed)" } else { word.clone() } for word in line.split(" ")], " ") for line in text.split("\n")]
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let words = line.split(" ")
+        for word in mut words { if is_own_link(word, host) { word = "(personal link removed)" } }
+        lines.push(std.text.join(words, " "))
+    }
     std.text.join(lines, "\n")
 }
+
+priv const OWN_PAGES: Vec<str> = ["marketing/", "unsubscribe", "preferences", "avregistrera"]
 
 priv fn is_own_link(word: str, host: str) -> bool {
     let bare = word.clone()
     for _ in 0..5 {
         let low = bare.lower()
-        if ["marketing/", "unsubscribe", "preferences", "avregistrera"].any({ part => low.contains("$host/$part") }) { return true }
-        if !bare.contains("%") { return false }
+        let own = OWN_PAGES.any { part => low.contains("$host/$part") }
+        if own || !bare.contains("%") { return own }
         let next = ""
         std.enc.push_percent_decode_lossy(mut next, bare)
         bare = next

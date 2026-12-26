@@ -30,6 +30,6 @@ WANT='cannot be opened' fails env STAND_HTTP="$(jq -r .http "$WORK/places" | cut
 echo "ok: the stand starts, answers and says no to a wrong setup"
 
 # And all of it together, the way everybody begins who builds anything here: one page, seen by somebody who works in the invented company.
-cd ..; COMPANY=none CHROMIUM=${CHROMIUM:-$(command -v google-chrome || true)} ./start company anew -- front/look.ts /objects/companies > "$WORK/page" || { cat "$WORK/page"; exit 1; }
+cd ..; CHROMIUM=${CHROMIUM:-$(command -v google-chrome || true)} ./start company anew -- front/look.ts /objects/companies > "$WORK/page" || { cat "$WORK/page"; exit 1; }
 grep -q ' AB$' "$WORK/page" || { echo "This is no list of companies:"; cat "$WORK/page"; exit 1; }
 echo "ok: Scope starts and shows a page"

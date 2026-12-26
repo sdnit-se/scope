@@ -27,6 +27,9 @@ const DEAL = /deal of it$|wins a deal$|change (a|the same) deal|at \/object\/opp
  * under "Fler" or as soon as it holds something. A name that is not among them is a field that is lost. */
 const EMPTY = `För|Via|Ägare före importen|Id före importen|Förfallet, med moms|Obetalt, med moms|Förmedlat i (?:år|fjol)|Fakturerat i fjol|Fakturerat per månad|Senaste (?:faktura|aktivitet|beställning)|Fakturerat (?:i år|på tre månader)|Betalar efter dagar|Trend|Vad Kleer senast sa om kunden|Dotterbolag|Tjänster|Jobbansökningar|Konto|Konsulter|Konto opportunities|Talangpool|Underkonsult \\(gammal\\)|Ansvarig|Fakturerat sedan den vanns|Uppgift för uppföljningen|Ärendet avslutat|Webbformulär|Hur länge den sparas`
 
+/** Whether the day is held against one of this program, as from before a change that nobody is to see. Then nothing is meant to be otherwise. */
+export const SAME = process.argv.includes("--same")
+
 /**
  * Differences that are meant, with the reason. Each fits a line as `screens` and `stored` write it, on the steps that `step` fits. `instead` is
  * what the other program must say on the same page for the reason to be true, so that the rule hides nothing once that is gone.
@@ -238,7 +241,7 @@ export const UNKNOWN: [page: RegExp, why: string][] = [
   [/^recruiter (at \/object\/(opportunity|note|websiteForm)\/|at \/forms$|is refused the deals$)/, "Whoever may not see something reads that there is no such page"],
 ]
 /** Whether a line counts, on a step, beside what the other program says there. */
-const counts = (step: string, other = "") => (line: string) => !MEANT.some(([meant, , only, instead]) => {
+const counts = (step: string, other = "") => (line: string) => SAME || !MEANT.some(([meant, , only, instead]) => {
   const found = meant.exec(line)
   return found && (!only || only.test(step)) && (!instead || other.includes(instead(found)))
 })
@@ -278,7 +281,7 @@ const WORDS = RENAMED.map(([old, now]) => [old instanceof RegExp ? old : new Reg
  * was opened from. */
 const short = (all: string) => { const n = Number(all.replace(/\s/g, "")); return (n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}m`).replace(".0", "") }
 const plain = (line: string) => line.trim().replace(/\b(\d{1,2}) (\p{L}{3,4}\.?) (\d{4})\b/gu, "$3 $2 $1").replace(/(?<![\d:.]|\d[ \u00a0])\d{1,3}(?:[ \u00a0]\d{3})+(?!\d|[ \u00a0]\d\d(?!\d))/g, short).replace(/(\d),(\d+[kKmM])\b/g, "$1.$2").replace(/(\d[kKmM])\b/g, (one) => one.toLowerCase()).replace(/(\d{4} \S+ \d+) 10:00\b/g, "$1").replace(ID, "id").replace(/\?viewId=id$/, "").replace(/(\/objects?\/)(\w+)/, (_, at, kind) => at + (KINDS[kind] ?? kind)).replace(/(^|["\s])[A-ZÅÄÖ] (?=[A-ZÅÄÖ\d])/g, "$1").replace(/:$/, "").replace(/ : /g, ": ")
-export const renamed = (screen: string) => WORDS.reduce((all, [old, now]) => all.replace(old, now), screen)
+export const renamed = (screen: string) => (SAME ? [] : WORDS).reduce((all, [old, now]) => all.replace(old, now), screen)
 
 /** Where a row leads. The menu leads to a dashboard, above every list. */
 const ROW = /^- \/url: \/object\/(?!dashboard)\w+\/id$/

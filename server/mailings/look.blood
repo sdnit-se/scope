@@ -1,0 +1,398 @@
+/// Looking and pressing. What somebody is shown is exactly what they press: who gets the mail, what the first of them
+/// gets, and what stands in the way.
+namespace scope.mailings
+
+// ── From whom ──
+
+@derive(std.Json, scope.Row)
+priv struct Me { given: Option<str>, name: Option<str>, email: str }
+
+priv fn me() -> Me needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<Me> = scope.known_unseen("Everybody knows who they are.", sql"""
+        SELECT t.given, r.name, t.email FROM member t JOIN record r ON r.id = t.id
+          WHERE t.id = ${scope.it(scope.Records.by().member)}
+        """)?
+    let no = "A mailing is sent by a colleague, and you are not one here."
+    found.get_cloned(0) ?? fail scope.Refusal.new(.Forbidden, no)
+}
+
+/// Whom somebody may write as: themselves first, and the addresses that everybody shares. Never another colleague.
+priv fn senders(who: Me) -> Vec<scope.letters.Sender> needs { scope.Records } fails { scope.Refusal } {
+    let out: Vec<scope.letters.Sender> = []
+    if scope.letters.own_sender(who.email)? is .Some(own) {
+        out.push(scope.letters.Sender { address: own, name: (who.name ?? "").clone() })
+    }
+    for one in scope.letters.senders()? {
+        if one.address.contains("@") && !out.any({ mine => mine.address == one.address }) { out.push(one.clone()) }
+    }
+    out
+}
+
+/// Addresses that a test may go to for whoever asks.
+priv fn tests_for(who: Me) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<str> = [who.email.clone()]
+    all.append_move(scope.setting_or<Vec<str>>("mailings.tests", [])?)
+    scope.once_each([one.lower() for one in all])
+}
+
+// ── What they get ──
+
+/// The month of a moment where the company is, as it can stand in a mail.
+priv fn month_of(at: str) -> str needs { scope.Records } fails { scope.Refusal } {
+    scope.swedish_month(scope.clock_in(scope.setting_or<str>("zone", "UTC")?, at))
+}
+
+/// What stands in the fields for somebody, in a copy that goes in this month.
+priv fn values_of(one: scope.audience.Somebody, month: str) -> scope.designer.Values {
+    scope.designer.Values {
+        first_name: one.given.clone(), company: one.company_name(), title: one.title.clone(), owner_name: one.seller(),
+        month: .Some(month.clone()),
+    }
+}
+
+/// Stands beside why somebody got it, where the links to their choices are too.
+priv const MEASURED: str = "Du har sagt ja till att vi ser när du öppnar utskicken och vilka länkar du klickar på."
+
+/// What is frozen when somebody presses.
+@derive(std.Json)
+priv struct Content { mail: scope.designer.Whole, brand: scope.designer.Brand }
+
+/// What one of them gets.
+priv fn page_of(c: Content, values: scope.designer.Values, measured: bool = false) -> scope.designer.Drawn {
+    let theirs = if c.mail.ground == .Some("business") { c.brand.to_contacts(values.company) } else { c.brand.clone() }
+    if measured { theirs.why = "${theirs.why} $MEASURED".trim().clone() }
+    scope.designer.drawn(c.mail.look, c.mail.content, theirs, values, .Leaves)
+}
+
+/// Without a subject it is what the mail is called among colleagues.
+priv fn subject_of(c: Content, values: scope.designer.Values) -> str {
+    let said = values.filled(c.mail.content.subject)
+    if said.trim().is_empty() { c.mail.name.clone() } else { said }
+}
+
+// ── Looking ──
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct LookMailing { pub draft: scope.Id }
+
+@derive(std.Json, scope.Ts)
+pub struct Look {
+    @std.Json(omit_empty) pub list: Option<scope.Id>,
+    /// What the list is called, and who is on it.
+    pub name: str,
+    pub people: Vec<scope.audience.Reached>,
+    /// Why the list cannot be used at all.
+    @std.Json(omit_empty) pub refused: Option<scope.Refusal>,
+    @std.Json(omit_empty) pub ground: Option<str>,
+    /// How many get it with the kind that is chosen, or of either while none is.
+    pub gets: u64,
+    /// Set when it only goes to those of them that are addresses for tests, and how many of these are on the list.
+    @std.Json(omit_empty) pub only_tests: Option<u64>,
+    /// What stands in the way: `customers`, `off`, `under_way`, `no_sender`, `no_subject` or `heavy`.
+    pub stops: Vec<str>,
+    pub senders: Vec<scope.letters.Sender>,
+    /// Where a test may go, with the caller's own address first.
+    pub tests: Vec<str>,
+    /// How many people a mailing goes to at most.
+    pub most: u64,
+    @std.Json(omit_empty) pub first: Option<First>,
+    pub subject: str,
+    /// Stands for everybody who gets it and for all that it says. `mailing.write` takes it for fifteen minutes.
+    pub seen: str,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct First { @std.Json(omit_empty) pub name: Option<str>, pub email: str, pub values: scope.designer.Values }
+
+/// All that is found out about a mail that somebody wants to send.
+priv struct Found { look: Look, content: Content, ours: bool, to: Vec<scope.audience.Somebody>, month: str }
+
+@derive(std.Json, scope.Row)
+priv struct Chosen { list: Option<scope.Id>, live: bool }
+
+priv fn look(ask: LookMailing) -> Look needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let look = found_for(ask.draft)?.look
+    look.seen = "${scope.seconds_of(scope.moment())}.${look.seen}"
+    look
+}
+
+priv fn chosen(draft: scope.Id) -> Chosen needs { scope.Records } fails { scope.Refusal } {
+    may_see("draft", draft, "That mail is gone, in the trash, or closed to you.")?
+    let found: Vec<Chosen> = scope.known_unseen("Whoever sees a mail is told whether it waits to go.", sql"""
+        SELECT d.list, ${sql.frag(locked("d.id"))} AS live FROM draft d WHERE d.id = $draft
+        """)?
+    found.get_cloned(0) ?? fail scope.Refusal.broken()
+}
+
+/// A record is there for whoever may see it.
+priv fn may_see(kind: str, id: scope.Id, why: str) needs { scope.Records } fails { scope.Refusal } {
+    let this = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", id).1) }
+    let found: Vec<scope.One> = scope.Records.find(
+        scope.Find { kind: kind.clone(), fields: .Some([]), fits: .Some(this) }
+    )?.each()?
+    if found.is_empty() { fail scope.Refusal { record: .Some(id), ..scope.Refusal.new(.Unknown, why) } }
+}
+
+priv fn found_for(draft: scope.Id) -> Found needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let (now, who, month) = (chosen(draft)?, me()?, month_of(scope.moment())?)
+    let content = Content { mail: scope.designer.whole(draft)?, brand: scope.designer.brand()? }
+    let found = Found {
+        look: Look {
+            list: now.list, name: "", people: [], refused: .None, ground: content.mail.ground.clone(), gets: 0,
+            only_tests: .None, stops: [], senders: senders(who)?, tests: tests_for(who)?, most: scope.audience.MOST,
+            first: .None, subject: "", seen: "",
+        },
+        content, ours: false, to: [], month: month.clone(),
+    }
+    if now.list is .Some(list) {
+        match (try scope.audience.on_list(list)) {
+            .Ok(listed) => who_gets_it(mut found, listed)?,
+            .Err(e) => found.look.refused = .Some(e.clone()),
+        }
+    }
+    let nobody = scope.designer.Values { month: .Some(month.clone()) }
+    let values = if found.to.is_empty() { nobody } else { values_of(found.to[0], month) }
+    let made = page_of(found.content, values)
+    found.look.subject = made.subject.clone()
+    if !found.to.is_empty() {
+        let first: view scope.audience.Somebody = found.to[0]
+        found.look.first = .Some(First { name: first.name.clone(), email: (first.email ?? "").clone(), values })
+    }
+    found.look.stops = in_the_way(found, now.live, made.html)?
+    let ids = ["${one.id}" for one in found.to]
+    ids.sort()
+    let stands_for = "${std.text.join(ids, " ")} ${found.content.mail.ground ?? ""} ${made.html}"
+    found.look.seen = std.enc.hex_str(scope.Vault.sign("seen: $stands_for"))
+    found
+}
+
+/// Who of those on the list gets it, and why each of the others does not.
+priv fn who_gets_it(
+    mut f: Found, listed: scope.audience.Listed
+) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    f.look.name = listed.name.clone()
+    f.look.people = scope.audience.reached(listed)?
+    let is_test = [one.email is .Some(email) && f.look.tests.contains(email.clone()) for one in listed.people]
+    f.ours = !listed.people.is_empty() && listed.closed == 0 && is_test.all({ one => one })
+    if f.ours {
+        let out = scope.audience.reasons_for("test", listed.people)?
+        for i in 0..out.len() {
+            f.look.people[i].newsletter = out[i].clone()
+            f.look.people[i].business = out[i].clone()
+        }
+    }
+    let only = mode()? == "test" && !f.ours
+    if only { f.look.only_tests = .Some(is_test.filter({ one => one }).len()) }
+    let .Some(ground) = f.content.mail.ground else { return }
+    for i in 0..listed.people.len() {
+        let one: view scope.audience.Reached = f.look.people[i]
+        let why = if ground == "business" { one.business.clone() } else { one.newsletter.clone() }
+        if why.is_none() && (is_test[i] || !only) { f.to.push(listed.people[i].clone()) }
+    }
+    f.look.gets = f.to.len()
+}
+
+priv fn in_the_way(f: Found, live: bool, page: str) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let out: Vec<str> = []
+    if !f.ours && !scope.Records.may("mailing.customers") { out.push("customers") }
+    if mode()? == "off" { out.push("off") }
+    if live { out.push("under_way") }
+    if f.look.senders.is_empty() { out.push("no_sender") }
+    if f.content.mail.content.subject.trim().is_empty() { out.push("no_subject") }
+    if scope.letters.is_heavy(scope.letters.pictures_of(page)?)? { out.push("heavy") }
+    out
+}
+
+/// What stands in the way, in a sentence.
+priv fn said_of(stop: str) -> str {
+    match stop {
+        "customers" => "Your role may not send to customers. A test to yourself goes all the same.",
+        "off" => "Mail to many is turned off.",
+        "under_way" => "This mail has a mailing already. Make a copy of it to send it again.",
+        "no_sender" => "There is no address that you may send from.",
+        "no_subject" => "The mail has no subject yet. Write one first.",
+        _ => "The pictures in it weigh more than 5 MB together, which many mail servers refuse.",
+    }
+}
+
+// ── Pressing ──
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct WriteMailing {
+    pub draft: scope.Id,
+    /// One of the `senders`.
+    pub from: str,
+    /// When it goes. Now, when left out.
+    @std.Json(omit_empty) pub at: Option<str> = .None,
+    /// From `mailing.look`.
+    pub seen: str,
+}
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct Mailing { pub mailing: scope.Id }
+
+priv const SEEN_FOR: i64 = 900
+
+priv fn write_mailing(ask: WriteMailing) -> Mailing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found = found_for(ask.draft)?
+    let two = ask.seen.split_once(".") catch { NotFound => fail scope.Refusal.on("seen", "Look at the mailing first.") }
+    let when = std.num.parse_i64(two.before) ?? 0
+    if two.after != found.look.seen || when + SEEN_FOR < scope.seconds_of(scope.moment()) {
+        let why = "Something has changed since you looked. Look again before you send."
+        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("seen", why) }
+    }
+    for stop in found.look.stops {
+        fail scope.Refusal.new(if stop == "customers" { .Forbidden } else { .Invalid }, said_of(stop))
+    }
+    if found.to.is_empty() { fail scope.Refusal.new(.Invalid, "Nobody on the list can get it.") }
+    let from = chosen_sender(found.look.senders, ask.from)?
+    let all = [Gets { person: .Some(one.id), key: scope.address_key(one.email ?? "") } for one in found.to]
+    Mailing { mailing: begun(found, ask.draft, false, from, ask.at, all)? }
+}
+
+priv fn chosen_sender(all: Vec<scope.letters.Sender>, address: str) -> scope.letters.Sender fails { scope.Refusal } {
+    for one in all { if one.address == address.trim().lower() { return one.clone() } }
+    fail scope.Refusal.on("from", "You may not send as $address.")
+}
+
+/// The time that somebody has chosen. One that has passed, on a page that stood open, would send to everybody at once,
+/// and nobody would have been asked about that.
+priv fn to_come(at: str) -> str needs { scope.Records } fails { scope.Refusal } {
+    let time = scope.moment_of(at) catch {
+        _ => fail scope.Refusal.on("at", "That is no time with a zone, such as 2026-09-14T10:30:00+02:00.")
+    }
+    if time < scope.moment() { fail scope.Refusal.on("at", "That time has passed. Choose another one.") }
+    time
+}
+
+/// Writes a mailing down, and leaves it to jobs for each part of those that it goes to.
+priv fn begun(f: Found, draft: scope.Id, a_test: bool, from: scope.letters.Sender, at: Option<str>, all: Vec<Gets>)
+    -> scope.Id needs { scope.Records } fails { scope.Refusal }
+{
+    let id = scope.Records.fresh()?
+    let when: str = if at is .Some(time) { to_come(time)? } else { scope.moment() }
+    let values = if f.look.first is .Some(one) { one.values.clone() } else { scope.designer.Values {} }
+    let subject = subject_of(f.content, scope.designer.Values { month: .Some(month_of(when)?), ..values })
+    let list: Option<scope.Id> = if a_test { .None } else { f.look.list }
+    scope.Records.acting("mailing")?
+    let _ = scope.Records.put([scope.Change.make("mailing", id, [
+        scope.to("name", f.content.mail.name), scope.to("draft", draft), scope.to("subject", subject),
+        scope.to("ground", f.content.mail.ground), scope.to("test", a_test), scope.to("ours", f.ours || a_test),
+        scope.to("sender", from.address), scope.to("sender_name", from.name), scope.to("list", list),
+        scope.to("list_name", if a_test { "" } else { f.look.name.clone() }), scope.to("people", all.len()),
+        scope.to("goes_at", when), scope.to("content", f.content),
+    ])])?
+    left(id, when, all)?
+    id
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct TestMailing { pub draft: scope.Id, pub to: str, pub from: str }
+
+priv fn write_test(ask: TestMailing) -> Mailing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let (found, who) = (found_for(ask.draft)?, me()?)
+    let email = scope.mail_address(ask.to) ?? fail scope.Refusal.on("to", "${ask.to} is not an e-mail address.")
+    if !tests_for(who)?.contains(email) {
+        fail scope.Refusal.on("to", "A test goes to yourself or to an address that is set up for tests.")
+    }
+    for stop in found.look.stops {
+        if stop is "off" | "no_sender" | "heavy" { fail scope.Refusal.new(.Invalid, said_of(stop)) }
+    }
+    let from = chosen_sender(found.look.senders, ask.from)?
+    let asks = sql"SELECT id FROM person WHERE lower(email) = lower($email)"
+    let person: Vec<scope.One> = scope.known_unseen("The copy leads to them, and nobody is told.", asks)?
+    let who_has_it: Option<scope.Id> = if person.is_empty() { .None } else { .Some(person[0].id) }
+    if scope.audience.why_not("test", [scope.audience.To { email: email.clone(), person: who_has_it }])?[0].is_some() {
+        let why = "Nothing is sent to that address: it has bounced, somebody complained, or a colleague has stopped it."
+        fail scope.Refusal.on("to", why)
+    }
+    let to = Gets { person: who_has_it, key: scope.address_key(email) }
+    let values = values_of_test(who, email, found.month)
+    found.look.first = .Some(First { name: .None, email, values })
+    Mailing { mailing: begun(found, ask.draft, true, from, .None, [to])? }
+}
+
+/// A test shows what stands there for those of whom nothing is known, but for the name of whoever sends one to
+/// themselves.
+priv fn values_of_test(who: Me, email: str, month: str) -> scope.designer.Values {
+    scope.designer.Values {
+        first_name: if email == who.email.lower() { who.given.clone() } else { .None }, month: .Some(month.clone()),
+    }
+}
+
+// ── What the first one got ──
+
+/// The page as it went, or `body`, which is what somebody had written in the program before this one.
+@derive(std.Json, scope.Ts)
+pub struct ShownMailing {
+    pub subject: str, @std.Json(omit_empty) pub name: Option<str>, pub email: str, pub html: str,
+    @std.Json(omit_empty) pub body: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Pressed { subject: Option<str>, content: std.json.Value, goes_at: str }
+
+/// What there is of one that was sent before this program was here.
+@derive(std.Json)
+priv struct Before { html: str = "", body: Option<str> = .None, name: Option<str> = .None, email: str = "" }
+
+priv fn shown_mailing(ask: Mailing) -> ShownMailing needs { scope.Records } fails { scope.Refusal } {
+    may_see("mailing", ask.mailing, "That mailing is gone, or closed to you.")?
+    pressed(ask.mailing, "")?
+}
+
+priv const SEEN_BY_ALL: str = "Whoever sees a mailing sees what the first of them got."
+
+/// As the first of them gets it, or as they would if it went `at` another time.
+priv fn pressed(mailing: scope.Id, at: str) -> ShownMailing needs { scope.Records } fails { scope.Refusal } {
+    let asks = sql"SELECT subject, content, goes_at FROM mailing_all WHERE id = $mailing AND content IS NOT NULL"
+    let found: Vec<Pressed> = scope.known_unseen(SEEN_BY_ALL, asks)?
+    let one = found.get_cloned(0) ?? fail scope.Refusal.new(.Unknown, "What that mailing said was not kept.")
+    if one.content.get_view("mail") is .None { return from_before(one)? }
+    let first = first_of(mailing, month_of(if at.is_empty() { one.goes_at.clone() } else { at.clone() })?)?
+    let content: Content = scope.decoded(std.json.encode(one.content))?
+    let made = page_of(content, first.values)
+    ShownMailing {
+        subject: made.subject, name: first.name.clone(), email: first.email.clone(), html: on_screen(made.html),
+    }
+}
+
+priv fn on_screen(page: str) -> str { page.replace("cid:", "${scope.designer.PICTURES}/") }
+
+priv fn from_before(one: Pressed) -> ShownMailing fails { scope.Refusal } {
+    let before: Before = scope.decoded(std.json.encode(one.content))?
+    ShownMailing {
+        subject: (one.subject ?? "").clone(), name: before.name.clone(), email: before.email.clone(),
+        html: on_screen(before.html), body: before.body.clone(),
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct FirstCopy { person: Option<scope.Id>, recipient: str, values: Option<scope.designer.Values> }
+
+/// Who got it first, or is to.
+priv fn first_of(mailing: scope.Id, month: str) -> First needs { scope.Records } fails { scope.Refusal } {
+    let copies: Vec<FirstCopy> = scope.known_unseen(SEEN_BY_ALL, sql"""
+        SELECT c.person, l.recipient, c."values" FROM mailed_all c JOIN letter_all l ON l.id = c.letter
+        WHERE c.mailing = $mailing ORDER BY c.id LIMIT 1
+        """)?
+    for it in copies {
+        let who = if it.person is .Some(id) { scope.audience.people_of([id])? } else { [] }
+        let values = scope.designer.Values {
+            month: .Some(month.clone()), ..(it.values ?? scope.designer.Values {}).clone(),
+        }
+        return First {
+            name: if who.is_empty() { .None } else { who[0].name.clone() }, email: it.recipient.clone(), values,
+        }
+    }
+    for part in waits(sql"m.id = $mailing")? {
+        let people = scope.audience.people_of([id for one in part.to if one.person is .Some(id)])?
+        for one in part.to { for who in people { if one.person == .Some(who.id) {
+            return First { name: who.name.clone(), email: (who.email ?? "").clone(), values: values_of(who, month) }
+        } } }
+    }
+    First { name: .None, email: "", values: scope.designer.Values { month: .Some(month.clone()) } }
+}

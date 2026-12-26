@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# What a day of the invented company costs at Cloudflare, and whether that is more than it was. It asks for Blood, Node and Bun.
+#
+# First it says whether the object sleeps when nobody asks anything of it.
+#
+#     cloud/bill/try                ends with 1 when an operation has more rows read or written than budget.json gives it, and names the question that takes them
+#     cloud/bill/try --questions=3  with the three dearest questions of each operation
+#     cloud/bill/try --keeps        writes budget.json anew. Whoever does so says in the commit what it is worth
+#     cloud/bill/try fields         which fields of which kinds read much by themselves, each asked alone for one record
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+[ -d cloud/node_modules ] || (cd cloud && npm ci --silent --no-audit --no-fund)
+mkdir -p cloud/build; program=$PWD/cloud/build/bill.wasm counted=$PWD/cloud/build/counted.json
+BLOOD_WASM_LD=$PWD/cloud/wasm-ld ./try blood build cloud/scope --emit cdylib --target wasm32-unknown-unknown -o "$program" | grep -v '^ok' || true
+if [ "${1:-}" = fields ]; then exec bun cloud/bill/fields.ts "$program"; fi
+bun test cloud/bill
+bun cloud/bill/quiet.ts "$program"
+bun cloud/bill/office.ts "$program" "$counted"
+exec bun cloud/bill/bill.ts "$counted" --holds "$@"

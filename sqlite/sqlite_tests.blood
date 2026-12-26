@@ -1,0 +1,91 @@
+/// The library answers as an object does, and refuses what an object refuses.
+namespace sqlite
+
+priv bundle Trying = { std.sys.Host, Kept }
+
+priv fn said(text: str, values: [sql.Val]) -> str needs { host.Database } { match try host.Database.text(text, values) { .Ok(said) => said ?? "nothing", .Err(e) => "${e.why} ${e.said}" } }
+
+test "values go there and come back as they are" {
+    provide { Trying } { provide { Database.File("", "") } {
+        let given = [sql.int(5), sql.real(5.5), sql.text("å\0b"), sql.bytes(b"\x00\xff"), sql.null(), sql.bool(true), sql.int(std.i64.MAX), sql.int(-7)]
+        let back = host.Database.rows("SELECT ?1 AS five, ?, ?, ?, ?, ?, CAST(? AS TEXT), -?, '?', typeof(?1), json_array(?1, ?2, ?8), ?1 || '', 6.0", given)?
+        assert back.columns[0] == "five" && back.items.len() == 1
+        let want: Vec<sql.Val> = [sql.int(5), sql.real(5.5), sql.text("å\0b"), sql.bytes(b"\x00\xff"), sql.null(), sql.int(1), sql.text("9223372036854775807"), sql.int(7), sql.text("?"), sql.text("integer"), sql.text("[5,5.5,-7]"), sql.text("5"), sql.int(6)]
+        assert back.items[0].vals == want
+    } }
+}
+
+test "what is refused says why, and what an object does not allow is not allowed here" {
+    provide { Trying } { provide { Database.File("", "") } {
+        let _ = host.Database.text("CREATE TABLE said (n INTEGER PRIMARY KEY, what TEXT NOT NULL, one TEXT UNIQUE, CONSTRAINT not_long CHECK (length(what) < 100)) STRICT", [])?
+        let _ = host.Database.text("CREATE TABLE part (of_ INTEGER REFERENCES said (n)) STRICT", [])?
+        for (ask, says) in [
+            ("INSERT INTO said (n, what, one) VALUES (900, 'a', 'x'), (901, 'a', 'x')", "Why.Alike UNIQUE constraint failed: said.one"), ("INSERT INTO said (what) VALUES (NULL)", "Why.Empty NOT NULL constraint failed: said.what"),
+            ("INSERT INTO said (what) VALUES (hex(zeroblob(80)))", "Why.Rule CHECK constraint failed: not_long"), ("INSERT INTO part VALUES (77777)", "Why.Link FOREIGN KEY constraint failed"),
+            ("SELEC 1", "Why.Wrong near \"SELEC\": syntax error"), ("BEGIN", "Why.Wrong not authorized"), ("SAVEPOINT a", "Why.Wrong not authorized"), ("CREATE TEMP TABLE a (b)", "Why.Wrong not authorized"), ("SELECT sqlite_version()", "Why.Wrong not authorized to use function: sqlite_version"),
+            ("SELECT 1; SELECT 2", "Why.Wrong One statement at a time"), ("SELECT 1 UNION ALL SELECT 1 UNION ALL SELECT 1 UNION ALL SELECT 1 UNION ALL SELECT 1 UNION ALL SELECT 1", "Why.Wrong too many terms in compound SELECT"),
+            // What Cloudflare keeps for itself is there for everybody to see, and nobody may look into it.
+            ("SELECT name FROM sqlite_master WHERE name LIKE '%METADATA'", "_cf_METADATA"), ("SELECT c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table'", "Why.Wrong not authorized"), ("DROP TABLE _cf_METADATA", "Why.Wrong not authorized"),
+            ("SELECT count(*) FROM said", "0"), ("SELECT NULL", "nothing"), ("SELECT 1 WHERE false", "nothing"),
+        ] { let got = said(ask, []); std.test.assert_msg(got == says, "$ask: $got") }
+    } }
+}
+
+test "what a question reads is known before it is asked, also through a view and where nothing of it is shown" {
+    provide { Trying } { provide { Database.File("", "") } {
+        for text in ["CREATE TABLE a_all (n INTEGER PRIMARY KEY, shut TEXT)", "CREATE VIEW a AS SELECT * FROM a_all WHERE n > 0", "CREATE TABLE b (a INTEGER)"] { let _ = host.Database.text(text, [])? }
+        for (ask, reads) in [
+            ("SELECT b.a FROM b WHERE EXISTS (SELECT 1 FROM a_all WHERE n = b.a AND shut = ?)", "a_all n |a_all shut |b a "), ("SELECT n FROM a", "a n |a_all  |a_all n a|a_all shut a"), ("SELECT count(*) FROM b", "b  "),
+            ("WITH c AS (SELECT shut AS open FROM a_all) SELECT open FROM c ORDER BY open", "a_all shut c"), ("SELECT 1", ""), ("INSERT INTO b (a) SELECT n FROM a_all", "a_all  |a_all n "),
+        ] {
+            let each: Set<str> = Set.new()
+            for one in host.Database.reads(ask)? { let _ = each.insert(one.clone()) }
+            let all: Vec<str> = each.items()
+            all.sort()
+            let got = std.text.join(all, "|")
+            std.test.assert_msg(got == reads, "$ask: $got")
+        }
+        assert (try host.Database.reads("SELECT m FROM b")) is .Err(e) && e.said == "no such column: m"
+    } }
+}
+
+test "an errand stays or goes, and a copy has all that was there" {
+    provide { Trying } {
+        let dir = std.r#test.TempDir.with_prefix("kept")?
+        let place = dir.path().clone()
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (one, two) = ("$place/one", "$place/two")
+        provide { Database.File(one, "") } {
+            Around.begins()?
+            let _ = host.Database.text("CREATE TABLE a (n INTEGER)", [])?
+            let _ = host.Database.text("INSERT INTO a VALUES (1)", [])?
+            Around.ends(true)?
+            Around.begins()?
+            let _ = host.Database.text("INSERT INTO a VALUES (2)", [])?
+            Around.ends(false)?
+            assert said("SELECT count(*) FROM a", []) == "1" && host.Database.size() == 8_192
+            Around.saved(two)?
+        }
+        provide { Database.File("", two) } { assert said("SELECT count(*) FROM a", []) == "1" }
+        provide { Database.File(one, "") } { assert said("SELECT count(*) FROM a", []) == "1" }
+    }
+}
+
+test "when SQLite has taken an errand back by itself, nothing that comes after it stays" {
+    provide { Trying } { provide { Database.File("", "") } {
+        let _ = host.Database.text("CREATE TABLE a (n INTEGER PRIMARY KEY)", [])?
+        for stays in [true, false] {
+            Around.begins()?
+            for n in ["1", "2"] { let _ = host.Database.text("INSERT INTO a VALUES ($n)", [])? }
+            let _ = said("INSERT OR ROLLBACK INTO a VALUES (1)", [])
+            assert said("INSERT INTO a VALUES (3)", []).ends_with("all of this was taken back already")
+            // Whoever wanted it to stay is told that it did not.
+            assert (try Around.ends(stays)).is_ok() != stays
+            if stays { Around.ends(false)? }
+        }
+        Around.begins()?
+        let _ = host.Database.text("INSERT INTO a VALUES (4)", [])?
+        Around.ends(true)?
+        assert said("SELECT group_concat(n) FROM a", []) == "4"
+    } }
+}

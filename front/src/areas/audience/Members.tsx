@@ -13,6 +13,7 @@ const on = async (list: Id) => {
   const { answers } = await scope.call([
     { do: 'find', with: { kind: 'list', fields: ['name', 'view'], where: { field: 'id', is: list } } },
     { do: 'kinds', with: {} },
+    { do: 'list.follows', with: {} },
   ]);
   const { rows, rests } = answers[0];
   const said = await scope.act('audience', { list }).then(
@@ -20,15 +21,17 @@ const on = async (list: Id) => {
     (error: Error) => ({ refused: error.message }),
   );
   const view = rows[0]?.view as { id: Id; name: string } | null | undefined;
+  const byHand = !answers[2].lists.includes(list);
   // One that follows a view has nobody who can be taken off by hand.
   const picked =
-    view === null
+    byHand
       ? await scope.find('listed', { fields: ['person'], where: { field: 'list', is: list }, limit: 2000 })
       : { rows: [] };
 
   return {
     name: rows[0]?.name as string | undefined,
     view,
+    byHand,
     people: 'answer' in said ? said.answer.people : [],
     refused: 'refused' in said ? said.refused : undefined,
     placeOf: Object.fromEntries(
@@ -100,7 +103,7 @@ export default function Members() {
           {counted(people.length, reached)}
         </p>
       )}
-      {answer?.view === null && (
+      {answer?.byHand && (
         <>
           <h3>{t`Put people on it`}</h3>
           <form

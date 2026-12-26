@@ -30,11 +30,9 @@ const called = ({ does }: Job) => word(does);
 
 const Operations = () => {
   const [revision, setRevision] = useState('');
+  // Counting all records reads them all, so it is done when the page opens and not each time that somebody changes one.
   const standing = useAnswer(
-    () =>
-      scope
-        .act('production.look', {})
-        .then(({ answer }) => ({ ...answer, rests: ['*'], areas: answer.rests })),
+    () => scope.act('production.look', {}).then(({ answer }) => ({ ...answer, rests: [] })),
     'production.look',
   );
   const [turn, setTurn] = useState(0);
@@ -102,16 +100,6 @@ const Operations = () => {
               <dd>
                 <code>{revision.slice(0, 10) || t`Not known`}</code>
               </dd>
-              {now.areas.length > 0 && (
-                <>
-                  <dt>{t`Still done by the old program`}</dt>
-                  <dd>
-                    {now.areas.join(', ')}
-                    {now.copied &&
-                      ` (${t`last copied ${moment(now.copied)}`})`}
-                  </dd>
-                </>
-              )}
             </dl>
           )}
         </Section.Root>

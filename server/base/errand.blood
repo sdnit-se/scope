@@ -1,0 +1,159 @@
+/// What somebody asks of Scope, and what they hear.
+namespace scope
+
+/// `head` is the header as it came, and `id` what a call goes by when it has no id of its own, so that it can be sent again.
+priv enum Errand {
+    /// Have a call done.
+    Do { head: str, input: Vec<u8>, id: str },
+    /// Answer an agent that speaks MCP.
+    Agent { head: str, input: Vec<u8>, id: str },
+    /// Everything there is to do and every kind, as TypeScript.
+    Types { head: str },
+    /// Be told when things change.
+    Listen { head: str },
+    /// Do what stands behind a door. `names` are what stood in the address, as it came.
+    Visit { does: str, method: str, names: Vec<str>, query: str, head: str, body: Vec<u8> },
+}
+
+priv struct Reply { status: u16, kind: str, head: Vec<(str, str)>, body: Vec<u8> }
+
+/// What an errand comes to at first: a reply, or something that the world has to answer before there is one.
+priv enum First { Replied(Reply), Away(Away) }
+
+/// The largest answer that a caller gets.
+priv const LARGEST_REPLY: u64 = 16_000_000
+
+priv const JSON: str = "application/json"
+
+priv fn ok(text: str) -> Reply { Reply { status: 200, kind: JSON, head: [], body: std.bytes.of_str(text) } }
+
+priv fn refused_with(e: Refusal) -> Reply { Reply { status: e.status(), ..ok(std.json.encode(e)) } }
+
+/// An errand to its end, for whoever may stand still until the world has answered.
+priv fn run(book: Book, errand: Errand) -> Reply needs { Db, Vault, Outside, std.Log } {
+    match begun_with(book, errand) {
+        .Replied(reply) => reply.clone(),
+        .Away(away) => ran_on(book, away),
+    }
+}
+
+priv fn ran_on(book: Book, away: Away) -> Reply needs { Db, Vault, Outside, std.Log } {
+    match gone_on_with(book, away, try went_out(away, book.reach)) {
+        .Replied(reply) => reply.clone(),
+        .Away(more) => ran_on(book, more),
+    }
+}
+
+/// An errand as far as it goes without the world. It always has something to say.
+priv fn begun_with(book: Book, errand: Errand) -> First needs { Db, Vault, Outside, std.Log } {
+    let said = Said { what: "" }
+    let first = try { first_of(book, errand, mut said)? } catch { e => {
+        said.outcome = std.text.show(e.code)
+        Db.ends(.Goes)
+        // An agent that is not let in yet finds out here where to ask for that.
+        let where = "Bearer resource_metadata=\"${book.address}/.well-known/oauth-protected-resource\""
+        First.Replied(Reply { head: if e.code is .SignedOut { [("www-authenticate", where)] } else { [] }, ..refused_with(e) })
+    } }
+    if first is .Replied(_) && !said.what.is_empty() { said.logged() }
+    first
+}
+
+/// What the log tells of an errand.
+priv struct Said { what: str, who: str = "", id: str = "", outcome: str = "ok" }
+
+priv fn Said.logged(s: Said) needs { std.Log } {
+    std.Log.info("done", [.Str("what", s.what), .Str("who", s.who), .Str("outcome", s.outcome), .Str("id", s.id)])
+}
+
+priv fn first_of(book: Book, errand: Errand, mut said: Said) -> First needs { Db, Vault, Outside } fails { Refusal } {
+    match errand {
+        .Do { head, input, id } => {
+            said.what = "do"
+            let by = caller(book, head, "POST")?
+            said.who = named_caller(by)
+            let read: Call = std.json.decode_bytes(input) catch { e => fail Refusal.new(.Invalid, "The call cannot be read: ${e.format()}.") }
+            let call = by_this_id(read, id)
+            said.what = shortly(std.text.join([step.name.clone() for step in call.steps], " "))
+            if call.id is .Some(id) { said.id = "$id" }
+            as_text(taken_up(book, call, by)?)
+        },
+        .Agent { head, input, id } => {
+            said.what = "agent"
+            let by = caller(book, head, "POST")?
+            said.who = named_caller(by)
+            as_text(listened_to(book, by, input, id)?)
+        },
+        .Types { head } => {
+            let by = caller(book, head, "GET")?
+            .Replied(Reply { kind: "text/typescript; charset=utf-8", ..ok(types(book, by)?) })
+        },
+        .Listen { head } => {
+            // A browser opens this line for any page that asks, cookie and all, so the page has to be ours, as for what writes.
+            let by = caller(book, head, "POST")?
+            let words = hears(by)?
+            .Replied(Reply { status: 101, head: [(HEARS.clone(), words.clone())], ..ok(touched_since(head, by, words)?) })
+        },
+        .Visit { does, method, names, query, head, body } => {
+            said.what = does.clone()
+            let named: Vec<str> = []
+            for one in names { named.push(unescaped(one) ?? fail Refusal.new(.Unknown, "There is nothing at this address.")) }
+            let by = visitor(book, head, method, does)
+            said.who = named_caller(by)
+            let content = std.enc.base64_str(body, .Standard)
+            // The visit itself is not written down, since it can hold a password or a form.
+            let visit = Visit { method: method.clone(), names: named, query: query.clone(), head: head.clone(), content }
+            match opened_to(book, by, does, std.json.encode(visit))? {
+                .Ended(answer) => .Replied(as_page(does, answer)?),
+                .Away(away) => .Away(away.clone()),
+            }
+        },
+    }
+}
+
+priv fn as_text(came: Outcome) -> First { match came { .Ended(said) => .Replied(ok(said)), .Away(away) => .Away(away.clone()) } }
+
+/// Goes on with an errand when the world has answered.
+priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> First needs { Db, Vault, Outside, std.Log } {
+    let said = Said { what: away.does.clone(), who: named_caller(away.by), id: "${away.call}" }
+    let reply = try {
+        match back_from_outside(book, away, went)? {
+            .Ended(answer) => if away.door { as_page(away.does, answer)? } else { ok(answer) },
+            more => return as_text(more),
+        }
+    } catch { e => {
+        said.outcome = std.text.show(e.code)
+        Db.ends(.Goes)
+        refused_with(e)
+    } }
+    said.logged()
+    .Replied(reply)
+}
+
+/// A page as a visitor gets it.
+priv fn as_page(does: str, answer: str) -> Reply fails { Refusal } {
+    let page: Page = std.json.decode(answer) catch { _ => fail Refusal.new(.Broken, "$does gave no page.") }
+    let body = if page.packed { std.enc.base64_decode_vec(page.content, .Standard) ?? [] } else { std.bytes.of_str(page.content) }
+    Reply { status: page.status.to_u16(), kind: page.kind.clone(), head: [(one.name.clone(), one.value.clone()) for one in page.head], body }
+}
+
+/// Enough to find somebody in the log, and nothing about them.
+priv fn named_caller(by: Actor) -> str { "${if by.member is .Some(id) { "$id" } else { "" }}${if by.via is .Some(via) { " $via" } else { "" }}" }
+
+/// Who sent this. A bearer token counts wherever it comes from. A cookie counts only on our own pages, since a browser sends it
+/// along whoever wrote the page. A session is for that cookie alone: nothing that has got hold of one can use it in another way.
+priv fn caller(book: Book, head: str, method: str) -> Actor needs { Db, Vault } fails { Refusal } {
+    if (try (header_in(head, "authorization") ?? "").strip_prefix("Bearer ")).ok() is .Some(bearer) {
+        let by = admitted(bearer.trim())?
+        return if by.in_person() { fail Refusal.new(.SignedOut, "A session is not a key. Make a key, or let an agent in.") } else { by }
+    }
+    let .Some(token) = session_in(head, !book.address.starts_with("https://")) else { fail Refusal.new(.SignedOut, "Sign in to Scope, or send a key as a bearer token.") }
+    let origin = header_in(head, "origin")
+    if !(method is "GET" | "HEAD") && !book.address.is_empty() && origin != .Some(book.address.clone()) { fail Refusal.new(.Forbidden, "A session is accepted only from Scope's own pages.") }
+    admitted(token)?
+}
+
+/// The session that a browser sends along.
+priv fn session_in(head: str, plain: bool) -> Option<str> { cookie_in(head, SESSION, plain) }
+
+/// Whoever comes to a door may be somebody we know, and need not be.
+priv fn visitor(book: Book, head: str, method: str, does: str) -> Actor needs { Db, Vault } { caller(book, head, method) catch { Refusal { .. } => Actor.nobody(does) } }

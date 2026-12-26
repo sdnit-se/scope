@@ -9,6 +9,7 @@ import { tipTapDocumentToMarkdown } from 'twenty-shared/utils';
 import { useToast } from 'twenty-ui/components/feedback';
 import { useDebouncedCallback } from 'use-debounce';
 
+import { isAllSaid } from '@/activities/isAllSaid';
 import {
   forget,
   plainOf,
@@ -21,7 +22,13 @@ import { AdvancedTextEditorBlockHandle } from '@/advanced-text-editor/components
 import { useAdvancedTextEditor } from '@/advanced-text-editor/hooks/useAdvancedTextEditor';
 import { getStorableEditorDocument } from '@/advanced-text-editor/utils/getStorableEditorDocument';
 import { serializeJsonContentAsAdvancedTextEditorDocument } from '@/advanced-text-editor/utils/serializeJsonContentAsAdvancedTextEditorDocument';
-import { fileAddress, keepWithText, sendFile } from '@/file/files';
+import {
+  fileAddress,
+  keepWithText,
+  ownFiles,
+  sendFile,
+  withFiles,
+} from '@/file/files';
 import { useMentionSearch } from '@/mention/hooks/useMentionSearch';
 import { RICH_TEXT_FIELD_EDITOR_GLOBAL_HOTKEYS_CONFIG } from '@/object-record/record-field/ui/meta-types/input/constants/RichTextFieldEditorGlobalHotkeysConfig';
 import { RICH_TEXT_FIELD_EDITOR_PROFILE } from '@/object-record/record-field/ui/meta-types/input/constants/RichTextFieldEditorProfile';
@@ -48,9 +55,26 @@ const StyledEditor = styled.div`
 /** How long after a key the words may wait before the browser keeps them. */
 const KEPT_AFTER = 250;
 
-/** The text the way the editor keeps it, or as plain text with marks when nothing but that was written. */
+/** The text the way the editor keeps it, or as plain text with marks when that says all of it. */
 const textOf = (one: { blocks?: string; body?: string } | Row) =>
   String(one.blocks || one.body || '');
+
+/** Has the pictures and files in a text be these in place of those. */
+const pointTo = (editor: Editor, own: Map<string, Id>) =>
+  editor.commands.command(({ tr }) => {
+    tr.doc.descendants((node, at) => {
+      const attrs = Object.fromEntries(
+        Object.entries(node.attrs).map(([name, value]) => [
+          name,
+          typeof value === 'string' ? withFiles(value, own) : value,
+        ]),
+      );
+      if (Object.keys(attrs).some((name) => attrs[name] !== node.attrs[name]))
+        tr.setNodeMarkup(at, undefined, attrs);
+    });
+
+    return true;
+  });
 
 type WritingProps = {
   kind: 'note' | 'task';
@@ -102,21 +126,28 @@ const Writing = ({ kind: name, row, onLeave }: WritingProps) => {
 
   const keep = useDebouncedCallback(
     (editor: Editor) => {
-      const blocks = serializeJsonContentAsAdvancedTextEditorDocument(
-        getStorableEditorDocument(editor),
-      );
-      if (blocks === last.current) return;
+      const document = getStorableEditorDocument(editor);
+      const whole = serializeJsonContentAsAdvancedTextEditorDocument(document);
+      const body = tipTapDocumentToMarkdown(whole);
+      const blocks = isAllSaid(editor, document, body) ? '' : whole;
+      const text = textOf({ blocks, body });
+      if (text === last.current) return;
       // The words are safe without this, and a file that stays is only one too many in the list.
-      keepWithText(last.current, blocks).catch(() => undefined);
-      last.current = blocks;
-      written.current.add(blocks);
+      keepWithText(last.current, text, id).catch(() => undefined);
+      ownFiles(last.current, text, id)
+        .then((own) => {
+          if (own.size > 0 && !editor.isDestroyed) pointTo(editor, own);
+        })
+        .catch(() => undefined);
+      last.current = text;
+      written.current.add(text);
       const words = wordsOf(id)?.words;
       write({
         from: from.current,
         ...words,
         id: words?.id ?? id,
         kind: name,
-        body: tipTapDocumentToMarkdown(blocks),
+        body,
         blocks,
         made: true,
       });

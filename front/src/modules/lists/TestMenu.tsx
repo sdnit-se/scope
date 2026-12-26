@@ -188,7 +188,7 @@ const Value = ({ field, test, onChange, onWords }: ComponentProps<typeof LinkVal
     );
   }
   if (field.type === 'date' || field.type === 'time') {
-    return <DatePicker instanceId="list-test-date" plainDateString={typed.slice(0, 10) || null} onPick={(day) => { setTyped(day); onChange(day); }} />;
+    return <DatePicker instanceId="list-test-date" plainDateString={isDay(field, typed) ? typed.slice(0, 10) : null} onPick={(day) => { setTyped(day); onChange(day); }} />;
   }
   const isWrong = isNumber && read(typed) === undefined;
   return (
@@ -327,7 +327,9 @@ export const TestMenu = ({ kind, where, field: only, first, children, onChange }
               closeOnSelect={false}
               onSelect={() => {
                 setIsAsking(false);
-                const isSameSort = (asks === 'near') === (test.asks === 'near') && !isWhole(asks) && !isWhole(test.asks);
+                // On a day itself is only what is one, and not some days from now.
+                const isNoDay = asks === 'is' && (field.type === 'date' || field.type === 'time') && !isDay(field, String(test.value));
+                const isSameSort = (asks === 'near') === (test.asks === 'near') && !isWhole(asks) && !isWhole(test.asks) && !isNoDay;
                 change({ field: test.field, asks, value: asks === 'near' ? { way: 'past', many: 7, unit: 'day' } : isSameSort ? test.value : undefined }, field);
               }}
             >

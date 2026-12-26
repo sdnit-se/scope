@@ -1,0 +1,354 @@
+/// Making sense of what a visitor wrote: which form it came by, who it is, and what there is to do with it for whoever
+/// answers for that form.
+namespace scope.forms
+
+/// A submission, the form it came by, and whoever answers for that.
+@derive(std.Json, scope.Row)
+priv struct Unsorted {
+    key: str, outside_id: str, source: str, received: str, sorted: bool, task: Option<scope.Id>,
+    body: std.json.Value, old: bool,
+    form: Option<scope.Id>, name: str, sort: str, state: str, days: Option<f64>, makes_people: bool,
+    deal_stage: Option<str>, stage: Option<str>, opening: Option<scope.Id>,
+    yes_field: str, yes_words: str, measured_field: str, measured_words: str,
+    /// Whether the form was made after it came.
+    late: bool,
+    /// Whether it came by a form for applications, whatever that is a form for now.
+    applied: bool,
+    owner: Option<scope.Id>, address: str, swedish: bool,
+}
+
+/// The same with what has been read out of it.
+priv struct Sorting {
+    id: scope.Id,
+    came: Unsorted,
+    /// What the visitor filled in, and the page that they were on.
+    fields: std.json.Value, page: Option<str>,
+    due: Option<str>,
+}
+
+/// Makes sense of what a visitor wrote. It always ends in a state that somebody sees: what cannot be done, because a
+/// form is set up wrong or a field is needed that no visitor fills in, is held with the reason and comes to whoever can
+/// mend it.
+priv fn sort_form(ask: SortForm) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found = unsorted(ask.submission)?
+    let .Some(one) = found else { return scope.Nothing {} }
+    scope.Records.acting("website-form")?
+    if one.came.sorted {
+        let changes: Vec<scope.Change> = [scope.Change.to("submission", one.id, [scope.to("state", "open")])]
+        if one.came.task is .Some(task) { changes.push(scope.Change.to("task", task, [scope.to("state", "todo")])) }
+        let _ = scope.Records.put(changes)?
+        return scope.Nothing {}
+    }
+    let held = why_not(one)
+    if held.is_empty() {
+        let went = try scope.Records.put(answered_for(one)?)
+        // One that could not be asked is asked again.
+        if went is .Err(e) && e.code is .Busy { fail e.clone() }
+        if went is .Err(e) { held = e.sentence.clone() } else { agreed(one)? }
+    }
+    if !held.is_empty() { hold(one, held)? }
+    tell(one)?
+    scope.Nothing {}
+}
+
+priv fn unsorted(id: scope.Id) -> Option<Sorting> needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Unsorted> = scope.known_one(sql"""
+        SELECT s.key, s.outside_id, s.source, s.received, s.form IS NOT NULL AND s.why IS NULL AS sorted, k.id AS task,
+          x.body, json_type(x.body, '$$.historical') IS 'object' AS old,
+          f.id AS form, coalesce(f.name, '') AS name, coalesce(f.sort, '') AS sort, coalesce(f.state, '') AS state,
+          f.days, coalesce(f.makes_people, false) AS makes_people, f.deal_stage, f.stage, f.opening,
+          coalesce(f.yes_field, '') AS yes_field, coalesce(f.yes_words, '') AS yes_words,
+          coalesce(f.measured_field, '') AS measured_field, coalesce(f.measured_words, '') AS measured_words,
+          coalesce((SELECT a.at FROM record r JOIN act a ON a.id = r.made WHERE r.id = f.id) > s.received, false)
+            AS late,
+          ${sql.frag(took_applications("f", "s"))} OR ${sql.frag(took_applications("w", "s"))}
+            OR ${sql.frag(applied_before("s"))} AS applied,
+          m.id AS owner, coalesce(m.email, '') AS address, coalesce(m.language LIKE 'sv%', false) AS swedish
+        FROM submission s JOIN submission_said x ON x.id = s.id LEFT JOIN form f ON trim(f.source) = s.source
+          LEFT JOIN form_all w ON w.id = s.form
+          LEFT JOIN member m ON m.id = f.owner AND m.left_at IS NULL LEFT JOIN task k ON k.id = s.task
+        WHERE s.id = $id AND s.state = 'new' ORDER BY f.state = 'retired' LIMIT 1
+        """)?
+    let .Some(came) = found else { return .None }
+    let (page, due): (Option<str>, Option<str>) = (page_of(came.body), .None)
+    if page is .Some(whole) && whole.len() > 2_048 { page = .Some(whole[..whole.floor_char_boundary(2_048)].clone()) }
+    if came.days is .Some(days) {
+        due = .Some(scope.moment_after(came.received, "${(days * 86_400.0).to_i64()} seconds"))
+    }
+    .Some(Sorting { id, fields: in_order(scope.intake.filled_in(came.body).0), page, due, came })
+}
+
+/// Why nothing can come of it yet, or nothing.
+priv fn why_not(one: Sorting) -> str {
+    let came: view Unsorted = one.came
+    if came.form.is_none() { return "No form in Scope has the name that the website uses." }
+    if came.state != "active" && !(came.old && came.state == "draft") { return "The form is not active." }
+    if came.sort.is_empty() { return "The form does not say what kind of form it is." }
+    if scope.mail_address(wrote(one.fields, "email")).is_none() {
+        return "The visitor gave no e-mail address that works."
+    }
+    if came.sort != "application" { return if came.applied { APPLIED } else { "" } }
+    if came.owner.is_none() { return "The form has nobody who is responsible for it." }
+    let says = came.days.is_some() || came.old
+    if says { "" } else { "The form does not say in how many days an application is to be answered." }
+}
+
+pub const APPLIED: str = "It came by a form for job applications or one that is gone, so nothing else is made of it."
+
+/// It waits, with the reason, and whoever answers for the form has a task to look at it, which says nothing of what was
+/// written.
+priv fn hold(one: Sorting, why: str) needs { scope.Records } fails { scope.Refusal } {
+    let came: view Unsorted = one.came
+    let held: Vec<(str, std.json.Value)> = [
+        scope.to("state", "held"), scope.to("why", why), scope.to("form", came.form),
+    ]
+    let task = came.task ?? scope.Records.fresh()?
+    if came.owner.is_some() {
+        let title = one.either("Se över webbformuläret ${came.name}", "Look at the website form ${came.name}")
+        let body = "${scope.mail.plain(why)}\n\n${one.link()}"
+        let changes: Vec<scope.Change> = [
+            task_with(one, task, [scope.to("title", title), scope.to("body", body)]),
+            scope.Change.to("submission", one.id, with(held, scope.to("task", task))),
+        ]
+        // A field of a task may be what is in the way.
+        if (try scope.Records.put(changes)).is_ok() { return }
+    }
+    let _ = scope.Records.put([scope.Change.to("submission", one.id, held)])?
+}
+
+priv fn with(some: Vec<(str, std.json.Value)>, more: (str, std.json.Value)) -> Vec<(str, std.json.Value)> {
+    let all = some.clone()
+    all.push(more.clone())
+    all
+}
+
+/// The one task of a submission, for whoever answers for the form: made, or the one that it has already, open again.
+priv fn task_with(one: Sorting, task: scope.Id, set: Vec<(str, std.json.Value)>) -> scope.Change {
+    let all = with(with(set, scope.to("owner", one.came.owner)), scope.to("state", "todo"))
+    if one.came.task.is_some() { scope.Change.to("task", task, all) } else { scope.Change.make("task", task, all) }
+}
+
+/// Whoever answers for the form reads their own language.
+pub fn Sorting.either(one: Sorting, swedish: str, english: str) -> str {
+    if one.came.swedish { swedish.clone() } else { english.clone() }
+}
+
+pub fn Sorting.link(one: Sorting) -> str needs { scope.Records } {
+    "[${one.either(OPEN_IT.0, OPEN_IT.1)}](${one.leads()})"
+}
+pub fn Sorting.leads(one: Sorting) -> str needs { scope.Records } { "${scope.Records.address()}/forms/${one.id}" }
+priv const OPEN_IT: (str, str) = ("Öppna i Formulär", "Open among the forms")
+
+// ── A yes ──
+
+@derive(std.Json, scope.Row)
+priv struct Earlier { was: Option<std.json.Value> }
+
+/// Writes down each yes, with the words that stood beside the box when it came. Those that were written later do not
+/// apply backwards. What counts is when it came here, not when the website says that it was.
+priv fn agreed(one: Sorting) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let came: view Unsorted = one.came
+    // This stays when they are erased, and what stands after `?` can say who they were.
+    let page = if one.page is .Some(page) { " Page: ${page.split("?")[0]}" } else { "" }
+    for (about, why, field, words) in [
+        ("newsletters", "yes", came.yes_field.clone(), one.then("yes_words", came.yes_words)?),
+        ("measuring", "measured", came.measured_field.clone(), one.then("measured_words", came.measured_words)?),
+    ] {
+        if !one.ticked(field, words) { continue }
+        let from = "Website form ${came.name} (${came.source}), submission ${came.outside_id} signed by ${came.key}"
+        scope.audience.told(scope.Records.id_for("submission:${one.id}:$why")?, scope.audience.Word {
+            email: wrote(one.fields, "email"), about: about.clone(), yes: true, happened: came.received.clone(),
+            told_by: "the website", source: "$from, with $field ticked beside the words: $words$page",
+        })?
+    }
+}
+
+/// What these words of the form were when the submission came.
+pub fn Sorting.then(one: Sorting, field: str, now: str) -> str needs { scope.Records } fails { scope.Refusal } {
+    if one.came.late { return "" }
+    let .Some(form) = one.came.form else { return "" }
+    let since: Vec<Earlier> = scope.known(sql"""
+        SELECT c.was FROM change c JOIN act a ON a.id = c.act
+        WHERE c.record = $form AND a.at > ${one.came.received} ORDER BY c.id
+        """)?
+    for line in since {
+        if line.was is .Some(was) && was.get_view(field) is .Some(words) { return scope.text_of(words) }
+    }
+    now.clone()
+}
+
+/// Whether the visitor ticked a box that is a yes to something. The text "true" is no tick, and without the words
+/// beside it nobody can show what was agreed to.
+pub fn Sorting.ticked(one: Sorting, field: str, words: str) -> bool {
+    !one.came.old && !words.is_empty() && one.fields.get_view(field) is .Some(.Bool { value }) && value
+}
+
+// ── What comes of it ──
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Somebody { id: scope.Id, company: Option<scope.Id>, trashed: bool }
+
+/// Everybody with this address, those who are here if there are any, or else those in the trash.
+priv fn who_has(email: str) -> Vec<Somebody> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<Somebody> = scope.known(sql"""
+        SELECT p.id, p.company, p.trashed <> 0 AS trashed FROM person_email e JOIN person_all p ON p.id = e.person
+        WHERE e.email = $email
+        """)?
+    let here = all.filter { who => !who.trashed }
+    if here.is_empty() { all } else { here }
+}
+
+/// Finds who it is and gives the one who answers for the form what there is to do. Several who share an address are
+/// never guessed among. Somebody in the trash who writes again is taken back.
+priv fn answered_for(one: Sorting) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
+    let (came, id): (view Unsorted, scope.Id) = (one.came, one.id)
+    let email = scope.mail_address(wrote(one.fields, "email")) ?? ""
+    let (given, family) = names_in(one.fields)
+    let name = "$given $family".trim().clone()
+    let sender = if name.is_empty() { email.clone() } else { name }
+    let fits = who_has(email)?
+    let (changes, person): (Vec<scope.Change>, Option<scope.Id>) = ([], .None)
+    if fits.len() == 1 {
+        person = .Some(fits[0].id)
+        if fits[0].trashed { changes.push(scope.Change { kind: "person", id: person, trash: .Some(false) }) }
+    } else if fits.is_empty() && came.makes_people {
+        let new = scope.Records.id_for("submission:$id:person")?
+        person = .Some(new)
+        // What cannot be read as a number stands in what they wrote all the same.
+        let phone = scope.phone_here(wrote(one.fields, "phone"))?
+        changes.push(scope.Change.make("person", new, [
+            scope.to("given", given), scope.to("family", family), scope.to("email", email), scope.to("phone", phone),
+        ]))
+    }
+    let says_yes = one.ticked(came.yes_field, one.then("yes_words", came.yes_words)?)
+    let outcome: Vec<(str, std.json.Value)> = [
+        scope.to("why", std.json.Value.Null), scope.to("form", came.form), scope.to("person", person),
+        scope.to("agreed", says_yes),
+    ]
+    if came.sort == "application" {
+        changes.append_move(applied(one, sender, email, person, fits.len(), outcome)?)
+        return changes
+    }
+
+    let about: Vec<(scope.Id, scope.Id)> = []
+    if person is .Some(who) {
+        let note = scope.Records.id_for("submission:$id:note")?
+        changes.push(scope.Change.make("note", note, [
+            scope.to("heading", "${one.either("Webbformulär", "Website form")}: ${came.name}"),
+            scope.to("body", everything(one)), scope.to("happened", came.received),
+        ]))
+        about.push((note, who))
+    }
+    let begun: Option<scope.Id> = .None
+    if !came.old && person is .Some(who) && came.deal_stage.is_some() && came.sort != "event" {
+        let deal = scope.Records.id_for("submission:$id:deal")?
+        begun = .Some(deal)
+        changes.push(scope.Change.make("deal", deal, [
+            scope.to("name", "${came.name}: $sender"), scope.to("contact", who), scope.to("owner", came.owner),
+            scope.to("company", if fits.len() == 1 { fits[0].company } else { Option<scope.Id>.None }),
+            scope.to("stage", came.deal_stage), scope.to("sort", "consulting"),
+        ]))
+        outcome.push(scope.to("deal", deal))
+    }
+    // Nobody has to be told of somebody they know already when nobody answers for the form.
+    if !came.old && (came.owner.is_some() || person.is_none() || came.sort == "event") {
+        let task = came.task ?? scope.Records.fresh()?
+        changes.push(task_with(one, task, [
+            scope.to("title", what_to_do(one, sender, email, person.is_some(), fits.len())),
+            scope.to("body", "${everything(one)}\n\n${one.link()}"), scope.to("due", one.due),
+        ]))
+        outcome.push(scope.to("task", task))
+        for with in [person, begun] { if with is .Some(it) { about.push((task, it)) } }
+    } else if came.task is .Some(task) { changes.push(scope.Change.to("task", task, [scope.to("state", "done")])) }
+    for (item, target) in about {
+        let link = scope.Records.id_for("about:$item:$target")?
+        changes.push(scope.Change.make("about", link, [scope.to("item", item), scope.to("target", target)]))
+    }
+    // Nobody has to do anything about a sign-up for the newsletter, nor about what came before Scope.
+    outcome.push(scope.to("state", if came.old || came.sort == "newsletter" { "done" } else { "open" }))
+    changes.push(scope.Change.to("submission", id, outcome))
+    changes
+}
+
+priv fn what_to_do(one: Sorting, sender: str, email: str, known: bool, many: u64) -> str {
+    if known { return "${one.either("Följ upp", "Follow up")} ${one.came.name}: $sender" }
+    let has = if many > 1 { one.either("Flera personer har adressen", "Several people have the address") }
+        else { one.either("Ingen person har adressen", "Nobody has the address") }
+    "$has $email. ${one.either("Välj vem det är", "Choose who it is")}"
+}
+
+/// An application for a job, for whoever answers for the form. It is called by who sent it, and says when nobody or
+/// more than one has the address.
+priv fn applied(
+    one: Sorting, sender: str, email: str, person: Option<scope.Id>, many: u64, outcome: Vec<(str, std.json.Value)>
+) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
+    let came: view Unsorted = one.came
+    let application = scope.Records.id_for("submission:${one.id}:application")?
+    let whose = if many == 0 { one.either("ingen person har adressen", "nobody has that address") }
+        else { one.either("$many personer har adressen, välj en", "$many people have that address, choose one") }
+    let name = if person.is_some() { "$sender · ${came.name}" } else { "$sender <$email> · $whose · ${came.name}" }
+    let changes: Vec<scope.Change> = [scope.Change.make("application", application, [
+        scope.to("name", name), scope.to("person", person), scope.to("opening", came.opening),
+        scope.to("owner", came.owner), scope.to("stage", came.stage ?? "application"),
+        scope.to("review", if came.old { Option<str>.None } else { one.due }),
+    ])]
+    // It was to look at the form, and somebody has.
+    if came.task is .Some(task) { changes.push(scope.Change.to("task", task, [scope.to("state", "done")])) }
+    let done = with(with(outcome, scope.to("application", application)), scope.to("state", "done"))
+    changes.push(scope.Change.to("submission", one.id, done))
+    changes
+}
+
+/// All that the visitor filled in, a line for each field. A stranger wrote it, so a picture or a link in it is only the
+/// words it is made of, and nothing in it passes for what the note says itself.
+priv fn everything(one: Sorting) -> str {
+    let lines: Vec<str> = []
+    if one.fields is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let text = [scope.mail.plain(line) for line in told(values.get(i)).replace("\r", "").split("\n")]
+            lines.push("- **${scope.mail.plain(keys.get(i))}**: ${std.text.join(text, "\\\n  ")}")
+        }
+    }
+    if one.page is .Some(page) { lines.push("- **${one.either("sida", "page")}**: ${scope.mail.plain(page)}") }
+    std.text.join(lines, "\n")
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Became { person: Option<scope.Id>, task: Option<scope.Id> }
+
+/// One mail to the colleague who answers for the form, with what the visitor wrote. Of job applications and sign-ups
+/// for the newsletter nobody gets one. The rest stands even when it cannot be written.
+priv fn tell(one: Sorting) needs { scope.Records } fails { scope.Refusal } {
+    let (came, id): (view Unsorted, scope.Id) = (one.came, one.id)
+    if came.old || came.owner.is_none() || came.state != "active" { return }
+    if came.sort is "" | "application" | "newsletter" { return }
+    let letter = scope.Records.id_for("submission:$id:letter")?
+    if !scope.known<scope.One>(sql"SELECT id FROM letter_all WHERE id = $letter")?.is_empty() { return }
+    let found: Option<Became> = scope.known_one(sql"SELECT person, task FROM submission WHERE id = $id")?
+    let .Some(now) = found else { return }
+    let sender = sender_in(one.fields)
+    if sender.is_empty() { sender = one.either("Okänd avsändare", "Unknown sender") }
+    let lines: Vec<str> = ["${one.either("Formulär", "Form")}: ${came.name}", "${one.either("Namn", "Name")}: $sender"]
+    for (field, swedish, english) in SAID_FIRST {
+        let text = wrote(one.fields, field)
+        if !text.is_empty() { lines.push("${one.either(swedish, english)}: $text") }
+    }
+    let message = wrote(one.fields, "message")
+    if !message.is_empty() { lines.push("\n${one.either("Meddelande", "Message")}:\n$message\n") }
+    if one.page is .Some(page) { lines.push("${one.either("Sida", "Page")}: $page") }
+    let home = "${scope.Records.address()}/object"
+    lines.push("\n${one.either(OPEN_IT.0, OPEN_IT.1)}: ${one.leads()}")
+    if now.person is .Some(who) { lines.push("${one.either("Öppna kontakt", "Open the contact")}: $home/person/$who") }
+    if now.task is .Some(task) { lines.push("${one.either("Öppna uppgift", "Open the task")}: $home/task/$task") }
+    let subject = "${one.either("Nytt formulär", "New form")}: ${came.name} – $sender"
+    let words = subject.replace("\n", " ").replace("\r", " ").split(" ").filter { word => !word.is_empty() }
+    scope.letters.write([scope.letters.Letter {
+        id: letter, goes_by: "letter.send", to: came.address.clone(), subject: std.text.join(words, " "),
+        text: std.text.join(lines, "\n"),
+    }]) ?? ()
+}
+
+priv const SAID_FIRST: Vec<(str, str, str)> = [
+    ("email", "E-post", "E-mail"), ("company", "Företag", "Company"), ("phone", "Telefon", "Phone"),
+    ("event", "Evenemang", "Event"),
+]

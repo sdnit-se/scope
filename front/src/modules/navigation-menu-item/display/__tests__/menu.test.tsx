@@ -11,7 +11,7 @@ import { useNavigationMenuItems } from '@/navigation-menu-item/display/hooks/use
 import { useShown } from '@/navigation-menu-item/display/shown';
 import { useDefaultHomePagePath } from '@/navigation/hooks/useDefaultHomePagePath';
 import { lastVisitedViewPerObjectMetadataItemState } from '@/navigation/states/lastVisitedViewPerObjectMetadataItemState';
-import { type Entry, type View } from '@/start/arrangement';
+import { type Entry, inPlace, type View } from '@/start/arrangement';
 import { ENTRY } from '@/start/questions';
 import { fill } from '@/start/start';
 import {
@@ -104,6 +104,14 @@ beforeEach(async () => {
       }),
     ],
   });
+});
+
+it('has two with the same place by their ids, in whichever order they come', () => {
+  const all = ['b', 'c', 'a'].map((id) =>
+    entry(id, { sort: 'folder', place: id === 'c' ? 1 : 5 }),
+  );
+
+  expect(inPlace(all).map(({ id }) => id)).toEqual(['c', 'a', 'b']);
 });
 
 it('says what a line is called, where it leads and its colour', () => {

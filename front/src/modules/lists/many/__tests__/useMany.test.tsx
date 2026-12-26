@@ -1,4 +1,5 @@
 import { act, renderHook, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { scope } from 'scope';
 
 import { useMany } from '@/lists/many/useMany';
@@ -35,4 +36,19 @@ it('deletes for good a hundred at a time, each hundred as one thing to do', asyn
     ['erase', { id: some[100], also: some.slice(101) }],
   ]);
   expect(screen.getByText(/^130 poster/)).toBeVisible();
+});
+
+it('says how many could not come back when some of it has been erased since', async () => {
+  jest.spyOn(scope, 'change').mockResolvedValue({ id: 'call', changes: [], later: [], answer: { touched: 400 } });
+  const undone = jest
+    .spyOn(scope, 'act')
+    .mockResolvedValue({ answer: { touched: 398, says: '2 records have been erased for good since, and did not come back.' } } as never);
+  const { World } = around([kind('deal', [field('name')])]);
+  const { result } = renderHook(() => useMany(), { wrapper: World });
+  await act(async () => {
+    await result.current.set({ kind: 'deal', ids, where, trashed: false, count: ids.length }, { stage: 'lost' });
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Ångra' }));
+  expect(undone).toHaveBeenCalledWith('undo', { call: 'call' });
+  expect(await screen.findByText('2 poster har raderats för gott sedan dess och kom inte tillbaka.')).toBeVisible();
 });

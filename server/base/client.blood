@@ -12,7 +12,7 @@ priv fn doable(book: Book, by: Actor) -> Vec<Does> needs { Db } fails { Refusal 
 
 /// The operations and kinds that `by` has now. Read as a question is, so that what another cell has just changed is in it.
 priv fn offered(book: Book, by: Actor) -> (Vec<Does>, Vec<Kind>) needs { Db } fails { Refusal } {
-    closed(try { opened(book, .Reads)?; (doable(book, by)?, shapes(by)?) }, false)?
+    (doable(book, by)?, shapes(by)?)
 }
 
 priv fn line_of(does: Does) -> str { "  /** ${does.words}${if does.open is .Oneself | .InPerson { " Only a colleague does this, signed in as themselves: no agent and no key." } else { "" }} */\n  \"${does.name}\": ${does.types}\n" }
@@ -20,7 +20,7 @@ priv fn line_of(does: Does) -> str { "  /** ${does.words}${if does.open is .Ones
 priv fn kind_types(kind: Kind) -> str {
     let out = "  /** ${kind.words} */\n  ${kind.name}: {\n"
     for field in kind.fields {
-        let holds = field.holds.forms().1.clone()
+        let holds = field.holds.told_as()
         if field.choices is .Some(choices) && !choices.is_empty() {
             let one = std.text.join([std.json.encode(choice.value) for choice in choices], " | ")
             holds = if field.holds is .Choices { "($one)[]" } else { one }
@@ -59,33 +59,16 @@ priv fn types(book: Book, by: Actor) -> str needs { Db } fails { Refusal } {
 
 /// The types of all that any role may be given, in a Scope that no company has added anything to: what the front end is written against.
 /// They are read from the book alone, so that they can be made where there is no database.
-priv fn first_types(book: Book) -> str fails { Refusal } {
+priv fn first_types(book: Book) -> str {
     let does = book.does.filter { one => !(one.open is .Inside) }
     let kinds: Vec<Kind> = []
-    for kind in book.brings {
-        if kind.kind != "kind" { continue }
-        let fields: Vec<Field> = []
-        for added in [false, true] {
-            for one in book.brings {
-                if one.kind != "field" || one.added != added || text_in(one, "kind") != kind.path { continue }
-                let choices: Option<Vec<Choice>> = decoded(std.json.encode(one.set.value("choices")))?
-                let sets = one.set.value("formula") is .Null && !(one.set.value("program") is .Bool(true))
-                fields.push(Field { choices, sets, ..Field.plain(text_in(one, "name"), text_in(one, "words"), decoded(std.json.encode(one.set.value("type")))?) })
-            }
-        }
-        for one in COMMON_FIELDS { fields.push(Field { sets: false, ..Field.plain(one.0, one.1, one.2) }) }
-        kinds.push(Kind { name: kind.path.clone(), words: text_in(kind, "words"), label: "", may: [], fields })
+    for kind in book.shape.kinds {
+        let fields = [Field { choices: f.choices.clone(), sets: f.formula.is_none() && !f.program, ..Field.plain(f.name, f.words, f.holds) } for f in book.shape.fields if f.kind == kind.name]
+        for one in IN_EVERY_KIND { fields.push(Field { sets: false, ..Field.plain(one.0, one.1, one.2) }) }
+        kinds.push(Kind { name: kind.name.clone(), words: kind.words.clone(), label: "", may: [], fields })
     }
     "${whole_types(book, does, kinds, std.text.join(declared(book).texts, "\n"))}$CLIENT"
 }
-
-priv fn text_in(one: Brought, field: str) -> str { if one.set.value(field) is .Str(text) { text.clone() } else { "" } }
-
-/// What `every_field` gives each kind, in the order that it is asked for.
-priv const COMMON_FIELDS: Vec<(str, str, Holds)> = [
-    ("changed_at", "Last update", .Time), ("changed_by", "Updated by", .Link), ("changed_via", "Updated through", .Text), ("id", "Id", .Id),
-    ("made_at", "Creation date", .Time), ("made_by", "Created by", .Link), ("made_via", "Created through", .Text), ("trashed_at", "In the trash since", .Time),
-]
 
 /// The types of some operations and kinds, with the types that those are written in.
 priv fn types_of(book: Book, by: Actor, names: Vec<str>) -> str needs { Db } fails { Refusal } {
@@ -141,6 +124,12 @@ priv const CLIENT: str = """
     globalThis.addEventListener?.("pagehide", () => { leaves = true }, true)
     globalThis.addEventListener?.("pageshow", () => { leaves = false }, true)
 
+    /** A browser sends its cookie along and can send nothing else. Whoever comes with a key is no browser. */
+    const lineTo = (address: string, key?: string): WebSocket => {
+      const to = new URL(address, globalThis.location?.href).href.replace(/^http/, "ws")
+      return key ? new (WebSocket as unknown as new (to: string, how: object) => WebSocket)(to, { headers: { authorization: "Bearer " + key } }) : new WebSocket(to)
+    }
+
     export function connect(base = "", key?: string) {
       const headers: Record<string, string> = { "content-type": "application/json", ...(key ? { authorization: "Bearer " + key } : {}) }
       /** Several steps as one: all of them happen or none. An answer that was lost on the way is asked for again, which is safe since the id stays the same. */
@@ -171,10 +160,28 @@ priv const CLIENT: str = """
       // Answers that are as true as what stands open, by what was asked. Two parts of a page that ask the same get one answer, and a page that somebody
       // comes back to is there at once. One is forgotten when a kind that it rests on is heard of, and all are when something is done from here.
       const known = new Map<string, { rests: string[]; text: Promise<string>; again?: boolean }>()
+      // What a page wants to know in one breath, such as when it opens, goes as one call: a server that sleeps is woken once, and asks once who it is.
+      type Wanted = { step: Step; said: (one: any) => void; sorry: (e: unknown) => void }
+      let breath: Wanted[] | undefined
+      const together = async (all: Wanted[]): Promise<unknown> => {
+        try {
+          const { answers, ...rest } = await call(all.map((one) => one.step))
+          return all.forEach((one, i) => one.said({ answer: answers[i], ...rest }))
+        } catch (e) {
+          if (all.length === 1) return all[0]!.sorry(e)
+          // One that is refused takes the others with it, so each is asked alone and hears its own.
+          if (e instanceof Refused && e.refusal.code !== "busy" && e.refusal.code !== "signed-out") return Promise.all(all.map((one) => together([one])))
+          for (const one of all) one.sorry(e)
+        }
+      }
       async function act<N extends keyof Operations>(name: N, input: Operations[N]["with"], how?: How) {
         type Acted = Omit<Answer, "answers"> & { answer: Operations[N]["gives"] }
         const go = async (): Promise<Acted> => { const { answers, ...rest } = await call([{ do: name, with: input }], how); return { answer: answers[0], ...rest } }
         if (how || !LOOKS.has(name)) return go()
+        const looked = () => new Promise<Acted>((said, sorry) => {
+          if (!breath) queueMicrotask(() => { const all = breath!; breath = undefined; void together(all) })
+          ;(breath ??= []).push({ step: { do: name, with: input }, said, sorry })
+        })
         const asks = JSON.stringify([name, input]), was = known.get(asks)
         if (was) {
           was.again = true
@@ -182,7 +189,7 @@ priv const CLIENT: str = """
           known.set(asks, was)
           return JSON.parse(await was.text) as Acted
         }
-        const one = { rests: ["*"], text: go().then((got) => JSON.stringify(got)) }
+        const one = { rests: ["*"], text: looked().then((got) => JSON.stringify(got)) }
         const forget = () => { if (known.get(asks) === one) known.delete(asks) }
         known.set(asks, one)
         if (known.size > 100) known.delete(known.keys().next().value!)
@@ -202,47 +209,58 @@ priv const CLIENT: str = """
 
       // How often a question is asked again that has news all the time, in milliseconds.
       const TURN = 3_000
-      // One stream for the page. It says which kinds were touched, and every open question that rests on one is asked again.
-      const open = new Set<{ rests: string[]; ask: () => void; hurry: () => void }>()
+      // One line for the page. It says which kinds were touched, and every open question that rests on one is asked again.
+      const open = new Set<{ rests: string[]; ask: () => void; hurry: () => void; missed: boolean }>()
       const tell = (kinds: string[]) => {
         const old = (one: { rests: string[] }) => kinds.includes("*") || one.rests.includes("*") || one.rests.some((kind) => kinds.includes(kind))
         for (const [asks, one] of known) if (old(one)) known.delete(asks)
         for (const one of open) if (old(one)) one.ask()
       }
+      // Nobody sees a page that lies behind others. It asks nothing for as long, and what it has missed when somebody comes back to it.
+      const hidden = () => globalThis.document?.visibilityState === "hidden"
+      globalThis.document?.addEventListener("visibilitychange", () => { if (!hidden()) for (const one of open) if (one.missed) { one.missed = false; one.ask() } })
+      // Some answers are others when a moment comes, though nobody has done anything, as when what was set aside until nine is back. `clock:` and the moment says which
+      // one, and `clock` alone is each minute.
+      const clocks = new Map<string, ReturnType<typeof setTimeout>>()
+      const timed = (rests: string[]) => {
+        for (const rest of rests) if (rest.startsWith("clock") && !clocks.has(rest)) {
+          const ms = rest === "clock" ? 60_000 : Date.parse(rest.slice(6)) - Date.now()
+          clocks.set(rest, setTimeout(() => { clocks.delete(rest); tell([rest]) }, Math.min(Math.max(ms, 1_000), 2_000_000_000)))
+        }
+      }
       let hearing = false
       async function hear() {
         if (hearing) return
         hearing = true
-        // Until when all that is open is known to be true. The server says what was touched since.
-        let heard = Date.now(), day = new Date().toDateString(), minute = Math.floor(heard / 60_000)
+        // Until when all that is open is known to be true. The server says first what was touched since.
+        let heard = Date.now(), day = new Date().toDateString()
         while (open.size) {
-          const stop = new AbortController()
-          // The server says something every 20 seconds. A line that has gone without a word, as when a computer slept, is left for a new one.
-          let silence = setTimeout(() => stop.abort(), 45_000)
-          try {
-            const answer = await fetch(base + "/live?ago=" + Math.max(0, Date.now() - heard), { headers, signal: stop.signal })
-            if (!answer.ok) tell(["*"]) // whoever has been signed out is told so
-            if (!answer.ok) { await new Promise((next) => setTimeout(next, 5_000)); throw answer.status }
-            const reader = answer.body!.pipeThrough(new TextDecoderStream()).getReader()
-            for (let rest = "", part = await reader.read(); !part.done && open.size; part = await reader.read()) {
+          const line = lineTo(base + "/live?ago=" + Math.max(0, Date.now() - heard), key)
+          const isIn = await new Promise<boolean>((said) => {
+            let isIn = false, asked = false
+            // Neither side notices when a line is cut, or when a computer has slept. So the page says something now and then, and leaves a line
+            // that has not said anything since the last time. What answers it costs a server that sleeps nothing.
+            const looks = setInterval(() => {
+              if (asked || !open.size) return line.close()
+              asked = isIn
+              if (isIn) line.send("ping")
+            }, 20_000)
+            line.onopen = () => { isIn = true }
+            line.onmessage = ({ data }) => {
+              asked = false
               const today = new Date().toDateString()
               // What is late or due today has changed, and nobody did it. A computer that slept over night hears so on a new line.
               if (day !== today) tell(["*"])
-              // So has what goes by the time alone, such as what was set aside until nine, and that is asked for again each minute.
-              else if (minute !== Math.floor(Date.now() / 60_000)) tell(["clock"])
               day = today
               heard = Date.now()
-              minute = Math.floor(heard / 60_000)
-              clearTimeout(silence)
-              silence = setTimeout(() => stop.abort(), 45_000)
-              const lines = (rest + part.value).split("\\n")
-              rest = lines.pop()!
-              for (const line of lines) if (line.startsWith("data: ")) tell(line.slice(6).split(" "))
+              // Who may listen has changed, so everybody asks again to be let in.
+              if (data === "bye") { line.close(); clearInterval(looks); said(isIn) } else if (data && data !== "pong") tell(data.split(" "))
             }
-          } catch {}
-          clearTimeout(silence)
-          stop.abort()
-          if (open.size) await new Promise((next) => setTimeout(next, 500))
+            line.onclose = () => { clearInterval(looks); said(isIn) }
+          })
+          // Whoever has been signed out is told so by the answers to what they have open.
+          if (!isIn) tell(["*"])
+          if (open.size) await new Promise((next) => setTimeout(next, isIn ? 500 : 5_000))
         }
         hearing = false
         known.clear()
@@ -252,7 +270,7 @@ priv const CLIENT: str = """
         // `paid` is until when it has asked ahead of its turn.
         let busy = false, again = false, last = "", paid = 0, wake = () => {}
         // Whoever does something sees at once what came of it.
-        const entry = { rests: ["*"], hurry: () => { paid = 0; wake() }, ask: async () => {
+        const entry = { rests: ["*"], missed: false, hurry: () => { paid = 0; wake() }, ask: async () => {
           if (busy) { again = true; return }
           busy = true
           do {
@@ -260,11 +278,13 @@ priv const CLIENT: str = """
             const early = paid - Date.now() - 3 * TURN
             if (early > 0) await new Promise<void>((next) => { wake = next; setTimeout(next, early) })
             if (!open.has(entry)) break
-            paid = Math.max(paid, Date.now()) + TURN
             again = false
+            if (last && hidden()) { entry.missed = true; break }
+            paid = Math.max(paid, Date.now()) + TURN
             try {
               const answer = await ask()
               entry.rests = answer.rests
+              timed(answer.rests)
               // The next day the same answer looks another way: what was due is late, and today is yesterday.
               const text = new Date().toDateString() + JSON.stringify(answer)
               if (open.has(entry) && text !== last) { last = text; show(answer) }
@@ -281,7 +301,12 @@ priv const CLIENT: str = """
         open.add(entry)
         void entry.ask()
         void hear()
-        return () => void open.delete(entry)
+        return () => {
+          open.delete(entry)
+          if (open.size) return
+          for (const one of clocks.values()) clearTimeout(one)
+          clocks.clear()
+        }
       }
       return {
         call, act, find, change, watch,

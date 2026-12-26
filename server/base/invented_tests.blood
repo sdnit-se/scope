@@ -1,0 +1,114 @@
+/// The invented company of `stand/company.blood`, arranged by `stand/day/arranged.ts` as one is that has worked here
+/// for years, with marks in the fields of some of its records. It has what no example has: lists with tests and sums,
+/// pages for each kind, mail that is on seven companies, and records that nearly nothing is known of.
+namespace scope
+
+@derive(std.Json)
+priv struct Arranged { of: str, changes: Vec<Change> }
+
+/// Those that say how something is shown stay as they are, or nothing would be arranged any more.
+priv const ARRANGES: Vec<str> = ["page", "view", "entry", "dashboard", "setting"]
+priv const SOME: u64 = 4
+
+priv fn invented(book: Book) -> Marks
+    needs { std.sys.Host, std.test.Asserts, Db, Vault, Outside }
+    fails { Refusal, std.sys.IoError, std.Malformed, std.json.Bad }
+{
+    for call in stand.company(stand_time()) {
+        let all: Call = decoded(call)?
+        for step in all.steps { made_as_told(book, decoded<Changes>(step.input)?.changes)? }
+    }
+    let arranged: Arranged = std.json.decode(std.sys.Fs.read_text("stand/day/arranged.json")?)?
+    let mark = hashed(std.sys.Fs.read_text("stand/day/arranged.ts")?)
+    std.test.assert_msg(arranged.of == mark, "arranged.ts is another one now, so say `bun stand/day/arranged.ts write`")
+    made_as_told(book, arranged.changes)?
+    let (many, lists) = (count(sql"SELECT 1 FROM record")?, count(sql"SELECT 1 FROM view")?)
+    std.test.assert_msg(
+        many.len() > 3 && lists.len() > 1,
+        "there are $many records and $lists lists, so nobody has worked here for years"
+    )
+    let m = marked(book)?
+    for kind in shapes(Actor.scope())? {
+        if NOT_MARKED.contains(kind.name) { continue }
+        let table = sql.ident(kind.name)
+        let there: Vec<One> = rows(
+            sql"SELECT id FROM $table WHERE id NOT IN ${these(m.of(kind.name))} ORDER BY id LIMIT $SOME"
+        )?
+        for one in there {
+            m.has(kind.name, one.id)
+            if ARRANGES.contains(kind.name) { continue }
+            let set = values_marked(mut m, kind, one.id, true)
+            if !set.is_empty() { written_past_the_rules(book, [Change.to(kind.name, one.id, set)])? }
+        }
+    }
+    m
+}
+
+/// Makes these records, as far as there are such kinds and fields: an area that is not there yet has none.
+priv fn made_as_told(book: Book, changes: Vec<Change>) needs { Db, Vault, Outside } fails { Refusal } {
+    let (kinds, some): (Vec<Kind>, Vec<Change>) = (shapes(Actor.scope())?, [])
+    for one in changes {
+        let .Some(at) = kinds.find_index({ kind => kind.name == one.kind }) else { continue }
+        let .Some(.Object { keys, values }) = one.set else { continue }
+        let set: Vec<(str, std.json.Value)> = []
+        for i in 0..keys.len() {
+            if kinds[at].fields.any({ field => field.name == keys.get(i) }) {
+                set.push((keys.get(i).clone(), values.get(i).clone()))
+            }
+        }
+        let id = one.id ?? new_id()
+        // A page for a kind comes with a release, and takes the new shape.
+        let page = if one.kind == "page" { page_for(Values.of(set))? } else { "" }
+        some.push(if page.is_empty() { Change.make(one.kind, id, set) } else { Change.to(one.kind, uuid(page)?, set) })
+    }
+    if some.is_empty() { return }
+    let call = Call { steps: [step("change", these_changes(some))] }
+    let _ = as_a_call({ => try done(book, call, Actor.scope()) }) catch {
+        e => { let _ = dbg("${some[0].kind}: ${said_no(e)}"); fail e.clone() }
+    }
+}
+
+priv fn page_for(set: Values) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT r.uid FROM page p JOIN record r ON r.id = p.id
+        WHERE p.sort = ${text_of(set.value("sort"))} AND p.kind = ${text_of(set.value("kind"))}
+        """)?
+}
+
+@derive(std.Json, Row)
+priv struct AList { ask: std.json.Value, columns: Option<std.json.Value> }
+
+/// What the lists and boards ask that somebody has arranged, with their columns.
+priv fn as_arranged(mut a: Asker, book: Book, m: Marks) needs { Db, Vault, Outside } fails { Refusal } {
+    for one in rows<AList>(sql"SELECT ask, columns FROM view")? {
+        let .Object { keys, values } = one.ask else { continue }
+        let ask: Vec<(str, std.json.Value)> = [(keys.get(i).clone(), values.get(i).clone()) for i in 0..keys.len()]
+        if text_of(one.ask.get("kind") ?? .Null).is_empty() { continue }
+        a.hears(m, "find for a list", answer_to(book, "find", Values.of(ask).text(), a.by))
+        // Those of the columns that somebody sees, as a screen asks for them.
+        let columns: Vec<str> = []
+        if one.columns is .Some(.List { items }) {
+            for i in 0..items.len() { columns.push(text_of(items.get(i).get("field") ?? .Null)) }
+        }
+        for column in columns {
+            let (some, fields): (Vec<(str, std.json.Value)>, Vec<str>) = (ask.clone(), [column.clone()])
+            some.push(to("fields", fields))
+            a.hears(m, "find for the column $column of a list", answer_to(book, "find", Values.of(some).text(), a.by))
+            let group = "{\"kind\":${std.json.encode(one.ask.get("kind") ?? .Null)},\"by\":\"$column\"}"
+            a.hears(m, "total by $column of a list", answer_to(book, "total", group, a.by))
+        }
+    }
+}
+
+test "nothing that is closed comes out of a company that has worked here for years: the first of all roles" {
+    provide { Trying } { nothing_comes_out(0, true)? }
+}
+test "nothing that is closed comes out of a company that has worked here for years: the second" {
+    provide { Trying } { nothing_comes_out(1, true)? }
+}
+test "nothing that is closed comes out of a company that has worked here for years: the third" {
+    provide { Trying } { nothing_comes_out(2, true)? }
+}
+test "nothing that is closed comes out of a company that has worked here for years: the fourth" {
+    provide { Trying } { nothing_comes_out(3, true)? }
+}

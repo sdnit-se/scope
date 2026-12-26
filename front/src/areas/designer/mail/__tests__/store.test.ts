@@ -47,6 +47,7 @@ test('a list that follows a view is counted without the groups that the view hid
       { groups: [] },
       { rows: [{ id: 'v', ask: { kind: 'person', ...asks }, groups: { by: 'c_hired', shown: ['false'] } }] },
       { kinds: [{ name: 'person', fields: [{ name: 'c_hired', type: 'flag' }] }] },
+      { lists: ['l'] },
     ],
   } as never);
   const act = jest.spyOn(scope, 'act').mockResolvedValue({ answer: { groups: [{ count: 3 }] } } as never);

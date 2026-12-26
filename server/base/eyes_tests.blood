@@ -1,0 +1,65 @@
+/// What an operation reads by a question of its own is held against what whoever has it done may see.
+namespace scope
+
+/// What such a question is answered, as somebody asks it in an operation: `fine`, or what is closed to them.
+priv fn asks(by: Actor, query: sql.Query, unseen: bool, knows: bool) -> str needs { Db, Vault } fails { Refusal } {
+    let book = working_book_of_trials()?
+    as_a_call({ => .Ok({
+        provide { Working.Live(Work { knows, ..worked(book, by, .None) }), Records.Live } {
+            let went = try Records.know("json_array()", query, unseen)
+            let said = if went is .Err(e) { e.sentence.clone() } else { "fine" }
+            said.replace("This asks for ", "").split(", $PAST_THE_RIGHTS")[0].clone()
+        }
+    }) })?
+}
+
+priv fn working_book_of_trials() -> Book needs { Db, Vault } fails { Refusal } {
+    provide { Outside.Nobody } { working_book()? }
+}
+
+priv const MONEY: str = "company.revenue"
+
+test "a question reads what whoever asks may see, by whatever name and view, and says so when it goes on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga, rut) = (hired("Sven", ["seller"])?, olga()?, hired("Rut", ["recruiter"])?)
+            let revenue = sql"SELECT c.id FROM company c JOIN company_money m ON m.id = c.id WHERE m.revenue > 5"
+            assert asks(sven, revenue, false, false)? == "company.revenue"
+            assert asks(sven, revenue, true, false)? == "fine" && asks(sven, revenue, false, true)? == "fine"
+            assert asks(olga, revenue, false, false)? == "fine"
+            assert asks(Actor.scope(), revenue, false, false)? == "fine"
+            let links = "rows of about that may be somebody else's"
+            for (query, seller, recruiter) in [
+                (sql"SELECT name, city FROM company", "fine", "fine"),
+                (sql"SELECT * FROM company_money", MONEY, MONEY),
+                (sql"SELECT revenue_in FROM company_money", MONEY, MONEY),
+                (sql"SELECT d.name FROM deal d", "fine", "the kind deal"),
+                (sql"SELECT count(*) FROM deal_all", "fine", "the kind deal"),
+                (sql"SELECT n.body FROM note_text n", "fine", "the kind note"),
+                // A link by hand into another kind, and a view that looks into several.
+                (sql"SELECT (SELECT amount FROM deal WHERE contact = p.id) FROM person p", "fine", "the kind deal"),
+                (sql"SELECT p.given FROM person p WHERE p.id IN (SELECT id FROM candidate)", "fine", "fine"),
+                (sql"SELECT item FROM apart", links, "the kind deal"),
+                (sql"WITH company AS (SELECT revenue FROM company_money) SELECT revenue FROM company", MONEY, MONEY),
+                // What is worked out is shown by a figure or by nothing.
+                (sql"SELECT at FROM latest", "fine", "latest.at"),
+                (sql"SELECT at FROM pass_used", "pass_used.at", "pass_used.at"),
+                // What only base reads: names, history, answers and jobs.
+                (sql"SELECT kind, uid FROM record", "fine", "fine"),
+                (sql"SELECT name FROM record", "record.name", "record.name"),
+                (sql"SELECT was FROM change", "change.was", "change.was"),
+                (sql"SELECT said FROM answer", "answer.said", "answer.said"),
+                (sql"SELECT input FROM job", "job.input", "job.input"),
+                (sql"SELECT a.at, a.via FROM record r JOIN act a ON a.id = r.made", "fine", "fine"),
+                (sql"SELECT sql FROM sqlite_master", "sqlite_master.sql", "sqlite_master.sql"),
+                (sql"SELECT value FROM json_each('[1]')", "fine", "fine"),
+                (sql"SELECT name FROM pass WHERE member = ${it(sven.member)}", "the kind pass", "the kind pass"),
+            ] {
+                let (one, other) = (asks(sven, query, false, false)?, asks(rut, query, false, false)?)
+                std.test.assert_msg(
+                    one.contains(seller) && other.contains(recruiter), "${query.build(.Sqlite)?.0}: $one / $other"
+                )
+            }
+        }
+    }
+}

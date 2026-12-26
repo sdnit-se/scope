@@ -1,8 +1,7 @@
 name: Scope in every browser
 
 # Once a night a seller in a hurry fills in everything with the keyboard in each browser that somebody has here, and another one types, presses
-# and drags in lists that others are changing. What is stored is held against what was meant. That is too much for every change. It takes the
-# image that main has made last. By hand, with the browsers in front/browser.ts:
+# and drags in lists that others are changing. What is stored is held against what was meant. That is too much for every change. By hand, with the browsers in front/browser.ts:
 #   ./start company anew -- stand/day/hurry.ts --browser=webkit
 #   ./start company anew -- stand/day/moving.ts --browser=webkit
 on:
@@ -37,25 +36,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 100
-          filter: blob:none
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.14
-          install_args: bun
-      # Not every change makes an image, so it is the one of the last that did.
+          install_args: bun node
+      # The Blood that scope-ci.yaml names, and what main has kept of the check of a server of one's own, which is what `start` builds.
       - run: |
-          for commit in $(git log --format=%H); do
-            if docker pull --quiet "ghcr.io/$GITHUB_REPOSITORY:$commit"; then break; fi
-          done 2>/dev/null
-          made=$(docker create "ghcr.io/$GITHUB_REPOSITORY:$commit")
-          mkdir "$RUNNER_TEMP/built"
-          docker cp "$made:/usr/local/bin/." "$RUNNER_TEMP/built"
-          docker cp "$made:/srv/front" "$RUNNER_TEMP/built/front"
+          eval "$(sed -nE "s#\\$\{\{ github.repository \}\}#$GITHUB_REPOSITORY#; s/^ +(BLOOD(_SHA256)?): /\1=/p" .github/workflows/scope-ci.yaml)"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"; echo "KEPT=own-$BLOOD_SHA256-" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/scope-stores
+            ~/.cache/scope-built
+            ~/.cache/scope-try
+            ~/.cache/blood
+          key: ${{ env.KEPT }}
+          restore-keys: ${{ env.KEPT }}
       - run: |
-          export CHROMIUM=$(command -v google-chrome) BUILT=$RUNNER_TEMP/built failed=0
+          export CHROMIUM=$(command -v google-chrome) failed=0
           for one in hurry moving; do ./start company anew -- stand/day/$one.ts --browser=$BROWSER || failed=1; done
           exit $failed
         env:
           BROWSER: ${{ matrix.browser }}
-          COMPANY: none

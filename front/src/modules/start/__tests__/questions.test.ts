@@ -1,13 +1,14 @@
 import { waitFor } from '@testing-library/react';
 import { scope } from 'scope';
 
+import { linesHere } from '@/start/__tests__/line';
+
 const LEFT = 'scope-first';
 
 it('asks before the program has come what the page asked the last time, and no more what it asked before that', async () => {
   const asked: string[] = [];
-  globalThis.fetch = jest.fn(async (address, how) => {
-    // The line that says what others change stays open and says nothing.
-    if (String(address).includes('/live')) return new Promise(() => {});
+  linesHere();
+  globalThis.fetch = jest.fn(async (_, how) => {
     const { steps } = JSON.parse(how?.body as string);
     asked.push(steps[0].with.words ?? steps[0].do);
 

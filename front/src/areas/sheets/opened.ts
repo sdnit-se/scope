@@ -1,5 +1,6 @@
 import { type CellObject, type WorkSheet } from 'xlsx-ugnis';
 
+import { textOf } from '@/file/utils/textOf';
 import { partsOfAmount } from '@/records/numbers';
 import { exactly } from '~/areas/sheets/written';
 
@@ -9,17 +10,6 @@ const beginOf = (bytes: ArrayBuffer) =>
 /** Whether it is a workbook, whatever it is called. What older programs call one is often text in columns, or a page with a table. */
 const isBook = (bytes: ArrayBuffer) =>
   /^(PK\x03\x04|\xd0\xcf\x11\xe0|\t[\0\x02\x04\x08])/.test(beginOf(bytes));
-
-/** Letters of an older Excel are tried when they are not the usual ones. */
-const textOf = (bytes: ArrayBuffer) => {
-  if (beginOf(bytes).startsWith('\xff\xfe'))
-    return new TextDecoder('utf-16le').decode(bytes);
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
-  }
-};
 
 /** Zeros that stand in a number for its own digits, as in a postal code or a number of an organisation. */
 const isPattern = (format: string) =>

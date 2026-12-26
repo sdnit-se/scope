@@ -1,0 +1,87 @@
+/// Each line that is sent to `/s/left` is something that is due, one behind the other: `traps` breaks off, an address is asked for its answer, and all
+/// else is only written down. `/s/said` says when each was done. A waking does one of them and says when the next is due, as Scope does.
+namespace cloud.prove
+
+@export("scope_call")
+pub fn call(errand: [u8]) {
+    provide { cloud.Rim } { provide { cloud.Object } {
+        provide { copies.Copied.Here(host.Settings.setting("SCOPE_ADDRESS") ?? "", host.Settings.setting("COPIED").is_some()), host.Alarm.WithCopies } {
+            cloud.leaves(copies.answered(cloud.came(errand), { one => answered(one)? }) catch { e => host.Answer { end: .Goes, status: 500, body: std.bytes.of_str(e.said) } })
+        }
+    } }
+}
+
+priv fn page(text: str) -> host.Answer { host.Answer { body: std.bytes.of_str(text) } }
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn ask(text: str, values: Vec<sql.Val> = []) -> str needs { host.Database } fails { host.Refused } { host.Database.text(text, values)? ?? "" }
+
+priv fn says(what: str) needs { host.Database, std.sys.Clock } fails { host.Refused } { let _ = ask("INSERT INTO said (at, what) VALUES (?, ?)", [sql.int(now()), sql.text(what)])? }
+
+priv fn body_number(body: [u8]) -> sql.Val { sql.int(std.num.parse_i64(std.text.from_utf8_lossy(body)) ?? 0) }
+
+/// What is due next wakes the program, and nothing when nothing is.
+priv fn next() needs { host.Database, host.Alarm } fails { host.Refused } {
+    let due = ask("SELECT CAST(min(due) AS TEXT) FROM job")?
+    if due.is_empty() { host.Alarm.never() } else { host.Alarm.at(std.num.parse_i64(due) ?? 0) }
+}
+
+priv fn answered(errand: host.Errand) -> host.Answer needs { host.Database, host.Alarm, host.Web, std.sys.Clock } fails { host.Refused } {
+    if !(errand.what is .Ready | .Outside { .. }) {
+        let _ = ask("CREATE TABLE IF NOT EXISTS job (n INTEGER PRIMARY KEY, what TEXT, due INTEGER) STRICT")?
+        let _ = ask("CREATE TABLE IF NOT EXISTS said (n INTEGER PRIMARY KEY, at INTEGER, what TEXT) STRICT")?
+    }
+    match errand.what {
+        .Asked { head, body } => {
+            let path = head.split(" ")[1].split("?")[0].clone()
+            if path == "/s/left" {
+                for one in std.text.from_utf8_lossy(body).trim().split("\n") { let _ = ask("INSERT INTO job (what, due) VALUES (?, ?)", [sql.text(one), sql.int(now())])? }
+                next()?
+            }
+            // As many rows as somebody wants, and the copies that there are.
+            if path == "/s/rows" {
+                // Links to a later table, to a later row of their own and round in a ring, each of which has to wait for the other when a copy is put back.
+                let _ = ask("CREATE TABLE IF NOT EXISTS listed (id INTEGER PRIMARY KEY, person INTEGER NOT NULL REFERENCES person (id)) STRICT")?
+                let _ = ask("CREATE TABLE IF NOT EXISTS person (id INTEGER PRIMARY KEY, at INTEGER REFERENCES company (id)) STRICT")?
+                let _ = ask("CREATE TABLE IF NOT EXISTS company (id INTEGER PRIMARY KEY, within INTEGER REFERENCES company (id), chief INTEGER REFERENCES person (id)) STRICT")?
+                let _ = ask("INSERT INTO company (id) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1 / 4) SELECT (SELECT coalesce(max(id), 0) FROM company) + i FROM n", [body_number(body)])?
+                let _ = ask("INSERT INTO person SELECT id, id FROM company WHERE id NOT IN (SELECT id FROM person)")?
+                let _ = ask("UPDATE company SET chief = id, within = (SELECT min(c.id) FROM company c WHERE c.id > company.id)")?
+                let _ = ask("INSERT INTO listed (person) SELECT id FROM person")?
+                let _ = ask("CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, name TEXT, note TEXT, amount INTEGER) STRICT")?
+                let _ = ask("INSERT INTO item (name, note, amount) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) SELECT 'Company number ' || i, 'A note of some length about what was said, and å, ä and ö', i * 137 FROM n", [body_number(body)])?
+            }
+            if path == "/s/copies" { return page(ask("SELECT json_group_array(json_object('name', name, 'begun', begun, 'ended', ended, 'pages', pages, 'bytes', bytes, 'files', files, 'tried', tried, 'trouble', trouble) ORDER BY id) FROM copy")?) }
+            // As if a day had gone.
+            if path == "/s/later" { let _ = ask("UPDATE copy SET begun = begun - 86400000, ended = ended - 86400000")?; next()? }
+            if path == "/s/anew" { let _ = ask("DELETE FROM job")?; let _ = ask("DELETE FROM said")?; next()? }
+            page(ask("SELECT json_object('left', (SELECT count(*) FROM job), 'said', (SELECT json_group_array(json_array(at, what) ORDER BY n) FROM said))")?)
+        },
+        .Woken => {
+            let what = ask("SELECT what FROM job WHERE due <= ? ORDER BY due, n LIMIT 1", [sql.int(now())])?
+            if what.is_empty() { next()?; return page("") }
+            // What is written goes with it when it breaks off, so it is the time that says when it does no more.
+            if what == "traps" && ask("SELECT CAST(min(due) + 30000 > ? AS TEXT) FROM job WHERE what = 'traps'", [sql.int(now())])? == "1" { let _ = [1u64][what.len()] }
+            let _ = ask("UPDATE job SET due = ? WHERE n = (SELECT n FROM job WHERE due <= ? ORDER BY due, n LIMIT 1)", [sql.int(now() + 60_000), sql.int(now())])?
+            if what.starts_with("http") { says("asks $what")?; next()?; return host.Answer { end: .Outside(std.bytes.of_str(what)) } }
+            says(what)?
+            let _ = ask("DELETE FROM job WHERE n = (SELECT n FROM job WHERE what = ? ORDER BY n LIMIT 1)", [sql.text(what)])?
+            next()?
+            page("")
+        },
+        .Commanded { words, comes } if words[0] == "erased" => page("gone"),
+        .Commanded { words, comes } if words[0] == "restored" => { says("put in order, without $comes")?; page("It is in order.") },
+        .Ready | .Begun | .Commanded { .. } => page(""),
+        .Outside { job } => {
+            let got = host.Web.ask(host.Request { method: "GET", url: std.text.from_utf8_lossy(job), head: [], body: [], seconds: 890 }) catch { e => return page("$e") }
+            page("${got.status}, ${got.body.len()} bytes")
+        },
+        .Back { job, got } => {
+            says("heard ${std.text.from_utf8_lossy(got ?? std.bytes.of_str("nothing"))}")?
+            let _ = ask("DELETE FROM job WHERE what = ?", [sql.text(std.text.from_utf8_lossy(job))])?
+            next()?
+            page("")
+        },
+    }
+}

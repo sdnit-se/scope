@@ -1,0 +1,360 @@
+/// Where somebody stands in all that is kept, for whoever asks to be told and for whoever asks to be forgotten. Each
+/// kind says where it is declared whose words it keeps, so what an area brings is found without a line here.
+namespace scope
+
+/// How somebody is known, all in small letters: the addresses, the whole names, and the last digits of the numbers.
+@derive(std.Json)
+pub struct KnownBy { pub mails: Vec<str>, pub names: Vec<str>, pub numbers: Vec<str> }
+
+/// Somebody and those who were merged into them, how they are known, and every record that says something of them.
+@derive(std.Json)
+pub struct Somebody { pub ids: Vec<Id>, pub words: KnownBy, pub found: Vec<Trace> }
+
+/// `goes` with them, is `shared` with others, only has them `named`, `loses` the link to them, or `stays`.
+@derive(std.Json)
+pub struct Trace { pub id: Id, pub kind: str, pub how: str }
+
+// ── In a text ──
+
+/// Whether one of the addresses stands in a text. `anna.ek@x.se` is somebody else than `ek@x.se`.
+pub fn KnownBy.written_in(w: KnownBy, text: str) -> bool {
+    let low = text.lower()
+    w.mails.any({ mail => stands_alone(low, mail, "._+-", ".-", false) })
+}
+
+/// Whether they stand there by an address, by name or by number. `Bo Eklund` is somebody else than `Bo Ek`, and
+/// `Bo Eks` is not.
+pub fn KnownBy.called_in(w: KnownBy, text: str) -> bool {
+    let low = text.lower()
+    w.mails.any({ mail => stands_alone(low, mail, "._+-", ".-", false) })
+        || w.names.any({ name => stands_alone(low, name, "-", "", true) })
+        || w.numbers.any({ number => dialled(low, number) })
+}
+
+/// Whether `word` stands in a text with nothing on either side that makes another word of it, nor one of these signs
+/// between it and such. `owned` lets an s follow.
+priv fn stands_alone(text: str, word: str, before: str, after: str, owned: bool) -> bool {
+    let from: u64 = 0
+    while (try text.find_from(word, from)).ok() is .Some(at) {
+        from = at + 1
+        while from < text.len() && !text.is_char_boundary(from) { from += 1 }
+        if !(is_escaped(text, at) || ends_a_word(text, at, before)) { continue }
+        let end = at + word.len()
+        if begins_a_word(text, end, after) { return true }
+        if owned && end < text.len() && text.byte(end) == 's' && begins_a_word(text, end + 1, "") { return true }
+    }
+    false
+}
+
+/// Whether what stands before is no part of a word that would go on here.
+priv fn ends_a_word(text: str, at: u64, signs: str) -> bool {
+    if at == 0 { return true }
+    let start = char_before(text, at)
+    if is_letter(text, start) { return false }
+    start == 0 || !signs.contains(text[start..at]) || !is_letter(text, char_before(text, start))
+}
+
+priv fn begins_a_word(text: str, at: u64, signs: str) -> bool {
+    if at >= text.len() { return true }
+    if is_letter(text, at) { return false }
+    let next = at + text.decode_char(at).len
+    next >= text.len() || !signs.contains(text[at..next]) || !is_letter(text, next)
+}
+
+priv fn char_before(text: str, at: u64) -> u64 {
+    let start = at - 1
+    while !text.is_char_boundary(start) { start -= 1 }
+    start
+}
+
+priv fn is_letter(text: str, at: u64) -> bool { std.text.is_alphanumeric(text.decode_char(at).c) }
+
+/// Behind a new line as JSON writes it, or behind a sign as an address on the web does, a word begins.
+priv fn is_escaped(text: str, at: u64) -> bool {
+    if at >= 2 && text.byte(at - 2) == '\\' && text.byte(at - 1) is 'n' | 'r' | 't' { return true }
+    at >= 3 && text.byte(at - 3) == '%' && is_hex(text.byte(at - 2)) && is_hex(text.byte(at - 1))
+}
+
+priv fn is_hex(c: u8) -> bool { std.text.is_ascii_digit(c) || c >= 'a' && c <= 'f' }
+
+/// Whether these digits stand there one after another, with three signs at most between two of them.
+priv fn dialled(text: str, digits: str) -> bool {
+    let bytes: [u8] = text
+    for start in 0..bytes.len() {
+        if bytes[start] != digits.byte(0) { continue }
+        let (at, nr, apart): (u64, u64, u64) = (start + 1, 1, 0)
+        while nr < digits.len() && at < bytes.len() && apart <= 3 {
+            if bytes[at] == digits.byte(nr) { nr += 1; apart = 0 }
+            else if std.text.is_ascii_digit(bytes[at]) { break }
+            // What goes on with a letter is no sign of its own.
+            else if bytes[at] < 128 || bytes[at] >= 192 { apart += 1 }
+            at += 1
+        }
+        if nr == digits.len() { return true }
+    }
+    false
+}
+
+/// A quick test in SQL that fits every text that has them in it, and some more. SQLite makes only A to Z small, so of a
+/// name it looks for the longest piece without other letters.
+priv fn KnownBy.hint(w: KnownBy, text: sql.Query, by_name: bool) -> sql.Query {
+    let tests: Vec<sql.Query> = [sql"instr(h, $mail) > 0" for mail in w.mails]
+    let bare = sql"NULL"
+    if by_name {
+        for name in w.names { tests.push(sql"instr(h, ${plain_piece(name)}) > 0") }
+        for number in w.numbers { tests.push(sql"instr(b, $number) > 0") }
+        if !w.numbers.is_empty() {
+            bare = sql"h"
+            for sign in ["' '", "'-'", "'('", "')'", "'/'", "'.'", "char(160)", "char(10)"] {
+                bare = sql"replace($bare, ${sql.frag(sign)}, '')"
+            }
+        }
+    }
+    if tests.is_empty() { return sql"false" }
+    sql"(SELECT ${sql.or_all(tests)} FROM (SELECT h, $bare AS b FROM (SELECT lower($text) AS h)))"
+}
+
+priv fn plain_piece(name: str) -> str {
+    let (best, one) = ("", "")
+    for c in name.chars() {
+        if c < 128 { one.push_char(c) } else { one = "" }
+        if one.len() > best.len() { best = one.clone() }
+    }
+    best
+}
+
+// ── In what is kept ──
+
+/// A kind that keeps somebody's words, and how it says whose they are.
+priv struct KeptIn { kind: Kind, private: bool, stays: bool, leads: Option<Field>, texts: Vec<Field>, links: Vec<Field> }
+
+/// A link between two records goes with either of them, and a colleague is not a person whom the company keeps
+/// something about.
+priv fn places_kept() -> Vec<KeptIn> needs { Db } fails { Refusal } {
+    let out: Vec<KeptIn> = []
+    for one in whole_shape()?.kinds {
+        if one.whose == .Some("nobody") || one.name is "person" | "about" | "member" { continue }
+        let kind = shape_of(one.name)?
+        let own = [field.clone() for field in kind.fields if !field.common && field.reads.is_none()]
+        let whose = one.whose ?? one.seen_with ?? ""
+        let leads: Option<Field> = if kind.fields.find_index({
+            field => field.name == whose
+        }) is .Some(at) { .Some(kind.fields[at].clone()) } else { .None }
+        if leads is .Some(field) && field.links == .Some("member") { continue }
+        out.push(KeptIn {
+            kind, private: one.mine.is_some(), stays: one.stays.is_some(), leads,
+            texts: [field.clone() for field in own if keeps_words(field.holds)],
+            links: [field.clone() for field in own if field.holds is .Link && field.links == .Some("person")]
+        })
+    }
+    out
+}
+
+priv fn keeps_words(holds: Holds) -> bool { holds is .Text | .Prose | .Data | .Email | .Emails | .Phone | .Phones }
+
+/// Everything about a person, whoever asks.
+priv fn everything_about(person: Id) -> Somebody needs { Db, Vault } fails { Refusal } {
+    let ids = one_with(person)?
+    let who = Somebody {
+        ids: ids.clone(), words: words_of_these(ids)?, found: [Trace { id, kind: "person", how: "goes" } for id in ids]
+    }
+    let places = places_kept()?
+    // What is theirs has things of its own, such as the files on an application.
+    for round in 0u64..8 {
+        let before = who.found.len()
+        for place in places {
+            let how = if place.stays { "stays" } else { "goes" }
+            found_in(mut who, place, how, theirs(place, who, round == 0))?
+            if round == 0 { addressed_in(mut who, place, how)? }
+        }
+        if who.found.len() == before { break }
+    }
+    let theirs = [one.id for one in who.found]
+    for place in places {
+        if place.leads is .Some(field)
+            && field.holds is .Links {
+                found_in(
+                    mut who, place, "shared",
+                    .Some(sql"t.id IN (SELECT a.item FROM about_all a WHERE a.target IN ${these(theirs)})")
+                )?
+            }
+    }
+    // Nobody can be asked about what a colleague keeps for themselves, such as what was done to their own mail, so that
+    // goes.
+    for place in places { named_in(mut who, place)? }
+    named_before(mut who, [place.kind.name.clone() for place in places if !place.private && !place.stays])?
+    for place in places {
+        if place.links.is_empty() { continue }
+        found_in(
+            mut who, place, "loses",
+            .Some(sql.or_all([sql"${field.at()} IN ${these(theirs)}" for field in place.links]))
+        )?
+    }
+    who
+}
+
+/// Whoever was merged into them is them.
+priv fn one_with(person: Id) -> Vec<Id> needs { Db } fails { Refusal } {
+    [one.id for one in rows<One>(sql"""
+        WITH RECURSIVE p (id) AS (SELECT $person UNION SELECT q.id FROM p JOIN person_all q ON q.merged_into = p.id)
+          SELECT id FROM p
+        """)?]
+}
+
+/// How they are known. An address that they had before is theirs unless it is somebody else's now.
+priv fn words_of_these(ids: Vec<Id>) -> KnownBy needs { Db } fails { Refusal } {
+    let (kind, w) = (shape_of("person")?, KnownBy { mails: [], names: [], numbers: [] })
+    for id in ids {
+        let row: std.json.Value = decoded(json_of_row(
+            kind, ["given", "family", "email", "more_emails", "phone", "more_phones"], id
+        )?)?
+        w.mails.append_move(texts_at(row, ["email", "more_emails"]))
+        let (given, family) = (
+            text_of(row.get("given") ?? .Null).trim().clone(), text_of(row.get("family") ?? .Null).trim().clone()
+        )
+        if !given.is_empty() && !family.is_empty() { w.names.push("$given $family".lower()) }
+        for number in texts_at(row, ["phone", "more_phones"]) {
+            let digits = last_digits(number)
+            if !digits.is_empty() { w.numbers.push(digits) }
+        }
+        for line in rows<Before>(sql"SELECT id AS n, was FROM change WHERE record = $id")? {
+            for mail in texts_at(line.was, ["email", "more_emails"]) {
+                if Db.ask(sql"""
+                    SELECT 1 FROM person_email WHERE email = $mail AND person NOT IN ${these(ids)} LIMIT 1
+                    """)?.is_empty() { w.mails.push(mail.clone()) }
+            }
+        }
+    }
+    KnownBy { mails: once_each(w.mails), names: once_each(w.names), numbers: once_each(w.numbers) }
+}
+
+/// All texts in these fields, in small letters.
+priv fn texts_at(row: std.json.Value, names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names {
+        match row.get(name) ?? .Null {
+            .Str { value } => out.push(value.lower()),
+            .List { items } => for i in 0..items.len() { out.push(text_of(items.get(i)).lower()) },
+            _ => ()
+        }
+    }
+    out.filter { one => !one.is_empty() }
+}
+
+/// The last nine digits of a number, with whatever code it was written. One with fewer than seven is none.
+pub fn last_digits(number: str) -> str {
+    let digits = ""
+    for c in number.chars() { if c >= '0' && c <= '9' { digits.push_char(c) } }
+    if digits.len() < 7 { "" } else if digits.len() > 9 { digits[digits.len() - 9..].clone() } else { digits }
+}
+
+/// Adds what fits a test, unless it is there already.
+priv fn found_in(mut who: Somebody, place: KeptIn, how: str, fits: Option<sql.Query>) needs { Db } fails { Refusal } {
+    let .Some(fitting) = fits else { return }
+    let there = [one.id for one in who.found]
+    for one in rows<One>(sql"SELECT t.id FROM ${place.kind.rows()} WHERE t.id NOT IN ${these(there)} AND $fitting")? {
+        who.found.push(Trace { id: one.id, kind: place.kind.name.clone(), how: how.clone() })
+    }
+}
+
+/// The test for what is theirs and nobody else's. One by an address says the same in each round.
+priv fn theirs(place: KeptIn, who: Somebody, first: bool) -> Option<sql.Query> needs { Vault } {
+    let .Some(field) = place.leads else { return .None }
+    let ours = these([one.id for one in who.found])
+    match field.holds {
+        .Link | .Any => .Some(sql"${field.at()} IN $ours"),
+        .Links => .Some(sql"""
+            t.id IN (SELECT a.item FROM about a WHERE a.target IN $ours) AND NOT EXISTS (SELECT 1 FROM about a
+              WHERE a.item = t.id AND a.target NOT IN $ours)
+            """),
+        _ if !first => .None,
+        .Email => .Some(sql"lower(${field.at()}) IN ${listed(who.words.mails)}"),
+        .Emails => .Some(holds_any(field.at(), who.words.mails)),
+        // An address may be kept as nothing but its hash.
+        _ => .Some(sql"${field.at()} IN ${listed([address_key(mail) for mail in who.words.mails])}")
+    }
+}
+
+@derive(std.Json, Row)
+priv struct Told_there { id: Id, kind: str, text: str }
+
+/// Those that are theirs by an address somewhere in a text, such as whom a letter goes to.
+priv fn addressed_in(mut who: Somebody, place: KeptIn, how: str) needs { Db } fails { Refusal } {
+    let .Some(field) = place.leads else { return }
+    if !(field.holds is .Text | .Prose | .Data) { return }
+    let there = [one.id for one in who.found]
+    for one in rows<Told_there>(sql"""
+        SELECT t.id, ${place.kind.name} AS kind, ${field.at()} AS text FROM ${place.kind.rows()}
+          WHERE ${who.words.hint(field.at(), false)} AND t.id NOT IN ${these(there)}
+        """)? {
+        if who.words.written_in(one.text) {
+            who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+        }
+    }
+}
+
+/// Those that have them somewhere in their words.
+priv fn named_in(mut who: Somebody, place: KeptIn) needs { Db } fails { Refusal } {
+    if place.texts.is_empty() { return }
+    let text = sql"concat_ws(char(10), ${sql.join_queries([field.at() for field in place.texts], ", ")})"
+    let there = [one.id for one in who.found]
+    for one in rows<Told_there>(sql"""
+        SELECT t.id, ${place.kind.name} AS kind, $text AS text FROM ${place.kind.rows()}
+          WHERE ${who.words.hint(text, true)} AND t.id NOT IN ${these(there)}
+        """)? {
+        if who.words.called_in(one.text) {
+            who.found.push(
+                Trace { id: one.id, kind: one.kind.clone(), how: if place.private { "goes" } else { "named" } }
+            )
+        }
+    }
+}
+
+/// Somebody may have taken their name out already, and then it stands in the history still.
+priv fn named_before(mut who: Somebody, kinds: Vec<str>) needs { Db } fails { Refusal } {
+    let there = [one.id for one in who.found]
+    for one in rows<Told_there>(sql"""
+        SELECT c.record AS id, r.kind, c.was AS text FROM change c JOIN record r ON r.id = c.record
+          WHERE ${who.words.hint(sql"c.was", true)} AND r.kind IN ${listed(kinds)} AND c.record NOT IN ${these(there)}
+        """)? {
+        if who.words.called_in(one.text) && !who.found.any({ other => other.id == one.id }) {
+            who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: "named" })
+        }
+    }
+}
+
+// ── Forgetting ──
+
+@derive(std.Json, Row)
+priv struct Kept_text { n: i64, text: str }
+
+/// Takes what these records said before out of their history, so that only what they say now is left, and what any call
+/// answered that has somebody in it. What has their name in it and is still to be done may be about somebody else, so
+/// only what has their address is not done.
+priv fn unsaid(ids: Vec<Id>, words: KnownBy) needs { Db } fails { Refusal } {
+    let long: Set<str> = Set.new()
+    for field in whole_shape()?.fields {
+        if keeps_words(field.holds) { let _ = long.insert("${field.kind}.${field.name}") }
+    }
+    for id in ids {
+        let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
+        for line in rows<Before>(sql"SELECT id AS n, was FROM change WHERE record = $id")? {
+            let (names, left) = (keys_of(line.was), std.json.object())
+            for name in names { if !long.contains("$kind.$name") { left.push(name, line.was.get(name) ?? .Null) } }
+            if left.keys.len() == names.len() { continue }
+            let _ = Db.ask(if left.keys.len() == 0 { sql"DELETE FROM change WHERE id = ${line.n}" } else {
+                sql"UPDATE change SET was = ${std.json.encode(left.finish())} WHERE id = ${line.n}"
+            })?
+        }
+    }
+    for one in rows<Kept_text>(
+        sql"SELECT act AS n, said AS text FROM answer WHERE said <> '{}' AND ${words.hint(sql"said", true)}"
+    )? {
+        if words.called_in(one.text) { let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act = ${one.n}")? }
+    }
+    for one in rows<Kept_text>(
+        sql"SELECT id AS n, input AS text FROM job WHERE every IS NULL AND ${words.hint(sql"input", false)}"
+    )? {
+        if words.written_in(one.text) { let _ = Db.ask(sql"DELETE FROM job WHERE id = ${one.n}")? }
+    }
+}

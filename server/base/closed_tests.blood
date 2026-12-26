@@ -1,29 +1,8 @@
-/// Whether what is closed to somebody shows in another way than by its value: in how many there are, in an order, in what is empty, in what
-/// is found or in what has happened. Everything that can be asked about every kind and field is asked twice, and in between all that is closed
-/// to whoever asks is changed and more of it is made. Both answers have to be the same.
+/// Whether what is closed to somebody shows in another way than by its value: in how many there are, in an order, in
+/// what is empty, in what is found or in what has happened. Everything that can be asked about every kind and field is
+/// asked twice, and in between all that is closed to whoever asks is changed and more of it is made. Both answers have
+/// to be the same.
 namespace scope
-
-/// Every question that somebody may ask.
-priv fn questions(by: Actor, ids: Map<str, Vec<Id>>) -> Vec<Step> needs { Db } fails { Refusal } {
-    let all: Vec<Step> = [step("search", Search { words: "hush", limit: .Some(200) }), step("me", Nothing {}), step("kinds", Nothing {}), step("inbox", Nothing {})]
-    for kind in shapes(by)? {
-        let name = kind.name.clone()
-        for more in ["{\"limit\":2000}", "{\"limit\":2000,\"trashed\":true}", "{\"where\":{\"words\":\"hush\"}}"] { all.push(step("find", asking(name, more))) }
-        for field in kind.fields {
-            all.push(step("total", asking(name, "{\"figures\":[{\"works\":\"filled\",\"field\":\"${field.name}\"},{\"works\":\"different\",\"field\":\"${field.name}\"}]}")))
-            if field.holds is .Secret { continue }
-            all.push(step("total", asking(name, "{\"by\":\"${field.name}\"}")))
-            if !(field.holds is .Data | .Choices | .Emails | .Any | .Links) { all.push(step("find", asking(name, "{\"fields\":[],\"order\":[\"${field.name}\"]}"))) }
-        }
-        if name is "person" | "company" { all.push(step("alike", asking(name, "{}"))) }
-    }
-    for name in ids.keys() {
-        let these = ids.get(name) ?? []
-        for id in these { all.push(step("timeline", ThisOne { record: id })); all.push(step("changes", Since { record: .Some(id), around: true })) }
-        all.push(step("pictures", Several { of: these.clone() }))
-    }
-    all
-}
 
 @derive(Copy, std.Json)
 priv struct ThisOne { record: Id }
@@ -31,83 +10,170 @@ priv struct ThisOne { record: Id }
 @derive(std.Json)
 priv struct Several { of: Vec<Id> }
 
-/// Changes everything that is closed to `by`, and makes one more of it that leads to what they do see.
-priv fn closed_changed(by: Actor, ids: Map<str, Vec<Id>>, other: Id) needs { Db, Vault } fails { Refusal } {
-    let (seen, n, word): (Vec<Kind>, u64, str) = (shapes(by)?, 0, "hush${by.roles[0]}")
-    Db.say("BEGIN")?
-    let _ = Db.ask(sql"SELECT set_config('scope.who', '{\"rule\":\"trial\"}', true)")?
-    for kind in shapes(Actor.scope())? {
-        if !ids.contains(kind.name) || kind.name is "member" | "setting" { continue }
-        let mine = Db.ask(sql"SELECT mine FROM kind WHERE name = ${kind.name}")?
-        let open: Vec<str> = if seen.find_index({ one => one.name == kind.name }) is .Some(at) { [field.name.clone() for field in seen[at].fields] } else { [] }
-        let (set, made): (Vec<str>, Vec<str>) = ([], ["\"id\":\"${new_id()?}\""])
+/// Every question that somebody may ask.
+priv fn questions(by: Actor, m: Marks) -> Vec<Step> needs { Db } fails { Refusal } {
+    let all: Vec<Step> = [
+        step("search", Search { words: "hush", limit: .Some(200) }), step("me", Nothing {}), step("kinds", Nothing {}),
+        step("inbox", Nothing {})
+    ]
+    for kind in shapes(by)? {
+        let name = kind.name.clone()
+        for more in ["{\"limit\":2000}", "{\"limit\":2000,\"trashed\":true}", "{\"where\":{\"words\":\"hush\"}}"] {
+            all.push(step("find", asking(name, more)))
+        }
         for field in kind.fields {
-            if field.common || field.formula.is_some() { continue }
-            n += 1
-            let leads = field.holds is .Link | .Any
-            let two = ids.get(field.links ?? "company") ?? []
-            let value = if field.name == mine { "\"$other\"" } else if leads { if two.is_empty() { continue } else { "\"${two[n % 2]}\"" } } else { held_by(field, "$word$n", n) ?? continue }
-            made.push("${std.json.encode(field.name)}:$value")
-            if !field.fixed && !leads && !open.contains(field.name) { set.push("${std.json.encode(field.name)}:$value") }
+            let of = field.name.clone()
+            let counted = std.text.join(
+                ["{\"works\":\"$works\",\"field\":\"$of\"}" for works in ["filled", "different"]], ","
+            )
+            let figures = "{\"figures\":[$counted]}"
+            all.push(step("total", asking(name, figures)))
+            if field.holds is .Secret { continue }
+            all.push(step("total", asking(name, "{\"by\":\"$of\"}")))
+            if !(field.holds is .Data | .Choices | .Emails | .Phones | .Any | .Links) {
+                all.push(step("find", asking(name, "{\"fields\":[],\"order\":[\"$of\"]}")))
+            }
+        }
+        if name is "person" | "company" { all.push(step("alike", asking(name, "{}"))) }
+    }
+    for kind in m.kinds() {
+        for id in m.of(kind) {
+            all.push(step("timeline", ThisOne { record: id }))
+            all.push(step("changes", Since { record: .Some(id), around: true }))
+        }
+        all.push(step("pictures", Several { of: m.of(kind) }))
+    }
+    all
+}
+
+/// A value for a field that says `hush`.
+priv fn hushed(field: Field, n: u64) -> Option<(str, std.json.Value)> {
+    let (value, mark) = value_with(field, n)?
+    let choices = field.choices ?? []
+    // Another choice than the one that there is.
+    if field.holds is .Choice && !choices.is_empty() { return .Some(to(field.name, choices[choices.len() - 1].value)) }
+    let text = std.json.encode(value).replace(if mark.starts_with("mark") { mark } else { "mark" }, "hush$n")
+    .Some((field.name.clone(), std.json.decode(text) ?? value))
+}
+
+/// Figures that say something of records that are somebody else's, on purpose: whoever runs Scope sees which colleagues
+/// have a second factor, and nothing more of it.
+priv const SAY_OF_OTHERS: Vec<(str, str)> = [("member.second", "second")]
+
+/// The fields that such figures read which say of themselves that they show some of a kind that is closed.
+priv fn read_in_part(eyes: Eyes) -> Set<str> needs { Db } fails { Refusal } {
+    let out: Set<str> = Set.new()
+    for (kind, figure) in eyes.partial() {
+        let field = shape_of(kind)?.field(figure)?.to_owned()
+        for one in reads_of(sql"SELECT ${field.at()} FROM ${shape_of(kind)?.rows()}")? {
+            if where_it_stands(eyes.shape, one) is .Some((of, name)) { let _ = out.insert("$of.$name") }
+        }
+    }
+    out
+}
+
+/// Whether somebody sees a figure that says of a kind what is somebody else's.
+priv fn is_said_of(eyes: Eyes, kind: str) -> bool {
+    for (path, of) in SAY_OF_OTHERS { if of == kind && sees_path(eyes, path) { break true } } else { false }
+}
+
+priv fn sees_path(eyes: Eyes, path: str) -> bool {
+    let two = path.split(".")
+    eyes.sights.any { one => one.kind == two[0] && one.sees.contains(two[1]) }
+}
+
+/// Changes everything that is closed to `by`, and makes one more of it that leads to what they do see. Says how much it
+/// was.
+priv fn closed_changed(book: Book, by: Actor, m: Marks, other: Id) -> u64 needs { Db, Vault } fails { Refusal } {
+    let (eyes, n, count): (Eyes, u64, u64) = (eyes_of(by)?, 20_000, 0)
+    let shown = read_in_part(eyes)?
+    for kind in shapes(Actor.scope())? {
+        if !m.kinds().contains(kind.name) || kind.name is "member" | "setting" || is_said_of(eyes, kind.name) {
+            continue
+        }
+        let about = eyes.shape.kinds[eyes.shape.kinds.find_index({ one => one.name == kind.name }) ?? continue].clone()
+        let sight = eyes.sights.find_index { one => one.kind == kind.name }
+        let (mine, made): (str, Vec<(str, std.json.Value)>) = (about.mine ?? "", [])
+        for i in 0..m.of(kind.name).len() + 1 {
+            let set: Vec<(str, std.json.Value)> = []
+            for field in kind.fields {
+                if field.common || field.reads.is_some()
+                    || shown.contains("${kind.name}.${field.name}") && !field.needed {
+                    continue
+                }
+                n += 1
+                let is_new = i == m.of(kind.name).len()
+                if field.holds is .Link | .Any {
+                    let two = m.of(field.links ?? "company")
+                    if is_new && !two.is_empty() {
+                        set.push(to(field.name, if field.name == mine { other } else { two[n % two.len()] }))
+                    }
+                    continue
+                }
+                let open = sight is .Some(at) && eyes.sights[at].sees.contains(field.name) && eyes.opens(
+                    m.of(kind.name)[i % m.of(kind.name).len()]
+                )?
+                if (is_new || !open && !field.fixed) && hushed(field, n) is .Some(one) { set.push(one) }
+            }
+            if i < m.of(kind.name).len() {
+                if !set.is_empty() {
+                    written_past_the_rules(book, [Change.to(kind.name, m.of(kind.name)[i], set)])?
+                    count += 1
+                }
+            } else { made = set }
         }
         // Of what they do not see there is another one, and so there is of what is somebody else's.
-        if open.is_empty() || !mine.is_empty() { written_by_hand(kind.name, made)? }
-        if set.is_empty() { continue }
-        let two = ids.get(kind.name) ?? []
-        for i in 0..two.len() { changed_by_hand(kind.name, two[i], [part.replace("hush", "hush$i") for part in set])? }
+        if sight.is_none() || !mine.is_empty() {
+            written_past_the_rules(book, [Change.make(kind.name, new_id(), made)])?
+            count += 1
+        }
     }
-    // A link of which one end is closed to them, a file on a record that is, and so on.
-    for kind in seen {
-        for end in worded_list(Db.ask(sql"SELECT \"on\" FROM kind WHERE name = ${kind.name}")?) {
-            for hidden in ids.keys() {
-                if seen.any({ one => one.name == hidden }) || kind.fields.any({ one => one.name == end && one.holds is .Link && one.links != .Some(hidden.clone()) }) { continue }
-                n += 1
-                let parts: Vec<str> = ["\"id\":\"${new_id()?}\""]
+    count + hung_on_what_is_closed(book, eyes, m, n)?
+}
+
+/// One more of each kind that is seen with another, on a record that is closed to them: a file on it, a link of which
+/// it is one end.
+priv fn hung_on_what_is_closed(
+    book: Book, eyes: Eyes, m: Marks, from: u64
+) -> u64 needs { Db, Vault } fails { Refusal } {
+    let (n, count) = (from, 0u64)
+    for kind in shapes(Actor.scope())? {
+        let about = eyes.shape.kinds[eyes.shape.kinds.find_index({ one => one.name == kind.name }) ?? continue].clone()
+        for end in about.on() {
+            for hidden in m.kinds() {
+                if eyes.sights.any({ one => one.kind == hidden }) { continue }
+                let set: Vec<(str, std.json.Value)> = []
                 for field in kind.fields {
-                    if field.common || field.formula.is_some() { continue }
-                    let there = ids.get(if field.name == end { hidden } else { "company" }) ?? []
-                    parts.push("${std.json.encode(field.name)}:${if field.holds is .Any || field.name == end { "\"${there[0]}\"" } else { held_by(field, "$word$n", n) ?? continue }}")
+                    if field.common || field.reads.is_some() { continue }
+                    n += 1
+                    if field.name == end {
+                        if field.links.is_none() || field.links == .Some(hidden.clone()) {
+                            set.push(to(end, m.of(hidden)[0]))
+                        }
+                    }
+                    else if field.holds is .Any { set.push(to(field.name, m.of("company")[0])) }
+                    else if field.holds is .Link {
+                        let some = m.of(field.links ?? "")
+                        if !some.is_empty() { set.push(to(field.name, some[0])) }
+                    }
+                    else if hushed(field, n) is .Some(one) { set.push(one) }
                 }
-                written_by_hand(kind.name, parts)?
+                if !set.any({ one => one.0 == end }) { continue }
+                let made = try written_past_the_rules(book, [Change.make(kind.name, new_id(), set)])
+                // There may be one like it.
+                if made is .Err(e) && !(e.code is .Taken) { fail e.clone() }
+                count += 1
             }
         }
     }
-    Db.say("COMMIT")?
+    count
 }
 
-priv fn names_of(parts: Vec<str>) -> sql.Query needs { Db } fails { Refusal } { sql.frag(Db.ask(sql"SELECT string_agg(quote_ident(k), ', ') FROM jsonb_object_keys(${"{${std.text.join(parts, ",")}}"}::jsonb) k")?) }
+@derive(std.Json)
+priv struct SeveralAnswers { answers: Vec<std.json.Value> }
 
-priv fn written_by_hand(kind: str, parts: Vec<str>) needs { Db } fails { Refusal } {
-    let (table, names) = (sql.ident(kind), names_of(parts)?)
-    let _ = Db.ask(sql"INSERT INTO $table ($names) SELECT $names FROM jsonb_populate_record(NULL::$table, ${"{${std.text.join(parts, ",")}}"}::jsonb) ON CONFLICT DO NOTHING") catch { e => { let _ = dbg("$kind: ${said_no(e)}"); fail e.clone() } }
-}
-
-priv fn changed_by_hand(kind: str, id: Id, parts: Vec<str>) needs { Db } fails { Refusal } {
-    let (table, names) = (sql.ident(kind), names_of(parts)?)
-    let _ = Db.ask(sql"UPDATE $table SET ($names) = (SELECT $names FROM jsonb_populate_record(NULL::$table, ${"{${std.text.join(parts, ",")}}"}::jsonb)) WHERE id = $id") catch { e => { let _ = dbg("$kind: ${said_no(e)}"); fail e.clone() } }
-}
-
-/// A value for a field, in JSON.
-priv fn held_by(field: Field, word: str, n: u64) -> Option<str> {
-    let choices = field.choices ?? []
-    match field.holds {
-        .Choice if !choices.is_empty() => .Some(std.json.encode(choices[choices.len() - 1].value)),
-        .Choices if !choices.is_empty() => .Some("[${std.json.encode(choices[choices.len() - 1].value)}]"),
-        .Text | .Prose | .Secret | .Choice => .Some("\"$word\""),
-        .Choices => .Some("[\"$word\"]"),
-        .Email => .Some("\"$word@example.test\""),
-        .Emails => .Some("[\"$word@example.test\"]"),
-        .Number => .Some("$n"),
-        .Money => .Some("{\"amount\":$n,\"currency\":\"EUR\"}"),
-        .Date => .Some("\"${2000 + n % 20}-05-05\""),
-        .Time => .Some("\"${2000 + n % 20}-05-05T05:05:05Z\""),
-        .Flag => .Some("true"),
-        .Data => .Some("{\"it\":\"$word\"}"),
-        _ => .None,
-    }
-}
-
-/// What each question is answered. They are asked thirty at a time, which is much quicker, and one by one when one of those is refused.
+/// What each question is answered. They are asked thirty at a time, which is much quicker, and one by one when one of
+/// those is refused.
 priv fn answers_to(book: Book, by: Actor, all: Vec<Step>) -> Vec<str> needs { Db, Vault, Outside } fails { Refusal } {
     let (out, at): (Vec<str>, u64) = ([], 0)
     while at < all.len() {
@@ -116,21 +182,21 @@ priv fn answers_to(book: Book, by: Actor, all: Vec<Step>) -> Vec<str> needs { Db
         let whole = try answered_together(book, by, some)
         if whole is .Ok(said) { out.append_cloned(said); continue }
         for one in some {
-            let said = try answered_together(book, by, [one.clone()])
-            out.push(match said {
-                .Ok(text) => text[0].clone(),
-                .Err(e) => std.json.encode(e),
-            })
+            out.push(
+                match try answered_together(book, by, [one.clone()]) {
+                    .Ok(said) => said[0].clone(),
+                    .Err(e) => std.json.encode(e),
+                }
+            )
         }
     }
     out
 }
 
-@derive(std.Json)
-priv struct Several_answers { answers: Vec<std.json.Value> }
-
-priv fn answered_together(book: Book, by: Actor, some: Vec<Step>) -> Vec<str> needs { Db, Vault, Outside } fails { Refusal } {
-    let said: Several_answers = decoded(done(book, Call { steps: some.clone(), id: .Some(new_id()?) }, by)?)?
+priv fn answered_together(
+    book: Book, by: Actor, some: Vec<Step>
+) -> Vec<str> needs { Db, Vault, Outside } fails { Refusal } {
+    let said: SeveralAnswers = decoded(as_a_call({ => try done(book, Call { steps: some.clone() }, by) })?)?
     [std.json.encode(one) for one in said.answers]
 }
 
@@ -139,27 +205,53 @@ priv fn difference(one: str, other: str) -> str {
     let at: u64 = 0
     while at < one.len() && at < other.len() && one.byte(at) == other.byte(at) { at += 1 }
     let from = one.floor_char_boundary(if at > 160 { at - 160 } else { 0 })
-    "\n  before …${one[from..one.floor_char_boundary(std.num.min(at + 120, one.len()))]}\n  after  …${other[other.floor_char_boundary(from)..other.floor_char_boundary(std.num.min(at + 120, other.len()))]}"
+    "\n  before …${between(one, from, at + 120)}\n  after  …${between(other, from, at + 120)}"
 }
 
-/// Asks everything as one role, changes all that is closed to it, and asks again. Each role is a test of its own, so that they go side by side.
-priv fn nothing_shows_to(role: str) needs { std.sys.Host, std.Log, Crypto, Trials, std.test.Asserts } fails { Refusal, Stopped, stand.Wrong, std.json.Bad, std.sys.IoError, std.Malformed } {
-    provide { Db.Session(trial()?), Vault.Live(WORD), Outside.Pretend } {
-        let (ids, _) = marked()?
-        // Everybody may see that they work here, so they come before the first question.
-        let other = hired("Other", [])?.member ?? new_id()?
-        let (book, by) = (working_book()?, hired("Asks", [role.clone()])?)
-        let all = questions(by, ids)?
-        let before = answers_to(book, by, all)?
-        let lines = count(sql"SELECT FROM change WHERE rule = 'trial'")?
-        closed_changed(by, ids, other)?
-        std.test.assert_msg(count(sql"SELECT FROM change WHERE rule = 'trial'")? != lines, "nothing was changed for $role")
-        let after = answers_to(book, by, all)?
-        let wrong = ["${all[i].name} ${shortly(all[i].input)}${difference(before[i], after[i])}" for i in 0..all.len() if before[i] != after[i]]
-        std.test.assert_msg(wrong.is_empty(), "${wrong.len()} answers changed:\n${std.text.join(wrong, "\n")}")
+priv fn between(text: str, from: u64, to_there: u64) -> str {
+    text[text.floor_char_boundary(from)..text.floor_char_boundary(std.num.min(to_there, text.len()))].clone()
+}
+
+/// Asks everything as every so-many-th role, changes all that is closed to it, and asks again.
+priv fn nothing_shows(part: u64) needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept, std.test.Asserts }
+    fails { Refusal, host.Refused, stand.Wrong, std.json.Bad, std.sys.IoError, std.Malformed }
+{
+    let place = trial()?
+    let roles: Vec<str> = provide { sqlite.Database.File("", place), Db.Tried } {
+        [one.name.clone() for one in whole_shape()?.roles if !one.program]
+    }
+    for i in 0..roles.len() {
+        if i % 3 != part { continue }
+        provide { sqlite.Database.File("", place), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let book = whole_book()?
+            let m = marked(book)?
+            // Everybody may see that they work here, so they come before the first question.
+            let (other, by) = (hired("Other", [])?.member ?? new_id(), hired("Asks", [roles[i].clone()])?)
+            let all = questions(by, m)?
+            let before = answers_to(book, by, all)?
+            std.test.assert_msg(closed_changed(book, by, m, other)? > 0, "nothing was changed for ${roles[i]}")
+            let after = answers_to(book, by, all)?
+            let wrong = [
+                "${all[k].name} ${shortly(all[k].input)}${difference(before[k], after[k])}"
+                for k in 0..all.len()
+                if before[k] != after[k]
+            ]
+            std.test.assert_msg(
+                wrong.is_empty(),
+                "${wrong.len()} answers to ${roles[i]} changed:\n${std.text.join(
+                    wrong.slice(0, std.num.min(30, wrong.len())), "\n"
+                )}"
+            )
+        }
     }
 }
 
-test "what is closed to a seller can change without any answer to them changing" { provide { Trying } { nothing_shows_to("seller")? } }
-test "what is closed to a recruiter can change without any answer to them changing" { provide { Trying } { nothing_shows_to("recruiter")? } }
-test "what is closed to a newcomer can change without any answer to them changing" { provide { Trying } { nothing_shows_to("newcomer")? } }
+test "what is closed to somebody can change without any answer to them changing: the first of all roles" {
+    provide { Trying } { nothing_shows(0)? }
+}
+test "what is closed to somebody can change without any answer to them changing: the second" {
+    provide { Trying } { nothing_shows(1)? }
+}
+test "what is closed to somebody can change without any answer to them changing: the third" {
+    provide { Trying } { nothing_shows(2)? }
+}

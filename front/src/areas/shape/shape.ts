@@ -108,7 +108,9 @@ export const useCounts = (kinds: string[]) =>
 export const useUses = (kind: string) =>
   useAnswer(async () => {
     const { answer } = await scope.act('uses', { kind });
-    return { ...answer, rests: [kind, 'field', 'view', 'page', 'dashboard'] };
+    // How many records have something in a field is counted when the page opens. All of them are read for that, so it is
+    // not done again each time that somebody saves one.
+    return { ...answer, rests: ['field', 'view', 'page', 'dashboard'] };
   }, kind).answer;
 
 export type AnyKind = keyof Kinds & string;

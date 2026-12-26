@@ -1,4 +1,4 @@
-/// Everything outside Scope that an operation can reach, over TLS from the system's OpenSSL. A `Refusal` means that surely
+/// Everything outside Scope that an operation can reach. A `Refusal` means that surely
 /// nothing happened. When nobody can tell, its code is `Unsure`.
 namespace scope
 
@@ -13,6 +13,8 @@ pub struct Ask {
     pub seconds: u64,
     /// Whether somebody else has said where to ask, so that the question must not find its way to what only this machine can reach.
     pub stranger: bool = false,
+    /// How many bytes an answer may have that is read. All of it lies in memory, which is 64 MB in an object, with everything that is made of it.
+    pub most: u64 = 33_554_432,
 }
 
 pub fn Ask.get(url: str, head: Vec<Header> = []) -> Ask { Ask { method: .Get, url: url.clone(), head: head.clone(), body: [], harmless: true, seconds: 30 } }
@@ -31,87 +33,99 @@ pub fn Got.header(g: Got, name: str) -> Option<str> { g.headers.get(name) }
 pub fn Got.good(g: Got) -> bool { g.status >= 200 && g.status < 300 }
 
 pub service Outside {
-    fn web(ask: Ask) -> Got fails { Refusal };
+    /// Takes the question itself, since one with a large body has no room here twice.
+    fn web(move ask: Ask) -> Got fails { Refusal };
     /// Waits so many milliseconds for somebody who takes only so much in a second. No transaction is open here, so nobody else waits for it.
     fn rest(_milliseconds: i64) {}
-    /// Hands one message to a mail server, `smtps://user@host:465` or `smtp://host:587`, which must then offer TLS. Gives
-    /// what the server said when it took it.
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal };
+    /// The bytes of a file, `PART_OF_FILE` at a time and the last time maybe less. They lie beside the database, so only
+    /// what is on its way out has them. The record says how large a file is, and who may have it.
+    fn part(_file: Id, _n: u64) -> Vec<u8> fails { Refusal } { fail no_place() }
+    fn keep_part(_file: Id, _n: u64, _bytes: Vec<u8>) fails { Refusal } { fail no_place() }
+    /// Takes all of a file away. It does no harm when there is nothing.
+    fn drop_file(_file: Id) fails { Refusal } { fail no_place() }
 }
+
+priv fn no_place() -> Refusal { Refusal.new(.Unset, "Files have no place to lie here.") }
+
+/// How many parts a file of this size has.
+pub fn parts_of(size: u64) -> u64 { (size + PART_OF_FILE - 1) / PART_OF_FILE }
 
 /// Where everything outside is.
 pub enum Reach {
     World,
     /// Nothing leaves. What was to go waits.
     Nowhere,
-    /// A stand pretends to be all of it. `https://HOST/path` is `WEB/HOST/path` there, and all mail goes to one server.
-    Stand { web: str, mail: str },
+    /// A stand pretends to be all of it, and `https://HOST/path` is `WEB/HOST/path` there.
+    Stand { web: str },
 }
 
 /// Where a browser or this program finds an address outside.
 pub fn Reach.of(r: Reach, url: str) -> str {
-    let .Stand { web, .. } = r else { return url.clone() }
+    let .Stand { web } = r else { return url.clone() }
     if url.starts_with("$web/") { return url.clone() }
     let two = url.split_once("://") catch { NotFound => return url.clone() }
     "$web/${two.after}"
 }
 
-/// The mail server to go to instead, with the user that was meant for the real one.
-pub fn Reach.mail_of(r: Reach, server: str) -> str fails { Refusal } {
-    let .Stand { mail, .. } = r else { return server.clone() }
-    let two = mail.split_once("://") catch { NotFound => fail Refusal.new(.Unset, "This Scope was started with a stand that takes no mail.") }
-    "${two.before}://${std.text.join([escaped(server_of(server)?.user), "@"], "")}${two.after}"
-}
-
-pub layer Outside.Shut: Outside {
-    fn web(_ask: Ask) -> Got fails { Refusal } { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") }
-    fn mail(_server: str, _password: str, _from: str, _to: Vec<str>, _message: Vec<u8>) -> str fails { Refusal } { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") }
-}
-
-/// The largest answer that is read.
-priv const LARGEST_ANSWER: u64 = 33_554_432
-
 priv fn nowhere() -> Refusal { Refusal.new(.Unset, "Nothing leaves this Scope: it was started with SCOPE_OUTSIDE=nowhere.") }
 
-pub layer Outside.Live(reach: Reach): Outside needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.Log } {
-    fn web(ask: Ask) -> Got fails { Refusal } {
+/// The other servers as the host reaches them.
+pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web } {
+    fn web(move ask: Ask) -> Got fails { Refusal } {
         if reach is .Nowhere { fail nowhere() }
+        let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
+        let method = http.method_name(ask.method).clone()
+        // What lies beside Scope is asked for in the same way, and nobody outside may lead there.
         let url = reach.of(ask.url)
-        // Whoever is not let in within half of the time has said nothing yet. At the end of all of it nobody could tell.
-        let request = http.ClientRequest.new(ask.method, url).with_timeout(http.ClientTimeout { connect_ms: std.num.min(10_000, ask.seconds * 500), headers_ms: 0, total_ms: ask.seconds * 1_000, idle_ms: 0 })
-        for one in ask.head { request.headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Invalid, "The header ${one.name} cannot be sent.") } }
-        if !ask.body.is_empty() || ask.method is .Post | .Put | .Patch { request.body = http.ClientBody.Bytes(ask.body.clone()) }
-        let stand = reach is .Stand { .. }
-        let config = http.StreamConfig { allow_http: stand || plain_allowed(url), allow_private_ips: stand || !ask.stranger, max_body_bytes: .Some(LARGEST_ANSWER) }
-        let stream = http.HttpStream.open(request, config) catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }
-        defer http.HttpStream.close(move stream)
-        let body = stream.read_all_bytes() catch { e => { if too_large(e, ask.harmless) is .Some(got) { return got }; fail unreached(e, ask.harmless, ask.stranger) } }
-        Got { status: stream.status(), body, headers: stream.headers() }
+        if !url.starts_with("https://") && !url.starts_with("http://") { fail Refusal.new(.Invalid, "That is no address on the web.") }
+        let harmless = ask.harmless
+        let request = host.Request { method, url, head, body: ask.body, seconds: ask.seconds, most: ask.most, stranger: ask.stranger }
+        let got = host.Web.ask(request) catch { why => fail unreached(why is .Before, harmless) }
+        // Whatever was asked for may have been done all the same, and only of a question that does no harm is that nothing to think about.
+        if !got.whole && !harmless { fail unreached(false, false) }
+        let headers = http.ClientHeaders.new()
+        for one in got.head { headers.append(one.0, one.1) ?? () }
+        Got { status: if got.whole { got.status } else { 413 }, body: got.body, headers }
     }
-
-    fn rest(milliseconds: i64) { std.sys.Clock.sleep(std.time.millis(milliseconds)) }
-
-    fn mail(server: str, password: str, from: str, to: Vec<str>, message: Vec<u8>) -> str fails { Refusal } {
-        if reach is .Nowhere { fail nowhere() }
-        posted(reach.mail_of(server)?, reach is .Stand { .. }, password, from, to, message)?
+    fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
+    fn drop_file(file: Id) fails { Refusal } {
+        let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
+        if there.is_empty() { return }
+        let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
     }
 }
 
-/// Only a program on the same machine is spoken to without TLS.
-priv fn plain_allowed(url: str) -> bool { url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:") }
+@derive(std.Json)
+priv struct Lies { key: str }
 
-priv fn too_large(e: http.ClientError, harmless: bool) -> Option<Got> {
-    if harmless && e is http.ClientError.Response { kind: .BodyTooLarge { .. }, headers, .. } { .Some(Got { status: 413, body: [], headers: headers.clone() }) } else { .None }
+/// Asks for something where the files lie, which stands beside whatever Scope stands on.
+priv fn near(method: str, key: str, body: Vec<u8>) -> Vec<u8> needs { host.Web } fails { Refusal } {
+    let ask = host.Request { method: method.clone(), url: "r2://FILES/$key", head: [], body: body.clone(), seconds: 60 }
+    let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Busy, "The files cannot be reached.") }
+    match got.status {
+        some if some >= 200 && some < 300 => got.body,
+        404 => fail Refusal.new(.Unknown, "That part of the file is not there."),
+        501 => fail no_place(),
+        _ => fail Refusal.new(.Busy, "The files cannot be reached."),
+    }
 }
 
-/// What went wrong on the way, and whether it may have arrived all the same. A sealed line that breaks once it is sealed is no refusal to
-/// be sealed: by then the question may have gone out. That a stranger's server is broken is no trouble of ours.
-priv fn unreached(e: http.ClientError, harmless: bool, stranger: bool = false) -> Refusal needs { std.Log } {
-    if e is http.ClientError.Request { kind: .Insecure, .. } { return Refusal.new(.Invalid, "Nothing leaves this machine without TLS.") }
-    let (why, before) = match e {
-        http.ClientError.Request { kind, .. } => (std.text.show(kind), kind is .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .Connect { .. } | .Dns { .. } | .Timeout { phase: .Connect } || kind is .Tls { kind: seal, .. } && !(seal is .Protocol)),
-        http.ClientError.Response { kind, .. } => (std.text.show(kind), false),
+/// `before` is that surely nothing has happened.
+priv fn unreached(before: bool, harmless: bool) -> Refusal {
+    if before || harmless { return Refusal.new(.Busy, "The other server cannot be reached.") }
+    Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.")
+}
+
+/// Everything outside is the world, unless SCOPE_OUTSIDE says `nowhere`, and then nothing leaves, or names the door of a
+/// stand that pretends to be all of it, such as `http://127.0.0.1:40101`. A copy is started with one of these. What else
+/// the stand is, a mail server for programs that speak to one, may stand beside it and is nothing to us.
+priv fn reach_of(said: str) -> Reach fails { Refusal } {
+    if said.is_empty() { return .World }
+    if said == "nowhere" { return .Nowhere }
+    for one in said.split(" ") {
+        if one.starts_with("http://") || one.starts_with("https://") { return .Stand { web: std.text.trim_matches(one, "/") } }
     }
-    if stranger { std.Log.info("a stranger's server gave no whole answer", [.Str("why", why)]) } else { std.Log.error("a server outside gave no whole answer", [.Str("why", why), .Bool("unsure", !before && !harmless)]) }
-    if before || harmless { Refusal.new(.Busy, "The other server cannot be reached.") } else { Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.") }
+    fail Refusal.new(.Unset, "SCOPE_OUTSIDE is nowhere, or the address of a stand.")
 }

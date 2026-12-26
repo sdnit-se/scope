@@ -1,0 +1,121 @@
+/// Amazon's door for many letters at once, `SendBulkEmail`: one letter with places in it, the same pictures for all,
+/// and for each who gets it what stands in those places, some lines for the head and some marks. It says of each
+/// whether it took it.
+namespace stand
+
+/// As many as it takes in one go.
+priv const MOST_AT_ONCE: u64 = 50
+/// What stands in the places of one letter weighs so much at most.
+priv const MOST_IN_PLACES: u64 = 262_144
+
+/// Of a picture so much is kept in the letter that shows it.
+priv const MOST_KEPT: u64 = 2_000_000
+
+/// The letter with the places in it, and who sends it.
+priv struct Mould {
+    from: str, answers: Vec<str>, set: str, subject: str, page: str, plain: str, pictures: Vec<std.json.Value>,
+}
+
+pub fn World.takes_many(mut w: World, sent: std.json.Value, now: i64) -> Answer {
+    if !w.amazon.setup.many {
+        let who = "arn:aws:iam::${w.amazon.setup.account}:user/scope"
+        return letter_no(403, "AccessDeniedException", "User: $who is not authorized to perform: ses:SendBulkEmail")
+    }
+    let entries = all_in(sent, "BulkEmailEntries")
+    if entries.is_empty() || entries.len() > MOST_AT_ONCE {
+        return letter_no(400, "BadRequestException", "1 to $MOST_AT_ONCE letters go at once.")
+    }
+    let template = at_in(at_in(sent, "DefaultContent"), "Template")
+    let content = at_in(template, "TemplateContent")
+    let mould = Mould {
+        from: text_in(sent, "FromEmailAddress"), answers: texts_in(sent, "ReplyToAddresses"), set: text_in(
+            sent, "ConfigurationSetName"
+        ),
+        subject: text_in(content, "Subject"), page: text_in(content, "Html"), plain: text_in(content, "Text"),
+        pictures: all_in(template, "Attachments"),
+    }
+    json(200, object([("BulkEmailEntryResults", listed([w.takes_one(mould, one, now) for one in entries]))]))
+}
+
+/// One of them goes the way of every letter, as Amazon writes it from the mould.
+priv fn World.takes_one(mut w: World, mould: Mould, entry: std.json.Value, now: i64) -> std.json.Value {
+    let said = text_in(at_in(at_in(entry, "ReplacementEmailContent"), "ReplacementTemplate"), "ReplacementTemplateData")
+    let data: std.json.Value = std.json.decode(said) ?? return refused_one(
+        "INVALID_PARAMETER", "The template data is no JSON."
+    )
+    if said.len() > MOST_IN_PLACES {
+        return refused_one("INVALID_PARAMETER", "The template data is longer than $MOST_IN_PLACES.")
+    }
+    let to = texts_in(at_in(entry, "Destination"), "ToAddresses")
+    let raw = mould.letter(entry, data, to, now) ?? return refused_one(
+        "INVALID_PARAMETER", "Something in the template is not in the data."
+    )
+    let sender = people(mould.from)
+    let took = w.amazon_takes(
+        if sender.is_empty() { "" } else { sender[0].email.clone() }, to, std.bytes.of_str(raw), now
+    )
+    if (try took.strip_prefix("250 Ok ")) is .Ok(id) {
+        return object([("Status", text("SUCCESS")), ("MessageId", text(id))])
+    }
+    if took.starts_with("454") { return refused_one("ACCOUNT_THROTTLED", took[4..].clone()) }
+    refused_one(
+        if took.contains("Configuration Set") { "CONFIGURATION_SET_NOT_FOUND" } else { "MESSAGE_REJECTED" },
+        took[4..].clone()
+    )
+}
+
+priv fn refused_one(status: str, why: str) -> std.json.Value {
+    object([("Status", text(status)), ("Error", text(why))])
+}
+
+/// Nothing when a place in it has nothing to stand there.
+priv fn Mould.letter(m: Mould, entry: std.json.Value, data: std.json.Value, to: Vec<str>, now: i64) -> Option<str> {
+    let subject = "=?utf-8?B?${in_base64(filled(m.subject, data)?)}?="
+    let lines: Vec<str> = [
+        "From: ${m.from}", "To: ${std.text.join(to, ", ")}", "Subject: $subject", "Date: ${mail_date(now)}",
+    ]
+    if !m.answers.is_empty() { lines.push("Reply-To: ${std.text.join(m.answers, ", ")}") }
+    for one in all_in(entry, "ReplacementHeaders") { lines.push("${text_in(one, "Name")}: ${text_in(one, "Value")}") }
+    if !m.set.is_empty() { lines.push("X-SES-CONFIGURATION-SET: ${m.set}") }
+    let marks = ["${text_in(one, "Name")}=${text_in(one, "Value")}" for one in all_in(entry, "ReplacementTags")]
+    if !marks.is_empty() { lines.push("X-SES-MESSAGE-TAGS: ${std.text.join(marks, ", ")}") }
+    lines.push("MIME-Version: 1.0")
+    lines.push("Content-Type: multipart/related; boundary=\"_many\"\n")
+    for (kind, words) in [("plain", filled(m.plain, data)?), ("html", filled(m.page, data)?)] {
+        lines.push(
+            "--_many\nContent-Type: text/$kind; charset=utf-8\nContent-Transfer-Encoding: base64\n\n${in_base64(words)}"
+        )
+    }
+    for one in m.pictures {
+        let id = text_in(one, "ContentId")
+        lines.push("--_many\nContent-Type: ${text_in(one, "ContentType")}\nContent-Transfer-Encoding: base64")
+        lines.push("Content-ID: <$id>\nContent-Disposition: inline; filename=\"${text_in(one, "FileName")}\"\n")
+        // A large one is not kept with each of a thousand letters.
+        let bytes = text_in(one, "RawContent")
+        lines.push(if bytes.len() > MOST_KEPT { "${bytes.len()} letters of base64" } else { bytes })
+    }
+    lines.push("--_many--\n")
+    .Some(std.text.join(lines, "\n").replace("\n", "\r\n"))
+}
+
+/// Text with what stands in the data in place of each `{{name}}`.
+priv fn filled(words: str, data: std.json.Value) -> Option<str> {
+    let parts = words.split("{{")
+    let out = parts[0].clone()
+    for part in parts.slice(1, parts.len()) {
+        let two = part.split_once("}}") catch { NotFound => return .None }
+        let .Some(.Str(value)) = data.get_view(two.before) else { return .None }
+        out.push(value)
+        out.push(two.after)
+    }
+    .Some(out)
+}
+
+priv fn in_base64(words: str) -> str { std.enc.base64_str(words, .Standard) }
+
+priv fn at_in(value: std.json.Value, field: str) -> std.json.Value { value.get(field) ?? .Null }
+priv fn all_in(value: std.json.Value, field: str) -> Vec<std.json.Value> {
+    let (all, out): (std.json.Value, Vec<std.json.Value>) = (at_in(value, field), [])
+    for i in 0..all.len() { if all.at_view(i) is .Some(one) { out.push(one.to_owned()) } }
+    out
+}

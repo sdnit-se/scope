@@ -1,0 +1,158 @@
+/// The pictures in mail. What one is goes by its bytes, which lie where all files lie: they come and go outside, and
+/// the database knows how many there are.
+namespace scope.designer
+
+/// The operations on them, which the area names with its own.
+priv fn pictures(mut b: scope.Book) needs { scope.Records, scope.Outside } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] { b.right(role, "picture.add", "do") }
+    b.asks("picture.add", "Takes a picture for mail, in parts of a megabyte at most.",
+        begin_picture, lay_picture, keep_picture, open: .Granted, keeps: true, untried: "It takes a picture.")?
+    b.door("GET", "$PICTURES/{sha}", "picture.show")
+    b.reads("picture.show", "A picture in mail.", show_picture, open: .Inside)?
+}
+
+priv const LARGEST_PICTURE: u64 = 5_242_880
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AddPicture {
+    /// The SHA-256 of all of it, in hex.
+    pub sha: str,
+    /// Without one it is not offered to anybody else, as when it was cut out of another.
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    /// Which part this is, from 0, and how many there are.
+    pub part: u64,
+    pub parts: u64,
+    /// In base64.
+    pub data: str,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Added {
+    pub sha: str,
+    @std.Json(omit_empty) pub name: Option<str>,
+    /// Whether all of it has come.
+    pub whole: bool,
+}
+
+/// What is known of a picture when a part of it comes: its id, and where its parts wait for each other until then.
+@derive(std.Json)
+priv struct Begun { ask: AddPicture, id: scope.Id, waits: scope.Id, there: Option<There> }
+
+/// One that is here already, and what it is called.
+@derive(std.Json, scope.Row)
+priv struct There { name: Option<str> }
+
+/// What all of it is, once every part has come.
+@derive(std.Json)
+priv struct Laid { size: u64 = 0, type: str = "" }
+
+priv fn there(sha: str) -> Option<There> needs { scope.Records } fails { scope.Refusal } {
+    scope.known_one(sql"SELECT name FROM picture_all WHERE lower(sha) = $sha")?
+}
+
+priv fn begin_picture(ask: AddPicture) -> Begun needs { scope.Records } fails { scope.Refusal } {
+    if ask.sha.len() != 64 || !std.enc.is_lower_hex(ask.sha) {
+        fail scope.Refusal.on("sha", "That is no SHA-256 in hex.")
+    }
+    if ask.parts == 0 || ask.parts > 10 || ask.part >= ask.parts {
+        fail scope.Refusal.on("part", "A picture comes in one to ten parts.")
+    }
+    let begun = Begun { ask: ask.clone(), id: id_in(ask.sha, 0)?, waits: id_in(ask.sha, 32)?, there: there(ask.sha)? }
+    // Its bytes are here already, and need not go anywhere.
+    if begun.there.is_some() { begun.ask.data = "" }
+    begun
+}
+
+/// Nobody else makes pictures, so the id of one may be the beginning of its hash, by which older mail knows it too.
+priv fn id_in(sha: str, at: u64) -> scope.Id fails { scope.Refusal } {
+    let hex: view str = sha[at..at + 32]
+    let text = "${hex[..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+    scope.Id.parse(text) catch { _ => fail scope.Refusal.on("sha", "That is no SHA-256 in hex.") }
+}
+
+/// Lays a part down beside the others. When all are there they are looked at as one, and lie as every file does from
+/// then on.
+priv fn lay_picture(begun: Begun) -> Laid needs { scope.Outside } fails { scope.Refusal } {
+    if begun.there.is_some() { return Laid {} }
+    let bytes = std.enc.base64_decode_vec(begun.ask.data, .Standard) catch {
+        _ => fail scope.Refusal.on("data", "The picture is not in base64.")
+    }
+    scope.Outside.keep_part(begun.waits, begun.ask.part, bytes)?
+    let all: Vec<u8> = []
+    for n in 0..begun.ask.parts {
+        let part = if n == begun.ask.part { bytes.clone() } else {
+            // One that is not there yet comes later, and finds this one.
+            scope.Outside.part(begun.waits, n) catch {
+                e => { if e.code is .Unknown { return Laid {} }; fail e.clone() }
+            }
+        }
+        all.append_move(move part)
+    }
+    scope.Outside.drop_file(begun.waits)?
+    if all.len() > LARGEST_PICTURE { fail scope.Refusal.on("data", "A picture is 5 MB at most.") }
+    let type = kind_of_picture(all) ?? fail scope.Refusal.on(
+        "data", "Only PNG and JPEG pictures are shown by all mail programs."
+    )
+    if std.enc.hex_str(std.crypto.sha256(all)) != begun.ask.sha {
+        fail scope.Refusal.on("data", "The picture did not come whole. Try again.")
+    }
+    let (size, n, from): (u64, u64, u64) = (all.len(), 0, 0)
+    while from < size {
+        let to = std.num.min(from + scope.PART_OF_FILE, size)
+        scope.Outside.keep_part(begun.id, n, all.slice(from, to))?
+        n += 1
+        from = to
+    }
+    Laid { size, type }
+}
+
+priv fn keep_picture(begun: Begun, laid: Laid) -> Added needs { scope.Records } fails { scope.Refusal } {
+    let (sha, said) = (begun.ask.sha.clone(), (begun.ask.name ?? "").trim().clone())
+    let name: Option<str> = if said.is_empty() { .None } else { .Some(scope.shortly(said)) }
+    scope.Records.acting("picture")?
+    // Somebody else may have brought the same one meanwhile.
+    if there(sha)? is .Some(one) {
+        if one.name.is_some() { return Added { sha, name: one.name.clone(), whole: true } }
+        let _ = scope.Records.put([scope.Change.to("picture", begun.id, [scope.to("name", name)])])?
+        return Added { sha, name, whole: true }
+    }
+    if laid.size == 0 { return Added { sha, name, whole: false } }
+    let set: Vec<(str, std.json.Value)> = [
+        scope.to("sha", sha), scope.to("name", name), scope.to("type", laid.type), scope.to("size", laid.size),
+    ]
+    let _ = scope.Records.put([scope.Change.make("picture", begun.id, set)])?
+    Added { sha, name, whole: true }
+}
+
+/// By its first bytes. Outlook on Windows shows no WebP, so the designer makes a PNG or a JPEG of one before it is sent
+/// here.
+priv fn kind_of_picture(bytes: [u8]) -> Option<str> {
+    let start = std.enc.hex_str(bytes[..std.num.min(bytes.len(), 8)])
+    if start == "89504e470d0a1a0a" {
+        .Some("image/png")
+    } else if start.starts_with("ffd8ff") {
+        .Some("image/jpeg")
+    } else {
+        .None
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Shown { id: scope.Id, type: str, size: u64 }
+
+/// Anybody may see it, since whoever gets a mail may.
+priv fn show_picture(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Shown> = scope.known_one(sql"""
+        SELECT id, type, size FROM picture WHERE lower(sha) = ${visit.names[0].lower()} AND size IS NOT NULL
+        """)?
+    let .Some(one) = found else {
+        return scope.Page { status: 404, kind: "text/plain", content: "There is no such picture." }
+    }
+    let head: Vec<scope.Header> = [
+        scope.Header { name: "cache-control", value: "public, max-age=31536000, immutable" },
+        scope.Header { name: "x-content-type-options", value: "nosniff" },
+        scope.Header { name: "x-scope-pours", value: "${one.id} 0 ${one.size}" },
+    ]
+    scope.Page { status: 200, kind: one.type.clone(), head }
+}

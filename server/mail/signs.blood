@@ -1,0 +1,143 @@
+/// The letters that mail is written with. Nearly all of it is UTF-8 by now, and whoever writes from an older program
+/// says which set of 256 signs they use. The first half of each is the same in all of them.
+namespace scope.mail
+
+/// Text in the letters it was written with. Whatever says it is something else and can be read as UTF-8 is UTF-8, as
+/// what Gmail gives is. The character that says nothing is left out, since many programs take it for the end of a text.
+priv fn words_from(bytes: [u8], letters: str) -> str {
+    let name = letters.trim().lower()
+    let text = if is_foreign(bytes, name) { without_theirs(bytes, name) } else {
+        let is_utf8 = std.bytes.is_valid_utf8(bytes) || name is "utf-8" | "utf8"
+        if is_utf8 { std.text.from_utf8_lossy(bytes) } else { in_set(bytes, name) ?? std.text.from_windows_1252(bytes) }
+    }
+    // Two others turn what follows round: a file `x[202E]fdp.exe` would be shown as `xexe.pdf`, and an address after a
+    // name as another.
+    text.replace("\0", "").replace("\u{202d}", "").replace("\u{202e}", "")
+}
+
+/// Text in one of the sets below, or nothing when it is in another.
+priv fn in_set(bytes: [u8], name: str) -> Option<str> {
+    let at = SETS.find_index({ one => one.0.split(" ").contains(name) })?
+    let (signs, out) = ([c for c in "${SETS[at].1}${SETS[at].2}".chars()], "")
+    let first = 256 - signs.len()
+    for c in bytes {
+        let n = c.to_u64()
+        out.push(if n < first { std.text.from_windows_1252([c]) } else { std.text.from_scalar(signs[n - first]) })
+    }
+    .Some(out)
+}
+
+/// Sets of other alphabets, most of them with many thousand signs, which nobody reads here. The first take one byte for
+/// each sign, and the others two.
+priv const ONE_BYTE: Vec<str> = ["windows-874", "tis-620", "windows-1255", "iso-8859-8", "windows-1256", "iso-8859-6"]
+priv const TWO_BYTES: Vec<str> = [
+    "gb2312", "gbk", "gb18030", "hz-gb-2312", "big5", "big5-hkscs", "shift_jis", "x-sjis", "iso-2022-jp", "euc-jp",
+    "euc-kr", "ks_c_5601-1987", "iso-2022-kr",
+]
+/// Some of them go over to their own signs with this, and look plain otherwise.
+priv const ESCAPE: u8 = 27
+
+/// Whether nobody can read it here. What Gmail gives is UTF-8, whatever it says that it is.
+priv fn is_foreign(bytes: [u8], name: str) -> bool {
+    if !ONE_BYTE.contains(name) && !TWO_BYTES.contains(name) { return false }
+    bytes.any({ c => c == ESCAPE }) || !std.bytes.is_valid_utf8(bytes)
+}
+
+/// Only what is plain in such a text, as a name on the web or a number is, with a mark for all the rest.
+priv fn without_theirs(bytes: [u8], name: str) -> str {
+    let (out, wide, theirs, before, at) = (std.bytes.Bytes.new(), TWO_BYTES.contains(name), false, false, 0u64)
+    while at < bytes.len() {
+        let c = bytes[at]
+        // `ESC $ B` goes over to their signs, and `ESC ( B` comes back.
+        if c == ESCAPE { theirs = at + 1 < bytes.len() && bytes[at + 1] == '$' }
+        let left_out = theirs || c == ESCAPE || c >= 128
+        if !left_out { out.push_byte(c) } else if !before { out.push_str("…") }
+        before = left_out
+        at += if c == ESCAPE { 3 } else if wide && c >= 128 { 2 } else { 1 }
+    }
+    out.into_str_lossy()
+}
+
+/// The names of each set, and its signs from 160 or from 128 up to 255.
+priv const SETS: [(str, str, str); 16] = [
+    (
+        "iso-8859-2 latin2 l2 iso_8859-2",
+        "\u{a0}Ą˘Ł¤ĽŚ§¨ŠŞŤŹ\u{ad}ŽŻ°ą˛ł´ľśˇ¸šşťź˝žż",
+        "ŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+    ),
+    (
+        "iso-8859-5 cyrillic",
+        "\u{a0}ЁЂЃЄЅІЇЈЉЊЋЌ\u{ad}ЎЏАБВГДЕЖЗИЙКЛМНОП",
+        "РСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя№ёђѓєѕіїјљњћќ§ўџ",
+    ),
+    (
+        "iso-8859-7 greek",
+        "\u{a0}‘’£€₯¦§¨©ͺ«¬\u{ad}�―°±²³΄΅Ά·ΈΉΊ»Ό½ΎΏ",
+        "ΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ�ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ�",
+    ),
+    (
+        "iso-8859-9 latin5",
+        "\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿",
+        "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ",
+    ),
+    (
+        "iso-8859-13",
+        "\u{a0}”¢£¤„¦§Ø©Ŗ«¬\u{ad}®Æ°±²³“µ¶·ø¹ŗ»¼½¾æ",
+        "ĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž’",
+    ),
+    (
+        "iso-8859-15 latin9 latin-9",
+        "\u{a0}¡¢£€¥Š§š©ª«¬\u{ad}®¯°±²³Žµ¶·ž¹º»ŒœŸ¿",
+        "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+    ),
+    (
+        "windows-1250 cp1250",
+        "€�‚�„…†‡�‰Š‹ŚŤŽŹ�‘’“”•–—�™š›śťžź\u{a0}ˇ˘Ł¤Ą¦§¨©Ş«¬\u{ad}®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľż",
+        "ŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+    ),
+    (
+        "windows-1251 cp1251",
+        "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—�™љ›њќћџ\u{a0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{ad}®Ї°±Ііґµ¶·ё№є»јЅѕї",
+        "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя",
+    ),
+    (
+        "windows-1253 cp1253",
+        "€�‚ƒ„…†‡�‰�‹�����‘’“”•–—�™�›����\u{a0}΅Ά£¤¥¦§¨©�«¬\u{ad}®―°±²³΄µ¶·ΈΉΊ»Ό½ΎΏ",
+        "ΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ�ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ�",
+    ),
+    (
+        "windows-1254 cp1254",
+        "€�‚ƒ„…†‡ˆ‰Š‹Œ����‘’“”•–—˜™š›œ��Ÿ\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿",
+        "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ",
+    ),
+    (
+        "windows-1257 cp1257",
+        "€�‚�„…†‡�‰�‹�¨ˇ¸�‘’“”•–—�™�›�¯˛�\u{a0}�¢£¤�¦§Ø©Ŗ«¬\u{ad}®Æ°±²³´µ¶·ø¹ŗ»¼½¾æ",
+        "ĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž˙",
+    ),
+    (
+        "koi8-r koi8-u",
+        "─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥\u{a0}⌡°²·÷═║╒ёє╔ії╗╘╙╚╛ґ╝╞╟╠╡ЁЄ╣ІЇ╦╧╨╩╪Ґ╬©",
+        "юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+    ),
+    (
+        "macintosh mac x-mac-roman",
+        "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø",
+        "¿¡¬√ƒ≈∆«»…\u{a0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{f8ff}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ",
+    ),
+    (
+        "cp437 ibm437",
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐",
+        "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}",
+    ),
+    (
+        "cp850 ibm850 cp858",
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐",
+        "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{ad}±‗¾¶§÷¸°¨·¹³²■\u{a0}",
+    ),
+    (
+        "cp865 ibm865",
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø₧ƒáíóúñÑªº¿⌐¬½¼¡«¤░▒▓│┤╡╢╖╕╣║╗╝╜╛┐",
+        "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}",
+    ),
+]

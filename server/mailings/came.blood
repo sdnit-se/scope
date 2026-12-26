@@ -1,0 +1,195 @@
+/// What a mailing came to. Its figures stand in one row, and each letter that leaves, each report and each no adds
+/// itself to them, so nobody ever reads a thousand copies to say how many of them arrived. Whoever is erased, or says
+/// no to being measured, takes nothing from them: a number says of nobody who they were.
+namespace scope.mailings
+
+priv fn figures(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    let numbers: Vec<str> = ["gone", "delivered", "bounced", "complained", "left", "measured", "opened", "clicked"]
+    let columns = std.text.join(["\"$one\" INTEGER" for one in numbers], ", ")
+    // `state` stands there for one that an older program sent.
+    b.works_out("mailing_result", "state TEXT, $columns, links TEXT", "What each mailing came to")
+    b.more("mailing")
+    figure(mut b, "gone", "Sent", "letter.*")
+    figure(mut b, "delivered", "Delivered", "letter.*")
+    figure(mut b, "bounced", "Bounced", "report.*")
+    figure(mut b, "complained", "Complaints", "report.*")
+    figure(mut b, "left", "Said no afterwards", "consent.*")
+    b.rule("a-mailing-is-counted", ["letter", "report", "consent"], ["sent_at", "what", "said"], counted)?
+}
+
+priv fn figure(mut b: scope.Book, name: str, words: str, reads: str) {
+    b.field(name, words, .Number, formula: "coalesce(${result(name)}, 0)", reads: "mailed.* $reads")
+}
+
+/// A figure of the mailing `t`, in SQL. There is none of being measured until somebody is.
+pub fn result(name: str) -> str { "(SELECT x.\"$name\" FROM mailing_result x WHERE x.id = t.id)" }
+
+/// What is to be added to the figures of a mailing.
+pub struct More {
+    pub mailing: i64,
+    pub gone: i64 = 0, pub delivered: i64 = 0, pub bounced: i64 = 0, pub complained: i64 = 0, pub left: i64 = 0,
+    pub measured: i64 = 0, pub opened: i64 = 0, pub clicked: i64 = 0,
+    pub links: Vec<Linked> = [],
+}
+
+/// A link in a mailing, and how many people have used it.
+@derive(std.Json)
+pub struct Linked { pub link: str, pub people: i64 }
+
+@derive(std.Json, scope.Row)
+priv struct Result {
+    id: i64, state: Option<str> = .None, gone: Option<i64> = .None, delivered: Option<i64> = .None,
+    bounced: Option<i64> = .None, complained: Option<i64> = .None, left: Option<i64> = .None,
+    measured: Option<i64> = .None, opened: Option<i64> = .None, clicked: Option<i64> = .None,
+    links: Option<Vec<Linked>> = .None,
+}
+
+/// Adds all of these.
+pub fn adds(news: Vec<More>) needs { scope.Records } fails { scope.Refusal } {
+    let sums: Vec<Result> = []
+    for mailing in once_of([one.mailing for one in news]) {
+        let found: Option<Result> = scope.known_one(sql"SELECT * FROM mailing_result WHERE id = ${sql.int(mailing)}")?
+        let sum = found ?? Result { id: mailing }
+        for one in news { if one.mailing == mailing { sum = sum.with(one) } }
+        sums.push(sum)
+    }
+    scope.keep("mailing_result", sums)?
+}
+
+priv fn once_of(all: Vec<i64>) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for one in all { if !out.contains(one) { out.push(one) } }
+    out
+}
+
+priv fn Result.with(r: Result, more: More) -> Result {
+    let measured = r.measured.is_some() || more.measured != 0
+    Result {
+        gone: plus(r.gone, more.gone), delivered: plus(r.delivered, more.delivered),
+        bounced: plus(r.bounced, more.bounced),
+        complained: plus(r.complained, more.complained), left: plus(r.left, more.left),
+        measured: if measured { plus(r.measured, more.measured) } else { .None },
+        opened: if measured { plus(r.opened, more.opened) } else { .None },
+        clicked: if measured { plus(r.clicked, more.clicked) } else { .None },
+        links: if measured { .Some(linked(r.links ?? [], more.links)) } else { .None }, ..r.clone()
+    }
+}
+
+priv fn plus(sum: Option<i64>, more: i64) -> Option<i64> { .Some((sum ?? 0) + more) }
+
+/// Those that most have used come first.
+priv fn linked(sum: Vec<Linked>, more: Vec<Linked>) -> Vec<Linked> {
+    let out = sum.clone()
+    for one in more {
+        if out.find_index({ it => it.link == one.link }) is .Some(i) {
+            out[i].people += one.people
+        } else {
+            out.push(one.clone())
+        }
+    }
+    out.retain({ one => one.people > 0 })
+    out.sort_by { a, b => if a.people == b.people { a.link.cmp(b.link) } else { b.people.cmp(a.people) } }
+    out
+}
+
+// ── What adds itself ──
+
+priv fn counted(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let (letters, reports, nos): (Vec<scope.Id>, Vec<scope.Id>, Vec<scope.Id>) = ([], [], [])
+    for one in lines {
+        match one.kind {
+            "letter" => if one.before("sent_at").is_empty() && !one.value("sent_at").is_empty() {
+                letters.push(one.record)
+            },
+            "report" => if one.is_new() { reports.push(one.record) },
+            _ => if one.is_new() && one.value("said") == "no" && one.value("about") == "newsletters" {
+                nos.push(one.record)
+            },
+        }
+    }
+    let news = gone(letters)?
+    news.append_move(reported(reports)?)
+    news.append_move(left_after(nos)?)
+    adds(news)?
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Many { mailing: i64, count: i64 }
+
+priv fn gone(letters: Vec<scope.Id>) -> Vec<More> needs { scope.Records } fails { scope.Refusal } {
+    if letters.is_empty() { return [] }
+    let asks = sql"SELECT mailing, count(*) AS count FROM mailed_all WHERE letter IN ${scope.these(letters)} GROUP BY 1"
+    [More { mailing: one.mailing, gone: one.count } for one in scope.known<Many>(asks)?]
+}
+
+/// What Amazon has said of a letter that did not arrive.
+@derive(std.Json)
+priv struct Said { what: str, words: Option<str> }
+
+@derive(std.Json, scope.Row)
+priv struct Reported { mailing: i64, what: str, words: Option<str>, arrived: bool, before: Vec<Said> }
+
+/// A letter is counted once, however often the same is said of it.
+priv fn reported(reports: Vec<scope.Id>) -> Vec<More> needs { scope.Records } fails { scope.Refusal } {
+    if reports.is_empty() { return [] }
+    let all: Vec<Reported> = scope.known(sql"""
+        SELECT c.mailing, r.what, r.words, EXISTS (SELECT 1 FROM letter_delivered d WHERE d.id = r.letter) AS arrived,
+          (SELECT json_group_array(json_object('what', o.what, 'words', o.words)) FROM report_all o
+            WHERE o.letter = r.letter AND o.id < r.id) AS before
+        FROM report_all r JOIN mailed_all c ON c.letter = r.letter WHERE r.id IN ${scope.these(reports)}
+        """)?
+    let out: Vec<More> = []
+    for one in all {
+        let now = one.before.clone()
+        now.push(Said { what: one.what.clone(), words: one.words.clone() })
+        out.push(More {
+            mailing: one.mailing, bounced: turned(bounced(one.before, one.arrived), bounced(now, one.arrived)),
+            complained: turned(complained(one.before), complained(now)),
+        })
+    }
+    out
+}
+
+@derive(std.Json, scope.Row)
+priv struct Arrived { mailing: i64, said: Vec<Said> }
+
+/// Adds that a letter has arrived. Whoever hears that says so here, once for each letter.
+pub fn arrived(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Arrived> = scope.known_one(sql"""
+        SELECT c.mailing, (SELECT json_group_array(json_object('what', o.what, 'words', o.words)) FROM report_all o
+          WHERE o.letter = c.letter) AS said
+        FROM mailed_all c WHERE c.letter = $letter
+        """)?
+    let .Some(one) = found else { return }
+    let bounced = turned(bounced(one.said, false), bounced(one.said, true))
+    adds([More { mailing: one.mailing, delivered: 1, bounced }])?
+}
+
+/// What is added to a figure by something that counted in it before, or not, and does now, or not.
+pub fn turned(before: bool, now: bool) -> i64 { if before == now { 0 } else if now { 1 } else { -1 } }
+
+priv fn complained(all: Vec<Said>) -> bool { all.any({ one => one.what == "complained" }) }
+
+/// Whether it did not arrive. Amazon takes the answer of somebody who is away for a bounce that it cannot make out, and
+/// when the letter has arrived too, it is none.
+priv fn bounced(all: Vec<Said>, arrived: bool) -> bool {
+    all.any({ one =>
+        let words = one.words ?? ""
+        let away = arrived && (words.starts_with("General") || words.starts_with("Undetermined"))
+        one.what == "bounced" || (one.what is "passing" | "unclear") && !away
+    })
+}
+
+/// A no belongs to the last mailing that had gone to that address before it, and is counted there once.
+priv fn left_after(nos: Vec<scope.Id>) -> Vec<More> needs { scope.Records } fails { scope.Refusal } {
+    if nos.is_empty() { return [] }
+    let all: Vec<Many> = scope.known(sql"""
+        SELECT c.mailing, 1 AS count FROM consent_all n JOIN mailed_all c ON c.id = (SELECT m.id FROM mailed_all m
+            JOIN letter_all l ON l.id = m.letter WHERE m.address = n.address AND l.sent_at <= n.happened
+            ORDER BY l.sent_at DESC LIMIT 1)
+          JOIN letter_all l ON l.id = c.letter
+        WHERE n.id IN ${scope.these(nos)} AND NOT EXISTS (SELECT 1 FROM consent_all o WHERE o.address = n.address
+          AND o.about = 'newsletters' AND o.said = 'no' AND o.id < n.id AND o.happened >= l.sent_at)
+        """)?
+    [More { mailing: one.mailing, left: one.count } for one in all]
+}

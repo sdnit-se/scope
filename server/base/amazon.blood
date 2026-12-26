@@ -1,0 +1,140 @@
+/// Amazon over the web: every question signed the way that it wants it, Signature Version 4, and letters handed over
+/// without a mail server's line, which is all there is where a program has no sockets of its own.
+namespace scope
+
+/// What signs, and when that is, as `20261224T053000Z`. Amazon takes no signature that is five minutes old.
+pub struct AmazonKey { pub id: str, pub secret: str, pub stamp: str }
+
+/// The question with a signature over all of it. Its address is `https://PLACE.ZONE.amazonaws.com/…` without anything
+/// after a `?`. `service` is what Amazon calls it when it signs, such as `sqs`.
+pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask fails { Refusal } {
+    let zone = amazon.zone_of(ask.url) ?? ""
+    let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
+    let by = amazon.Key { id: key.id.clone(), secret: key.secret.clone(), stamp: key.stamp.clone() }
+    let lines = amazon.signed(http.method_name(ask.method), ask.url, head, ask.body, zone, service, by) ?? []
+    if zone.is_empty() || lines.is_empty() || !ask.url.starts_with("https:") { fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.") }
+    Ask { head: [Header { name: one.0.clone(), value: one.1.clone() } for one in lines], ..ask }
+}
+
+/// As much as is kept of what a mail server says. Amazon names the address that it does not like at the end of two
+/// hundred letters.
+pub const SERVERS_WORDS: u64 = 500
+
+/// Where Amazon takes letters, and the id of the key that opens it: `https://KEY@email.eu-north-1.amazonaws.com`.
+/// Nothing when it is written in any other way.
+priv struct LettersDoor { place: str, key: str }
+
+priv fn letters_door(server: str) -> Option<LettersDoor> {
+    let two = (try server.trim().strip_prefix("https://")).ok()?.split_once("@") catch { NotFound => return .None }
+    let place = std.text.trim_matches(two.after, "/")
+    if !place.starts_with("email.") || !place.ends_with(".amazonaws.com") || two.before.is_empty() { return .None }
+    .Some(LettersDoor { place, key: unescaped(two.before)? })
+}
+
+/// Whether letters can go there.
+pub fn takes_letters(server: str) -> bool { letters_door(server).is_some() }
+
+/// A letter as it is written into the question that hands it to Amazon: in base64, and with the ends of lines that mail
+/// has. So one with large files lies here once, in a program that has 64 MB for it four times over.
+pub struct RawLetter { priv out: std.bytes.Bytes, priv line: std.bytes.Bytes }
+
+/// Begins a letter of about so many bytes. The set and the marks of it stand in its own head, and Amazon reads them there.
+pub fn RawLetter.begun(from: str, to: Vec<str>, weight: u64) -> RawLetter {
+    let addressed = "\"Destination\":{\"ToAddresses\":${std.json.encode(to)}}"
+    let about = "{\"FromEmailAddress\":${std.json.encode(from)},$addressed,\"Content\":{\"Raw\":{\"Data\":\""
+    let out = std.bytes.Bytes.with_capacity(about.len() + weight * 4 / 3 + 1_024)
+    out.push_str(about)
+    RawLetter { out, line: std.bytes.Bytes.with_capacity(PACKED_AT_ONCE + 4) }
+}
+
+/// So many bytes are packed in one go. They can be divided by three, or the end would be marked in the middle.
+priv const PACKED_AT_ONCE: u64 = 49_152
+
+pub fn RawLetter.push_str(mut w: RawLetter, text: str) { for c in std.bytes.of_str(text) { w.push_byte(c) } }
+
+pub fn RawLetter.push_byte(mut w: RawLetter, c: u8) {
+    if c == '\r' { return }
+    if c == '\n' { w.adds('\r') }
+    w.adds(c)
+}
+
+priv fn RawLetter.adds(mut w: RawLetter, c: u8) {
+    w.line.push_byte(c)
+    if w.line.len() == PACKED_AT_ONCE { w.packs() }
+}
+
+priv fn RawLetter.packs(mut w: RawLetter) {
+    w.out.push_str(std.enc.base64_str(w.line, .Standard))
+    w.line.clear()
+}
+
+priv fn RawLetter.whole(move w: RawLetter) -> Vec<u8> {
+    w.packs()
+    w.out.push_str("\"}}}")
+    std.bytes.Bytes.into_vec(move w.out)
+}
+
+/// Hands a letter to Amazon. Gives what was said when it was taken, which is `250 Ok` and the id that Amazon gave it.
+pub fn hand_letter(server: str, password: str, stamp: str, move letter: RawLetter) -> str
+    needs { Outside } fails { Refusal }
+{
+    let got = asked_of_amazon(server, password, stamp, "outbound-emails", RawLetter.whole(move letter))?
+    if !got.good() { fail refused_letter(got) }
+    let taken: Taken = std.json.decode_bytes(got.body) catch { _ => fail Refusal.new(.Unsure, SAID_ELSE) }
+    "250 Ok ${taken.message_id}"
+}
+
+priv const SAID_ELSE: str = "Amazon said something else than whether it took the letter."
+
+/// Asks Amazon's door for letters something, signed with the key that stands in the address of it.
+priv fn asked_of_amazon(server: str, password: str, stamp: str, what: str, move body: Vec<u8>) -> Got
+    needs { Outside } fails { Refusal }
+{
+    let how = "Letters leave through Amazon: https://KEY@email.eu-north-1.amazonaws.com."
+    let door = letters_door(server) ?? fail Refusal.new(.Unset, how)
+    let place = "https://${door.place}/v2/email/$what"
+    let ask = Ask { seconds: 60, ..Ask.post(place, "application/json", move body) }
+    let key = AmazonKey { id: door.key, secret: password.clone(), stamp: stamp.clone() }
+    Outside.web(signed(move ask, "ses", key)?)?
+}
+
+/// What Amazon says of one of many letters: the id that it gave it, or why it did not take it.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+pub struct Handed { pub status: str = "", pub message_id: str = "", pub error: str = "" }
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct AllHanded { bulk_email_entry_results: Vec<Handed> }
+
+/// Hands over many letters at once, as `SendBulkEmail` takes them, and gives what was said of each in their order.
+/// Nothing for a key that may only send one at a time.
+pub fn hand_many(server: str, password: str, stamp: str, move body: Vec<u8>) -> Option<Vec<Handed>>
+    needs { Outside } fails { Refusal }
+{
+    let got = asked_of_amazon(server, password, stamp, "outbound-bulk-emails", move body)?
+    if got.status == 403 && kind_of_no(got) == "AccessDeniedException" { return .None }
+    if !got.good() { fail refused_letter(got) }
+    let all: AllHanded = std.json.decode_bytes(got.body) catch { _ => fail Refusal.new(.Unsure, SAID_ELSE) }
+    .Some(all.bulk_email_entry_results.clone())
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Taken { message_id: str }
+
+priv fn kind_of_no(got: Got) -> str { (got.header("x-amzn-errortype") ?? "").split(":")[0].clone() }
+
+/// Only what is wrong with the letter itself is a no for good. When Amazon broke while it had the letter nobody knows.
+priv fn refused_letter(got: Got) -> Refusal {
+    let kind = kind_of_no(got)
+    let said = "Amazon said no: ${shortly("$kind ${std.text.from_utf8_lossy(got.body)}".trim(), SERVERS_WORDS)}"
+    if kind is "LimitExceededException" | "SendingPausedException" | "AccountSuspendedException"
+        || got.status is 429 | 503 {
+        return Refusal.new(.Busy, said)
+    }
+    if got.status is 401 | 403 {
+        return Refusal.new(if kind == "AccessDeniedException" { .Invalid } else { .Unset }, said)
+    }
+    Refusal.new(if got.status >= 500 { .Unsure } else { .Invalid }, said)
+}

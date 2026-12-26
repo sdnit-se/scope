@@ -63,7 +63,7 @@ async function hurries(who: string, answer: number, beside: boolean, grown = fal
     if (JSON.stringify(is) === JSON.stringify(meant)) return void held++
     lost++; console.log(`${who}, ${answer} ms, ${beside ? "beside" : "on a page"}: ${what}\n   stored ${JSON.stringify(is)}\n   meant  ${JSON.stringify(meant)}`)
   }
-  const plain = (value: any) => value?.name ?? value?.amount ?? value ?? null
+  const plain = (value: any) => value?.name ?? value?.amount ?? (/^\d{4}-\d\d-\d\dT/.test(value) ? new Date(value).toISOString() : value ?? null)
   const stored = (row: Meant, meant: Meant) => Object.fromEntries(Object.keys(meant).map((field) => [field, plain(row[field])]))
   const inDeals = async (field: string, ids: string[]) => { const { rows } = await act("find", { kind: "deal", fields: [field], where: { field: "id", is: ids } }); return ids.map((id) => plain(rows.find((one: Meant) => one.id === id)?.[field])) }
   /** What they made last has to be this. */
@@ -87,7 +87,7 @@ async function hurries(who: string, answer: number, beside: boolean, grown = fal
   // G and C one after the other lead to the companies, but not in a sentence.
   await tries("a note", async () => { await make("notes"); await type("Möte"); await keys("Enter"); await type("Gick bra. gc De vill ha tre."); await ends(); await made("note", { title: "Möte", body: "Gick bra. gc De vill ha tre." }) })
   await tries("a task", async () => { await make("tasks"); await type("Ring"); await keys("Enter"); await type("Glöm inte c"); await keys("ArrowLeft"); await type("g"); await ends(); await made("task", { title: "Ring", body: "Glöm inte gc" }) })
-  await tries("a task with a time", async () => { await make("tasks"); await type("Skicka avtal"); await keys("Tab"); if (grown) { await type("Med bilaga"); await keys("Tab") } await type("2027-02-01 14:00"); await keys(done); await made("task", { title: "Skicka avtal", due: "2027-02-01T13:00:00+00:00" }) })
+  await tries("a task with a time", async () => { await make("tasks"); await type("Skicka avtal"); await keys("Tab"); if (grown) { await type("Med bilaga"); await keys("Tab") } await type("2027-02-01 14:00"); await keys(done); await made("task", { title: "Skicka avtal", due: "2027-02-01T13:00:00.000Z" }) })
   if (grown) {
     // With Enter after a name, also after a company, which leads to its own page. After an address or a number it asks for one more.
     await tries("a contact with Enter", async () => {

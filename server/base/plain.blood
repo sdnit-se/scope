@@ -1,0 +1,176 @@
+/// Words as search keeps them, as somebody means them and as they are heard. None of it asks anybody.
+namespace scope
+
+/// The letters of the Latin blocks without what is set on them, one for each number from the first on. A large one stands for `SEVERAL`, and `.` for what
+/// is no such letter.
+priv const LETTERS: [(u32, str); 7] = [
+    (0xaa, "a.......23.u...1o.....aaaaaaaceeeeiiiidnooooo.ouuuuyABaaaaaaaceeeeiiiidnooooo.ouuuuyAyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiCCjjkkkllllllllllnnnnnnnnnooooooDDrrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzsbbbb..occdddddeaeffggEiikkllmnnoooFFppr..s.ttttuuuvyyzzz..z....w....GGGHHHIIIaaiioouuuuuuuuuueaaaaaaggggkkoooozzjGGGggEwnnaaaaooaaaaeeeeiiiioooorrrruuuussttyyhhndJJzzaaeeooooooooyylntjKLaccltsz..buveejjqqrryyaaabocddeaaeeeejggggohhhiiilll.mmmnnnoDofrrrrrrrrrssjssttuuvvwyyzzzz...c.b.ghjklq..G.GM.......hhhhjrrrrwy"),
+    (0x1d00, "aaabcddeeijklmnoooooDJooprrtuu..vwzz........aab.deeghijklmn.oJprtuwaaaabdeaeeg.kmnooooptuumv......iruv.....Nbdfmnprrstzg.gAiipuubdfgklmnprssvxzaadeeeaiosuzaccdefjghiiiijlllmmnnnofsst.uuvvzzzz."),
+    (0x1e00, "aabbbbbbccddddddddddeeeeeeeeeeffgghhhhhhhhhhiiiikkkkkkllllllllmmmmmmnnnnnnnnoooooooopppprrrrrrrrssssssssssttttttttuuuuuuuuuuvvvvwwwwwwwwwwxxxxyyzzzzzzhtwyasssBdaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeiiiioooooooooooooooooooooooouuuuuuuuuuuuuuyyyyyyyyUUvvyy"),
+    (0x2070, "0i..456789.....n0123456789......aeoxahklmnpst"),
+    (0x2c60, "lllprathhkkzzamaavwwvhhferoejvsz"),
+    (0xfb00, "OPQRSTT"),
+    (0xff10, "0123456789.......abcdefghijklmnopqrstuvwxyz......abcdefghijklmnopqrstuvwxyz"),
+]
+priv const SEVERAL: [str; 21] = ["th", "ss", "ij", "oe", "hv", "oi", "dz", "lj", "nj", "ou", "db", "qp", "ts", "ue", "ff", "fi", "fl", "ffi", "ffl", "st", "ll"]
+
+/// Small letters without accents, with a space before each word and one after the last. Letters that somebody without the keys for them writes otherwise are
+/// written so: `Þór Großmann` is ` thor grossmann `.
+pub fn plain(text: str) -> str {
+    let out = std.text.Builder.with_capacity(text.len() + 2)
+    let from: [u8] = text
+    let (at, apart): (u64, bool) = (0, true)
+    while at < from.len() {
+        let byte = from[at]
+        if byte < 128 {
+            at += 1
+            if !std.text.is_ascii_alnum(byte) { apart = true; continue }
+            if apart { out.push_byte(' '); apart = false }
+            // Which makes a large letter small, and leaves a small one and a digit as they are.
+            out.push_byte(byte | 32)
+            continue
+        }
+        let one = text.decode_char(at)
+        at += one.len
+        let c: u32 = one.c
+        // What stands on the letter before it, and what nobody sees: where a word may be divided, or may not.
+        if c >= 0x300 && c <= 0x36f || c == 0xad || c >= 0x200b && c <= 0x200d || c == 0x2060 || c == 0xfeff { continue }
+        let letter = letter_of(c)
+        let small: u32 = if letter == 0 { without_accent(std.text.lower_char(one.c)) } else { letter.to_u32() }
+        if letter == 0 && (c < 0x100 || c >= 0x2b9 && c <= 0x2ff || !std.text.is_alphanumeric(std.text.Char(small))) { apart = true; continue }
+        if apart { out.push_byte(' '); apart = false }
+        if letter >= 'A' && letter <= 'Z' { out.push_str(SEVERAL[(letter - 'A').to_u64()]) } else { let _ = out.push_scalar(small) }
+    }
+    if !out.is_empty() { out.push_byte(' ') }
+    out.finish()
+}
+
+/// Its letter in `LETTERS`, or 0. Those that people paste to have a name in bold are the alphabet again and again.
+priv fn letter_of(c: u32) -> u8 {
+    for (first, letters) in LETTERS { if c >= first && c < first + letters.len().to_u32() { let letter = letters.byte((c - first).to_u64()); return if letter == '.' { 0 } else { letter } } }
+    if c >= 0x1d400 && c < 0x1d6a4 { 'a' + ((c - 0x1d400) % 26).to_u8() } else if c >= 0x1d7ce && c < 0x1d800 { '0' + ((c - 0x1d7ce) % 10).to_u8() } else { 0 }
+}
+
+/// Greek and Russian letters, small ones.
+priv fn without_accent(c: u32) -> u32 {
+    match c {
+        0x3ac => 0x3b1, 0x3ad => 0x3b5, 0x3ae => 0x3b7, 0x3af | 0x3ca | 0x390 => 0x3b9, 0x3cc => 0x3bf, 0x3cd | 0x3cb | 0x3b0 => 0x3c5, 0x3ce => 0x3c9, 0x3c2 => 0x3c3,
+        0x439 | 0x45d => 0x438, 0x450 | 0x451 => 0x435, 0x453 => 0x433, 0x457 => 0x456, 0x45c => 0x43a, 0x45e => 0x443,
+        _ => c,
+    }
+}
+
+/// One thing that somebody looks for, in all the forms that may be meant by it, each a word of `plain`. Any of them is enough. Or else all of `apart` are there, in any order.
+priv struct Meant { forms: Vec<str>, apart: Vec<str> = [] }
+
+/// The words of a question. A number is looked for as it stands, as somebody in the company's own country may have meant it, and by how it ends. One in groups, such as
+/// 070-123 45, is one word. It may also stand so in a name, as in Season 2024-2025.
+priv fn meant_by(text: str, country: str) -> Vec<Meant> {
+    let said = text[..text.floor_char_boundary(std.num.min(text.len(), 200))].clone()
+    let each = worded_list(plain(said).trim())
+    let words = once_each(each)
+    if !std.bytes.of_str(said).any({ c => std.text.is_ascii_digit(c) }) { return [Meant { forms: [word.clone()] } for word in words] }
+    let (whole, apart): (Vec<str>, Vec<str>) = ([], [])
+    if part_of_number(said, country) is .Some(number) && each.len() > 1 {
+        apart = words
+        whole = [number.clone()]
+        words = [std.text.join(each, "")]
+    }
+    let out: Vec<Meant> = []
+    for word in words {
+        let forms: Vec<str> = [word.clone()]
+        let parts = whole.clone()
+        if part_of_number(word, country) is .Some(part) { parts.push(part) }
+        for part in parts {
+            forms.push(part.replace("+", ""))
+            if part.starts_with("+") { continue }
+            if country_of(country) is .Some(here) { forms.push("${here.code}$part") }
+            if part.len() > 3 && part.len() < 9 && !part.starts_with("0") { forms.push(backwards(part)) }
+        }
+        out.push(Meant { forms: once_each(forms), apart: apart.clone() })
+    }
+    out
+}
+
+/// A number as whoever knows only how it ends looks for it. No word looks so.
+priv fn backwards(digits: str) -> str {
+    let all: Vec<u8> = std.bytes.of_str(digits)
+    all.reverse()
+    "e${std.text.from_utf8_lossy(all)}"
+}
+
+/// How many slips somebody may make in a word: none in a short one or in a number, where the next one is somebody else's.
+priv fn slips_allowed(word: str) -> u64 { if word.char_count() < 4 || std.bytes.of_str(word).any({ c => std.text.is_ascii_digit(c) }) { 0 } else if word.char_count() < 8 { 1 } else { 2 } }
+
+/// A word of `plain` as it is heard, so that Carlsson and Karlsson, Lindqvist and Lindkvist, Sophia and Sofia are one.
+priv fn sounded(word: [u8], mut out: Vec<u8>) {
+    out.clear()
+    let at: u64 = 0
+    while at < word.len() {
+        let (one, next): (u8, u8) = (word[at], if at + 1 < word.len() { word[at + 1] } else { 0 })
+        at += 1
+        match (one, next) {
+            ('p', 'h') => { heard_as('f', mut out); at += 1 },
+            ('t', 'h') => { heard_as('t', mut out); at += 1 },
+            ('c', 'h') | ('c', 'k') => { heard_as('k', mut out); at += 1 },
+            ('q', 'u') => { heard_as('k', mut out); heard_as('v', mut out); at += 1 },
+            ('a', 'e') => { heard_as('a', mut out); at += 1 },
+            ('o', 'e') => { heard_as('o', mut out); at += 1 },
+            ('c', _) | ('q', _) => heard_as('k', mut out),
+            ('w', _) => heard_as('v', mut out),
+            ('z', _) => heard_as('s', mut out),
+            ('x', _) => { heard_as('k', mut out); heard_as('s', mut out) },
+            _ => heard_as(one, mut out),
+        }
+    }
+}
+
+/// Two of the same are heard as one.
+priv fn heard_as(letter: u8, mut out: Vec<u8>) { if out.is_empty() || out[out.len() - 1] != letter { out.push(letter) } }
+
+/// Which letters are in it, one bit for each.
+priv fn letters_in(word: [u8]) -> u64 {
+    let out: u64 = 0
+    for c in word { out |= 1u64 << (c & 63).to_u64() }
+    out
+}
+
+/// The same for each byte of a text that is written and not heard: the letters that `sounded` may make of it.
+priv fn heard_letters() -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in 0u64..256 { out.push(1u64 << (c & 63)) }
+    for (written, heard) in [("c", "k"), ("q", "k"), ("w", "v"), ("z", "s"), ("x", "ks"), ("p", "pf"), ("u", "uv")] { out[written.byte(0).to_u64()] = letters_in(std.bytes.of_str(heard)) }
+    out
+}
+
+/// Room for `slips_to`, so that it need not ask for any.
+priv struct Rows { before: Vec<u64>, last: Vec<u64>, now: Vec<u64> }
+priv fn new_rows() -> Rows { Rows { before: Vec.filled(WIDEST, 0), last: Vec.filled(WIDEST, 0), now: Vec.filled(WIDEST, 0) } }
+priv const WIDEST: u64 = 40
+
+/// The fewest slips that make `written` the beginning of `word`: a letter too many, too few or another, or two that have changed places. With it how many letters of the word
+/// are left. More than `most` is said as one more than that.
+priv fn slips_to(written: [u8], word: [u8], most: u64, mut r: Rows) -> (u64, u64) {
+    let (n, m, over) = (written.len(), std.num.min(word.len(), WIDEST - 2), most + 1)
+    if n > m + most { return (over, 0) }
+    for j in 0..=m { r.last[j] = std.num.min(j, over) }
+    for i in 1..=n {
+        let least = over
+        let (from, to) = (if i > most { i - most } else { 1 }, std.num.min(m, i + most))
+        r.now[from - 1] = if from == 1 { std.num.min(i, over) } else { over }
+        if from == 1 { least = r.now[0] }
+        for j in from..=to {
+            let far = std.num.min(r.last[j - 1] + (if written[i - 1] == word[j - 1] { 0 } else { 1 }), std.num.min(if j < i + most { r.last[j] + 1 } else { over }, r.now[j - 1] + 1))
+            if i > 1 && j > 1 && written[i - 1] == word[j - 2] && written[i - 2] == word[j - 1] { far = std.num.min(far, r.before[j - 2] + 1) }
+            r.now[j] = std.num.min(far, over)
+            least = std.num.min(least, far)
+        }
+        if to < m { r.now[to + 1] = over }
+        if least > most { return (over, 0) }
+        std.mem.swap(mut r.before, mut r.last)
+        std.mem.swap(mut r.last, mut r.now)
+    }
+    let (best, at): (u64, u64) = (over, 0)
+    for j in (if n > most { n - most } else { 0 })..=std.num.min(m, n + most) { if r.last[j] < best || r.last[j] == best && best < over { best = r.last[j]; at = j } }
+    (best, word.len() - at)
+}

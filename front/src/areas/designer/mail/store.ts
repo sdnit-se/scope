@@ -265,7 +265,7 @@ export type Looked = Gives<'mailing.look'>;
 type Reached = Looked['people'][number];
 
 /** Why somebody on a list gets nothing. */
-export type Reason = 'no_address' | 'bad_address' | 'twice' | 'stopped' | 'blocked' | 'no_consent' | 'said_no' | 'private' | 'candidate' | 'closed';
+export type Reason = 'no_address' | 'bad_address' | 'twice' | 'stopped' | 'blocked' | 'no_consent' | 'said_no' | 'private' | 'candidate' | 'trashed' | 'closed';
 
 /** Who gets nothing, by why, the most first. */
 export function reasonsIn(people: Reached[], ground: Ground): [Reason, Reached[]][] {
@@ -300,7 +300,10 @@ export const lists = (): Promise<Outcome<List[]>> =>
         { do: 'total', with: { kind: 'listed', by: 'list' } },
         { do: 'find', with: { kind: 'view', fields: ['ask', 'groups'], where: { field: 'kind', is: 'person' }, limit: 2000 } },
         { do: 'kinds', with: {} },
+        { do: 'list.follows', with: {} },
       ]);
+      // Also those whose view only a colleague sees.
+      const following = new Set<Id>(answers[4].lists);
       const rows: Row<'list', 'name' | 'view' | 'changed_at' | 'made_at' | 'made_by' | 'made_via'>[] = answers[0].rows;
       const picked = new Map<Id, number>(answers[1].groups.map((one: { key: { id: Id } | null; count: number }) => [one.key?.id, one.count]));
       const person = kindOf(answers[3].kinds, 'person');
@@ -316,7 +319,7 @@ export const lists = (): Promise<Outcome<List[]>> =>
         );
       };
       const all = await Promise.all(
-        rows.map(async ({ id, name, view, changed_at, made_at, made_by, made_via }): Promise<List> => ({ id, name: name ?? '', view: view !== null, byHand: made_by !== null && made_via === null, people: view === null ? (picked.get(id) ?? 0) : await follows(view.id), at: changed_at ?? made_at ?? '' })),
+        rows.map(async ({ id, name, view, changed_at, made_at, made_by, made_via }): Promise<List> => ({ id, name: name ?? '', view: following.has(id), byHand: made_by !== null && made_via === null, people: !following.has(id) ? (picked.get(id) ?? 0) : view ? await follows(view.id) : undefined, at: changed_at ?? made_at ?? '' })),
       );
 
       return all.sort((first, second) => second.at.localeCompare(first.at));

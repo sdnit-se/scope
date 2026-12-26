@@ -53,24 +53,26 @@ pub struct Entry {
 @derive(std.Json, scope.Ts)
 pub struct Field { pub name: str, pub was: std.json.Value, pub now: std.json.Value }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Linked { id: scope.Id, item: scope.Id, kind: str }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Kinds { kind: str }
 
 /// Changes that one person makes to one record within ten minutes are one.
 priv const TOGETHER: i64 = 600_000_000_000
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Figure { path: str }
 
 priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { scope.Refusal } {
     let told = scope.Records.told(scope.Since { record: .Some(ask.record), around: true, before: .Some(ask.before ?? 9_007_199_254_740_991) })?
-    let links: Vec<Linked> = scope.known(sql"SELECT a.id, a.item, r.kind FROM about a JOIN record r ON r.id = a.item WHERE a.target = ${ask.record}")?
+    let links: Vec<Linked> = scope.known_unseen("Only those whose lines are told, which are of links that they see.", sql"SELECT a.id, a.item, r.kind FROM about_all a JOIN record r ON r.id = a.item WHERE a.target = ${ask.record}")?
     // What a night with the books works out, such as what has been invoiced this year, stands on the page. Told of each night it would hide
     // the calls and notes that somebody looks for here.
-    let figures = [one.path.clone() for one in scope.known<Figure>(sql"SELECT kind || '.' || name AS path FROM field WHERE program AND kind IN ('company', 'person', 'deal')")?]
+    let figures = [one.path.clone() for one in scope.known_unseen<Figure>("Which figures a night fills in is said of nobody.", sql"SELECT kind || '.' || name AS path FROM field WHERE (program OR formula IS NOT NULL) AND kind IN ('company', 'person', 'deal')")?]
+    // When a case was closed is when its stage was changed, which is told already.
+    figures.push("application.closed_at")
     let entries: Vec<Entry> = []
     for i in 0..told.len() {
         let line: view scope.Told = told[told.len() - 1 - i]
@@ -104,48 +106,89 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
     }
     entries.retain { one => !(one.did is .Changed) || !one.fields.is_empty() }
     entries.append_move(mails(ask, if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None })?)
-    for one in measured(ask, if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None })? {
-        if one.at is .Some(at) { entries.push(Entry { at: at.clone(), did: .Clicked, kind: one.kind.clone(), id: one.mail, name: .None, sort: .None, who: one.who.clone(), via: .None, rule: .None, calls: [], fields: [Field { name: "link", was: .Null, now: .Str { value: link.clone() } } for link in one.links] }) }
-        else { for entry in mut entries { if entry.id == one.mail && entry.did is .Linked { entry.opened = one.opened.clone() } } }
+    let seen = sees_it(ask.record)?
+    if seen {
+        let (from, to) = stretch(ask, told)?
+        for one in scope.measuring.seen_on(ask.record, from, to)? { came_of_mail(mut entries, one) }
     }
-    // Also what is not there yet: the first change of the record itself, or its first file.
-    let rests: Vec<str> = ["about", "member", "message", "reply", "measured"]
-    rests.append_move([one.kind.clone() for one in scope.known<Kinds>(sql"SELECT kind FROM record WHERE id = ${ask.record} UNION SELECT name FROM kind WHERE \"on\" IS NOT NULL")?])
+    let rests = if seen { may_come_to(ask.record)? } else { [] }
     named(mut entries, mut rests)?
     entries.sort_by_key { one => 0 - moment_of(one.at) }
     Happenings { entries, more: if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None }, rests: scope.once_each(rests) }
 }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Mail { id: scope.Id, kind: str, at: str, who: Option<str> }
 
-/// The mail in every conversation that the record is linked to, from line `from` of history to where the answer before began.
+/// The mail in every conversation that the record is linked to, from line `from` of history to where the answer before
+/// began. A record and a line are numbered in one count.
 priv fn mails(ask: Timeline, from: Option<u64>) -> Vec<Entry> needs { scope.Records } fails { scope.Refusal } {
-    if !scope.Records.kinds()?.any({ kind => kind.name == "message" }) { return [] }
-    let all: Vec<Mail> = scope.known(sql"""
-        SELECT x.id, x.kind, x.at, x.who FROM (
-          SELECT m.id, 'message' AS kind, m.made_at AS at, coalesce(m.answer_name, m.answer_to, m.sender) AS who, m.thread FROM message m WHERE m.trashed_at IS NULL AND ${sql.frag(scope.mailbox.COPY_OF)} IS NULL
-          UNION ALL SELECT r.id, 'reply', r.made_at, (SELECT ${sql.frag(scope.FULL_NAME)} FROM member t WHERE t.id = r.made_by), r.thread FROM reply r) x
-        WHERE x.thread IN (SELECT a.item FROM about a WHERE a.target = ${ask.record} AND a.trashed_at IS NULL)
-          AND x.at >= coalesce((SELECT at FROM change WHERE n = $from), '-infinity') AND x.at < coalesce((SELECT at FROM change WHERE n >= ${ask.before} ORDER BY n LIMIT 1), 'infinity') ORDER BY x.at DESC LIMIT 1000
+    if !sees_mail_on(ask.record)? { return [] }
+    let all: Vec<Mail> = scope.known_unseen("It is on a record that they see, and a role that sees messages sees all.", sql"""
+        SELECT x.n AS id, x.kind, x.at, x.who FROM (
+          SELECT m.id AS n, 'message' AS kind, a.at, coalesce(m.answer_name, m.answer_to, m.sender) AS who
+            FROM about b JOIN message m ON m.thread = b.item JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made
+            WHERE b.target = ${ask.record} AND ${sql.frag(scope.mailbox.copy_of("m"))} IS NULL
+          UNION ALL SELECT p.id, 'reply', a.at, (SELECT o.name FROM record o WHERE o.id = a.by)
+            FROM about b JOIN reply_all p ON p.thread = b.item JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made
+            WHERE b.target = ${ask.record}) x
+        WHERE x.n >= ${from ?? 0} AND x.n < ${ask.before ?? 9_007_199_254_740_991} ORDER BY x.n DESC LIMIT 1000
         """)?
-    [Entry { at: one.at.clone(), did: .Linked, kind: one.kind.clone(), id: one.id, name: .None, sort: .None, who: one.who.clone(), via: .None, rule: .None, calls: [], fields: [] } for one in all]
+    [Entry {
+        at: one.at.clone(), did: .Linked, kind: one.kind.clone(), id: one.id, name: .None, sort: .None, who: one.who.clone(),
+        via: .None, rule: .None, calls: [], fields: [],
+    } for one in all]
 }
 
-@derive(std.Json)
-priv struct Measured { mail: scope.Id, kind: str, at: Option<str>, opened: Option<str>, who: Option<str>, links: Vec<str> }
-
-/// What came of the mail that stands here, and of the mailings that somebody got: the first click in each, or else when it may have been opened.
-priv fn measured(ask: Timeline, from: Option<u64>) -> Vec<Measured> needs { scope.Records } fails { scope.Refusal } {
-    let open = [kind.name.clone() for kind in scope.Records.kinds()?]
-    if !open.contains("measured") { return [] }
-    scope.known(sql"""
-        SELECT * FROM (SELECT coalesce(x.note, c.mailing) AS mail, CASE WHEN x.note IS NULL THEN 'mailing' ELSE 'note' END AS kind, (SELECT min(k.at) FROM clicks_in(x.clicks) k) AS at, x.opened_at AS opened,
-            CASE WHEN ${open.contains("person")} THEN (SELECT ${sql.frag(scope.FULL_NAME)} FROM person t JOIN address a ON a.key = address_key(t.email) WHERE a.id = x.address AND t.trashed_at IS NULL LIMIT 1) END AS who, array(SELECT k.link FROM clicks_in(x.clicks) k WHERE k.link IS NOT NULL ORDER BY k.at) AS links
-          FROM measured x LEFT JOIN note n ON n.id = x.note LEFT JOIN mailed c ON c.id = x.mailed
-          WHERE n.trashed_at IS NULL AND (x.note = ${ask.record} OR c.person = ${ask.record} OR EXISTS (SELECT FROM about a WHERE a.item = x.note AND a.target = ${ask.record} AND a.trashed_at IS NULL))) y
-        WHERE kind = ANY (${scope.listed(open)}) AND coalesce(at, opened) >= coalesce((SELECT at FROM change WHERE n = $from), '-infinity') AND coalesce(at, opened) < coalesce((SELECT at FROM change WHERE n >= ${ask.before} ORDER BY n LIMIT 1), 'infinity') ORDER BY at DESC NULLS LAST LIMIT 1000
+/// The kinds that may have news for the timeline of this record, also those of which there is nothing yet: the first change
+/// of the record itself, or its first file.
+priv fn may_come_to(record: scope.Id) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<Kinds> = scope.known_unseen("Only what they see is named.", sql"""
+        SELECT kind FROM record WHERE id = $record UNION SELECT name AS kind FROM kind WHERE "on" IS NOT NULL
+          UNION SELECT value AS kind FROM json_each('["about","member","message","reply","measured"]')
         """)?
+    let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
+    [one.kind.clone() for one in all if kinds.contains(one.kind)]
+}
+
+/// Whether they see the record, and mail at all.
+priv fn sees_mail_on(record: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
+    ["thread", "message", "reply"].all({ one => kinds.contains(one) }) && sees_it(record)?
+}
+
+priv fn sees_it(record: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let kinds = [kind.name.clone() for kind in scope.Records.kinds()?]
+    let of: Vec<Kinds> = scope.known_unseen("Whether they see it is asked next.", sql"SELECT kind FROM record WHERE id = $record")?
+    let kind = (of.get_cloned(0) ?? return false).kind
+    kinds.contains(kind) && (scope.sees(kind, record)? || scope.sees(kind, record, true)?)
+}
+
+@derive(std.Json, scope.Row)
+priv struct Began { at: str }
+
+/// The time that this part of the timeline tells of: from its oldest line, when there is more, to where the part before it
+/// ended.
+priv fn stretch(ask: Timeline, told: Vec<scope.Told>) -> (str, str) needs { scope.Records } fails { scope.Refusal } {
+    let from: str = if told.len() == 1_000 { told[told.len() - 1].at.clone() } else { "" }
+    let .Some(n) = ask.before else { return (from, "9999") }
+    let before: Vec<Began> = scope.known_unseen("When something was says nothing of what it was.", sql"""
+        SELECT at FROM act WHERE id = coalesce((SELECT act FROM change WHERE id = $n), (SELECT made FROM record WHERE id = $n))
+        """)?
+    (from, if before.is_empty() { "9999" } else { before[0].at.clone() })
+}
+
+/// A click is told of by itself, and that a mail may have been opened stands on the mail.
+priv fn came_of_mail(mut entries: Vec<Entry>, one: scope.measuring.Seen) {
+    let .Some(at) = one.at else {
+        for entry in mut entries { if entry.id == one.mail && entry.did is .Linked { entry.opened = one.opened.clone() } }
+        return
+    }
+    let fields = [Field { name: "link", was: .Null, now: .Str { value: link.clone() } } for link in one.links]
+    entries.push(Entry {
+        at: at.clone(), did: .Clicked, kind: one.kind.clone(), id: one.mail, name: .None, sort: .None, who: one.who.clone(),
+        via: .None, rule: .None, calls: [], fields,
+    })
 }
 
 priv fn moment_of(at: str) -> i64 { (std.time.parse_rfc3339(at) ?? std.time.Timestamp { ns: 0 }).ns }
@@ -173,7 +216,7 @@ priv fn add(mut fields: Vec<Field>, field: Field) {
     fields.retain { one => one.now != one.was }
 }
 
-@derive(std.Json)
+@derive(std.Json, scope.Row)
 priv struct Known { id: scope.Id, kind: str }
 
 /// The names of everything that is told of, as far as the caller may see it. What was done to a note stands with the kind it is of, and a
@@ -188,7 +231,7 @@ priv fn named(mut entries: Vec<Entry>, mut rests: Vec<str>) needs { scope.Record
         for field in one.fields { if links.contains("${one.kind}.${field.name}") { for value in [field.was.clone(), field.now.clone()] { if value is .Str(id) { let _ = ids.insert(id.clone()) } } } }
     }
     let shown: Map<str, std.json.Value> = Map.new()
-    let all: Vec<Known> = scope.known(sql"SELECT id, kind FROM record WHERE id = ANY (${scope.listed(ids.items())}::uuid[])")?
+    let all: Vec<Known> = scope.known(sql"SELECT id, kind FROM record WHERE uid IN ${scope.listed(ids.items())}")?
     for kind in kinds {
         let some = [one.id for one in all if one.kind == kind.name]
         if some.is_empty() { continue }
