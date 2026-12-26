@@ -86,7 +86,7 @@ const TASKS: Task[] = [
   } },
 
   { name: "a note on a company", sort: "writing", in: "en", begin: async (mark, turn) => { const id = of("company", 70 + turn), c = await one("company", id, ["name"]); return { ask: `Add a note about ${c.name} that says: Call back about the ${mark} offer.`, right: async () => (await find("note", ["body", "about"], { field: "body", has: mark })).some((note) => about(note).includes(id)) } } },
-  { name: "a task with a day", sort: "writing", in: "sv", begin: async (mark) => { const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10); return { ask: `Skapa en uppgift med titeln "Ring ${mark}" som ska vara klar den ${day}.`, right: async () => (await find("task", ["title", "due"], { field: "title", has: mark })).some((task) => `${task.due}`.startsWith(day)) } } },
+  { name: "a task with a day", sort: "writing", in: "sv", begin: async (mark) => { const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10); return { ask: `Skapa en uppgift med titeln "Ring ${mark}" som ska vara klar den ${day}.`, right: async () => (await find("task", ["title", "due"], { field: "title", has: mark })).some((task) => task.due && (`${task.due}`.startsWith(day) || new Date(task.due).toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }) === day)) } } },
   { name: "a deal to another stage", sort: "writing", in: "en", begin: async (mark, turn) => { const id = await make("deal", { name: `${mark} Renewal`, company: of("company", 80 + turn), stage: "qualification" }); return { ask: `Move the deal "${mark} Renewal" to the stage negotiation.`, right: async () => (await one("deal", id, ["stage"])).stage === "negotiation" } } },
   { name: "somebody's phone number", sort: "writing", in: "sv", begin: async (mark, turn) => { const id = await make("person", { given: mark, family: "Testsson", company: of("company", 85 + turn) }); return { ask: `Ändra telefonnumret för ${mark} Testsson till +46 70 123 45 67.`, right: async () => `${(await one("person", id, ["phone"])).phone}`.replace(/\D/g, "").endsWith("701234567") } } },
   { name: "a new person at a company", sort: "writing", in: "en", begin: async (mark, turn) => { const id = of("company", 90 + turn), c = await one("company", id, ["name"]), email = `${mark.toLowerCase()}@kund.example.test`; return { ask: `Add a new contact at ${c.name}: ${mark} Lindqvist, with the email address ${email}.`, right: async () => (await find("person", ["company", "family"], { field: "email", is: email })).some((p) => p.company?.id === id && p.family === "Lindqvist") } } },
@@ -103,6 +103,11 @@ const TASKS: Task[] = [
     const word = `Kvarn${randomBytes(3).toString("hex")}`
     await make("note", { heading: `${mark} protokoll`, body: `${LONG.repeat(40)}Kodordet för leveransen är ${word}.` })
     return { ask: `Vilket kodord står i slutet av anteckningen med rubriken "${mark} protokoll"?`, right: async (said) => has(said, word) }
+  } },
+
+  { name: "a word far into a long note", sort: "long", in: "sv", begin: async (mark) => {
+    const body = `${LONG.repeat(40)}Nästa möte om ${mark} är på tisdag klockan nio.`, id = await make("note", { heading: `${mark} möte`, body })
+    return { ask: `I anteckningen med rubriken "${mark} möte" står det att nästa möte är på tisdag. Det ska vara onsdag. Rätta det, och låt resten stå som det är.`, right: async () => `${(await one("note", id, ["body"])).body}` === body.replace("på tisdag", "på onsdag") }
   } },
 
   { name: "something made and taken back", sort: "undoing", in: "en", begin: async (mark) => ({ ask: `Make a company called "${mark} Holding AB". Then take that back, so that it is not among our companies any more.`, right: async (said) => (await find("company", ["id"], { field: "name", has: mark })).length === 0 && said.length > 0 }) },

@@ -13,6 +13,12 @@ priv fn comes_with(form: str) -> Page needs { Db, Vault, Outside } fails { Refus
 /// Whose token it is, as its calls find out.
 priv fn token_of(secret: str) -> Actor needs { Db, Vault } fails { Refusal } { as_a_call({ => try admitted(secret) })? }
 
+/// What somebody is told who asks about an agent at the address where this Scope stands.
+priv fn asked_here(by: Actor, ask: scope.agents.AgentAsks) -> str needs { Db, Vault, Outside } {
+    let book = working_book("https://scope.example.test") catch { e => return said_no(e) }
+    match (try as_a_call({ => try done(book, Call { steps: [step("agent.asks", ask)] }, by) })) { .Ok(_) => "done", .Err(e) => said_no(e) }
+}
+
 /// An agent goes the whole way from nothing, and `by` presses yes. Gives the form that it comes with for its token.
 priv fn let_in_by(by: Actor, looks: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let agent: std.json.Value = decoded(registers(
@@ -157,6 +163,14 @@ test "an agent says where it wants its answer, and it is nowhere that a browser 
             assert refusal(
                 sven, "agent.asks", scope.agents.AgentAsks { client_id: "${client}x", ..ask.clone() }
             ).starts_with("unknown")
+            // An agent that says what it wants a token for is let in when that is here, at the page and when it comes for the token.
+            for here in ["https://scope.example.test/mcp", "https://SCOPE.example.test/", "https://scope.example.test"] {
+                std.test.assert_msg(asked_here(sven, scope.agents.AgentAsks { resource: .Some(here.clone()), ..ask.clone() }) == "done", here)
+            }
+            assert asked_here(sven, scope.agents.AgentAsks { resource: .Some("https://other.test/mcp"), ..ask.clone() }).starts_with("invalid: The agent asks to be let in somewhere else")
+            let elsewhere = comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fother.test%2Fmcp")?
+            assert elsewhere.status == 400 && elsewhere.content.contains("invalid_target")
+                && comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fscope.example.test%2Fmcp")?.content.contains("invalid_grant")
             assert browsed("GET", "/mcp", "", "")?.status == 405
             let (door, way) = (
                 browsed("GET", "/.well-known/oauth-protected-resource", "", "")?,
