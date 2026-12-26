@@ -175,7 +175,11 @@ priv fn without_port(address: str) -> str {
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct AgentAsks { pub client_id: str, pub redirect_uri: str }
+pub struct AgentAsks {
+    pub client_id: str, pub redirect_uri: str,
+    /// What it wants to be let in to, when it says (RFC 8707).
+    @std.Json(omit_empty) pub resource: Option<str> = .None,
+}
 
 @derive(std.Json, scope.Ts)
 pub struct AgentSays {
@@ -198,7 +202,16 @@ priv fn says_who_there(id: str) -> bool {
     leads_back(id) && !host.is_empty() && rest.len() > host.len() + 1 && !rest.contains("/./") && !rest.contains("/../")
 }
 
-priv fn asked_where(ask: AgentAsks) -> Asked needs { scope.Records } {
+/// Whether an agent that names what it wants a token for names this Scope: its address, or that of its door for agents.
+priv fn is_here(resource: Option<str>) -> bool needs { scope.Records } {
+    let .Some(named) = resource else { return true }
+    let (asked, home) = (std.text.trim_matches(named.lower(), "/"), scope.Records.address().lower())
+    asked == home || asked == "$home/mcp"
+}
+
+priv fn asked_where(ask: AgentAsks) -> Asked needs { scope.Records } fails { scope.Refusal } {
+    // A token is good here alone, so nobody is asked to say yes to one that was meant for somewhere else.
+    if !is_here(ask.resource) { fail scope.Refusal.on("resource", "The agent asks to be let in somewhere else than here.") }
     let there: Option<str> = if says_who_there(ask.client_id) { .Some(scope.Records.abroad(ask.client_id)) } else { .None }
     Asked { ask: ask.clone(), there }
 }
@@ -314,6 +327,7 @@ priv fn token(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vau
             "unsupported_grant_type", "Ask with the code that you were given. The token lasts until somebody ends it."
         )
     }
+    if !is_here(said.asked("resource")) { return wrong("invalid_target", "A token from here is good for ${scope.Records.address()}/mcp and nothing else.") }
     let found: Option<Yes> = unsealed(said.asked("code") ?? "", "yes")
     let .Some(yes) = found else { return wrong("invalid_grant", "That code is wrong or too old.") }
     if !answers_to(yes, said) { return wrong("invalid_grant", "That code is wrong or too old.") }

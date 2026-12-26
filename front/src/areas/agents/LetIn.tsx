@@ -57,7 +57,11 @@ export const LetIn = () => {
 
   useEffect(() => {
     scope
-      .act('agent.asks', { client_id: of('client_id'), redirect_uri: of('redirect_uri') })
+      .act('agent.asks', {
+        client_id: of('client_id'),
+        redirect_uri: of('redirect_uri'),
+        ...(asked.get('resource') && { resource: asked.get('resource') }),
+      })
       .then(({ answer }) => meet(answer), (error) => say(sentence(error)));
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -110,6 +114,9 @@ export const LetIn = () => {
         {t`You are sent on to`} <StyledHost>{agent.host}</StyledHost>.{' '}
         {t`You can end it at any time in your settings.`}
       </span>
+      {/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(agent.host) && (
+        <span>{t`That is a program on this computer, and any other program here could ask in its name. Say yes only if you started this yourself, just now.`}</span>
+      )}
       {sorry && <StyledSorry role="alert">{sorry}</StyledSorry>}
       <MainButton onClick={() => void letIn()} disabled={busy} fullWidth>
         {t`Let it in`}

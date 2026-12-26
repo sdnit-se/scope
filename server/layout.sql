@@ -1101,6 +1101,7 @@ CREATE TABLE "wrong_all" (
   "page" TEXT,   -- Where
   "version" TEXT,   -- Version
   "browser" TEXT,   -- Browser
+  "words" TEXT,   -- What they say is wrong
   "looked_at" TEXT,   -- Somebody has looked
   "lost" TEXT CHECK (json_valid("lost"))   -- Calls that came to nothing right before
 ) STRICT;
