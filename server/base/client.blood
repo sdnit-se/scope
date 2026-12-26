@@ -1,11 +1,12 @@
 /// The other side: everything Scope can do as one TypeScript file, for the front end and for agents that write code.
 namespace scope
 
-/// The operations that `by` may have done.
+/// The operations that `by` may have done: what its role has been given, what is its own if it is somebody, and what takes somebody's own hands if those are here.
 priv fn doable(book: Book, by: Actor) -> Vec<Does> needs { Db } fails { Refusal } {
     let out: Vec<Does> = []
     for one in book.does {
-        if one.open is .Everybody | .Oneself || one.open is .Granted | .InPerson && may(by, one.name)? { out.push(one.clone()) }
+        if one.in_person && !by.in_person() || one.open is .Oneself && by.member.is_none() { continue }
+        if one.open is .Everybody | .Oneself || one.open is .Granted && may(by, one.name)? { out.push(one.clone()) }
     }
     out
 }
@@ -15,7 +16,7 @@ priv fn offered(book: Book, by: Actor) -> (Vec<Does>, Vec<Kind>) needs { Db } fa
     (doable(book, by)?, shapes(by)?)
 }
 
-priv fn line_of(does: Does) -> str { "  /** ${does.words}${if does.open is .Oneself | .InPerson { " Only a colleague does this, signed in as themselves: no agent and no key." } else { "" }} */\n  \"${does.name}\": ${does.types}\n" }
+priv fn line_of(does: Does) -> str { "  /** ${does.words}${if does.in_person { " Only a colleague does this, signed in as themselves: no agent and no key." } else { "" }} */\n  \"${does.name}\": ${does.types}\n" }
 
 priv fn kind_types(kind: Kind) -> str {
     let out = "  /** ${kind.words} */\n  ${kind.name}: {\n"
@@ -103,7 +104,7 @@ priv fn has_words(line: str, words: Vec<str>, every: bool) -> bool {
 /// A line for everything, for an agent that has not said what it is after. With words it is the lines that have them all, and when none has, those that have any.
 priv fn index(book: Book, by: Actor, words: str = "") -> str needs { Db } fails { Refusal } {
     let (all, every) = offered(book, by)?
-    let does = ["${one.name}: ${one.words}" for one in all if !(one.open is .Oneself | .InPerson) || by.in_person()]
+    let does = ["${one.name}: ${one.words}" for one in all]
     let kinds = ["${one.name}: ${one.words}, with ${std.text.join([field.name.clone() for field in one.fields if !field.common], ", ")}" for one in every]
     let looked = [word.lower() for word in words.split(" ") if !word.is_empty()]
     if !looked.is_empty() {
