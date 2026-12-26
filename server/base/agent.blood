@@ -118,8 +118,9 @@ priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str 
     if message.id.is_empty() { return .Replied(Reply { status: 202, ..ok("") }) }
     let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch { std.json.Bad { .. } => Versed {} }
     if turned_away(head, message, speaks) is .Some(reply) { return .Replied(reply) }
-    if message.method == "tools/call" && !((speaks.name ?? "") is "scope_types" | "scope_do") {
-        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called ${speaks.name ?? ""}. There are scope_types and scope_do."))
+    let named = speaks.name ?? ""
+    if message.method == "tools/call" && !(named is "scope_types" | "scope_do" || named == RUN && book.runs) {
+        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called $named. There are scope_types${if book.runs { ", scope_do and scope_run" } else { " and scope_do" }}."))
     }
     let result: str = match message.method {
         "initialize" => {
