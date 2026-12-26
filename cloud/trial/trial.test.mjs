@@ -86,15 +86,17 @@ test("ciphers are those of the rest of the world", async () => {
   assert.equal(await text("/crypto"), `${sealed} a secret true true ${createHmac("sha256", "key").update("data").digest("hex")} ${createHmac("sha1", "key").update("data").digest("hex")}`)
 })
 test("the alarm wakes the program, and a window hears of it", async () => {
+  // What a window hears comes by a line of its own, so it may be there somewhat later than the answer to whoever caused it.
+  const hears = async (window, all) => { for (const end = Date.now() + 10_000; window.heard.length < all.length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10)); assert.deepEqual(window.heard, all) }
   const window = await it.window("/live"), others = await it.window("/live")
-  await text("/goes"); await text("/stays"); assert.equal(await text("/alarm/300"), "set"); window.send("ping")
-  await new Promise((r) => setTimeout(r, 1000))
-  assert.deepEqual(window.heard.toSorted(), ["first", "pong", "stays", "woken"]); assert.deepEqual(others.heard, ["first", "stays", "woken"]); assert.match(await text("/said"), /woken$/)
+  await text("/goes"); await text("/stays"); await hears(window, ["first", "stays"]); window.send("ping"); await hears(window, ["first", "stays", "pong"])
+  assert.equal(await text("/alarm/300"), "set"); await hears(window, ["first", "stays", "pong", "woken"]); await hears(others, ["first", "stays", "woken"]); assert.match(await text("/said"), /woken$/)
   // Each hears of what it was let in for, and whose a thing is stays here. As many kinds as no company has, since what is kept with a window has a limit.
-  const own = await it.window("/live/300"); await text("/stays"); await text("/echo")
-  assert.deepEqual(own.heard, ["first", "stays mark.brief"]); assert.equal(window.heard.at(-1), "stays")
-  await text("/hang-up/1"); await text("/echo"); assert.notEqual(window.heard.at(-1), "bye")
-  await text("/hang-up/2"); await text("/echo"); await new Promise((r) => setTimeout(r, 100)); assert.equal(window.heard.at(-1), "bye"); assert.equal(others.heard.at(-1), "bye"); assert.notEqual(window.readyState, WebSocket.OPEN)
+  const own = await it.window("/live/300"); await text("/stays"); await hears(own, ["first", "stays mark.brief"]); await hears(window, ["first", "stays", "pong", "woken", "stays"])
+  // The first takes back what it did, so nobody is hung up on, and what comes after it is still heard.
+  await text("/hang-up/1"); await text("/stays"); await hears(window, ["first", "stays", "pong", "woken", "stays", "stays"])
+  await text("/hang-up/2"); await hears(window, ["first", "stays", "pong", "woken", "stays", "stays", "bye"]); await hears(others, ["first", "stays", "woken", "stays", "stays", "bye"])
+  for (const end = Date.now() + 10_000; window.readyState === WebSocket.OPEN && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10)); assert.notEqual(window.readyState, WebSocket.OPEN)
 })
 test("an alarm that stands already is not set again, not after a sleep either, and one that has called is", async () => {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))
