@@ -43,7 +43,11 @@ pub service Outside {
     fn keep_part(_file: Id, _n: u64, _bytes: Vec<u8>) fails { Refusal } { fail no_place() }
     /// Takes all of a file away. It does no harm when there is nothing.
     fn drop_file(_file: Id) fails { Refusal } { fail no_place() }
+    /// Runs a program that somebody has sent, where it reaches nothing but the calls it makes as them, and gives what it gave. Only an object has such a place.
+    fn run(_program: str) -> str fails { Refusal } { fail nowhere_to_run() }
 }
+
+priv fn nowhere_to_run() -> Refusal { Refusal.new(.Unset, "Programs have no place to run here.") }
 
 priv fn no_place() -> Refusal { Refusal.new(.Unset, "Files have no place to lie here.") }
 
@@ -94,6 +98,13 @@ pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web } {
         let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
         if there.is_empty() { return }
         let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
+    }
+    fn run(program: str) -> str fails { Refusal } {
+        let ask = host.Request { method: "POST", url: "run://program/", head: [], body: std.bytes.of_str(program), seconds: 60 }
+        let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Unsure, "The program broke off, so nobody knows how far it came.") }
+        let said = std.text.from_utf8_lossy(got.body)
+        if got.status == 200 { return said }
+        fail std.json.decode<Refusal>(said) ?? nowhere_to_run()
     }
 }
 

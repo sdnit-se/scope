@@ -11,7 +11,7 @@ const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) f
 const put = (file: string, text: string) => { mkdirSync(`${dir}/front/${file}`.replace(/\/[^/]*$/, ""), { recursive: true }); writeFileSync(`${dir}/front/${file}`, text) }
 
 put("index.html", "<title>Scope</title>"); put("assets/index-one.js", "export {}".padEnd(5_000)); put("assets/index-one.js.br", "packed"); put("build-version.txt", "/assets/index-one.js\n")
-const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "rim.js": `${here}/company.js` }
+const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
 const begins = async (place = {}, secrets = {}) => { laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", ...place }, "one", `${dir}/front`, modules); return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) }) }
 let it = await begins()
 try {

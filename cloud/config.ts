@@ -59,6 +59,8 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
       // The pictures in a mailing are all fetched from a few addresses of Google's.
       STRANGERS: limit(2, 200),
       SCOPE_ADDRESS: text(address), REVISION: text(revision), ...(object && { OBJECT: text(object) }), ...(held && { HELD: text("yes") }), ...(jurisdiction && { JURISDICTION: text(jurisdiction) }), ...Object.fromEntries(Object.entries({ ...(((gated && !world) || held) && { SCOPE_OUTSIDE: "nowhere" }), ...vars }).map(([key, value]) => [key, text(value)])),
+      // Where a program of an agent runs, which only the paid plan has. `SCOPE_RUNS` says to the program that there is such a place.
+      ...(!free && { LOADER: { type: "worker-loader" }, SCOPE_RUNS: text("yes") }),
       SCOPE_SECRET: { type: "secret" }, ...(gated && { GATE: { type: "secret" } }), ...(abroad && { ABROAD: text(abroad), ABROAD_SECRET: { type: "secret" } }),
     },
     exports: { Company: { type: "durable-object", storage: "sqlite" } },
@@ -72,7 +74,7 @@ export const worker = ({ name, address, also = [], through, jurisdiction, files 
 }
 
 /** The modules that Cloudflare runs, as they stand in this folder. Nothing puts them together, so what runs there is what one reads here. */
-export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "near.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
+export const MODULES = { "main.js": "esm", "door.js": "esm", "rim.js": "esm", "near.js": "esm", "run.js": "esm", "paths.js": "esm", "scope.wasm": "wasm" }
 
 /** Lays a build out in `at`. The front end's files are in `front`, and `from` has the modules. */
 export const laid = (at: string, place: Place, revision: string, front: string, from: Record<string, string>) => {

@@ -185,8 +185,8 @@ export class Company extends DurableObject {
   constructor(ctx, env) { super(ctx, env); ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")) }
 
   // One errand from beginning to end: a transaction, and when it wants something done outside, that and another transaction. One that has to be alone
-  // keeps all others waiting until it wants something for which it has not, or has ended.
-  async done(kind, body) {
+  // keeps all others waiting until it wants something for which it has not, or has ended. `again` asks as whoever sent the errand, for a program that it has run outside.
+  async done(kind, body, again) {
     let ends, mine, job
     // Asked once each time that the object has woken. Somebody else may have been quicker while this waited for the answer.
     if (this.due === undefined) { const due = await this.ctx.storage.getAlarm(); this.due ??= due ?? 0 }
@@ -216,7 +216,7 @@ export class Company extends DurableObject {
         else if (answer[0] === GOES_OUTSIDE && ends) { this.alone = undefined; ends(); ends = undefined }
         job = answer.subarray(7)
         if (answer[0] === GOES_ON) { kind = BACK; body = joined(job.length, job); continue }
-        const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx })
+        const other = new Program(undefined, this.env, { env: this.env, ctx: this.ctx, again })
         let got = none
         try { got = (await other.wait(errand(OUTSIDE, job))).subarray(7); kind = BACK } catch (e) { broke(e, other); kind = BROKE_OFF }
         body = joined(job.length, job, got)
@@ -261,8 +261,11 @@ export class Company extends DurableObject {
 
   async fetch(request) {
     const { pathname, search } = new URL(request.url), head = writes.encode(`${request.method} ${pathname}${search} HTTP/1.1\n${reads.decode(lined(request.headers))}`)
+    // A call of a program is a call of whoever sent the program, with all that they came with. It is no request to the object, so it does not come by `fetch` of whatever stands around this.
+    const came = new Headers(request.headers), again = (body) => Company.prototype.fetch.call(this, new Request(new URL("/do", request.url), { method: "POST", headers: came, body })).then((got) => got.text())
+    came.delete("content-length")
     let answer
-    try { answer = await this.done(ASKED, joined(head.length, head, new Uint8Array(await request.arrayBuffer()))) } catch (e) {
+    try { answer = await this.done(ASKED, joined(head.length, head, new Uint8Array(await request.arrayBuffer())), again) } catch (e) {
       // It would break off again, so nobody is to ask again, as the door does when the object itself has gone.
       if (e instanceof BrokeOff) return Response.json(BROKEN, { status: 500 })
       throw e
