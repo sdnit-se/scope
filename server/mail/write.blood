@@ -402,13 +402,14 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
     ])]
     changes.append_move(linked(mail.note, ask.links)?)
     let _ = scope.Records.put(changes)?
-    let thread = if draft.answers is .Some(note) { answered(note)?.thread } else { "" }
+    let (thread, leaves) = (if draft.answers is .Some(note) { answered(note)?.thread } else { "" }, scope.leaves_at()?)
     scope.Records.acting("mail-written")?
     let _ = scope.Records.put([scope.Change.to("note", mail.note, [
         scope.to("sender", mail.from), scope.to("direction", "sent"), scope.to("thread_id", thread),
-        scope.to("mailed_at", now), scope.to("went", "sending"),
+        // When it is due to leave, which for an agent's is two minutes from now. The five minutes that it has for leaving count from then.
+        scope.to("mailed_at", leaves ?? now), scope.to("went", "sending"),
     ])])?
-    scope.later("mail.send", mail, job_of(mail.note), scope.leaves_at()?, .Some(mail.note))?
+    scope.later("mail.send", mail, job_of(mail.note), leaves, .Some(mail.note))?
     About { id: mail.note }
 }
 
@@ -428,7 +429,7 @@ priv struct Ended { went: str, why: str = "", gmail: str = "", id: str = "", shu
 
 /// One that has been on its way for this long is one that nobody knows the end of.
 priv fn too_long() -> sql.Query needs { scope.Records } {
-    sql"(x.went = 'unsure' OR x.went = 'sending' AND m.at < ${scope.moment_after(scope.moment(), "-5 minutes")})"
+    sql"(x.went = 'unsure' OR x.went = 'sending' AND coalesce(x.mailed_at, m.at) < ${scope.moment_after(scope.moment(), "-5 minutes")})"
 }
 
 priv fn take(mail: Reviewed) -> Going needs { scope.Records, scope.Vault } fails { scope.Refusal } {
