@@ -4,8 +4,10 @@ namespace scope
 
 /// A line of history that goes back, with what stands in its way.
 priv struct Back {
-    n: i64, of: u64, made: bool, names: Vec<str>, why: Option<str>, acted: bool, own: bool, asked: bool, rooted: bool,
-    moved: Option<str>, sealed: bool
+    n: i64, of: u64, made: bool, names: Vec<str>, why: Option<str>, acted: bool, own: bool, asked: bool, call: i64,
+    /// Whether something that it followed from goes back with it, so that it needs no rights of its own.
+    rooted: bool = false,
+    moved: Option<str> = .None, sealed: bool
 }
 
 /// A record that goes back: what it holds now, and what it is to hold.
@@ -154,7 +156,7 @@ priv fn followed_from(acts: Vec<i64>) -> Vec<i64> needs { Db } fails { Refusal }
 }
 
 /// What is taken back, by whom, and what of it has something left that somebody meant.
-priv struct Undoing { me: Option<i64>, asked: Vec<i64>, acts: Vec<i64>, rooted: Vec<i64>, filled_in: Vec<str> }
+priv struct Undoing { me: Option<i64>, asked: Vec<i64>, acts: Vec<i64>, filled_in: Vec<str> }
 
 /// All lines that go back, the newest first, and the records that they are of.
 priv fn gone_through(
@@ -163,13 +165,8 @@ priv fn gone_through(
     let me: Option<i64> = if w.by.member is .Some(id) {
         (try decoded<i64>(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)).ok()
     } else { .None }
-    let rooted: Vec<i64> = decoded(Db.ask(sql"""
-        SELECT json_group_array(DISTINCT coalesce(a.call, a.id)) FROM act a WHERE a.id IN ${numbers(asked)}
-          AND (a.why IS NULL OR a.acted)
-          AND a.id IN (SELECT c.id / $ROOM FROM (${written_in(Stretch { acts: .Some(asked.clone()) })}) c)
-        """)?)?
     let filled_in = on_shape({ s => ["${one.kind}.${one.name}" for one in s.fields if one.program] })?
-    let u = Undoing { me, asked: asked.clone(), acts: acts.clone(), rooted, filled_in }
+    let u = Undoing { me, asked: asked.clone(), acts: acts.clone(), filled_in }
     let (lines, records, lies): (Vec<Back>, Vec<Returns>, Option<Id>) = ([], [], .None)
     // CROSS JOIN, since SQLite would go through the whole register to have the records in order.
     for one in rows<Reached>(sql"""
@@ -182,6 +179,10 @@ priv fn gone_through(
         records.push(record)
     }
     if lines.is_empty() && lies.is_some() { fail thrown_since(lies) }
+    // What somebody did themselves in a call, among the lines that do go back. When all of that lies thrown away, what followed from it has nothing to go with, and
+    // whoever takes it back needs the rights to it as to anything else.
+    let roots = [one.call for one in lines if one.asked && (one.why.is_none() || one.acted)]
+    for one in mut lines { one.rooted = if one.asked { roots.contains(one.call) } else { !roots.is_empty() } }
     lines.sort_by_key({ one => 0 - one.n })
     (lines, records)
 }
@@ -234,10 +235,9 @@ priv fn followed_back(u: Undoing, one: Reached, of: u64) -> (Vec<Back>, Returns)
 /// What followed, by rule or by a job, needs no rights of its own while something is left of what it followed from.
 priv fn Back.of(u: Undoing, kind: Kind, line: Past, names: Vec<str>) -> Back {
     let (asked, was) = (u.asked.contains(line.act), (line.was ?? .Null).clone())
-    let rooted = if asked { u.rooted.contains(line.call) } else { !u.rooted.is_empty() }
     Back {
         n: line.n, of: 0, made: line.was.is_none(), names: names.clone(), why: line.why.clone(), acted: line.acted,
-        own: line.by == u.me && u.me.is_some(), asked, rooted, moved: .None,
+        own: line.by == u.me && u.me.is_some(), asked, call: line.call,
         sealed: names.any({ name => is_sealed(kind, name) && !((was.get(name) ?? .Null) is .Null) })
     }
 }

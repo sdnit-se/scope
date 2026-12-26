@@ -212,6 +212,12 @@ test "an agent that calls itself by an address is asked there who it is, and com
             assert comes_with("${form}https%3A%2F%2Fevil.test%2Fclient.json")?.status == 400
             let given = comes_with("$form${escaped(id)}")?
             assert given.status == 200 && token_of(at(decoded(given.content)?, "access_token"))?.via == .Some("Robot")
+            // What was read there holds for as long as saying yes takes. Later it is read anew, so an agent that is gone, or has taken an address back, is not let in by what it said once.
+            let once = scope.agents.AgentAsks { client_id: at(said, "client_id"), redirect_uri: back.clone() }
+            assert at(tried(sven, "agent.asks", once)?, "name") == "Robot"
+            Turned.it_is(moment_after(Db.now(), "+11 minutes"))
+            assert refusal(sven, "agent.asks", once).starts_with("unknown: Nobody here has given that agent an id")
+                && at(tried(sven, "agent.asks", ask)?, "name") == "Robot"
             // Another's document, one that a secret goes with, one without a name, and one that wants its answer elsewhere.
             for wrong in [
                 "{\"client_id\":\"https://agent.example.test/other.json\",\"client_name\":\"Robot\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}",

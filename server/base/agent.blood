@@ -178,10 +178,13 @@ priv fn brief_into(v: std.json.Value, mut out: str) {
             out.push("]")
         },
         .Object { keys, values } => {
+            // Beside a seal stands what it is of, which is sent back as it came or the seal no longer holds: a mail that was looked over is the one that is then
+            // written. That is a thing of parts. A text beside it, such as the page that shows the mail with its pictures, is cut like any other.
+            let sealed = v.get_view("seal").is_some()
             out.push("{")
             for i in 0..keys.len() {
                 out.push("${if i > 0 { "," } else { "" }}${std.json.encode(keys.get(i))}:")
-                brief_into(values.get(i), mut out)
+                if sealed && values.get(i) is .Object { .. } { out.push(values.get(i).encode()) } else { brief_into(values.get(i), mut out) }
             }
             out.push("}")
         },
@@ -257,11 +260,17 @@ priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
 priv fn run_next(e: Refusal) -> Refusal {
     let next = match e.code {
         .Busy => "Send the same scope_run again in a few seconds, with the same id.",
+        .Taken => "If its answer was lost, read what you need with scope_do: changes with mine true shows what it wrote. To do it over, undo with the id of the run as the call takes all of it back. Then, or to go on from where it stopped, send scope_run with a new id.",
         .Unsure => "Before anything else, see what it wrote: changes in scope_do with mine true lists your latest changes. Then send scope_run with a new id, for what is left to do.",
         .Unset => "Do the same with scope_do, one call at a time.",
         _ => "Mend the program where the sentence says, and send scope_run again. If the sentence says that it had written something, send it with a new id. When an operation in it was refused, scope_types with the name of that operation says what it takes.",
     }
     Refusal { next: .Some(next), ..e.clone() }
+}
+
+/// Whether a call writes back what it read as an excerpt: the whole mark with its number, in a call that does more than look. The words of it alone may be looked for.
+priv fn is_excerpt_back(book: Book, call: Call, sent: str) -> bool {
+    sent.contains(" characters. $CUT") && !call.steps.all({ step => book.operation(step.name) is .Some(does) && does.how is .Reads })
 }
 
 priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
@@ -275,7 +284,7 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
         "scope_do" => {
             let call: Call = std.json.decode(ask.arguments) catch { e => fail with_next(Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."), ["find"]) }
             // What an agent sends back as it read it would stand there in place of the whole.
-            if ask.arguments.contains(CUT) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. To add to that text or replace a piece of it, use text.change in scope_do, which needs none of the rest. Or read it with whole true, and send all of it."), asked_about(call)) }
+            if is_excerpt_back(book, call, ask.arguments) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. To add to that text or replace a piece of it, use text.change in scope_do, which needs none of the rest. Or read it with whole true, and send all of it."), asked_about(call)) }
             let came = taken_up(book, by_this_id(call, id), by) catch { e => fail with_next(e, asked_about(call), meant(book, by, call, e)) }
             match came {
                 .Ended(text) => .Ended(if call.whole { text.clone() } else { briefly(text) }),
@@ -285,9 +294,17 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
         "scope_run" if book.runs => {
             let sent: Run = std.json.decode(ask.arguments) catch { e => fail run_next(Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.")) }
             // What an agent has read as an excerpt and writes into a program would stand there in place of the whole.
-            if sent.code.contains(CUT) { fail run_next(Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.")) }
+            if sent.code.contains(" characters. $CUT") { fail run_next(Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.")) }
             // It is run outside, and each call of it comes in at the door as a call of whoever sent it. Nothing is decided here.
             let run = sent.id ?? ((try Id.parse(id)).ok() ?? drawn_id())
+            // A run is done once. Sent again, it may read otherwise than it did and then write otherwise, so one that has written is not begun anew: whoever sent it
+            // hears what stands, and decides.
+            let wrote = lines(by, Stretch { acts: .Some(acts_where(sql"whole = ${"$run"}")?) })?
+            if !sent.preview && !wrote.is_empty() {
+                let kinds = once_each([one.kind.clone() for one in wrote])
+                let said = std.text.join(["${wrote.filter({ one => one.kind == kind }).len()} of $kind" for kind in kinds], ", ")
+                fail run_next(Refusal.new(.Taken, "A run with this id has written already, and nothing is done twice. What it wrote stands: lines of history, $said."))
+            }
             .Away(Away { call: run, by: by.clone(), does: RUN.clone(), area: "", taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }), way: .Only, writes: false })
         },
         _ => fail Refusal.new(.Unknown, "There is no tool called ${ask.name}."),

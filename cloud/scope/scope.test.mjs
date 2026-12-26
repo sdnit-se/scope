@@ -66,17 +66,34 @@ test("a program reads in loops, counts and gives back one value, and has nothing
   assert.deepEqual(await companies(), ["Fjäll AB"])
 })
 
-test("the same id once more writes nothing twice, and a run that would now write something else is told to take a new id", async () => {
+test("a run is done once: sent again under its id it is not begun anew, however it would read now, and is told what it wrote", async () => {
   const id = uuid(900), counts = `
     const { rows } = await scope("find", { kind: "company", fields: ["name"] })
-    await scope("change", { changes: [{ kind: "company", id: "${uuid(20)}", make: true, set: { name: "Counted " + rows.length } }] })
+    for (const _ of rows) await scope("me", {})
+    await scope("change", { changes: [{ kind: "company", id: crypto.randomUUID(), make: true, set: { name: "Counted " + rows.length } }] })
     return rows.length`
   assert.equal((await runs(counts, { id })).gives, 1)
-  // It reads two now and would write another name, under the id of a call that has been done.
-  assert.match(await runs(counts, { id }), /begun before under the same id.*What it wrote then stands\. Take a new id to run it as things are now\.$/)
+  // It would read two now, make another number of calls before it writes, and write another company.
+  assert.match(await runs(counts, { id }), /A run with this id has written already, and nothing is done twice\. What it wrote stands: lines of history, 1 of company\./)
   assert.deepEqual(await companies(), ["Counted 1", "Fjäll AB"])
-  const same = `return (await scope("change", { changes: [{ kind: "company", id: "${uuid(21)}", make: true, set: { name: "Once" } }] })).touched`
-  assert.deepEqual([(await runs(same, { id: uuid(901) })).gives, (await runs(same, { id: uuid(901) })).gives, (await companies()).filter((one) => one === "Once").length], [1, 1, 1])
+  // Sent again while it is still at work, as when a line dropped, it does not run beside itself.
+  const slow = `
+    for (let n = 0; n < 40; n++) await scope("find", { kind: "company", fields: ["name"] })
+    await scope("change", { changes: [{ kind: "company", id: crypto.randomUUID(), make: true, set: { name: "Slow" } }] })
+    return 1`
+  const both = await Promise.all([runs(slow, { id: uuid(990) }), runs(slow, { id: uuid(990) })])
+  assert.deepEqual([both.filter((one) => one.gives === 1).length, both.filter((one) => /at work at this moment/.test(one)).length, (await companies()).filter((one) => one === "Slow").length], [1, 1, 1])
+  assert.equal((await asks({ do: "undo", with: { call: uuid(990) } })).status, 200)
+  // To look at what it would do is no run, and one that only read is run again.
+  assert.equal((await runs(counts, { id, preview: true })).gives, 2)
+  const reads = `return (await scope("find", { kind: "company", fields: ["name"] })).rows.length`
+  assert.deepEqual([(await runs(reads, { id: uuid(901) })).gives, (await runs(reads, { id: uuid(901) })).gives], [2, 2])
+})
+
+test("a call of a program is no larger than anybody's, and many at once all come back", async () => {
+  assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "x".repeat(1_400_000) } }] })`), /The program threw.*more than Scope takes at once, which is 1310720\. Send it in parts\./)
+  const many = await runs(`return (await Promise.all(Array.from({ length: 25 }, () => scope("find", { kind: "company", fields: ["name"] })))).map((one) => one.rows.length)`)
+  assert.deepEqual([many.gives.length, new Set(many.gives).size, many.calls], [25, 1, 25])
 })
 
 test("a program is whoever sent it: one that may only look can only look", async () => {
@@ -85,7 +102,7 @@ test("a program is whoever sent it: one that may only look can only look", async
   const got = await runs(`
     const { rows } = await scope("find", { kind: "company", fields: ["name"] })
     try { await scope("change", { changes: [{ kind: "company", id: rows[0].id, set: { name: "Taken over" } }] }) } catch (e) { return { saw: rows.length, code: e.code, said: e.message } }`, {}, looker)
-  assert.deepEqual([got.gives.saw, got.gives.code, got.changed], [3, "forbidden", undefined])
+  assert.deepEqual([got.gives.saw, got.gives.code, got.changed], [2, "forbidden", undefined])
   assert.ok(!(await companies()).includes("Taken over"))
 })
 

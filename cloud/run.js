@@ -2,43 +2,42 @@
 // to the network and no key, secret or address of ours inside. All that it is given is one thing to call, and each call goes into Scope as a call of whoever
 // sent the program, where it is asked for its rights like any other. So whatever a mail or a form has talked a program into, it gets no further than the operations do.
 import { RpcTarget } from "cloudflare:workers"
-import { createHash } from "node:crypto"
 
 /** What one run may take: seconds from beginning to end, calls, milliseconds of processor, and characters of the program, of what it gives back and of what it printed. */
 const SECONDS = 30, CALLS = 1_000, PROCESSOR = 5_000, LONGEST = 100_000, GIVES = 24_000, PRINTED = 4_000
+/** The most that one call of a program sends, which is what the door takes from anybody (`LARGEST` in door.js), and how many of its calls are out at the same time: each that
+ *  goes outside has a copy of the program of its own in the object's memory. */
+const SENDS = 1_310_720, SIDE = 4
 /** Cloudflare lets one object have ten Dynamic Workers at work, and this is how many of them are programs. */
 const AT_ONCE = 8
 let at_work = 0
+/** The runs that are at work, by their ids, so that one which is sent again meanwhile does not run beside itself. */
+const running = new Set()
 
 const SLOW = `The program ran for more than ${SECONDS} seconds and was stopped. Do less in one run: let \`find\` test and sort and \`total\` count instead of a loop, ask for many rows in one call instead of one call for each record, or do a part now and the rest in a second run.`
 const MANY = `The program made more than ${CALLS} calls and was stopped. Ask for many records in one call: \`find\` takes a test and gives up to 2,000 rows, and \`scope.all\` takes many steps at once.`
 const HEAVY = `The program reckoned for more than ${PROCESSOR / 1000} seconds and was stopped. Let \`find\` test and sort and \`total\` count, which is quicker than a loop over every row.`
 const LARGE = "The program took more memory than a run has and was stopped. Ask for fewer rows or fewer fields at a time, and keep only what you need of each."
 const HUNG = "The program waits for something that never comes. Await only what `scope` gives."
-const BEGUN = "This run was begun before under the same id, and now it would write something else than it did then. What it wrote then stands. Take a new id to run it as things are now."
-
 const no = (code, sentence) => Response.json({ code, sentence }, { status: code === "busy" ? 503 : 400 })
 const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}… (${text.length - most} more characters)` : text)
-
-/** The id of the n-th call of a run: the same when the run is sent again, so that nothing is done twice. */
-const nth = (run, n) => { const hex = createHash("sha256").update(`${run} ${n}`).digest("hex"); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(12, 15)}-8${hex.slice(15, 18)}-${hex.slice(18, 30)}` }
 
 /** All that a program has of ours. Only `do` can be called from inside. */
 class Door extends RpcTarget {
   constructor(again, run, preview, stops) {
     super()
-    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set(), waits: [] })
+    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set(), waits: [], out: 0, waiting: [] })
     /** One call as `/do` takes and answers it, a part of the run, with what it wrote counted. */
-    this.asked = async (n, steps) => {
-      const said = await again(JSON.stringify({ id: nth(run, n), part_of: run, preview, steps }))
+    this.asked = async (steps) => {
+      const said = await again(JSON.stringify({ id: crypto.randomUUID(), part_of: run, preview, steps }))
       // A look ends like this, and most calls are looks: the others are read here for what they wrote.
       if (said.endsWith('"changes":[],"later":[]}')) return said
-      const { code, sentence, changes = [], waits } = JSON.parse(said)
+      const { changes = [], waits } = JSON.parse(said)
       for (const { kind } of changes) this.changed[kind] = (this.changed[kind] ?? 0) + 1
       // A mail that a call of the program left waits, and whoever sent the program hears so, with the job that stops it, however the program ends.
       if (waits) this.waits.push(waits)
       if (preview && changes.length) this.would = true
-      return code === "taken" && sentence.startsWith("That id was used") ? JSON.stringify({ code, sentence: BEGUN }) : said
+      return said
     }
   }
 
@@ -47,11 +46,17 @@ class Door extends RpcTarget {
     if (this.calls === CALLS) this.stops(MANY)
     // What runs on after its end waits for an answer that never comes, and the runtime ends it.
     if (this.over) return new Promise(() => {})
-    const n = ++this.calls, list = JSON.parse(steps)
+    const list = JSON.parse(steps)
+    this.calls++
     if (!Array.isArray(list)) throw new Error("scope.all takes a list of steps.")
+    if (steps.length > SENDS) throw new Error(`A call of ${steps.length} characters is more than Scope takes at once, which is ${SENDS}. Send it in parts.`)
     if (this.would) this.blind++
+    // Only so many are out at once, and the others wait for their turn. One whose turn comes when the run is over is not sent.
+    while (this.out >= SIDE && !this.over) await new Promise((turn) => this.waiting.push(turn))
+    if (this.over) return new Promise(() => {})
+    this.out++
     // Whoever says what became of the run waits for all of this, so that a call which was on its way is counted when it has written.
-    const whole = this.asked(n, list)
+    const whole = this.asked(list).finally(() => { this.out--; this.waiting.shift()?.() })
     this.open.add(whole)
     return whole.finally(() => this.open.delete(whole))
   }
@@ -79,19 +84,25 @@ export const ran = async ({ env, again }, body) => {
   if (!env.LOADER || !again) return new Response(null, { status: 501 })
   const { id, code, preview = false } = JSON.parse(new TextDecoder().decode(body))
   if (code.length > LONGEST) return no("invalid", `The program is ${code.length} characters, and ${LONGEST} is the most. A program reads what it needs from Scope, so no data has to stand in it.`)
+  if (running.has(id)) return no("busy", "A run with this id is at work at this moment, and nothing is done twice. Its answer goes to whoever sent it first. Sent again in a few seconds, it says what it wrote.")
   if (at_work >= AT_ONCE) return no("busy", `${AT_ONCE} programs run in this company at this moment. Try again in a few seconds.`)
   const began = Date.now()
   let timer, door, got, why, given
   at_work++
+  running.add(id)
   try {
     const stopped = new Promise((go) => { door = new Door(again, id, preview, (sentence) => { door.over ??= sentence; go() }); timer = setTimeout(() => door.stops(SLOW), SECONDS * 1000) })
     const program = env.LOADER.load({ compatibilityDate: "2026-12-01", mainModule: "main.js", modules: { "main.js": around(code) }, env: {}, globalOutbound: null, limits: { cpuMs: PROCESSOR } })
     got = await Promise.race([program.getEntrypoint().run(door), stopped])
-  } catch (e) { why = broke(e) } finally { clearTimeout(timer); at_work-- }
+  } catch (e) { why = broke(e) } finally { clearTimeout(timer) }
   why ??= door.over
   door.over ??= "ended"
-  // A call that was on its way when the program was stopped is done or not done, and what is said of the run waits to know which.
+  // A call that was on its way when the program was stopped is done or not done, and what is said of the run waits to know which. Until then it has its place among
+  // those that are at work, since its calls still are.
+  for (const turn of door.waiting.splice(0)) turn()
   await Promise.allSettled([...door.open])
+  at_work--
+  running.delete(id)
   const { printed, threw, line, gives } = got ?? {}, said = Array.isArray(printed) ? printed.join("\n") : ""
   if (threw !== undefined) why ??= `The program threw${Number.isInteger(line) ? ` at line ${line}` : ""}: ${cut(`${threw}`, 600)}`
   else if (typeof gives !== "string") why ??= "The program gave nothing back that can be read."

@@ -78,6 +78,9 @@ priv struct Agent {
     client_name: Option<str> = .None, redirect_uris: Vec<str> = [],
     @std.Json(omit_empty) client_id: Option<str> = .None,
     @std.Json(omit_empty) token_endpoint_auth_method: Option<str> = .None,
+    /// Until when this holds, in seconds since 1970, for what was read at its address: long enough for somebody to say yes. After that it is read there anew, so
+    /// what it has taken back since, or its being gone, counts.
+    @std.Json(omit_empty) until: Option<i64> = .None,
 }
 
 @derive(std.Json)
@@ -247,7 +250,7 @@ priv fn read_there(asked: Asked) -> str needs { scope.Outside } fails { scope.Re
     std.text.from_utf8_lossy(got.body)
 }
 
-priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } fails { scope.Refusal } {
+priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let ask = asked.ask
     if asked.there.is_none() {
         let agent = known_agent(ask.client_id, ask.redirect_uri)?
@@ -265,17 +268,17 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } f
             .Invalid, "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
         )
     }
-    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone() }
+    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone(), until: .Some(now() + 600) }
     let id = sealed(agent, "agent")
     let _ = known_agent(id, ask.redirect_uri)?
     AgentSays { name, host: shown_host(ask.redirect_uri), client_id: id }
 }
 
 /// The agent that was given this id, if it asks for its answer where it said it would be.
-priv fn known_agent(id: str, back: str) -> Agent needs { scope.Vault } fails { scope.Refusal } {
-    let agent = unsealed<Agent>(id, "agent") ?? fail scope.Refusal.new(
-        .Unknown, "Nobody here has given that agent an id. Have it ask again from the beginning."
-    )
+priv fn known_agent(id: str, back: str) -> Agent needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let none = scope.Refusal.new(.Unknown, "Nobody here has given that agent an id. Have it ask again from the beginning.")
+    let agent = unsealed<Agent>(id, "agent") ?? fail none
+    if agent.until is .Some(end) && end < now() { fail none }
     if !is_one_of(back, agent.redirect_uris) {
         fail scope.Refusal.on("redirect_uri", "The agent asks for an answer somewhere else than it said it would be.")
     }

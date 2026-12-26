@@ -186,6 +186,23 @@ test "a mail that an agent writes from its person's Gmail waits two minutes, and
     }
 }
 
+test "a long mail that an agent has looked over is the one that it then sends, whole" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let (claude, long) = (Actor { via: .Some("Claude"), ..desk.sven.clone() }, "Hej Kim! Vi ses vid bryggan. ".repeat(40))
+            let draft = scope.mail.Draft { text: long.clone(), ..a_draft(desk.kim) }
+            // What is sealed comes whole, also to whoever reads the beginning of long texts: an excerpt of it could not be sent back.
+            let (looked, _) = tool_gives(claude, "scope_do", "{\"steps\":[{\"do\":\"mail.review\",\"with\":${std.json.encode(draft)}}]}")?
+            // The page that shows it, beside the seal, is cut like any long text: a signature's pictures stand in it.
+            assert looked.contains(long.trim()) && looked.split("Send whole true").len() == 2 && at(decoded(looked)?, "answers.0.page").contains("Send whole true")
+            let write = written_mail(value_at(decoded(looked)?, "answers.0"), [desk.kim])
+            let (sent, refused) = tool_gives(claude, "scope_do", "{\"steps\":[{\"do\":\"mail.write\",\"with\":${std.json.encode(write)}}]}")?
+            std.test.assert_msg(!refused && worked_off()? >= 1 && !handed_over().is_empty(), sent)
+        }
+    }
+}
+
 test "what is not as it was reviewed does not go" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
