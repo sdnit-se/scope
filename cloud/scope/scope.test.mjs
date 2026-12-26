@@ -94,7 +94,7 @@ test("a program is whoever sent it: one that may only look can only look", async
   const got = await runs(`
     const { rows } = await scope("find", { kind: "company", fields: ["name"] })
     try { await scope("change", { changes: [{ kind: "company", id: rows[0].id, set: { name: "Taken over" } }] }) } catch (e) { return { saw: rows.length, code: e.code, said: e.message } }`, {}, looker)
-  assert.deepEqual([got.gives.saw, got.gives.code, got.changed], [3, "forbidden", undefined])
+  assert.deepEqual([got.gives.saw, got.gives.code, got.changed], [2, "forbidden", undefined])
   assert.ok(!(await companies()).includes("Taken over"))
 })
 

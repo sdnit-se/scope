@@ -50,7 +50,7 @@ class Door extends RpcTarget {
     if (steps.length > SENDS) throw new Error(`A call of ${steps.length} characters is more than Scope takes at once, which is ${SENDS}. Send it in parts.`)
     if (this.would) this.blind++
     // Only so many are out at once, and the others wait for their turn. One whose turn comes when the run is over is not sent.
-    if (this.out === SIDE) await new Promise((turn) => this.waiting.push(turn))
+    while (this.out >= SIDE && !this.over) await new Promise((turn) => this.waiting.push(turn))
     if (this.over) return new Promise(() => {})
     this.out++
     // Whoever says what became of the run waits for all of this, so that a call which was on its way is counted when it has written.
