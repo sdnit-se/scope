@@ -169,7 +169,12 @@ if (!existsSync(`${cloud}/node_modules/.bin/cf`)) await run(["npm", "ci", "--sil
 type Home = { zone: string; id: string; account: string; profile?: string }
 let home: Home | undefined = existsSync(`${kept}/home.json`) ? JSON.parse(readFileSync(`${kept}/home.json`, "utf8")) : undefined
 let it: Company | undefined = existsSync(file) && name !== "home" ? JSON.parse(readFileSync(file, "utf8")) : undefined
-const cf = (...command: string[]) => run([`${cloud}/node_modules/.bin/cf`, ...(it?.profile ?? profile ? ["--profile", it?.profile ?? profile!] : []), ...command], { cwd: shelf, env: { CF_SEND_TELEMETRY: "false", CI: "1", ...(it && { CLOUDFLARE_ACCOUNT_ID: it.account }) } })
+const cf = (...command: string[]) => {
+  const by = it?.profile ?? profile, as = by ? ["--profile", by] : []
+  return run([`${cloud}/node_modules/.bin/cf`, ...as, ...command], { cwd: shelf, env: { CF_SEND_TELEMETRY: "false", CI: "1", ...(it && { CLOUDFLARE_ACCOUNT_ID: it.account }) } }).catch((e) => {
+    throw /No authentication token|Not logged in/.test(e.message) ? new Error(`Nobody is signed in at Cloudflare on this machine. This opens a page where you press "Allow": ${["cloud/node_modules/.bin/cf", ...as].join(" ")} auth login`) : e
+  })
+}
 const asked = async (...command: string[]) => { const said = JSON.parse(await cf(...command)); return Array.isArray(said) ? said : said.result ?? said.items ?? Object.values(said).find(Array.isArray) ?? said }
 mkdirSync(shelf, { recursive: true })
 
