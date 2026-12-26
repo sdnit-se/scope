@@ -135,7 +135,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
     let seen = std.enc.hex_str(Vault.sign("seen $lines"))
     if call.expect is .Some(expected) && expected != seen { fail Refusal.new(.Moved, "Something changed since you looked. Look again before you go on.") }
     if !call.preview { remember(w, asked, Kept { answers: told.clone(), seen: .Some(seen.clone()) })? }
-    answer(w, told, .Some(seen), just_written(w, w.by, wrote)?)?
+    answer(w, told, .Some(seen), just_written(w, w.by, wrote)?, call.preview)?
 }
 
 /// An operation goes to work: what it may do as Scope, and what it may know that is closed to whoever has it done.
@@ -175,22 +175,24 @@ priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs 
     fail Refusal.new(.Broken, "The rules answer each other without end.")
 }
 
-priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>) -> str needs { Db } fails { Refusal } {
-    let left: Vec<ALeft> = rows(sql"SELECT j.uid, j.does, j.input, j.due, a.at FROM job j JOIN act a ON a.id = j.act WHERE a.uid = ${"${w.call}"} AND j.due IS NOT NULL")?
+priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>, shown: bool = false) -> str needs { Db } fails { Refusal } {
+    let left: Vec<ALeft> = rows(sql"SELECT j.uid, j.does, j.input, j.due, a.at, coalesce((SELECT r.kind FROM record r WHERE r.id = j.record), '') AS kind FROM job j JOIN act a ON a.id = j.act WHERE a.uid = ${"${w.call}"} AND j.due IS NOT NULL")?
     let later: Vec<Later> = []
     for one in left {
         let steps: Vec<Step> = [Step { name: one.does.clone(), input: one.input.clone() }]
         later.push(Later { id: uuid(one.uid)?, steps: std.json.encode(steps), due: one.due.clone() })
     }
-    // Only what `leaves_at` held back is told of, by when the call left it: a call that is sent once more within that time hears the same. A mailing leaves its parts
-    // one after another from the first moment, and one for another day is stopped as mailings are.
-    let held = left.all({ one => one.due > Db.now() && one.due == moment_after(one.at, "+2 minutes") })
-    let waits: Option<str> = if !left.is_empty() && held { .Some("What this left to be done waits until ${left[0].due}, and nothing has left. Until then job.stop with the id of a job in later throws that one away before it leaves.") } else { .None }
+    // The mail that `leaves_at` held back (`stop_waiting`), by when the call left it, so that a call which is sent once more within that time hears the same. It is told
+    // by its job, whatever else the call left to be done. What was only shown has left nothing.
+    let held = ["job.stop with job ${one.uid}" for one in left if !shown && one.kind is "letter" | "note" && one.due > Db.now() && one.due == moment_after(one.at, "+2 minutes")]
+    let waits: Option<str> = if held.is_empty() { .None } else {
+        .Some("What this sends waits two minutes from when it was written, and nothing has left. Until then job.stop throws it away before it leaves: ${std.text.join(held, ", ")}.")
+    }
     std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), waits })
 }
 
 @derive(std.Json, Row)
-priv struct ALeft { uid: str, does: str, input: str, due: str, at: str }
+priv struct ALeft { uid: str, does: str, input: str, due: str, at: str, kind: str }
 
 /// What is kept of an answer. The rest of it stands in history.
 @derive(std.Json)

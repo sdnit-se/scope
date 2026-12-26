@@ -32,6 +32,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault, scope.Outside
     b.door("POST", "/oauth/revoke", "agent.revoke")
     b.writes("agent.revoke", "Ends a token for the agent that has it.", revoke, open: .Inside)?
 
+    // Ending an agent is what its person has on the screens to stop a mail that it has just sent.
+    b.rule("an-ended-agent-sends-nothing", ["pass"], ["ends_at"], sends_nothing)?
+
     let stays = "The secret stays with whoever makes it, and only its hash is sent here."
     b.writes("key.make",
         "Makes a key with a role, for a program of the company's own. $stays",
@@ -378,6 +381,15 @@ priv fn end(id: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let _ = scope.Records.put([
         scope.Change.to("pass", id, [scope.to("ends_at", scope.moment()), scope.to("why", "ended")]),
     ])?
+}
+
+/// What an agent that is ended has waiting to leave is stopped with it. Two agents of one name and one person are not told apart by what they left, so both are.
+priv fn sends_nothing(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ended = [one.record for one in lines if !one.value("ends_at").is_empty()]
+    if ended.is_empty() { return }
+    let _ = scope.stop_waiting(sql"""
+        EXISTS (SELECT 1 FROM pass_all p WHERE p.id IN ${scope.these(ended)} AND p.name IS NOT NULL AND a.by = p.member AND a.via = p.name)
+        """)?
 }
 
 /// Whoever has the token may end it, and is told the same when there is none (RFC 7009).

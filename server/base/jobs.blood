@@ -190,6 +190,8 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let state = Db.ask(sql"SELECT ${sql.frag(JOB_STATE)} FROM job WHERE uid = ${"$id"}")?
     if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
     if state == "under way" { fail Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
+    // To try again is for what went wrong. What waits for its time has not been tried, and its time is there for somebody to stop it in.
+    if again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND tries = 0 AND began IS NULL AND due > :now")?.is_empty() { fail Refusal.new(.Invalid, "It waits for its time, and nothing has gone wrong with it.") }
     let whose = Db.ask(sql"SELECT r.uid FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = a.by WHERE j.uid = ${"$id"}")?
     Db.touches(["job:$whose", "job:any"], false)
     if !again { has_gone_out("$id")? }

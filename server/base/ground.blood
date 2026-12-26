@@ -372,21 +372,31 @@ priv fn job_drop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
     Nothing {}
 }
 
-/// What a job is about, when it still waits, with when it was left and when it is due.
+/// A mail that waits its two minutes: the job that would send it, and the letter or the note that it is.
 @derive(std.Json, Row)
-priv struct Waiting { kind: Option<str>, about: Option<Id>, at: str, due: str }
+priv struct Waiting { job: str, kind: str, about: Id, at: str, due: str }
 
-/// What it was to send goes to the trash, with the hand that wrote it, and whatever sends it finds it there and says that it was thrown away before it left. So it
-/// has an end that everybody reads, and nobody has to look whether it went.
-priv fn job_stop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
-    let found: Vec<Waiting> = known_unseen("Only what a call of their own left is asked for.", sql"""
-        SELECT r.kind, j.record AS about, a.at, j.due FROM job j JOIN act a ON a.id = j.act LEFT JOIN record r ON r.id = j.record
-        WHERE j.uid = ${"${ask.job}"} AND j.began IS NULL AND j.due > :now AND a.by = ${it(Records.by().member)}
+/// Stops the mail that `leaves_at` holds back, of the jobs `j` and their acts `a` that fit, and says how many. The job goes at once, so that no time, no undo and nothing
+/// that is taken out of the trash brings the mail: a letter that no job has counts as given up, and its conversation can be answered again. What it was to send is
+/// thrown away. Only a letter and the note of a mail are stopped so, since those are a mail on its way and nothing else. A mailing has its own time and its own stop.
+pub fn stop_waiting(which: sql.Query) -> u64 needs { Records } fails { Refusal } {
+    let found: Vec<Waiting> = known_unseen("Only whose it is, is asked for.", sql"""
+        SELECT j.uid AS job, r.kind, j.record AS about, a.at, j.due FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = j.record
+        WHERE j.began IS NULL AND j.due > :now AND r.kind IN ('letter', 'note') AND ($which)
         """)?
-    // Only what was held back for these two minutes: anything else that waits has a way of its own to be stopped, as a mailing has.
-    let .Some(one) = found.filter({ one => one.due == moment_after(one.at, "+2 minutes") }).get_view(0) else { fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.") }
+    let held = found.filter({ one => one.due == moment_after(one.at, "+2 minutes") })
+    for one in held {
+        Records.job(uuid(one.job)?, false)?
+        let _ = Records.put([Change { kind: one.kind.clone(), id: .Some(one.about), trash: .Some(true) }])?
+    }
+    held.len()
+}
+
+priv fn job_stop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
     Records.acting("stopped")?
-    if one.kind is .Some(kind) && one.about is .Some(id) { let _ = Records.put([Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) }])? } else { Records.job(ask.job, false)? }
+    if stop_waiting(sql"j.uid = ${"${ask.job}"} AND a.by = ${it(Records.by().member)}")? == 0 {
+        fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.")
+    }
     Nothing {}
 }
 
