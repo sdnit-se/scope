@@ -168,10 +168,13 @@ test "a mail that an agent writes from its person's Gmail waits two minutes, and
             let note = uuid(at(written, "answers.0.id"))?
             assert at(written, "waits").contains("job.stop with job ${at(written, "later.0.id")}") && worked_off()? == 0 && handed_over().is_empty()
                 && in_note(note, "x.went")? == "sending"
-            // Stopped, it is ended at once: its job is gone, and neither the trash nor time brings it.
-            let _ = tried(claude, "job.stop", ThisJob { job: uuid(at(written, "later.0.id"))? })?
-            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'mail.send'")? == "0" && in_note(note, "n.trashed <> 0")? == "1"
+            // Stopped, it is ended at once: its job is gone and it says that it was not sent. No undo, nothing out of the trash and no time changes that.
+            let stop = uuid(at(called(claude, "job.stop", ThisJob { job: uuid(at(written, "later.0.id"))? })?, "id"))?
+            let ended = "x.went || ' ' || (n.trashed <> 0) || ' ' || n.heading"
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'mail.send'")? == "0" && in_note(note, ended)? == "not_sent 1 Email (not sent): Båten"
+                && refusal(desk.sven, "undo", Undo { call: stop }).starts_with("moved: Something that waited to be done was given up")
             let _ = tried(desk.sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(false) }]))?
+            assert in_note(note, ended)? == "not_sent 0 Email (not sent): Båten"
             Turned.it_is(moment_after(Db.now(), "+3 minutes"))
             assert worked_off()? == 0 && handed_over().is_empty()
             // One that nobody stops is handed to Gmail when its two minutes are over. The five minutes that a mail has for leaving count from then, and not from

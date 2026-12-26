@@ -607,10 +607,14 @@ priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope
 pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let now = stands(letter)?
     if now.state is "sent" | "held" { fail no("That letter has an end already.") }
-    if now.job is .Some(job) { return scope.Records.job(scope.uuid(job)?, true)? }
-    if now.goes_by == "mailing.send" { return scope.mailings.goes_again(letter)? }
+    // An agent's waits its two minutes as it did the first time, and as a job of this call, so that the agent is told of it and it can be stopped.
+    let leaves = scope.leaves_at()?
+    if now.job is .Some(job) {
+        if leaves.is_none() { return scope.Records.job(scope.uuid(job)?, true)? }
+        scope.Records.job(scope.uuid(job)?, false)?
+    } else if now.goes_by == "mailing.send" { return scope.mailings.goes_again(letter)? }
     let why = "letter:$letter ${scope.Records.fresh()?}"
-    scope.later(now.goes_by, SendLetter { letter }, why, scope.leaves_at()?, .Some(letter))?
+    scope.later(now.goes_by, SendLetter { letter }, why, leaves, .Some(letter))?
 }
 
 /// Ends a letter whose end nobody knew. The mail server's own report says how it is `known` there too, and may come at

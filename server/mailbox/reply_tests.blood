@@ -131,7 +131,7 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             // It is ended there and then: the conversation can be answered again, and neither an undo, the trash nor time brings the mail back.
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0" && refusal(sven, "job.stop", job).starts_with("unknown")
             std.test.assert_msg(thread_state(thread)? == "needs_reply", thread_state(thread)?)
-            let _ = (try tried(olga()?, "undo", Undo { call: stop })).is_ok()
+            assert refusal(olga()?, "undo", Undo { call: stop }).starts_with("moved: Something that waited to be done was given up")
             let _ = as_scope([Change { kind: "letter", id: .Some(letter), trash: .Some(false) }])?
             // (The pretended Amazon takes no letter that is signed more than five minutes from its own clock, so time is moved by little.)
             Turned.it_is(moment_after(Db.now(), "+121 seconds"))
@@ -239,6 +239,27 @@ test "two colleagues never both answer, and somebody who has looked looks again 
                 "Kim <kim@kund.test>", "a3@kund.test", "References: <a1@kund.test> <a2@kund.test>\r\n", "Hello?", 5
             ))?
             assert thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
+test "a reply that an agent says did not arrive waits its two minutes again, and is told of and stopped like the first time" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let claude = token_of(agent_in(sven)?)?
+            let first = calls(claude, Call { steps: [step("reply.write", reply_to(thread, "sven@boats.test", "On Friday."))] })?
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            Posted.next(.Unsure)
+            let _ = worked_off()?
+            assert thread_state(thread)? == "unsure"
+            let (sent, reply) = (Posted.posted().len(), uuid(at(first, "answers.0.reply"))?)
+            let again = calls(claude, Call { steps: [step("reply.settle", scope.mailbox.SettleReply { reply, arrived: false })] })?
+            std.test.assert_msg(at(again, "waits").contains("job.stop with job ${at(again, "later.0.id")}"), std.json.encode(again))
+            assert worked_off()? == 0 && Posted.posted().len() == sent
+                && refusal(claude, "job.stop", ThisJob { job: uuid(at(again, "later.0.id"))? }) == "done"
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            assert worked_off()? == 0 && Posted.posted().len() == sent && thread_state(thread)? == "needs_reply"
         }
     }
 }
