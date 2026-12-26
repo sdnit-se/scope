@@ -318,7 +318,13 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         Working.following(why)
     }
     fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal } { left(at_home()?, does, input, why, when, about)? }
-    fn job(id: Id, again: bool) fails { Refusal } { let _ = at_home()?; job_turned(id, again)? }
+    fn job(id: Id, again: bool) fails { Refusal } {
+        let w = at_home()?
+        // Whoever gives up what waited to be done cannot take that back, since no undo makes a job again: a mail that was stopped would stand there as one on its way.
+        let waited = !again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND began IS NULL")?.is_empty()
+        job_turned(id, again)?
+        if waited { stays_done(act_of(w)?, "dropped")? }
+    }
     fn over(does: str, about: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")? }
     fn let_go(kind: str, beside: str, id: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")? }
     fn forget() fails { Refusal } { let _ = at_home()?; calls_forgotten()?; texts_joined()? }

@@ -524,6 +524,22 @@ priv fn keep(one: Going, end: Ended) -> scope.Nothing needs { scope.Records } fa
     scope.Nothing {}
 }
 
+@derive(std.Json, scope.Row)
+priv struct Thrown { id: scope.Id, heading: str }
+
+/// A mail that is thrown away while it waits to leave was not sent, and says so wherever it is seen again: in the trash, out of it, and to whoever writes the next one.
+/// Its job finds it so, when it still has one.
+priv fn thrown_away(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let gone = [one.record for one in lines if !one.value("trashed_at").is_empty()]
+    if gone.is_empty() { return }
+    let waiting: Vec<Thrown> = scope.known(sql"""
+        SELECT x.id, coalesce(n.heading, '') AS heading ${sql.frag(SENT)} WHERE x.id IN ${scope.these(gone)} AND x.went = 'sending'
+        """)?
+    let _ = scope.Records.put([scope.Change.to("note", one.id, [
+        scope.to("went", "not_sent"), scope.to("went_why", "It was thrown away before it left."), scope.to("heading", not_sent(one.heading)),
+    ]) for one in waiting])?
+}
+
 priv fn heading_of(note: scope.Id) -> Option<Named> needs { scope.Records } fails { scope.Refusal } {
     scope.known_one(sql"SELECT coalesce(heading, '') AS name FROM note_all WHERE id = $note")?
 }
