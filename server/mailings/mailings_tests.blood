@@ -815,3 +815,26 @@ test "a mailing to very many leaves fifty at a time, and is written down in few 
         }
     }
 }
+
+test "a mailing that an agent sends to many waits its two minutes too, and is not moved to sooner" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let claude = token_of(agent_in(olga)?)?
+            let (list, _) = listed_people(olga, ["p$i@acme.example" for i in 100..103])?
+            let waits = sql"SELECT CAST((julianday(goes_at) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM mailing"
+            let mailing = uuid(pressed(claude, mail_to(olga, list, "business")?))?
+            assert all_done()? == 0 && Db.ask(waits)? == "120" && went_to()? == ""
+            assert moved(claude, mailing, moment_after(Db.now(), "+10 seconds")) == "done" && Db.ask(waits)? == "120" && all_done()? == 0
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            Posted.next(.Unsure)
+            assert all_done()? > 0
+            // One of its letters that the agent says did not arrive waits again, and does not go at once.
+            let (letter, sent) = (uuid(Db.ask(sql"SELECT r.uid FROM letter t JOIN record r ON r.id = t.id WHERE t.sent_at IS NULL ORDER BY t.id LIMIT 1")?)?, Posted.posted().len())
+            let again = refusal(claude, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })
+            let due = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'mailing.send' AND began IS NULL ORDER BY id DESC LIMIT 1")?
+            std.test.assert_msg(again == "done" && due == "120" && all_done()? == 0 && Posted.posted().len() == sent, "$again $due")
+        }
+    }
+}

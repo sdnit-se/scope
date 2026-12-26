@@ -107,43 +107,68 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
             let claude = token_of(agent_in(sven)?)?
             let ask = reply_to(thread, "sven@boats.test", "On Friday.")
-            // It is told that the mail waits, until when, and how it is stopped. Nothing has left.
+            // What is only shown has left nothing, and says nothing of waiting.
+            assert at(calls(claude, Call { preview: true, steps: [step("reply.write", ask)] })?, "waits") == ""
+            // It is told that the mail waits, until when, and which job stops it. Nothing has left.
             let once = Call { id: .Some(new_id()), steps: [step("reply.write", ask)] }
             let first = calls(claude, once)?
+            let job = ThisJob { job: uuid(at(first, "later.0.id"))? }
+            std.test.assert_msg(at(first, "waits").contains("waits two minutes") && at(first, "waits").contains("job.stop with job ${job.job}"), at(first, "waits"))
             // Its answer is lost, it sends the same once more a moment later, and hears the same.
             let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 seconds")} WHERE uid = ${"${once.id ?? new_id()}"}")?
             let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+90 seconds")} WHERE does = 'reply.send'")?
-            assert at(calls(claude, once)?, "waits").contains("job.stop") && at(calls(claude, once)?, "later.0.id") == at(first, "later.0.id")
-            std.test.assert_msg(at(first, "waits").contains("waits until 20") && at(first, "waits").contains("job.stop"), at(first, "waits"))
+            assert at(calls(claude, once)?, "waits") == at(first, "waits")
             assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "sending"
-            // Its person stops it, and nobody else. When its time comes it has been thrown away, and says so.
-            let job = ThisJob { job: uuid(at(first, "later.0.id"))? }
-            // The agent could as well, as a look at what it would do shows.
+            // Nobody hurries it: to try again is for what went wrong, and this waits so that it can be stopped.
+            let letter = uuid(only("letter")?)?
+            for hurried in [refusal(olga()?, "job.again", job), refusal(olga()?, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })] {
+                std.test.assert_msg(hurried == "invalid: It waits for its time, and nothing has gone wrong with it.", hurried)
+            }
+            // Its person stops it, and nobody else. The agent could as well, as a look at what it would do shows.
             assert refusal(olga()?, "job.stop", job).starts_with("unknown")
-                && (try calls(claude, Call { preview: true, steps: [step("job.stop", job)] })).is_ok() && refusal(sven, "job.stop", job) == "done"
-            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now AND every IS NULL")?
-            assert worked_off()? == 1 && latest_letter() == ""
-                && Db.ask(sql"SELECT held FROM letter_all")? == "It was thrown away before it left."
+                && (try calls(claude, Call { preview: true, steps: [step("job.stop", job)] })).is_ok()
+            let stop = uuid(at(called(sven, "job.stop", job)?, "id"))?
+            // It is ended there and then: the conversation can be answered again, and neither an undo, the trash nor time brings the mail back.
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0" && refusal(sven, "job.stop", job).starts_with("unknown")
             std.test.assert_msg(thread_state(thread)? == "needs_reply", thread_state(thread)?)
-            // When nobody stops it, it leaves after two minutes and not before, and then it has left.
-            let second = calls(claude, Call { steps: [step("reply.write", ask)] })?
+            assert refusal(olga()?, "undo", Undo { call: stop }).starts_with("moved: Something that waited to be done was given up")
+            let _ = as_scope([Change { kind: "letter", id: .Some(letter), trash: .Some(false) }])?
+            // (The pretended Amazon takes no letter that is signed more than five minutes from its own clock, so time is moved by little.)
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "needs_reply"
+            // When nobody stops it, it leaves after two minutes and not before. It is told of beside whatever else the call left to be done.
+            let boats = these_changes([Change.make("company", new_id(), [to("name", "Boats"), to("domain", "https://www.boats.test/")])])
+            let second = calls(claude, Call { steps: [step("change", boats), step("reply.write", ask)] })?
+            let waiting = Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")?
+            std.test.assert_msg(at(second, "later.*.id").contains("|") && at(second, "waits").contains("job.stop with job $waiting"), std.json.encode(second))
             let wait = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'reply.send'")?
             std.test.assert_msg(wait == "120", wait)
-            // What waits for another reason, as a mailing for another day does, is not stopped like this.
+            // What waits for another reason, as something for another day does, is not stopped like this.
             let then = Db.ask(sql"SELECT due FROM job WHERE does = 'reply.send'")?
             let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+1 day")} WHERE does = 'reply.send'")?
-            assert refusal(claude, "job.stop", ThisJob { job: uuid(at(second, "later.0.id"))? }).starts_with("unknown")
+            assert refusal(claude, "job.stop", ThisJob { job: uuid(waiting)? }).starts_with("unknown")
             let _ = Db.ask(sql"UPDATE job SET due = $then WHERE does = 'reply.send'")?
-            assert worked_off()? == 0
-            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now AND every IS NULL")?
-            let left = worked_off()?
-            assert left == 1 && latest_letter().starts_with("mail to kim@kund.test")
-            assert refusal(claude, "job.stop", ThisJob { job: uuid(at(second, "later.0.id"))? }).starts_with("unknown")
+            let _ = worked_off()?
+            assert latest_letter() == ""
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            let _ = worked_off()?
+            assert latest_letter().starts_with("mail to kim@kund.test")
+            assert refusal(claude, "job.stop", ThisJob { job: uuid(waiting)? }).starts_with("unknown")
             // What a person sends with their own hands is told of no wait and leaves at once, whatever the call says that it comes through.
             let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "", "And the sail?", -1))?
             let more = reply_to(uuid(only("thread")?)?, "sven@boats.test", "On Monday.")
             let own = calls(sven, Call { through: .Some("import"), steps: [step("reply.write", more)] })?
             assert at(own, "waits") == "" && worked_off()? == 1
+            // Ending the agent stops what it has waiting, which is what its person has on the screens to stop a mail with.
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a3@kund.test", "", "And the mast?", -1))?
+            let last = uuid(only("thread")?)?
+            let (_, sent) = (calls(claude, Call { steps: [step("reply.write", reply_to(last, "sven@boats.test", "On Tuesday."))] })?, Posted.posted().len())
+            let its = uuid(Db.ask(sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.name = 'Claude' AND p.ends_at IS NULL")?)?
+            let _ = tried(sven, "ways.end", scope.signin.EndWays { ways: [its] })?
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0"
+            std.test.assert_msg(thread_state(last)? == "needs_reply", thread_state(last)?)
+            Turned.it_is(moment_after(Db.now(), "+3 minutes"))
+            assert worked_off()? == 0 && Posted.posted().len() == sent
         }
     }
 }
@@ -214,6 +239,27 @@ test "two colleagues never both answer, and somebody who has looked looks again 
                 "Kim <kim@kund.test>", "a3@kund.test", "References: <a1@kund.test> <a2@kund.test>\r\n", "Hello?", 5
             ))?
             assert thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
+test "a reply that an agent says did not arrive waits its two minutes again, and is told of and stopped like the first time" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let claude = token_of(agent_in(sven)?)?
+            let first = calls(claude, Call { steps: [step("reply.write", reply_to(thread, "sven@boats.test", "On Friday."))] })?
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            Posted.next(.Unsure)
+            let _ = worked_off()?
+            assert thread_state(thread)? == "unsure"
+            let (sent, reply) = (Posted.posted().len(), uuid(at(first, "answers.0.reply"))?)
+            let again = calls(claude, Call { steps: [step("reply.settle", scope.mailbox.SettleReply { reply, arrived: false })] })?
+            std.test.assert_msg(at(again, "waits").contains("job.stop with job ${at(again, "later.0.id")}"), std.json.encode(again))
+            assert worked_off()? == 0 && Posted.posted().len() == sent
+                && refusal(claude, "job.stop", ThisJob { job: uuid(at(again, "later.0.id"))? }) == "done"
+            Turned.it_is(moment_after(Db.now(), "+121 seconds"))
+            assert worked_off()? == 0 && Posted.posted().len() == sent && thread_state(thread)? == "needs_reply"
         }
     }
 }
