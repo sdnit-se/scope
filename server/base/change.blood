@@ -638,6 +638,8 @@ priv fn clean(by: Actor, field: Field, value: std.json.Value, stands: bool = fal
             .Link if text == "me" => by.member.map({ move id => "$id" }) ?? fail Refusal.on(field.name, "`me` is a colleague, and you are not one here."),
             .Link | .Any | .Id => "${Id.parse(text) catch { _ => fail Refusal.on(field.name, not) }}",
             .Date => if (try std.time.parse_rfc3339("${text}T00:00:00Z")).is_ok() { text.clone() } else { fail Refusal.on(field.name, not) },
+            // Only where somebody writes one. In a test a day is a stretch and no moment, which `from` and `before` say.
+            .Time if stands => moment_of(text) ?? fail Refusal.on(field.name, not),
             .Time => moment_of(text) ?? moment_where(by.zone, text) ?? fail Refusal.on(field.name, "${field.words} takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."),
             .Data => return .Some(std.json.encode(value)),
             _ => fail Refusal.on(field.name, not),
