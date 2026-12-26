@@ -84,6 +84,31 @@ priv fn told_as(by: Actor, note: Id) -> str needs { Db, Vault, Outside } fails {
     )
 }
 
+test "somebody finds what they changed lately themselves, the newest first, and a day or a time without a zone is where they are" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga, company, task) = (Actor { zone: "Europe/Stockholm", ..hired("Sven", ["seller"])? }, olga()?, new_id(), new_id())
+            let _ = tried(olga, "change", these_changes([Change.make("company", new_id(), [to("name", "Hers")])]))?
+            let _ = tried(sven, "change", these_changes([Change.make("company", company, [to("name", "Fjäll"), to("city", "Umeå")])]))?
+            let wrong = at(called(Actor { via: .Some("Claude"), ..sven.clone() }, "change", these_changes([Change.to("company", company, [to("city", "Fel")])]))?, "id")
+            let mine: Vec<Told> = decoded(at(tried(sven, "changes", Since { mine: true })?, "changes"))?
+            assert mine.len() == 2 && mine[0].call == .Some(uuid(wrong)?) && std.json.encode(mine[0].now).contains("Fel") && std.json.encode(mine[1].now).contains("Fjäll")
+            // Its agent finds the same, and takes back the one that was meant.
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            assert at(tried(claude, "changes", Since { mine: true })?, "changes.*.call").starts_with(wrong) && refusal(claude, "undo", Undo { call: uuid(wrong)? }) == "done"
+            assert at(tried(olga, "changes", Since { mine: true })?, "changes.*.now").contains("Hers") && !at(tried(olga, "changes", Since { mine: true })?, "changes.*.now").contains("Fjäll")
+            // A day is its first moment where they are, and a time without a zone is the time there.
+            for (said, kept) in [("2026-12-31", "2026-12-30T23:00:00.000000Z"), ("2026-07-01T09:30", "2026-07-01T07:30:00.000000Z"), ("2026-12-31 17:00:05", "2026-12-31T16:00:05.000000Z"), ("2026-12-31T15:00:00Z", "2026-12-31T15:00:00.000000Z")] {
+                let _ = tried(sven, "change", these_changes([Change { kind: "task", id: .Some(task), make: said == "2026-12-31", set: .Some(decoded("{\"title\":\"Call\",\"due\":\"$said\"}")?) }]))?
+                std.test.assert_msg(Db.ask(sql"SELECT due FROM task")? == kept, said)
+            }
+            for none in ["today+5d", "2026-13-01", "31/12/2026"] {
+                assert refusal(sven, "change", these_changes([Change.to("task", task, [to("due", none)])])) == "invalid: Due date takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."
+            }
+        }
+    }
+}
+
 test "of what was there before history began nothing says that it was made, and what came after that is told" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
