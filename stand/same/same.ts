@@ -7,6 +7,7 @@
 //     ./same --seconds=600 server/mail     a longer one
 //     ./same over [AREAS]                  whether a company that `over` has brought to the new one is the same company there
 //     ./same back [AREAS]                  the same after a day of work there, which has gone back into today's: cut off once, and then whole
+//     ./same --through                     each flow of each area to its end, whatever differs on the way, and nothing by chance
 //     ./same teeth                         whether faults that are made on purpose are found, each of them
 //     ./same again FILE                    the steps in a file, such as one that a difference left in .look/same, with all that is answered
 //     ./same again kleer:0                 the same for a flow, by its area and its place there
@@ -33,7 +34,7 @@ const book: Book = JSON.parse(readFileSync(`${import.meta.dir}/book.json`, "utf8
 const plain = args.filter((one) => !one.startsWith("--")), replay = plain[0] === "again" ? plain[1] : undefined
 const wanted = replay || ["teeth", "over", "back", "table"].includes(plain[0]) ? [] : plain.map((one) => one.replace(/^server\/|\/$/g, "").replace(/^base$/, "ground"))
 for (const one of wanted) if (!book.areas[one]) { console.error(`There is no area ${one}. There are: ${Object.keys(book.areas).join(" ")}`); process.exit(2) }
-const areas = wanted.length ? wanted : Object.keys(book.areas), seed = flag("seed") ?? "1", seconds = Number(flag("seconds") ?? 40), against = flag("with") ?? "today"
+const areas = wanted.length ? wanted : Object.keys(book.areas), seed = flag("seed") ?? "1", through = args.includes("--through"), seconds = through ? 0 : Number(flag("seconds") ?? 40), against = flag("with") ?? "today"
 const out = flag("out") ?? `${root}/.look/same`, began = performance.now(), many = replay ? 1 : Number(flag("pairs") ?? 8)
 /** What there is to do: an area on its own is parted into as many days as there are pairs. */
 const tasks = areas.flatMap((area) => Array.from({ length: Math.max(1, Math.floor(many / areas.length)) }, (_, part) => ({ area, part })))
@@ -95,7 +96,7 @@ async function day(pair: Pair, { area, part }: { area: string; part: number }, a
     if (!came.differs.length) { if (!pair.looks(step) || step.as) before.push(step); return true }
     for (const one of came.differs) { const it = mark(step, one), there = found.get(it); if (there) there.times++; else found.set(it, { mark: it, area, step, before: [...before], one, times: 1, came }) }
     // After something was written in two ways nothing that follows says anything. What an open page heard is no part of what is written.
-    if (pair.looks(step) || came.differs.every((one) => one.at === "news" || one.at === "screen")) { if (!pair.looks(step) || step.as) before.push(step); return true }
+    if (through || pair.looks(step) || came.differs.every((one) => one.at === "news" || one.at === "screen")) { if (!pair.looks(step) || step.as) before.push(step); return true }
     before = []; await pair.again(); await work.looks()
     return false
   }
@@ -201,7 +202,7 @@ try {
       if (areas.length > 1) console.log(`${task.area}: ${n} steps`)
     }
     // Whoever is done first begins to look for the fewest steps.
-    for (;;) { const it = [...found.values()].find((one) => one.few === undefined && !tried.has(one)); if (!it || tried.size >= (args.includes("--quick") ? 2 : 40)) break; tried.add(it); if (it.one.at) await fewest(pair, it).catch((e) => console.log(`${it.mark}: ${e}`)) }
+    for (;;) { const it = [...found.values()].find((one) => one.few === undefined && !tried.has(one)); if (!it || through || tried.size >= (args.includes("--quick") ? 2 : 40)) break; tried.add(it); if (it.one.at) await fewest(pair, it).catch((e) => console.log(`${it.mark}: ${e}`)) }
     await end()
   }))
   const all = [...found.values()].sort((x, y) => (x.few?.length ?? 99) - (y.few?.length ?? 99))
