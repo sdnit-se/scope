@@ -126,7 +126,11 @@ priv fn plain_piece(name: str) -> str {
 // ── In what is kept ──
 
 /// A kind that keeps somebody's words, and how it says whose they are.
-priv struct KeptIn { kind: Kind, private: bool, stays: bool, leads: Option<Field>, texts: Vec<Field>, links: Vec<Field> }
+priv struct KeptIn {
+    kind: Kind, private: bool, stays: bool, leads: Option<Field>, texts: Vec<Field>, links: Vec<Field>,
+    /// What is sealed, where whose it is stands sealed too.
+    sealed: Vec<Field>
+}
 
 /// A link between two records goes with either of them, and a colleague is not a person whom the company keeps
 /// something about.
@@ -141,10 +145,12 @@ priv fn places_kept() -> Vec<KeptIn> needs { Db } fails { Refusal } {
             field => field.name == whose
         }) is .Some(at) { .Some(kind.fields[at].clone()) } else { .None }
         if leads is .Some(field) && field.links == .Some("member") { continue }
+        let by_seal = leads is .Some(field) && field.holds is .Secret
         out.push(KeptIn {
             kind, private: one.mine.is_some(), stays: one.stays.is_some(), leads,
             texts: [field.clone() for field in own if keeps_words(field.holds)],
-            links: [field.clone() for field in own if field.holds is .Link && field.links == .Some("person")]
+            links: [field.clone() for field in own if field.holds is .Link && field.links == .Some("person")],
+            sealed: [field.clone() for field in own if by_seal && field.holds is .Secret]
         })
     }
     out
@@ -165,7 +171,10 @@ priv fn everything_about(person: Id) -> Somebody needs { Db, Vault } fails { Ref
         for place in places {
             let how = if place.stays { "stays" } else { "goes" }
             found_in(mut who, place, how, theirs(place, who, round == 0))?
-            if round == 0 { addressed_in(mut who, place, how)? }
+            if round == 0 {
+                addressed_in(mut who, place, how)?
+                sealed_about(mut who, place, how)?
+            }
         }
         if who.found.len() == before { break }
     }
@@ -289,6 +298,25 @@ priv fn addressed_in(mut who: Somebody, place: KeptIn, how: str) needs { Db } fa
         """)? {
         if who.words.written_in(one.text) {
             who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+        }
+    }
+}
+
+/// Those that have them in what is sealed, such as who wrote a mail that was sorted. No question to the database finds it.
+priv fn sealed_about(mut who: Somebody, place: KeptIn, how: str) needs { Db, Vault } fails { Refusal } {
+    for field in place.sealed {
+        let there = [one.id for one in who.found]
+        for one in rows<Told_there>(sql"""
+            SELECT t.id, ${place.kind.name} AS kind, ${field.at()} AS text FROM ${place.kind.rows()}
+              WHERE ${field.at()} IS NOT NULL AND t.id NOT IN ${these(there)}
+            """)? {
+            // What does not open any more can be read by nobody.
+            let text = Vault.open(Secret.found(one.text, "${one.kind}.${field.name}:${one.id}")) catch {
+                Refusal { .. } => continue
+            }
+            if who.words.called_in(text) {
+                who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+            }
         }
     }
 }
