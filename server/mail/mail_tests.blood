@@ -158,6 +158,26 @@ test "a mail goes as it was reviewed, once, and is a note on the records that we
     }
 }
 
+test "a mail that an agent writes from its person's Gmail waits two minutes, and is not sent when it is stopped" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let claude = token_of(agent_in(desk.sven)?)?
+            let written = calls(claude, Call { steps: [step("mail.write", written_mail(reviewed_mail(claude, a_draft(desk.kim))?, [desk.kim]))] })?
+            let note = uuid(at(written, "answers.0.id"))?
+            assert at(written, "waits").contains("job.stop") && worked_off()? == 0 && handed_over().is_empty()
+                && in_note(note, "x.went")? == "sending"
+            let _ = tried(claude, "job.stop", ThisJob { job: uuid(at(written, "later.0.id"))? })?
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now AND every IS NULL")?
+            assert worked_off()? == 1 && handed_over().is_empty() && in_note(note, "x.went || ' ' || (n.trashed <> 0)")? == "not_sent 1"
+            // One that nobody stops is handed to Gmail when its two minutes are over.
+            let again = calls(claude, Call { steps: [step("mail.write", written_mail(reviewed_mail(claude, a_draft(desk.kim))?, [desk.kim]))] })?
+            let _ = Db.ask(sql"UPDATE job SET due = :now WHERE due > :now AND every IS NULL")?
+            assert worked_off()? >= 1 && !handed_over().is_empty() && in_note(uuid(at(again, "answers.0.id"))?, "x.went")? == "sent"
+        }
+    }
+}
+
 test "what is not as it was reviewed does not go" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
