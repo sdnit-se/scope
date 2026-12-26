@@ -663,6 +663,34 @@ test "while nobody hears what becomes of letters no mailing leaves, and it goes 
     }
 }
 
+test "a mailing that broke off goes on for whoever presses once Amazon tells of earlier letters, and to nobody twice" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let olga = olga()?
+            let (before, _) = listed_people(olga, ["anna@acme.example"])?
+            let first = pressed(olga, mail_to(olga, before, "business")?)
+            assert all_done()? == 1 && copies(first)? == "anna:sent"
+            let anna = uuid(Db.ask(sql"SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id")?)?
+            let (list, _) = listed_people(olga, ["bo@acme.example", "cia@acme.example"])?
+            let second = pressed(olga, mail_to(olga, list, "business")?)
+            // The server ends when their letters are written down as handed over, before Amazon has them, and begins again.
+            assert !cut_off(2)? && nothing_in_hand()? && all_done()? == 0 && copies(second)? == "bo:waits cia:waits"
+            // Somebody presses much later, and Amazon has said nothing of Anna's.
+            let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'mailing.send'")?)?
+            let _ = as_a_call({ => try { job_turned(job, true)? } })?
+            let _ = all_done()?
+            assert went_to()? == "anna" && Db.ask(sql"SELECT trouble FROM job WHERE does = 'mailing.send'")?.contains("is not heard")
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(anna, "Delivery", arrived, "anna@acme.example"))? == 200
+            due_now()?
+            assert all_done()? == 1 && went_to()? == "anna bo cia" && copies(second)? == "bo:sent cia:sent"
+        }
+    }
+}
+
 /// A picture of so many bytes that lies where files do, and what a mail calls it.
 priv fn a_coast(size: u64) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..size]
