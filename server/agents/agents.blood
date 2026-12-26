@@ -127,17 +127,16 @@ priv const NOWHERE: Vec<str> = [
     "javascript", "data", "vbscript", "file", "blob", "about", "view-source", "ws", "wss", "ftp",
 ]
 
-/// Whether a browser may be sent there with a code.
+/// Whether a browser may be sent there with a code. An address is taken only when it is written the one plain way, so that what is read here, what somebody
+/// is shown and where a browser then goes are the same: a browser makes `https:///evil.test` and `https://EVIL.test` into `https://evil.test`, and drops an empty port.
 priv fn leads_back(address: str) -> bool {
-    let two = address.split_once("://") catch { NotFound => return false }
-    let kind = two.before.lower()
+    let kind = (address.split_once("://") catch { NotFound => return false }).before
     let odd = std.bytes.of_str(address).any({
         c => c <= ' ' || c == '"' || c == '<' || c == '\\' || c == '#' || c >= 127
     })
-    if odd || address.len() > 1_000 { return false }
+    if odd || address.len() > 1_000 || !is_plain_host(host_of(address)) { return false }
     if kind == "http" { return on_this_machine(address) }
-    // `https://claude.ai@example.com` is at example.com, and whoever is asked would read the name before it.
-    if kind.is_empty() || host_of(address).contains("@") || NOWHERE.contains(kind) { return false }
+    if kind.is_empty() || NOWHERE.contains(kind) { return false }
     std.bytes.of_str(kind).all({
         c => std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' || c == '+'
     })
@@ -149,22 +148,37 @@ priv fn host_of(address: str) -> str {
     rest[..end].clone()
 }
 
+/// A name in small letters, digits, dots and hyphens whose last part begins with a letter, or this machine by its number, and then maybe a port. Nothing stands before
+/// the name, and a name that ends in a number is one that a browser reads as another.
+priv fn is_plain_host(host: str) -> bool {
+    let colon = if host.starts_with("[::1]") { 5 } else { host.find(":") ?? host.len() }
+    let (name, port): (str, str) = (host[..colon].clone(), host[colon..].clone())
+    let parts = name.split(".")
+    let last = parts[parts.len() - 1].clone()
+    let named = !last.is_empty() && std.text.is_ascii_lower(last.byte(0)) && !name.starts_with(".") && !name.starts_with("-")
+        && std.bytes.of_str(name).all({ c => std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' })
+    (named || name is "127.0.0.1" | "[::1]")
+        && (port.is_empty() || port.len() > 1 && port.len() < 7 && std.bytes.of_str(port[1..]).all({ c => std.text.is_ascii_digit(c) }))
+}
+
+/// Where somebody is sent, as they are told it. What is not the web says how it is spoken to, since any program can answer to a name of its own choosing there, and
+/// `evilapp://claude.ai` is not claude.ai.
+priv fn shown_host(address: str) -> str {
+    let kind = (address.split_once("://") catch { NotFound => return "" }).before
+    if kind is "https" | "http" { host_of(address) } else { "$kind://${host_of(address)}" }
+}
+
 priv fn on_this_machine(address: str) -> bool {
     let host = host_of(address)
-    // Nothing but a port may follow: `localhost:1@example.com` is somebody else's machine.
-    ["localhost", "127.0.0.1", "[::1]"].any { one =>
-        host == one
-            || host.starts_with("$one:")
-                && std.bytes.of_str(host[one.len() + 1..]).all({ c => std.text.is_ascii_digit(c) })
-    }
+    ["localhost", "127.0.0.1", "[::1]"].any { one => host == one || host.starts_with("$one:") }
 }
 
 /// The same address, or the same but for the port on the same machine, which a program gets anew each time it runs (RFC
 /// 8252, 7.3).
 priv fn is_one_of(address: str, all: Vec<str>) -> bool {
-    all.contains(address)
+    leads_back(address) && (all.contains(address)
         || on_this_machine(address)
-            && all.any { one => on_this_machine(one) && without_port(one) == without_port(address) }
+            && all.any { one => on_this_machine(one) && without_port(one) == without_port(address) })
 }
 
 priv fn without_port(address: str) -> str {
@@ -234,7 +248,7 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } f
     let ask = asked.ask
     if asked.there.is_none() {
         let agent = known_agent(ask.client_id, ask.redirect_uri)?
-        return AgentSays { name: agent.client_name ?? "", host: host_of(ask.redirect_uri), client_id: ask.client_id.clone() }
+        return AgentSays { name: agent.client_name ?? "", host: shown_host(ask.redirect_uri), client_id: ask.client_id.clone() }
     }
     let said: Agent = std.json.decode(read) catch {
         std.json.Bad { .. } => fail scope.Refusal.new(.Invalid, "What stands at the agent's address cannot be read."),
@@ -251,7 +265,7 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } f
     let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone() }
     let id = sealed(agent, "agent")
     let _ = known_agent(id, ask.redirect_uri)?
-    AgentSays { name, host: host_of(ask.redirect_uri), client_id: id }
+    AgentSays { name, host: shown_host(ask.redirect_uri), client_id: id }
 }
 
 /// The agent that was given this id, if it asks for its answer where it said it would be.
