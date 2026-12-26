@@ -259,6 +259,12 @@ priv fn chosen_sender(all: Vec<scope.letters.Sender>, address: str) -> scope.let
 
 /// The time that somebody has chosen. One that has passed, on a page that stood open, would send to everybody at once,
 /// and nobody would have been asked about that.
+/// The first moment that a mailing to many may go at: for an agent, when its person has had two minutes to stop it.
+priv fn soonest(at: str) -> str needs { scope.Records } fails { scope.Refusal } {
+    let first = scope.leaves_at()? ?? at.clone()
+    if at < first { first } else { at.clone() }
+}
+
 priv fn to_come(at: str) -> str needs { scope.Records } fails { scope.Refusal } {
     let time = scope.moment_of(at) catch {
         _ => fail scope.Refusal.on("at", "That is no time with a zone, such as 2026-09-14T10:30:00+02:00.")
@@ -273,6 +279,7 @@ priv fn begun(f: Found, draft: scope.Id, a_test: bool, from: scope.letters.Sende
 {
     let id = scope.Records.fresh()?
     let when: str = if at is .Some(time) { to_come(time)? } else { scope.moment() }
+    if !a_test { when = soonest(when)? }
     let values = if f.look.first is .Some(one) { one.values.clone() } else { scope.designer.Values {} }
     let subject = subject_of(f.content, scope.designer.Values { month: .Some(month_of(when)?), ..values })
     let list: Option<scope.Id> = if a_test { .None } else { f.look.list }

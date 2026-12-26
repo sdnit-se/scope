@@ -27,16 +27,16 @@ const nth = (run, n) => { const hex = createHash("sha256").update(`${run} ${n}`)
 class Door extends RpcTarget {
   constructor(again, run, preview, stops) {
     super()
-    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set(), later: [] })
+    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set(), waits: [] })
     /** One call as `/do` takes and answers it, a part of the run, with what it wrote counted. */
     this.asked = async (n, steps) => {
       const said = await again(JSON.stringify({ id: nth(run, n), part_of: run, preview, steps }))
       // A look ends like this, and most calls are looks: the others are read here for what they wrote.
       if (said.endsWith('"changes":[],"later":[]}')) return said
-      const { code, sentence, changes = [], later = [], waits } = JSON.parse(said)
+      const { code, sentence, changes = [], waits } = JSON.parse(said)
       for (const { kind } of changes) this.changed[kind] = (this.changed[kind] ?? 0) + 1
-      // A mail that a call of the program left waits, and whoever sent the program hears so, with what stops it.
-      if (waits) { this.waits = waits; this.later.push(...later.map(({ id, due }) => ({ id, due }))) }
+      // A mail that a call of the program left waits, and whoever sent the program hears so, with the job that stops it, however the program ends.
+      if (waits) this.waits.push(waits)
       if (preview && changes.length) this.would = true
       return code === "taken" && sentence.startsWith("That id was used") ? JSON.stringify({ code, sentence: BEGUN }) : said
     }
@@ -100,7 +100,7 @@ export const ran = async ({ env, again }, body) => {
   const kinds = Object.keys(door.changed).length > 0, wrote = kinds && !preview
   console.log(JSON.stringify({ level: "info", msg: "ran", id, calls: door.calls, ms: Date.now() - began, program: code.length, gives: why ? 0 : gives.length, wrote, preview, ok: !why }))
   // What a program wrote before it was stopped stands, since each call is whole by itself, and whoever sent it has to know.
-  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back, and a run after that takes a new id.` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
+  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back, and a run after that takes a new id.` : ""}${door.waits.length ? ` ${door.waits.join(" ")}` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
   const shown = preview && (door.blind ? `Nothing was written. After its first change the program made ${door.blind} more ${door.blind === 1 ? "call" : "calls"}, and those saw Scope as it is and not as that change would have left it. So from there on a real run may read, and then do, something else.` : "Nothing was written. This is what a run would change now.")
-  return Response.json({ id, gives: given, ...(said && { printed: cut(said, PRINTED) }), calls: door.calls, ...(kinds && { changed: door.changed }), ...(door.waits && { waits: door.waits, later: door.later }), ...(shown && { preview: shown }) })
+  return Response.json({ id, gives: given, ...(said && { printed: cut(said, PRINTED) }), calls: door.calls, ...(kinds && { changed: door.changed }), ...(door.waits.length && { waits: door.waits.join(" ") }), ...(shown && { preview: shown }) })
 }
