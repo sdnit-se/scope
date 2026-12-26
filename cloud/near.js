@@ -1,5 +1,6 @@
 // What lies at Cloudflare beside the object is asked for as another server is, so that the program has one way to wait for anything: `r2://FILES/KEY` is
-// something in a bucket, and `object://put-back-1/` is an object of its own to try a copy in.
+// something in a bucket, `object://put-back-1/` is an object of its own to try a copy in, and `run://program/` is a program to run beside the company.
+import { ran } from "./run.js"
 
 const said = (status, body = null) => new Response(body, { status })
 
@@ -14,8 +15,9 @@ export const listed = async (bucket, prefix) => {
   return all
 }
 
-export const near = async ({ env, ctx }, method, url, headers, body) => {
-  const { protocol, host, pathname } = new URL(url), key = decodeURIComponent(pathname.slice(1))
+export const near = async (from, method, url, headers, body) => {
+  const { env, ctx } = from, { protocol, host, pathname } = new URL(url), key = decodeURIComponent(pathname.slice(1))
+  if (protocol === "run:") return ran(from, body)
   if (protocol === "object:") {
     // Never the company itself, whose name begins otherwise.
     if (!host.startsWith("put-back-")) return said(403)

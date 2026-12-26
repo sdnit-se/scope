@@ -18,11 +18,13 @@ export const PLANS = {
 }
 /** How long the object is awake for a call, in seconds. The runtime on a machine of ours cannot show it: on the real one, on 25 December 2026, half of 1,900 calls took less than 24 ms, and nearly all less than 80. */
 const AWAKE = 0.05
+/** A program that an agent sends runs in a Dynamic Worker, made for it and thrown away: 1,000 of them a month are in the paid plan, and each one more costs this. Its calls are no requests, and their rows are counted like any others. */
+export const programs = (a_month: number) => Math.max(0, a_month - 1_000) * 0.002
 /** Of R2 it is for a month in both plans. */
 export const FILES = { a: { free: 1_000_000, more: 4.5 }, b: { free: 10_000_000, more: 0.36 } }
 
 export interface Counted { calls: number; read: number; written: number; asked: number; questions: Record<string, { times: number; read: number; written: number }> }
-export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number; /** Putting a copy back, which is done once a week and is of no day. */ back?: Counted }
+export interface Bill { bill: Record<string, Counted>; files: { a: number; b: number }; logged: number; requests: number; begun: number; memory?: number; programs?: number; /** Putting a copy back, which is done once a week and is of no day. */ back?: Counted }
 
 /** Cloudflare counts begun millions as whole ones. */
 const dearer = (used: number, { paid, more }: { paid: number; more: number }) => Math.ceil(Math.max(0, used - paid) / 1e6) * more
@@ -66,7 +68,7 @@ if (import.meta.main) {
   console.log(`\nOf what the free plan gives a day: ${share(all.requests, PLANS.requests.free)} of the requests (${n(all.requests)}), ${share(all.read, PLANS.read.free)} of the rows read (${n(all.read)}), ${share(all.written, PLANS.written.free)} of the rows written (${n(all.written)}), ${share(all.awake, PLANS.awake.free)} of the GB-s (${n(all.awake)})`)
   console.log(`R2: ${all.a} written or listed, ${all.b} read. The log: ${n(counted.logged / 1000)} KB. The program began ${counted.begun} times.`)
   if (counted.back) console.log(`Once a week a copy is put back to see that it can be: ${n(counted.back.read)} rows read and ${n(counted.back.written)} written. On the free plan it is only read, since that would be more than a day has.`)
-  console.log(`On the paid plan: 5 dollars a month and ${month(all, days).toFixed(2)} more`)
+  console.log(`On the paid plan: 5 dollars a month and ${(month(all, days) + programs((counted.programs ?? 0) * days)).toFixed(2)} more${counted.programs ? `, with ${n(counted.programs * days)} programs of agents in it` : ""}`)
 
   const kept = `${import.meta.dir}/budget.json`
   if (process.argv.includes("--keeps")) writeFileSync(kept, `{\n${Object.entries(each(counted)).map(([what, one]) => `  ${JSON.stringify(what)}: ${JSON.stringify(one)}`).join(",\n")}\n}\n`)

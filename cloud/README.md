@@ -7,6 +7,7 @@ One command brings a company there, and every new version of it: [`./deploy`](..
 | The front end | static files, in every city | Given out without anybody of ours being asked, and for nothing. The files of versions of the last 30 days stay beside the new ones, for windows that have been open since then. |
 | [`door.js`](door.js) | a Worker, in the city of whoever asks | Takes a body whole before the object hears of it, pours files between the browser and R2, turns away whoever asks for too much, and asks again when the object has just begun anew. |
 | [`rim.js`](rim.js), [`main.js`](main.js) and the program | one object for each company, in the EU | All of Scope with its database. It sleeps when nobody asks, and one alarm wakes it for whatever is due. |
+| [`run.js`](run.js) | a Dynamic Worker for each program, made by the object and thrown away | A program that an agent sends with `scope_run`. It has no network and nothing of ours but the calls it makes, and each of those comes into the object as a call of the agent itself. Only the paid plan has it, and a server of one's own has no such tool. |
 | `NAME-files` | R2, in the EU | What people have sent, in parts of 1 MB. |
 | `NAME-copies` | R2, in the EU | A copy of the whole database each night, packed and sealed, and each file once. |
 
@@ -71,12 +72,14 @@ Dollars a month without tax, from Cloudflare's pages of 23 December 2026. **Meas
 | Kept in the database, 5 GB free, then 0.20 a GB | 0.2 GB: 0 | 2.5 GB: 0 | 0 |
 | Files and copies in R2, 10 GB free, then 0.0185 a GB | under 1 GB: 0 | 8 GB: 0 | 0 |
 | The Worker, 10 million calls free, then 0.30 for each | 0 | 0 | 0 |
+| Programs that agents send, 1,000 a month free, then 0.002 each | 1,000 (reckoned: five a working day for each of nine): 0 | 10,500: 19.00 | 0 |
 | The front end | 0 | 0 | 0 |
 | Letters by Amazon, 0.10 for a thousand and 0.12 for a GB of what they carry | 1,000: 0.10 | 11,000: 1.10 | 0 |
 | The paid plan, once for the whole account | 5.00 | 5.00 | 5.00 |
-| **Together** | **5.10** | **6.55** | **5.00**, and nothing for each further one |
+| **Together** | **5.10** | **25.55** | **5.00**, and nothing for each further one |
 
 - **Several companies in one account share the 5 dollars.** A hundred like the first would be some 20 dollars together, 20 cents each: most of that for the Worker's calls (6), the calls to the objects (4.35) and what is kept (3).
+- **The 1,000 programs a month are for the whole account too**, and a program costs nothing else by itself: its calls are no requests to the object, and their rows are counted like any others. Measured on the real one on 26 December 2026: 200 calls of a program took some 10 ms.
 - **What would cost most is an object that is kept awake.** One that never sleeps is 324,000 GB-s, which the first company has free and every further one pays 4 dollars a month for. So windows listen by a WebSocket that sleeps too, and nothing asks every few seconds.
   After that come rows: whoever counts all of a table to show a number reads all of it each time.
 - **The free plan** has the same for a day: 100,000 calls, 5 million rows read, 100,000 written, 1 GB for a company. A small company fits in, but on a day when it has used up its rows it cannot be opened until midnight UTC, not even to read, and it takes days to move in with
