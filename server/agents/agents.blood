@@ -1,10 +1,11 @@
 /// Agents and other programs. A colleague lets an agent in by pressing yes on a page, the way that OAuth 2.1 and the
 /// Model Context Protocol have it, and it then does what they may do, in both their names. A key belongs to no
-/// colleague and has a role of its own. Both are a `pass`, like a session. An agent that only asks leaves nothing here:
-/// what it said about itself is sealed in the id that it is given.
+/// colleague and has a role of its own. Both are a `pass`, like a session. An agent that only asks leaves nothing here.
+/// Either it calls itself by an address where it says who it is (a Client ID Metadata Document), which is read when
+/// somebody is asked, or it has said so here and been given an id with that sealed in it (dynamic registration).
 namespace scope.agents
 
-pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault, scope.Outside } fails { scope.Refusal } {
     // Beside the roles of whoever lets it in, for an agent that may look and touch nothing.
     b.role("looks", "Only looks", true)
     b.right("looks", "*", "see", opens: "*")
@@ -22,8 +23,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     )?
     b.door("POST", "/oauth/register", "agent.register")
     b.reads("agent.register", "Gives an agent an id.", register, open: .Inside)?
-    b.reads("agent.asks", "What an agent that asks to be let in calls itself, and where it is.", agent_asks,
-        open: .Oneself, untried: "It takes the id of an agent.", knows: OWN)?
+    b.asks("agent.asks", "What an agent that asks to be let in calls itself, and where it is.", asked_where, read_there,
+        agent_says, open: .Oneself, untried: "It takes the id of an agent.", knows: OWN)?
     b.reads("agent.let", "Lets an agent in, to do as you what you may do, or only to look.", agent_let,
         open: .Oneself, untried: "It takes the id of an agent.", knows: OWN)?
     b.door("POST", "/oauth/token", "agent.token")
@@ -59,7 +60,7 @@ priv fn way(_visit: scope.Visit) -> scope.Page needs { scope.Records } {
         "scopes_supported":["api","profile"],
         "response_types_supported":["code"],"grant_types_supported":["authorization_code"],
         "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
-        "authorization_response_iss_parameter_supported":true}
+        "authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true}
         """, ..scope.Page.json(200, "") }
 }
 
@@ -67,9 +68,14 @@ priv fn posts(_visit: scope.Visit) -> scope.Page {
     scope.Page { status: 405, head: [scope.Header { name: "allow", value: "POST" }] }
 }
 
-/// What an agent says about itself (RFC 7591).
+/// What an agent says about itself: here (RFC 7591), or at the address that it calls itself by, which is then its
+/// `client_id`.
 @derive(std.Json)
-priv struct Agent { client_name: Option<str> = .None, redirect_uris: Vec<str> = [] }
+priv struct Agent {
+    client_name: Option<str> = .None, redirect_uris: Vec<str> = [],
+    @std.Json(omit_empty) client_id: Option<str> = .None,
+    @std.Json(omit_empty) token_endpoint_auth_method: Option<str> = .None,
+}
 
 @derive(std.Json)
 priv struct Registered {
@@ -176,21 +182,80 @@ pub struct AgentSays {
     pub name: str,
     /// Where the browser goes when somebody has said yes.
     pub host: str,
+    /// What `agent.let` takes for it: its id, or what was read at its address, sealed.
+    pub client_id: str,
 }
 
-priv fn agent_asks(ask: AgentAsks) -> AgentSays needs { scope.Vault } fails { scope.Refusal } {
-    let agent = unsealed<Agent>(ask.client_id, "agent") ?? fail scope.Refusal.new(
+/// An agent that asks, and the address to read when it calls itself by one.
+@derive(std.Json)
+priv struct Asked { ask: AgentAsks, there: Option<str> }
+
+/// Whether an agent calls itself by an address where it says who it is: https, with a path, and nothing that leads
+/// elsewhere than it reads.
+priv fn says_who_there(id: str) -> bool {
+    let .Some(rest) = (try id.strip_prefix("https://")).ok() else { return false }
+    let host = host_of(id)
+    leads_back(id) && !host.is_empty() && rest.len() > host.len() + 1 && !rest.contains("/./") && !rest.contains("/../")
+}
+
+priv fn asked_where(ask: AgentAsks) -> Asked needs { scope.Records } {
+    let there: Option<str> = if says_who_there(ask.client_id) { .Some(scope.Records.abroad(ask.client_id)) } else { .None }
+    Asked { ask: ask.clone(), there }
+}
+
+/// What stands at its address. Somebody else has said where that is, so it is read as a stranger's, without being led on,
+/// and no more than five thousand bytes of it.
+priv fn read_there(asked: Asked) -> str needs { scope.Outside } fails { scope.Refusal } {
+    let .Some(there) = asked.there else { return "" }
+    let head: Vec<scope.Header> = [scope.Header { name: "accept", value: "application/json" }]
+    let got = scope.Outside.web(scope.Ask { stranger: true, seconds: 10, most: 5_000, ..scope.Ask.get(there, head) }) catch {
+        e => fail scope.Refusal.new(e.code, "The agent calls itself by an address that cannot be reached."),
+    }
+    if !got.good() {
+        fail scope.Refusal.new(.Unknown, "The agent calls itself by an address that answers ${got.status}.")
+    }
+    std.text.from_utf8_lossy(got.body)
+}
+
+priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Vault } fails { scope.Refusal } {
+    let ask = asked.ask
+    if asked.there.is_none() {
+        let agent = known_agent(ask.client_id, ask.redirect_uri)?
+        return AgentSays { name: agent.client_name ?? "", host: host_of(ask.redirect_uri), client_id: ask.client_id.clone() }
+    }
+    let said: Agent = std.json.decode(read) catch {
+        std.json.Bad { .. } => fail scope.Refusal.new(.Invalid, "What stands at the agent's address cannot be read."),
+    }
+    let name = scope.shortly((said.client_name ?? "").trim())
+    // Another's document says nothing about whoever asks, and neither does one that a secret goes with, which anybody can read there. One that signs with a key of its
+    // own is let in like the others: its code is good only for whoever began with it (PKCE), wherever it is sent.
+    if said.client_id != .Some(ask.client_id.clone()) || name.is_empty() || said.redirect_uris.len() > 10
+        || !said.redirect_uris.all({ one => leads_back(one) }) || (said.token_endpoint_auth_method ?? "").starts_with("client_secret") {
+        fail scope.Refusal.new(
+            .Invalid, "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
+        )
+    }
+    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone() }
+    let id = sealed(agent, "agent")
+    let _ = known_agent(id, ask.redirect_uri)?
+    AgentSays { name, host: host_of(ask.redirect_uri), client_id: id }
+}
+
+/// The agent that was given this id, if it asks for its answer where it said it would be.
+priv fn known_agent(id: str, back: str) -> Agent needs { scope.Vault } fails { scope.Refusal } {
+    let agent = unsealed<Agent>(id, "agent") ?? fail scope.Refusal.new(
         .Unknown, "Nobody here has given that agent an id. Have it ask again from the beginning."
     )
-    if !is_one_of(ask.redirect_uri, agent.redirect_uris) {
+    if !is_one_of(back, agent.redirect_uris) {
         fail scope.Refusal.on("redirect_uri", "The agent asks for an answer somewhere else than it said it would be.")
     }
-    AgentSays { name: agent.client_name ?? "", host: host_of(ask.redirect_uri) }
+    agent
 }
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
 pub struct AgentLet {
+    /// As `agent.asks` gave it.
     pub client_id: str, pub redirect_uri: str, pub code_challenge: str, pub code_challenge_method: str,
     @std.Json(omit_empty) pub state: Option<str> = .None,
     /// Whether it may look and nothing else.
@@ -210,13 +275,14 @@ priv struct Yes {
 priv fn now() -> i64 needs { scope.Records } { scope.seconds_of(scope.moment()) }
 
 priv fn agent_let(ask: AgentLet) -> GoThere needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let agent = agent_asks(AgentAsks { client_id: ask.client_id.clone(), redirect_uri: ask.redirect_uri.clone() })?
+    let agent = known_agent(ask.client_id, ask.redirect_uri)?
     if ask.code_challenge_method != "S256" || ask.code_challenge.len() != 43 {
         fail scope.Refusal.on("code_challenge", "The agent has to ask with PKCE and S256.")
     }
     let code = sealed(Yes {
-        until: now() + 300, member: scope.Records.by().member ?? fail scope.Refusal.broken(), name: agent.name,
-        looks: ask.looks, client: ask.client_id.clone(), back: ask.redirect_uri.clone(),
+        until: now() + 300, member: scope.Records.by().member ?? fail scope.Refusal.broken(), name: agent.client_name ?? "",
+        // It comes for its token as what it calls itself.
+        looks: ask.looks, client: agent.client_id ?? ask.client_id.clone(), back: ask.redirect_uri.clone(),
         challenge: ask.code_challenge.clone(),
         chance: std.enc.hex_str(scope.Vault.random(16)),
     }, "yes")

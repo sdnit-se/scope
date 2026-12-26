@@ -67,6 +67,7 @@ export const LetIn = () => {
     try {
       const { answer } = await scope.act('agent.let', {
         ...who,
+        client_id: agent?.client_id ?? who.client_id,
         code_challenge: of('code_challenge'),
         code_challenge_method: of('code_challenge_method'),
         state: asked.get('state'),
