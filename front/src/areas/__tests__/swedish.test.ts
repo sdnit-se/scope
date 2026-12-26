@@ -148,7 +148,7 @@ const written = (source: string, from: number) => {
 
 /** What only somebody who writes a program, or who starts the server, is told, and what the designer says itself before it asks the server. */
 const FOR_PROGRAMS =
-  /`|SHA-256|base64|UUID|UTF-8|JSON|a stand|a transaction|one to ten parts|a header|is no header|The header|The way out|Pictures stand in|cannot stand in a letter|A letter says all|signature|There is nothing called|There is no tool|asks somebody outside|there is no type|a field of its own|takes no mail|has no room in its column|SCOPE_SECRET|it may call|is no day|of Amazon's|a look writes nothing|^A session is|has the address|on the ground/i;
+  /`|SHA-256|base64|UUID|UTF-8|JSON|a stand|a transaction|one to ten parts|a header|is no header|The header|The way out|Pictures stand in|cannot stand in a letter|A letter says all|signature|There is nothing called|No key that is called|There is no tool|asks somebody outside|there is no type|a field of its own|takes no mail|has no room in its column|SCOPE_SECRET|it may call|is no day|of Amazon's|a look writes nothing|^A session is|has the address|on the ground/i;
 
 it('has Swedish for every reason that the server refuses something for', () => {
   const plain = (text: string) =>
