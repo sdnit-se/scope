@@ -323,10 +323,12 @@ if (what === "look") {
   // What Cloudflare itself has counted, which also sees an object that nobody asks and that never sleeps.
   const counted: { data: { type: string; status: string; n: number }[] } | undefined = await cf("sql", "query", `SELECT invocationType AS type, status, sum(sampleInterval) AS n FROM events.durableObjectsInvocations WHERE scriptName = '${name}' GROUP BY type, status`, "--time-since", new Date(Date.now() - HOUR).toISOString().slice(0, 19) + "Z").then(JSON.parse).catch(() => undefined)
   if (counted) {
-    const many = (holds: (one: { type: string; status: string }) => boolean) => counted.data.filter(holds).reduce((sum, one) => sum + Number(one.n), 0), alarms = many((one) => one.type === "alarm"), asks = many((one) => one.type !== "alarm"), left = many((one) => one.status === "clientDisconnected"), broke = many((one) => !["success", "clientDisconnected"].includes(one.status))
+    // Whoever closes a window ends the line on which it hears the news, and Cloudflare has a name of its own for that.
+    const LEFT = ["clientDisconnected", "responseStreamDisconnected"]
+    const many = (holds: (one: { type: string; status: string }) => boolean) => counted.data.filter(holds).reduce((sum, one) => sum + Number(one.n), 0), alarms = many((one) => one.type === "alarm"), asks = many((one) => one.type !== "alarm"), left = many((one) => LEFT.includes(one.status)), broke = many((one) => !["success", ...LEFT].includes(one.status))
     say(`in the last hour it was asked ${asks} times and woke by itself ${alarms} times. ${left} times whoever asked had gone before the answer, such as a window that was closed`)
     if (alarms > 600) ill.push(`it wakes itself all the time: ${alarms} times in an hour`)
-    if (broke) ill.push(`${broke} calls ended in an error of the program or of Cloudflare in the last hour: ${[...new Set(counted.data.map((one) => one.status))].filter((one) => !["success", "clientDisconnected"].includes(one)).join(", ")}`)
+    if (broke) ill.push(`${broke} calls ended in an error of the program or of Cloudflare in the last hour: ${[...new Set(counted.data.map((one) => one.status))].filter((one) => !["success", ...LEFT].includes(one)).join(", ")}`)
   }
   for (const one of ill) say(`SEE TO IT: ${one}`)
   process.exit(ill.length ? 1 : 0)
