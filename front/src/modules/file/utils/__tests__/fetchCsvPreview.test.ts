@@ -91,6 +91,18 @@ describe('fetchCsvPreview', () => {
     expect(result.more).toBe(false);
   });
 
+  it('should count the rows that it shows, and no empty line among them', async () => {
+    mockFetch(
+      ['Name', '', ...Array.from({ length: 60 }, (_, i) => `${i}`)].join('\n'),
+    );
+
+    const result = await fetchCsvPreview('https://example.com/gap.csv');
+
+    expect(result.rows).toHaveLength(50);
+    expect(result.rows[49]).toEqual(['49']);
+    expect(result.more).toBe(true);
+  });
+
   it('should read the letters of an older Excel', async () => {
     mockFetch(Uint8Array.from('F\xf6retag;Ort\n\xc5kers;Sk\xf6vde', (c) => c.charCodeAt(0)));
 
