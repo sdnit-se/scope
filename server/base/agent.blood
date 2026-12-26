@@ -228,19 +228,25 @@ priv fn meant(book: Book, by: Actor, call: Call, e: Refusal) -> str needs { Db }
     ""
 }
 
+/// How the refusal ends for a field that only Scope writes (`cleaned` in change.blood, where the sentence stands whole for whoever reads it in Swedish). Others that
+/// name a field, such as a Gmail that is not connected, are for the person, and so is an `undo` that would put such a field back.
+priv const FILLED_IN: str = "is filled in by Scope or closed to your role."
+
 /// A refusal with what an agent does about it. A person is told in a sentence and knows the screens. An agent has two tools, so it is told which of them, and with what.
 /// `first` is said before it, such as the names that it may have meant.
 priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
     let next = match e.code {
         .Invalid => "Read what it takes, scope_types with names ${std.json.encode(names)}, and send scope_do again.",
         .Unknown => "See what there is: scope_types lists the operations and kinds, with words only those that have them. find and search in scope_do look for records, and find with trashed true looks in the trash.",
+        // A cheap model that was told that nothing gets around it gave a note up, where all it had to do was to write what a note is about as a record of its own.
+        .Forbidden if e.field.is_some() && e.sentence.ends_with(FILLED_IN) && names.contains("change") => "Leave that field out of what you write: Scope fills it in, or works it out from other records. Its line in scope_types with names ${std.json.encode(names)} says which, and a kind of that name is where you write it, as the kind about is for what a note is about.",
         .Forbidden => "No other call gets around this. Tell your person: it is theirs to do, or somebody's whose role may. The operation roles in scope_do says which role may what.",
         .Moved => "Something else stands there now than this call went by. Read it again with find in scope_do before you decide what to do.",
         .Taken => "Something else has that already. Look with find in scope_do for what is there, and change that one or choose another value. If it was the id or the part_of of the call, choose a new UUID.",
         .Unsure => "Do not send it again yet. The operation jobs in scope_do says how it stands and what settles it.",
         .Busy => "Send the same scope_do again, with the same id.",
         .Unset => "Something that this needs has not been set up here. If the sentence names a setting, somebody who may change settings fills it in: change on the kind setting, in scope_do. Tell your person.",
-        .SignedOut | .Broken => "This is not about what you sent. Tell your person what you tried, and do not send it again.",
+        .SignedOut | .Broken => "This is not about what you sent, so do not send it again. Say that something is wrong with wrong.tell in scope_do, with the call in lost, and tell your person what you tried.",
     }
     Refusal { next: .Some("$first$next"), ..e.clone() }
 }

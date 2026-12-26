@@ -59,9 +59,9 @@ test "an agent is let in by a colleague, does what they may do in both their nam
                   JOIN record b ON b.id = a.by
                 """)?
             assert who == "Claude ${whose(sven)}"
-            // It is on his list, and nobody can let another in or make a key through it.
+            // It is on his list, which it sees too, and nobody can let another in or make a key through it.
             assert at(tried(sven, "ways", Nothing {})?, "ways.*.name") == "Claude"
-                && refusal(claude, "ways", Nothing {}).starts_with("forbidden")
+                && at(tried(claude, "ways", Nothing {})?, "ways.*.name") == "Claude"
             let another = scope.agents.AgentLet {
                 client_id: "x", redirect_uri: "x", code_challenge: "x", code_challenge_method: "x",
             }
@@ -211,6 +211,43 @@ test "an agent that calls itself by an address is asked there who it is, and com
             assert Posted.posted().len() == before
             let way = browsed("GET", "/.well-known/oauth-authorization-server", "", "")?
             assert at(decoded(way.content)?, "client_id_metadata_document_supported") == "true"
+        }
+    }
+}
+
+test "an agent does what is its person's own, but for what makes a way in, and one that may only look has none of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (ada, sven) = (hired("Ada", ["admin"])?, hired("Sven", ["seller"])?)
+            let (claude, hers) = (Actor { via: .Some("Claude"), ..sven.clone() }, Actor { via: .Some("Claude"), ..ada.clone() })
+            let looker = Actor { narrow: .Some("looks"), ..hers.clone() }
+            let key = scope.agents.KeyMake { id: new_id(), name: "Kleer", role: "seller", hash: hashed("scope_a key that nobody can guess") }
+            let _ = tried(ada, "key.make", key)?
+            let (no_ways, tells, ends) = (scope.signin.EndWays { ways: [] }, scope.production.Tells { page: "agent" }, scope.agents.KeyEnd { key: key.id })
+            let named: scope.signin.ProfileChange = decoded(r#"{"title":"Seller"}"#)?
+            // What is one's own, the agent has done as its person would.
+            assert at(tried(claude, "profile", Nothing {})?, "given") == "Sven" && refusal(claude, "profile.change", named) == "done"
+                && at(tried(claude, "profile", Nothing {})?, "title") == "Seller" && refusal(claude, "ways.end", no_ways) == "done"
+                && refusal(claude, "wrong.tell", tells) == "done" && count(sql"SELECT 1 FROM wrong")? == "1"
+            // Ending a key takes the role for it, in person or not.
+            assert refusal(claude, "key.end", ends).starts_with("forbidden: Your role") && refusal(looker, "key.end", ends).starts_with("forbidden")
+            // One that was let in to do less than its person, such as only to look, has nothing of what is theirs alone, and changes none of it.
+            for (name, asked) in [("profile", "{}"), ("ways", "{}"), ("profile.change", std.json.encode(named)), ("ways.end", std.json.encode(no_ways)), ("wrong.tell", std.json.encode(tells))] {
+                let said = try calls(looker, Call { steps: [Step { name: name.clone(), input: asked.clone() }] })
+                std.test.assert_msg(said is .Err(e) && e.code is .Forbidden, name)
+            }
+            assert count(sql"SELECT 1 FROM wrong")? == "1"
+            assert refusal(hers, "key.end", ends) == "done" && (try token_of("scope_a key that nobody can guess")).is_err()
+            // What makes a way in that would outlast the agent stays with its person, and a key has nothing that is its own.
+            for name in ["agent.let", "key.make", "key.role", "email.ask", "domain.ask", "second.begin", "second.prove", "second.drop", "second.recover"] {
+                std.test.assert_msg(refusal(hers, name, Nothing {}).contains("signed in as themselves"), name)
+            }
+            let program = Actor { member: .None, via: .Some("Kleer"), roles: ["admin"], ..ada.clone() }
+            for name in ["profile", "ways", "wrong.tell"] { std.test.assert_msg(refusal(program, name, Nothing {}).starts_with("forbidden"), name) }
+            // An agent reads in the list what it may have done, and nothing of what it may not.
+            let list = index(whole_book()?, hers)?
+            assert list.contains("profile.change: ") && list.contains("key.end: ") && !list.contains("key.make") && !list.contains("second.")
+            assert !index(whole_book()?, program)?.contains("profile") && !index(whole_book()?, looker)?.contains("profile")
         }
     }
 }
