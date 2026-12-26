@@ -21,11 +21,19 @@ priv struct Shown { content: Vec<Text>, @std.Json(rename: "isError") wrong: bool
 /// asks with `server/discover` instead of beginning a session.
 priv const SPEAKS: Vec<str> = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 
+/// How a message says that it is spoken, and the name that a header repeats.
 @derive(std.Json)
-priv struct Versed { @std.Json(rename: "protocolVersion", omit_empty) version: Option<str> = .None, @std.Json(rename: "_meta", omit_empty) meta: Option<VersedMeta> = .None }
+priv struct Versed {
+    @std.Json(rename: "protocolVersion", omit_empty) version: Option<str> = .None,
+    @std.Json(rename: "_meta", omit_empty) meta: Option<VersedMeta> = .None,
+    @std.Json(omit_empty) name: Option<str> = .None,
+}
 
 @derive(std.Json)
-priv struct VersedMeta { @std.Json(rename: "io.modelcontextprotocol/protocolVersion", omit_empty) version: Option<str> = .None }
+priv struct VersedMeta {
+    @std.Json(rename: "io.modelcontextprotocol/protocolVersion", omit_empty) version: Option<str> = .None,
+    @std.Json(rename: "io.modelcontextprotocol/clientCapabilities", raw, omit_empty) can: str,
+}
 
 /// What every answer has beside its own.
 priv const COMPLETE: str = r#""resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"scope","version":"1"}}"#
@@ -52,21 +60,73 @@ priv struct Run { code: str, @std.Json(omit_empty) id: Option<Id> = .None, previ
 /// The tools that there are here.
 priv fn tools(book: Book) -> str { if book.runs { TOOLS.replace("],\"ttlMs\"", ",$RUN_TOOL],\"ttlMs\"") } else { TOOLS.clone() } }
 
-/// Answers one message, or nothing when it was only a notice.
-priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "") -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
+/// A page of somebody else's can have a browser ask a program on the same machine, whatever stands before it. So a browser that says which page sent it has to say Scope's.
+priv fn from_no_other_page(book: Book, head: str) fails { Refusal } {
+    if header_in(head, "origin") is .Some(from) && !book.address.is_empty() && from != book.address { fail Refusal.new(.Forbidden, "Agents are not spoken to from the page of another site.") }
+}
+
+/// A message that the protocol itself turns away, as JSON-RPC says it and with what HTTP says of it.
+priv fn not_spoken(id: str, status: u16, code: i64, message: str, data: str = "") -> Reply {
+    let more = if data.is_empty() { "" } else { ",\"data\":$data" }
+    Reply { status, ..ok("{\"jsonrpc\":\"2.0\",\"id\":${if id.is_empty() { "null" } else { id }},\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}$more}}") }
+}
+
+/// The name of the tool as the header has it, which a client writes in base64 when it is more than plain letters.
+priv fn tool_named(head: str) -> Option<str> {
+    let .Some(said) = header_in(head, "mcp-name") else { return .None }
+    let .Some(front) = (try said.strip_prefix("=?base64?")).ok() else { return .Some(said) }
+    let .Some(packed) = (try front.strip_suffix("?=")).ok() else { return .Some(said) }
+    (try std.text.from_utf8(std.enc.base64_decode_vec(packed, .Standard) ?? [])).ok()
+}
+
+/// What the protocol has against a message before anybody looks at what it asks for. Until 2025-11-25 a client begins with `initialize` and then names its version in a
+/// header, or in none. Since 2026-07-28 every message names it twice, in the header and in `_meta`, with its method and its tool in headers too, and HTTP says what was wrong.
+priv fn turned_away(head: str, message: Message, speaks: Versed) -> Option<Reply> {
+    let (id, header, versions) = (message.id.clone(), header_in(head, "mcp-protocol-version"), std.json.encode(SPEAKS))
+    let meta: Option<str> = if speaks.meta is .Some(meta) { meta.version.clone() } else { .None }
+    // The handshake of the older versions agrees on one in its body.
+    if message.method == "initialize" && header != .Some(SPEAKS[0].clone()) { return .None }
+    if header.is_some() && meta.is_some() && header != meta {
+        return .Some(not_spoken(id, 400, -32020, "The header MCP-Protocol-Version says ${header ?? ""} and _meta says ${meta ?? ""}."))
+    }
+    // Whoever names none is taken to speak the oldest.
+    let .Some(version) = (if meta.is_some() { meta.clone() } else { header.clone() }) else { return .None }
+    if !SPEAKS.contains(version) {
+        return .Some(not_spoken(id, 400, -32022, "That version of the protocol is not spoken here.", "{\"supported\":$versions,\"requested\":${std.json.encode(version)}}"))
+    }
+    if version != SPEAKS[0] { return .None }
+    if header.is_none() { return .Some(not_spoken(id, 400, -32020, "The header MCP-Protocol-Version is missing.")) }
+    if header_in(head, "mcp-method") != .Some(message.method.clone()) {
+        return .Some(not_spoken(id, 400, -32020, "The header Mcp-Method has to say ${message.method}, as the message does."))
+    }
+    if message.method == "tools/call" && tool_named(head) != speaks.name {
+        return .Some(not_spoken(id, 400, -32020, "The header Mcp-Name has to say ${speaks.name ?? ""}, as the message does."))
+    }
+    if meta.is_none() || (speaks.meta is .Some(said) && said.can.is_empty()) {
+        return .Some(not_spoken(id, 400, -32602, "Every message has io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities in params._meta."))
+    }
+    if !(message.method is "server/discover" | "tools/list" | "tools/call") {
+        return .Some(not_spoken(id, 404, -32601, "There is no method called ${message.method}. There are server/discover, tools/list and tools/call."))
+    }
+    .None
+}
+
+/// Answers one message. `head` is what came before it, which says nothing for whoever speaks an older version.
+priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str = "") -> First needs { Db, Vault, Outside } fails { Refusal } {
     let message: Message = std.json.decode_bytes(input) catch { e => fail Refusal.new(.Invalid, "The message cannot be read: ${e.format()}.") }
-    if message.id.is_empty() { return .Ended("") }
+    // A notice is taken and not answered.
+    if message.id.is_empty() { return .Replied(Reply { status: 202, ..ok("") }) }
     let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch { std.json.Bad { .. } => Versed {} }
-    let versions = std.json.encode(SPEAKS)
-    if speaks.meta is .Some(meta) && meta.version is .Some(version) && !SPEAKS.contains(version) {
-        return .Ended("{\"jsonrpc\":\"2.0\",\"id\":${message.id},\"error\":{\"code\":-32022,\"message\":\"That version of the protocol is not spoken here.\",\"data\":{\"supported\":$versions,\"requested\":${std.json.encode(version)}}}}")
+    if turned_away(head, message, speaks) is .Some(reply) { return .Replied(reply) }
+    if message.method == "tools/call" && !((speaks.name ?? "") is "scope_types" | "scope_do") {
+        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called ${speaks.name ?? ""}. There are scope_types and scope_do."))
     }
     let result: str = match message.method {
         "initialize" => {
             let asked = speaks.version ?? ""
-            "{\"protocolVersion\":\"${if SPEAKS.contains(asked) { asked } else { SPEAKS[1].clone() }}\",$HELLO}"
+            "{\"protocolVersion\":\"${if SPEAKS.contains(asked) && asked != SPEAKS[0] { asked } else { SPEAKS[1].clone() }}\",$HELLO}"
         },
-        "server/discover" => "{$COMPLETE,\"supportedVersions\":$versions,\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
+        "server/discover" => "{$COMPLETE,\"supportedVersions\":${std.json.encode(SPEAKS)},\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
         "ping" => "{}",
         "tools/list" => "{$COMPLETE,${tools(book)}}",
         "tools/call" => match try used(book, by, message.params, id) {
@@ -74,12 +134,15 @@ priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "") -> Outcome
             .Ok(.Ended(text)) => shown_to_agent(.Ok(text.clone())),
             .Err(e) => shown_to_agent(.Err(e.clone())),
         },
-        _ => return .Ended("{\"jsonrpc\":\"2.0\",\"id\":${message.id},\"error\":{\"code\":-32601,\"message\":\"There is no such method.\"}}"),
+        _ => return .Replied(not_spoken(message.id, 200, -32601, "There is no such method.")),
     }
-    .Ended(answered_to(message.id, result))
+    .Replied(ok(answered_to(message.id, result)))
 }
 
-priv fn spoken(book: Book, by: Actor, input: [u8], id: str = "") -> str needs { Db, Vault, Outside } fails { Refusal } { waited(book, listened_to(book, by, input, id)?)? }
+/// The same for whoever may stand still until the world has answered.
+priv fn spoken(book: Book, by: Actor, input: [u8], id: str = "") -> str needs { Db, Vault, Outside } fails { Refusal } {
+    match listened_to(book, by, input, id)? { .Replied(reply) => std.text.from_utf8_lossy(reply.body), .Away(away) => waited(book, .Away(away.clone()))? }
+}
 
 priv fn answered_to(number: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$number,\"result\":$result}" }
 
