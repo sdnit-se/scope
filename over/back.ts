@@ -28,6 +28,9 @@ const moved = JSON.parse(one_of<{ value: string }>("SELECT value FROM self WHERE
 if (!moved) throw new Stop("This company has not come from PostgreSQL, so there is nowhere to go back to")
 const word = one_of<{ value: string }>("SELECT value FROM self WHERE name = 'key'")!.value
 if ((await run("SELECT key FROM naming"))[0]?.key !== word) throw new Stop("That is another company")
+// Whether a letter that waits here would leave there once, and not twice or never, nobody has tried. So none may wait.
+const waiting = one_of<{ n: number }>("SELECT count(*) AS n FROM job WHERE does IN ('letter.send', 'mailing.send', 'reply.send', 'mail.send') AND due IS NOT NULL")!.n
+if (waiting && !process.argv.includes("--anyway")) throw new Stop(`${waiting === 1 ? "One letter or part of a mailing waits" : `${waiting} letters or parts of mailings wait`} to leave. Let them leave or stop them, and then once more. With --anyway they go back as they are`)
 const left: string[] = [], note = (what: string) => left.push(what)
 
 await run("BEGIN"); await run("SET LOCAL session_replication_role = replica"); await run("SET LOCAL TIME ZONE 'UTC'"); await run("SET CONSTRAINTS ALL DEFERRED")
