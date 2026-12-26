@@ -86,8 +86,11 @@ priv fn is_open(by: Actor, id: Id) -> bool needs { Db } fails { Refusal } {
 priv fn allowed(book: Book, name: str, by: Actor, inside: bool) -> Does needs { Db } fails { Refusal } {
     let .Some(does) = book.operation(name) else { fail Refusal.new(.Unknown, "There is nothing called $name to do.") }
     if !inside && does.open is .Inside { fail Refusal.new(.Forbidden, "Only Scope itself does $name.") }
-    if !inside && does.open is .Oneself | .InPerson && !by.in_person() { fail Refusal.new(.Forbidden, "Only a colleague does $name, signed in as themselves.") }
-    if !inside && does.open is .Granted | .InPerson && !may(by, name)? { fail Refusal.new(.Forbidden, "Your role has not been given $name.") }
+    if !inside && does.in_person && !by.in_person() { fail Refusal.new(.Forbidden, "Only a colleague does $name, signed in as themselves.") }
+    // What is somebody's own is nobody's who comes with a key. An agent that was let in to do less than its person neither changes it nor hears of it: their
+    // ways in are more than a lesser role sees.
+    if !inside && does.open is .Oneself && (by.member.is_none() || by.narrow.is_some()) { fail Refusal.new(.Forbidden, "Only a colleague does $name, or an agent that they have let in to do what they may.") }
+    if !inside && does.open is .Granted && !may(by, name)? { fail Refusal.new(.Forbidden, "Your role has not been given $name.") }
     does.to_owned()
 }
 
