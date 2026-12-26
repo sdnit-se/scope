@@ -21,6 +21,8 @@ pub struct Call {
     pub preview: bool = false,
     /// The `seen` of a preview with the same `id`. Refused as `moved` if anything else would happen now.
     @std.Json(omit_empty) pub expect: Option<str> = .None,
+    /// Long texts whole. An agent otherwise reads the beginning of each, with how long all of it is.
+    pub whole: bool = false,
 }
 
 /// The same by this id, when it has none of its own.
@@ -82,7 +84,7 @@ priv fn is_open(by: Actor, id: Id) -> bool needs { Db } fails { Refusal } {
 }
 
 priv fn allowed(book: Book, name: str, by: Actor, inside: bool) -> Does needs { Db } fails { Refusal } {
-    let .Some(does) = book.operation(name) else { fail Refusal.new(.Unknown, "There is nothing called $name to do.") }
+    let .Some(does) = book.operation(name) else { fail Refusal.new(.Unknown, "There is nothing called $name to do.${or_nearest(name, [one.name.clone() for one in doable(book, by)?])}") }
     if !inside && does.open is .Inside { fail Refusal.new(.Forbidden, "Only Scope itself does $name.") }
     if !inside && does.open is .Oneself | .InPerson && !by.in_person() { fail Refusal.new(.Forbidden, "Only a colleague does $name, signed in as themselves.") }
     if !inside && does.open is .Granted | .InPerson && !may(by, name)? { fail Refusal.new(.Forbidden, "Your role has not been given $name.") }
