@@ -119,6 +119,32 @@ test "an open window hears which kinds were touched, and is hung up on when some
     }
 }
 
+/// What somebody is told who does this by hand.
+priv fn told_by_hand(words: Vec<str>) -> (u16, str)
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    let got = carried(.Commanded { words: words.clone(), comes: "" })
+    (got.status, std.text.from_utf8_lossy(got.body))
+}
+
+test "who stands at the server ends the keys of a name, and no others" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole } {
+            let (one, other, kept) = (told_by_hand(["key", "move", "owner"]).1, told_by_hand(["key", "move", "seller"]).1, told_by_hand(["key", "Kim", "owner"]).1)
+            for token in [one.clone(), other.clone(), kept.clone()] { assert has_done("Authorization: Bearer $token", "me", Nothing {}).0 == 200 }
+            let _ = Window.heard()
+            assert told_by_hand(["key", "end", "move"]) == (200, "2 keys that were called move are ended.") && Window.heard() == "bye"
+            for token in [one, other] { assert has_done("Authorization: Bearer $token", "me", Nothing {}).0 == 401 }
+            assert has_done("Authorization: Bearer $kept", "me", Nothing {}).0 == 200
+            // One that has ended, and one that nobody has made, is said and not passed over.
+            for name in ["move", "olga@example.test"] { let got = told_by_hand(["key", "end", name.clone()]); assert got.0 == 404 && got.1.contains(name) }
+        }
+    }
+}
+
 test "a window can tell long text that saves itself from all else, and hears nothing of whose it is" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Whole } {

@@ -267,6 +267,7 @@ priv fn went_with(b: Between, reach: Reach) -> Went needs { Db, Vault, Outside }
 priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
     match if words.is_empty() { "" } else { words[0].clone() } {
         "settle" if words.len() == 1 => "The database is this release's.",
+        "key" if words.len() == 3 && words[1] == "end" => key_ended(book, words[2])?,
         "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
         "in" if words.len() == 2 => way_in(book, [to("member", works_here_as(book, words[1])?)])?,
         // All that was ever erased for good and all that was shut to somebody, to be kept beside the copies, and getting a copy ready that has been
@@ -276,7 +277,7 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
         "anew" if words.len() == 1 => made_anew(book)?,
         "backup" if words.len() == 2 => backed_up(words[1])?,
         "look" if words.len() == 1 => how_it_stands()?,
-        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, in EMAIL, settle, anew, look, types, backup BYTES, erased, or restored < WHAT ERASED SAID."),
+        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, key end NAME, in EMAIL, settle, anew, look, types, backup BYTES, erased, or restored < WHAT ERASED SAID."),
     }
 }
 
@@ -289,7 +290,6 @@ priv fn how_it_stands() -> str needs { Db } fails { Refusal } {
         """)?
 }
 
-/// Makes a key for a role, or a session for a colleague, and gives it once. It is how somebody with the database gets in the first time.
 /// Who has this address. In a company where nobody has ever worked it is the first colleague, and owns it: somebody has to let the others in.
 priv fn works_here_as(book: Book, address: str) -> Id needs { Db, Vault } fails { Refusal } {
     let there = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${address.lower()} AND m.left_at IS NULL")?
@@ -310,12 +310,23 @@ priv fn put_by_hand(book: Book, changes: Vec<Change>) needs { Db, Vault } fails 
     provide { Working.Live(w.clone()) } { let _ = written(w, changes)? }
 }
 
+/// Makes a key for a role, or a session for a colleague, and gives it once. It is how somebody with the database gets in the first time.
 priv fn way_in(book: Book, whose: Vec<(str, std.json.Value)>) -> str needs { Db, Vault } fails { Refusal } {
     let token = "scope_${std.enc.base64_str(Vault.random(32), .UrlNoPad)}"
     let set = whose.clone()
     set.push(to("hash", hashed(token)))
     put_by_hand(book, [Change.make("pass", drawn_id(), set)])?
     token
+}
+
+/// Ends every key of this name that opens something still. No key may do that, since only somebody in person may, so whoever has made one here ends it here.
+priv fn key_ended(book: Book, name: str) -> str needs { Db, Vault } fails { Refusal } {
+    let open: Vec<Id> = decoded(Db.ask(sql"SELECT json_group_array(r.uid) FROM pass p JOIN record r ON r.id = p.id WHERE p.member IS NULL AND p.name = $name AND (p.ends_at IS NULL OR p.ends_at > ${Db.now()})")?)?
+    if open.is_empty() { fail Refusal.new(.Unknown, "No key that is called $name opens anything.") }
+    put_by_hand(book, [Change.to("pass", id, [to("ends_at", Db.now()), to("why", "ended")]) for id in open])?
+    // A window that came in by one of them goes on hearing otherwise.
+    Db.touches(["pass"], true)
+    if open.len() == 1 { "The key $name is ended." } else { "${open.len()} keys that were called $name are ended." }
 }
 
 /// The types that the front end is written against. Nothing of any company is in them.
