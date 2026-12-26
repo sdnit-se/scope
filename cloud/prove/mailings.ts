@@ -4,7 +4,7 @@
 //
 //     bun cloud/prove/mailings.ts scope.wasm stand [HOW MANY] [MB OF PICTURES] [SEED]
 import { createHash } from "node:crypto"
-import { holding, stood, until, type Step } from "./stood.ts"
+import { AMAZON, holding, stood, until, type Step } from "./stood.ts"
 
 const [program, stand, many = "1200", heavy = "4.8", seed = `${Date.now() % 100_000}`] = process.argv.slice(2), N = Number(many)
 const it = await stood(program!, stand!), { tell, does, find, change, fill, owner } = it, all_is = holding(), { is } = all_is
@@ -15,6 +15,11 @@ const FROM = "crm@scope.example.test", GOES = (at: number) => `p${at}@kund${at %
 
 /** To whom a letter has gone, and how often. */
 const gone = async () => { const all = new Map<string, number>(); for (const one of await tell("letters")) all.set(one.to[0], (all.get(one.to[0]) ?? 0) + 1); return all }
+/** Amazon calls with what it says of each letter that it took, as it does, and again when nobody answered. */
+const heard = new Set<string>(), reports = async () => (await tell("amazon/queue")).waiting as { id: string; body: string }[]
+const call = (one: { id: string; body: string }) => fetch(`${it.at}/webhooks/messaging/amazon/a-word-for-amazon-alone`, { method: "POST", body: JSON.stringify({ Type: "Notification", MessageId: one.id, Message: one.body }) }).then((got) => got.status === 200 && heard.add(one.id), () => {})
+let telling = true
+const tells = (async () => { while (telling) { for (const one of await reports().catch(() => [])) if (!heard.has(one.id)) await call(one); await Bun.sleep(200) } })()
 const jobs = async () => (await it.now().sql("SELECT count(*) AS n FROM job WHERE every IS NULL AND due IS NOT NULL"))[0]![0]!.n as number
 
 try {
@@ -72,31 +77,33 @@ try {
   await tell("over", undefined, "POST")
   const two = await mail("Höst"), deaths = it.deaths()
   let dying = true
-  const second = await press(two), killer = (async () => { while (dying) { await Bun.sleep(500 + chance(4_000)); await it.dies() } })()
-  await until(async () => (await gone()).size > two.gets.size * 0.6, 600, 1_000)
+  // Twice it dies for certain while fifty are handed over: when Amazon has not got them yet, and when it has them and has not said so.
+  const handed = (n: number) => until(async () => (await it.now().sql("SELECT 1 FROM job WHERE began IS NOT NULL"))[0]!.length >= n, 60, 20)
+  await tell("ways", [{ to: AMAZON, how: "drop", ms: 5_000 }, { to: AMAZON, how: "slow", ms: 5_000 }])
+  const second = await press(two)
+  await handed(1); await it.dies()
+  await handed(2); await until(async () => (await gone()).size, 10); await it.dies()
+  const killer = (async () => { while (dying) { await Bun.sleep(500 + chance(4_000)); await it.dies() } })()
+  // What broke off waits for somebody, so the mailing itself says when all others have gone, and then Amazon has told of all that it took.
+  const stands = async () => (await find(owner, "mailing", { fields: ["state", "gone", "people"], where: { field: "id", is: second } }))[0]
+  await until(async () => (await gone()).size > two.gets.size * 0.6 || (await stands()).state === "sent", 600, 1_000)
   dying = false; await killer
-  await until(async () => (await jobs()) === 0, 600, 1_000)
+  await until(async () => (await stands()).state === "sent", 600, 1_000)
+  await until(async () => (await reports()).every((one) => heard.has(one.id)), 60, 500)
   const copies = async () => (await it.now().sql(`SELECT r.uid, l.recipient, l.sent_at IS NOT NULL AS sent FROM mailed_all c JOIN record m ON m.id = c.mailing JOIN letter_all l ON l.id = c.letter JOIN record r ON r.id = l.id WHERE m.uid = '${second}'`))[0] as { uid: string; recipient: string; sent: number }[]
   const once = async () => { const all = await gone(), more = [...all].filter(([, n]) => n > 1); is("nobody has it twice, and nobody whom the page did not name", !more.length && [...all.keys()].every((email) => two.gets.has(email)), more.slice(0, 5)); return all }
   const first = await once(), rows = await copies(), open = rows.filter((one) => !one.sent)
   is(`after ${it.deaths() - deaths} deaths ${rows.length - open.length} are said to have it, and have it`, rows.filter((one) => one.sent).every((one) => first.has(one.recipient)))
-  is(`nobody is forgotten: of ${open.length} it says that nobody knows`, [...two.gets].every((email) => rows.some((one) => one.recipient === email)))
+  is(`nobody is forgotten: of ${open.length} it says that nobody knows, and Amazon took none of them`, [...two.gets].every((email) => rows.some((one) => one.recipient === email)) && !open.some((one) => first.has(one.recipient)))
 
-  // ── Amazon tells of those that it took, and then somebody presses once for each that broke off ──
+  // ── Then somebody presses once for each that broke off ──
 
-  const report = async (letter: any) => {
-    const mail = { messageId: letter.id, timestamp: new Date().toISOString(), destination: letter.to, tags: { letter: [letter.raw.match(/letter=([0-9a-f-]{36})/)[1]] } }
-    const Message = JSON.stringify({ eventType: "Delivery", mail, delivery: { timestamp: mail.timestamp, recipients: letter.to, smtpResponse: "250 Ok" } })
-    return (await fetch(`${it.at}/webhooks/messaging/amazon/a-word-for-amazon-alone`, { method: "POST", body: JSON.stringify({ Type: "Notification", MessageId: id(), Message }) })).status
-  }
-  const nobody_knows = new Set(open.map((one) => one.recipient)), told = ((await tell("letters")) as any[]).filter((one) => nobody_knows.has(one.to[0]))
-  for (const one of told) if ((await report(one)) !== 200) throw new Error("A report was not taken.")
-  is(`Amazon's reports settle the ${told.length} of them that it took`, (await copies()).filter((one) => !one.sent).length === open.length - told.length)
   const broke = (await it.now().sql("SELECT uid FROM job WHERE does = 'mailing.send'"))[0] as { uid: string }[]
+  is(`some broke off before Amazon had them and some after: ${open.length} lack it, and ${broke.length} jobs wait for somebody`, open.length >= 50 && broke.length >= 2)
   for (const { uid } of broke) await does(owner, { do: "job.again", with: { job: uid } })
   await until(async () => (await it.now().sql("SELECT count(*) AS n FROM job WHERE does = 'mailing.send'"))[0]![0]!.n === 0, 600, 1_000)
-  const all = await once()
-  is(`and after ${broke.length} presses each whom the page named has it, once`, [...two.gets].every((email) => all.get(email) === 1), [two.gets.size, all.size])
-} catch (e) { all_is.failed++; console.log("FAIL", e, it.log()) } finally { await it.ends() }
+  const all = await once(), itself = await stands()
+  is(`and after ${broke.length} presses each whom the page named has it, once, as it says itself: ${JSON.stringify(itself)}`, [...two.gets].every((email) => all.get(email) === 1) && itself.gone === all.size, [two.gets.size, all.size, (await it.now().sql("SELECT DISTINCT trouble FROM job WHERE does = 'mailing.send'"))[0]])
+} catch (e) { all_is.failed++; console.log("FAIL", e, it.log()) } finally { telling = false; await tells; await it.ends() }
 console.log(all_is.failed ? `${all_is.failed} did not hold, with the seed ${seed}` : "all of it holds")
 process.exit(all_is.failed ? 1 : 0)
