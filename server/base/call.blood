@@ -182,9 +182,9 @@ priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>) -> 
         let steps: Vec<Step> = [Step { name: one.does.clone(), input: one.input.clone() }]
         later.push(Later { id: uuid(one.uid)?, steps: std.json.encode(steps), due: one.due.clone() })
     }
-    let last = Db.now()
-    for one in left { if one.due > last { last = one.due.clone() } }
-    let waits: Option<str> = if last > Db.now() { .Some("What this left to be done waits until $last, and nothing has left. Until then job.stop with the id of a job in later throws that one away before it leaves.") } else { .None }
+    // Only what `leaves_at` held back is told of. A mailing leaves its parts one after another from now on, and one for another day is stopped as mailings are.
+    let held = moment_after(Db.now(), "+2 minutes")
+    let waits: Option<str> = if !left.is_empty() && left.all({ one => one.due == held }) { .Some("What this left to be done waits until $held, and nothing has left. Until then job.stop with the id of a job in later throws that one away before it leaves.") } else { .None }
     std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), waits })
 }
 

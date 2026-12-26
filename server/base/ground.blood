@@ -327,18 +327,19 @@ priv fn job_drop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
     Nothing {}
 }
 
-/// What a job is about, when it still waits.
+/// What a job is about, when it still waits, with when it was left and when it is due.
 @derive(std.Json, Row)
-priv struct Waiting { kind: Option<str>, about: Option<Id> }
+priv struct Waiting { kind: Option<str>, about: Option<Id>, at: str, due: str }
 
 /// What it was to send goes to the trash, with the hand that wrote it, and whatever sends it finds it there and says that it was thrown away before it left. So it
 /// has an end that everybody reads, and nobody has to look whether it went.
 priv fn job_stop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
     let found: Vec<Waiting> = known_unseen("Only what a call of their own left is asked for.", sql"""
-        SELECT r.kind, j.record AS about FROM job j JOIN act a ON a.id = j.act LEFT JOIN record r ON r.id = j.record
+        SELECT r.kind, j.record AS about, a.at, j.due FROM job j JOIN act a ON a.id = j.act LEFT JOIN record r ON r.id = j.record
         WHERE j.uid = ${"${ask.job}"} AND j.began IS NULL AND j.due > :now AND a.by = ${it(Records.by().member)}
         """)?
-    let .Some(one) = found.get_view(0) else { fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.") }
+    // Only what was held back for these two minutes: anything else that waits has a way of its own to be stopped, as a mailing has.
+    let .Some(one) = found.filter({ one => one.due == moment_after(one.at, "+2 minutes") }).get_view(0) else { fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.") }
     Records.acting("stopped")?
     if one.kind is .Some(kind) && one.about is .Some(id) { let _ = Records.put([Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) }])? } else { Records.job(ask.job, false)? }
     Nothing {}
