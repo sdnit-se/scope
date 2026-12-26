@@ -47,6 +47,19 @@ priv const TOOLS: str = r#""tools":[
 "id":{"type":"string","description":"A UUID you choose, the same when you try again"},"preview":{"type":"boolean"},"expect":{"type":"string"},"part_of":{"type":"string"},"whole":{"type":"boolean","description":"Long texts in full"},
 "steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true}}],"ttlMs":3600000,"cacheScope":"public""#
 
+/// The third tool, where there is a place to run a program. What an agent has to read to write one is this and no more.
+priv const RUN: str = "scope_run"
+priv const RUN_TOOL: str = r#"{"name":"scope_run","description":"Runs a JavaScript program beside the data: loops, joins and counts over many records, or a change worked out from what it reads. For one question or one change scope_do costs less. The program is the body of an async function that has\ndeclare function scope<N extends keyof Operations>(name: N, input: Operations[N][\"with\"]): Promise<Operations[N][\"gives\"]>\nand scope.all(steps: Step[]) for several steps, all or none, with the types of scope_types. Such as: const { rows } = await scope(\"find\", { kind: \"person\", fields: [\"company\"], where: { field: \"phone\", empty: true } }); return rows.length\nA refusal throws an Error with its sentence and code. No network and no import; console.log comes back as printed. At most 30 seconds, 1,000 calls and 24,000 characters returned. The answer is { id, gives, printed?, calls, changed? }: changed counts lines of history by kind, and undo with that id takes back all that the run wrote.","inputSchema":{"type":"object","required":["code"],"properties":{
+"code":{"type":"string"},"id":{"type":"string","description":"A UUID you choose, the same when you try again: nothing is written twice"},
+"preview":{"type":"boolean","description":"Writes nothing and says what would change. What the program reads after its first change is Scope as it is, not as changed"}}}}"#
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Run { code: str, @std.Json(omit_empty) id: Option<Id> = .None, preview: bool = false }
+
+/// The tools that there are here.
+priv fn tools(book: Book) -> str { if book.runs { TOOLS.replace("],\"ttlMs\"", ",$RUN_TOOL],\"ttlMs\"") } else { TOOLS.clone() } }
+
 /// A page of somebody else's can have a browser ask a program on the same machine, whatever stands before it. So a browser that says which page sent it has to say Scope's.
 priv fn from_no_other_page(book: Book, head: str) fails { Refusal } {
     if header_in(head, "origin") is .Some(from) && !book.address.is_empty() && from != book.address { fail Refusal.new(.Forbidden, "Agents are not spoken to from the page of another site.") }
@@ -105,8 +118,9 @@ priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str 
     if message.id.is_empty() { return .Replied(Reply { status: 202, ..ok("") }) }
     let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch { std.json.Bad { .. } => Versed {} }
     if turned_away(head, message, speaks) is .Some(reply) { return .Replied(reply) }
-    if message.method == "tools/call" && !((speaks.name ?? "") is "scope_types" | "scope_do") {
-        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called ${speaks.name ?? ""}. There are scope_types and scope_do."))
+    let named = speaks.name ?? ""
+    if message.method == "tools/call" && !(named is "scope_types" | "scope_do" || named == RUN && book.runs) {
+        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called $named. There are scope_types${if book.runs { ", scope_do and scope_run" } else { " and scope_do" }}."))
     }
     let result: str = match message.method {
         "initialize" => {
@@ -115,7 +129,7 @@ priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str 
         },
         "server/discover" => "{$COMPLETE,\"supportedVersions\":${std.json.encode(SPEAKS)},\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
         "ping" => "{}",
-        "tools/list" => "{$COMPLETE,$TOOLS}",
+        "tools/list" => "{$COMPLETE,${tools(book)}}",
         "tools/call" => match try used(book, by, message.params, id) {
             .Ok(.Away(away)) => return .Away(Away { agent: .Some(message.id.clone()), ..away.clone() }),
             .Ok(.Ended(text)) => shown_to_agent(.Ok(text.clone())),
@@ -248,6 +262,14 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
                 .Ended(text) => .Ended(if call.whole { text.clone() } else { briefly(text) }),
                 .Away(away) => .Away(Away { brief: !call.whole, ..away.clone() }),
             }
+        },
+        "scope_run" if book.runs => {
+            let sent: Run = std.json.decode(ask.arguments) catch { e => fail Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.") }
+            // What an agent has read as an excerpt and writes into a program would stand there in place of the whole.
+            if sent.code.contains(CUT) { fail Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.") }
+            // It is run outside, and each call of it comes in at the door as a call of whoever sent it. Nothing is decided here.
+            let run = sent.id ?? ((try Id.parse(id)).ok() ?? drawn_id())
+            .Away(Away { call: run, by: by.clone(), does: RUN.clone(), area: "", taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }), way: .Only, writes: false })
         },
         _ => fail Refusal.new(.Unknown, "There is no tool called ${ask.name}."),
     }

@@ -5,7 +5,7 @@ import door from "./door.js"
 import * as real from "./real.js"
 
 const none = () => ({ calls: 0, read: 0, written: 0, asked: 0, ms: 0, longest: 0, largest: 0, questions: {} })
-let bill = {}, files = { a: 0, b: 0 }, logged = 0, requests = 0, begun = 0, memory = 0
+let bill = {}, files = { a: 0, b: 0 }, logged = 0, requests = 0, begun = 0, memory = 0, programs = 0
 
 /** What a line of the log says that was done. The program says it when it ends a call or a job, whichever it was. */
 let said = []
@@ -14,7 +14,7 @@ for (const how of ["log", "warn", "error"]) {
   console[how] = (...all) => {
     const text = all.join(" ")
     logged += text.length
-    if (text[0] === "{") try { const { msg, message, fields, ...more } = JSON.parse(text), of = { ...more, ...fields }; if (["done", "job"].includes(msg ?? message)) said.push((msg ?? message) === "job" ? `job ${of.does}` : of.what) } catch {}
+    if (text[0] === "{") try { const { msg, message, fields, ...more } = JSON.parse(text), of = { ...more, ...fields }; if (["done", "job"].includes(msg ?? message)) said.push((msg ?? message) === "job" ? `job ${of.does}` : of.what); if (msg === "ran") programs++ } catch {}
     real(...all)
   }
 }
@@ -87,9 +87,9 @@ const entered = (name, open, ms = 0, bytes = 0) => {
 export default {
   async fetch(request, env, ctx) {
     if (new URL(request.url).pathname === "/bill") {
-      const now = { bill, files, logged, requests, begun, memory }
+      const now = { bill, files, logged, requests, begun, memory, programs }
       if (request.method === "POST") try { return Response.json(await ctx.exports.Company.getByName(env.OBJECT)[new URL(request.url).search.slice(1) || "laid"](await request.json()) ?? null) } catch (e) { return Response.json({ why: `${e}` }, { status: 500 }) }
-      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = 0 }
+      if (request.method === "DELETE") { bill = {}; files = { a: 0, b: 0 }; logged = requests = begun = programs = 0 }
       return Response.json(now)
     }
     // A whole day is asked within some seconds here, by one address.

@@ -1,0 +1,104 @@
+// A program that an agent has written, run beside the company. It gets a Dynamic Worker of its own, made for this run and thrown away after it, with no way
+// to the network and no key, secret or address of ours inside. All that it is given is one thing to call, and each call goes into Scope as a call of whoever
+// sent the program, where it is asked for its rights like any other. So whatever a mail or a form has talked a program into, it gets no further than the operations do.
+import { RpcTarget } from "cloudflare:workers"
+import { createHash } from "node:crypto"
+
+/** What one run may take: seconds from beginning to end, calls, milliseconds of processor, and characters of the program, of what it gives back and of what it printed. */
+const SECONDS = 30, CALLS = 1_000, PROCESSOR = 5_000, LONGEST = 100_000, GIVES = 24_000, PRINTED = 4_000
+/** Cloudflare lets one object have ten Dynamic Workers at work, and this is how many of them are programs. */
+const AT_ONCE = 8
+let at_work = 0
+
+const SLOW = `The program ran for more than ${SECONDS} seconds and was stopped. Do less in one run: let \`find\` test and sort and \`total\` count instead of a loop, ask for many rows in one call instead of one call for each record, or do a part now and the rest in a second run.`
+const MANY = `The program made more than ${CALLS} calls and was stopped. Ask for many records in one call: \`find\` takes a test and gives up to 2,000 rows, and \`scope.all\` takes many steps at once.`
+const HEAVY = `The program reckoned for more than ${PROCESSOR / 1000} seconds and was stopped. Let \`find\` test and sort and \`total\` count, which is quicker than a loop over every row.`
+const LARGE = "The program took more memory than a run has and was stopped. Ask for fewer rows or fewer fields at a time, and keep only what you need of each."
+const HUNG = "The program waits for something that never comes. Await only what `scope` gives."
+const BEGUN = "This run was begun before under the same id, and now it would write something else than it did then. What it wrote then stands. Take a new id to run it as things are now."
+
+const no = (code, sentence) => Response.json({ code, sentence }, { status: code === "busy" ? 503 : 400 })
+const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}… (${text.length - most} more characters)` : text)
+
+/** The id of the n-th call of a run: the same when the run is sent again, so that nothing is done twice. */
+const nth = (run, n) => { const hex = createHash("sha256").update(`${run} ${n}`).digest("hex"); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(12, 15)}-8${hex.slice(15, 18)}-${hex.slice(18, 30)}` }
+
+/** All that a program has of ours. Only `do` can be called from inside. */
+class Door extends RpcTarget {
+  constructor(again, run, preview, stops) {
+    super()
+    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set() })
+    /** One call as `/do` takes and answers it, a part of the run, with what it wrote counted. */
+    this.asked = async (n, steps) => {
+      const said = await again(JSON.stringify({ id: nth(run, n), part_of: run, preview, steps }))
+      // A look ends like this, and most calls are looks: the others are read here for what they wrote.
+      if (said.endsWith('"changes":[],"later":[]}')) return said
+      const { code, sentence, changes = [] } = JSON.parse(said)
+      for (const { kind } of changes) this.changed[kind] = (this.changed[kind] ?? 0) + 1
+      if (preview && changes.length) this.would = true
+      return code === "taken" && sentence.startsWith("That id was used") ? JSON.stringify({ code, sentence: BEGUN }) : said
+    }
+  }
+
+  /** Some steps as one call, all or none. Every call of a run is a part of it, so one `undo` takes all of them back. */
+  async do(steps) {
+    if (this.calls === CALLS) this.stops(MANY)
+    // What runs on after its end waits for an answer that never comes, and the runtime ends it.
+    if (this.over) return new Promise(() => {})
+    const n = ++this.calls, list = JSON.parse(steps)
+    if (!Array.isArray(list)) throw new Error("scope.all takes a list of steps.")
+    if (this.would) this.blind++
+    // Whoever says what became of the run waits for all of this, so that a call which was on its way is counted when it has written.
+    const whole = this.asked(n, list)
+    this.open.add(whole)
+    return whole.finally(() => this.open.delete(whole))
+  }
+}
+
+/** The program as a module. It stands from the second line on, so a line of it is one less than the runtime says. */
+const around = (code) => `import { WorkerEntrypoint } from "cloudflare:workers"; export default class extends WorkerEntrypoint { async run(door) { const printed = [], console = Object.fromEntries(["log", "info", "warn", "error", "debug"].map((how) => [how, (...all) => { printed.push(all.map((one) => (typeof one === "string" ? one : JSON.stringify(one))).join(" ")) }])); const all = async (steps) => { const got = JSON.parse(await door.do(JSON.stringify(steps))); if (got.code) throw Object.assign(new Error(got.sentence), got); return got.answers }; const scope = Object.assign(async (name, input = {}) => (await all([{ do: name, with: input }]))[0], { all }); try { return { printed, gives: JSON.stringify(await (async () => {
+${code}
+})()) ?? "null" } } catch (e) { return { printed, threw: String(e?.message ?? e), line: [...String(e?.stack).matchAll(/main\\.js:(\\d+):/g)].map(([, line]) => line - 1).find((line) => line > 0 && line <= ${code.split("\n").length}) } } } }`
+
+/** What became of a run that ended before its end, in words that say what to do instead. */
+const broke = (e) => {
+  const why = `${e?.message ?? e}`, line = /main\.js:(\d+)/.exec(why)?.[1]
+  if (/CPU time limit/.test(why)) return HEAVY
+  if (/memory limit/.test(why)) return LARGE
+  if (/had hung/.test(why)) return HUNG
+  if (/limited to 32MiB/.test(why)) return much(33_554_432)
+  if (/SyntaxError/.test(why)) return `The program cannot be read${line > 1 ? `, at line ${line - 1}` : ""}: ${/SyntaxError: [^\n]*/.exec(why)[0]}. It is the body of an async function: statements, and a \`return\` for what it gives.`
+  return `The program could not be run: ${cut(why, 300)}`
+}
+const much = (length) => `What the program gives back is ${length} characters, and ${GIVES} is the most. Count or pick in the program and give back only what you need: fewer fields, sums, or the first rows and how many there are.`
+
+/** Runs what `{ id, code, preview }` says, as whoever `again` asks for. Answers as another server would: with what it gave, or with a refusal. */
+export const ran = async ({ env, again }, body) => {
+  if (!env.LOADER || !again) return new Response(null, { status: 501 })
+  const { id, code, preview = false } = JSON.parse(new TextDecoder().decode(body))
+  if (code.length > LONGEST) return no("invalid", `The program is ${code.length} characters, and ${LONGEST} is the most. A program reads what it needs from Scope, so no data has to stand in it.`)
+  if (at_work >= AT_ONCE) return no("busy", `${AT_ONCE} programs run in this company at this moment. Try again in a few seconds.`)
+  const began = Date.now()
+  let timer, door, got, why, given
+  at_work++
+  try {
+    const stopped = new Promise((go) => { door = new Door(again, id, preview, (sentence) => { door.over ??= sentence; go() }); timer = setTimeout(() => door.stops(SLOW), SECONDS * 1000) })
+    const program = env.LOADER.load({ compatibilityDate: "2026-12-01", mainModule: "main.js", modules: { "main.js": around(code) }, env: {}, globalOutbound: null, limits: { cpuMs: PROCESSOR } })
+    got = await Promise.race([program.getEntrypoint().run(door), stopped])
+  } catch (e) { why = broke(e) } finally { clearTimeout(timer); at_work-- }
+  why ??= door.over
+  door.over ??= "ended"
+  // A call that was on its way when the program was stopped is done or not done, and what is said of the run waits to know which.
+  await Promise.allSettled([...door.open])
+  const { printed, threw, line, gives } = got ?? {}, said = Array.isArray(printed) ? printed.join("\n") : ""
+  if (threw !== undefined) why ??= `The program threw${Number.isInteger(line) ? ` at line ${line}` : ""}: ${cut(`${threw}`, 600)}`
+  else if (typeof gives !== "string") why ??= "The program gave nothing back that can be read."
+  else if (gives.length > GIVES) why ??= much(gives.length)
+  else try { given = JSON.parse(gives) } catch { why ??= "The program gave nothing back that can be read." }
+  const kinds = Object.keys(door.changed).length > 0, wrote = kinds && !preview
+  console.log(JSON.stringify({ level: "info", msg: "ran", id, calls: door.calls, ms: Date.now() - began, program: code.length, gives: why ? 0 : gives.length, wrote, preview, ok: !why }))
+  // What a program wrote before it was stopped stands, since each call is whole by itself, and whoever sent it has to know.
+  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back, and a run after that takes a new id.` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
+  const shown = preview && (door.blind ? `Nothing was written. After its first change the program made ${door.blind} more ${door.blind === 1 ? "call" : "calls"}, and those saw Scope as it is and not as that change would have left it. So from there on a real run may read, and then do, something else.` : "Nothing was written. This is what a run would change now.")
+  return Response.json({ id, gives: given, ...(said && { printed: cut(said, PRINTED) }), calls: door.calls, ...(kinds && { changed: door.changed }), ...(shown && { preview: shown }) })
+}
