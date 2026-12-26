@@ -13,15 +13,18 @@ export type CsvPreviewData = {
 
 export const fetchCsvPreview = async (url: string): Promise<CsvPreviewData> => {
   const response = await fetch(url);
+  const read: string[][] = [];
 
-  const result = Papa.parse<string[]>(textOf(await response.arrayBuffer()), {
-    // The row above them, and one more to see whether there is one.
-    preview: PREVIEW_ROWS + 2,
+  Papa.parse<string[]>(textOf(await response.arrayBuffer()), {
+    // The row above them, and one more to see whether there is one. Papa's own `preview` counts the empty lines too, which nobody is shown.
+    step: ({ data }, parser) => {
+      if (read.push(data) === PREVIEW_ROWS + 2) parser.abort();
+    },
     skipEmptyLines: true,
     header: false,
   });
 
-  const [headers = [], ...rows] = result.data;
+  const [headers = [], ...rows] = read;
 
   return {
     headers,
