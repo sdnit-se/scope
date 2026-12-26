@@ -40,6 +40,8 @@ pub struct Answer {
     pub later: Vec<Later>,
     /// Stands for exactly these changes.
     @std.Json(omit_empty) pub seen: Option<str>,
+    /// What of it has not happened yet, and how it is stopped until then.
+    @std.Json(omit_empty) pub waits: Option<str> = .None,
 }
 
 @derive(std.Json, Ts)
@@ -174,17 +176,21 @@ priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs 
 }
 
 priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>) -> str needs { Db } fails { Refusal } {
-    let left: Vec<ALeft> = rows(sql"SELECT j.uid, j.does, j.input, j.due FROM job j JOIN act a ON a.id = j.act WHERE a.uid = ${"${w.call}"} AND j.due IS NOT NULL")?
+    let left: Vec<ALeft> = rows(sql"SELECT j.uid, j.does, j.input, j.due, a.at FROM job j JOIN act a ON a.id = j.act WHERE a.uid = ${"${w.call}"} AND j.due IS NOT NULL")?
     let later: Vec<Later> = []
     for one in left {
         let steps: Vec<Step> = [Step { name: one.does.clone(), input: one.input.clone() }]
         later.push(Later { id: uuid(one.uid)?, steps: std.json.encode(steps), due: one.due.clone() })
     }
-    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone() })
+    // Only what `leaves_at` held back is told of, by when the call left it: a call that is sent once more within that time hears the same. A mailing leaves its parts
+    // one after another from the first moment, and one for another day is stopped as mailings are.
+    let held = left.all({ one => one.due > Db.now() && one.due == moment_after(one.at, "+2 minutes") })
+    let waits: Option<str> = if !left.is_empty() && held { .Some("What this left to be done waits until ${left[0].due}, and nothing has left. Until then job.stop with the id of a job in later throws that one away before it leaves.") } else { .None }
+    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), waits })
 }
 
 @derive(std.Json, Row)
-priv struct ALeft { uid: str, does: str, input: str, due: str }
+priv struct ALeft { uid: str, does: str, input: str, due: str, at: str }
 
 /// What is kept of an answer. The rest of it stands in history.
 @derive(std.Json)
