@@ -542,6 +542,35 @@ test "of the latest five hundred it is remembered who wrote and about what, and 
     }
 }
 
+test "whoever is erased goes out of the mail that was sorted too, and out of what is said of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (box, olga, person) = (a_sorted_mailbox()?, olga()?, new_id())
+            let _ = as_scope([Change.make("person", person, [
+                to("given", "Åsa"), to("family", "Zorn"), to("email", "asa@zorn.test"),
+                to("known_as", worded_list("customer")),
+            ])])?
+            // Two of hers, and one of somebody else. Of the first the night has forgotten who wrote.
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            in_gmail("a1", "\"INBOX\"", "Åsa Zorn <ASA@zorn.test>", "An offer for Zorn")
+            in_gmail("a2", "\"INBOX\"", "Åsa Zorn <ASA@zorn.test>", "An offer for Zorn")
+            in_gmail("a3")
+            arrived(["a1", "a2", "a3"], "110")
+            next_look()?
+            assert Db.ask(sql"SELECT group_concat(message, ' ' ORDER BY message) FROM sorted")? == "a1 a2 a3"
+            let first = uuid(Db.ask(sql"SELECT r.uid FROM sorted s JOIN record r ON r.id = s.id WHERE s.message = 'a1'")?)?
+            let _ = as_scope([Change.to("sorted", first, [to("sender", ""), to("subject", "")])])?
+            let ask = scope.sorting.AskHistory { limit: .Some(10) }
+            assert std.json.encode(tried(box.sven, "sort.history", ask)?).lower().contains("zorn")
+            let _ = tried(olga, "person.erase", scope.many.Forget { person, erase: [], keep: [] })?
+            assert !std.json.encode(tried(box.sven, "sort.history", ask)?).lower().contains("zorn")
+            assert Db.ask(sql"SELECT group_concat(message, ' ' ORDER BY message) FROM sorted")? == "a1 a3"
+            must(says_so("zorn")? == "", "She stands in ${says_so("zorn")?}")
+        }
+    }
+}
+
 test "an agent that was let in with less than its colleague does not learn from a preview who is a customer" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
