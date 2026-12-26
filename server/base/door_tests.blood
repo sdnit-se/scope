@@ -56,6 +56,82 @@ test "an agent finds out what there is, reads the types of what it needs, and ha
     }
 }
 
+/// What one of the two tools gives an agent: its text, and whether it was a refusal.
+priv fn tool_gives(by: Actor, name: str, arguments: str) -> (str, bool) needs { Db, Vault, Outside } fails { Refusal } {
+    let said = agent_says(by, "tools/call", "{\"name\":\"$name\",\"arguments\":$arguments}")?
+    (at(said, "result.content.0.text"), at(said, "result.isError") == "true")
+}
+
+test "an agent that is refused is told what to do next, and a name that is not there comes with the nearest ones" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let claude = Actor { via: .Some("Claude"), ..hired("Sven", ["seller"])? }
+            let asked: Vec<(str, str, str)> = [
+                (r#"{"steps":[{"do":"fin","with":{"kind":"deal"}}]}"#, "There is nothing called fin to do.\"", "Nearest to fin: find. See what there is: scope_types lists"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"compny"}}]}"#, "called compny that you may see.\"", "Nearest to compny: company. See what"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"deal","fields":["ammount"]}}]}"#, "called ammount that you may see.\"", r#"Nearest to ammount: amount, account. Read what it takes, scope_types with names [\"find\",\"deal\"]"#),
+                (r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","set":{"name":"x"}}]}}]}"#, "Say which record", r#""next":"Read what it takes, scope_types with names [\"change\",\"deal\"]"#),
+                (r#"{"step":[]}"#, "The call cannot be read", r#"scope_types with names [\"find\"]"#),
+            ]
+            for (call, sentence, next) in asked {
+                let (text, refused) = tool_gives(claude, "scope_do", call)?
+                std.test.assert_msg(refused && text.contains(sentence) && text.contains("\"next\":\"") && text.contains(next), text)
+            }
+            // The nearest names are among what the agent itself may see, also when a rule that sees everything says no: revenue is closed to a seller.
+            let view = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"view\",\"id\":\"${new_id()}\",\"make\":true,\"set\":{\"name\":\"Large\",\"kind\":\"company\",\"ask\":{\"where\":{\"field\":\"revenu\",\"empty\":false}}}}]}}]}"
+            let (closed, _) = tool_gives(claude, "scope_do", view)?
+            std.test.assert_msg(closed.contains("\"code\":\"") && !closed.contains("revenue"), closed)
+            // What somebody else has changed meanwhile is read again, and no preview settles it.
+            let deal = new_id()
+            let _ = tried(claude, "change", these_changes([Change.make("deal", deal, [to("name", "One")])]))?
+            let stale = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$deal\",\"set\":{\"name\":\"Two\"},\"from\":{\"name\":\"Other\"}}]}}]}"
+            let (moved, _) = tool_gives(claude, "scope_do", stale)?
+            std.test.assert_msg(moved.contains("\"code\":\"moved\"") && moved.contains("Read it again with find") && !moved.contains("preview"), moved)
+            let make = r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","id":"11111111-1111-4111-8111-111111111111","make":true,"set":{"name":"x"}}]}}]}"#
+            let (no, _) = tool_gives(Actor { narrow: .Some("looks"), ..claude.clone() }, "scope_do", make)?
+            std.test.assert_msg(no.contains("\"code\":\"forbidden\"") && no.contains("Tell your person"), no)
+            // Whoever sits before a screen is told the sentence alone.
+            assert !refusal(claude, "find", asking("compny", "{}")).contains("next")
+            let (some, _) = tool_gives(claude, "scope_types", r#"{"names":["fin","deal"]}"#)?
+            assert some.contains("// There is nothing called fin. Nearest to fin: find.") && some.contains("weighted: number | null")
+        }
+    }
+}
+
+test "an agent looks for what there is by words, and reads the beginning of a long text unless it asks for all of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            let (back, _) = tool_gives(claude, "scope_types", r#"{"words":"takes back"}"#)?
+            assert back.contains("undo: Takes back") && !back.contains("erase:") && !back.contains("deal:")
+            let (amount, _) = tool_gives(claude, "scope_types", r#"{"words":"Weighted"}"#)?
+            assert amount.contains("deal: Deals, with") && !amount.contains("company:")
+            // When nothing has all of the words, what has any of them comes.
+            let (any, _) = tool_gives(claude, "scope_types", r#"{"words":"undo zzz"}"#)?
+            assert any.contains("undo: Takes back") && tool_gives(claude, "scope_types", r#"{"words":"zzz"}"#)?.0.starts_with("Nothing here has")
+            let long = "Vi möttes på Östra kajen. ".repeat(80)
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", long), to("heading", "Kajen")])]))?
+            let find = r#""steps":[{"do":"find","with":{"kind":"note","fields":["heading","body"]}}]"#
+            let (begins, _) = tool_gives(claude, "scope_do", "{$find}")?
+            let cut = "… [${long.char_count()} characters. Send whole true for all of it.]"
+            assert begins.contains(cut) && begins.len() < 900 && begins.contains("\"heading\":\"Kajen\"")
+            let (all, _) = tool_gives(claude, "scope_do", "{$find,\"whole\":true}")?
+            assert all.contains(long) && !all.contains("Send whole true")
+            // What it read as an excerpt is not written back as if it were all of it.
+            let put = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"note\",\"id\":\"$note\",\"set\":{\"body\":\"Vi möttes$cut\"}}]}}]}"
+            let (said, refused) = tool_gives(claude, "scope_do", put)?
+            assert refused && said.contains("is an excerpt") && Db.ask(sql"SELECT length(body) FROM note_text")? == "${long.char_count()}"
+            // What each tool does is said honestly: one only reads, and the other can erase and send mail.
+            let tools = agent_says(claude, "tools/list", "{}")?
+            assert at(tools, "result.tools.*.annotations.readOnlyHint") == "true|false"
+                && at(tools, "result.tools.1.annotations.destructiveHint") == "true"
+                && at(tools, "result.tools.*.annotations.openWorldHint") == "false|true"
+                && std.json.encode(tools).len() < 1_500
+        }
+    }
+}
+
 test "a field that somebody has just made is in the types at once" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

@@ -29,6 +29,22 @@ pub struct Refusal {
     @std.Json(omit_empty) pub record: Option<Id> = .None,
     /// The rule in the database that said no, until its own sentence is put in place.
     @std.Json(omit_empty) pub constraint: Option<str> = .None,
+    /// What an agent does about it, by the names of what it can call.
+    @std.Json(omit_empty) pub next: Option<str> = .None,
+}
+
+/// The names that somebody most likely meant by one that is not there, as a sentence, or nothing.
+pub fn or_nearest(name: str, among: Vec<str>) -> str {
+    let (wanted, found): (str, Vec<(u64, str)>) = (name.lower(), [])
+    for one in among {
+        let other = one.lower()
+        let within = wanted.len() > 2 && other.len() > 2 && (other.contains(wanted) || wanted.contains(other))
+        let apart: Option<u64> = if within { .Some(0) } else { std.text.damerau_levenshtein(wanted, other, std.num.max(1, wanted.len() / 3)) }
+        if apart is .Some(far) { found.push((far, one.clone())) }
+    }
+    found.sort_by { x, y => x.0.cmp(y.0) }
+    found.truncate(3)
+    if found.is_empty() { "" } else { "Nearest to $name: ${std.text.join([one.1.clone() for one in found], ", ")}. " }
 }
 
 pub fn Refusal.new(code: Code, sentence: str) -> Refusal { Refusal { code, sentence: sentence.clone() } }
