@@ -52,6 +52,10 @@ priv fn written_in(s: Stretch, limit: u64 = 1_000_000, newest: bool = false) -> 
     sql"SELECT * FROM (${sql.join_queries(parts, " UNION ALL ")}) ORDER BY id $order LIMIT $limit"
 }
 
+/// The call that a line is told by, where `a` is its act and `f` the call that this followed from: what `undo` takes back. A call that is a part of something, such as
+/// an import or a program in many calls, is told by that, so the whole is one thing with one undo. What a job did is told by itself, though it is a part of the call that left it.
+priv const CALL: str = "coalesce(iif(EXISTS (SELECT 1 FROM act o WHERE o.uid = coalesce(f.whole, a.whole)), NULL, coalesce(f.whole, a.whole)), f.uid, a.uid)"
+
 /// All acts of a call.
 priv fn acts_in(call: Id) -> Vec<i64> needs { Db } fails { Refusal } {
     decoded(Db.ask(sql"WITH c AS (SELECT id FROM act WHERE uid = ${"$call"}) SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id)")?)?
@@ -77,7 +81,7 @@ priv fn values_now(kind: Kind, which: sql.Query) -> Vec<(i64, Map<str, std.json.
 priv fn lines(by: Actor, which: Stretch, limit: u64 = 1_000, newest: bool = false) -> Vec<Told> needs { Db } fails { Refusal } {
     // A rule and a reason of Scope's own are acts beside that of the call.
     let found: Vec<ALine> = rows(sql"""
-        SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, coalesce(f.uid, a.uid)) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
+        SELECT c.id AS n, a.at, r.kind, c.record, c.record AS id, iif(a.stays = 'joined', NULL, ${sql.frag(CALL)}) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule, c.was
         FROM (${written_in(Stretch { told: true, ..which.clone() }, limit, newest)}) c JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call JOIN record r ON r.id = c.record ORDER BY c.id ${sql.frag(if newest { "DESC" } else { "ASC" })}
         """)?
     let (records, kinds): (Vec<i64>, Vec<str>) = ([], [])
@@ -126,7 +130,7 @@ priv fn erasures(by: Actor, s: Stretch, limit: u64, newest: bool) -> Vec<Told> n
     if s.on.is_some() { tests.push(if s.gone is .Some(id) { sql"e.uid = ${"$id"}" } else { sql"false" }) }
     let out: Vec<Told> = []
     for one in rows<AnErasure>(sql"""
-        SELECT e.id AS n, a.at, e.kind, e.uid, coalesce(f.uid, a.uid) AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule
+        SELECT e.id AS n, a.at, e.kind, e.uid, ${sql.frag(CALL)} AS call, (SELECT m.name FROM record m WHERE m.id = a.by) AS who, a.via, a.why AS rule
         FROM erased e JOIN act a ON a.id = e.id / $ROOM LEFT JOIN act f ON f.id = a.call WHERE ${sql.and_all(tests)} ORDER BY e.id ${sql.frag(if newest { "DESC" } else { "ASC" })} LIMIT $limit
         """)? {
         let seen = shapes(by, one.kind)?
