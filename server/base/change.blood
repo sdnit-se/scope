@@ -429,7 +429,8 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         }
     }
     let act = act_of(w)?
-    kept_where_shown(w, act, mut all)?
+    // Whoever names a file means that file. What Scope itself has gathered, as all that is somebody's, is no such wish.
+    kept_where_shown(w, act, mut all, if w.rule.is_none() { ids.clone() } else { [] })?
     while at < all.len() {
         let id = all[at]
         at += 1
@@ -482,12 +483,12 @@ priv struct Shown_in { file: Id, on: Id }
 
 /// A picture that was copied from one text into another is one file, on the note or task that it was first put in. When that one goes and another of its kind which stays shows the
 /// picture, the file is on that one from now on and stays with it. Whoever sees one note sees every other, and so with tasks, so nobody is shown what was closed to them. A file that
-/// is erased by itself goes, whatever shows it, and so does one on anything else.
-priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>) needs { Db, Vault, Working } fails { Refusal } {
+/// is erased by itself goes, whatever shows it, and so does one of those `named` and one on anything else.
+priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>, named: Vec<Id>) needs { Db, Vault, Working } fails { Refusal } {
     if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'file_all'")?.is_empty() { return }
     let (going, moved): (sql.Query, Vec<Id>) = (these(all), [])
     for name in ["note", "task"] {
-        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f JOIN record r ON r.id = f.id JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name"
+        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f JOIN record r ON r.id = f.id JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name AND f.id NOT IN ${these(named)}"
         // Most often there is none, and then no text is read.
         if Db.ask(sql"SELECT 1 FROM ($on_them) LIMIT 1")?.is_empty() { continue }
         let kind = shape_of(name)?

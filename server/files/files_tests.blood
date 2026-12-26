@@ -235,10 +235,14 @@ test "what is erased together takes its pictures along, and so does a file that 
             ])?
             let _ = tried(sven, "erase", Erase { id: first, also: [copy] })?
             assert stands_on(both)? == "" && stands_on(own)? == "$third"
-            // Whoever erases the file itself means it, whatever shows it.
+            // Whoever erases the file itself means it, whatever shows it, and so does whoever names it beside its note.
             wrote(sven, [Change.make("note", copy, [to("body", "![b](/file/$own)")])])?
             let _ = tried(olga, "erase", Erase { id: own })?
             assert stands_on(own)? == ""
+            let named = a_gif(sven, third, "named")?
+            wrote(sven, [Change.to("note", copy, [to("body", "![n](/file/$named)")])])?
+            let _ = tried(olga, "erase", Erase { id: third, also: [named] })?
+            assert stands_on(named)? == "" && fetched(sven, named).status == 404
         }
     }
 }
@@ -255,15 +259,26 @@ test "whoever is erased takes their pictures along, but for one that a note whic
             let (shown, only, face) = (
                 a_gif(sven, theirs, "shown")?, a_gif(sven, theirs, "only")?, a_gif(sven, asa, "face")?
             )
+            // A note that is about others too, with a picture that has her name.
+            let (fjall, shared) = (a_company(sven, "Fjäll")?, new_id())
+            wrote(sven, [
+                Change.make("note", shared, [to("body", "Möte med flera")]),
+                Change.make("about", new_id(), [to("item", shared), to("target", asa)]),
+                Change.make("about", new_id(), [to("item", shared), to("target", fjall)]),
+            ])?
+            let hers = a_gif(sven, shared, "Åsa Berg")?
             wrote(sven, [
                 Change.to("note", theirs, [to("body", "![a](/file/$shown) ![b](/file/$only)")]),
-                Change.make("note", other, [to("body", "Kartan ![a](/file/$shown) ![f](/file/$face)")]),
+                Change.make(
+                    "note", other, [to("body", "Kartan ![a](/file/$shown) ![f](/file/$face) ![h](/file/$hers)")]
+                ),
             ])?
-            let _ = tried(sven, "person.erase", scope.many.Forget { person: asa, erase: [], keep: [] })?
+            let _ = tried(sven, "person.erase", scope.many.Forget { person: asa, erase: [shared, hers], keep: [] })?
             assert Db.ask(sql"SELECT count(*) FROM person")? == "0" && stands_on(shown)? == "$other"
                 && fetched(sven, shown).bytes == b"GIF89a shown"
-            // What was on themselves is theirs, whoever shows it.
+            // What was on themselves is theirs, whoever shows it, and what somebody has said goes, goes.
             assert stands_on(only)? == "" && stands_on(face)? == "" && fetched(sven, face).status == 404
+            assert stands_on(hers)? == "" && fetched(sven, hers).status == 404
         }
     }
 }
