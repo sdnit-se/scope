@@ -429,6 +429,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         }
     }
     let act = act_of(w)?
+    kept_where_shown(w, act, mut all)?
     while at < all.len() {
         let id = all[at]
         at += 1
@@ -474,6 +475,36 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     if touched_shape { shape_changed()? }
     if !gone.is_empty() { words_gone(gone)? }
     stays_done(act, "erased")?
+}
+
+@derive(Copy, std.Json, Row)
+priv struct Shown_in { file: Id, on: Id }
+
+/// A picture that was copied from one text into another is one file, on the note or task that it was first put in. When that one goes and another of its kind which stays shows the
+/// picture, the file is on that one from now on and stays with it. Whoever sees one note sees every other, and so with tasks, so nobody is shown what was closed to them. A file that
+/// is erased by itself goes, whatever shows it, and so does one on anything else.
+priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>) needs { Db, Vault, Working } fails { Refusal } {
+    if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'file_all'")?.is_empty() { return }
+    let (going, moved): (sql.Query, Vec<Id>) = (these(all), [])
+    for name in ["note", "task"] {
+        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f JOIN record r ON r.id = f.id JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name"
+        // Most often there is none, and then no text is read.
+        if Db.ask(sql"SELECT 1 FROM ($on_them) LIMIT 1")?.is_empty() { continue }
+        let kind = shape_of(name)?
+        let text = sql"concat_ws(char(10), ${sql.join_queries([field.at() for field in kind.fields if field.name is "body" | "blocks"], ", ")})"
+        // The texts are read once for all of them, and only one with a file in it is asked about each.
+        let found: Vec<Shown_in> = rows(sql"""
+            WITH c AS MATERIALIZED ($on_them)
+            SELECT c.id AS file, t.id AS "on" FROM ${kind.rows()} CROSS JOIN c
+            WHERE instr($text, '/file/') > 0 AND instr($text, c.address) > 0 AND t.id NOT IN $going ORDER BY t.trashed <> 0, t.id
+            """)?
+        for one in found {
+            if moved.contains(one.file) { continue }
+            moved.push(one.file)
+            let _ = changed(Work { rule: .Some((w.rule ?? "erased").clone()), ..w.clone() }, act, shape_of("file")?, Change.to("file", one.file, [to("on", one.on)]))?
+        }
+    }
+    all.retain({ id => !moved.contains(id) })
 }
 
 /// The fields that may lead to a record of a kind, each with the table that it stands in.
