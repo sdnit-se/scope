@@ -119,7 +119,10 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
         .Commanded { words, .. } => {
             if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } }
             // Files that have gone since the moment that the company goes back to are there again before anybody asks for one.
-            if words[0] == "files-back" && words.len() == 1 { return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, [])) } }
+            if words[0] == "files-back" && words.len() == 1 {
+                let named = named_files() catch { e => return refused(e.said) }
+                return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, std.bytes.of_str(std.text.join(named, "\n")))) }
+            }
             // How the program stands, and how it stands with its copies.
             if words[0] == "look" && words.len() == 1 {
                 let (answer, made) = (rest(errand)?, host.Database.text(LAST, []) ?? .None)
@@ -294,7 +297,7 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.
             .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Files => std.bytes.of_str("ok ${files_copied(std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0)?}"),
-            .Bring => std.bytes.of_str("ok ${files_back()?}"),
+            .Bring => std.bytes.of_str("ok ${files_back(std.text.from_utf8_lossy(more).split("\n"))?}"),
             .Abroad => match abroad() {
                 .Some(it) => std.bytes.of_str(match try sent_abroad(it, round.copy, std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) { .Ok(left) => "ok $left", .Err(e) => "ok no: ${e.said}" }),
                 .None => std.bytes.of_str("ok 0"),
@@ -359,15 +362,33 @@ priv fn all_copied(from: str, to: str, all: Vec<str>) needs { host.Web } fails {
     }
 }
 
-/// Every file that is among the copies and not here, back to where files lie: what was erased since, and all of them on another machine, where nothing is but the
-/// copies. Without them the next night would take all for erased. Whoever was erased is erased again after this, and their files with them.
-priv fn files_back() -> u64 needs { host.Web } fails { host.Refused } {
-    let (here, marks): (Set<str>, Vec<str>) = (Set.new(), keys("r2://COPIES/gone/")?)
-    for one in keys("r2://FILES/")? { here.insert(one.clone()) }
-    let lacks = [one[6..].clone() for one in keys("r2://COPIES/files/")? if !here.contains(one[6..])]
+/// The files that the company has a record of, some at a time, since no text in an object is longer than 2 MB.
+priv fn named_files() -> Vec<str> needs { host.Database } fails { host.Refused } {
+    let (all, after): (Vec<str>, i64) = ([], 0)
+    while true {
+        let some = said("SELECT max(id) || char(10) || group_concat(uid, char(10)) FROM (SELECT id, uid FROM record WHERE kind = 'file' AND id > ? ORDER BY id LIMIT 30000)", [sql.int(after)])?.split("\n")
+        if some.len() < 2 { break }
+        after = std.num.parse_i64(some[0]) ?? 0
+        all.append_move(std.slice.to_vec(some[1..]))
+    }
+    all
+}
+
+/// What the company names and has not got, from the copies back to where files lie. Whoever was erased since is erased again after this, and their files with
+/// them. The next night takes the marks away of all that is here again.
+priv fn files_back(named: Vec<str>) -> u64 needs { host.Web } fails { host.Refused } {
+    let lacks = due_back(keys("r2://FILES/")?, [one[6..].clone() for one in keys("r2://COPIES/files/")?], named)
     all_copied("r2://COPIES/files/", "r2://FILES/", lacks)?
-    if !marks.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(marks)))? }
     lacks.len()
+}
+
+/// Which parts of files come back: `here` are those that there are, `there` those among the copies. One that no record names was erased before the moment that the
+/// company goes back to. It stays away, since nothing would ever take it from here again, and goes from the copies when its time is up.
+pub fn due_back(here: Vec<str>, there: Vec<str>, named: Vec<str>) -> Vec<str> {
+    let (are, names): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for one in here { are.insert(one.clone()) }
+    for one in named { names.insert(one.clone()) }
+    [one.clone() for one in there if !are.contains(one) && names.contains(one.split("/")[0])]
 }
 
 /// The day and the file that a mark names: `gone/DAY/FILE`, with days counted since 1970.

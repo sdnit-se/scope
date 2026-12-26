@@ -426,13 +426,15 @@ if (what === "abroad") {
 
 if (what === "bring" && words[0] && existsSync(`${words[0]}/db`)) {
   const [folder, some] = words, start = performance.now(), copy = some ?? readdirSync(`${folder}/db`).filter((one) => existsSync(`${folder}/db/${one}/whole`)).sort().pop() ?? stop("There is no whole copy in it."), word = createHmac("sha256", "scope: copies").update(company.secrets.SCOPE_SECRET!).digest()
-  const there = new Map((await listed("FILES")).map((one) => [one.key, one.size])), files = existsSync(`${folder}/files`) ? files_in(`${folder}/files`).map((one) => one.slice(1)) : []
+  const there = new Map((await listed("COPIES")).map((one) => [one.key, one.size])), files = existsSync(`${folder}/files`) ? files_in(`${folder}/files`).map((one) => one.slice(1)) : []
   const opened = (key: string) => { const all = readFileSync(`${folder}/files/${key}`), it = createDecipheriv("aes-256-gcm", word, all.subarray(0, 12)); it.setAAD(Buffer.from(`files/${key}`)); it.setAuthTag(all.subarray(-16)); return Buffer.concat([it.update(all.subarray(12, -16)), it.final()]) }
-  const sends = [...readdirSync(`${folder}/db/${copy}`).map((one) => async () => at_hands(`/COPIES/db/${copy}/${one}`, { method: "PUT", body: readFileSync(`${folder}/db/${copy}/${one}`) })), ...files.map((key) => async () => { const bytes = opened(key); if (there.get(key) !== bytes.length) await at_hands(`/FILES/${key}`, { method: "PUT", body: bytes }) })]
+  const sends = [...readdirSync(`${folder}/db/${copy}`).map((one) => async () => at_hands(`/COPIES/db/${copy}/${one}`, { method: "PUT", body: readFileSync(`${folder}/db/${copy}/${one}`) })), ...files.map((key) => async () => { const bytes = opened(key); if (there.get(`files/${key}`) !== bytes.length) await at_hands(`/COPIES/files/${key}`, { method: "PUT", body: bytes }) })]
   await Promise.all(Array.from({ length: 12 }, async () => { for (let one; (one = sends.pop()); ) await one() }))
   const object = await nearest(), rows = await put_back(copy, object)
+  // Amazon still has what was erased in the last weeks, so all of it goes among the copies, and from there only what the company names.
+  const parts = await by_hand(["files-back"], { object })
   say(await by_hand(["restored"], { object })); const was = await moves(object)
-  say(`${copy} is the company now, ${rows} and ${files.length} parts of files, after ${Math.round((performance.now() - start) / 1000)} s.${was ? ` What was there before stays in ${was}, and does nothing any more.` : ""}`); process.exit()
+  say(`${copy} is the company now, ${rows} and ${parts} parts of files, after ${Math.round((performance.now() - start) / 1000)} s.${was ? ` What was there before stays in ${was}, and does nothing any more.` : ""}`); process.exit()
 }
 
 if (what === "bring") {
