@@ -1,21 +1,23 @@
 name: Scope CI
 
-# Everybody pushes to `cloud` at once and no queue stands before it, so each push is told what it broke. What holds can go live as it is: the check of
-# what stands at Cloudflare builds it the way `./deploy` does, tries that very build in Cloudflare's own runtime and leaves it with the run. Whoever
-# brings it there takes it from here and builds nothing. A branch called try/... is checked the same, for whoever wants to know before.
+# `merge_group` is the queue in front of main: it tries the very commit that main becomes. What holds there can go live as it is: the check of what
+# stands at Cloudflare builds it the way `./deploy` does, tries that very build in Cloudflare's own runtime and leaves it with the run. Whoever brings
+# it there takes it from here and builds nothing, and no merge brings anything there by itself. A branch has only its rules checked before it goes to
+# the queue, in scope-rules.yaml. One called try/... is checked whole, for whoever wants to know before.
 # GitHub runs pull_request for anyone's fork of a public repository; push needs write access.
 on:
   push:
-    branches: [cloud, 'try/**']
+    branches: [main, 'try/**']
+  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# On `cloud` each commit has a run of its own, since one of them may have to go live while others push. Elsewhere the newest is enough.
+# On main one run goes on and only the newest waits. The queue has tried it all, so that run is for the caches, which main alone leaves to everybody.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/cloud' && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -30,7 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
-      fail-fast: false
+      # The first that fails in the queue ends the others, since all that stands behind it waits to start over.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         # Each is a folder with a check.sh of its own.
         part: [server, front, cloud, own]
@@ -58,7 +61,7 @@ jobs:
         run: |
           of=$(ls /usr/bin | grep -oP '^clang-\K[0-9]+$' | sort -n | tail -1); sudo apt-get update -qq; sudo apt-get install -qq -y --no-install-recommends "lld-$of" > /dev/null
           sudo ln -sf "/usr/bin/wasm-ld-$of" /usr/local/bin/wasm-ld; wasm-ld --version
-      # What Blood has worked out and compiled. All go on from what `cloud` has kept, which keeps a new one every twenty minutes.
+      # What Blood has worked out and compiled. All go on from what main has kept, which keeps a new one every twenty minutes.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &kept |
@@ -80,8 +83,18 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
-      - if: github.ref == 'refs/heads/cloud' && !cancelled()
+      - if: github.ref == 'refs/heads/main' && !cancelled()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *kept
           key: ${{ env.KEPT }}${{ env.TURN }}
+
+  # The one check that main asks for. One that timed out counts as cancelled.
+  holds:
+    if: always()
+    needs: [rules, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
