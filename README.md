@@ -44,6 +44,9 @@ docker run --rm -v scope:/data -e SCOPE_SECRET="$(cat scope.word)" scope put-bac
 docker run --rm -v scope:/data -e SCOPE_SECRET="$(cat scope.word)" scope files-back
 ```
 
+  When the old one still answers, `docker exec scope scope erased > gone` says who and what was erased since that copy. Say `files-back`, and then `restored`,
+  with `docker run -i` and `< gone`, and it stays erased.
+
 ## At Cloudflare
 
 First an account there: in its dashboard open "Workers & Pages" once, take the paid plan, 5 dollars a month for all companies in it, and switch on R2,
