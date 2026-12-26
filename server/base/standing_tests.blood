@@ -36,6 +36,17 @@ pub layer Alarm.Silent: host.Alarm {
     fn never() {}
 }
 
+/// When the program wants to be woken, by what it said last.
+priv service Clock { fn rings() -> u64; }
+
+pub layer Alarm.Heard: host.Alarm, Clock {
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+
+    fn at(moment: i64) { next.store(moment.to_u64(), .Release) }
+    fn never() { next.store(0, .Release) }
+    fn rings() -> u64 { next.load(.Acquire) }
+}
+
 priv bundle Whole = { Windows.Heard, Kept.Trial, Settings.Trial, Web.Nobody, Alarm.Silent }
 
 /// One errand, begun and ended as its carrier does it.
@@ -128,6 +139,14 @@ priv fn told_by_hand(words: Vec<str>) -> (u16, str)
 {
     let got = carried(.Commanded { words: words.clone(), comes: "" })
     (got.status, std.text.from_utf8_lossy(got.body))
+}
+
+test "what somebody does by hand is followed by what it left to be done" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Windows.Heard, Kept.Trial, Settings.Trial, Web.Nobody, Alarm.Heard } {
+            assert Clock.rings() == 0 && told_by_hand(["restored"]).0 == 200 && Clock.rings() > 0
+        }
+    }
 }
 
 test "who stands at the server ends the keys of a name, and no others" {
