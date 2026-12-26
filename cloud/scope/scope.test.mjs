@@ -76,6 +76,14 @@ test("a run is done once: sent again under its id it is not begun anew, however 
   // It would read two now, make another number of calls before it writes, and write another company.
   assert.match(await runs(counts, { id }), /A run with this id has written already, and nothing is done twice\. What it wrote stands: lines of history, 1 of company\./)
   assert.deepEqual(await companies(), ["Counted 1", "Fjäll AB"])
+  // Sent again while it is still at work, as when a line dropped, it does not run beside itself.
+  const slow = `
+    for (let n = 0; n < 40; n++) await scope("find", { kind: "company", fields: ["name"] })
+    await scope("change", { changes: [{ kind: "company", id: crypto.randomUUID(), make: true, set: { name: "Slow" } }] })
+    return 1`
+  const both = await Promise.all([runs(slow, { id: uuid(990) }), runs(slow, { id: uuid(990) })])
+  assert.deepEqual([both.filter((one) => one.gives === 1).length, both.filter((one) => /at work at this moment/.test(one)).length, (await companies()).filter((one) => one === "Slow").length], [1, 1, 1])
+  assert.equal((await asks({ do: "undo", with: { call: uuid(990) } })).status, 200)
   // To look at what it would do is no run, and one that only read is run again.
   assert.equal((await runs(counts, { id, preview: true })).gives, 2)
   const reads = `return (await scope("find", { kind: "company", fields: ["name"] })).rows.length`

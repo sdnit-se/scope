@@ -11,6 +11,8 @@ const SENDS = 1_310_720, SIDE = 4
 /** Cloudflare lets one object have ten Dynamic Workers at work, and this is how many of them are programs. */
 const AT_ONCE = 8
 let at_work = 0
+/** The runs that are at work, by their ids, so that one which is sent again meanwhile does not run beside itself. */
+const running = new Set()
 
 const SLOW = `The program ran for more than ${SECONDS} seconds and was stopped. Do less in one run: let \`find\` test and sort and \`total\` count instead of a loop, ask for many rows in one call instead of one call for each record, or do a part now and the rest in a second run.`
 const MANY = `The program made more than ${CALLS} calls and was stopped. Ask for many records in one call: \`find\` takes a test and gives up to 2,000 rows, and \`scope.all\` takes many steps at once.`
@@ -82,10 +84,12 @@ export const ran = async ({ env, again }, body) => {
   if (!env.LOADER || !again) return new Response(null, { status: 501 })
   const { id, code, preview = false } = JSON.parse(new TextDecoder().decode(body))
   if (code.length > LONGEST) return no("invalid", `The program is ${code.length} characters, and ${LONGEST} is the most. A program reads what it needs from Scope, so no data has to stand in it.`)
+  if (running.has(id)) return no("busy", "A run with this id is at work at this moment, and nothing is done twice. Its answer goes to whoever sent it first. Sent again in a few seconds, it says what it wrote.")
   if (at_work >= AT_ONCE) return no("busy", `${AT_ONCE} programs run in this company at this moment. Try again in a few seconds.`)
   const began = Date.now()
   let timer, door, got, why, given
   at_work++
+  running.add(id)
   try {
     const stopped = new Promise((go) => { door = new Door(again, id, preview, (sentence) => { door.over ??= sentence; go() }); timer = setTimeout(() => door.stops(SLOW), SECONDS * 1000) })
     const program = env.LOADER.load({ compatibilityDate: "2026-12-01", mainModule: "main.js", modules: { "main.js": around(code) }, env: {}, globalOutbound: null, limits: { cpuMs: PROCESSOR } })
@@ -98,6 +102,7 @@ export const ran = async ({ env, again }, body) => {
   for (const turn of door.waiting.splice(0)) turn()
   await Promise.allSettled([...door.open])
   at_work--
+  running.delete(id)
   const { printed, threw, line, gives } = got ?? {}, said = Array.isArray(printed) ? printed.join("\n") : ""
   if (threw !== undefined) why ??= `The program threw${Number.isInteger(line) ? ` at line ${line}` : ""}: ${cut(`${threw}`, 600)}`
   else if (typeof gives !== "string") why ??= "The program gave nothing back that can be read."
