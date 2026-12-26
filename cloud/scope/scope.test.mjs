@@ -116,3 +116,15 @@ test("what is closed to an agent is as closed to its program, in the same words"
   assert.ok(direct.status >= 400, JSON.stringify(direct))
   assert.equal((await runs(`try { await scope.all([${JSON.stringify(way_in)}]) } catch (e) { return e.message }`)).gives, direct.sentence)
 })
+
+test("a program that takes too long is stopped: what it wrote stands and is said, and it writes nothing after that", async () => {
+  const slow = await runs(`
+    await scope("change", { changes: [{ kind: "company", id: "${uuid(60)}", make: true, set: { name: "In time" } }] })
+    await new Promise((go) => setTimeout(go, 3000))
+    await scope("change", { changes: [{ kind: "company", id: "${uuid(61)}", make: true, set: { name: "Too late" } }] })`, { id: uuid(903) })
+  assert.match(slow, /^The program ran for more than 2 seconds and was stopped\. Do less in one run/)
+  assert.match(slow, new RegExp(`stands: lines of history by kind {"company":1}, in 1 calls\\. \`undo\` with the call ${uuid(903)}`))
+  await new Promise((go) => setTimeout(go, 2000))
+  const now = await companies()
+  assert.deepEqual([now.includes("In time"), now.includes("Too late")], [true, false])
+})

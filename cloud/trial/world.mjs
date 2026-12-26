@@ -11,7 +11,9 @@ const cloud = join(import.meta.dirname, "..")
 export async function world(wasm = join(cloud, "scope.wasm"), flags = "") {
   const here = mkdtempSync(join(tmpdir(), "cloud-"))
   // It says when it makes a new instance and when it sets an alarm, which nobody else needs to know.
-  for (const one of ["near.js", "run.js"]) copyFileSync(join(cloud, one), join(here, one))
+  copyFileSync(join(cloud, "near.js"), join(here, "near.js"))
+  // A program may run for two seconds here and not for thirty, so that whoever tries that limit need not wait for it.
+  writeFileSync(join(here, "run.js"), readFileSync(join(cloud, "run.js"), "utf8").replace("const SECONDS = 30,", "const SECONDS = 2,"))
   writeFileSync(join(here, "rim.js"), readFileSync(join(cloud, "rim.js"), "utf8").replace("this.door.__wasm_call_ctors()", "this.door.__wasm_call_ctors(); console.log('a new instance')").replace("this.ctx.storage.setAlarm(moment)", "(console.log('an alarm is set'), this.ctx.storage.setAlarm(moment))")
     // What only a trial asks of an object: a command, which comes by the door otherwise, a question to its database, and to begin anew as after a sleep.
     .replace("export default { fetch: (request, env) => ", `Company.prototype.sql = function (text) { return this.ctx.storage.sql.exec(text).raw().toArray() }; Company.prototype.anew = function () { this.scope = undefined }
