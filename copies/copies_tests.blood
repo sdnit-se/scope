@@ -144,10 +144,19 @@ test "a file that is gone stays among the copies for as long as somebody can go 
     assert back.goes == ["gone/100/b/0"] && back.marks.is_empty() && back.comes.is_empty()
 }
 
-test "only files that the company still names come back, and none that was erased before" {
-    let copied: Vec<str> = ["a/0", "a/1", "b/0", "erased/0", "erased/1"]
-    assert due_back(["a/0"], copied, ["a", "b", "never-copied"]) == ["a/1", "b/0"]
-    assert due_back([], copied, ["a", "b"]) == ["a/0", "a/1", "b/0"] && due_back([], copied, []).is_empty()
+test "all files come back but those that were erased before" {
+    let copied: Vec<str> = ["a/0", "a/1", "nobody-knows/0", "erased/0", "erased/1"]
+    assert due_back(["a/0"], copied, ["erased", "never-copied"]) == ["a/1", "nobody-knows/0"]
+    assert due_back([], copied, [""]) == copied
+    provide { Trying } {
+        provide { sqlite.Database.File("", "") } {
+            for one in ["CREATE TABLE erased (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE)"] { let _ = said(one, [])? }
+            assert erased()?.is_empty()
+            let _ = said("INSERT INTO erased WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60001) SELECT i, 'it-' || i FROM n", [])?
+            let all = erased()?
+            assert all.len() == 60_001 && all[0] == "it-1" && all[60_000] == "it-60001"
+        }
+    }
 }
 
 test "what is missing abroad is sent, and what lies there is sent again before the bucket lets go of it" {
