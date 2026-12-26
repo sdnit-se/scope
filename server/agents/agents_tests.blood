@@ -168,6 +168,50 @@ test "an agent says where it wants its answer, and it is nowhere that a browser 
     }
 }
 
+test "an agent that calls itself by an address is asked there who it is, and comes for its token as that" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (id, at_home, back) = ("https://agent.example.test/oauth/client.json", "agent.example.test/oauth/client.json", "http://127.0.0.1:7777/callback")
+            let ask = scope.agents.AgentAsks { client_id: id.clone(), redirect_uri: back.clone() }
+            let who = "\"client_id\":\"$id\",\"client_name\":\"Robot\""
+            Posted.answers(at_home, 200, "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"logo_uri\":\"https://agent.example.test/l.png\"}")
+            let said = tried(sven, "agent.asks", ask)?
+            assert at(said, "name") == "Robot" && at(said, "host") == "127.0.0.1:7777"
+            let proof = "p".repeat(43)
+            let to_there = at(tried(sven, "agent.let", scope.agents.AgentLet {
+                client_id: at(said, "client_id"), redirect_uri: back.clone(), code_challenge: std.enc.base64_str(Vault.hash(proof), .UrlNoPad),
+                code_challenge_method: "S256",
+            })?, "to")
+            let form = "grant_type=authorization_code&code=${query_of(to_there, "code")}&code_verifier=$proof&client_id="
+            // Whoever comes with the code and another name is not the one that was let in.
+            assert comes_with("${form}https%3A%2F%2Fevil.test%2Fclient.json")?.status == 400
+            let given = comes_with("$form${escaped(id)}")?
+            assert given.status == 200 && token_of(at(decoded(given.content)?, "access_token"))?.via == .Some("Robot")
+            // Another's document, one that a secret goes with, one without a name, and one that wants its answer elsewhere.
+            for wrong in [
+                "{\"client_id\":\"https://agent.example.test/other.json\",\"client_name\":\"Robot\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}",
+                "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"client_secret_post\"}",
+                "{\"client_id\":\"$id\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}",
+                "{$who,\"redirect_uris\":[\"https://evil.test/callback\"]}", "<html>",
+            ] {
+                Posted.answers(at_home, 200, wrong)
+                std.test.assert_msg(refusal(sven, "agent.asks", ask).starts_with("invalid"), wrong)
+            }
+            Posted.answers(at_home, 404, "")
+            assert refusal(sven, "agent.asks", ask).starts_with("unknown")
+            // An address with nothing after its host, or one that leads elsewhere than it reads, is no such name, and nobody is asked there.
+            let before = Posted.posted().len()
+            for none in ["https://agent.example.test", "https://agent.example.test/", "https://agent.example.test/a/../b", "http://agent.example.test/client.json"] {
+                assert refusal(sven, "agent.asks", scope.agents.AgentAsks { client_id: none.clone(), ..ask.clone() }).starts_with("unknown")
+            }
+            assert Posted.posted().len() == before
+            let way = browsed("GET", "/.well-known/oauth-authorization-server", "", "")?
+            assert at(decoded(way.content)?, "client_id_metadata_document_supported") == "true"
+        }
+    }
+}
+
 test "a key opens what its role opens, never more than whoever makes it, and its secret never comes here" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
