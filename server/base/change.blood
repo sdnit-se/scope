@@ -613,6 +613,15 @@ priv fn number_in(field: Field, said: str, stands: bool) -> str fails { Refusal 
 /// The longest text in a field of one line. Prose may be as long as a call can carry.
 priv const LONGEST: u64 = 10_000
 
+/// A moment as somebody writes it who names no zone, where they are: a day, which is its first moment, or a day and a time.
+priv fn moment_where(zone: str, text: str) -> Option<str> {
+    // No day or time has a letter beyond these, and a text is cut only between such.
+    if !std.bytes.of_str(text).all({ c => c < 128 }) { return .None }
+    let time = if text.len() == 10 { "00:00:00" } else if text.len() == 16 { "${text[11..]}:00" } else if text.len() == 19 { text[11..].clone() } else { return .None }
+    if (try std.time.parse_rfc3339("${text[..10]}T${time}Z")).is_err() { return .None }
+    .Some(moment_in(zone, text[..10], time))
+}
+
 /// The value in JSON as it is kept, checked against what the field holds. Empty text is no value. There are records with a choice
 /// that is retired since, and with a number or an address on the web that nobody can read. Nobody writes such a value anew, but one that
 /// `stands` somewhere may be asked for, and lists that somebody saved go on asking. `there` are those that a list may keep.
@@ -631,7 +640,9 @@ priv fn clean(by: Actor, field: Field, value: std.json.Value, stands: bool = fal
             .Link if text == "me" => by.member.map({ move id => "$id" }) ?? fail Refusal.on(field.name, "`me` is a colleague, and you are not one here."),
             .Link | .Any | .Id => "${Id.parse(text) catch { _ => fail Refusal.on(field.name, not) }}",
             .Date => if (try std.time.parse_rfc3339("${text}T00:00:00Z")).is_ok() { text.clone() } else { fail Refusal.on(field.name, not) },
-            .Time => moment_of(text) catch { _ => fail Refusal.on(field.name, not) },
+            // Only where somebody writes one. In a test a day is a stretch and no moment, which `from` and `before` say.
+            .Time if stands => moment_of(text) ?? fail Refusal.on(field.name, not),
+            .Time => moment_of(text) ?? moment_where(by.zone, text) ?? fail Refusal.on(field.name, "${field.words} takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."),
             .Data => return .Some(std.json.encode(value)),
             _ => fail Refusal.on(field.name, not),
         },

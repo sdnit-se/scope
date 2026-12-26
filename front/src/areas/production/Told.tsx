@@ -19,7 +19,7 @@ const moment = (iso?: string | null) =>
 /** What colleagues have said is wrong, until somebody has looked. It is not there when there is none. */
 export const Told = ({ className }: { className: string }) => {
   const told = useFind('wrong', {
-    fields: ['page', 'version', 'browser', 'lost', 'made_at', 'made_by'],
+    fields: ['page', 'version', 'browser', 'lost', 'words', 'made_at', 'made_by'],
     where: { field: 'looked_at', empty: true },
     order: ['-made_at'],
     limit: 50,
@@ -42,7 +42,7 @@ export const Told = ({ className }: { className: string }) => {
         description={t`Each call stands in the log of the server under its id.`}
       />
       <ul className={className}>
-        {told.map(({ id, page, version, browser, lost, made_at, made_by }) => (
+        {told.map(({ id, page, version, browser, lost, words, made_at, made_by }) => (
           <li key={id}>
             <div>
               <strong>{made_by?.name}</strong> <a href={page ?? '/'}>{page}</a>
@@ -52,6 +52,7 @@ export const Told = ({ className }: { className: string }) => {
                 {version} {' · '}
                 {browser}
               </p>
+              {words && <p>{words}</p>}
               {((lost ?? []) as Lost[]).map(({ at, call, does, code }) => (
                 <p key={call}>
                   {moment(at)} {does}: {code} <code>{call}</code>
