@@ -139,8 +139,6 @@ test "an agent looks for what there is by words, and reads the beginning of a lo
     }
 }
 
-priv fn a_paragraph(text: str) -> str { "{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":$text}]}" }
-
 /// The call that changes a part of a text of a note, as an agent writes it.
 priv fn text_call(note: Id, field: str, how: str, more: str = "") -> str {
     "{\"steps\":[{\"do\":\"text.change\",\"with\":{\"kind\":\"note\",\"id\":\"$note\",\"field\":\"$field\",$how}}]$more}"
@@ -173,16 +171,14 @@ test "an agent changes a part of a long text that it has read the beginning of, 
                 let (said, refused) = tool_gives(claude, "scope_do", text_call(note, field, how))?
                 std.test.assert_msg(refused && said.contains(says) && said.contains("\"next\":") && Db.ask(body)? == now, said)
             }
-            // What the editor has set on the words of a note stays on them: a mention and a colour are not lost for a sentence more.
-            let (rich, kept) = (new_id(), r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"She wants two "},{"type":"mention","attrs":{"id":"x","label":"Kim Lund"}},{"type":"text","marks":[{"type":"textStyle","attrs":{"color":"red"}}],"text":" red boats"}]}],"attrs":{"schemaVersion":1}}"#)
-            let _ = tried(sven, "change", these_changes([Change.make("note", rich, [to("body", "She wants two [[record:person:x:Kim Lund]] red boats"), to("blocks", kept)])]))?
-            let theirs = sql"SELECT t.blocks FROM note_text t JOIN record r ON r.id = t.id WHERE r.uid = ${"$rich"}"
-            assert !tool_gives(claude, "scope_do", text_call(rich, "body", r#""append":"\nCalled on \"Friday\".","prepend":"Minutes\n""#))?.1
-            std.test.assert_msg(Db.ask(theirs)? == kept.replace("[{\"type\":\"paragraph\"", "[${a_paragraph("\"Minutes\"")},{\"type\":\"paragraph\"").replace("],\"attrs\":{\"schemaVersion\"", ",${a_paragraph(r#""Called on \"Friday\".""#)}],\"attrs\":{\"schemaVersion\""), Db.ask(theirs)?)
-            assert !tool_gives(claude, "scope_do", text_call(rich, "body", r#""replace":"red boats","with":"blue boats""#))?.1 && Db.ask(theirs)?.contains("\"color\":\"red\"}}],\"text\":\" blue boats\"")
-            // A piece that runs across what is set on the words is not replaced, and nothing is lost.
-            let (across, no) = tool_gives(claude, "scope_do", text_call(rich, "body", r#""replace":"two [[record:person:x:Kim Lund]] blue","with":"three""#))?
-            std.test.assert_msg(no && across.contains("more in it than words") && Db.ask(theirs)?.contains("mention"), across)
+            // A note whose words have more set on them than text says, such as a mention, is left whole: only the editor keeps that, and the agent hears what to do.
+            let (rich, kept) = (new_id(), r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"She wants two "},{"type":"mention","attrs":{"recordId":"x","label":"Kim Lund"}}]}]}"#)
+            let _ = tried(sven, "change", these_changes([Change.make("note", rich, [to("body", "She wants two [[record:person:x:Kim Lund]]"), to("blocks", kept)])]))?
+            for how in [r#""append":" boats""#, r#""replace":"Kim Lund","with":"Ola Berg""#] {
+                let (said, refused) = tool_gives(claude, "scope_do", text_call(rich, "body", how))?
+                std.test.assert_msg(refused && said.contains("more set on it than words say") && said.contains("\"next\":\"Tell your person") && !said.contains("scope_types with names"), said)
+            }
+            assert Db.ask(sql"SELECT t.blocks || t.body FROM note_text t JOIN record r ON r.id = t.id WHERE r.uid = ${"$rich"}")? == "${kept}She wants two [[record:person:x:Kim Lund]]"
             // It is one change in the history, and is taken back as one.
             let last = at(decoded(tool_gives(claude, "scope_do", text_call(note, "body", r#""append":" Slut.""#))?.0)?, "id")
             assert Db.ask(body)?.ends_with(" Slut.") && refusal(claude, "undo", Undo { call: uuid(last)? }) == "done" && Db.ask(body)? == now
