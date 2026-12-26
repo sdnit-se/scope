@@ -1,10 +1,12 @@
 // One Scope with a world of its own around it, and the only ways that a trial has into it: its door, its news, and the control of that world.
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 export const root = join(import.meta.dir, "../..")
 export const wait = (ms: number) => new Promise((go) => setTimeout(go, ms))
 /** Where every Scope here says that it is, so that both write the same links. Nobody listens there. */
+/** The word in the address that Amazon calls. */
+export const REPORTS = "a-word-for-amazon-that-nobody-guesses"
 export const HOME = "http://localhost:8791"
 export const SECRET = "a word that keeps nothing secret here"
 
@@ -193,7 +195,21 @@ export class Side {
     const got = await fetch(`${this.control}/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) })
     const text = await got.text()
     if (!got.ok) throw new Error(`The stand of ${this.name} says to ${path}: ${text}`)
+    if (path === "amazon/report" && this.program.window) await this.reports(body as { message: string; kind: string; recipient: string })
     return JSON.parse(text)
+  }
+
+  /** The new one is called by Amazon, and looks into the queue at night alone. So what the stand puts there is told at the door too, as Amazon does. */
+  private async reports({ message, kind, recipient }: { message: string; kind: string; recipient: string }) {
+    const letter = ((await this.tell("letters")) as Letter[]).find((one) => one.id === message), tag = letter?.raw.match(/letter=([0-9a-f-]{36})/i)?.[1], now = new Date(Date.now() + Number(readFileSync(this.tools.clock, "utf8")) * 1000).toISOString()
+    if (!tag) throw new Error(`The letter ${message} does not say which one it is`)
+    const all: Record<string, [string, object]> = {
+      Bounce: ["bounce", { bounceType: "Permanent", bounceSubType: "General", bouncedRecipients: [{ emailAddress: recipient, diagnosticCode: "smtp; 550 5.1.1 user unknown" }], timestamp: now, feedbackId: `f-${message}` }],
+      Complaint: ["complaint", { complainedRecipients: [{ emailAddress: recipient }], timestamp: now, feedbackId: `f-${message}` }], Delivery: ["delivery", { timestamp: now, recipients: [recipient] }],
+    }
+    const [field, detail] = all[kind], event = { eventType: kind, mail: { messageId: message, timestamp: now, destination: [recipient], tags: { letter: [tag] } }, [field]: detail }
+    const got = await this.ask("POST", `/webhooks/messaging/amazon/${REPORTS}`, { "content-type": "text/plain; charset=UTF-8" }, JSON.stringify({ Type: "Notification", MessageId: crypto.randomUUID(), Message: JSON.stringify(event) }))
+    if (got.status !== 200) throw new Error(`The new one takes no report: ${got.status} ${JSON.stringify(got.body)}`)
   }
 
   /** What was asked of the world outside since the last time that somebody looked, and the letters that it took. */

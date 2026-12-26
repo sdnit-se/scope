@@ -6,7 +6,7 @@ import { read } from "./letter.ts"
 import { Matcher, type Difference } from "./match.ts"
 import { filled, Missing, type Kept } from "./refs.ts"
 import { Screens } from "./screens.ts"
-import { HOME, root, said, Side, wait, type Got, type Program } from "./side.ts"
+import { HOME, REPORTS, root, said, Side, wait, type Got, type Program } from "./side.ts"
 
 /** Whoever is on no list is grouped under `[]` by today's and under a list of nobody by the new one. A chart calls both the same. */
 const grouped = (answer: unknown) => {
@@ -95,7 +95,7 @@ export class Pair {
       ["zone", "Europe/Stockholm"], ["country", "SE"], ["company", "Scope Example"], ["google.client", "scope.apps.googleusercontent.com", "google-secret"], ["gmail.client", "scope.apps.googleusercontent.com", "google-secret"], ["sorting", "acc", "clef-token"],
       ["mail", "", "smtp-secret"], ["mail.from", "crm@scope.example.test"], ["mail.senders", ["scope.example.test"]], ["mail.set", "letters"],
       ["reports.queue", ["https://sqs.eu-north-1.amazonaws.com/111122223333/letters-events", "https://sqs.eu-north-1.amazonaws.com/111122223333/mailings-events"]], ["reports.key", "AKIAEXAMPLEQUEUE", "queue-secret"],
-      ["mailings.domains", ["scope.example.test"]], ["resend", "stand", "re_example"], ["resend.domain", "in.example.test"], ["delivery.key", "stand", "whsec_c2VjcmV0"], ["kleer", "4711", "kleer-key"],
+      ["reports.word", "set", REPORTS], ["mailings.domains", ["scope.example.test"]], ["resend", "stand", "re_example"], ["resend.domain", "in.example.test"], ["delivery.key", "stand", "whsec_c2VjcmV0"], ["kleer", "4711", "kleer-key"],
     ]
     const rows = await this.both((side) => side.must<{ rows: { id: string; name: string }[] }>("scope", "find", { kind: "setting", fields: ["name"], limit: 2000 }))
     await Promise.all([this.old, this.now].map((side, i) => side.must("scope", "change", { changes: settings.flatMap(([name, value, secret]) => {
