@@ -1,6 +1,7 @@
 // All of Scope in an object, with the database that it has there: PROGRAM=FILE.wasm node --test cloud/scope
 import { test, before, after } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { world } from "../trial/world.mjs"
 
 const COMPANY = "00000000-0000-4000-8000-000000000001"
@@ -11,6 +12,10 @@ const asks = async (step, who = key) => {
 }
 before(async () => { it = await world(process.env.PROGRAM); await it.start() })
 after(() => it.end())
+
+test("what was built says which Blood made it", () => {
+  assert.match(readFileSync(process.env.PROGRAM.replace(/[^/]*$/, "program.by"), "utf8"), /^blood \d+\.\d+\.\d+/)
+})
 
 test("whoever is refused as the very first leaves a database that the next one can use", async () => {
   assert.equal((await asks({ do: "me", with: {} }, "nobody")).status, 401)

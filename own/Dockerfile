@@ -4,16 +4,20 @@ FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98a
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates clang-19 curl git libc6-dev libssl-dev lld-19 \
     && rm -rf /var/lib/apt/lists/*
-ENV BLOOD_CC=clang-19 BLOOD_VERSION=0.0.23 BLOOD_SHA256=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
-RUN curl -fsSL --retry 5 --retry-all-errors -o /tmp/blood.tar.gz "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz" \
-    && echo "$BLOOD_SHA256  /tmp/blood.tar.gz" | sha256sum -c - \
+ENV BLOOD_CC=clang-19
+# The Blood that package.lock names, which `blood pkg update` moves: nothing here names one. --build-arg BLOOD_TOOLCHAIN=X.Y.Z takes another for once.
+ARG BLOOD_TOOLCHAIN=
+COPY package.lock /tmp/
+RUN cd /tmp && of=${BLOOD_TOOLCHAIN:-$(grep -om1 'refs/tags/v[0-9.]*' package.lock | cut -dv -f2)} && from=https://github.com/anomalyco/blood/releases/download/v$of \
+    && curl -fsSL --retry 5 --retry-all-errors -O "$from/blood-$of-linux-x86_64.tar.gz" -O "$from/SHA256SUMS.txt" \
+    && grep " blood-$of-linux-x86_64.tar.gz\$" SHA256SUMS.txt | sha256sum -c - \
     && mkdir /opt/blood /out /data \
-    && tar -xzf /tmp/blood.tar.gz -C /opt/blood \
-    && rm /tmp/blood.tar.gz
+    && tar -xzf "blood-$of-linux-x86_64.tar.gz" -C /opt/blood \
+    && rm "blood-$of-linux-x86_64.tar.gz" SHA256SUMS.txt package.lock
 ENV PATH=/opt/blood:$PATH
 WORKDIR /src
 COPY . .
-RUN blood pkg fetch
+RUN blood --version && blood pkg fetch
 RUN blood build own.main --release --symbols -o /out/scope && /out/scope types > /out/scope.ts
 
 FROM docker.io/library/node:26.12.1-trixie-slim@sha256:94816674c62774da0d099a947bf4613b9e1972a2733abd0d0cd80e795f8411d0 AS screens

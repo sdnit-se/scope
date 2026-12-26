@@ -49,7 +49,7 @@ const met = async (request, env, ctx) => {
   if (env.GATE && !opened(request, env) && !(env.SCOPE_OUTSIDE !== "nowhere" && /^\/(webhooks|marketing)\//.test(url.pathname)) && !/^\/(manifest\.json|images\/scope\/[\w-]+\.(png|svg))$/.test(url.pathname)) return url.pathname === `/gate/${env.GATE}` ? let_in(env) : no(403, "forbidden", "This is a trial, and it opens with a word.")
   if (/^\/hands(\/|$)/.test(url.pathname)) return by_hand(url, request, env, ctx)
   // Nobody meets a company that is on its way here, or back in time.
-  if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
+  if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
   const ours = PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
   // An address of the screens has no dot in its last part, and the page finds out what to show.
   if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
@@ -69,7 +69,7 @@ const met = async (request, env, ctx) => {
   // What a call goes by, so that it can be sent again when the object has moved or taken up a new version meanwhile. It is done once all the same.
   headers.set(CALL, crypto.randomUUID())
   const ask = { url, method: request.method, headers }
-  if (url.pathname === "/version") return Response.json({ revision: env.REVISION, ...(await company(env, ctx).stands()) })
+  if (url.pathname === "/version") return Response.json({ revision: env.REVISION, blood: env.BLOOD, ...(await company(env, ctx).stands()) })
   // Only news come by a line of their own. Whatever else is asked for like that is answered as always, or the lines that are ours would go along.
   if (url.pathname === "/live") {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return no(426, "invalid", "News come by a WebSocket.", { upgrade: "websocket" })

@@ -1,5 +1,5 @@
 diff --git a/compiler/drive/test_run/fast_tests.blood b/compiler/drive/test_run/fast_tests.blood
-index 5ee2ed77..a31aa736 100644
+index a5cb9ff..37bcc59 100644
 --- a/compiler/drive/test_run/fast_tests.blood
 +++ b/compiler/drive/test_run/fast_tests.blood
 @@ -1248,6 +1248,104 @@ test "K2 fast reach: T14 cold StdGenesis project-only wave checks 0 std defs and
@@ -108,10 +108,10 @@ index 5ee2ed77..a31aa736 100644
      let std_io = "${KF_ASSERTS_SHIM}shareable extern service OutSys {\n    fn putchar(c: i32) -> i32 = \"putchar\";\n    fn fflush(stream: u64) -> i32 = \"fflush\";\n}\npub fn emit_char(ch: i32) {\n    provide { OutSys } {\n        let _ = OutSys.putchar(ch)\n        let _ = OutSys.fflush(0u64)\n    }\n}\n"
      let std_ok: Option<u8> = try qv2_std_source(dir, std_io)
 diff --git a/compiler/drive/test_run/select.blood b/compiler/drive/test_run/select.blood
-index 5acb4f95..d31950fc 100644
+index b264c34..a7bbbe6 100644
 --- a/compiler/drive/test_run/select.blood
 +++ b/compiler/drive/test_run/select.blood
-@@ -499,6 +499,8 @@ priv fn k2_add_rt_names(names: [str], mut wanted: Set<str>, mut namespaces: Set<
+@@ -516,6 +516,8 @@ priv fn k2_add_rt_names(names: [str], mut wanted: Set<str>, mut namespaces: Set<
  @derive(Copy)
  enum K2ConeLimit { Capped, Wide }
  
@@ -120,7 +120,7 @@ index 5acb4f95..d31950fc 100644
  @derive(Copy)
  enum K2ConeStd { ScanAll, CertifiedMounted }
  
-@@ -621,7 +623,7 @@ priv fn k2_closed_cone(
+@@ -642,7 +644,7 @@ priv fn k2_closed_cone(
          cursor[di] = cursor[di] + 1u32
      }
      let at: u64 = 0u64
@@ -129,7 +129,7 @@ index 5acb4f95..d31950fc 100644
      while at < cone.len() {
          let di = cone[at].to_u64()
          at += 1u64
-@@ -1404,6 +1406,24 @@ fn k2_reach_compute(
+@@ -1442,6 +1444,24 @@ priv fn k2_reach_compute(
              return K2ReachGraphs { now, work: if hit { .Replayed } else { .Computed(1) } }
          }
          .FreshProject => {
@@ -155,7 +155,7 @@ index 5acb4f95..d31950fc 100644
              if k2_graph_project_only(mut owner, q, ask, dir, move std_proofs, was_cold)? is .Some((now, checks)) {
                  if now.gaps.len() == 0 {
 diff --git a/compiler/query/cache/std_proofs.blood b/compiler/query/cache/std_proofs.blood
-index 31f232e7..85512aa6 100644
+index d53d4e4..1c0fa88 100644
 --- a/compiler/query/cache/std_proofs.blood
 +++ b/compiler/query/cache/std_proofs.blood
 @@ -511,6 +511,155 @@ pub fn StdSource.certify(s: StdSource, move owner: blood.store_v2.Session, reque
@@ -338,11 +338,11 @@ index 31f232e7..85512aa6 100644
      if request.scope is .Roots(wanted) { roots = wanted.clone() }
      for root in roots { let _ = ordinals.task(root) ?? return .None }
 diff --git a/compiler/query/cache/std_proofs_tests.blood b/compiler/query/cache/std_proofs_tests.blood
-index 8165f09e..612514d4 100644
+index fada66d..5c7140b 100644
 --- a/compiler/query/cache/std_proofs_tests.blood
 +++ b/compiler/query/cache/std_proofs_tests.blood
-@@ -3785,3 +3785,108 @@ test "link_if_supported returns false only on unsupported link errors" {
-         assert missing is .Err(std.sys.IoError { kind: .NotFound, .. })
+@@ -3888,3 +3888,108 @@ test "LocalDev std_prefix_pin skips sync and recovers from mid-pack zeroed memo.
+         }
      }
  }
 +
@@ -451,28 +451,22 @@ index 8165f09e..612514d4 100644
 +    }
 +}
 diff --git a/compiler/query/ingest.blood b/compiler/query/ingest.blood
-index e90a8112..356abc1b 100644
+index 584119d..813e746 100644
 --- a/compiler/query/ingest.blood
 +++ b/compiler/query/ingest.blood
-@@ -115,35 +115,55 @@ priv fn companion_origin_bytes(name: blood_core.DefName) -> [u8; 16] {
-     blood.resolve.origin("${name.pkg}:${name.ns}", name.label, 2u32)
+@@ -116,7 +116,7 @@ priv fn companion_origin_bytes(name: blood_core.DefName) -> [u8; 16] {
  }
  
-+/// Semantic nominal origin of a stored struct, enum, refinement, or derived companion
+ /// Semantic nominal origin of a stored struct, enum, refinement, or derived companion
+-/// struct/enum stub, shared by `MethodIndex.register` and post-wave dot-call hints.
 +/// struct/enum stub, shared by `def_origin_for_tag` and post-wave dot-call hints.
-+priv fn def_nominal_origin(name: blood_core.DefName, d: blood.Def) -> Option<blood.NominalOrigin> {
-+    let origin = match d.kind {
-+        .Struct { origin, .. } | .Enum { origin, .. } | .Refined { origin, .. } => origin
-+        .Impl { derive_site: .Some(site), .. } => {
-+            let comp = blood.ingest.parse_companion_derive_site(site) ?? return .None
-+            if !(comp.kind is .Struct | .Enum) { return .None }
-+            companion_origin_bytes(name)
-+        }
-+        _ => return .None
-+    }
-+    .Some(blood.check.sn_origin(origin))
-+}
-+
+ priv fn def_nominal_origin(name: blood_core.DefName, d: blood.Def) -> Option<blood.NominalOrigin> {
+     let origin = match d.kind {
+         .Struct { origin, .. } | .Enum { origin, .. } | .Refined { origin, .. } => origin
+@@ -130,29 +130,40 @@ priv fn def_nominal_origin(name: blood_core.DefName, d: blood.Def) -> Option<blo
+     .Some(blood.check.sn_origin(origin))
+ }
+ 
 +/// Nominal origin matching `MethodIndex.register` for a def tagged `tag` (`.Impl`
 +/// companion stub vs `.Trait | .Struct | .Enum | .Refined`), requiring `d.kind` to
 +/// agree with `tag`.
@@ -495,10 +489,7 @@ index e90a8112..356abc1b 100644
 +    if tag is .Impl {
          if !blood.ingest.canon_has_companion_tag(form.canon.view_of()) { return }
          let d = blood.ingest.hydrate_slot_def(form, targets) ?? fail QueryFault.Invalid
--        let .Impl { derive_site: .Some(site), .. } = d.kind else { return }
--        let .Some(comp) = blood.ingest.parse_companion_derive_site(site) else { return }
--        if comp.kind is blood.OutKind.Struct || comp.kind is blood.OutKind.Enum {
--            let o = blood.check.sn_origin(companion_origin_bytes(name))
+-        if d.kind is .Impl && def_nominal_origin(name, d) is .Some(o) {
 -            ix.origins.insert(lin, o)
 -            if visibility is .Public { ix.owners.insert(name.clone(), o) }
 -        }
@@ -510,29 +501,24 @@ index e90a8112..356abc1b 100644
 -    if !(tag is .Some(.Trait) | .Some(.Struct) | .Some(.Enum) | .Some(.Refined)) { return }
 +    if !(tag is .Trait | .Struct | .Enum | .Refined) { return }
      let d = blood.ingest.hydrate_slot_def(form, targets) ?? fail QueryFault.Invalid
--    match d.kind {
--        .Struct { origin, .. } | .Enum { origin, .. } | .Refined { origin, .. } => {
--            let o = blood.check.sn_origin(origin)
--            ix.origins.insert(lin, o)
--            if visibility is .Public { ix.owners.insert(name.clone(), o) }
--        }
--        .Trait { origin, ops, .. } => {
--            ix.origins.insert(lin, blood.check.sn_origin(origin))
--            ix.operations.insert(lin, [op.name.clone() for op in ops])
--            if visibility is .Public { let _ = ix.traits.insert(name.clone()) }
--        }
--        _ => fail QueryFault.Invalid
+-    if d.kind is .Trait { origin, ops, .. } {
+-        ix.origins.insert(lin, blood.check.sn_origin(origin))
 +    let o = def_origin_for_tag(name, tag, d) ?? fail QueryFault.Invalid
 +    ix.origins.insert(lin, o)
 +    if d.kind is .Trait { ops, .. } {
-+        ix.operations.insert(lin, [op.name.clone() for op in ops])
-+        if visibility is .Public { let _ = ix.traits.insert(name.clone()) }
+         ix.operations.insert(lin, [op.name.clone() for op in ops])
+         if visibility is .Public { let _ = ix.traits.insert(name.clone()) }
+-    } else if !(d.kind is .Impl) && def_nominal_origin(name, d) is .Some(o) {
+-        ix.origins.insert(lin, o)
+-        if visibility is .Public { ix.owners.insert(name.clone(), o) }
+-    } else {
+-        fail QueryFault.Invalid
 +    } else if visibility is .Public {
 +        ix.owners.insert(name.clone(), o)
      }
  }
  
-@@ -215,11 +235,20 @@ priv fn companion_buckets(ix: MethodIndex, pkg: str, owner: str, member: str) ->
+@@ -224,11 +235,20 @@ priv fn companion_buckets(ix: MethodIndex, pkg: str, owner: str, member: str) ->
              ImplHead.from_origin(origin)
          }
      }
@@ -556,7 +542,7 @@ index e90a8112..356abc1b 100644
      buckets
  }
  
-@@ -481,6 +510,12 @@ priv fn packed_def_content_refs_any(
+@@ -511,6 +531,12 @@ priv fn packed_def_content_refs_any(
      form_sidecar_pinned_matches(bytes[form_start..form_end], n_slots, want_stems, sets.stems)?
  }
  
@@ -569,7 +555,7 @@ index e90a8112..356abc1b 100644
  /// Decode `content` and keep the validated trailing bucket list so callers parse `form_buckets`
  /// once while still verifying `content.slots` against `sidecar.kinds` in the same order.
  priv fn decode_form_with_buckets(move name: blood_core.DefName, content: blood_core.DefContent) -> (MemberInput, Vec<blood_core.ContentDigest>) fails { blood_core.ReadFault } {
-@@ -489,7 +524,7 @@ priv fn decode_form_with_buckets(move name: blood_core.DefName, content: blood_c
+@@ -519,7 +545,7 @@ priv fn decode_form_with_buckets(move name: blood_core.DefName, content: blood_c
          ?? fail blood_core.ReadFault.Inconsistent
      let visibility: Visibility = if (bytes[0] & FORM_FLAG_PRIVATE) != 0 { .Private } else { .Public }
      let batch: FormBatch = if (bytes[0] & FORM_FLAG_TEST_BATCH) != 0 { .Test } else { .Ordinary }
@@ -579,10 +565,10 @@ index e90a8112..356abc1b 100644
      let sidecar = decode_answer<FormSidecar>(bytes[cut..side_end])?
      if sidecar.version != FORM_VERSION || sidecar.kinds.len() != form.slots.len() { fail blood_core.ReadFault.Inconsistent }
 diff --git a/compiler/query/reach/dirty.blood b/compiler/query/reach/dirty.blood
-index 34ae40fd..7e8c4b31 100644
+index 9b29e96..d591760 100644
 --- a/compiler/query/reach/dirty.blood
 +++ b/compiler/query/reach/dirty.blood
-@@ -524,7 +524,9 @@ priv fn reach_dirty(
+@@ -538,7 +538,9 @@ priv fn reach_dirty(
      members.check_local(seal, seeds)?
      now.check_local(seal, seeds)?
      let snap = reach_snapshot(mut owner, seal, pin)?
@@ -594,10 +580,10 @@ index 34ae40fd..7e8c4b31 100644
      let (changes, touched) = reach_changes(seal, members, now, snap.delta)?
      let (slots, saved_slots) = reach_base_slots(mut base, members, input)?
 diff --git a/compiler/query/reach/walk.blood b/compiler/query/reach/walk.blood
-index c8590af7..6094b689 100644
+index 2df77fd..ea9a7f6 100644
 --- a/compiler/query/reach/walk.blood
 +++ b/compiler/query/reach/walk.blood
-@@ -814,7 +814,7 @@ priv fn reach_project_delta(
+@@ -931,7 +931,7 @@ priv fn reach_project_delta(
      if !seal.certifies(base_entries) || !seal.certifies(now_entries) { fail .Miss }
      let pin = CacheStamp.of(owner)
      let snapshot = reach_snapshot(mut owner, seal, pin)?
@@ -607,10 +593,10 @@ index c8590af7..6094b689 100644
      let roots = [member_product(e.id, .Check) for e in now_entries if e.id.hi != LIBRARY_WRITER]
      cache.pin = pin
 diff --git a/compiler/query/stage/types/closure.blood b/compiler/query/stage/types/closure.blood
-index 6652e9ab..7aa2d0b5 100644
+index f5fd708..7777226 100644
 --- a/compiler/query/stage/types/closure.blood
 +++ b/compiler/query/stage/types/closure.blood
-@@ -751,7 +751,7 @@ priv fn qt_method_bucket_for<R: blood_core.Reads + FrontReads>(mut v: SigsView,
+@@ -744,7 +744,7 @@ priv fn qt_method_bucket_for<R: blood_core.Reads + FrontReads>(mut v: SigsView,
          raw_ids
      } else {
          let visible = Vec.with_capacity<blood_core.DefId>(raw_ids.len())
@@ -620,10 +606,10 @@ index 6652e9ab..7aa2d0b5 100644
          } else {
              .None
 diff --git a/compiler/query/wave.blood b/compiler/query/wave.blood
-index db9be869..b2699ad0 100644
+index 016c401..bfe0f3f 100644
 --- a/compiler/query/wave.blood
 +++ b/compiler/query/wave.blood
-@@ -2438,20 +2438,57 @@ priv fn prepare_library(mut cache: Cache, mut owner: blood.store_v2.Session, req
+@@ -2455,20 +2455,57 @@ priv fn prepare_library(mut cache: Cache, mut owner: blood.store_v2.Session, req
      } catch { fault => fail QueryFault.Cache(fault) }
  }
  
@@ -685,10 +671,10 @@ index db9be869..b2699ad0 100644
      false
  }
 diff --git a/compiler/query/wave/engine.blood b/compiler/query/wave/engine.blood
-index 1deef223..15352a51 100644
+index 3001057..d4ad69f 100644
 --- a/compiler/query/wave/engine.blood
 +++ b/compiler/query/wave/engine.blood
-@@ -435,7 +435,9 @@ priv fn run_query_resident<S: blood_core.Stage<WaveRecorder> + std.Copy>(move ow
+@@ -461,7 +461,9 @@ priv fn run_query_resident<S: blood_core.Stage<WaveRecorder> + std.Copy>(
          }
          // A high-tier change invalidates the entire proof, including its transitive consumers.
          // Start a new incremental base; never try to splice different library snapshots.
