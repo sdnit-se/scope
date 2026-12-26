@@ -15,10 +15,9 @@ test "a visit gives what came with it" {
 
 /// What an agent gets for a message, or the error in it.
 priv fn agent_says(by: Actor, method: str, params: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
-    decoded(spoken(
-        whole_book()?, by,
-        std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}")
-    )?)?
+    let (book, message) = (whole_book()?, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}")
+    // As one call, so that what was refused or only shown is not there afterwards.
+    decoded(as_a_call({ => try spoken(book, by, std.bytes.of_str(message)) })?)?
 }
 
 test "an agent finds out what there is, reads the types of what it needs, and has it done as its person" {
@@ -136,6 +135,58 @@ test "an agent looks for what there is by words, and reads the beginning of a lo
                 && at(tools, "result.tools.1.annotations.destructiveHint") == "true"
                 && at(tools, "result.tools.*.annotations.openWorldHint") == "false|true"
                 && std.json.encode(tools).len() < 1_500
+        }
+    }
+}
+
+/// The call that changes a part of a text of a note, as an agent writes it.
+priv fn text_call(note: Id, field: str, how: str, more: str = "") -> str {
+    "{\"steps\":[{\"do\":\"text.change\",\"with\":{\"kind\":\"note\",\"id\":\"$note\",\"field\":\"$field\",$how}}]$more}"
+}
+
+test "an agent changes a part of a long text that it has read the beginning of, shown first, written down and taken back like any change" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            let long = "${"Vi möttes på Östra kajen. ".repeat(80)}Kim ringer på tisdag."
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", long), to("heading", "Kajen")])]))?
+            let (body, heading) = (sql"SELECT body FROM note_text", sql"SELECT heading FROM note")
+            // A look first writes nothing, and what it shows is then written. Nothing of the text has to be sent, or to have been read.
+            let adds = r#""append":" Beslutat på fredag.","prepend":"Protokoll. ""#
+            let (look, _) = tool_gives(claude, "scope_do", text_call(note, "body", adds, ",\"preview\":true"))?
+            assert look.contains("\"kind\":\"note\"") && Db.ask(body)? == long
+            let (done, refused) = tool_gives(claude, "scope_do", text_call(note, "body", adds))?
+            std.test.assert_msg(!refused && Db.ask(body)? == "Protokoll. $long Beslutat på fredag.", done)
+            // A piece is named by its own words, also one that lies beyond what an excerpt showed.
+            let (_, no) = tool_gives(claude, "scope_do", text_call(note, "body", r#""replace":"på tisdag","with":"i morgon""#))?
+            let now = "Protokoll. $long Beslutat på fredag.".replace("på tisdag", "i morgon")
+            assert !no && Db.ask(body)? == now && !tool_gives(claude, "scope_do", text_call(note, "heading", r#""replace":"Kajen","with":"Östra kajen""#))?.1
+                && Db.ask(heading)? == "Östra kajen"
+            // Words that stand there more than once, or not at all, name no piece, and then nothing is written. Neither is it in what holds no text.
+            for (field, how, says) in [
+                ("body", r#""replace":"Östra kajen","with":"x""#, "stand in body 80 times"), ("body", r#""replace":"på onsdag","with":"x""#, "do not stand in body"),
+                ("about", r#""append":"x""#, "holds none"), ("revenue", r#""append":"x""#, "no field called revenue"), ("body", r#""with":"x""#, "Say what to do"),
+            ] {
+                let (said, refused) = tool_gives(claude, "scope_do", text_call(note, field, how))?
+                std.test.assert_msg(refused && said.contains(says) && said.contains("\"next\":") && Db.ask(body)? == now, said)
+            }
+            // A note whose words have more set on them than text says, such as a mention, is left whole: only the editor keeps that, and the agent hears what to do.
+            let (rich, kept) = (new_id(), r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"She wants two "},{"type":"mention","attrs":{"recordId":"x","label":"Kim Lund"}}]}]}"#)
+            let _ = tried(sven, "change", these_changes([Change.make("note", rich, [to("body", "She wants two [[record:person:x:Kim Lund]]"), to("blocks", kept)])]))?
+            for how in [r#""append":" boats""#, r#""replace":"Kim Lund","with":"Ola Berg""#] {
+                let (said, refused) = tool_gives(claude, "scope_do", text_call(rich, "body", how))?
+                std.test.assert_msg(refused && said.contains("more set on it than words say") && said.contains("\"next\":\"Tell your person") && !said.contains("scope_types with names"), said)
+            }
+            assert Db.ask(sql"SELECT t.blocks || t.body FROM note_text t JOIN record r ON r.id = t.id WHERE r.uid = ${"$rich"}")? == "${kept}She wants two [[record:person:x:Kim Lund]]"
+            // It is one change in the history, and is taken back as one.
+            let last = at(decoded(tool_gives(claude, "scope_do", text_call(note, "body", r#""append":" Slut.""#))?.0)?, "id")
+            assert Db.ask(body)?.ends_with(" Slut.") && refusal(claude, "undo", Undo { call: uuid(last)? }) == "done" && Db.ask(body)? == now
+            // Whoever may only look changes nothing so, and what is in the trash is not there.
+            let (closed, _) = tool_gives(Actor { narrow: .Some("looks"), ..claude.clone() }, "scope_do", text_call(note, "body", r#""append":"x""#))?
+            assert closed.contains("\"code\":\"forbidden\"") && Db.ask(body)? == now
+            let _ = tried(sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(true) }]))?
+            assert tool_gives(claude, "scope_do", text_call(note, "body", r#""append":"x""#))?.0.contains("\"code\":\"unknown\"")
         }
     }
 }

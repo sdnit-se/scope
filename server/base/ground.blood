@@ -118,6 +118,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.writes("change", "Makes records, changes them, and moves them into the trash and back. Kinds, fields, roles, rights and settings are records too.", change)?
     // A role that is given `undo` by name also takes back what only Scope fills in, such as a night's figures.
     b.writes("undo", "Takes back what one call or one import changed and what followed from it, unless somebody has changed it again.", undo, untried: "It takes the id of a call.")?
+    b.writes("text.change", "Adds to the text in a field of one record, or replaces a piece of it that is named by its own words, without sending or reading the rest.", text_change, untried: "It takes the name of a field.")?
     b.writes("erase", "Deletes a record for good, with its history.", erase)?
 
     b.reads("jobs", "Work that nobody knows the end of, that has been given up, that is under way or that is waiting.", jobs_listed, open: .Granted)?
@@ -142,6 +143,50 @@ pub struct Changes { pub changes: Vec<Change> }
 /// How many records were touched.
 @derive(Copy, std.Json, Ts)
 pub struct Touched { pub touched: u64 }
+
+/// A change to a part of the text in one field of one record. The rest of the text stays as it is, whoever has read how much of it.
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct TextChange {
+    pub kind: str, pub id: Id, pub field: str,
+    /// Put at its end as it is, so begin with a space or a line break if one belongs there.
+    @std.Json(omit_empty) pub append: Option<str> = .None,
+    /// Put at its beginning as it is.
+    @std.Json(omit_empty) pub prepend: Option<str> = .None,
+    /// A piece of the text by its own words, which have to stand there exactly once.
+    @std.Json(omit_empty) pub replace: Option<str> = .None,
+    /// What comes in the place of that piece. Nothing takes it away.
+    @std.Json(rename: "with", omit_empty) pub put: Option<str> = .None,
+}
+
+/// Reads the text as whoever asks may read it and writes it as they may write it, so it is a change like any other: shown first, in the history, and taken back.
+priv fn text_change(ask: TextChange) -> Touched needs { Records } fails { Refusal } {
+    // A note or a task whose words have more set on them than text can say, such as a mention or a colour, keeps them once more as the editor wrote them.
+    let twin = ask.field == "body" && Records.kinds()?.any({ kind => kind.name == ask.kind && kind.fields.any({ field => field.name == "blocks" }) })
+    let which = Where { field: .Some("id"), equals: .Some(.Str { value: "${ask.id}" }) }
+    let fields: Vec<str> = [ask.field.clone()]
+    if twin { fields.push("blocks") }
+    let rows: std.json.Value = decoded(Records.find(Find { kind: ask.kind.clone(), fields: .Some(fields), fits: .Some(which) })?.rows)?
+    let row = rows.at(0) ?? fail Refusal.new(.Unknown, "That record is gone, in the trash, or closed to you.")
+    // Only the editor can write that, and writing the text alone would take it away. So it is left whole, and whoever asked hears why.
+    if !text_of(row.get("blocks") ?? .Null).is_empty() {
+        let next = "Tell your person: only the editor on the screen changes a part of this text and keeps what is set on it. If they say that it may go, write all of body with change in scope_do, which keeps the words alone."
+        fail Refusal { next: .Some(next), ..Refusal.on(ask.field, "This text has more set on it than words say, such as a mention, a colour or a part that folds out, and `text.change` would lose that. Nothing was changed.") }
+    }
+    let held = row.get(ask.field) ?? .Null
+    let text = if held is .Str { value } { value.clone() } else if held is .Null { "" } else { fail Refusal.on(ask.field, "`text.change` is for text, and ${ask.field} holds none.") }
+    if ask.prepend is .Some(first) { text = "$first$text" }
+    if ask.append is .Some(last) { text.push(last) }
+    if ask.replace is .Some(piece) {
+        let stands = if piece.is_empty() { 0 } else { text.split(piece).len() - 1 }
+        if stands == 0 { fail Refusal.on(ask.field, "The words to `replace` do not stand in ${ask.field}. Take them as they stand there, letter for letter: `find` with `whole` true on the call shows all of the text.") }
+        if stands > 1 { fail Refusal.on(ask.field, "The words to `replace` stand in ${ask.field} $stands times, and it has to be once. Take more of the words around the piece you mean.") }
+        text = text.replace(piece, ask.put ?? "")
+    } else if ask.append.is_none() && ask.prepend.is_none() {
+        fail Refusal.new(.Invalid, "Say what to do with the text: `append`, `prepend`, or `replace` with `with`.")
+    }
+    Touched { touched: Records.put([Change.to(ask.kind, ask.id, [to(ask.field, text)])])? }
+}
 
 @derive(std.Json, Ts)
 @std.Json(deny_unknown_fields)

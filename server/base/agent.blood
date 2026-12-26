@@ -39,7 +39,7 @@ priv struct VersedMeta {
 priv const COMPLETE: str = r#""resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"scope","version":"1"}}"#
 
 priv const HELLO: str = r#""capabilities":{"tools":{}},"serverInfo":{"name":"scope","version":"1"},
-"instructions":"Read scope_types first: it lists what there is to do and the kinds of record, with words only what has them, and with names it gives their TypeScript. Then have things done with scope_do, and name the fields you want. A long text comes as its beginning unless you send whole true. Send preview true first when a change is large or cannot be guessed, and then the same call with the same id and the seen you got as expect. The operation undo takes a call back by its id.""#
+"instructions":"Read scope_types first: it lists what there is to do and the kinds of record, with words only what has them, and with names it gives their TypeScript. Then have things done with scope_do, and name the fields you want. A long text comes as its beginning unless you send whole true, and text.change adds to one or replaces a piece of it without the rest. Send preview true first when a change is large or cannot be guessed, and then the same call with the same id and the seen you got as expect. The operation undo takes a call back by its id.""#
 
 priv const TOOLS: str = r#""tools":[
 {"name":"scope_types","description":"What there is to do here and which kinds of record there are, a line each. With words, only the lines that have them. With names, the TypeScript of those operations and kinds.","inputSchema":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string"}},"words":{"type":"string"}}},"annotations":{"readOnlyHint":true,"openWorldHint":false}},
@@ -235,6 +235,8 @@ priv const FILLED_IN: str = "is filled in by Scope or closed to your role."
 /// A refusal with what an agent does about it. A person is told in a sentence and knows the screens. An agent has two tools, so it is told which of them, and with what.
 /// `first` is said before it, such as the names that it may have meant.
 priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
+    // An operation that knows better what to do next has said so itself.
+    if e.next.is_some() { return e.clone() }
     let next = match e.code {
         .Invalid => "Read what it takes, scope_types with names ${std.json.encode(names)}, and send scope_do again.",
         .Unknown => "See what there is: scope_types lists the operations and kinds, with words only those that have them. find and search in scope_do look for records, and find with trashed true looks in the trash.",
@@ -262,7 +264,7 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
         "scope_do" => {
             let call: Call = std.json.decode(ask.arguments) catch { e => fail with_next(Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."), ["find"]) }
             // What an agent sends back as it read it would stand there in place of the whole.
-            if ask.arguments.contains(CUT) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. Read it with whole true, and send all of it."), asked_about(call)) }
+            if ask.arguments.contains(CUT) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. To add to that text or replace a piece of it, use text.change in scope_do, which needs none of the rest. Or read it with whole true, and send all of it."), asked_about(call)) }
             let came = taken_up(book, by_this_id(call, id), by) catch { e => fail with_next(e, asked_about(call), meant(book, by, call, e)) }
             match came {
                 .Ended(text) => .Ended(if call.whole { text.clone() } else { briefly(text) }),
