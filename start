@@ -74,6 +74,7 @@ for (let told = false, since = Date.now(); !mine(); await wait(200)) {
   else if (there) {
     // For as long as the line is open the other one stays.
     const line = await fetch(there).catch(() => undefined)
+    if (line && !line.ok) { console.error(await line.text()); process.exit(1) }
     if (line?.ok) { const { value } = await line.body!.getReader().read(); process.exit(await does(JSON.parse(new TextDecoder().decode(value)))) }
   }
   if (!told && Date.now() - since > 2_000) { told = true; console.error("This waits for the one that runs here.") }
@@ -85,7 +86,8 @@ const program = async (name: string, file: string) => { await said(["./try", "pr
 /** The program as `./deploy build --quick` builds it for an object, with its book in it: in 3 seconds and not in 60, and three times as large. What stands around it is not built, but
  *  makes it another one too. */
 const module = async () => {
-  const file = `${place}/scope.wasm`, note = `${file}.of`, of = sha256(await said(["./try", "made_of", "*.blood", ":!*_tests.blood", "sqlite", "cloud"]))
+  const file = `${place}/scope.wasm`, note = `${file}.of`, files = (await said(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.blood", ":!*_tests.blood", "sqlite", "cloud", "package.lock"])).split("\0").filter((one) => one && existsSync(`${root}/${one}`))
+  const of = sha256([await said(["blood", "--version"]), ...files.map((one) => `${one} ${sha256(readFileSync(`${root}/${one}`))}`)].join("\n"))
   if (existsSync(note) && readFileSync(note, "utf8") === of) return of
   rmSync(note, { force: true })
   const [wanted, there] = [`${root}/cloud/package-lock.json`, `${root}/cloud/node_modules/.package-lock.json`]
@@ -218,7 +220,8 @@ const line = Bun.serve({
   async fetch(request) {
     if (request.method === "DELETE") { setTimeout(() => void ends(0)); return new Response() }
     if (request.method === "POST") { await serves_again(); return new Response() }
-    if (!guests && !command.length) await (renewing ??= renewed().finally(() => { renewing = undefined }))
+    // What cannot be built is said to whoever asked, and what stood before goes on.
+    try { if (!guests && !command.length) await (renewing ??= renewed().finally(() => { renewing = undefined })) } catch (e) { return new Response(e instanceof Error ? e.message : `${e}`, { status: 500 }) }
     guests++
     return new Response(new ReadableStream({ start(it) { it.enqueue(new TextEncoder().encode(JSON.stringify(up))) }, cancel() { guests-- } }))
   },
