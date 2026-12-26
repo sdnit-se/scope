@@ -175,6 +175,10 @@ priv fn text_change(ask: TextChange) -> Touched needs { Records } fails { Refusa
     }
     let held = row.get(ask.field) ?? .Null
     let text = if held is .Str { value } { value.clone() } else if held is .Null { "" } else { fail Refusal.on(ask.field, "`text.change` is for text, and ${ask.field} holds none.") }
+    // One of the three, so that nobody has to know in which order they would be done: a piece is looked for in the text as it stands.
+    if [ask.append.is_some(), ask.prepend.is_some(), ask.replace.is_some()].filter({ one => one }).len() != 1 {
+        fail Refusal.new(.Invalid, "Say one thing to do with the text: `append`, `prepend`, or `replace` with `with`. Another one is a step of its own.")
+    }
     if ask.prepend is .Some(first) { text = "$first$text" }
     if ask.append is .Some(last) { text.push(last) }
     if ask.replace is .Some(piece) {
@@ -182,8 +186,6 @@ priv fn text_change(ask: TextChange) -> Touched needs { Records } fails { Refusa
         if stands == 0 { fail Refusal.on(ask.field, "The words to `replace` do not stand in ${ask.field}. Take them as they stand there, letter for letter: `find` with `whole` true on the call shows all of the text.") }
         if stands > 1 { fail Refusal.on(ask.field, "The words to `replace` stand in ${ask.field} $stands times, and it has to be once. Take more of the words around the piece you mean.") }
         text = text.replace(piece, ask.put ?? "")
-    } else if ask.append.is_none() && ask.prepend.is_none() {
-        fail Refusal.new(.Invalid, "Say what to do with the text: `append`, `prepend`, or `replace` with `with`.")
     }
     Touched { touched: Records.put([Change.to(ask.kind, ask.id, [to(ask.field, text)])])? }
 }

@@ -129,6 +129,9 @@ test "an agent looks for what there is by words, and reads the beginning of a lo
             let put = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"note\",\"id\":\"$note\",\"set\":{\"body\":\"Vi möttes$cut\"}}]}}]}"
             let (said, refused) = tool_gives(claude, "scope_do", put)?
             assert refused && said.contains("is an excerpt") && Db.ask(sql"SELECT length(body) FROM note_text")? == "${long.char_count()}"
+            // The words that an excerpt ends with may be looked for, since to look writes nothing.
+            let sought = tool_gives(claude, "scope_do", "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"note\",\"fields\":[\"heading\"],\"where\":{\"words\":\"x$cut\"}}}]}")?
+            std.test.assert_msg(!sought.1 && sought.0.contains("\"rows\":[]"), sought.0)
             // What each tool does is said honestly: one only reads, and the other can erase and send mail.
             let tools = agent_says(claude, "tools/list", "{}")?
             assert at(tools, "result.tools.*.annotations.readOnlyHint") == "true|false"
@@ -153,11 +156,12 @@ test "an agent changes a part of a long text that it has read the beginning of, 
             let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", long), to("heading", "Kajen")])]))?
             let (body, heading) = (sql"SELECT body FROM note_text", sql"SELECT heading FROM note")
             // A look first writes nothing, and what it shows is then written. Nothing of the text has to be sent, or to have been read.
-            let adds = r#""append":" Beslutat på fredag.","prepend":"Protokoll. ""#
+            let adds = r#""append":" Beslutat på fredag.""#
             let (look, _) = tool_gives(claude, "scope_do", text_call(note, "body", adds, ",\"preview\":true"))?
             assert look.contains("\"kind\":\"note\"") && Db.ask(body)? == long
             let (done, refused) = tool_gives(claude, "scope_do", text_call(note, "body", adds))?
-            std.test.assert_msg(!refused && Db.ask(body)? == "Protokoll. $long Beslutat på fredag.", done)
+            assert !refused && !tool_gives(claude, "scope_do", text_call(note, "body", r#""prepend":"Protokoll. ""#))?.1
+            std.test.assert_msg(Db.ask(body)? == "Protokoll. $long Beslutat på fredag.", done)
             // A piece is named by its own words, also one that lies beyond what an excerpt showed.
             let (_, no) = tool_gives(claude, "scope_do", text_call(note, "body", r#""replace":"på tisdag","with":"i morgon""#))?
             let now = "Protokoll. $long Beslutat på fredag.".replace("på tisdag", "i morgon")
@@ -166,7 +170,9 @@ test "an agent changes a part of a long text that it has read the beginning of, 
             // Words that stand there more than once, or not at all, name no piece, and then nothing is written. Neither is it in what holds no text.
             for (field, how, says) in [
                 ("body", r#""replace":"Östra kajen","with":"x""#, "stand in body 80 times"), ("body", r#""replace":"på onsdag","with":"x""#, "do not stand in body"),
-                ("about", r#""append":"x""#, "holds none"), ("revenue", r#""append":"x""#, "no field called revenue"), ("body", r#""with":"x""#, "Say what to do"),
+                ("about", r#""append":"x""#, "holds none"), ("revenue", r#""append":"x""#, "no field called revenue"), ("body", r#""with":"x""#, "Say one thing to do"),
+                // One thing at a time: a piece is looked for in the text as it stands, and not in what the same step puts before or after it.
+                ("body", r#""replace":"i morgon","with":"x","append":" i morgon""#, "Say one thing to do"), ("body", r#""prepend":"Utkast: ","replace":"Utkast","with":"x""#, "Say one thing to do"),
             ] {
                 let (said, refused) = tool_gives(claude, "scope_do", text_call(note, field, how))?
                 std.test.assert_msg(refused && said.contains(says) && said.contains("\"next\":") && Db.ask(body)? == now, said)

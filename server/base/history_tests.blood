@@ -105,7 +105,7 @@ test "somebody finds what they changed lately themselves, the newest first, and 
             // In a test a day stays what it was: no moment, so nothing is found by mistake.
             assert refusal(sven, "find", asking("task", r#"{"where":{"field":"due","is":"2026-12-31"}}"#)).starts_with("invalid: Due date cannot hold")
                 && at(tried(sven, "find", asking("task", r#"{"fields":["title"],"where":{"field":"due","from":"2026-12-31","before":"2027-01-01"}}"#))?, "rows.*.title") == "Call"
-            for none in ["today+5d", "2026-13-01", "31/12/2026", "i morgon förmiddag", "på fredag kl 9", "2026-12-3ö"] {
+            for none in ["today+5d", "2026-13-01", "31/12/2026", "i morgon förmiddag", "på fredag kl 9", "2026-12-3ö", "2026-12-31X15:00:00", "2026-12-31-15:00"] {
                 assert refusal(sven, "change", these_changes([Change.to("task", task, [to("due", none)])])) == "invalid: Due date takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."
             }
         }
@@ -121,6 +121,8 @@ test "what followed from a call is not taken back by somebody who may not, when 
             // A deal that is won makes its company a customer, by a rule, in the same call.
             let win = uuid(at(called(sven, "change", these_changes([Change.make("deal", deal, [to("name", "Won"), to("company", company), to("stage", "won")])]))?, "id"))?
             assert Db.ask(customer)? == "current"
+            // What followed is among what somebody changed lately, since it is what their call did.
+            assert at(tried(sven, "changes", Since { mine: true })?, "changes.*.rule").contains("won-deal-makes-customer")
             let _ = tried(sven, "change", these_changes([Change { kind: "deal", id: .Some(deal), trash: .Some(true) }]))?
             // Only the rule's line is left to go back. Whoever may only look, or does not see companies at all, takes it back no more than anything else.
             let looker = Actor { via: .Some("Claude"), narrow: .Some("looks"), ..sven.clone() }

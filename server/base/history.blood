@@ -200,7 +200,11 @@ priv fn recalled(by: Actor, ask: Since) -> Vec<Told> needs { Db } fails { Refusa
     if ask.mine {
         // An agent's are its person's, whoever of the two did it. They are looked for among the latest acts of all, so that somebody who has done nothing for long costs no more.
         let whose = if by.member is .Some(id) { sql"a.by = (SELECT id FROM record WHERE uid = ${"$id"})" } else { sql"a.by IS NULL AND a.via IS ${by.via}" }
-        let acts: Vec<i64> = decoded(Db.ask(sql"SELECT json_group_array(id) FROM (SELECT a.id FROM act a WHERE a.id > (SELECT coalesce(max(id), 0) - 50000 FROM act) AND $whose AND a.call IS NULL ORDER BY a.id DESC LIMIT 20)")?)?
+        // With what followed from each call, by a rule or because the operation wrote as Scope: a reply, a profile and a deal that makes a customer are all of that.
+        let acts: Vec<i64> = decoded(Db.ask(sql"""
+            WITH c AS (SELECT a.id FROM act a WHERE a.id > (SELECT coalesce(max(id), 0) - 50000 FROM act) AND $whose AND a.call IS NULL ORDER BY a.id DESC LIMIT 20)
+            SELECT json_group_array(id) FROM (SELECT id FROM c UNION ALL SELECT a.id FROM c JOIN act a ON a.call = c.id)
+            """)?)?
         return lines(by, Stretch { acts: .Some(acts), on, gone: ask.record }, 1_000, true)?
     }
     lines(by, Stretch { after: ask.after ?? 0, before: ask.before, on, gone: ask.record }, 1_000, ask.before.is_some())?
