@@ -382,7 +382,9 @@ priv fn places_of(by: Actor, kind: Kind, text: str, mut rests: Vec<str>) -> Vec<
                 if field.open.is_empty() { continue }
                 rested(mut rests, field)
                 // SQLite counts how deep a question is once more for each one inside it, but not through FROM, and takes a hundred.
-                let theirs = sql"SELECT o.id FROM record o WHERE ${sql.frag(field.open)} AND ${stands_in(text, sql.frag(field.called))}"
+                // All of a kind are looked through here, and nothing else is to be read, so this one goes by the kind.
+                let open = sql.frag(field.open.replace("+o.kind", "o.kind"))
+                let theirs = sql"SELECT o.id FROM record o WHERE $open AND ${stands_in(text, sql.frag(field.called))}"
                 let fits = field.leads_to(sql"SELECT id FROM ($theirs)")
                 out.push(Place { field: name, fits, reads: sql"(SELECT json_group_array(${sql.frag(field.called)}) FROM record o WHERE ${if field.holds is .Links { sql"o.id IN (SELECT l.value FROM json_each($at) l)" } else { sql"o.id = $at" }} AND ${sql.frag(field.open)})", sought, links: true })
             },
