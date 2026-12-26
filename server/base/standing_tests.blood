@@ -130,6 +130,79 @@ test "an open window hears which kinds were touched, and is hung up on when some
     }
 }
 
+/// A company that stands at an address of its own.
+pub layer Settings.Placed: host.Settings {
+    fn setting(name: str) -> Option<str> {
+        match name {
+            "SCOPE_SECRET" => .Some(WORD.word.clone()),
+            "SCOPE_OUTSIDE" => .Some("nowhere"),
+            "SCOPE_ADDRESS" => .Some("https://scope.example.test"),
+            _ => .None,
+        }
+    }
+}
+
+/// What an agent is answered that sends this message with these lines before it: what HTTP says, and all of the answer.
+priv fn agent_hears(head: str, method: str, params: str = "{}") -> (u16, str)
+    needs {
+        host.Database, sqlite.Around, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings,
+        std.sys.Clock, std.sys.Random, std.Log
+    }
+{
+    comes_to(
+        "POST /mcp", "Content-Type: application/json\r\n$head",
+        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"$method\",\"params\":$params}"
+    )
+}
+
+test "the agents' door turns a message away as its version of the protocol has it, and hears none from the page of another site" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Windows.Heard, Kept.Trial, Settings.Placed, Web.Nobody, Alarm.Silent } {
+            let key = "Authorization: Bearer ${told_by_hand(["key", "agent", "owner"]).1}"
+            let (new, old) = ("$key\r\nMCP-Protocol-Version: 2026-07-28", "$key\r\nMCP-Protocol-Version: 2025-06-18")
+            let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+            let types = "{\"name\":\"scope_types\",$meta}"
+            // The newest version says everything with each message, and HTTP says what was wrong with it.
+            let listed = agent_hears("$new\r\nmcp-method: tools/list", "tools/list", "{$meta}")
+            assert listed.0 == 200 && listed.1.contains("scope_do")
+            for name in ["  scope_types ", "=?base64?c2NvcGVfdHlwZXM=?="] {
+                let called = agent_hears("$new\r\nMcp-Method: tools/call\r\nMcp-Name: $name", "tools/call", types)
+                std.test.assert_msg(called.0 == 200 && called.1.contains("What can be done"), called.1)
+            }
+            let wrong: Vec<(str, str, str, u16, str)> = [
+                ("$new\r\nMcp-Method: tools/list", "tools/list", "{}", 400, "-32602"),
+                ("$new\r\nMcp-Method: tools/list", "tools/list", r#"{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}"#, 400, "-32602"),
+                ("$new\r\nMcp-Method: TOOLS/LIST", "tools/list", "{$meta}", 400, "-32020"),
+                (new.clone(), "tools/list", "{$meta}", 400, "-32020"),
+                ("$old\r\nMcp-Method: tools/list", "tools/list", "{$meta}", 400, "-32020"),
+                ("$key\r\nMcp-Method: tools/list", "tools/list", "{$meta}", 400, "-32020"),
+                ("$new\r\nMcp-Method: tools/call\r\nMcp-Name: scope_do", "tools/call", types.clone(), 400, "-32020"),
+                ("$new\r\nMcp-Method: tools/call", "tools/call", types.clone(), 400, "-32020"),
+                ("$key\r\nMCP-Protocol-Version: 1999-01-01", "tools/list", "{}", 400, "-32022"),
+                ("$new\r\nMcp-Method: ping", "ping", "{$meta}", 404, "-32601"),
+                ("$new\r\nMcp-Method: initialize", "initialize", "{$meta}", 404, "-32601"),
+                // An older one begins by agreeing on a version, and hears what was wrong in the answer alone.
+                (old.clone(), "nonsense", "{}", 200, "-32601"),
+                (key.clone(), "tools/call", r#"{"name":"scope_does"}"#, 200, "-32602"),
+            ]
+            for (head, method, params, status, code) in wrong {
+                let got = agent_hears(head, method, params)
+                std.test.assert_msg(got.0 == status && got.1.contains("\"id\":7,\"error\":{\"code\":$code,"), "$method $params: ${got.0} ${got.1}")
+            }
+            for (asked, given) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2025-11-25"), ("2026-07-28", "2025-11-25")] {
+                let hello = agent_hears(key, "initialize", "{\"protocolVersion\":\"$asked\"}")
+                std.test.assert_msg(hello.0 == 200 && hello.1.contains("\"protocolVersion\":\"$given\""), hello.1)
+            }
+            assert agent_hears(old, "ping") == (200, "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}") && agent_hears(key, "tools/list").0 == 200
+            let notice = comes_to("POST /mcp", "Content-Type: application/json\r\n$old", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            assert notice == (202, "")
+            // A browser says which page it was sent from, and no page but Scope's own has an agent's key.
+            assert agent_hears("$old\r\nOrigin: https://evil.test", "ping").0 == 403
+                && agent_hears("$old\r\nOrigin: https://scope.example.test", "ping").0 == 200
+        }
+    }
+}
+
 /// What somebody is told who does this by hand.
 priv fn told_by_hand(words: Vec<str>) -> (u16, str)
     needs {
