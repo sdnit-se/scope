@@ -800,7 +800,13 @@ test "a mailing that an agent sends to many waits its two minutes too, and is no
             assert all_done()? == 0 && Db.ask(waits)? == "120" && went_to()? == ""
             assert moved(claude, mailing, moment_after(Db.now(), "+10 seconds")) == "done" && Db.ask(waits)? == "120" && all_done()? == 0
             Turned.it_is(moment_after(Db.now(), "+121 seconds"))
-            assert all_done()? > 0 && went_to()? != ""
+            Posted.next(.Unsure)
+            assert all_done()? > 0
+            // One of its letters that the agent says did not arrive waits again, and does not go at once.
+            let (letter, sent) = (uuid(Db.ask(sql"SELECT r.uid FROM letter t JOIN record r ON r.id = t.id WHERE t.sent_at IS NULL ORDER BY t.id LIMIT 1")?)?, Posted.posted().len())
+            let again = refusal(claude, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })
+            let due = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'mailing.send' AND began IS NULL ORDER BY id DESC LIMIT 1")?
+            std.test.assert_msg(again == "done" && due == "120" && all_done()? == 0 && Posted.posted().len() == sent, "$again $due")
         }
     }
 }
