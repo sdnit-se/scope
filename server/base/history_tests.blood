@@ -112,6 +112,25 @@ test "somebody finds what they changed lately themselves, the newest first, and 
     }
 }
 
+test "what followed from a call is not taken back by somebody who may not, when what it followed from lies thrown away" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, company) = (hired("Sven", ["seller"])?, new_id())
+            let _ = tried(sven, "change", these_changes([Change.make("company", company, [to("name", "Nordic")])]))?
+            let (deal, customer) = (new_id(), sql"SELECT coalesce(customer, 'none') FROM company")
+            // A deal that is won makes its company a customer, by a rule, in the same call.
+            let win = uuid(at(called(sven, "change", these_changes([Change.make("deal", deal, [to("name", "Won"), to("company", company), to("stage", "won")])]))?, "id"))?
+            assert Db.ask(customer)? == "current"
+            let _ = tried(sven, "change", these_changes([Change { kind: "deal", id: .Some(deal), trash: .Some(true) }]))?
+            // Only the rule's line is left to go back. Whoever may only look, or does not see companies at all, takes it back no more than anything else.
+            let looker = Actor { via: .Some("Claude"), narrow: .Some("looks"), ..sven.clone() }
+            assert refusal(looker, "undo", Undo { call: win }).starts_with("forbidden") && refusal(hired("Nils", ["newcomer"])?, "undo", Undo { call: win }) != "done"
+                && Db.ask(customer)? == "current"
+            assert refusal(sven, "undo", Undo { call: win }) == "done" && Db.ask(customer)? == "none"
+        }
+    }
+}
+
 test "of what was there before history began nothing says that it was made, and what came after that is told" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
