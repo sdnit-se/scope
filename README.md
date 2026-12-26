@@ -36,9 +36,13 @@ stands before it.
 - **Keep `scope.word`** somewhere else too. What is secret in the database is sealed with it, and nobody can open that without it.
 - Everything lies in the volume `scope`: the database, the files, and a copy of both each night in `copies`. `docker exec scope scope copy` makes one now,
   while people work, and says its name. Keep that folder on another machine too.
-- With `copies` and `scope.word` alone it stands again: lay the folder into an empty volume as `/data/copies`, and before the first start say the same
-  `docker run` with `--rm` in place of `-d --name scope --restart unless-stopped` and with `put-back NAME` at its end.
 - A new version is the same `docker build`, then `docker rm -f scope` and the same `docker run`. It brings its database along by itself.
+- With `copies` and `scope.word` alone it stands again. Lay the folder into an empty volume as `/data/copies`, and before the first start:
+
+```sh
+docker run --rm -v scope:/data -e SCOPE_SECRET="$(cat scope.word)" scope put-back NAME
+docker run --rm -v scope:/data -e SCOPE_SECRET="$(cat scope.word)" scope files-back
+```
 
 ## At Cloudflare
 

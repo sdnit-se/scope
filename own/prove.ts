@@ -290,9 +290,13 @@ const parts: Record<string, () => Promise<void>> = {
     const made = await it.says(["copy"], "", { SCOPE_COPIES: copies }); await wait(1_100) // Each is called after its second.
     const again = await it.says(["copy"], "", { SCOPE_COPIES: copies })
     is("a copy is made at once, as often as somebody likes", made.code === 0 && again.code === 0 && made.said !== again.said, `${made.said} ${again.said} ${made.sorry}`)
-    await it.end(); const other = new Own(), put = await other.says(["put-back", again.said], "", { SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" }); await other.up({ SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" })
+    // The first copy is put back for a trial, by this same program, and that has to leave nothing beside the copies.
+    const lies = () => [...new Bun.Glob("*").scanSync({ cwd: copies, onlyFiles: false })].filter((one) => !["db", "files", "gone"].includes(one))
+    const tried = () => it.sql("SELECT count(*) FROM copy WHERE tried IS NOT NULL")[0][0] > 0
+    is("the trial of a copy leaves nothing behind", await until(tried) && !lies().length, lies().join())
+    await it.end(); const other = new Own(), there = { SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" }, put = await other.says(["put-back", again.said], "", there), files = await other.says(["files-back"], "", there); await other.up({ SCOPE_COPIES: copies, SCOPE_OUTSIDE: "" })
     const theirs = await other.key(), got = await fetch(`${other.base}/file/${file}`, { headers: { authorization: `Bearer ${theirs}` } })
-    is("with the word and the copies alone another machine has the company with its files", put.code === 0 && (await connect(other.base, theirs).find("company", { fields: ["name"] })).rows[0]?.name === "Fjäll" && got.status === 200 && (await got.text()) === sent, `${put.said}${put.sorry}`.slice(-200))
+    is("with the word and the copies alone another machine has the company with its files", put.code === 0 && files.said === "1" && (await connect(other.base, theirs).find("company", { fields: ["name"] })).rows[0]?.name === "Fjäll" && got.status === 200 && (await got.text()) === sent, `${files.said} files ${put.sorry}`.slice(-200))
     rmSync(`${other.file}-files`, { recursive: true }); is("a file that is lost is not there, and the line does not break", (await fetch(`${other.base}/file/${file}`, { headers: { authorization: `Bearer ${theirs}` } })).status === 404); await other.end()
   },
 

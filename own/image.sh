@@ -21,5 +21,5 @@ copy=$(docker exec $name scope copy); echo "ok   it is copied while it stands"
 docker stop -t 30 $name >/dev/null; [ "$(docker inspect $name --format '{{.State.ExitCode}}')" = 0 ]; docker rm $name >/dev/null
 starts; me | grep -q '"roles":\["owner"\]' && echo "ok   another one goes on with what it has left"
 docker cp -q $name:/data/copies "$work/copies"; docker rm -f $name >/dev/null; docker volume rm $name >/dev/null; docker create -q --name $name -v $name:/data $name >/dev/null; docker cp -q -a "$work/copies" $name:/data/; docker rm $name >/dev/null
-docker run --rm -v $name:/data -e SCOPE_SECRET="$word" -e SCOPE_ADDRESS=$at -e SCOPE_OUTSIDE=nowhere $name put-back "$copy"
+for words in "put-back $copy" files-back; do docker run --rm -v $name:/data -e SCOPE_SECRET="$word" $name $words >/dev/null; done
 starts; docker exec $name scope link you@example.com >/dev/null; docker exec $name scope in you@example.com >/dev/null && echo "ok   with the copies and the word alone it stands again"
