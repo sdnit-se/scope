@@ -173,6 +173,101 @@ test "a file has the rights of its record on every road, and is gone with it" {
     }
 }
 
+/// A picture on a record, with all of it here.
+priv fn a_gif(by: Actor, on: Id, says: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let bytes = std.bytes.of_str("GIF89a $says")
+    let id = sent_in(by, "$says.gif", bytes)?
+    let _ = tried(by, "file.done", done_with(id, on, bytes.len()))?
+    id
+}
+
+/// What a file is on, or nothing when it is gone.
+priv fn stands_on(file: Id) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT r.uid FROM file_all f JOIN record r ON r.id = f.\"on\" WHERE f.id = $file")?
+}
+
+test "a picture that stands in another note too stays with that one when the first is erased" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let (first, copy, later, task) = (new_id(), new_id(), new_id(), new_id())
+            wrote(sven, [Change.make("note", first, [to("body", "Möte")])])?
+            let (both, alone, in_task) = (
+                a_gif(sven, first, "both")?, a_gif(sven, first, "alone")?, a_gif(sven, first, "task")?
+            )
+            wrote(sven, [
+                Change.to("note", first, [to("body", "![a](/file/$both) ![b](/file/$alone) ![c](/file/$in_task)")]),
+                // The editor keeps it in its own way, and somebody who writes only text in theirs.
+                Change.make("note", copy, [to("body", "Se bild"), to("blocks", "{\"src\":\"/file/$both\"}")]),
+                Change.make("note", later, [to("body", "Samma ![a](/file/$both)")]),
+                Change.make("task", task, [to("title", "Ring"), to("body", "![c](/file/$in_task)")]),
+            ])?
+            assert fetched(rut, in_task).status == 404
+            let _ = tried(sven, "erase", Erase { id: first })?
+            assert stands_on(both)? == "$copy" && fetched(sven, both).bytes == b"GIF89a both"
+                && finds(sven, "file", "{}", "rows.*.name")? == "both.gif"
+            // What no other note shows goes as before. A task is seen by others than a note is, so nothing moves from one
+            // to the other.
+            assert fetched(sven, alone).status == 404 && fetched(sven, in_task).status == 404
+                && fetched(rut, in_task).status == 404 && fetched(rut, both).status == 404
+            assert worked_off()? == 1
+            assert Outside.part(both, 0)? == b"GIF89a both" && (try Outside.part(alone, 0)).is_err()
+                && (try Outside.part(in_task, 0)).is_err()
+            // It is the next one's then, and goes with the last that shows it.
+            let _ = tried(sven, "erase", Erase { id: copy })?
+            assert stands_on(both)? == "$later" && fetched(sven, both).bytes == b"GIF89a both"
+            let _ = tried(sven, "erase", Erase { id: later })?
+            assert stands_on(both)? == "" && fetched(sven, both).status == 404 && worked_off()? == 1
+            assert (try Outside.part(both, 0)).is_err()
+        }
+    }
+}
+
+test "what is erased together takes its pictures along, and so does a file that is erased by itself" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let (first, copy, third) = (new_id(), new_id(), new_id())
+            wrote(sven, [Change.make("note", first, [to("body", "Möte")]), Change.make("note", third, [to("body", "x")])])?
+            let (both, own) = (a_gif(sven, first, "both")?, a_gif(sven, third, "own")?)
+            wrote(sven, [
+                Change.make("note", copy, [to("body", "![a](/file/$both) ![b](/file/$own)")]),
+            ])?
+            let _ = tried(sven, "erase", Erase { id: first, also: [copy] })?
+            assert stands_on(both)? == "" && stands_on(own)? == "$third"
+            // Whoever erases the file itself means it, whatever shows it.
+            wrote(sven, [Change.make("note", copy, [to("body", "![b](/file/$own)")])])?
+            let _ = tried(olga, "erase", Erase { id: own })?
+            assert stands_on(own)? == ""
+        }
+    }
+}
+
+test "whoever is erased takes their pictures along, but for one that a note which stays shows" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, asa, theirs, other) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            wrote(sven, [
+                Change.make("person", asa, [to("given", "Åsa"), to("family", "Berg")]),
+                Change.make("note", theirs, [to("body", "Lunch")]),
+                Change.make("about", new_id(), [to("item", theirs), to("target", asa)]),
+            ])?
+            let (shown, only, face) = (
+                a_gif(sven, theirs, "shown")?, a_gif(sven, theirs, "only")?, a_gif(sven, asa, "face")?
+            )
+            wrote(sven, [
+                Change.to("note", theirs, [to("body", "![a](/file/$shown) ![b](/file/$only)")]),
+                Change.make("note", other, [to("body", "Kartan ![a](/file/$shown) ![f](/file/$face)")]),
+            ])?
+            let _ = tried(sven, "person.erase", scope.many.Forget { person: asa, erase: [], keep: [] })?
+            assert Db.ask(sql"SELECT count(*) FROM person")? == "0" && stands_on(shown)? == "$other"
+                && fetched(sven, shown).bytes == b"GIF89a shown"
+            // What was on themselves is theirs, whoever shows it.
+            assert stands_on(only)? == "" && stands_on(face)? == "" && fetched(sven, face).status == 404
+        }
+    }
+}
+
 test "what a file is, is decided by what is in it" {
     assert scope.files.what_it_is("a.pdf", b"%PDF-1.4") == .Some("application/pdf")
         && scope.files.what_it_is("a.pdf", b"hello").is_none() && scope.files.what_it_is("a.docx", b"hello").is_none()
