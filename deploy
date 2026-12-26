@@ -383,7 +383,7 @@ const goes = async (held = !!company.held) => {
 }
 
 /** The moment it has gone back, whoever was shut out since could come in again. What keeps them out lies here until it is done, so that if this breaks off the next one does it before anybody is let in. */
-const shut_again = async () => { if (company.files) await by_hand(["files-back"]); say(await by_hand(["restored"], { comes: company.shut })); delete company.shut; keep(company) }
+const shut_again = async () => { if (company.files) await by_hand(["files-back"], { comes: company.shut }); say(await by_hand(["restored"], { comes: company.shut })); delete company.shut; keep(company) }
 /** Has everybody go to a company that has been put into an object of its own. */
 const moves = async (object: string) => { const was = company.object; if (was) (company.left ??= []).push(was); company.object = object; keep(company); await goes(); return was }
 /** Puts a copy into an object where nothing is yet, and gives how many rows and tables it has. What things are found by does not come along in one: the program makes it before it lets anybody in. */
@@ -426,13 +426,15 @@ if (what === "abroad") {
 
 if (what === "bring" && words[0] && existsSync(`${words[0]}/db`)) {
   const [folder, some] = words, start = performance.now(), copy = some ?? readdirSync(`${folder}/db`).filter((one) => existsSync(`${folder}/db/${one}/whole`)).sort().pop() ?? stop("There is no whole copy in it."), word = createHmac("sha256", "scope: copies").update(company.secrets.SCOPE_SECRET!).digest()
-  const there = new Map((await listed("FILES")).map((one) => [one.key, one.size])), files = existsSync(`${folder}/files`) ? files_in(`${folder}/files`).map((one) => one.slice(1)) : []
+  const there = new Map((await listed("COPIES")).map((one) => [one.key, one.size])), files = existsSync(`${folder}/files`) ? files_in(`${folder}/files`).map((one) => one.slice(1)) : []
   const opened = (key: string) => { const all = readFileSync(`${folder}/files/${key}`), it = createDecipheriv("aes-256-gcm", word, all.subarray(0, 12)); it.setAAD(Buffer.from(`files/${key}`)); it.setAuthTag(all.subarray(-16)); return Buffer.concat([it.update(all.subarray(12, -16)), it.final()]) }
-  const sends = [...readdirSync(`${folder}/db/${copy}`).map((one) => async () => at_hands(`/COPIES/db/${copy}/${one}`, { method: "PUT", body: readFileSync(`${folder}/db/${copy}/${one}`) })), ...files.map((key) => async () => { const bytes = opened(key); if (there.get(key) !== bytes.length) await at_hands(`/FILES/${key}`, { method: "PUT", body: bytes }) })]
+  const sends = [...readdirSync(`${folder}/db/${copy}`).map((one) => async () => at_hands(`/COPIES/db/${copy}/${one}`, { method: "PUT", body: readFileSync(`${folder}/db/${copy}/${one}`) })), ...files.map((key) => async () => { const bytes = opened(key); if (there.get(`files/${key}`) !== bytes.length) await at_hands(`/COPIES/files/${key}`, { method: "PUT", body: bytes }) })]
   await Promise.all(Array.from({ length: 12 }, async () => { for (let one; (one = sends.pop()); ) await one() }))
   const object = await nearest(), rows = await put_back(copy, object)
+  // Amazon still has what was erased in the last weeks, so all of it goes among the copies, and from there comes all but what the company knows to be erased.
+  const parts = await by_hand(["files-back"], { object })
   say(await by_hand(["restored"], { object })); const was = await moves(object)
-  say(`${copy} is the company now, ${rows} and ${files.length} parts of files, after ${Math.round((performance.now() - start) / 1000)} s.${was ? ` What was there before stays in ${was}, and does nothing any more.` : ""}`); process.exit()
+  say(`${copy} is the company now, ${rows} and ${parts} parts of files, after ${Math.round((performance.now() - start) / 1000)} s.${was ? ` What was there before stays in ${was}, and does nothing any more.` : ""}`); process.exit()
 }
 
 if (what === "bring") {
@@ -511,7 +513,7 @@ if (what === "restore" || what === "undo") {
     console.log(`${name} is as it was then, after ${Math.round((performance.now() - start) / 1000)} s. To take that back: ./deploy ${name} undo ${undo}`)
   } else {
     const copy = words[0] ?? (await copies())[0]?.name ?? stop("There is no copy."), object = await nearest(), rows = await put_back(copy, object)
-    if (company.files) await by_hand(["files-back"], { object })
+    if (company.files) await by_hand(["files-back"], { object, comes: gone })
     say(await by_hand(["restored"], { object, comes: gone }))
     delete company.shut
     const was = await moves(object)

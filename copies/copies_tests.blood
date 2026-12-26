@@ -144,6 +144,21 @@ test "a file that is gone stays among the copies for as long as somebody can go 
     assert back.goes == ["gone/100/b/0"] && back.marks.is_empty() && back.comes.is_empty()
 }
 
+test "all files come back but those that were erased before" {
+    let copied: Vec<str> = ["a/0", "a/1", "nobody-knows/0", "erased/0", "erased/1"]
+    assert due_back(["a/0"], copied, ["erased", "never-copied"]) == ["a/1", "nobody-knows/0"]
+    assert due_back([], copied, [""]) == copied
+    provide { Trying } {
+        provide { sqlite.Database.File("", "") } {
+            for one in ["CREATE TABLE erased (id INTEGER PRIMARY KEY, uid TEXT NOT NULL UNIQUE)"] { let _ = said(one, [])? }
+            assert erased("")?.is_empty() && erased("came-later\nsomebody left_at 2026\n")?[0] == "came-later"
+            let _ = said("INSERT INTO erased WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60001) SELECT i, 'it-' || i FROM n", [])?
+            let all = erased("")?
+            assert all.len() == 60_001 && all[0] == "it-1" && all[60_000] == "it-60001"
+        }
+    }
+}
+
 test "what is missing abroad is sent, and what lies there is sent again before the bucket lets go of it" {
     let page = "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>crm/files/a/0</Key><LastModified>2026-12-25T01:40:00.000Z</LastModified><Size>9</Size></Contents><Contents><Key>crm/db/x/whole</Key><LastModified>2026-12-26T01:40:00.000Z</LastModified></Contents><NextContinuationToken>1ueG/x=</NextContinuationToken></ListBucketResult>"
     let (some, more) = listed(page)
