@@ -37,11 +37,6 @@ jobs:
       matrix:
         # Each is a folder with a check.sh of its own.
         part: [server, front, cloud, own]
-    env:
-      # Blood 0.0.23 with our patches, from blood.yaml: it says in a minute what it refuses, and goes back to a folder in seconds. The builders'
-      # machine takes the one that stands here too.
-      BLOOD: https://github.com/${{ github.repository }}/releases/download/scope-blood-0.0.23-422cd3e4/scope-blood-0.0.23-422cd3e4-linux-x86_64.tar.gz
-      BLOOD_SHA256: f556f6ebd4678fb7654cb0680ba22a3fd4233c0b87a36f76ea75c1ba2b590148
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,12 +45,15 @@ jobs:
         with:
           version: 2026.12.14
           install_args: bun node
+      # Blood with our patches, from blood.yaml: it says in a minute what it refuses, and goes back to a folder in seconds. blood/compiler/build says
+      # which, and the builders' machine takes the same.
       - run: |
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.tar.gz" "$BLOOD"
-          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          . blood/compiler/build
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$NAME/$NAME-linux-x86_64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-          printf '%s\n' "KEPT=${{ matrix.part }}-$BLOOD_SHA256-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
+          printf '%s\n' "KEPT=${{ matrix.part }}-$SHA256-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
       - if: matrix.part == 'cloud'
         # Of the same release as the compiler, or it cannot read what that has made. Blood takes the newest that is there.
         run: |
