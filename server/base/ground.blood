@@ -123,6 +123,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.reads("jobs", "Work that nobody knows the end of, that has been given up, that is under way or that is waiting.", jobs_listed, open: .Granted)?
     b.writes("job.again", "Has a job tried again, once somebody has looked.", job_again, open: .Granted, untried: "It takes the id of a job.")?
     b.writes("job.drop", "Leaves a job as it is, for good.", job_drop, open: .Granted, untried: "It takes the id of a job.")?
+    b.writes("job.stop", "Stops what a call of yours left to be done, while it waits: a mail that your agent sends is thrown away before it leaves.", job_stop, open: .Oneself, untried: "It takes the id of a job.")?
     // Some come from elsewhere, or were written before the field had its type.
     b.writes("values.tidy", "Reads all phone numbers and web addresses again, and puts right those that do not stand as they are kept.", values_tidied, open: .Inside, every: "03:50")?
     b.writes("calls.tidy", "Forgets what old calls asked and answered, and makes one line of text that was saved many times. The ids of calls stay, so nothing is done twice.", tidy, open: .Inside, every: "03:40")?
@@ -323,6 +324,23 @@ priv fn job_again(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
 
 priv fn job_drop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
     Records.job(ask.job, false)?
+    Nothing {}
+}
+
+/// What a job is about, when it still waits.
+@derive(std.Json, Row)
+priv struct Waiting { kind: Option<str>, about: Option<Id> }
+
+/// What it was to send goes to the trash, with the hand that wrote it, and whatever sends it finds it there and says that it was thrown away before it left. So it
+/// has an end that everybody reads, and nobody has to look whether it went.
+priv fn job_stop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
+    let found: Vec<Waiting> = known_unseen("Only what a call of their own left is asked for.", sql"""
+        SELECT r.kind, j.record AS about FROM job j JOIN act a ON a.id = j.act LEFT JOIN record r ON r.id = j.record
+        WHERE j.uid = ${"${ask.job}"} AND j.began IS NULL AND j.due > :now AND a.by = ${it(Records.by().member)}
+        """)?
+    let .Some(one) = found.get_view(0) else { fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.") }
+    Records.acting("stopped")?
+    if one.kind is .Some(kind) && one.about is .Some(id) { let _ = Records.put([Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) }])? } else { Records.job(ask.job, false)? }
     Nothing {}
 }
 
