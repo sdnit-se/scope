@@ -251,6 +251,17 @@ priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
     Refusal { next: .Some("$first$next"), ..e.clone() }
 }
 
+/// What an agent does about a program that came to nothing. Its sentence says where and why, so the program is mended there: nothing about it stands in the types.
+priv fn run_next(e: Refusal) -> Refusal {
+    let next = match e.code {
+        .Busy => "Send the same scope_run again in a few seconds, with the same id.",
+        .Unsure => "Before anything else, see what it wrote: changes in scope_do with mine true lists your latest changes. Then send scope_run with a new id, for what is left to do.",
+        .Unset => "Do the same with scope_do, one call at a time.",
+        _ => "Mend the program where the sentence says, and send scope_run again. If the sentence says that it had written something, send it with a new id. When an operation in it was refused, scope_types with the name of that operation says what it takes.",
+    }
+    Refusal { next: .Some(next), ..e.clone() }
+}
+
 priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
     let ask: Use = std.json.decode(params) catch { e => fail Refusal.new(.Invalid, "The tool call cannot be read: ${e.format()}.") }
     match ask.name {
@@ -270,9 +281,9 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
             }
         },
         "scope_run" if book.runs => {
-            let sent: Run = std.json.decode(ask.arguments) catch { e => fail Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.") }
+            let sent: Run = std.json.decode(ask.arguments) catch { e => fail run_next(Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.")) }
             // What an agent has read as an excerpt and writes into a program would stand there in place of the whole.
-            if sent.code.contains(CUT) { fail Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.") }
+            if sent.code.contains(CUT) { fail run_next(Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.")) }
             // It is run outside, and each call of it comes in at the door as a call of whoever sent it. Nothing is decided here.
             let run = sent.id ?? ((try Id.parse(id)).ok() ?? drawn_id())
             .Away(Away { call: run, by: by.clone(), does: RUN.clone(), area: "", taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }), way: .Only, writes: false })

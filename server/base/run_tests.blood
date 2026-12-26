@@ -7,6 +7,12 @@ priv layer Outside.Echoes: Outside needs { Outside } {
     ..
 }
 
+/// A place where the program throws, as the real one says it.
+priv layer Outside.Throws: Outside needs { Outside } {
+    fn run(_program: str) -> str fails { Refusal } { fail Refusal.new(.Invalid, "The program threw at line 2: nothing is not defined") }
+    ..
+}
+
 priv fn agent_asks(book: Book, by: Actor, method: str, params: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
     decoded(spoken(book, by, std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"))?)?
 }
@@ -25,6 +31,11 @@ test "where no program can run there is no tool for it, and where one can it goe
             // This server has the tool and no place, which no real one has: what the place says is what the agent hears.
             let nowhere = agent_asks(book, claude, "tools/call", program)?
             assert at(nowhere, "result.isError") == "true" && at(nowhere, "result.content.0.text").contains("Programs have no place to run here.")
+            // A program that throws is mended where it threw and sent again as a program: its types say nothing of that.
+            provide { Outside.Throws } {
+                let threw = at(agent_asks(book, claude, "tools/call", program)?, "result.content.0.text")
+                std.test.assert_msg(threw.contains("threw at line 2") && threw.contains("Mend the program where the sentence says, and send scope_run again") && !threw.contains("scope_types with names"), threw)
+            }
             provide { Outside.Echoes } {
                 let ran = agent_asks(book, claude, "tools/call", program)?
                 assert at(ran, "result.isError") == "false"
