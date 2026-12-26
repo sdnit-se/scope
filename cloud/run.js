@@ -15,7 +15,7 @@ const MANY = `The program made more than ${CALLS} calls and was stopped. Ask for
 const HEAVY = `The program reckoned for more than ${PROCESSOR / 1000} seconds and was stopped. Let \`find\` test and sort and \`total\` count, which is quicker than a loop over every row.`
 const LARGE = "The program took more memory than a run has and was stopped. Ask for fewer rows or fewer fields at a time, and keep only what you need of each."
 const HUNG = "The program waits for something that never comes. Await only what `scope` gives."
-const BEGUN = "This run was begun before under the same id, and now it would write something else than it did then. What it wrote then stands. Take a new id to run it as things are now, or `undo` that id first."
+const BEGUN = "This run was begun before under the same id, and now it would write something else than it did then. What it wrote then stands. Take a new id to run it as things are now."
 
 const no = (code, sentence) => Response.json({ code, sentence }, { status: code === "busy" ? 503 : 400 })
 const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}… (${text.length - most} more characters)` : text)
@@ -27,10 +27,20 @@ const nth = (run, n) => { const hex = createHash("sha256").update(`${run} ${n}`)
 class Door extends RpcTarget {
   constructor(again, run, preview, stops) {
     super()
-    Object.assign(this, { again, run, preview, stops, calls: 0, changed: {}, blind: 0, open: new Set() })
+    Object.assign(this, { run, stops, calls: 0, changed: {}, blind: 0, open: new Set() })
+    /** One call as `/do` takes and answers it, a part of the run, with what it wrote counted. */
+    this.asked = async (n, steps) => {
+      const said = await again(JSON.stringify({ id: nth(run, n), part_of: run, preview, steps }))
+      // A look ends like this, and most calls are looks: the others are read here for what they wrote.
+      if (said.endsWith('"changes":[],"later":[]}')) return said
+      const { code, sentence, changes = [] } = JSON.parse(said)
+      for (const { kind } of changes) this.changed[kind] = (this.changed[kind] ?? 0) + 1
+      if (preview && changes.length) this.would = true
+      return code === "taken" && sentence.startsWith("That id was used") ? JSON.stringify({ code, sentence: BEGUN }) : said
+    }
   }
 
-  /** Some steps as one call, all or none, as `/do` takes and answers them. Every call of a run is a part of it, so one `undo` takes all of them back. */
+  /** Some steps as one call, all or none. Every call of a run is a part of it, so one `undo` takes all of them back. */
   async do(steps) {
     if (this.calls === CALLS) this.stops(MANY)
     // What runs on after its end waits for an answer that never comes, and the runtime ends it.
@@ -38,16 +48,10 @@ class Door extends RpcTarget {
     const n = ++this.calls, list = JSON.parse(steps)
     if (!Array.isArray(list)) throw new Error("scope.all takes a list of steps.")
     if (this.would) this.blind++
-    const call = this.again(JSON.stringify({ id: nth(this.run, n), part_of: this.run, preview: this.preview, steps: list }))
-    this.open.add(call)
-    let said = await call.finally(() => this.open.delete(call))
-    // A look ends like this, and most calls are looks: the others are read here for what they wrote.
-    if (said.endsWith('"changes":[],"later":[]}')) return said
-    const { code, sentence, changes = [] } = JSON.parse(said)
-    if (code === "taken" && sentence.startsWith("That id was used")) said = JSON.stringify({ code, sentence: BEGUN })
-    for (const { kind } of changes) this.changed[kind] = (this.changed[kind] ?? 0) + 1
-    if (this.preview && changes.length) this.would = true
-    return said
+    // Whoever says what became of the run waits for all of this, so that a call which was on its way is counted when it has written.
+    const whole = this.asked(n, list)
+    this.open.add(whole)
+    return whole.finally(() => this.open.delete(whole))
   }
 }
 
@@ -94,7 +98,7 @@ export const ran = async ({ env, again }, body) => {
   const kinds = Object.keys(door.changed).length > 0, wrote = kinds && !preview
   console.log(JSON.stringify({ level: "info", msg: "ran", id, calls: door.calls, ms: Date.now() - began, program: code.length, gives: why ? 0 : gives.length, wrote, preview, ok: !why }))
   // What a program wrote before it was stopped stands, since each call is whole by itself, and whoever sent it has to know.
-  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back.` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
+  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back, and a run after that takes a new id.` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
   const shown = preview && (door.blind ? `Nothing was written. After its first change the program made ${door.blind} more ${door.blind === 1 ? "call" : "calls"}, and those saw Scope as it is and not as that change would have left it. So from there on a real run may read, and then do, something else.` : "Nothing was written. This is what a run would change now.")
   return Response.json({ id, gives: given, ...(said && { printed: cut(said, PRINTED) }), calls: door.calls, ...(kinds && { changed: door.changed }), ...(shown && { preview: shown }) })
 }

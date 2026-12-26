@@ -68,7 +68,7 @@ test("the same id once more writes nothing twice, and a run that would now write
     return rows.length`
   assert.equal((await runs(counts, { id })).gives, 1)
   // It reads two now and would write another name, under the id of a call that has been done.
-  assert.match(await runs(counts, { id }), /begun before under the same id/)
+  assert.match(await runs(counts, { id }), /begun before under the same id.*What it wrote then stands\. Take a new id to run it as things are now\.$/)
   assert.deepEqual(await companies(), ["Counted 1", "Fjäll AB"])
   const same = `return (await scope("change", { changes: [{ kind: "company", id: "${uuid(21)}", make: true, set: { name: "Once" } }] })).touched`
   assert.deepEqual([(await runs(same, { id: uuid(901) })).gives, (await runs(same, { id: uuid(901) })).gives, (await companies()).filter((one) => one === "Once").length], [1, 1, 1])
@@ -104,7 +104,7 @@ test("a program that throws says where, what it printed comes along, and each li
   // What it wrote before it was stopped stands, and the refusal says how to take it back.
   const many = await runs(`await scope("change", { changes: [{ kind: "company", id: "${uuid(40)}", make: true, set: { name: "Before the end" } }] }); for (;;) await scope("me")`, { id: uuid(902) })
   assert.match(many, /^The program made more than 1000 calls and was stopped\. Ask for many records in one call/)
-  assert.match(many, new RegExp(`stands: lines of history by kind {"company":1}, in 1000 calls\\. \`undo\` with the call ${uuid(902)} takes all of it back`))
+  assert.match(many, new RegExp(`stands: lines of history by kind {"company":1}, in 1000 calls\\. \`undo\` with the call ${uuid(902)} takes all of it back, and a run after that takes a new id`))
   assert.equal((await asks({ do: "undo", with: { call: uuid(902) } })).status, 200)
   assert.equal((await runs(`console.log("x".repeat(5000)); return 1`)).printed.length, 4000 + "… (1000 more characters)".length)
 })
@@ -125,4 +125,11 @@ test("a program that takes too long is stopped: what it wrote stands and is said
   await new Promise((go) => setTimeout(go, 2000))
   const now = await companies()
   assert.deepEqual([now.includes("In time"), now.includes("Too late")], [true, false])
+})
+
+test("a call that is on its way when the program is stopped is counted with what it wrote", async () => {
+  // A thousand and one calls at once: the last one that is let through writes, and the one after it stops the program while all of them are on their way.
+  const stopped = await runs(`await Promise.all(Array.from({ length: 1001 }, (_, n) => n === 999 ? scope("change", { changes: [{ kind: "company", id: "${uuid(70)}", make: true, set: { name: "On its way" } }] }) : scope("me")))`, { id: uuid(904) })
+  assert.match(stopped, /^The program made more than 1000 calls and was stopped\..*stands: lines of history by kind {"company":1}, in 1000 calls/)
+  assert.ok((await companies()).includes("On its way"))
 })
