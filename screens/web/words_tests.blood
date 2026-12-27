@@ -31,4 +31,29 @@ test "words that are kept for later keep what stands in their holes, and are sai
     let (many, who): (u64, str) = (2, "Kim | Bo")
     let kept = t"$many [note|notes] by $who".kept()
     assert Tongue {}.word(kept) == "2 notes by Kim | Bo" && swedish().word(kept) == "2 anteckningar av Kim | Bo" && swedish().word("Save") == "Spara"
+priv fn on_day(text: str) -> std.time.Date { std.time.parse_date(text) ?? std.time.civil_from_days(0) }
+test "a time on another day is the one that the clock shows then, and the one that the server means" {
+    let december = Tongue { now: 1_798_372_800_000, ahead: 3_600 }
+    december.sits_in("Europe/Stockholm")
+    // Summer time begins on 28 March 2027 and ends on 31 October.
+    for (on, at) in [("2027-01-08", "08:00"), ("2027-03-27", "08:00"), ("2027-03-28", "07:00"), ("2027-04-08", "07:00"), ("2027-10-30", "07:00"), ("2027-10-31", "08:00"), ("2027-11-01", "08:00"), ("2026-07-01", "07:00")] {
+        let said = december.at(on_day(on), 540)
+        assert said.starts_with("${on}T$at:00") && said == scope.moment_in("Europe/Stockholm", on, "09:00")
+        assert december.clock(moment(said) ?? Moment { ms: 0 }) == (on_day(on), "09:00")
+    }
+    // A minute past midnight in summer is still the day before in Greenwich.
+    assert december.clock(moment("2026-07-01T22:01:00Z") ?? Moment { ms: 0 }) == (on_day("2026-07-02"), "00:01")
+    // The hour that is not there, and the one that comes twice.
+    assert december.at(on_day("2027-03-28"), 150).starts_with("2027-03-28T01:30:00") && december.at(on_day("2027-10-31"), 150).starts_with("2027-10-31T01:30:00")
+    // In July it is as true of January.
+    let july = Tongue { now: 1_783_000_000_000, ahead: 7_200 }
+    july.sits_in("Europe/Stockholm")
+    assert july.at(on_day("2027-01-08"), 540).starts_with("2027-01-08T08:00:00")
+}
+
+test "it is the zone that the server has for somebody, wherever their browser stands" {
+    let away = Tongue { now: 1_798_372_800_000, ahead: -18_000 }
+    assert away.clock(Moment { ms: 1_798_372_800_000 }).1 == "07:00"
+    away.sits_in("Europe/Stockholm")
+    assert away.clock(Moment { ms: 1_798_372_800_000 }).1 == "13:00" && away.ahead_at(away.now) == 3_600
 }
