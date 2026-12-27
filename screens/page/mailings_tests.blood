@@ -298,6 +298,21 @@ test "a yes is to what stood there when it was asked, and to nothing that has co
     assert p.shows("It leaves in a minute") && !p.shows("Something has changed")
 }
 
+test "a question says what has changed under it, and stays when it is only asked for once more" {
+    let old = "send a.b.c.d.e.f.g.h.i sara@aspvik.example"
+    assert stands_for("1798372860.a.b.c.d.e.f.g.h.i.signed") == "a.b.c.d.e.f.g.h.i" && stands_for("1798372860.abc") == "abc"
+    assert what_changed(old, "send a.x.c.d.e.f.g.h.i sara@aspvik.example").key == "The subject has changed" && what_changed(old, "send a.b.c.d.e.f.x.h.i sara@aspvik.example").key == "Who gets it has changed"
+    assert what_changed(old, "send a.b.c.d.e.f.g.h.i hello@aspvik.example").key == "The sender has changed" && what_changed("send abc x", "send def x").key == "Something has changed"
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look().replace("1798372860.abc", "1798372860.a.b.c.d.e.f.g.h.i.one"))
+    p.press("Send to 2")
+    p.answers.insert("mailing.look", a_look().replace("1798372860.abc", "1798372900.a.b.c.d.e.f.g.h.i.two"))
+    p.becomes("draft", "[${a_draft()}]")
+    assert p.shows("It leaves in a minute")
+    p.answers.insert("mailing.look", a_look().replace("1798372860.abc", "1798372900.a.x.c.d.e.f.g.h.i.two"))
+    p.becomes("draft", "[${a_draft()}]")
+    assert p.shows("The subject has changed since you pressed. Nothing was sent.")
+}
+
 test "a press that has not arrived is let go of by whoever leaves, and nothing goes later by itself" {
     let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
     p.press("When: now")
@@ -332,7 +347,7 @@ test "a minute without an answer is enough, and the page says so while somebody 
 fn stops(more: str) -> str { "[${a_mailing("stopped", ",\"draft\":{\"id\":\"$A\",\"name\":\"On call\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$more").replace("\"gone\":29", "\"gone\":0")}]" }
 test "one that is stopped while the first are on their way stays, and says how many cannot be called back" {
     let p = mail_trial("/mailings/$C", "[]", stops(",\"leaving\":50,\"unsure\":0"), a_look())
-    assert p.shows("Stopping. 50 are on their way and cannot be called back") && !p.shows("before anybody got it")
+    assert p.shows("Stopping. 50 are on their way and cannot be called back") && !p.shows("before anybody got it") && !p.shows("Delivered") && !p.shows("This is what Nora Nykund got")
     let mail = mail_trial("/mailings/$A", "[${a_draft()}]", stops(",\"leaving\":50,\"unsure\":0"), a_look())
     assert mail.shows("Stopping. 50 are on their way") && !mail.shows("Send to 2")
     let list = mail_trial("/mailings", "[]", stops(",\"leaving\":50,\"unsure\":0"), a_look())

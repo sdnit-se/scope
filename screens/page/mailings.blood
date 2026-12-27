@@ -189,7 +189,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 s.turns_to = to.clone()
                 s.turns = d.sends_here([scope.Step { name: "mailings.turn", input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }) }], t"The switch for mail to many is turned.", true)
             },
-            .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"It is stopped.", true),
+            .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"No more of it goes.", true),
             .Move { mailing, at: when, was } => {
                 if !d.may_send() { d.tell(web.not_open().key, true); return }
                 let ask = Moves { mailing, at: when.clone(), from: if counts_all(d) { was.clone() } else { "" } }
@@ -455,20 +455,22 @@ fn mail_came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
         mail_stands(mut v, s, r)
         let state = read_in(r, "state")
         // The list has not all of the figures, and none is shown that would be another one a moment later.
-        if !(state is "scheduled" | "never") && s.live().is_some() { mail_figures(mut v, r) }
+        // Nothing is said of what somebody got before it is known that anybody has.
+        let none_yet = state == "stopped" && number_in(r, "gone") == 0
+        if !(state is "scheduled" | "never") && !none_yet && s.live().is_some() { mail_figures(mut v, r) }
         v.el("div", web.PLAIN, [.Key("facts")]) { v =>
             part.fact(mut v, t"Subject", read_in(r, "subject"))
             let (name, address) = (read_in(r, "sender_name"), read_in(r, "sender"))
             part.fact(mut v, t"From", if name.is_empty() { address.clone() } else { "$name\n$address" })
             part.fact(mut v, t"To", list_called(r))
-            if web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.clock(when); part.fact(mut v, if state == "scheduled" { t"Goes" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
+            if web.moment(read_in(r, "goes_at")) is .Some(when) { let (day, clock) = v.tongue.clock(when); part.fact(mut v, if state == "scheduled" { t"Goes" } else if none_yet { t"When" } else { t"Sent" }, v.tongue.says(t"$day $clock")) }
         }
         if s.got.now is .Some(got) {
             let who = if got.name is .Some(it) { it.clone() } else { got.email.clone() }
             // One from the program before Scope has what somebody wrote there in place of a page, or neither.
             let html = if !got.html.is_empty() { got.html.clone() } else if got.body is .Some(body) && !body.trim().is_empty() { part.old_letter(body) } else { "" }
             if html.is_empty() { part.empty(mut v, t"What it said was not kept."); return }
-            if !who.is_empty() { v.el("p", part.QUIET, []) { v => v.say(if state == "scheduled" { t"This is what $who will get" } else { t"This is what $who got" }) } }
+            if !who.is_empty() && !none_yet { v.el("p", part.QUIET, []) { v => v.say(if state == "scheduled" { t"This is what $who will get" } else { t"This is what $who got" }) } }
             v.leaf("iframe", LETTER_BESIDE, [.Attr("srcdoc", html), .Attr("sandbox", ""), .Attr("frameborder", "0"), .Label(t"The letter")])
         } else if !s.got.sorry.is_empty() { part.empty(mut v, t"What it said was not kept.") }
     }

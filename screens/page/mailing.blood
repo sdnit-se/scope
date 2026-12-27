@@ -84,12 +84,12 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
             if s.may("mailing.write") { mail_goes_when(mut v, when, "goes") }
             let send = web.say(MailingsSaid.Send { draft: id, from: address.clone(), at: s.when.clone(), seen: if look is .Some(it) { it.seen.clone() } else { "" } })
             // The question is about one thing. When that is another meanwhile, a yes to it is none any more.
-            let question = "send ${if look is .Some(it) { it.seen.split(".")[it.seen.split(".").len() - 1].clone() } else { "" }} $address"
+            let question = "send ${if look is .Some(it) { stands_for(it.seen) } else { "" }} $address"
             if s.may("mailing.write") { v.el("div", AROUND_IT, []) { v =>
                 let words = if gets == 0 { t"Send" } else if s.when.is_empty() { t"Send to $gets" } else { t"Plan for $gets" }
                 part.button(mut v, words, if s.when.is_empty() { web.opens(question) } else { send.clone() }, kind: .Main, off: !ready, waits: !s.sends.is_empty() || ready && !fresh)
                 if v.open.starts_with("send ") && s.sends.is_empty() && !(ready && v.open == question) { part.popup(mut v, t"Something has changed", "alertdialog", web.shuts()) { v => v.el("div", SENDS, [.Key("changed")]) { v =>
-                    v.el("p", part.PROSE, []) { v => v.say(t"Something has changed since you pressed, in the mail or in who gets it. Nothing was sent. What stands here now is how it is.") }
+                    v.el("p", part.PROSE, []) { v => v.say(t"${what_changed(v.open, question)} since you pressed. Nothing was sent. What stands here now is how it is.") }
                     part.bar(mut v) { v => part.button(mut v, t"Look at it", web.shuts(), kind: .Main) }
                 } } }
                 if v.open == question && ready { part.popup(mut v, t"Send it now", "dialog", web.shuts()) { v => v.el("div", SENDS, []) { v =>
@@ -176,6 +176,18 @@ fn mail_tests_it(mut v: web.View, look: Option<scope.mailings.Look>, draft: scop
     if all.len() > 1 { part.menu(mut v, "tests", t"Test to somebody else", [all[i].clone() for i in 1..all.len()], .Down) }
 }
 
+/// What somebody has seen, without when that was: the parts between the seconds and what signs them all, or the one part of a server from before them.
+fn stands_for(seen: str) -> str { let parts = seen.split("."); if parts.len() < 3 { parts[parts.len() - 1].clone() } else { std.text.join(parts[1..parts.len() - 1], ".") } }
+/// Which of its parts is another now, in the order that the server has them.
+fn what_changed(asked: str, now: str) -> web.Words {
+    let (old, new) = (asked.split(" "), now.split(" "))
+    if old.len() < 3 || new.len() < 3 { return t"Something has changed" }
+    if old[2] != new[2] { return t"The sender has changed" }
+    let (a, b) = (old[1].split("."), new[1].split("."))
+    if a.len() < 9 || b.len() < 9 { return t"Something has changed" }
+    for i in 0..9 { if a[i] != b[i] { return match i { 1 => t"The subject has changed", 2 => t"A picture has changed", 3 => t"What it says or how it looks has changed", 4 => t"The sender has changed", 5 => t"The list has changed", 6 => t"Who gets it has changed", 7 => t"The time has changed", _ => t"Something has changed" } } }
+    t"Something has changed"
+}
 /// Whose clock it is, where the browser stands in another zone than the one that Scope has for them: `, Stockholm`.
 fn clock_of(v: web.View) -> str {
     if v.tongue.zone.is_empty() || v.tongue.ahead == v.tongue.ahead_at(v.tongue.now) { return "" }
