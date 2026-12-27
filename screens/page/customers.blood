@@ -47,7 +47,7 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>) -> Lay {
     let fills: Vec<str> = ["heard", "placed", "months"]
     if headed { fills.push("latest") } else { with.push("latest") }
     Lay {
-        page: "customers", kind: "company", usual: others, extra, with, fills, heads, stands, new: .Some(t"New customer"), stamp: "${s.standing.stamp()}",
+        page: "customers", kind: "company", usual: others, extra, with, fills, heads, stands, new: .Some(t"New company"), stamp: "${s.standing.stamp()}",
         tabs: [
             Tab { key: "active", words: t"Active", fits: customer_is("current"), order: "-latest", columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-latest" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
             Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "latest", "owner"] },
@@ -70,10 +70,25 @@ impl web.Page<ListAt, ListSaid> for Customers {
         let lay = customers(s, at, d.kinds)
         s.list.asks(at, lay, mut d)
     }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = customers(s, at, d.kinds); s.list.on(mut at, lay, what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = customers(s, at, v.kinds)
         s.list.draws(at, lay, mut v) { v, r, key => let one = s.of(at, v.kinds, r.id); cell_of(mut v, one, r, key) }
+    }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
+        let lay = customers(s, at, d.kinds)
+        if what is .Export { which, .. } && which != "one" && has_headings(at, d.kinds) {
+            let .Some(all) = s.standing.now else { d.tell("Wait for the customer columns to load before exporting.", true); return }
+            for one in all.customers {
+                let last = one.heard
+                lay.for_file.insert(one.id.clone(), ExtraCells {
+                    heard: if last is .Some(h) { h.line.clone() } else { "" },
+                    latest: if last is .Some(h) { h.at.clone() } else { "" },
+                    placed: std.text.join([who.name.clone() for who in one.placed], ", "),
+                    months: if one.months is .Some(sums) { std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2) } else { "" },
+                })
+            }
+        }
+        s.list.on(mut at, lay, what, mut d)
     }
 }
 
