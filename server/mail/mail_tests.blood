@@ -203,6 +203,25 @@ test "a long mail that an agent has looked over is the one that it then sends, w
     }
 }
 
+test "a mail that is on its way at Gmail, or that nobody knows the end of, is not called unsent for being thrown away" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let (note, stands) = (written_to_kim(desk)?, "x.went || ' ' || n.heading")
+            // Its job has begun: Gmail has it, or is being handed it, and says how that ended.
+            let _ = Db.ask(sql"UPDATE job SET began = :now WHERE does = 'mail.send'")?
+            let _ = tried(desk.sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(true) }]))?
+            assert in_note(note, stands)? == "sending Email: Båten"
+            // More than five minutes after it was due nobody knows, and its sender is asked. That stays so in the trash and out of it.
+            let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE does = 'mail.send'")?
+            let _ = tried(desk.sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(false) }]))?
+            six_minutes_later(note)?
+            let _ = tried(desk.sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(true) }]))?
+            assert in_note(note, stands)? == "sending Email: Båten"
+        }
+    }
+}
+
 test "what is not as it was reviewed does not go" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
