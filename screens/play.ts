@@ -15,8 +15,8 @@ const opens = async (address: string, how: How = {}) => {
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   // WebKit says the last of a request that was cut off because the page was loaded anew.
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`) })
-  // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
-  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
+  // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]')
   return page
