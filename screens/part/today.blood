@@ -35,12 +35,24 @@ pub fn older_row(mut v: web.View, count: u64, chosen: bool, act: web.Act) {
     }
 }
 
+pub fn waiting_name(v: web.View, i: scope.inbox.Item) -> str {
+    if !i.title.is_empty() { return i.title.clone() }
+    v.tongue.says(match i.kind {
+        "application" => t"Applicant", "submission" => t"Website form", _ => today_kind(i.kind).0,
+    })
+}
+
+pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
+    if i.kind == "application" && i.about.is_empty() { return v.tongue.says(t"Open application") }
+    i.about.clone()
+}
+
 pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, mine: Option<web.Link>) {
     let (label, icon) = today_kind(i.kind)
     let pieces = i.about.split(" · ")
-    let who = if i.kind is "submission" | "application" { i.title.clone() } else { pieces[0].clone() }
+    let who = if i.kind is "submission" | "application" { waiting_name(v, i) } else { pieces[0].clone() }
     let name = if who.is_empty() { v.tongue.says(label) } else { who }
-    let what = if pieces.len() > 1 { pieces[1].clone() } else { match i.kind {
+    let what = if pieces.len() > 1 && !(i.kind is "submission" | "application") { pieces[1].clone() } else { match i.kind {
         "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
         "application" => v.tongue.says(t"Application"), "submission" => v.tongue.says(t"Website"),
         _ => "",
@@ -48,7 +60,7 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     let state = v.tongue.word(i.state)
     let subject = if i.kind == "deal" {
         v.tongue.says(t"Still in $state")
-    } else if i.kind is "submission" | "application" && !i.about.is_empty() { i.about.clone() }
+    } else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
     else if i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
         .Called("$name, $subject"), if chosen { .Aria("current", "true") } else { .None }]) { v =>
