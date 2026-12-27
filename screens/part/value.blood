@@ -16,6 +16,8 @@ pub struct Valued {
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMost(.Whole), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
     .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Read), .Weight(.Strong)]), .Is("lines", [.Lines]),
+    // In a row of a phone it only shows, so it needs no more room than it takes, and is not cut.
+    .Is("shown", [.Pad(.S1, .None), .Beyond(.None)]),
 ])
 
 /// How a sort of field is changed.
@@ -53,6 +55,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
         if now == "null" { set.push(.Is("empty")) }
+        if more.place == .Cell && v.narrow { set.push(.Is("shown")) }
         v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more.place, may) } else { shows(mut v, of, now, more.short) } }
         return
     }
@@ -64,7 +67,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("shown", more.place == .Cell && v.narrow), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
         .Attr("tabindex", if more.place == .Cell { "-1" } else { "0" }), .Press(if may || more.place != .Cell { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if text.is_empty() { label.clone() } else { "$label: $text" }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },

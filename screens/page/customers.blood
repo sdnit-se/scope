@@ -25,12 +25,12 @@ fn headings() -> Vec<Head> {
 }
 
 /// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
-fn has_headings(at: ListAt) -> bool { at.view is "" | "active" }
+fn has_headings(at: ListAt) -> bool { at.view is "" | "active" && !tests_of(at).any({ one => is_on(one, "customer") }) }
 fn customers(s: Customers, at: ListAt) -> Lay {
     let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if has_headings(at) { headings() } else { [] }, Map.new())
     if has_headings(at) { for one in s.stands { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
     let extra: Vec<part.Column> = [
-        part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }, part.Column { key: "latest", words: if has_headings(at) { t"When" } else { t"Latest activity" }, px: if has_headings(at) { 90 } else { 110 }, still: true, spot: .Corner }, part.Column { key: "placed", words: t"Consultants", px: if s.stands.any({ one => one.stands == "ending" }) { 150 } else { 90 }, sorts: false, still: true },
+        part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }, part.Column { key: "latest", words: if has_headings(at) { t"When" } else { t"Latest activity" }, px: if has_headings(at) { 90 } else { 110 }, still: true, spot: .Corner }, part.Column { key: "placed", words: t"Consultants", px: if s.stands.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
         part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot },
     ]
     let first: Vec<str> = ["name", "heard", "latest", "placed"]
@@ -70,7 +70,7 @@ impl web.Page<ListAt, ListSaid> for Customers {
 
 const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])
 const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)])])
-const UNTIL: web.Look = web.look("until", [.OneLine, .PadSide(.Left, .S2)])
+const UNTIL: web.Look = web.look("until", [.OneLine, .Pad(.None, .S2)])
 /// The first of some days, or nothing.
 fn first_of(days: Vec<str>) -> str { days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } }) }
 const WHOS: web.Look = web.look("whos", [.Row(.S1)])
@@ -89,10 +89,18 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(heard.line) }
         } } },
         "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>
-            // Under that heading it says who ends first, and beside them which day.
+            // Under that heading whoever ends first stands first, and beside them which day.
             let ends: str = if it.stands == "ending" { first_of([web.or_empty(one.until) for one in it.placed]) } else { "" }
-            for last in [false, true] { for who in it.placed { if last == (!ends.is_empty() && web.or_empty(who.until) == ends) { part.colleague(mut v, web.Link { id: who.id, name: .Some(who.name.clone()) }, named: false) } } }
-            if web.day(ends) is .Some(day) { v.el("span", UNTIL, []) { v => v.text(v.tongue.date(day)) } }
+            let all = [one.clone() for one in it.placed if !ends.is_empty() && web.or_empty(one.until) == ends]
+            let day_at = all.len()
+            for one in it.placed { if ends.is_empty() || web.or_empty(one.until) != ends { all.push(one.clone()) } }
+            // Three have room, and of more it says how many.
+            let seen = if all.len() > 4 { 3 } else { all.len() }
+            for i in 0..seen {
+                part.colleague(mut v, web.Link { id: all[i].id, name: .Some(all[i].name.clone()) }, named: false)
+                if (i + 1 == day_at || i + 1 == seen && day_at > seen) && web.day(ends) is .Some(day) { v.el("span", UNTIL, []) { v => v.text(v.tongue.date(day)) } }
+            }
+            if all.len() > seen { v.el("span", part.QUIET, [.Attr("title", std.text.join([one.name.clone() for one in all], ", "))]) { v => v.text("+${all.len() - seen}") } }
         } } },
         "months" => { if one is .Some(it) && it.months is .Some(all) { part.months(mut v, t"Invoiced in twelve months", all) } },
         _ => (),
