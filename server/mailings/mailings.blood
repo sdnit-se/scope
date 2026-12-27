@@ -187,11 +187,26 @@ priv fn standing_now(_ask: scope.Nothing) -> Standing needs { scope.Records } fa
 priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets> }
 
 /// The jobs of mailings `m` that a test holds for, in the order that they go.
-priv fn waits(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
+priv fn waits(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } { jobs_of(sql"${sql.frag(LEFT)} AND $of")? }
+
+/// Those that nobody knows the end of.
+priv fn in_doubt(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
+    jobs_of(sql"j.does = 'mailing.send' AND ${sql.frag(scope.JOB_STATE)} = 'unsure' AND $of")?
+}
+
+/// What whoever has a part of a mailing tried again is told first, when nobody knows the end of that: how many it goes to, who may have it already.
+pub fn goes_twice(job: scope.Id) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let count: u64 = 0
+    for some in in_doubt(sql"j.uid = ${"$job"}")? { count += without_end(some.mailing, some.to)?.len() }
+    if count == 0 { return .None }
+    .Some(if count == 1 { "It goes to one person once more, who may have it already." } else { "It goes to $count people once more, and some of them may have it already." })
+}
+
+priv fn jobs_of(which: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
     scope.known_unseen("How many wait comes out of it, and of who they are what whoever asks may see.", sql"""
         SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to" FROM job j
           JOIN mailing_all m ON m.id = j.record
-        WHERE ${sql.frag(LEFT)} AND $of ORDER BY j.id
+        WHERE $which ORDER BY j.id
         """)?
 }
 
@@ -293,14 +308,19 @@ priv const UNDER_WAY: str = "${scope.JOB_STATE} = 'under way'"
 
 /// Some may have a letter that the mail server did not want at first, and that waited to go once more.
 priv fn kept_back(mailing: scope.Id, to: Vec<Gets>, why: str) needs { scope.Records } fails { scope.Refusal } {
-    let open: Vec<Written> = scope.known(sql"""
+    let open = without_end(mailing, to)?
+    let _ = scope.Records.put([scope.Change.to("letter", one.letter, [scope.to("held", why)]) for one in open])?
+    let _ = scope.Records.put([scope.Change.to("mailed", one.id, [scope.to("held", why)]) for one in open])?
+}
+
+/// Those of them whose letter has no end.
+priv fn without_end(mailing: scope.Id, to: Vec<Gets>) -> Vec<Written> needs { scope.Records } fails { scope.Refusal } {
+    scope.known_unseen("Only how many they are comes out, and what is written on their letters.", sql"""
         SELECT c.id, l.id AS letter FROM ${scope.listed([one.key.clone() for one in to])} k
           JOIN address_all a ON lower(a.key) = k.value
           JOIN mailed_all c ON c.address = a.id AND c.mailing = $mailing JOIN letter_all l ON l.id = c.letter
         WHERE l.sent_at IS NULL AND l.held IS NULL
         """)?
-    let _ = scope.Records.put([scope.Change.to("letter", one.letter, [scope.to("held", why)]) for one in open])?
-    let _ = scope.Records.put([scope.Change.to("mailed", one.id, [scope.to("held", why)]) for one in open])?
 }
 
 @derive(Copy, std.Json, scope.Row)
