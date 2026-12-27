@@ -32,7 +32,7 @@ fn lets(tests: Vec<scope.Where>, field: str, key: str) -> bool {
 fn summable(f: scope.Field) -> bool { f.name != "place" && f.holds is .Money | .Number }
 
 fn lane_amount(at: ListAt, k: scope.Kind, columns: Vec<str>) -> Option<str> {
-    if at.sum == "none" { return .None }
+    if at.sum is "none" | "count" { return .None }
     if k.fields.any({ f => f.name == at.sum && summable(f) }) { return .Some(at.sum.clone()) }
     for f in k.fields { if f.holds is .Money && columns.contains(f.name) { return .Some(f.name.clone()) } }
     for f in k.fields { if f.holds is .Money { return .Some(f.name.clone()) } }
@@ -40,11 +40,10 @@ fn lane_amount(at: ListAt, k: scope.Kind, columns: Vec<str>) -> Option<str> {
     .None
 }
 
-const LANE_OPTIONS: web.Look = web.look("lane-options", [.Row(.S2), .Pad(.S2, .Line), .Keep])
-fn lane_options(mut v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<str>) {
+fn lane_options(v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: Vec<str>) -> part.LaneTotals {
     let now = lane_amount(at, k, columns)
-    let label = t"Count only"
-    let items: Vec<part.Item> = [part.Item { words: label.clone(), marks: .One, on: now.is_none(), act: web.shuts().and(web.go(lay.to(ListAt { sum: "none", ..at.clone() }))) }]
+    let label = if at.sum == "none" { t"Nothing" } else { t"Count only" }
+    let items: Vec<part.Item> = []
     for f in k.fields { if summable(f) {
         let name = v.tongue.word(f.words)
         let words = t"Sum of $name"
@@ -52,7 +51,11 @@ fn lane_options(mut v: web.View, at: ListAt, lay: Lay, k: scope.Kind, columns: V
         if on { label = words.clone() }
         items.push(part.Item { words, marks: .One, on, act: web.shuts().and(web.go(lay.to(ListAt { sum: f.name.clone(), ..at.clone() }))) })
     } }
-    if items.len() > 1 { v.el("div", LANE_OPTIONS, []) { v => choose(mut v, "lane sums", label, items) } }
+    for pair in [("count", t"Count only"), ("none", t"Nothing")] {
+        items.push(part.Item { words: pair.1.clone(), marks: .One, on: now.is_none() && (at.sum == "none") == (pair.0 == "none"), act: web.shuts().and(web.go(lay.to(ListAt { sum: pair.0.clone(), ..at.clone() }))) })
+    }
+    let choice = v.tongue.says(label)
+    part.LaneTotals { items, hint: t"$choice. Choose what to show in all lanes", hidden: at.sum == "none", sums: now.is_some() }
 }
 
 /// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed.
@@ -196,7 +199,6 @@ fn first_of(k: scope.Kind, by: scope.Field, columns: Vec<str>, fits: fn(scope.Fi
 }
 /// `new` is what the button in a lane says.
 fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, columns: Vec<str>, new: web.Words, mut v: web.View) {
-    lane_options(mut v, at, lay, k, columns)
     let has = shows_on(k, by, columns)
     let lanes: Vec<part.Lane> = []
     let hint: str = if v.touch { "" } else { "Alt ← →" }
@@ -211,6 +213,7 @@ fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Fiel
         })
     }
     let of = part.Board {
+        totals: .Some(lane_options(v, at, lay, k, columns)),
         name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), lanes, moves: k.may.contains("change") && by.sets, leads: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), open: at.open.clone(), shows_more: web.say(ListSaid.More),
         picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
     }

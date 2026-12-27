@@ -24,11 +24,13 @@ fn as_of(mut v: web.View, age: web.Age) {
 }
 
 const CHART: web.Look = web.look("chart", [.Is("old", [.Faded]), .Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
-const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Catch), .Is("compact", [.LowAtLeast(.Button)])])
+const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Button)])
 const READOUT: web.Look = web.look("chart-readout", [.Grow, .AtEnd, .Lines, .Is("reading", [.Apart(.Right, .S7), .PadSide(.Right, .S7)])])
 const PLOT: web.Look = web.look("plot", [.Wide(.Whole), .High(.Name), .Is("compact", [.High(.Chart)]), .Is("number", [.High(.Bar), .Type(.Large), .Weight(.Strong)])])
 const MARK: web.Look = web.look("plot-mark", [.NoMarking, .Is("link", [.Hand])])
-const PLOT_WINDOW: web.Look = web.look("plot-window", [.Scrolls, .Print([.Flow])])
+const PLOT_WINDOW: web.Look = web.look("plot-window", [.Clips, .Is("long", [.Scrolls, .MoreAcross]), .Print([.Flow])])
+const PLOT_INNER: web.Look = web.look("plot-inner", [.Is("long", [.PadSide(.Right, .S6)])])
+const TICK_NAME: web.Look = web.look("tick-name", [.Grow, .Slants, .Centered, .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)])])
 const TICKS: web.Look = web.look("plot-ticks", [.Row(.None), .Ink(.Faint), .Type(.Small)])
 const TICK: web.Look = web.look("plot-tick", [.Grow, .OneLine, .Centered, .Is("chosen", [.Ink(.ActInk), .Weight(.Strong)])])
 const LEGEND: web.Look = web.look("plot-legend", [.Wide(.Whole), .Type(.Small)])
@@ -47,7 +49,7 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         let table = v.own("table", false)
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
         let reads = !more.age.updating && !table.now && looks != .Number && at.now < targets.len()
-        v.el("figcaption", CHART_HEAD, [.IsIf("compact", more.compact)]) { v =>
+        v.el("figcaption", CHART_HEAD, []) { v =>
             v.el("span", PROSE, []) { v => v.text(if reads { targets[at.now].label } else { title }) }
             if !more.unit.is_empty() && !reads { v.el("span", QUIET, []) { v => v.text(more.unit) } }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
@@ -91,8 +93,10 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
             } else {
                 // A credit or a zero has no slice. Keep every value and its action.
                 if looks == .Pie { v.el("p", QUIET, []) { v => v.say(t"Shown as bars because some values are zero or negative.") } }
-                v.el("div", PLOT_WINDOW, []) { v =>
-                    v.el("div", web.PLAIN, [.Least(points.len() * (if more.compact { 24 } else if points.len() > 10 { 0 } else { 64 }))]) { v =>
+                let long = points.len() > 20
+                let across = if long { points.len() * 24 } else { 0 }
+                v.el("div", PLOT_WINDOW, [.IsIf("long", long), if long { .Attr("style", "--across:${across}px") } else { .None }]) { v =>
+                    v.el("div", PLOT_INNER, [.Least(across), .IsIf("long", long)]) { v =>
                         across_plot(mut v, points, at, looks == .Lines, more.compact, more.layers, scale)
                     }
                 }
@@ -251,7 +255,14 @@ priv fn plotted_marks(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lin
     v.el("div", TICKS, [.Aria("hidden", "true")]) { v =>
         for i in 0..n {
             let p = points[i]
-            v.el("span", TICK, [.IsIf("chosen", if layers.is_empty() { i == at.now } else { at.now < layers.len() && layers[at.now].column == i })]) { v => v.text(if p.tick.is_empty() { p.label } else { p.tick }) }
+            let chosen = if layers.is_empty() { i == at.now } else { at.now < layers.len() && layers[at.now].column == i }
+            let name = if p.tick.is_empty() { p.label } else { p.tick }
+            if compact { v.el("span", TICK, [.IsIf("chosen", chosen)]) { v => v.text(name) } }
+            else {
+                v.el("span", TICK_NAME, [.IsIf("chosen", chosen)]) { v =>
+                    v.el("span", TICK, [.Attr("title", name.clone())]) { v => v.text(name) }
+                }
+            }
         }
     }
 }
