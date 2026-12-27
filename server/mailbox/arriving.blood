@@ -278,6 +278,8 @@ priv fn Outline.written(o: Outline) -> str {
 @derive(std.Json)
 priv struct Read {
     spam: bool,
+    /// Whether a program sent it by itself, as its head says.
+    machine: bool = false,
     /// The id that it has, and one made from what stands in it.
     id: str, made: str, refers: Vec<str>, at: Option<str>, subject: str, from: Option<scope.mail.Person>,
     to: Vec<scope.mail.Person>, reply_to: Vec<scope.mail.Person>, behind: Vec<scope.mail.Person>,
@@ -310,7 +312,7 @@ priv fn read(whole: scope.mail.Part) -> Read fails { scope.Refusal } {
     let marks = short(scope.mail.head_in(whole.heads, REPLY_MARK).trim())
     let (from, made) = (named_in(whole.heads, "from"), scope.mail.id_from(mail.from, mail.at, mail.subject, mail.text))
     Read {
-        spam: is_spam(whole.heads), id: mail.id.clone(), made, refers: refers_in(whole.heads), at: mail.at.clone(),
+        spam: is_spam(whole.heads), machine: is_from_a_program(whole.heads), id: mail.id.clone(), made, refers: refers_in(whole.heads), at: mail.at.clone(),
         subject: short(mail.subject), from: from.get_cloned(0), to, reply_to: named_in(whole.heads, "reply-to"),
         behind: named_in(whole.heads, "x-original-from"), marks, body, quoted,
     }
@@ -345,6 +347,14 @@ priv fn is_spam(heads: Vec<scope.Header>) -> bool {
     if words.any({ one => one.trim() is "sfv:spm" | "sfv:sks" }) { return true }
     let said = "${scope.mail.head_in(heads, "x-spam-flag")};${scope.mail.head_in(heads, "x-spam")}".split(";")
     said.any { one => one.trim().lower() == "yes" }
+}
+
+/// Whether a program sent it by itself: that somebody is away, that a mail did not arrive, or what a website or a list of matters sends. A mail list says that it
+/// is one, and people write there.
+priv fn is_from_a_program(heads: Vec<scope.Header>) -> bool {
+    let said = [scope.mail.head_in(heads, name).split(";")[0].trim().lower() for name in ["auto-submitted", "x-autoreply", "x-autorespond"]]
+    said.any({ one => !(one is "" | "no") }) || scope.mail.head_in(heads, "precedence").trim().lower() is "bulk" | "auto_reply"
+        || scope.mail.head_in(heads, "return-path").trim() == "<>"
 }
 
 // ── Its files ──
@@ -463,9 +473,10 @@ priv fn keep_mail(ask: Asked, found: Option<Fetched>) -> scope.Touched needs { s
         let subject = short(bare_subject(mail.subject))
         changes.push(scope.Change.make("thread", thread, [scope.to("mailbox", mailbox), scope.to("subject", subject)]))
     }
-    // Somebody who writes again is heard, though the conversation was thrown away.
-    if home is .Some(there) && there.trashed && !mail.spam { changes.push(binned("thread", thread, false)) }
-    if home is .Some(there) && there.later && !mail.spam && !who.sent {
+    // Somebody who writes again is heard, though the conversation was thrown away, and is not what their program answers.
+    let writes = !mail.spam && !(mail.machine && home is .Some(there) && is_spoken(there.thread)?)
+    if home is .Some(there) && there.trashed && writes { changes.push(binned("thread", thread, false)) }
+    if home is .Some(there) && there.later && writes && !who.sent {
         changes.push(scope.Change.to("thread", thread, [scope.to("until", std.json.Value.Null)]))
     }
     // What a reply of ours had with it stands on the reply.
@@ -477,7 +488,7 @@ priv fn keep_mail(ask: Asked, found: Option<Fetched>) -> scope.Touched needs { s
         scope.to("at", at), scope.to("sender", address_of(mail.from)), scope.to("sender_name", name_of(mail.from)),
         scope.to("answer_to", address_of(who.to)), scope.to("answer_name", name_of(who.to)),
         scope.to("others", who.others), scope.to("body", mail.body), scope.to("quoted", mail.quoted),
-        scope.to("left_out", left_out),
+        scope.to("left_out", left_out), scope.to("machine", mail.machine),
     ]))
     for one in files { changes.push(one.as_change(message)) }
     // What a mail server has called spam lies in the trash, where somebody can find it when that was wrong.
@@ -489,6 +500,13 @@ priv fn keep_mail(ask: Asked, found: Option<Fetched>) -> scope.Touched needs { s
     if who.reply is .Some(own) { came_back(own, mail.id)? }
     if who.reply.is_some() { let _ = not_kept(came.files)? }
     scope.Touched { touched }
+}
+
+priv fn is_spoken(thread: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<scope.One> = scope.known_one(sql"""
+        SELECT t.id FROM thread_all t WHERE t.id = $thread AND ${sql.frag(is_spoken_in("t.id", "${std.i64.MAX}"))}
+        """)?
+    found.is_some()
 }
 
 priv fn binned(kind: str, id: scope.Id, trash: bool) -> scope.Change {
