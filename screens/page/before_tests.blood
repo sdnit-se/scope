@@ -45,7 +45,7 @@ test "every command that the screens before these had is known here, and it is s
 /// A company with all the kinds that somebody could go to.
 fn before_line(address: str, swedish: str = "") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
-    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("deal", "Deals"), ("task", "Tasks"), ("note", "Notes"), ("opening", "Jobs"), ("list", "Mailing lists"), ("dashboard", "Dashboards"), ("thread", "Conversations"), ("form", "Website forms"), ("submission", "What visitors sent"), ("news", "News"), ("mailing", "Mailings"), ("setting", "Settings"), ("member", "Colleagues")]]
+    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("deal", "Deals"), ("task", "Tasks"), ("note", "Notes"), ("opening", "Jobs"), ("list", "Mailing lists"), ("dashboard", "Dashboards"), ("thread", "Conversations"), ("form", "Website forms"), ("submission", "What visitors sent"), ("news", "News"), ("mailing", "Mailings"), ("setting", "Settings"), ("mailbox", "Shared mailboxes"), ("reply", "Replies"), ("member", "Colleagues")]]
     web.trial(site, address, [("company", companies()), ("person", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")], begins: web.Begins { language: if swedish.is_empty() { .English } else { .Swedish }, words: swedish.clone() })
 }
 fn for_kind(kind: str, words: str) -> str { "{\"name\":\"$kind\",\"words\":\"$words\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" }
@@ -117,9 +117,14 @@ test "of two places the one that is called just that comes first" {
     assert enters("Tasks") == "/today?only=task" && enters("News") == "/news"
 }
 
+test "the beginning of what a place was called leads there, and not to what only sounds like it" {
+    for words in ["shared", "shared i", "delad", "delad inkor", "Go to shared"] { let got = enters(words); assert "$words: $got" == "$words: /today?tray=team" }
+    assert enters("shared mail") == "/mailbox" && enters("repo") == "/figures" && enters("inb") == "/today"
+}
+
 test "in Swedish the same words lead there too" {
-    let words = "New company = Nytt företag\nNews = Nyheter\nTasks = Uppgifter\nNew task = Ny uppgift\nSearch Scope = Sök i Scope\nMailings = Utskick"
-    for (typed, form) in [("nytt", "Nytt företag"), ("uppgift", "Ny uppgift")] {
+    let words = "New company = Nytt företag\nNew person = Ny person\nShared mailboxes = Delade inkorgar\nNews = Nyheter\nTasks = Uppgifter\nNew task = Ny uppgift\nSearch Scope = Sök i Scope\nMailings = Utskick"
+    for (typed, form) in [("nytt", "Nytt företag"), ("ny", "Nytt företag"), ("ny pers", "Ny person"), ("uppgift", "Ny uppgift")] {
         let p = before_line("/note", words)
         p.hits("Mod+k")
         p.settles()
