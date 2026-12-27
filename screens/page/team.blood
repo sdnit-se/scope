@@ -344,9 +344,13 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         && !sending && c.state is "needs_reply" | "done" | "replied" && draft.now.is_empty() {
         v.keeps("reply $id", r.body)
         v.keeps("enclosures $id", "$key")
+        v.keeps("from $id", r.sender)
+        v.keeps<Option<bool>>("all $id", .None)
         draft = v.kept("reply $id", "")
     }
     let source = v.along("enclosures $id", draft, "")
+    let address = v.along<Option<str>>("from $id", draft, .None)
+    let all = v.along<Option<bool>>("all $id", draft, .None)
     part.stands(mut v, box.messages.state(), box.messages.len(), t"No messages here.")
     if !(box.messages.state() is .Here) { return }
     if box.messages.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 messages.") }
@@ -444,7 +448,8 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     }
                     if !sending && c.state == "needs_reply" && draft.now.is_empty() {
                         part.bar(mut v) { v =>
-                            part.button(mut v, t"Send again", draft.set(r.body).and(source.set("${r.id}")).and(team_action(.Edit)).and(web.focus("write")), sign: .Reply)
+                            let restore = draft.set(r.body).and(source.set("${r.id}")).and(address.set(r.sender)).and(all.set(.None))
+                            part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Reply)
                         }
                     }
                 }
@@ -459,11 +464,11 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         return
     }
     if c.state == "sending" { part.empty(mut v, t"Sending…") }
-    if c.state == "needs_reply" { compose_reply(mut v, c, box, draft, source) }
+    if c.state == "needs_reply" { compose_reply(mut v, c, box, draft, source, address, all) }
     else if !draft.now.is_empty() {
         if c.state == "replied" || c.state == "done" && !source.now.is_empty() {
             if c.state == "replied" { part.empty(mut v, t"This conversation has been answered.") }
-            compose_reply(mut v, c, box, draft, source)
+            compose_reply(mut v, c, box, draft, source, address, all)
         } else { part.text(mut v, t"Write a reply", draft, web.nothing(), name: "write") }
         v.el("div", ACTIONS, []) { v =>
             let keep = web.sends_along(source, "", team_action(.Note { thread: id, text: draft.now.clone() }))
@@ -548,7 +553,7 @@ fn answered_words(tongue: web.Tongue, sentence: str) -> str {
     tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
 }
 
-fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str>, original: web.Own<str>) {
+fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str>, original: web.Own<str>, address: web.Own<Option<str>>, all: web.Own<Option<bool>>) {
     let source = original.now.clone()
     let review: view web.Review = box.review
     let messages: view web.Asked<Message> = box.messages
@@ -562,14 +567,13 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
     let files: Vec<scope.Id> = []
     let copies: Vec<str> = []
     if (try scope.Id.parse(source)).ok() is .Some(key) && box.replies.by(key) is .Some(r) && r.thread.id == c.id {
-        if r.sender is .Some(address) && senders.senders.any({ s => s.address == address }) { sender = address.clone() }
+        if r.sender is .Some(held) { sender = held.clone() }
         if !(box.files.state() is .Here) { part.stands(mut v, box.files.state(), 0, t"Fetching ..."); return }
         if box.files.len() == 2000 { part.empty(mut v, t"There are too many files to check this reply."); return }
         files = box.enclosed(key)
         copies = (r.copies ?? []).clone()
     }
-    let from = v.along("from ${c.id}", draft, sender)
-    let all = v.along<Option<bool>>("all ${c.id}", draft, .None)
+    let from = address.now ?? sender
     let others: Vec<str> = []
     for n in 0..messages.len() {
         let m = messages.row(n)
@@ -578,7 +582,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
         break
     }
     let also = if all.now is .Some(on) { if on { others.clone() } else { [] } } else { copies.clone() }
-    let reply = scope.mailbox.WriteReply { thread: c.id, files: files.clone(), from: from.now.clone(), text: draft.now.clone(), also: also.clone() }
+    let reply = scope.mailbox.WriteReply { thread: c.id, files: files.clone(), from: from.clone(), text: draft.now.clone(), also: also.clone() }
     let current = box.reviewed_state == c.state
     let refused = current && review.matches("reply.write", reply) && review.taken == .Some("once_more")
     let again = c.state is "replied" | "done"
@@ -616,9 +620,9 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
         return
     }
     v.el("div", MAIL_TO, []) { v =>
-        v.say(t"From ${from.now}")
+        v.say(t"From $from")
         if senders.senders.len() > 1 {
-            let items = [part.Item { words: t"${s.address}", act: from.set(s.address), marks: .One, on: from.now == s.address } for s in senders.senders]
+            let items = [part.Item { words: t"${s.address}", act: address.set(.Some(s.address.clone())), marks: .One, on: from == s.address } for s in senders.senders]
             part.menu(mut v, "from", t"From", items, .Down)
         }
         if !others.is_empty() || !copies.is_empty() { part.button(mut v, t"Reply all", all.set(.Some(also.is_empty())), on: !also.is_empty(), kind: .Bare) }

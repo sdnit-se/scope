@@ -1,0 +1,70 @@
+#!/usr/bin/env bun
+// Only ./start company. Give a real conversation a held draft, then read
+// the From and Cc on the letter that arrived at the stand's mail server.
+import { at, colleague, ends_by, starts } from './stage.ts'
+import assert from 'node:assert/strict'
+
+const control = process.env.CONTROL
+assert(process.env.SCREENS_TRIAL === '1' && control?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
+ends_by(60)
+const browser = await starts()
+try {
+  for (const mine of [false, true]) {
+    const context = await colleague(browser), page = await context.newPage()
+    page.setDefaultTimeout(7500)
+    const act = async (name: string, input = {}) => {
+      const answer = await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } })
+      assert(answer.ok(), await answer.text())
+      return (await answer.json()).answers[0]
+    }
+    const { senders } = await act('reply.senders')
+    assert(senders[0].own && !senders[1].own)
+    const sender = senders[1].address, subject = mine ? 'Sunday' : 'Saturday', body = 'Ready at noon'
+    const kim = 'kim@kund.example.test', bo = 'bo@kund.example.test', id = crypto.randomUUID()
+    const raw = `From: Kim Lund <${kim}>\r\nTo: info@scope.example.test\r\nCc: Bo <${bo}>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@kund.example.test>\r\nDate: Thu, 24 Dec 2026 10:00:00 +0100\r\n\r\nWeekend?\r\n`
+    assert((await page.request.post(control + '/resend/arrive', { data: { raw, to: ['ch_0123456789ab@in.example.test'] } })).ok())
+    let thread: string | undefined
+    for (let n = 0; !thread && n < 60; n++) {
+      await page.waitForTimeout(150)
+      const rows = (await act('find', { kind: 'thread', fields: ['subject'], where: { words: subject } })).rows
+      thread = rows.find((r: { subject: string }) => r.subject === subject)?.id
+    }
+    assert(thread)
+    const letters = async () => (await page.request.get(control + '/letters')).json() as Promise<{ raw: string; to: string[] }[]>
+    const before = (await letters()).length
+    await page.route('**/do', async (route) => {
+      const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
+      if (!steps.some((one) => one.with?.kind === 'reply' || one.do === 'screens.sends' || one.do === 'inbox')) return route.continue()
+      const answer = await route.fetch().catch(() => undefined)
+      if (!answer) return
+      if (!answer.ok()) return route.fulfill({ response: answer })
+      const said = await answer.json().catch(() => undefined)
+      if (!said) return
+      steps.forEach((one, i) => {
+        if (one.do === 'screens.sends') said.answers[i].sends = true
+        if (one.do === 'inbox' && mine) said.answers[i].items.unshift({ what: 'reply:' + id, kind: 'reply', id, title: 'Held', about: 'Kim', state: 'Open', late: false, facts: '', read: false, dismissed: false })
+        if (one.with?.kind === 'reply') said.answers[i].rows.unshift({ id, thread: { id: thread }, recipient: kim, state: 'held', body, sender, copies: [bo], made_at: '2026-12-27T09:00:00Z' })
+      })
+      await route.fulfill({ json: said }).catch(() => {})
+    })
+    await page.goto(at + '/today/' + (mine ? 'reply%3A' + id : 'thread%3A' + thread + '?tray=team'))
+    const again = page.getByRole('button', { name: 'Send again', exact: true })
+    try {
+      if (!mine) {
+        await again.click()
+        await page.getByRole('button', { name: 'Review reply', exact: true }).click()
+      }
+      await again.click()
+      let sent = await letters()
+      for (let n = 0; sent.length === before && n < 65; n++) { await page.waitForTimeout(150); sent = await letters() }
+      assert.equal(sent.length, before + 1)
+      const letter = sent[before]!
+      const from = letter.raw.split(/\r?\n/).find((line) => /^From:/i.test(line))
+      console.log(mine ? 'Mine' : 'Team', from, letter.to)
+      assert(from?.includes(sender) && !from.includes(senders[0].address))
+      assert(letter.to.includes(bo) && letter.to.includes(kim))
+    } catch (e) { console.log((await page.innerText('body')).slice(-700)); throw e }
+    await page.unrouteAll({ behavior: 'wait' })
+    await context.close()
+  }
+} finally { await browser.close() }
