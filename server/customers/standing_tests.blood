@@ -1,0 +1,71 @@
+namespace scope
+
+/// The day so long before today, as `-3 months`.
+priv fn day_before(how: str) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT date(:today, $how)")? }
+
+/// A customer with this name, and what makes it stand where it does.
+priv fn a_customer(name: str) -> Change needs { Vault } { Change.make("company", new_id(), [to("name", name), to("customer", "current")]) }
+priv fn works_at(company: Change, name: str, state: str) -> Change needs { Vault } { Change.make("assignment", new_id(), [to("name", name), to("company", company.id), to("state", state)]) }
+priv fn billed_in(company: Change, month: str, amount: u64) -> Change needs { Vault } { Change.make("month", new_id(), [to("company", company.id), to("month", month), to("area", "boats"), to("amount", Money { amount: std.json.decode("$amount") ?? std.json.Number { text: "0" }, currency: "SEK" })]) }
+/// Noted at noon on this day, about somebody or something.
+priv fn noted_on(about: Option<Id>, body: str, day: str, more: Vec<(str, std.json.Value)> = []) -> Vec<Change> needs { Vault } {
+    let note = new_id()
+    let set: Vec<(str, std.json.Value)> = [to("body", body), to("happened", "${day}T12:00:00Z")]
+    set.append_cloned(more)
+    [Change.make("note", note, set), Change.make("about", new_id(), [to("item", note), to("target", about)])]
+}
+priv fn mailed_so(way: str, from: str) -> Vec<(str, std.json.Value)> { [to("sort", "email"), to("direction", way), to("sender", from)] }
+/// How it all stands to somebody: `name stands`, one after the other.
+priv fn stands_to(by: Actor) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (all, names) = (tried(by, "customers.standing", Nothing {})?, tried(by, "find", asking("company", r#"{"fields":["name"],"order":["name"]}"#))?)
+    let out: Vec<str> = []
+    for i in 0..(std.num.parse_u64(at(names, "rows.*.id")) ?? at(names, "rows.*.id").split("|").len()) {
+        let id = at(names, "rows.$i.id")
+        for n in 0..at(all, "customers.*.id").split("|").len() { if at(all, "customers.$n.id") == id { out.push("${at(names, "rows.$i.name")} ${at(all, "customers.$n.stands")}") } }
+    }
+    std.text.join(out, ", ")
+}
+
+test "each customer stands under the first heading that is known to be true" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (lately, long_ago, this_month) = (day_before("-3 days")?, day_before("-5 months")?, Db.ask(sql"SELECT date(:today, 'start of month')")?)
+            let all = [a_customer(name) for name in ["Asks", "Close", "Ends", "Gone", "Left", "Told", "Unheard"]]
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", all[0].id), to("email", "kim@asks.example.test")])
+            wrote(sven, all)?
+            wrote(sven, [kim.clone()])?
+            wrote(sven, [Change.make("company", new_id(), [to("name", "No customer"), to("customer", "former")])])?
+            let _ = as_scope(noted_on(kim.id, "Could you be there at weekends too?\nWe need it.", lately, mailed_so("received", "Kim@asks.example.test")))?
+            let _ = as_scope(noted_on(all[5].id, "Here are two profiles.", lately, mailed_so("sent", "sven@example.test")))?
+            wrote(sven, noted_on(all[1].id, "Lunch with Bo", lately))?
+            wrote(sven, noted_on(all[6].id, "Called", long_ago))?
+            let _ = as_scope([works_at(all[2], "Ada", "may_have_ended"), works_at(all[6], "Bea", "ongoing"), works_at(all[0], "Cia", "may_have_ended"), works_at(all[4], "Dag", "ended"), billed_in(all[4], this_month, 1_000), billed_in(all[2], this_month, 500)])?
+            assert stands_to(sven)? == "Asks our_turn, Close in_touch, Ends may_have_ended, Gone not_invoiced, Left nobody_there, Told their_turn, Unheard out_of_touch"
+            // Who said it is somebody there, or a colleague, and the first line is what was said.
+            let said = tried(sven, "customers.standing", Nothing {})?
+            for n in 0..7 {
+                if at(said, "customers.$n.stands") == "our_turn" { assert at(said, "customers.$n.heard.line") == "Could you be there at weekends too?" && at(said, "customers.$n.heard.who.kind") == "person" && at(said, "customers.$n.heard.who.name") == "Kim" }
+                if at(said, "customers.$n.stands") == "in_touch" { assert at(said, "customers.$n.heard.who.name") == "Sven" }
+                // Sums are for those who may see them.
+                assert at(said, "customers.$n.months.*") == ""
+            }
+            // An old mail of which nobody knows who wrote it says nothing of a turn, and names nobody.
+            let _ = as_scope(noted_on(all[3].id, "One invoice for each site, please", lately, [to("sort", "email")]))?
+            assert stands_to(sven)?.contains("Gone in_touch")
+        }
+    }
+}
+
+test "without invoices nothing is said of them, and who sees no notes hears of none" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let one = a_customer("Quiet")
+            wrote(sven, [one.clone()])?
+            assert stands_to(sven)? == "Quiet quiet"
+            wrote(sven, noted_on(one.id, "They want an offer", day_before("-1 day")?))?
+            assert stands_to(sven)? == "Quiet in_touch" && !std.json.encode(tried(rut, "customers.standing", Nothing {})?).contains("offer")
+        }
+    }
+}

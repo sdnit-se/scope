@@ -18,6 +18,8 @@ pub struct Trial {
     /// How often the keyboard has been given back, or an event told again, since it fell.
     pub back: u64 = 0,
     pub pushed: u64 = 0,
+    /// What was given the keyboard last, by its name.
+    pub focus: str = "",
     /// The kinds of the server with their fields, once it is asked to fit them.
     kinds: Map<str, Vec<str>> = Map.new(),
 }
@@ -54,7 +56,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             .Copy { text } => t.copied = text.clone(),
             .Keep { name, value } => t.kept.insert(name.clone(), value.clone()),
             .Go { push, .. } => { if push { t.pushed += 1 } },
-            .Focus { back, .. } => { if back { t.back += 1 } },
+            .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
             .Again { .. } => t.back += 1,
             _ => (),
         }
@@ -244,10 +246,11 @@ pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
     for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(i.to_u32()) == name { at = i.to_u32() } }
     while at != NONE {
         let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.app.drawn.nodes[at].tag is "input" | "textarea")
-        for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys") {
+        for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys" && key.len() > 1) {
             t.tells("keys", at, "", key)
             return
         } }
+        if t.app.drawn.attr(at, "popover").is_some() && !key.starts_with("Mod+") { return }
         at = t.app.drawn.nodes[at].parent
     }
 }
@@ -270,6 +273,13 @@ pub fn Trial.widens(mut t: Trial, name: str, to: u64) needs { std.test.Asserts }
     let node = t.the("widened", name)
     t.tells("widened", node, "$to", "")
 }
+/// The number in the browser of the first that has this role.
+pub fn Trial.node_of(t: Trial, role: str) -> u32 {
+    for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "role") ?? "") == role { return t.app.drawn.nodes[i].dom } }
+    0
+}
+/// Whether anything has this attribute, such as a picture its address.
+pub fn Trial.has_attr(t: Trial, name: str, value: str) -> bool { t.app.drawn.attrs.any({ one => one.name == name && one.value == value }) }
 /// Whether something was given the keyboard by this name.
 pub fn Trial.has(t: Trial, name: str) -> bool { t.app.drawn.nodes.any({ one => one.name == name }) }
 pub fn Trial.address(t: Trial) -> str { t.app.address.clone() }

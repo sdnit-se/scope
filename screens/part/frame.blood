@@ -2,10 +2,10 @@
 namespace part
 
 const BESIDE: web.Look = web.look("beside", [.Grow, .Row(.None), .Across(.Stretch), .Holds])
-const PANE: web.Look = web.look("pane", [.Grow, .Stack(.None)])
-const TOP: web.Look = web.look("top", [.Row(.S5), .High(.Bar), .Pad(.None, .Line), .Keep])
+pub const PANE: web.Look = web.look("pane", [.Grow, .Stack(.None)])
+pub const TOP: web.Look = web.look("top", [.Row(.S4), .High(.Bar), .Pad(.None, .Line), .Keep])
 const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong), .Keep])
-const FINDS: web.Look = web.look("finds", [.Row(.None), .Away, .Wide(.Menu), .Shrink])
+pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Wide(.Name), .Shrink, .Narrow([.Wide(.Whole), .Pad(.None, .Line)])])
 const PANEL: web.Look = web.look("panel", [.Wide(.Waits), .Keep, .Stack(.S5), .Pad(.S5, .S6), .Scrolls, .Edge(.Left, .Line), .Back(.Sheet), .Broad([.Wide(.Panel)]), .Narrow([.Over(.All), .Wide(.Whole)])])
 const BAR: web.Look = web.look("bar", [.Row(.S2), .Along(.Between), .Keep])
 const FACTS: web.Look = web.look("facts", [.Row(.S5), .Wrap, .Keep, .Ink(.Soft)])
@@ -27,6 +27,7 @@ pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web
         v.el("header", TOP, []) { v =>
             v.el("h1", TOP_NAME, []) { v => v.say(name) }
             v.el("span", FAINT, [.Aria("live", "polite")]) { v => v.say(t"$count") }
+            v.leaf("div", GAP, [])
             v.el("div", FINDS, []) { v => field(mut v, t"Filter", words, typed, sign: .Find) }
         }
         body(mut v)
@@ -85,17 +86,32 @@ pub fn site(a: web.Around, mut v: web.View) {
     v.el("div", SITE, [.Keys("Mod+z", web.Act { steps: [.Undo] })]) { v =>
         v.el("nav", SIDE, [.Label(t"Pages")]) { v =>
             v.el("div", BRAND, []) { v =>
-                v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "/signs.svg#scope")]) }
+                v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
                 v.el("span", ONLY_BROAD, []) { v => v.text("Scope") }
             }
-            place(mut v, a, "customers", t"Customers", .Customers)
-            place(mut v, a, "people", t"People", .People)
-            place(mut v, a, "parts", t"Parts", .Board)
-            v.leaf("div", SIDE_GAP, [])
+            let places: Vec<(str, web.Words, Sign)> = [("customers", t"Customers", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailing", t"Mailings", .Mailings)]
+            if v.builds { places.push(("parts", t"Parts", .Board)) }
+            // A phone has room for four, and the rest is behind the fifth.
+            for i in 0..places.len() { if !v.narrow || i < 4 { place(mut v, a, places[i].0, places[i].1, places[i].2) } }
             let other = if v.tongue.language == .Swedish { "en" } else { "sv" }
-            v.el("button", PLACE, [.Attr("type", "button"), .Attr("lang", other.clone()), .Press(web.Act { steps: [.Speak(other.clone())] })]) { v =>
-                sign(mut v, .Web, place: true)
-                v.text(if other == "en" { "English" } else { "Svenska" })
+            let (speaks, tongue): (web.Act, str) = (web.Act { steps: [.Speak(other.clone())] }, if other == "en" { "English" } else { "Svenska" })
+            if v.narrow {
+                let open = v.open == "places"
+                v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "$open"), .Aria("haspopup", "menu"), .Press(if open { web.nothing() } else { web.opens("places") })]) { v =>
+                    sign(mut v, .More, place: true)
+                    v.say(t"More")
+                }
+                if open {
+                    let items = [Item { words: places[i].1.clone(), sign: places[i].2, act: web.go("/${places[i].0}") } for i in 4..places.len()]
+                    items.push(Item { words: t"$tongue", sign: .Web, act: speaks.clone(), apart: true })
+                    popup(mut v, t"More", "menu", web.shuts()) { v => items_of(mut v, items, web.shuts()) }
+                }
+            } else {
+                v.leaf("div", SIDE_GAP, [])
+                v.el("button", PLACE, [.Attr("type", "button"), .Attr("lang", other.clone()), .Press(speaks.clone())]) { v =>
+                    sign(mut v, .Web, place: true)
+                    v.text(tongue)
+                }
             }
         }
         v.el("main", MAIN, []) { v =>
@@ -106,7 +122,7 @@ pub fn site(a: web.Around, mut v: web.View) {
     }
 }
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign) {
-    let here = a.page == page
+    let here = a.page == page || a.page == "*" && a.address.split("?")[0].split("/")[1] == page
     v.el("a", PLACE, [.To("/$page"), .IsIf("here", here), if here { .Aria("current", "page") } else { .None }]) { v =>
         sign(mut v, of, place: true, meets: here)
         v.say(words)
