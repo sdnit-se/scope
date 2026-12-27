@@ -144,6 +144,13 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const was = asked?.was; asked = undefined
     for (const line of lines) { const here = text_of(line); if (line.isConnected && here) says_now(line, here, was) }
   }
+  /** Whoever writes in a text that saves itself has not for a second, or leaves it or the page, and that is told. */
+  const unsaved = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
+  const rests = (here: HTMLElement) => { clearTimeout(unsaved.get(here)); unsaved.delete(here); if (here.isConnected) tell({ what: 'rest', node: number(here) }) }
+  const all_rest = () => { for (const here of [...unsaved.keys()]) rests(here) }
+  root.addEventListener('focusout', (event) => { const here = text_of(event.target as Node); if (here && unsaved.has(here) && !here.closest('[data-text]')?.contains(event.relatedTarget as Node | null)) rests(here) })
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') all_rest() })
+  addEventListener('pagehide', all_rest)
   const watching = new MutationObserver((all) => heard(all))
 
   root.addEventListener('beforeinput', (event) => {
@@ -203,7 +210,9 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   })
 
   return {
-    marked, settles,
+    marked, settles, all_rest,
+    /** `count` is another one with each change that is not saved. */
+    unsaved: (here: HTMLElement, count: string | undefined) => { clearTimeout(unsaved.get(here)); if (count) unsaved.set(here, setTimeout(() => rests(here), 1_000)); else unsaved.delete(here) },
     letters: (line: HTMLElement, all: string) => { wanted.set(line, (JSON.parse(all) as Letters[]).map(([text, looks, to, thing]) => [text, looks, to && (way(to) ?? ''), thing])); draws(line) },
     marks: (here: HTMLElement, places: string) => { marks.set(here, places) },
     copies: (here: HTMLElement, what: string) => { copies.set(here, JSON.parse(what) as string[]) },

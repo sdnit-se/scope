@@ -47,6 +47,8 @@ let spare = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
+  // Whoever goes elsewhere has written all that they will here.
+  if (what.what === 'go' || what.what === 'back' || what.key === 'Escape') written.all_rest()
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
@@ -87,6 +89,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   if (name === 'letters') { written.letters(node as HTMLElement, value ?? '[]'); return }
   if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
+  if (name === 'data-unsaved') { written.unsaved(node as HTMLElement, value); return }
   if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
   if (name === 'contenteditable') written.opens(node as HTMLElement)
   // A sign leads to its drawing in the page, and all else to an address.

@@ -1,0 +1,116 @@
+/// The text of a note that is there already, written in where it stands.
+namespace page
+
+@derive(std.Json)
+struct TextAt { open: str = "" }
+@derive(std.Json)
+struct TextPage { all: web.Asked<web.Record> = web.Asked.none() }
+impl web.Page<TextAt, str> for TextPage {
+    fn asks(mut s: Self, _at: TextAt, mut d: web.Data) { d.find(mut s.all, scope.Find { kind: "note", fields: .Some(["body", "blocks"]) }) }
+    fn on(mut _s: Self, mut _at: TextAt, _what: str, mut _d: web.Data) {}
+    fn view(s: Self, at: TextAt, mut v: web.View) {
+        if s.all.len() > 0 && at.open != "closed" { part.text_of(mut v, "note", s.all.row(0), t"Text") }
+        v.el("div", web.PLAIN, [.Role("status")]) { v => part.notices(mut v, []) }
+    }
+}
+fn a_text(body: str, kept: str = "", blocks: str = "null") -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }
+    let k: Map<str, str> = Map.new()
+    if !kept.is_empty() { k.insert("text note $K", kept.clone()) }
+    web.trial(site, "/text", [("note", in_note(body, blocks))], kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]", begins: web.Begins { kept: k })
+}
+fn in_note(body: str, blocks: str = "null") -> str { "[{\"id\":\"$K\",\"body\":${std.json.encode(body)},\"blocks\":$blocks}]" }
+/// How many times something was sent to be written, and the last of it.
+fn saves(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("\"do\":\"change\"") }).len() }
+fn last_saved(p: web.Trial) -> str { let all = p.sent.filter({ one => one.contains("\"do\":\"change\"") }); all[all.len() - 1].clone() }
+
+test "a text saves itself when one rests, says so, and says what it goes on from" {
+    let p = a_text("Called Kim")
+    p.writes("Text", " today")
+    assert p.holds("Text") == "Called Kim today" && saves(p) == 0 && p.shows("Saving ...")
+    // From the first letter on this browser has it.
+    assert (p.kept.lookup("text note $K") ?? "").contains("Called Kim t")
+    p.rests("Text")
+    assert saves(p) == 1 && last_saved(p).contains("\"set\":{\"body\":\"Called Kim today\",\"blocks\":null}") && last_saved(p).contains("\"from\":{\"body\":\"Called Kim\",\"blocks\":null}")
+    p.settles()
+    assert p.shows("Saved") && !p.shows("Saving ...") && p.kept.lookup("text note $K") == .Some("\"\"") && p.holds("Text") == "Called Kim today"
+    // Nothing more is sent for nothing.
+    p.rests("Text")
+    p.waits(5_000)
+    assert saves(p) == 1
+}
+
+test "what is written while the last of it is on its way goes after it, once, and in order" {
+    let p = a_text("a")
+    p.writes("Text", "b")
+    p.rests("Text")
+    p.writes("Text", "c")
+    p.rests("Text")
+    assert saves(p) == 1
+    p.settles()
+    assert saves(p) == 2 && last_saved(p).contains("\"body\":\"abc\"") && last_saved(p).contains("\"from\":{\"body\":\"ab\"")
+    assert p.holds("Text") == "abc" && p.shows("Saved")
+}
+
+test "a colleague in the same text loses nothing and neither does whoever writes" {
+    let p = a_text("one\n\ntwo")
+    p.writes("Text", " mine")
+    // They were first, with something else in another place of it.
+    p.has_now("note", in_note("one theirs\n\ntwo"))
+    p.refuses("Somebody has changed this.", "moved")
+    p.rests("Text")
+    p.settles()
+    assert p.holds("Text") == "one theirs\ntwo mine" && !p.shows("Somebody has changed this.")
+    p.settles()
+    assert last_saved(p).contains("\"body\":\"one theirs\\n\\ntwo mine\"") && last_saved(p).contains("\"from\":{\"body\":\"one theirs\\n\\ntwo\"") && p.shows("Saved")
+    // What comes while nothing is written is only seen.
+    let n = saves(p)
+    p.becomes("note", in_note("one theirs\n\ntwo mine\n\nthree"))
+    assert p.holds("Text") == "one theirs\ntwo mine\nthree" && saves(p) == n
+}
+
+test "without a line it waits in this browser, and is saved when the page is opened again" {
+    let p = a_text("a")
+    p.writes("Text", "b")
+    p.rests("Text")
+    p.loses()
+    p.waits(400)
+    p.loses()
+    assert p.holds("Text") == "ab" && p.shows("Saving ...")
+    let kept = p.kept.lookup("text note $K") ?? ""
+    let again = a_text("a", kept)
+    assert again.holds("Text") == "ab" && saves(again) == 1 && last_saved(again).contains("\"body\":\"ab\"") && again.shows("Saved")
+    // Somebody else has written in it since.
+    let later = a_text("a\n\nmore", kept)
+    later.settles()
+    assert later.holds("Text") == "ab\nmore" && last_saved(later).contains("\"body\":\"ab\\n\\nmore\"")
+}
+
+test "another window of the same browser shows what is written here at once, and leaves it to be saved here" {
+    let p = a_text("a")
+    p.writes("Text", "b")
+    let other = a_text("a")
+    other.happens(web.Happened { what: "kept", key: "text note $K", text: p.kept.lookup("text note $K") ?? "" })
+    assert other.holds("Text") == "ab"
+    assert saves(other) == 0
+    // It writes on there, and then it is that one's to save, with all of it.
+    other.writes("Text", "c")
+    other.rests("Text")
+    assert last_saved(other).contains("\"body\":\"abc\"") && last_saved(other).contains("\"from\":{\"body\":\"a\"")
+    // This one has saved, and the other keeps what it shows until the server says the same.
+    p.happens(web.Happened { what: "kept", key: "text note $K", text: "\"\"" })
+    assert p.holds("Text") == "ab"
+}
+
+test "what the server refuses is said, stays in this browser and goes again with the next letter" {
+    let p = a_text("a")
+    p.writes("Text", "b")
+    p.refuses("Your role may not change Notes.", "forbidden")
+    p.rests("Text")
+    p.settles()
+    assert p.shows("Your role may not change Notes.") && p.holds("Text") == "ab" && (p.kept.lookup("text note $K") ?? "").contains("ab")
+    p.writes("Text", "c")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("\"body\":\"abc\"") && !p.shows("Your role may not") && p.shows("Saved")
+}

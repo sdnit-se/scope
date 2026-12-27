@@ -29,6 +29,8 @@ pub struct Flight {
     pub back: bool = false,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// Who hears how it went, and nobody else does.
+    pub slot: u64 = 0,
 }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
@@ -49,7 +51,11 @@ pub struct Notice {
 
 /// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
-pub struct End { pub call: str, pub refusal: str }
+pub struct End {
+    pub call: str, pub refusal: str,
+    /// Who is to hear of it, and whether somebody else was first.
+    pub slot: u64 = 0, pub moved: bool = false,
+}
 
 /// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
 @derive(std.Json)
@@ -263,6 +269,15 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 }
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
+/// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not, and the key that takes back the last thing leaves
+/// them alone.
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64) {
+    let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+    let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
+    let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
+    let call = "${d.fresh()}"
+    d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", says: std.json.encode(""), turn: d.turn, slot })
+}
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
     d.wrong.retain({ one => one.id != id || one.field != field })
@@ -555,7 +570,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
     let turn = d.turn
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
-        if !f.back { d.past.push(f.id.clone()) }
+        if !f.back && f.slot == 0 { d.past.push(f.id.clone()) }
         let says = std.json.decode<str>(f.says) ?? ""
         if !says.is_empty() { d.tell(says, false, if f.back || f.stays { "" } else { f.id }) }
     } else {
@@ -569,9 +584,9 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
         d.hides(f.id)
         // There is nothing to take back then.
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        d.tell(refusal, true)
+        if f.slot == 0 { d.tell(refusal, true) }
     }
-    d.ends.push(End { call: f.id.clone(), refusal: refusal.clone() })
+    d.ends.push(End { call: f.id.clone(), refusal: refusal.clone(), slot: f.slot, moved })
     // Whoever does something sees at once what came of it.
     d.known.for_each_mut({ _ask, mut k =>
         k.old = true
