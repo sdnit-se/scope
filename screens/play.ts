@@ -79,6 +79,9 @@ const desk = async () => {
     const there = await page.evaluate(() => { const box = document.activeElement!.getBoundingClientRect(); return { row: document.activeElement!.getAttribute('aria-rowindex'), seen: box.top >= 80 && box.bottom <= innerHeight } })
     is(`the arrows walk through the rows and what is walked to is seen (${JSON.stringify(there)})`, there.row === '42' && there.seen)
     await page.keyboard.press('Enter'); await page.waitForSelector('aside')
+    await page.goBack(); await page.waitForTimeout(50); await page.keyboard.press('ArrowDown')
+    is('whoever goes back goes on along the list from where they were', (await page.evaluate(() => document.activeElement?.getAttribute('aria-rowindex'))) === '43')
+    await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter'); await page.waitForSelector('aside')
     is('Enter opens the row', /\/customers\/[0-9a-f-]{36}\?sort=city$/.test(page.url()))
     await page.keyboard.press('Escape')
   })
@@ -129,6 +132,21 @@ const record = async () => {
     await page.waitForTimeout(400)
     is(`and stands on the day that was picked (${day})`, (await page.locator('article', { hasText: `${line.slice(0, -3)}日本` }).innerText()).includes(day))
   })
+  await tells(page, 'a note that is refused while the next one is written', async () => {
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    for (const composes of engine === 'chromium' ? [false, true] : [false]) {
+      await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await page.waitForTimeout(700); await route.fulfill({ status: 400, json: { sentence: 'Not now.' } }) })
+      const refused = page.waitForResponse((answer) => answer.status() === 400)
+      await text.fill('The first'); await page.getByRole('button', { name: 'Write' }).click()
+      await text.click(); await page.keyboard.type('The ')
+      const cdp = composes ? await page.context().newCDPSession(page) : undefined
+      if (cdp) await cdp.send('Input.imeSetComposition', { text: 'sec', selectionStart: 3, selectionEnd: 3 }); else await page.keyboard.type('sec')
+      await refused; await page.waitForTimeout(400)
+      if (cdp) await cdp.send('Input.insertText', { text: 'second' }); else await page.keyboard.type('ond')
+      is(`stands before that one, and the caret stays${composes ? ', also while a word is composed' : ''}`, (await text.inputValue()) === 'The first\n\nThe second')
+      await page.unroute('**/do'); await text.fill('')
+    }
+  })
   await tells(page, 'the menus', async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Throw away' && page.url().includes('words=havsbris'))
@@ -144,6 +162,33 @@ const record = async () => {
     await reads(page, 'a company in Swedish')
   })
   await Promise.all([page.context().close(), other.context().close()])
+}
+
+/** What is half written stays with what it was written on, and nothing of it is lost. */
+const halves = async () => {
+  const page = await opens('/customers?words=granlunda'), said: string[] = []
+  page.on('request', (one) => { if (one.url().endsWith('/do')) said.push(one.postData() ?? '') })
+  await tells(page, 'half written', async () => {
+    const names = page.locator('[role=row] a'), field = page.getByLabel('Name of the company')
+    await names.nth(1).click(); await page.waitForSelector('aside'); const first = await field.inputValue()
+    await names.nth(2).click(); await page.waitForFunction((was) => document.querySelector<HTMLInputElement>('aside input')!.value !== was, first); const second = await field.inputValue()
+    await field.click(); await page.keyboard.press('End'); await page.keyboard.type(' X')
+    await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(50)
+    is(`the field takes back its own letters (${await field.inputValue()})`, (await field.inputValue()) !== `${second} X` && !said.some((one) => one.includes('"undo"')))
+    await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
+    is('a name that is half typed does not come along to another company', (await field.inputValue()) === first)
+    is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
+    await page.locator('h1').click(); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400)
+    is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
+    // The line is cut while a note is on its way.
+    const text = page.getByRole('textbox', { name: 'Write a note' })
+    await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write' }).click()
+    is('a note that is sent leaves room for the next', (await text.inputValue()) === '')
+    await page.reload().catch(() => {}); await page.unroute('**/do'); await page.reload(); await page.waitForSelector('aside')
+    is('and is there again when the page was closed before the server had it', (await text.inputValue()) === 'A long note')
+    await text.fill('')
+  })
+  await page.context().close()
 }
 
 /** A finger on an unfolded phone. */
@@ -203,7 +248,7 @@ const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
-const all = [desk, record, narrow, () => looks(false), () => looks(true)]
+const all = [desk, record, halves, narrow, () => looks(false), () => looks(true)]
 // The containers of the others draw on the processor, and for one page at a time.
 if (engine === 'chromium') await Promise.all([...all, finger].map((one) => one())); else for (const one of all) await one()
 await browser.close()

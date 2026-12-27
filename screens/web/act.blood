@@ -21,8 +21,11 @@ pub enum Step {
     Open { what: str, text: str },
     /// Into the clipboard.
     Copy(str),
-    /// Takes back what was done last.
-    Undo,
+    /// Takes back what was saved last, or what this call saved.
+    Undo, TakeBack(str),
+    /// What stands in this slot goes with what has just been said, and `empty` stands there instead. It is lent and not given: it is there again when the server says no, and until it has said
+    /// yes this browser keeps it.
+    Sends { slot: u64, empty: str, along: bool },
     /// `en` or `sv`, from now on in this browser.
     Speak(str),
 }
@@ -37,6 +40,7 @@ pub fn shuts() -> Act { opens("") }
 pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
 /// The value is `TYPED` until `with_value` says which.
 pub fn writes(kind: str, id: str, field: str, from: str) -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone() }] } }
+pub fn takes_back(call: str) -> Act { Act { steps: [.TakeBack(call.clone())] } }
 pub fn nothing() -> Act { Act {} }
 pub fn Act.and(move a: Act, move b: Act) -> Act {
     a.steps.append_move(move b.steps)
@@ -77,8 +81,18 @@ pub fn encoded(text: str) -> str {
 }
 
 /// A state that a part has to itself, such as whether it is open. It lasts for as long as the part is drawn.
-pub struct Own<T> { pub now: T, pub slot: u64 }
+pub struct Own<T> {
+    pub now: T, pub slot: u64,
+    /// Why what was sent from it stands here again.
+    pub sorry: str = "",
+}
 pub fn Own.set<T: std.Json>(o: Own<T>, value: T) -> Act { Act { steps: [.Own { slot: o.slot, value: std.json.encode(value) }] } }
+
+/// Sends what somebody has written, such as a note: `sends(draft, "", say(Msg.Write { text: draft.now }))`. The field is empty at once, and nothing is lost before the server has it. What
+/// goes along with it, such as a day that was picked, is a state from `v.along` and is said around it with `sends_along`, so that all of it comes back together. The text is a `kept` one, since
+/// the answer may come when the part is gone.
+pub fn sends(draft: Own<str>, empty: str, move act: Act) -> Act { act.and(Act { steps: [.Sends { slot: draft.slot, empty: std.json.encode(empty), along: false }] }) }
+pub fn sends_along<T: std.Json>(one: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { slot: one.slot, empty: std.json.encode(empty), along: true }] }) }
 
 /// A part whose own state is more than something that is set, such as columns that are moved, says what comes of each thing. It asks for its state with `v.part`.
 pub trait On<M> { fn on(mut s: Self, what: M); }

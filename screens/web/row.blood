@@ -54,19 +54,21 @@ pub fn name_of(to: Option<Link>) -> str { if to is .Some(one) { or_empty(one.nam
 pub fn or_empty(text: Option<str>) -> str { if text is .Some(it) { it.clone() } else { "" } }
 
 /// The answer to one question, which stays true by itself. A page keeps it in its state and says in `asks` what is asked.
+///
+/// Its rows are not to be had without a word on what is shown while there are none: `part.each` and `part.table` ask for that. When the question is about another thing, they go at once.
 pub struct Asked<T> {
-    pub rows: Vec<T>,
-    /// No answer has come yet.
-    pub waits: bool,
-    /// Why there is none, in English.
-    pub sorry: str,
+    priv rows: Vec<T>,
+    priv waits: bool,
+    priv sorry: str,
     priv ask: str,
+    /// The records that the question is about.
+    priv about: str,
     priv version: u64,
     priv turn: u64,
     /// The last change of ours that is in the rows and not yet in the answer.
     priv touched: u64,
 }
-pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", ask: "", version: 0, turn: 0, touched: 0 } }
+pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", ask: "", about: "", version: 0, turn: 0, touched: 0 } }
 /// It is not kept with the state, since the answers themselves are.
 impl<T> std.Json for Asked<T> {
     fn to_json(x: Self, mut out: [u8], mut at: u64) {
@@ -80,6 +82,12 @@ impl<T> std.Json for Asked<T> {
     }
     fn absent() -> Self fails { std.json.Bad } { Asked.none() }
 }
+pub fn Asked.key<T: Row>(a: Asked<T>, i: u64) -> str { Row.key(a.rows[i]) }
+/// How it stands with an answer.
+pub enum State { Waits, Sorry(str), Here }
+pub fn Asked.state<T>(a: Asked<T>) -> State { if !a.rows.is_empty() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else if a.waits { .Waits } else { .Here } }
+pub fn Asked.len<T>(a: Asked<T>) -> u64 { a.rows.len() }
+pub fn Asked.row<T>(a: Asked<T>, i: u64) -> view T { a.rows[i] }
 /// Another number when the rows are others, for what is worked out from them.
 pub fn Asked.stamp<T>(a: Asked<T>) -> u64 { a.version * 1_000_000 + a.touched }
 /// The row with this id, given as it is or as an address has it.
