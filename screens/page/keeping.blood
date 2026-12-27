@@ -1,0 +1,79 @@
+/// What is kept apart: how long an application stays and what holds it, confidential notes, and erasing for good.
+namespace page
+
+@derive(std.Json, web.Row)
+pub struct Held { pub id: scope.Id, pub why: Option<str>, pub made_by: Option<web.Link>, pub made_at: Option<str> }
+
+const HELD_BY: web.Look = web.look("held-by", [.Ink(.Soft), .Type(.Small)])
+const HOLD: web.Look = web.look("hold", [.Row(.S4), .Keep, .Back(.Point), .Round(.Corner), .Pad(.S4, .S4), .Wrap])
+fn keeping(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+    let .Some(f) = part.field_of(v, k.name, "keeping") else { return }
+    v.el("section", SECTION, [.Key("keeping"), .Label(t"How long it is kept")]) { v =>
+        v.el("div", SECTION_TOP, []) { v =>
+            v.el("h2", web.PLAIN, []) { v => v.say(t"How long it is kept") }
+            v.leaf("span", part.GAP, [])
+            if s.holds.len() == 0 && v.kind("hold") is .Some(holds) && holds.may.contains("make") {
+                part.actions(mut v, "hold", [part.Item { words: t"Hold it", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("why", "Why", .Text) }, now: "null", writes: one(.Hold { why: web.TYPED }) } }], true)
+            }
+        }
+        if r.field("keeping") != "null" { part.shows(mut v, f, r.field("keeping")) }
+        // What came from an older system says nothing of when it was closed, until somebody has seen to it.
+        if r.field("keeping") == "\"check\"" && r.field("confirmed_at") == "null" && v.kind("sealed").is_some() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Every change is there", one(.Confirm), sign: .Done) } }
+        for i in 0..s.holds.len() {
+            let it = s.holds.row(i).to_owned()
+            v.el("div", HOLD, [.Key("${it.id}")]) { v =>
+                part.sign(mut v, .Lock)
+                v.el("div", TWO_LINES, []) { v =>
+                    v.el("span", part.STRONG, []) { v => v.text(web.or_empty(it.why)) }
+                    v.el("span", HELD_BY, []) { v =>
+                        let who = web.name_of(it.made_by)
+                        if web.moment(web.or_empty(it.made_at)) is .Some(when) { v.say(t"Held by $who since $when") }
+                    }
+                }
+                if v.kind("hold") is .Some(holds) && holds.may.contains("trash") { part.button(mut v, t"Let it go", one(.LetGo { hold: it.id })) }
+            }
+        }
+    }
+}
+
+/// Asks once more before something goes for good.
+fn erases(mut v: web.View, what: str, sure: web.Words, act: web.Act) {
+    v.el("div", part.AROUND, [.Key("erases $what")]) { v =>
+        let open = v.open == what
+        part.button(mut v, t"Erase", if open { web.shuts() } else { web.opens(what) }, sign: .Trash, wrong: true, opens: .Some(open))
+        if open { part.popup(mut v, t"Erase", "dialog", web.shuts()) { v => v.el("div", part.PAGE_OF, []) { v =>
+            v.el("p", web.PLAIN, []) { v => v.say(sure) }
+            part.bar(mut v) { v =>
+                part.button(mut v, t"Keep it", web.shuts())
+                part.button(mut v, t"Erase for good", act.clone().and(web.shuts()), kind: .Main)
+            }
+        } } }
+    }
+}
+
+/// They stand apart from all else that has happened, so that nobody takes one for a note that everybody reads.
+fn confidential(mut v: web.View, s: Open) {
+    let .Some(all) = s.sealed.now else { return }
+    if all.notes.is_empty() { return }
+    v.el("section", SECTION, [.Key("sealed"), .Label(t"Confidential notes")]) { v =>
+        v.el("div", SECTION_TOP, []) { v =>
+            part.sign(mut v, .Lock)
+            v.el("h2", web.PLAIN, []) { v => v.say(t"Confidential notes") }
+            v.el("span", HELD_BY, []) { v => v.say(t"Only you who may read them see that they are here") }
+        }
+        for one in all.notes { v.el("article", HOLD, [.Key("${one.id}")]) { v =>
+            v.el("div", TWO_LINES, []) { v =>
+                v.el("span", HELD_BY, []) { v =>
+                    let who = web.or_empty(one.by)
+                    if web.moment(if one.written is .Some(it) { it } else { one.made_at }) is .Some(when) { v.say(t"$who, $when") }
+                }
+                let read = part.read_text("", one.text, true)
+                if !read.title.is_empty() { v.el("p", part.PROSE, []) { v => v.text(read.title) } }
+                part.written_text(mut v, read.lines)
+            }
+            erases(mut v, "erase ${one.id}", t"This note goes for good, and nobody can bring it back.", says_here(.EraseNote { note: one.id }))
+        } }
+    }
+}
+/// Where `one` is something else.
+fn says_here(said: OpenSaid) -> web.Act { one(said) }
