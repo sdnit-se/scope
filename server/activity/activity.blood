@@ -33,7 +33,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("about", "Relations", .Links, formula: scope.linking_by("about", "item", "target"), reads: "about.item about.target")
     b.field("origin", "HubSpot ID", .Text, program: true)
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
-
+    b.field("said", "Said by somebody", .Flag, formula: by_somebody("t"), reads: "sort origin", says: "No for what the system before this one logged of its own changes and kept as notes. Nobody wrote those.")
 
     b.reads("timeline", "What has happened with a record: who, when, from what to what, and what was linked to it and taken off.", timeline)?
 
@@ -46,6 +46,11 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.rule("a-note-is-called-by-its-title-or-its-first-line", ["note"], ["heading", "body"], titled, checks: true, keeps: true)?
     b.rule("the-editor-starts-from-the-text", ["note", "task"], ["body"], written_as_text)?
 }
+
+/// Whether somebody said it, in SQL over a row of `note`. The system before this one logged its own changes as notes ("… history", "Updated in … after the first …"), and the import took them
+/// along: 4,200 of the first company's 6,500. All of those have an `origin` and no `sort`, and whatever somebody wrote has a sort or no origin. So they are told of as changes, and are never
+/// the last that was heard of anybody.
+pub fn by_somebody(note: str) -> str { "($note.sort IS NOT NULL OR $note.origin IS NULL)" }
 
 /// What somebody wrote, or else the first line. A mail is kept as `Email: ` and its subject, and is called by the subject alone, since it says
 /// beside it that it is a mail. One that never left says so first, in the language of those who work here.
@@ -89,13 +94,20 @@ priv fn without_marks(line: str) -> str {
         while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
         if digits > 0 && digits + 1 < rest.len() && rest.byte(digits) is '.' | ')' && rest.byte(digits + 1) == ' ' { rest = rest[digits + 1..].clone() }
     }
-    let (out, at): (str, u64) = ("", 0)
+    let (out, at, slants): (str, u64, bool) = ("", 0, false)
     while at < rest.len() {
         let c = rest.byte(at)
         // An escaped mark is the mark itself.
-        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!>|~-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
-        if rest[at..].starts_with("**") || rest[at..].starts_with("__") { at += 2; continue }
+        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!<>|~&-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
+        if rest[at..].starts_with("**") || rest[at..].starts_with("__") || rest[at..].starts_with("~~") { at += 2; continue }
+        // Around words it slants them, and within one, as in `the_name`, it is a letter.
+        if c == '_' && (if slants { ends_word(rest, at) } else { (at == 0 || !in_word(rest.byte(at - 1))) && slants_from(rest, at) }) { slants = !slants; at += 1; continue }
         if c == '`' { at += 1; continue }
+        // A line under words has no sign of its own.
+        if rest[at..].starts_with("<u>") { at += 3; continue }
+        if rest[at..].starts_with("</u>") { at += 4; continue }
+        // Whom or what somebody has named stands there by that name.
+        if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) { let said = rest[at + 9..end].clone().splitn(":", 3); if said.len() == 3 { out.push(said[2]); at = end + 2; continue } }
         let open = if c == '!' && rest[at..].starts_with("![") { at + 1 } else { at }
         if rest.byte(open) == '[' && (try rest.find_from("](", open)).ok() is .Some(close) && (try rest.find_from(")", close)).ok() is .Some(end) && !rest[open + 1..close].contains("]") { out.push(rest[open + 1..close]); at = end + 1; continue }
         let next = at + 1
@@ -104,6 +116,16 @@ priv fn without_marks(line: str) -> str {
         at = next
     }
     out
+}
+
+priv fn in_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
+priv fn ends_word(text: str, at: u64) -> bool { at > 0 && !(text.byte(at - 1) is ' ' | '\\') && (at + 1 == text.len() || !in_word(text.byte(at + 1))) }
+
+/// Whether another one ends what this one begins.
+priv fn slants_from(text: str, at: u64) -> bool {
+    if at + 1 < text.len() && text.byte(at + 1) == ' ' { return false }
+    for i in at + 2..text.len() { if text.byte(i) == '_' && ends_word(text, i) { return true } }
+    false
 }
 
 /// When what a link leads to happened, or nothing: a note when it was, or else when it was written, and a task when it was done. A mail that

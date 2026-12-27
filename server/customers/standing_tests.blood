@@ -70,6 +70,62 @@ test "without invoices nothing is said of them, and who sees no notes hears of n
     }
 }
 
+test "what a system logged by itself is not the last that was heard of anybody" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (yesterday, long_ago) = (day_before("-1 day")?, day_before("-5 months")?)
+            let (one, below) = (a_customer("Logged"), new_id())
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", one.id)])
+            wrote(sven, [one.clone(), kim.clone(), Change.make("company", below, [to("name", "Logged below"), to("parent", one.id)])])?
+            wrote(sven, noted_on(kim.id, "Lunch with Kim", long_ago))?
+            let _ = as_scope([works_at(one, "Bea", "ongoing")])?
+            let _ = as_scope(noted_on(kim.id, "Kim history", yesterday, [to("origin", "7")]))?
+            assert stands_to(sven)? == "Logged out_of_touch"
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "Lunch with Kim"
+            // The day that the old screens go by is as it was, and beside it stands the one of what somebody said.
+            let ask = asking("company", r#"{"fields":["latest","last_said"],"order":["name"]}"#)
+            assert at(tried(sven, "find", ask)?, "rows.0.latest").starts_with(yesterday) && at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(long_ago)
+            assert at(tried(sven, "find", asking("person", r#"{"fields":["last_said"]}"#))?, "rows.0.last_said").starts_with(long_ago)
+            // What is said at a company below counts for the one above it.
+            wrote(sven, noted_on(.Some(below), "They want more", yesterday))?
+            assert at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(yesterday)
+        }
+    }
+}
+
+test "a company that is there already begins with the same days that the rule keeps from then on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let one = a_customer("Boats")
+            let people = [Change.make("person", new_id(), [to("given", name), to("company", one.id)]) for name in ["Kim", "Bo", "Cia"]]
+            let deal = Change.make("deal", new_id(), [to("name", "Two people"), to("company", one.id), to("sort", "recruitment")])
+            let task = new_id()
+            wrote(sven, [one.clone()])?
+            wrote(sven, people)?
+            wrote(sven, [deal.clone(), Change.make("task", task, [to("title", "Call"), to("state", "done")])])?
+            wrote(sven, [Change.make("about", new_id(), [to("item", task), to("target", one.id)])])?
+            wrote(sven, noted_on(one.id, "Said", day_before("-9 days")?))?
+            wrote(sven, noted_on(people[0].id, "To come", day_before("+9 days")?))?
+            wrote(sven, noted_on(people[1].id, "About work here", day_before("-3 days")?))?
+            wrote(sven, noted_on(deal.id, "About the two", day_before("-2 days")?))?
+            let _ = as_scope(noted_on(one.id, "Boats history", day_before("-1 day")?, [to("origin", "7")]))?
+            let gone = noted_on(people[2].id, "Thrown away", day_before("-4 days")?)
+            wrote(sven, gone)?
+            wrote(sven, [Change { kind: "note", id: gone[0].id, trash: .Some(true) }])?
+            // Bo becomes a candidate, and what was written with them concerns the company no more.
+            wrote(rut, [Change.to("person", people[1].id ?? new_id(), [to("candidate", "hot_lead")])])?
+            let all = "SELECT group_concat(concat_ws(' ', id, at, again, candidate), '\n') FROM (SELECT * FROM last_said WHERE at IS NOT NULL OR again IS NOT NULL ORDER BY id)"
+            let kept = Db.ask(sql.frag(all))?
+            assert kept.split("\n").len() >= 4 && !kept.contains(day_before("-4 days")?)
+            let _ = Db.ask(sql"DELETE FROM last_said")?
+            let _ = Db.ask(sql.frag("INSERT INTO last_said ${scope.customers.LAST_SAID.split("INSERT INTO last_said ")[1].replace(";", "")}"))?
+            assert Db.ask(sql.frag(all))? == kept
+        }
+    }
+}
+
 test "the last day that somebody writes says who ends soon, who has left, and never more than the books bear out" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -89,4 +145,46 @@ test "the last day that somebody writes says who ends soon, who has left, and ne
             assert at(said, "customers.*.placed.*.until").contains(soon)
         }
     }
+}
+
+test "nobody is told where we stand by what they could not see for themselves, whatever their role" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (lately, this_month) = (day_before("-3 days")?, Db.ask(sql"SELECT date(:today, 'start of month')")?)
+            let all = [a_customer(name) for name in ["Asks", "Close", "Ends", "Gone", "Left", "Runs out", "Told", "Unheard"]]
+            wrote(sven, all)?
+            let _ = as_scope(noted_on(all[0].id, "Could you come?", lately, mailed_so("received", "a@example.test")))?
+            let _ = as_scope(noted_on(all[6].id, "Two profiles", lately, mailed_so("sent", "sven@example.test")))?
+            wrote(sven, noted_on(all[1].id, "Lunch", lately))?
+            let ends = works_at(all[5], "Cia", "ongoing")
+            let _ = as_scope([works_at(all[2], "Ada", "may_have_ended"), works_at(all[7], "Bea", "ongoing"), ends.clone(), billed_in(all[4], this_month, 1_000)])?
+            let _ = as_scope([Change.to("assignment", ends.id ?? new_id(), [to("until", day_before("+20 days")?)])])?
+            assert stands_to(sven)? == "Asks our_turn, Close in_touch, Ends may_have_ended, Gone not_invoiced, Left nobody_there, Runs out ending, Told their_turn, Unheard out_of_touch"
+            let roles: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM role WHERE NOT coalesce(program, 0)")?)?
+            assert roles.len() >= 3
+            for i in 0..roles.len() { could_see_it(hired("Of$i", [roles[i].clone()])?, roles[i])? }
+            // And a seller who sees not what is invoiced, and then not who works there either.
+            for (kind, all) in [("month", "Asks our_turn, Close in_touch, Ends out_of_touch, Gone quiet, Left quiet, Runs out ending, Told their_turn, Unheard out_of_touch"), ("assignment", "Asks our_turn, Close in_touch, Ends quiet, Gone quiet, Left quiet, Runs out quiet, Told their_turn, Unheard quiet")] {
+                let _ = as_scope([Change.to("rights", id_of("rights:seller.$kind"), [to("may", worded_list(""))])])?
+                could_see_it(sven, "a seller without $kind")?
+                assert stands_to(sven)? == all
+            }
+        }
+    }
+}
+/// What each heading says that whoever reads it would have to see.
+priv const RESTS_ON: Vec<(str, str)> = [("our_turn", "note"), ("may_have_ended", "note assignment month"), ("ending", "note assignment"), ("their_turn", "note"), ("out_of_touch", "note assignment"), ("in_touch", "note"), ("nobody_there", "note assignment month"), ("not_invoiced", "note month"), ("quiet", "note")]
+priv fn could_see_it(by: Actor, whose: str) needs { Db, Vault, Outside, std.test.Asserts } fails { Refusal } {
+    let kinds = "|${at(tried(by, "kinds", Nothing {})?, "kinds.*.name")}|"
+    if !kinds.contains("|company|") { return }
+    let said = tried(by, "customers.standing", Nothing {})?
+    for n in 0..8 {
+        let stands = at(said, "customers.$n.stands")
+        for (heading, rests) in RESTS_ON { if heading == stands { for kind in rests.split(" ") { std.test.assert_msg(kinds.contains("|$kind|"), "$whose is told $stands and sees no $kind") } } }
+        // Who sees notes is told something of everybody, and who sees none nothing at all.
+        std.test.assert_msg(stands.is_empty() != kinds.contains("|note|"), "$whose is told \"$stands\"")
+    }
+    if !kinds.contains("|month|") { assert !std.json.encode(said).contains("\"may_have_ended\":true") }
+    if !kinds.contains("|note|") { assert !std.json.encode(said).contains("heard") }
 }

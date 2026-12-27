@@ -1,0 +1,209 @@
+#!/usr/bin/env bun
+// Writes in the text of a note as people do, in one engine, and says what did not go as it should: `./start company -- screens/writing.ts`, some fifteen seconds. `BROWSER=webkit@1.60.0` before it is
+// Safari 26.4 and `firefox@1.54.2` Firefox 140.
+import { mkdirSync } from 'node:fs'
+import { at, colleague, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
+
+const bad: string[] = []
+let good = 0
+const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
+mkdirSync(pictures, { recursive: true })
+ends_by(engine === 'chromium' ? 55 : 170, () => `${good} held\n${bad.join('\n')}`)
+const browser = await starts()
+
+/** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
+const opens = async (nth: number, how: How = {}) => {
+  const mine = await colleague(browser, how), page = await mine.newPage()
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
+  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
+  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 4 + nth).click()
+  await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
+  return page
+}
+/** A colleague writes another city, and that has come here. */
+const changed = async (page: Page, nth: number) => {
+  const other = await opens(nth, { as: 'colleague' }), name = `Trial ${Date.now() % 100_000}`
+  await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
+  await page.waitForFunction((name) => document.body.innerText.includes(name), name); await other.context().close()
+}
+const text = (page: Page) => page.getByRole('textbox', { name: 'Write a note' })
+/** The lines as they stand there, and `|` where the caret is, or where what is marked begins and ends. */
+const now = (page: Page) => page.evaluate(() => {
+  const it = getSelection()!, all = [...document.querySelectorAll<HTMLElement>('[contenteditable=true] [data-line]')]
+  const at = (line: HTMLElement, node: Node, offset: number) => { if (!line.contains(node)) return -1; const range = document.createRange(); range.setStart(line, 0); range.setEnd(node, offset); return range.toString().length }
+  return all.map((line) => { let said = line.textContent!; for (const n of [...new Set([at(line, it.anchorNode!, it.anchorOffset), at(line, it.focusNode!, it.focusOffset)])].sort((a, b) => b - a)) if (n >= 0) said = `${said.slice(0, n)}|${said.slice(n)}`; return said })
+})
+/** What Blood holds of it. Both have to be the same after everything. */
+const held = (page: Page) => page.evaluate(() => {
+  const state = (globalThis as any).scope.state(), one = state.slots.map((s: any) => s.slot.value).filter((s: string) => s.startsWith('{"lines"')).map((s: string) => JSON.parse(s)).at(-1)
+  return one.lines.map((l: any) => { let said = (l.runs ?? []).map((r: any) => r.text).join(''); for (const n of [...new Set([one.marked.from, one.marked.to].filter((p: any) => p.line === l.id).map((p: any) => p.at))].sort((a: any, b: any) => b - a) as number[]) said = `${said.slice(0, n)}|${said.slice(n)}`; return said })
+})
+const reads = async (page: Page, what: string, wants: string[]) => { await page.waitForTimeout(40); is(what, await now(page), wants); is(`${what}, in Blood`, await held(page), wants) }
+const tells = async (what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`) } }
+const empties = async (page: Page) => { await text(page).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace') }
+
+const plain = async () => {
+  const page = await opens(0), keys = page.keyboard
+  await tells('plain writing', async () => {
+    await text(page).click(); await reads(page, 'a press gives the keyboard to it', ['|'])
+    await keys.type('Called Åsa'); await reads(page, 'letters', ['Called Åsa|'])
+    for (let i = 0; i < 4; i++) await keys.press('ArrowLeft')
+    await keys.type(' x'); await reads(page, 'letters in the middle', ['Called x| Åsa'])
+    await keys.press('Backspace'); await keys.press('Backspace'); await reads(page, 'and taken away', ['Called| Åsa'])
+    await keys.press('End'); await keys.press('Enter'); await reads(page, 'Enter', ['Called Åsa', '|'])
+    await keys.type('two'); await keys.press('Enter'); await keys.type('three'); await reads(page, 'more lines', ['Called Åsa', 'two', 'three|'])
+    await keys.press('Home'); await keys.press('Backspace'); await reads(page, 'the line before', ['Called Åsa', 'two|three'])
+    await keys.press('Enter'); await keys.press('ArrowUp'); await keys.press('End'); await keys.press('Delete'); await reads(page, 'and the line after', ['Called Åsa', 'two|three'])
+    await keys.press('Shift+Enter'); await reads(page, 'a break in a line', ['Called Åsa', 'two\n|three'])
+    await keys.press('ControlOrMeta+z'); await reads(page, 'taken back', ['Called Åsa', 'two|three'])
+    await keys.press('ControlOrMeta+Shift+z'); await reads(page, 'and done again', ['Called Åsa', 'two\n|three'])
+    await keys.press('ControlOrMeta+a'); await keys.type('y'); await reads(page, 'all of it marked and written over', ['y|'])
+    await keys.press('Backspace'); await reads(page, 'nothing is left', ['|'])
+    await keys.type('🙂🇸🇪å'); await keys.press('Backspace'); await keys.press('Backspace'); await reads(page, 'a flag is one letter', ['🙂|'])
+    await empties(page); await keys.type('one word'); await keys.press('ControlOrMeta+Backspace'); await reads(page, 'a word', ['one |'])
+  })
+  await tells('one step back', async () => {
+    await empties(page); await keys.type('abcd'); await keys.press('ArrowLeft'); await keys.press('ArrowLeft'); await page.waitForTimeout(1_000)
+    await keys.type('XY'); await keys.press('ControlOrMeta+z'); await reads(page, 'takes back what was typed in one go, and the caret stands where it did', ['ab|cd'])
+    await keys.type('Z'); await reads(page, 'so that one writes on there', ['abZ|cd'])
+  })
+  await tells('a caret that never jumps', async () => {
+    await empties(page); await keys.type('abcdefgh'); for (let i = 0; i < 4; i++) await keys.press('ArrowLeft')
+    // As quick as a machine can, with answers from the server among them.
+    for (const one of 'UVWXYZ') await keys.press(one)
+    await reads(page, 'in the middle of a word, quickly', ['abcdUVWXYZ|efgh'])
+    await changed(page, 0)
+    await reads(page, 'when a colleague changes the company', ['abcdUVWXYZ|efgh'])
+    await keys.type('1'); await reads(page, 'and on it goes', ['abcdUVWXYZ1|efgh'])
+    await text(page).locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await keys.type('2'); await reads(page, 'where one presses', ['2|abcdUVWXYZ1efgh'])
+  })
+  await tells('back where one was', async () => {
+    const button = (name: string) => page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name, exact: true })
+    const shut = () => page.waitForFunction(() => !document.querySelector('[popover]:popover-open'))
+    // What the browser closes itself, as at Android's way back, gives the keyboard to the text and says so only later.
+    const native = () => page.evaluate(() => { for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open')) one.hidePopover() })
+    const ways: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => button('Text style').click(), () => keys.press('Escape')], ['where a link leads', () => button('Link').click(), () => keys.press('Escape')],
+      ['a menu that the browser closes', () => button('Text style').click(), native], ['a link that the browser closes', () => button('Link').click(), native],
+    ]
+    for (const [what, opens, closes] of ways) {
+      await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
+      await opens(); await page.waitForSelector('[popover]:popover-open'); await closes(); await shut(); await page.waitForTimeout(60)
+      is(`${what} gives the keyboard back`, await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable), 'true')
+      await keys.type('and '); await reads(page, `after ${what} one writes on where one was`, ['before and |after'])
+    }
+    await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
+    await keys.press('Shift+Tab'); await page.waitForTimeout(60); await text(page).evaluate((it) => (it as HTMLElement).focus()); await keys.type('and '); await reads(page, 'and when the keyboard comes back to it', ['before and |after'])
+    await keys.press('Shift+Tab'); await text(page).fill('all of it'); await reads(page, 'but what is marked at once when it gets the keyboard is written over', ['all of it|'])
+  })
+  await tells('keeping and sending', async () => {
+    await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
+    is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), ['first', 'second'])
+    await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
+    is('it is empty once it is sent', (await now(page)).map((one) => one.replace('|', '')), [''])
+    is('and stands below', (await page.locator('aside article').first().innerText()).includes('second!'))
+    await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction(() => !document.querySelector('aside article')?.textContent?.includes('second!')); good++
+  })
+  await page.context().close()
+}
+
+/** A word that is put together: には for Japanese, or any word on a phone. Only Chromium lets a script do that as an IME does. In the others the browser's own steps are done by hand. */
+const composed = async () => {
+  const page = await opens(1), keys = page.keyboard
+  const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : undefined
+  const puts = async (word: string) => {
+    if (cdp) { await cdp.send('Input.imeSetComposition', { text: word, selectionStart: word.length, selectionEnd: word.length }); return }
+    await page.evaluate((word) => {
+      const it = getSelection()!, here = document.activeElement!, state = globalThis as any
+      if (!state.node) {
+        here.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
+        if (!it.isCollapsed) it.deleteFromDocument()
+        let node = it.focusNode!
+        if (!(node instanceof Text)) { const made = document.createTextNode(''); node.insertBefore(made, node.childNodes[it.focusOffset] ?? null); node = made }
+        state.node = node; state.from = it.focusNode === node ? it.focusOffset : 0; state.long = 0
+      }
+      here.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertCompositionText', data: word, isComposing: true }))
+      state.node.replaceData(state.from, state.long, word); state.long = word.length; it.collapse(state.node, state.from + word.length)
+      here.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: word, isComposing: true }))
+    }, word)
+  }
+  const ends = async (word: string) => {
+    if (cdp) { await cdp.send('Input.insertText', { text: word }); return }
+    await puts(word); await page.evaluate((word) => { delete (globalThis as any).node; document.activeElement!.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: word })) }, word)
+  }
+  await tells('a word that is composed', async () => {
+    await text(page).click(); await puts('に'); await puts('にほ'); is('stands there while it is put together', (await now(page)).join().replace('|', ''), 'にほ')
+    await ends('日本'); await reads(page, 'in an empty text', ['日本|'])
+    await keys.type(' a b'); for (let i = 0; i < 2; i++) await keys.press('ArrowLeft')
+    await puts('ご'); await ends('語'); await reads(page, 'in the middle of a line', ['日本 a語| b'])
+    // A phone puts every word together, and Enter ends it.
+    await empties(page); for (const one of ['H', 'He', 'Hej']) await puts(one)
+    await ends('Hej'); await keys.press('Enter'); for (const one of ['d', 'du']) await puts(one)
+    await ends('du'); await reads(page, 'word by word as on a phone', ['Hej', 'du|'])
+    await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Enter'); await keys.type('three')
+    await keys.press('Shift+ArrowUp'); await keys.press('Shift+ArrowUp'); if (cdp) { await puts('x'); await ends('x') } else { await keys.type('x') }
+    is('over what is marked across lines', (await now(page)).length < 3 && (await now(page)).join('').includes('x|'))
+    is('and Blood holds the same', await held(page), await now(page))
+  })
+  await tells('a colleague while a word is composed', async () => {
+    await empties(page); await keys.type('ab'); await keys.press('ArrowLeft'); await puts('に')
+    await page.evaluate(() => { (globalThis as any).mine = document.querySelector('[contenteditable=true] [data-line]')!.firstChild })
+    await changed(page, 1)
+    is('nothing of the line is touched', await page.evaluate(() => (globalThis as any).mine.isConnected && document.querySelector('[contenteditable=true] [data-line]')!.firstChild === (globalThis as any).mine))
+    await ends('日'); await reads(page, 'and it ends where it was', ['a日|b'])
+  })
+  await page.context().close()
+}
+
+/** Lists, marks and links: by what one types, by a key and by a button, with the keyboard in the text all the while. */
+const tools = async () => {
+  const page = await opens(3), keys = page.keyboard, looks = () => page.evaluate(() => document.querySelector('[contenteditable=true]')!.innerHTML.replace(/ (class|data-[a-z]+|type|style|contenteditable|role|aria-[a-z]+)="[^"]*"/g, '').replace(/<svg.*?<\/svg>|<br>/g, ''))
+  const has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
+  await tells('what one types makes something of a line', async () => {
+    await text(page).click(); await keys.type('# Head'); await keys.press('Enter'); await keys.type('- one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Tab'); await keys.press('Enter'); await keys.press('Enter'); await keys.press('Enter'); await keys.type('and **bold** too')
+    is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
+    is('and Blood holds the same', await held(page), await now(page))
+  })
+  await tells('marks', async () => {
+    await empties(page); await keys.type('a word here'); await page.evaluate(() => { const node = document.querySelector('[contenteditable=true] [data-line]')!.firstChild!; getSelection()!.setBaseAndExtent(node, 2, node, 6) }); await page.waitForTimeout(40)
+    await keys.press('ControlOrMeta+b'); await page.waitForTimeout(40); is('Ctrl and B make bold what is marked, and nothing goes', await looks(), '<p>a <span>word</span> here</p>')
+    await press('Italic'); is('a button does so too, and the keyboard stays in the text', [await looks(), await has()], ['<p>a <span>word</span> here</p>', 'true'])
+    is('and what is marked stays marked', await now(page), ['a |word| here'])
+    is('the button says that it is on', await page.getByRole('button', { name: 'Italic', exact: true }).getAttribute('aria-pressed'), 'true')
+    await press('Link'); await page.getByRole('textbox', { name: 'Where it leads' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
+    is('a link gets its address, and one is back in the text', [await has(), await now(page), (await page.evaluate(() => (globalThis as any).scope.state().slots.map((s: any) => s.slot.value).join(' '))).includes('https://boats.example')], ['true', ['a |word| here'], true])
+    await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
+  })
+  await tells('what a line is', async () => {
+    await press('Text style'); await page.getByRole('menuitemradio', { name: 'Quote' }).click(); await page.waitForTimeout(80)
+    is('is picked from a menu, and one goes on writing', [(await looks()).startsWith('<blockquote><p>a '), await has()], [true, 'true'])
+    await press('To-do list'); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and that is taken back too', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'false')
+    await page.screenshot({ path: `${pictures}/writer-tools.png` })
+  })
+  await page.context().close()
+}
+
+/** Pasting, and what a spelling checker or a phone puts in the place of a word. */
+const others = async () => {
+  const page = await opens(2, { width: 950, touch: true }), keys = page.keyboard
+  await tells('a finger', async () => {
+    await text(page).tap(); await keys.type('Ring Kim'); await reads(page, 'a tap and letters', ['Ring Kim|'])
+    await page.evaluate(() => { const line = document.querySelector('[contenteditable=true] [data-line]')!, it = getSelection()!; it.setBaseAndExtent(line.firstChild!, 5, line.firstChild!, 8) }); await page.waitForTimeout(40)
+    // As a phone does it when one takes another word than the one that was typed.
+    await page.evaluate(() => { document.execCommand('insertText', false, 'Kimberly') }); await reads(page, 'another word in the place of one', ['Ring Kimberly|'])
+    await page.screenshot({ path: `${pictures}/writer-950.png` })
+  })
+  await tells('what is pasted', async () => {
+    await empties(page); await keys.type('one'); await keys.press('Enter'); await keys.type('two'); await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c')
+    await keys.press('ArrowRight'); await keys.press('ControlOrMeta+v'); await reads(page, 'after what was copied', ['one', 'twoone', 'two|'])
+    await keys.press('Shift+Home'); await keys.press('ControlOrMeta+x'); await reads(page, 'what is cut is gone', ['one', 'twoone', '|'])
+    await keys.press('ControlOrMeta+v'); await reads(page, 'and comes back', ['one', 'twoone', 'two|'])
+  })
+  await page.context().close()
+}
+
+await Promise.all([plain(), composed(), others(), tools()])
+console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
+await browser.close()
+process.exit(bad.length ? 1 : 0)

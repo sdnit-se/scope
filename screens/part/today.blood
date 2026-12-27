@@ -3,7 +3,7 @@ namespace part
 
 pub fn today_kind(kind: str) -> (web.Words, Sign) {
     match kind {
-        "task" => (t"Tasks", .Tasks), "submission" => (t"Website forms", .Web),
+        "reply" => (t"Not sent", .Warning), "letter" => (t"Check delivery", .Mail), "thread" => (t"Mail", .Mail), "task" => (t"Tasks", .Tasks), "submission" => (t"Website forms", .Web),
         "deal" => (t"Deals", .Deals), "application" => (t"Applications", .Recruitment),
         "click" => (t"Clicks", .Link), "connection" => (t"Mail sorting", .Mail),
         _ => (t"Needs attention", .Warning),
@@ -18,6 +18,7 @@ const TOPIC: web.Look = web.look("today-topic", [.Grow, .Stack(.None)])
 const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Weight(.Strong)])
 const TOPIC_KIND: web.Look = web.look("today-kind", [.OneLine, .Type(.Small), .Ink(.Soft)])
 const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink])
+const UNSENT: web.Look = web.look("today-unsent", [.Grow, .Lines, .Ink(.Late)])
 const TODAY_LABEL: web.Look = web.look("today-label", [.Row(.S4), .Grow])
 const TODAY_DATE: web.Look = web.look("today-date", [.Away, .Ink(.Soft), .Type(.Small), .Keep])
 const WHENEVER: web.Look = web.look("whenever", [.Weight(.Strong), .Pad(.S4, .S4), .Apart(.Top, .S5)])
@@ -51,17 +52,18 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
 pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, mine: Option<web.Link>) {
     let (label, icon) = today_kind(i.kind)
     let pieces = i.about.split(" · ")
-    let who = if i.kind is "submission" | "application" { waiting_name(v, i) } else { pieces[0].clone() }
+    let who = if i.kind is "reply" | "submission" | "application" { waiting_name(v, i) } else { pieces[0].clone() }
     let name = if who.is_empty() { v.tongue.says(label) } else { who }
-    let what = if pieces.len() > 1 && !(i.kind is "submission" | "application") { pieces[1].clone() } else { match i.kind {
-        "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
+    let what = if pieces.len() > 1 && !(i.kind is "reply" | "submission" | "application") { pieces[1].clone() } else { match i.kind {
+        "reply" => v.tongue.says(t"Not sent"), "letter" => v.tongue.says(t"Check delivery"), "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
         "application" => v.tongue.says(t"Application"), "submission" => v.tongue.says(t"Website"),
         _ => "",
     } }
     let state = v.tongue.word(i.state)
-    let subject = if i.kind == "deal" {
+    let subject = if i.kind == "reply" { v.tongue.word(i.about) } else if i.kind == "deal" {
         v.tongue.says(t"Still in $state")
     } else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
+    else if i.kind == "thread" && i.state == "unsure" { v.tongue.says(t"Check before replying") }
     else if i.kind == "submission" || i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
         .Called("$name, $subject"), if i.kind == "application" { .Aria("description", what.clone()) } else { .None },
@@ -78,8 +80,10 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
             }
             v.el("span", SUBJECT, []) { v =>
                 sign(mut v, icon)
-                v.el("span", TODAY_LABEL, []) { v => named(mut v, subject) }
-                if i.kind is "task" | "deal" | "application" && mine is .Some(owner) { colleague(mut v, owner, named: false) }
+                if i.kind == "reply" { v.el("span", UNSENT, []) { v => v.text(subject) } }
+                else { v.el("span", TODAY_LABEL, []) { v => named(mut v, subject) } }
+                if i.kind is "task" | "deal" | "application" | "thread" && mine is .Some(owner) { colleague(mut v, owner, named: false) }
+                else if i.kind == "thread" { nobody(mut v) }
             }
         }
     }
@@ -100,7 +104,7 @@ struct AboutTask { first: Vec<web.Link> }
 @derive(std.Json, web.Row)
 struct TaskWith { id: scope.Id, about: Option<AboutTask> }
 @derive(std.Json, web.Row)
-struct Since { id: scope.Id, customer: Option<str>, latest: Option<str> }
+struct Since { id: scope.Id, customer: Option<str>, last_said: Option<str> }
 @derive(std.Json, web.Row)
 struct Reminder { id: scope.Id, what: str, until: Option<str> }
 @derive(std.Json)
@@ -177,7 +181,7 @@ fn Older.related(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
     if !o.needs_tasks { return }
     d.find(mut o.tasks, these_ids("task", ids))
     let .Some(company) = d.kind("company") else { return }
-    if !company.fields.any({ f => f.name == "latest" }) || !company.fields.any({ f => f.name == "customer" }) { return }
+    if !company.fields.any({ f => f.name == "last_said" }) || !company.fields.any({ f => f.name == "customer" }) { return }
     let companies: Vec<scope.Id> = []
     for n in 0..o.tasks.len() {
         if o.tasks.row(n).about is .Some(about) { for link in about.first {
@@ -198,7 +202,7 @@ fn Older.which(o: Older, i: scope.inbox.Item) -> str {
             if link.kind != .Some("company") { continue }
             let .Some(c) = o.companies.by(link.id) else { continue }
             if c.customer == .Some("former") { return "former" }
-            if web.moment(c.latest ?? "") is .Some(when) && web.moment(i.due ?? "") is .Some(due) && when.ms > due.ms { return "since" }
+            if web.moment(c.last_said ?? "") is .Some(when) && web.moment(i.due ?? "") is .Some(due) && when.ms > due.ms { return "since" }
         }
     }
     "other"
