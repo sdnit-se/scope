@@ -252,7 +252,9 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new: web.Words = if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" }
         let keeps = !v.narrow && (!at.only.is_empty() || !at.columns.is_empty() || !at.by.is_empty() || !at.sort.is_empty())
-        let room = room_of(part.list_wide(v, !at.open.is_empty()), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len(), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if k.may.contains("make") { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow { 0 } else { s.owners.len() })
+        // A file is made of what is in it, and dropped on what it belongs to.
+        let makes = k.may.contains("make") && k.name != "file"
+        let room = room_of(part.list_wide(v, !at.open.is_empty()), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len(), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow { 0 } else { s.owners.len() })
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         for i in 0..all.len() { if i < room.lists || all[i].on { first.push(all[i].clone()) } else { more.push(part.Item { words: all[i].words.clone(), act: web.go(all[i].to) }) } }
@@ -266,7 +268,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         part.actions(mut v, "list", shapes, true)
         // What somebody has made of a list can be kept, and is one of the lists from then on.
         if keeps { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
-        if k.may.contains("make") { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
+        if makes { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
     }
 }
 fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Filter", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }

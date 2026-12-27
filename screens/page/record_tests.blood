@@ -243,6 +243,8 @@ test "whom a link leads to can be made where it is picked, in one call with the 
     let p = a_record("/boat/$A?full=yes", nothing_told())
     p.press("Company: Stenvik Energi")
     p.types("Company", "Nyviks Varv")
+    // Whoever has that name already is looked for first.
+    assert !p.shows("New: Nyviks Varv")
     p.settles()
     p.press("New: Nyviks Varv")
     let sent = p.sent[p.sent.len() - 1]
@@ -264,12 +266,20 @@ test "confidential notes stand apart for those who may read them, and are not as
     assert !others.sent.any({ one => one.contains("sealed") }) && !others.shows("Confidential")
     let p = a_record("/people/$P1?full=yes", nothing_told(), [somebody, ("sealed", "[]")])
     assert in_order(p, ["Confidential notes", "Rut Ek, Thu 24 Dec", "Asked for a quiet room"])
+    p.types("Write a note", "Before it")
+    p.press("Write")
+    p.settles()
     // It is asked once more before it goes for good, and there is no way back to press.
     p.press("Erase")
     p.press("Erase for good")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"sealed.erase\",\"with\":{\"note\":\"$N1\"}}")
     p.settles()
-    assert p.shows("It is erased for good.") && !p.shows("Undo")
+    assert p.shows("It is erased for good.")
+    // The keyboard is told so once, and goes on to what was done before.
+    p.hits("Mod+z")
+    assert p.shows("This cannot be taken back.") && !p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+    p.hits("Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
 }
 
 test "whoever may only see a record is offered nothing that the server would refuse" {
@@ -325,4 +335,16 @@ test "what was changed between two things that somebody said is one quiet line, 
     assert p.shows("4 changes") && !p.shows("Task: Send the price") && !p.shows("Kim Lind changed City")
     p.press("4 changes 26 Dec 2025 to Sat 26 Dec")
     assert p.shows("Kim Lind changed City from Umeå to Luleå")
+}
+
+test "a file is not made by its name, as other things are from their list" {
+    let (boats, files) = (a_record("/boat", nothing_told()), a_record("/file", nothing_told()))
+    assert boats.shows("New boat") && !files.shows("New file")
+}
+
+test "what a third record joins stands with the newest first, and all of it is counted" {
+    let kinds = (try std.json.decode<Vec<scope.Kind>>("[${a_kind("person", "People", "Person", [field("name", "Name", "text"), field("lists", "Lists", "links", ",\"links\":\"list\",\"sets\":false,\"reads\":[\"listed.person\",\"listed.list\"]")])},${a_kind("listed", "Listed", "Listed", [field("person", "Person", "link", ",\"links\":\"person\""), field("list", "List", "link", ",\"links\":\"list\"")])}]")).ok() ?? []
+    let sides = sides_of(kinds[0], [], kinds)
+    assert sides.len() == 1 && sides[0].order == "-made_at" && sides[0].other == "list"
+    assert much().sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("\"limit\":2000") })
 }
