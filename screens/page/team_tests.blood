@@ -48,7 +48,9 @@ test "a dropped file holds Send, belongs to one draft and can be removed while i
     p.press("Remove Estimate.txt")
     assert !p.shows("Uploading Estimate.txt") && p.holds("Write a reply") == "Yes"
     let without = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
-    assert without.files.is_empty()
+    assert without.files.is_empty() && without.picked.is_empty()
+    p.settles()
+    assert p.sent.any({ q => q.contains("file.discard") && q.contains("${draft.files[0]}") })
     p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let answer = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
@@ -685,6 +687,26 @@ test "Team starts Send again with the original address, copies and enclosures" {
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
+}
+
+test "Send again adds the held enclosures to a pick without making either one disposable for the other" {
+    let p = team_trial()
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
+    p.drops_files("[{\"key\":\"new\",\"name\":\"Map.png\",\"size\":45}]")
+    p.press("Send again")
+    let kept = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert kept.picked.len() == 1 && kept.files == [scope.Id.parse(C)?, kept.picked[0]]
+    assert kept.text == "Sunday at noon" && kept.from == .Some("info@example.test") && kept.copies == ["dee@example.test"]
+    p.press("Remove Estimate.pdf")
+    p.settles()
+    assert !p.sent.any({ q => q.contains("file.discard") })
+    p.press("Remove Map.png")
+    p.settles()
+    assert p.sent.any({ q => q.contains("file.discard") && q.contains("${kept.picked[0]}") && !q.contains("$C") })
 }
 
 test "replacing a reply without leaving keeps the sender and Reply all" {

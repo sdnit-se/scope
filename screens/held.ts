@@ -90,6 +90,10 @@ try {
           node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
         })
         await page.getByText('Other.txt', { exact: true }).waitFor()
+        const privateFiles = async () => (await act('find', { kind: 'file', fields: ['name', 'on'], where: { field: 'on', empty: true } })).rows as {id: string, name: string}[]
+        const uploaded = await privateFiles()
+        const removed = uploaded.find((f) => f.name === 'Other.txt')
+        assert(removed && uploaded.some((f) => f.name === name))
         await page.getByRole('button', { name: 'Remove Other.txt' }).click()
         await field.evaluate((node) => {
           const clipboardData = new DataTransfer()
@@ -98,6 +102,8 @@ try {
           node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
         })
         await page.getByText('Map.png', { exact: true }).waitFor()
+        assert(!(await privateFiles()).some((f) => f.id === removed.id))
+        assert.equal((await page.request.get(at + '/file/' + removed.id)).status(), 404)
         await page.reload()
         await page.getByText('Map.png', { exact: true }).waitFor()
         await page.getByText(name, { exact: true }).waitFor()

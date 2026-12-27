@@ -55,7 +55,7 @@ struct Team {
 
 @derive(std.Json)
 pub enum TeamSaid {
-    Attach { thread: scope.Id, picked: str },
+    Attach { thread: scope.Id, picked: str }, Remove(Vec<scope.Id>),
     Withdraw(str),
     Elsewhere(web.InTransit),
     Look(scope.mailbox.WriteReply),
@@ -122,12 +122,11 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         let r = box.replies.row(n)
         if r.thread.id == id { ids.push(r.id) }
     }
-    ids.push(id)
     if ids != box.file_sources {
         box.files = web.Asked.none()
         box.file_sources = ids.clone()
     }
-    let wanted = scope.Where { field: .Some("on"), equals: .Some(scope.to("on", ids).1) }
+    let wanted = scope.Where { any: .Some([scope.Where { field: .Some("on"), equals: .Some(scope.to("on", ids).1) }, scope.Where { field: .Some("on"), empty: .Some(true) }]) }
     d.find(mut box.files, scope.Find { kind: "file", fits: .Some(wanted), order: .Some(["made_at", "name"]), limit: .Some(2000) })
 }
 
@@ -254,10 +253,11 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         .Attach { thread: wanted, picked } => {
             if wanted != thread || !(state is "needs_reply" | "replied" | "done") { return }
             if d.kind("file") is .Some(k) && k.may.contains("make") {
-                d.sends_files(picked, thread)
+                d.sends_files(picked, thread, false, true)
                 box.review = web.Review.none()
             }
         },
+        .Remove(ids) => { d.discard_files(ids); box.review = web.Review.none() },
         .Edit => box.review = web.Review.none(),
         .Note { thread: wanted, text } => {
             if wanted != thread || text.trim().is_empty() { return }
@@ -366,7 +366,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     if !picked.now.is_empty() && !sending {
         let keys = (try std.json.decode<Vec<PickedForReply>>(picked.now)).ok() ?? []
         for f in v.files {
-            if f.on == id && keys.any({ p => p.key == f.key }) && !draft.now.files.contains(f.id) { draft.now.files.push(f.id) }
+            if f.on == id && keys.any({ p => p.key == f.key }) && !draft.now.files.contains(f.id) { draft.now.files.push(f.id); draft.now.picked.push(f.id) }
         }
         v.becomes(picked, "")
         v.becomes(draft, draft.now)
@@ -380,8 +380,8 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     if at.open.starts_with("reply:")
         && (try scope.Id.parse(at.open[6..])).ok() is .Some(key) && box.replies.by(key) is .Some(r)
         && r.thread.id == id && r.state == "held" && (ready || sending) && v.is_new("held $key")
-        && !sending && c.state is "needs_reply" | "done" | "replied" && draft.now.text.is_empty() && draft.now.files.is_empty() {
-        draft.now = box.held_draft(r, c.subject)
+        && !sending && c.state is "needs_reply" | "done" | "replied" && draft.now.text.is_empty() {
+        draft.now = box.held_draft(r, c.subject, draft.now.picked)
         v.becomes(draft, draft.now)
     }
     let source = draft.now.source.clone()
@@ -485,7 +485,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     }
                     if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
                         part.bar(mut v) { v =>
-                            let restore = draft.set(box.held_draft(r, c.subject))
+                            let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
                             part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Reply)
                         }
                     }
@@ -512,8 +512,8 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         } else { reply_field(mut v, draft, web.nothing()) }
         if !v.waiting_to_send() { v.el("div", ACTIONS, []) { v =>
             let keep = team_action(.Note { thread: id, text: draft.now.text.clone() })
-            part.button(mut v, t"Keep as note", web.sends(draft, LetterDraft {}, keep), sign: .Note)
-            part.button(mut v, t"Discard draft", draft.set(LetterDraft {}).and(team_action(.Edit)), kind: .Bare)
+            if draft.now.picked.is_empty() { part.button(mut v, t"Keep as note", web.sends(draft, LetterDraft {}, keep), sign: .Note) }
+            part.button(mut v, t"Discard draft", draft.set(LetterDraft {}).and(team_action(.Remove(draft.now.picked.clone()))), kind: .Bare)
         } }
     }
     if v.waiting_to_send() { part.button(mut v, if composed.review { t"Review reply" } else { t"Sending…" }, web.nothing(), kind: .Main, off: true); return }
@@ -606,9 +606,11 @@ fn answered_words(tongue: web.Tongue, sentence: str) -> str {
     tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
 }
 
-fn Team.held_draft(box: Team, r: Reply, subject: Option<str>) -> LetterDraft {
+fn Team.held_draft(box: Team, r: Reply, subject: Option<str>, picked: Vec<scope.Id>) -> LetterDraft {
+    let files = box.enclosed(r.id)
+    for id in picked { if !files.contains(id) { files.push(id) } }
     LetterDraft { text: r.body.clone(), began_on: box.latest_for(r.thread.id), from: r.sender.clone(), to: web.or_empty(r.recipient),
-        subject: web.or_empty(subject), copies: (r.copies ?? []).clone(), files: box.enclosed(r.id), source: "${r.id}" }
+        subject: web.or_empty(subject), copies: (r.copies ?? []).clone(), files, picked: picked.clone(), source: "${r.id}" }
 }
 
 @derive(std.Json)
@@ -724,7 +726,8 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         }
     }
     for key in files {
-        let without = draft.set(LetterDraft { files: [one for one in files if one != key], ..draft.now.clone() })
+        let erase = if draft.now.picked.contains(key) { team_action(.Remove([key])) } else { team_action(.Edit) }
+        let without = draft.set(LetterDraft { files: [one for one in files if one != key], picked: [one for one in draft.now.picked if one != key], ..draft.now.clone() }).and(erase)
         part.bar(mut v) { v =>
             if v.files.find({ f => f.id == key && f.on == c.id }) is .Some(f) {
                 let name = f.name.clone()
