@@ -1,0 +1,45 @@
+namespace page
+
+const WAY: str = "00000000-0000-4000-8000-000000000801"
+const LETTERS: str = "00000000-0000-4000-8000-000000000802"
+const SORTED: str = "00000000-0000-4000-8000-000000000803"
+fn mail_at(address: str, ways: str, labels: str = "[]") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])},${staff_kind("label", "Labels in Gmail", "name", [field("name", "Name", "text"), field("asks", "What belongs there", "prose"), field("on", "In use", "flag")])}]"
+    let entry = "{\"id\":\"$SORTED\",\"at\":\"2026-12-27T08:00:00.000000Z\",\"sender\":\"PayFlow\",\"subject\":\"Receipt\",\"thread\":\"18a\",\"labels\":[\"Finance\"],\"keys\":[\"ekonomi\"],\"left\":false,\"source\":\"incoming\",\"state\":\"unsure\",\"known\":\"\",\"undoable\":false}"
+    let done = entry.replace(SORTED, WAY).replace("unsure", "done").replace("Receipt", "Offer").replace("\"undoable\":false", "\"undoable\":true")
+    web.trial(site, address, [("connection", ways.clone()), ("label", labels.clone())], kinds: kinds, says: [("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"), ("sort.history", "{\"entries\":[$done,$entry],\"more\":false,\"undoable\":1,\"rests\":[\"sorted\"]}")])
+}
+fn sorting_way(more: str) -> str { "[{\"id\":\"$WAY\",\"purpose\":\"sort\",\"account\":\"sara@aspvik.example\",\"changes\":true,\"ended_at\":null,$more}]" }
+
+test "Gmail is connected by a link to Google, and what is needed before sorting is done by one press each" {
+    let p = mail_at("/settings/mail", "[]")
+    assert p.has_attr("href", "https://accounts.google.com/x") && !p.shows("Labels")
+    let q = mail_at("/settings/mail-sorting?gmail=wrong", sorting_way("\"sorts\":false"))
+    assert q.shows("That was another Google account") && !q.shows("Turn it on")
+    q.press("Make the labels")
+    assert last_of(q).contains("\"key\":\"nyhetsbrev\",\"name\":\"Newsletters\",\"on\":true,\"leaves\":false") && last_of(q).split("\"make\":true").len() == 9
+    // They stand there at once, and then it can be turned on.
+    q.press("Turn it on")
+    q.settles()
+    assert std.text.join(q.sent, "").contains("\"do\":\"sort.on\"")
+}
+
+test "mail leaves the inbox only by a rule, and what nobody knows the end of comes first" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true,\"checked_at\":\"2026-12-27T10:00:00.000000Z\""), "[{\"id\":\"$LETTERS\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]")
+    assert p.shows("On, last looked") && p.shows("1 needs a look from you") && p.shows("All about Halden")
+    p.press("Rules")
+    // Without a rule it cannot be turned on.
+    assert p.has_attr("aria-disabled", "true")
+    p.press("Sender")
+    p.types("Sender", "@halden.example")
+    p.keys("Sender", "Enter")
+    assert last_of(p).contains("\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}]")
+    p.press("Take it out of the inbox")
+    p.settles()
+    assert std.text.join(p.sent, "").contains("\"set\":{\"leaves\":true}")
+    let q = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    assert in_order(q, ["Undo all 1", "Receipt", "Nobody knows whether it became Finance", "Offer", "Finance, still in the inbox"])
+    q.press("Leave as it is")
+    assert last_of(q).contains("{\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":false}}")
+}

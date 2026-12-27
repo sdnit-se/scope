@@ -1,0 +1,187 @@
+/// One's own Gmail among the settings: what it is connected for, how new mail is sorted, the labels, and what sorting has done.
+namespace page
+
+@derive(std.Json, web.Row)
+pub struct Connected { pub id: scope.Id, pub purpose: Option<str>, pub account: Option<str>, pub changes: Option<bool>, pub ended_at: Option<str>, pub sorts: Option<bool>, pub checked_at: Option<str>, pub failures: Option<f64>, pub stopped: Option<str> }
+@derive(std.Json, web.Row)
+pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<str>, pub on: Option<bool>, pub leaves: Option<bool>, pub rules: Option<Vec<scope.sorting.Rule>>, pub asks: Option<str> }
+/// All that these pages know.
+@derive(std.Json)
+pub struct Mine {
+    ways: web.Asked<Connected> = web.Asked.none(), labels: web.Asked<Labelled> = web.Asked.none(), done: web.Learnt<scope.sorting.History> = web.Learnt.none(), many: u64 = 40,
+    read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
+}
+@derive(std.Json)
+struct Look_ { limit: u64 }
+
+fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
+    d.find(mut m.ways, scope.Find { kind: "connection", limit: .Some(10), fits: .Some(empty_field("over_at", true)) })
+    if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
+    if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }) }
+    if at.open == "sorted" || !(m.ways.state() is .Here) { return }
+    // The way to Google is there before it is pressed, for what is not connected or has run out.
+    for purpose in ["read", "send", "sort"] {
+        let one = m.way(purpose)
+        let whole = one is .Some(it) && it.ended_at.is_none() && (purpose != "sort" || it.changes == .Some(true))
+        if whole { continue }
+        let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: purpose == "sort" }
+        if purpose == "read" { d.asks(mut m.read, "gmail.connect", ask) } else if purpose == "send" { d.asks(mut m.send, "gmail.connect", ask) } else { d.asks(mut m.sort, "gmail.connect", ask) }
+    }
+}
+fn Mine.way(m: Mine, purpose: str) -> Option<Connected> {
+    for i in 0..m.ways.len() { if m.ways.row(i).purpose == .Some(purpose.clone()) { return .Some(m.ways.row(i).to_owned()) } }
+    .None
+}
+fn sorts(said: part.Sorts) -> web.Act { web.does(part.Do.Sorts { said: said.clone() }) }
+
+/// How it went at Google, which brings somebody back to this page.
+fn came_back(at: SettingsAt) -> Option<web.Words> {
+    match at.gmail { "" => .None, "connected" => .Some(t"Gmail is connected."), "cancelled" => .Some(t"Nothing was connected."), "wrong" => .Some(t"That was another Google account than the one you sign in with here."), _ => .Some(t"It did not work. Try once more.") }
+}
+
+fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
+    part.settings_page(mut v, "/settings/mail", t"Your Gmail") { v =>
+        if came_back(at) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
+        part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
+            connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
+            connected(mut v, m, "send", t"Send mail as yourself", t"What you write in Scope leaves from your own address", m.send, at)
+        }
+        sorting(mut v, m, at)
+        if m.way("sort").is_some() { labels(mut v, m, at) }
+    }
+}
+fn connected(mut v: web.View, m: Mine, purpose: str, words: web.Words, why: web.Words, there: web.Learnt<scope.gmail.There>, at: SettingsAt) {
+    let one = m.way(purpose)
+    part.setting(mut v, purpose, words, .Some(why.clone()), at.at == purpose) { v =>
+        if one is .Some(it) {
+            let name = web.or_empty(it.account)
+            if it.ended_at.is_some() { v.el("span", part.PROSE, []) { v => v.say(t"Google does not let Scope into $name any more.") } } else { v.text(name) }
+        }
+        v.el("div", WHOS, []) { v =>
+            if one is .None || one is .Some(it) && it.ended_at.is_some() { to_google(mut v, if one.is_some() { t"Connect again" } else { t"Connect Gmail" }, there) }
+            if one is .Some(it) { let name = web.or_empty(it.account); part.surely(mut v, "leave $purpose", t"Disconnect", t"Scope cannot use $name for this from then on. What is kept here stays.", sorts(.Leave { connection: "${it.id}" })) }
+        }
+    }
+}
+/// A real link, since it leads out of Scope.
+fn to_google(mut v: web.View, words: web.Words, there: web.Learnt<scope.gmail.There>) {
+    if there.now is .Some(it) { v.el("a", part.BUTTON, [.Is("edged"), .To(it.url.clone())]) { v => v.say(words) } } else if !there.sorry.is_empty() { v.el("span", part.QUIET_LINES, []) { v => v.text(v.tongue.word(there.sorry)) } } else { part.button(mut v, words, web.nothing(), off: true) }
+}
+
+fn sorting(mut v: web.View, m: Mine, at: SettingsAt) {
+    part.settings_group(mut v, t"Sort new mail", .Some(t"New mail gets a label as it comes, and stays in your inbox unless you say otherwise. A model at Cloudflare reads who wrote, the subject, the day and the first line, and never the rest.")) { v =>
+        let one = m.way("sort")
+        let (on, unsure) = (one is .Some(it) && it.sorts == .Some(true), if m.done.now is .Some(h) { [e.clone() for e in h.entries if e.state == "unsure"].len() } else { 0u64 })
+        part.setting(mut v, "sort", t"Sorting", if one is .Some(it) { let name = web.or_empty(it.account); .Some(t"$name") } else { .None }, at.at == "sort") { v =>
+            let .Some(it) = one else { to_google(mut v, t"Connect Gmail", m.sort); return }
+            if it.ended_at.is_some() || it.changes != .Some(true) {
+                v.el("span", part.PROSE, []) { v => v.say(if it.ended_at.is_some() { t"Google does not let Scope into it any more." } else { t"Google lets Scope only read it so far." }) }
+                to_google(mut v, t"Let it change labels", m.sort)
+            } else {
+                v.el("span", part.PROSE, []) { v => if on && it.failures is .Some(n) && n > 0.0 { v.say(t"Gmail did not answer. It is tried again by itself.") } else if on && web.moment(web.or_empty(it.checked_at)) is .Some(when) { v.say(t"On, last looked $when") } else if on { v.say(t"On") } else if it.stopped.is_some() && it.stopped != .Some("") { v.say(t"It stopped after something went wrong.") } else { v.say(t"Off") } }
+                v.el("div", WHOS, []) { v =>
+                    if on { part.button(mut v, t"Pause", sorts(.Off)); part.button(mut v, t"Look now", sorts(.Now), kind: .Bare) } else if m.labels.len() == 0 { part.button(mut v, t"Make the labels", sorts(.Begin), off: !(m.labels.state() is .Here)) } else { part.button(mut v, t"Turn it on", sorts(.On)) }
+                }
+            }
+            part.surely(mut v, "leave sort", t"Disconnect", t"Sorting stops, and your labels here and what can be undone go. What is in Gmail stays as it is.", sorts(.Leave { connection: "${it.id}" }))
+        }
+        if one.is_some() { part.setting(mut v, "sorted", t"What sorting has done", .None, at.at == "sorted") { v =>
+            if unsure > 0 { v.el("span", part.STRONG, []) { v => v.say(t"$unsure [needs|need] a look from you") } }
+            part.button(mut v, t"Show it", web.go("/settings/sorted"))
+        } }
+    }
+}
+
+fn labels(mut v: web.View, m: Mine, at: SettingsAt) {
+    part.settings_group(mut v, t"Labels", .None) { v =>
+        for i in 0..m.labels.len() { label_row(mut v, m.labels.row(i).to_owned(), at) }
+        if m.labels.len() == 0 { return }
+        let (name, says, open) = (v.own("name", ""), v.own("says", ""), v.own("new", false))
+        if !open.now { part.bar(mut v) { v => part.button(mut v, t"New label", open.set(true), sign: .New) }; return }
+        v.el("div", ASKS, [.Key("new")]) { v =>
+            part.field(mut v, t"What it is called", name.now, name.set(web.TYPED), first: true)
+            part.field(mut v, t"What belongs there, in your own words", says.now, says.set(web.TYPED))
+            part.bar(mut v) { v =>
+                part.button(mut v, t"Cancel", open.set(false), kind: .Bare)
+                part.button(mut v, t"Make it", sorts(.Label { name: name.now.clone(), says: says.now.clone() }).and(name.set("")).and(says.set("")).and(open.set(false)), kind: .Main, off: name.now.trim().is_empty() || says.now.trim().is_empty())
+            }
+        }
+    }
+}
+fn label_row(mut v: web.View, one: Labelled, at: SettingsAt) {
+    let (id, key, name) = ("${one.id}", web.or_empty(one.key), v.tongue.word(web.or_empty(one.name)))
+    let given: Option<web.Words> = .None
+    for it in part.labels_given() { if it.0 == key { given = .Some(it.2.clone()) } }
+    let own = given.is_none()
+    let asks = web.or_empty(one.asks)
+    part.setting(mut v, "label $id", t"$name", if given is .Some(it) { .Some(it.clone()) } else if asks.is_empty() { .None } else { .Some(t"$asks") }, at.at == key) { v =>
+        let open = v.own("open", false)
+        let r = web.record_of(one)
+        v.el("div", WHOS, []) { v =>
+            part.switch(mut v, t"Use $name", one.on == .Some(true), web.writes("label", id, "on", "${one.on == .Some(true)}", "Saved.").with_value("${one.on != .Some(true)}", "${one.on != .Some(true)}"))
+            part.button(mut v, if open.now { t"Less" } else { t"Rules" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down })
+        }
+        if !open.now { return }
+        let rules = one.rules.clone() ?? []
+        v.el("div", RULES, []) { v =>
+            part.told(mut v, "label", "name", r)
+            if own { part.told(mut v, "label", "asks", r) }
+            line_of(mut v, "leaves") { v =>
+                v.el("span", LINE_WORDS, []) { v => v.say(t"Take it out of the inbox") }
+                // Only an exact rule may do that, or one of the two that are never written to somebody alone.
+                let may = !rules.is_empty() || key is "nyhetsbrev" | "aviseringar"
+                part.switch(mut v, t"Take it out of the inbox", one.leaves == .Some(true), web.writes("label", id, "leaves", "${one.leaves == .Some(true)}", "Saved.").with_value("${one.leaves != .Some(true)}", "${one.leaves != .Some(true)}"), !may && one.leaves != .Some(true))
+            }
+            v.el("p", part.QUIET_LINES, []) { v => v.say(t"Always here, whatever the model says. Any one of them is enough.") }
+            for i in 0..rules.len() { v.el("div", CHOICE, [.Key("rule $i")]) { v =>
+                let text = rules[i].contains.clone()
+                v.el("span", LINE_WORDS, []) { v => match rules[i].field { "from" => v.say(t"From $text"), "to" => v.say(t"To $text"), _ => v.say(t"Subject has $text") } }
+                part.button(mut v, t"Take the rule away", sorts(.Unrule { label: id.clone(), at: i, was: rules.clone() }), kind: .Bare, sign: .Close, alone: true)
+            } }
+            v.el("div", WHOS, []) { v => part.actions(mut v, "rule $id", [part.Item { words: it.1.clone(), act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("contains", "Such as @example.com", .Text) }, now: "null", writes: sorts(.Rule { label: id.clone(), field: it.0.clone(), contains: web.TYPED, was: rules.clone() }) } } for it in [("from", t"Sender"), ("to", t"Recipient"), ("subject", t"Subject")]]) }
+            if own { part.bar(mut v) { v => part.button(mut v, t"Take the label away", web.does(part.Do.Trash { kind: "label", ids: [id.clone()] }), sign: .Trash, wrong: true) } }
+        }
+    }
+}
+const RULES: web.Look = web.look("rules", [.Stack(.S3), .Wide(.Whole), .Pad(.S3, .S4), .Round(.Corner), .Back(.Point)])
+
+/// Everything that sorting did, the latest first, with a way back for each and an answer for those that nobody knows of.
+fn set_sorted(mut v: web.View, m: Mine) {
+    part.settings_page(mut v, "/settings/mail", t"What sorting has done") { v =>
+        let words = v.own("words", "")
+        let h = m.done.now.clone() ?? scope.sorting.History { entries: [], more: false, undoable: 0, rests: [] }
+        part.bar(mut v) { v =>
+            part.field(mut v, t"Sender, subject or label", words.now, words.set(web.TYPED), sign: .Find)
+            if h.undoable > 0 { part.surely(mut v, "undo all", t"Undo all ${h.undoable}", t"Sorting stops, its labels are taken off, and what it took out of the inbox comes back there. What you have moved yourself stays.", sorts(.UndoAll)) }
+        }
+        let wanted = part.sorts_as(words.now.trim())
+        let all = [e.clone() for e in h.entries if wanted.is_empty() || part.sorts_as("${e.sender} ${e.subject} ${std.text.join(e.labels, " ")}").contains(wanted)]
+        // What needs somebody comes first.
+        all.sort_by { a, b => (b.state == "unsure").cmp(a.state == "unsure") }
+        v.el("div", web.PLAIN, [.Key("all")]) { v =>
+            if all.is_empty() { part.stands(mut v, if m.done.now.is_some() { .Here } else if m.ways.state() is .Here && m.way("sort").is_none() { .Here } else if m.done.sorry.is_empty() { .Waits } else { .Sorry(m.done.sorry.clone()) }, 0, if h.entries.is_empty() { t"Nothing has been sorted yet." } else { t"Nothing here fits." }) }
+            for e in all { sorted_one(mut v, e) }
+        }
+        if h.more { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } }
+    }
+}
+fn sorted_one(mut v: web.View, e: scope.sorting.Entry) {
+    v.el("article", JOB, [.Key("${e.id}")]) { v =>
+        v.el("div", JOB_WORDS, []) { v =>
+            v.el("span", part.STRONG, []) { v => if e.subject.is_empty() { v.say(t"Without a subject") } else { v.text(e.subject) } }
+            v.el("span", part.QUIET_LINES, []) { v =>
+                let who = e.sender.clone()
+                if web.moment(e.at) is .Some(when) { v.say(t"$who, $when") } else { v.text(who) }
+            }
+            v.el("span", part.QUIET_LINES, []) { v =>
+                let names = std.text.join(e.labels, ", ")
+                match e.state { "unsure" => v.say(t"Nobody knows whether it became $names. Look in Gmail first."), "undone" => v.say(t"Undone"), "kept" => v.say(t"Left as it is"), "undoing" => v.say(t"Being undone"), "meant" | "going" => v.say(t"On its way to $names"), _ => if e.left { v.say(t"$names, out of the inbox") } else { v.say(t"$names, still in the inbox") } }
+            }
+        }
+        if !e.thread.is_empty() { v.el("a", part.BUTTON, [.Is("bare"), .To("https://mail.google.com/mail/#all/${e.thread}"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in Gmail") } }
+        if e.state == "unsure" {
+            part.button(mut v, t"Leave as it is", sorts(.Settle { sorted: "${e.id}", undo: false }))
+            part.button(mut v, t"Undo it", sorts(.Settle { sorted: "${e.id}", undo: true }))
+        } else if e.undoable { part.button(mut v, t"Undo it", sorts(.Undo { sorted: "${e.id}" })) }
+    }
+}
