@@ -1,0 +1,252 @@
+/// One row for whatever is waiting, and a way through the older tasks.
+namespace part
+
+pub fn today_kind(kind: str) -> (web.Words, Sign) {
+    match kind {
+        "task" => (t"Tasks", .Tasks), "submission" => (t"Website forms", .Web),
+        "deal" => (t"Deals", .Deals), "application" => (t"Applications", .Recruitment),
+        "click" => (t"Clicks", .Link), "connection" => (t"Mail sorting", .Mail),
+        _ => (t"Needs attention", .Warning),
+    }
+}
+
+const WAITING_ROW: web.Look = web.look("today-row", [
+    .Row(.S5), .Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Hand, .Under,
+    .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("chosen", [.Back(.Chosen)]),
+])
+const TOPIC: web.Look = web.look("today-topic", [.Grow, .Stack(.None)])
+const TOPIC_NAME: web.Look = web.look("today-name", [.OneLine, .Weight(.Strong)])
+const TOPIC_KIND: web.Look = web.look("today-kind", [.OneLine, .Type(.Small), .Ink(.Soft)])
+const SUBJECT: web.Look = web.look("today-subject", [.Row(.S4), .Shrink])
+const TODAY_LABEL: web.Look = web.look("today-label", [.Row(.S4), .Grow])
+const TODAY_DATE: web.Look = web.look("today-date", [.Away, .Ink(.Soft), .Type(.Small), .Keep])
+const WHENEVER: web.Look = web.look("whenever", [.Weight(.Strong), .Pad(.S4, .S4), .Apart(.Top, .S5)])
+pub const TODAY_HEAD: web.Look = web.look("today-heading", [.Type(.Large), .Lines, .Shrink])
+
+pub fn older_row(mut v: web.View, count: u64, chosen: bool, act: web.Act) {
+    v.el("h2", WHENEVER, []) { v => v.say(t"Whenever you like") }
+    v.el("button", WAITING_ROW, [.Key("older"), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
+        .Label(t"$count older [task|tasks]"), if chosen { .Aria("current", "true") } else { .None }]) { v =>
+        sign(mut v, .Tasks)
+        v.el("span", TOPIC, []) { v =>
+            v.el("span", STRONG, []) { v => v.say(t"$count older [task|tasks]") }
+            v.el("span", SUBJECT, []) { v => sign(mut v, .Time); v.say(t"Review in small groups") }
+        }
+    }
+}
+
+pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, mine: Option<web.Link>) {
+    let (label, icon) = today_kind(i.kind)
+    let pieces = i.about.split(" · ")
+    let who = if i.kind is "submission" | "application" { i.title.clone() } else { pieces[0].clone() }
+    let name = if who.is_empty() { v.tongue.says(label) } else { who }
+    let what = if pieces.len() > 1 { pieces[1].clone() } else { match i.kind {
+        "task" => v.tongue.says(t"Task"), "deal" => v.tongue.says(t"Deal"),
+        "application" => v.tongue.says(t"Application"), "submission" => v.tongue.says(t"Website"),
+        _ => "",
+    } }
+    let state = v.tongue.word(i.state)
+    let subject = if i.kind == "deal" {
+        v.tongue.says(t"Still in $state")
+    } else if i.kind is "submission" | "application" && !i.about.is_empty() { i.about.clone() }
+    else if i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
+    v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
+        .Called("$name, $subject"), if chosen { .Aria("current", "true") } else { .None }]) { v =>
+        if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, .None) }
+        else { contact(mut v, name, named: false) }
+        v.el("span", TOPIC, []) { v =>
+            v.el("span", SUBJECT, []) { v =>
+                v.el("span", TOPIC_NAME, []) { v => v.text(name) }
+                if !what.is_empty() { v.el("span", TOPIC_KIND, []) { v => v.text(what) } }
+                let stamp = i.until ?? i.due ?? i.at ?? ""
+                if web.moment(stamp) is .Some(when) { v.el("time", TODAY_DATE, []) { v => v.say(t"$when") } }
+                else if web.day(stamp) is .Some(day) { v.el("time", TODAY_DATE, []) { v => v.say(if i.kind == "deal" { t"Closes $day" } else { t"$day" }) } }
+            }
+            v.el("span", SUBJECT, []) { v =>
+                sign(mut v, icon)
+                v.el("span", TODAY_LABEL, []) { v => named(mut v, subject) }
+                if i.kind is "task" | "deal" | "application" && mine is .Some(owner) { colleague(mut v, owner, named: false) }
+            }
+        }
+    }
+}
+
+fn task_title(title: str, name: str) -> str {
+    let short = name.strip_suffix(" AB") ?? name.clone()
+    for company in [name.clone(), short] {
+        if (try title.strip_suffix(" $company")).ok() is .Some(before) && !before.trim().is_empty() { return before.trim() }
+    }
+    title.clone()
+}
+
+/// Activity since the due date is a reason to look at tasks together,
+/// never a reason to tick them for somebody.
+@derive(std.Json)
+struct AboutTask { first: Vec<web.Link> }
+@derive(std.Json, web.Row)
+struct TaskWith { id: scope.Id, about: Option<AboutTask> }
+@derive(std.Json, web.Row)
+struct Since { id: scope.Id, customer: Option<str>, latest: Option<str> }
+@derive(std.Json, web.Row)
+struct Reminder { id: scope.Id, what: str, until: Option<str> }
+@derive(std.Json)
+pub struct Older {
+    reminders: web.Asked<Reminder> = web.Asked.none(),
+    needs_reminders: bool = false,
+    reviewing: str = "",
+    order: Vec<str> = [],
+    tasks: web.Asked<TaskWith> = web.Asked.none(),
+    companies: web.Asked<Since> = web.Asked.none(),
+    needs_tasks: bool = false,
+    needs_companies: bool = false,
+}
+
+fn old_due(i: scope.inbox.Item, now: i64) -> bool {
+    if i.kind != "task" || i.dismissed || i.until.is_some() { return false }
+    web.moment(i.due ?? "") is .Some(due) && due.ms < now - 7 * 86_400_000
+}
+
+fn these_ids(kind: str, ids: Vec<scope.Id>) -> scope.Find {
+    let fits = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+    scope.Find { kind: kind.clone(), fits: .Some(fits), limit: .Some(ids.len()) }
+}
+
+/// The inbox drops until when a task returns. Its mark keeps the date,
+/// including for “Move to inbox”. Never put a reminder back in an old pile.
+pub fn Older.includes(o: Older, i: scope.inbox.Item, now: i64) -> bool {
+    if !old_due(i, now) { return false }
+    if o.needs_reminders {
+        if !(o.reminders.state() is .Here) { return false }
+        for n in 0..o.reminders.len() {
+            let mark = o.reminders.row(n)
+            if mark.what == i.what && mark.until.is_some() { return false }
+        }
+    }
+    true
+}
+
+pub fn Older.asks(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>, pile: str, overview: bool) {
+    if !pile.is_empty() && o.reviewing == pile { return }
+    o.reviewing = ""
+    o.order = []
+    let names = [i.what.clone() for i in items if old_due(i, d.now)]
+    o.needs_reminders = false
+    if !names.is_empty() && d.member is .Some(id) && d.kind("mark").is_some() {
+        o.needs_reminders = true
+        let fits = scope.Where { all: .Some([web.is("member", id), scope.Where { field: .Some("what"), equals: .Some(scope.to("what", names).1) }]) }
+        d.find(mut o.reminders, scope.Find { kind: "mark", fits: .Some(fits), limit: .Some(names.len()) })
+    }
+    if !overview && pile.is_empty() { return }
+    let old = [i.clone() for i in items if o.includes(i, d.now)]
+    o.related(mut d, old)
+    // Keep the order we started with. Finishing a task changes latest
+    // activity at its company, but must not move the next task away.
+    if !pile.is_empty() && !o.waits() {
+        o.order = [i.what.clone() for i in old if o.which(i) == pile]
+        o.reviewing = pile.clone()
+    }
+}
+
+pub fn Older.remaining(o: Older, items: Vec<scope.inbox.Item>) -> Vec<scope.inbox.Item> {
+    let out: Vec<scope.inbox.Item> = []
+    for key in o.order {
+        if items.find_index({ i => i.what == key && !i.dismissed && i.until.is_none() }) is .Some(n) { out.push(items[n].clone()) }
+    }
+    out
+}
+
+/// Two customers can have the same name.
+fn Older.related(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
+    let ids = [i.id for i in items]
+    o.needs_tasks = !ids.is_empty() && d.kind("task") is .Some(task) && task.fields.any({ f => f.name == "about" })
+    o.needs_companies = false
+    if !o.needs_tasks { return }
+    d.find(mut o.tasks, these_ids("task", ids))
+    let .Some(company) = d.kind("company") else { return }
+    if !company.fields.any({ f => f.name == "latest" }) || !company.fields.any({ f => f.name == "customer" }) { return }
+    let companies: Vec<scope.Id> = []
+    for n in 0..o.tasks.len() {
+        if o.tasks.row(n).about is .Some(about) { for link in about.first {
+            if link.kind == .Some("company") && !companies.contains(link.id) { companies.push(link.id) }
+        } }
+    }
+    o.needs_companies = !companies.is_empty()
+    if o.needs_companies { d.find(mut o.companies, these_ids("company", companies)) }
+}
+
+pub fn Older.waits(o: Older) -> bool {
+    o.needs_reminders && o.reminders.state() is .Waits || o.needs_tasks && o.tasks.state() is .Waits || o.needs_companies && o.companies.state() is .Waits
+}
+
+fn Older.which(o: Older, i: scope.inbox.Item) -> str {
+    if o.needs_companies && o.tasks.by(i.id) is .Some(t) && t.about is .Some(about) {
+        for link in about.first {
+            if link.kind != .Some("company") { continue }
+            let .Some(c) = o.companies.by(link.id) else { continue }
+            if c.customer == .Some("former") { return "former" }
+            if web.moment(c.latest ?? "") is .Some(when) && web.moment(i.due ?? "") is .Some(due) && when.ms > due.ms { return "since" }
+        }
+    }
+    "other"
+}
+pub fn Older.pile(o: Older, items: Vec<scope.inbox.Item>, key: str) -> Vec<scope.inbox.Item> {
+    if o.waits() { return [] }
+    [i.clone() for i in items if o.which(i) == key]
+}
+
+const PILE: web.Look = web.look("today-pile", [.Stack(.None), .Keep, .Apart(.Top, .S4)])
+const TASK_LINE: web.Look = web.look("today-task", [.Row(.S4), .LowAtLeast(.Catch), .Edge(.Bottom, .Line), .Hand, .Hover([.Back(.Point)])])
+const PILE_OPTIONS: web.Look = web.look("pile-options", [.Row(.S4), .PadSide(.Top, .S4)])
+const PILE_NAME: web.Look = web.look("pile-name", [.Row(.S4), .Wrap, .PadSide(.Bottom, .S3)])
+const WITH: web.Look = web.look("task-with", [.OneLine, .Ink(.Soft), .Shrink, .Narrow([.Gone])])
+
+pub fn pile_name(key: str) -> web.Words {
+    match key { "since" => t"Newer activity", "former" => t"Former customers", _ => t"Other tasks" }
+}
+
+pub fn Older.show(o: Older, mut v: web.View, old: Vec<scope.inbox.Item>, mine: Option<web.Link>, preview: bool, review: (move str, move str) -> web.Act) {
+    let title = t"${old.len()} older [task|tasks]"
+    reading(mut v, "older", v.tongue.says(title), "/today") { v =>
+        bar(mut v) { v =>
+            v.el("h2", TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.say(title) }
+            if !preview { button(mut v, t"Close", web.go("/today"), kind: .Bare, sign: .Close, alone: true) }
+        }
+        if old.is_empty() { empty(mut v, t"Nothing waiting here."); return }
+        if o.waits() { empty(mut v, t"Fetching ..."); return }
+        v.el("p", PROSE, []) { v => v.say(t"These were due more than a week ago. Take one group at a time. You can undo a task you mark as done.") }
+        let piles: Vec<str> = ["since", "former", "other"]
+        let first = piles.find_index({ key => !o.pile(old, key).is_empty() }) ?? 0
+        for index in 0..piles.len() {
+            let key = piles[index].clone()
+            let pile = o.pile(old, key)
+            if pile.is_empty() { continue }
+            let reason = match key {
+                "since" => t"There’s been activity at the company since then.",
+                "former" => t"These companies are no longer customers.",
+                _ => t"Check which ones still need a follow-up.",
+            }
+            v.el("section", PILE, [.Key(key.clone())]) { v =>
+                v.el("div", PILE_NAME, []) { v =>
+                    v.el("h3", STRONG, []) { v => v.say(pile_name(key)) }
+                    v.el("span", QUIET, []) { v => v.say(t"${pile.len()}") }
+                    v.el("span", QUIET, []) { v => v.say(reason) }
+                }
+                for n in 0..std.num.min(3u64, pile.len()) {
+                    let i: view scope.inbox.Item = pile[n]
+                    v.el("button", TASK_LINE, [.Key(i.what.clone()), .Attr("type", "button"), .Press(review(key.clone(), i.what.clone()))]) { v =>
+                        sign(mut v, .Tasks)
+                        v.el("span", TODAY_LABEL, []) { v =>
+                            named(mut v, i.title)
+                            if !i.about.is_empty() && !i.title.contains(i.about.strip_suffix(" AB") ?? i.about.clone()) { v.el("span", WITH, []) { v => v.text(i.about) } }
+                        }
+                        if mine is .Some(owner) { colleague(mut v, owner, named: false) }
+                    }
+                }
+                v.el("div", PILE_OPTIONS, []) { v =>
+                    button(mut v, t"Look first", review(key.clone(), pile[0].what.clone()), kind: if index == first { .Main } else { .Edged })
+                    button(mut v, t"Show all", review(key.clone(), ""), kind: .Bare)
+                }
+            }
+        }
+    }
+}
