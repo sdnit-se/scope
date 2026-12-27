@@ -22,7 +22,9 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub made_by: Option<web.Link> }
+pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub made_by: Option<web.Link> }
+/// What is written in it, as the server keeps it.
+fn Note.kept(n: Note) -> prose.Kept { prose.Kept { body: web.or_empty(n.body), blocks: web.or_empty(n.blocks) } }
 @derive(std.Json, web.Row)
 pub struct Step { pub id: scope.Id, pub title: Option<str>, pub due: Option<str>, pub state: Option<str>, pub owner: Option<web.Link> }
 
@@ -92,7 +94,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     let known: Option<scope.Kind> = if d.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     let .Some(k) = known else { return }
     if d.kind("note").is_some() { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(s.many), fits: .Some(web.is("about", id)) }) }
-    if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != s.notes.len() { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), web.or_empty(s.notes.row(i).body)) for i in 0..s.notes.len()], stamp: s.notes.stamp() } }
+    if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != s.notes.len() { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), s.notes.row(i).kept()) for i in 0..s.notes.len()], stamp: s.notes.stamp() } }
     if d.kind("task").is_some() { d.find(mut s.tasks, scope.Find { kind: "task", order: .Some(["due"]), limit: .Some(50), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("state"), differs: .Some(.Str { value: "done" }) }]) }) }) }
     if d.kind("file").is_some() {
         d.find(mut s.files, scope.Find { kind: "file", order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(web.is("on", id)) })
@@ -126,7 +128,9 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Write { text, day } => {
             let note = d.fresh()
             let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
-            let puts: Vec<web.Put> = [web.put("body", text), web.shows_as("title", text.split("\n")[0]), web.shows_as("at", when)]
+            let k = prose.kept(prose.drafted(text), prose.Kept {})
+            let puts: Vec<web.Put> = [web.put("body", k.body), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when)]
+            if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
             if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
             if !day.is_empty() { puts.push(web.put("happened", when)) }
             d.change([web.make("note", note, puts).beside("about", id), web.make("about", d.fresh(), [web.put("item", note), web.put("target", id)])], t"Note written.")
@@ -317,20 +321,19 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
 }
 
 const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
-/// The place of the writer. `part.text` stands here until that has come.
 fn composer(mut v: web.View, w: Way, puts_files: bool) {
     let id = w.id.clone()
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
-        let draft = v.kept("note $id", "")
-        let day = v.along("day $id", draft, "")
-        let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", web.sends_along(day, "", one(.Write { text: draft.now.trim(), day: day.now.clone() }))) }
-        part.text(mut v, t"Write a note", draft, sends, name: "write")
+        let draft = part.draft(mut v, "note $id")
+        let day = v.along("day $id", draft.text, "")
+        let sends = if draft.is_empty() { web.nothing() } else { web.sends(draft.text, "", web.sends_along(day, "", one(.Write { text: draft.text.now.clone(), day: day.now.clone() }))) }
+        part.writer(mut v, t"Write a note", draft, sends, name: "write")
         part.bar(mut v) { v =>
             part.date(mut v, "when", t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
             if puts_files { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
             if !w.alone || v.narrow { part.actions(mut v, "head", w.calls, true) }
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Write", sends, kind: .Main, off: draft.now.trim().is_empty())
+            part.button(mut v, t"Write", sends, kind: .Main, off: draft.is_empty())
         }
     }
 }
