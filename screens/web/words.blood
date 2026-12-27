@@ -2,10 +2,12 @@
 namespace web
 
 /// English with holes in it, and what goes into them. After a number `[note|notes]` is the one or the many.
+@derive(std.Json)
 pub struct Words { pub key: str, pub holds: Vec<Hold> = [] }
 
 /// What a hole holds.
-pub enum Hold { Text(str), Number(i64), Day(std.time.Date), Moment(i64), Sum { amount: str, currency: str }, Words(Words) }
+@derive(std.Json)
+pub enum Hold { Text(str), Number(i64), Day(str), Moment(i64), Sum { amount: str, currency: str }, Words(Words) }
 
 /// What can stand in `t"..."`.
 pub trait Told { fn told(x: Self) -> Hold; }
@@ -13,7 +15,7 @@ impl Told for str { fn told(x: Self) -> Hold { .Text(x.clone()) } }
 impl Told for u64 { fn told(x: Self) -> Hold { .Number(x.to_i64()) } }
 impl Told for i64 { fn told(x: Self) -> Hold { .Number(x) } }
 impl Told for Words { fn told(x: Self) -> Hold { .Words(x.clone()) } }
-impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(x) } }
+impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(std.time.format_date(x)) } }
 impl Told for Moment { fn told(x: Self) -> Hold { .Moment(x.ms) } }
 impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.json.encode(x.amount), currency: x.currency.clone() } } }
 
@@ -85,7 +87,7 @@ priv fn Tongue.shown(t: Tongue, h: Hold) -> str {
         .Text(text) => text.clone(),
         .Words(words) => t.says(words),
         .Number(n) => t.grouped(n),
-        .Day(date) => t.day(date),
+        .Day(date) => if day(date) is .Some(d) { t.day(d) } else { date.clone() },
         .Moment(ms) => t.moment(ms),
         .Sum { amount, currency } => {
             let much = std.num.parse_f64(amount) ?? 0.0
