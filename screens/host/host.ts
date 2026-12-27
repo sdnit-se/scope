@@ -299,6 +299,12 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
+// Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
+for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'none'
+})
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
