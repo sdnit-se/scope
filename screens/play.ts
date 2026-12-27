@@ -349,6 +349,16 @@ const areas = async () => {
     await page.goForward()
     await page.waitForSelector('h2')
     is('a second visit needs no second copy', await programs() <= 1)
+    // Somebody comes back to a list far down, and presses before its rows are there.
+    await page.getByRole('link', { name: 'People', exact: true }).click(); await page.waitForSelector('[role=row][tabindex]')
+    await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
+    await parts.click(); await page.waitForSelector('h2')
+    await page.route('**/do', async (route) => { await new Promise((go) => setTimeout(go, 600)); await route.continue().catch(() => {}) })
+    await page.goBack(); await page.getByLabel('Filter').click()
+    is('the rows are not there yet', !(await page.$('[role=row][tabindex]')))
+    await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(100)
+    is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
+    await page.unroute('**/do')
   })
   await page.context().close()
 }
