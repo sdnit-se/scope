@@ -40,6 +40,7 @@ struct Team {
     held: web.Asked<HeldReply> = web.Asked.none(),
     files: web.Asked<Filed> = web.Asked.none(),
     prepared: str = "",
+    reviewed_state: str = "",
     file_sources: Vec<scope.Id> = [],
     archive: web.Asked<Conversation> = web.Asked.none(),
     messages: web.Asked<Message> = web.Asked.none(),
@@ -132,7 +133,8 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
     let .Some(sender) = r.sender else { return }
     let files = box.enclosed(source)
     box.prepared = at.open.clone()
-    box.review = d.preview("reply.write", scope.mailbox.WriteReply { thread: id, from: sender.clone(), text: r.body.clone(), files })
+    box.review = d.preview("reply.write", scope.mailbox.WriteReply { thread: id, from: sender.clone(), text: r.body.clone(), also: (r.copies ?? []).clone(), files })
+    box.reviewed_state = c.state.clone()
 }
 
 fn Team.enclosed(box: Team, id: scope.Id) -> Vec<scope.Id> {
@@ -194,21 +196,28 @@ fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
     out
 }
 
+/// The held reply in Mine and its conversation in Team share one draft and one send.
+fn Team.subject(box: Team, at: TodayAt) -> str {
+    if box.thread(at) is .Some(thread) { conversation_key(thread) } else { at.open.clone() }
+}
+
 fn Team.confirm<I: std.Json>(mut box: Team, mut d: web.Data, at: TodayAt, id: str, name: str, answer: I, done: web.Words, changed: web.Words) {
-    if !id.is_empty() && d.confirm(mut box.review, id, name, answer, done, at.open) {
-        box.sending.push(Sending { call: id.clone(), open: at.open.clone() })
+    let open = box.subject(at)
+    if !id.is_empty() && d.confirm(mut box.review, id, name, answer, done, open) {
+        box.sending.push(Sending { call: id.clone(), open })
     } else {
         if !id.is_empty() { d.tell(changed.key, true) }
         box.review = d.preview(name, answer)
     }
 }
 
-fn Team.busy(box: Team, at: TodayAt) -> bool { box.sending.any({ pair => pair.open == at.open }) }
+fn Team.busy(box: Team, at: TodayAt) -> bool { box.sending.any({ pair => pair.open == box.subject(at) }) }
 
 fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
     if said is .Withdraw(id) {
+        let open = box.subject(at)
         for pair in mut box.sending {
-            if pair.call == id && pair.open == at.open {
+            if pair.call == id && pair.open == open {
                 d.withdraw(id)
                 pair.withdrawing = true
             }
@@ -219,7 +228,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
     if said is .Elsewhere(it) {
         if it.step.name != "reply.write" { return }
         let reply = std.json.decode<scope.mailbox.WriteReply>(it.step.input) ?? return
-        if box.thread(at) == .Some(reply.thread) { d.withdraw_elsewhere(at.open, it.checking, it.step) }
+        if box.thread(at) == .Some(reply.thread) { d.withdraw_elsewhere(box.subject(at), it.checking, it.step) }
         return
     }
     if said is .Letter { id, letter, arrived } {
@@ -256,11 +265,14 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
             d.change([web.set("thread", id, puts)], if done.is_none() { t"Conversation reopened." } else { t"Marked done." })
         },
         .Look(reply) => {
-            if reply.thread == thread && may_answer(state, reply) { box.review = d.preview("reply.write", reply) }
+            if reply.thread != thread || !(state is "needs_reply" | "done" | "replied") { return }
+            if reply.once_more && !(box.review.taken == .Some("once_more") && box.review.matches("reply.write", scope.mailbox.WriteReply { once_more: false, ..reply.clone() })) { return }
+            box.reviewed_state = state.clone()
+            box.review = d.preview("reply.write", reply)
         },
         .Send { id, reply } => {
             if !d.may_send() { d.tell(web.not_open().key, true); return }
-            if reply.thread != thread || !may_answer(state, reply) { d.tell("This conversation has changed.", true); return }
+            if reply.thread != thread || box.reviewed_state != state { d.tell("This conversation has changed.", true); return }
             box.confirm(mut d, at, id, "reply.write", reply, t"Reply queued.", t"Check the updated reply before sending.")
         },
         .Letter { .. } | .Withdraw(_) | .Elsewhere(_) => {},
@@ -272,12 +284,6 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
             box.confirm(mut d, at, id, "reply.settle", answer, t"Reply updated.", t"This conversation has changed.")
         },
     }
-}
-
-/// The first answer and a deliberate second answer are different
-/// decisions. A preview of one can never confirm the other.
-fn may_answer(state: str, reply: scope.mailbox.WriteReply) -> bool {
-    state == "needs_reply" || state is "replied" | "done" && reply.once_more
 }
 
 fn team_action(what: TeamSaid) -> web.Act { web.say(TodaySaid.Team(what.clone())) }
@@ -530,6 +536,18 @@ fn reviewed_text(mut v: web.View, text: str, draft: str, editable: bool) -> str 
     ""
 }
 
+/// The server gives the time in the reader's zone, as a sentence.
+fn answered_words(tongue: web.Tongue, sentence: str) -> str {
+    let line = sentence.strip_suffix(".") ?? return sentence.clone()
+    if (try line.strip_prefix("You sent the same text at ")).ok() is .Some(time) { return tongue.says(t"You sent the same text at $time.") }
+    let parts = line.split_once(" answered this ") ?? return sentence.clone()
+    let who = if parts.before == "You" { tongue.says(t"You") } else if parts.before == "Somebody" { tongue.says(t"Somebody") } else { parts.before.clone() }
+    if (try parts.after.strip_prefix("at ")).ok() is .Some(time) { return tongue.says(t"$who answered this at $time.") }
+    let dated = parts.after.strip_prefix("on ") ?? return sentence.clone()
+    let when = dated.split_once(" at ") ?? return sentence.clone()
+    tongue.says(t"$who answered this on ${when.before} at ${when.after}.")
+}
+
 fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str>, original: web.Own<str>) {
     let source = original.now.clone()
     let review: view web.Review = box.review
@@ -542,14 +560,16 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
     if senders.senders.is_empty() { part.empty(mut v, t"No sending address available."); return }
     let sender = senders.senders[0].address.clone()
     let files: Vec<scope.Id> = []
+    let copies: Vec<str> = []
     if (try scope.Id.parse(source)).ok() is .Some(key) && box.replies.by(key) is .Some(r) && r.thread.id == c.id {
         if r.sender is .Some(address) && senders.senders.any({ s => s.address == address }) { sender = address.clone() }
         if !(box.files.state() is .Here) { part.stands(mut v, box.files.state(), 0, t"Fetching ..."); return }
         if box.files.len() == 2000 { part.empty(mut v, t"There are too many files to check this reply."); return }
         files = box.enclosed(key)
+        copies = (r.copies ?? []).clone()
     }
     let from = v.along("from ${c.id}", draft, sender)
-    let all = v.along("all ${c.id}", draft, false)
+    let all = v.along<Option<bool>>("all ${c.id}", draft, .None)
     let others: Vec<str> = []
     for n in 0..messages.len() {
         let m = messages.row(n)
@@ -557,15 +577,17 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
         for person in m.others ?? [] { others.push(person.address.clone()) }
         break
     }
-    let reply = scope.mailbox.WriteReply { thread: c.id, files: files.clone(), from: from.now.clone(), text: draft.now.clone(), also: if all.now { others.clone() } else { [] } }
-    let refused = review.matches("reply.write", reply) && review.taken == .Some("once_more")
-    let again = c.state is "replied" | "done" || review.matches("reply.write", scope.mailbox.WriteReply { once_more: true, ..reply.clone() })
-    reply.once_more = again
-    let matching = review.matches("reply.write", reply)
+    let also = if all.now is .Some(on) { if on { others.clone() } else { [] } } else { copies.clone() }
+    let reply = scope.mailbox.WriteReply { thread: c.id, files: files.clone(), from: from.now.clone(), text: draft.now.clone(), also: also.clone() }
+    let current = box.reviewed_state == c.state
+    let refused = current && review.matches("reply.write", reply) && review.taken == .Some("once_more")
+    let again = c.state is "replied" | "done"
+    reply.once_more = current && review.matches("reply.write", scope.mailbox.WriteReply { once_more: true, ..reply.clone() })
+    let matching = current && review.matches("reply.write", reply)
     if !source.is_empty() { part.text(mut v, t"Write a reply", draft, web.nothing(), name: "write") }
     if matching && review.ready() && (try std.json.decode<scope.mailbox.WrittenReply>(review.answer)).ok() is .Some(letter) {
         v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
-            if letter.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(said.clone()) } }
+            if letter.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(answered_words(v.tongue, said)) } }
             v.el("div", ADDRESS, []) { v =>
                 envelope(mut v, t"From", if letter.from.name.is_empty() { letter.from.address.clone() } else { "${letter.from.name} <${letter.from.address}>" })
                 envelope(mut v, t"To", letter.to.address)
@@ -586,7 +608,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
                     let send = team_action(.Send { id: review.id.clone(), reply: reply.clone() })
                     if !source.is_empty() { send = web.sends_along(original, "", send) }
                     if source.is_empty() { part.button(mut v, t"Edit", team_action(.Edit), kind: .Bare) }
-                    let title = if again { t"Send another reply" } else if !source.is_empty() { t"Send again" } else { t"Send reply" }
+                    let title = if again || reply.once_more { t"Send another reply" } else if !source.is_empty() { t"Send again" } else { t"Send reply" }
                     part.button(mut v, title, web.sends_with(draft, review.id, send), kind: .Main, sign: .Mail)
                 }
             }
@@ -599,18 +621,19 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
             let items = [part.Item { words: t"${s.address}", act: from.set(s.address), marks: .One, on: from.now == s.address } for s in senders.senders]
             part.menu(mut v, "from", t"From", items, .Down)
         }
-        if !others.is_empty() { part.button(mut v, t"Reply all", all.set(!all.now), on: all.now, kind: .Bare) }
+        if !others.is_empty() || !copies.is_empty() { part.button(mut v, t"Reply all", all.set(.Some(also.is_empty())), on: !also.is_empty(), kind: .Bare) }
     }
     for key in files {
         if box.files.by(key) is .Some(file) { card(mut v, file) }
     }
     let waits = matching && !review.ready() && review.sorry.is_empty()
     if refused { reply.once_more = true }
+    let another = again || refused || reply.once_more
     let look = if draft.now.trim().is_empty() || waits { web.nothing() } else { team_action(.Look(reply)) }
     if source.is_empty() { part.text(mut v, t"Write a reply", draft, look) }
     if matching && review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
-    if matching { part.sorry(mut v, review.sorry) }
-    part.bar(mut v) { v => part.button(mut v, if again || refused { t"Review another reply" } else { t"Review reply" }, look, kind: .Main, sign: .Reply, off: look.is_nothing(), waits: waits) }
+    if matching { part.sorry(mut v, answered_words(v.tongue, review.sorry)) }
+    part.bar(mut v) { v => part.button(mut v, if another { t"Review another reply" } else { t"Review reply" }, look, kind: .Main, sign: .Reply, off: look.is_nothing(), waits: waits) }
 }
 
 fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str) {
@@ -638,22 +661,24 @@ fn decision(mut v: web.View, subject: scope.Id, review: web.Review, letter: bool
             let matching = if letter { review.matches("letter.settle", scope.letters.SettleLetter { letter: subject, arrived }) }
                 else { review.matches("reply.settle", scope.mailbox.SettleReply { reply: subject, arrived, handed_at: handed_at.clone() }) }
             let confirm = matching && review.ready()
-            let words = if arrived { if confirm { t"Confirm it arrived" } else { t"It arrived" } }
-                else if confirm { t"Send again" } else { t"It didn’t arrive" }
-            let id = if confirm { review.id.clone() } else { "" }
-            let act = if letter { team_action(.Letter { id, letter: subject, arrived }) } else { team_action(.Decide { id, reply: subject, arrived }) }
-            // The host ignores the second click only on a different element.
-            // A fast preview must not turn a double click into a confirmation.
+            let ask = if letter { team_action(.Letter { id: "", letter: subject, arrived }) } else { team_action(.Decide { id: "", reply: subject, arrived }) }
+            // Keep the first press in place. Holding Enter, or two taps at
+            // the same spot, must never reach the separate confirmation.
+            part.button(mut v, if arrived { t"It arrived" } else { t"It didn’t arrive" }, ask, off: confirm, waits: matching && !confirm && review.sorry.is_empty())
             if confirm {
-                v.el("div", web.PLAIN, [.Key("confirm ${review.id}")]) { v => part.button(mut v, words, act) }
-            } else { part.button(mut v, words, act, waits: matching && review.sorry.is_empty()) }
+                let id = review.id.clone()
+                let act = if letter { team_action(.Letter { id, letter: subject, arrived }) } else { team_action(.Decide { id, reply: subject, arrived }) }
+                v.el("div", web.PLAIN, [.Key("confirm ${review.id}")]) { v =>
+                    part.button(mut v, if arrived { t"Confirm it arrived" } else { t"Send again" }, act, kind: .Main)
+                }
+            }
             if matching { part.sorry(mut v, review.sorry) }
         }
     }
 }
 
 fn Team.pending(box: Team, mut v: web.View, at: TodayAt) {
-    let .Some(pair) = box.sending.find({ one => one.open == at.open }) else { part.empty(mut v, t"Sending…"); return }
+    let .Some(pair) = box.sending.find({ one => one.open == box.subject(at) }) else { part.empty(mut v, t"Sending…"); return }
     if pair.withdrawing { part.empty(mut v, t"Checking whether it went…"); return }
     v.el("div", ACTIONS, []) { v =>
         v.say(t"Not sent yet, trying")

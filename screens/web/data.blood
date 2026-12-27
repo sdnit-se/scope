@@ -368,12 +368,15 @@ pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call 
 /// Keeps something under this name in the browser until it is kept as nothing, so that it is there after the tab has been closed.
 pub fn Data.keep(mut d: Data, name: str, value: str) {
     if d.kept(name) == value { return }
-    d.unsaved.retain({ one => one.name != name })
-    if !value.is_empty() { d.unsaved.push(Pair { name: name.clone(), value: value.clone() }) }
-    d.keeps.push(Pair { name: "$UNSAVED$name", value: value.clone() })
+    let .Some(me) = d.member else { return }
+    let key = "$name $me"
+    d.unsaved.retain({ one => one.name != key })
+    if !value.is_empty() { d.unsaved.push(Pair { name: key.clone(), value: value.clone() }) }
+    d.keeps.push(Pair { name: "$UNSAVED$key", value: value.clone() })
 }
 pub fn Data.kept(d: Data, name: str) -> str {
-    for one in d.unsaved { if one.name == name { return one.value.clone() } }
+    let .Some(me) = d.member else { return "" }
+    for one in d.unsaved { if one.name == "$name $me" { return one.value.clone() } }
     ""
 }
 const UNSAVED: str = "unsaved "
@@ -548,7 +551,7 @@ pub enum Errand {
     Focus { node: u32, back: bool }, Scroll { node: u32, top: f64 },
     /// What it fell on is told again, about this.
     Again { node: u32 },
-    Keep { name: str, value: str },
+    Keep { name: str, value: str, checking: str },
     Language { is: str }, Copy { text: str }, Leave { to: str },
 }
 
@@ -672,7 +675,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     // again, however long the server takes to answer it.
     let why = if whole { Refused { sentence: "" } } else { std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } } }
     let checked = f.checked.is_some() && !f.looks()
-    let uncertain = checked && !(status >= 400 && status < 500 && !(status is 408 | 429) && !(why.code is "signed-out" | "forbidden") && !why.code.is_empty() && !why.sentence.is_empty())
+    let uncertain = checked && !(status >= 400 && status < 500 && !(status is 408 | 429) && why.code != "signed-out" && !why.code.is_empty() && !why.sentence.is_empty())
     let away = status == 0 || status == 429 || status > 500 || uncertain
     if !whole && (away || status == 200 || status == 500) && (if !f.looks() { away || f.tries < 8 } else { f.tries < 2 }) {
         d.flights[at].out = false

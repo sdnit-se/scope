@@ -109,7 +109,7 @@ test "the same confirmed call survives lost access and a missing receipt means d
     d.collect(mut r)
     assert d.confirm(mut r, id, "example", "One", t"Saved.")
     let first = first_call(mut d)
-    for code in ["forbidden", "signed-out", ""] {
+    for code in ["signed-out", ""] {
         d.came(id, 403, std.bytes.of_str("{\"code\":\"$code\",\"sentence\":\"Access lost.\"}"))
         assert d.ends.is_empty() && d.notices.is_empty()
         d.now += 6_000
@@ -133,4 +133,17 @@ test "a pending request can be taken back before the original answer arrives" {
     d.came(id, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
     d.came(id, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}]}"))
     assert d.ends.len() == 1 && d.ends[0].refusal.is_empty() && d.notices[0].text == "It had gone already."
+}
+
+test "a definitive refusal for a revoked right releases the queue" {
+    let d = Data { now: 1_000 }
+    let r = d.preview("example", "One")
+    let id = r.id.clone()
+    let look = next_request(mut d)
+    d.came(look, 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{}],\"seen\":\"checked\",\"at\":\"2026-12-27T09:00:00Z\"}"))
+    d.collect(mut r)
+    assert d.confirm(mut r, id, "example", "One", t"Saved.")
+    let _ = first_call(mut d)
+    d.came(id, 403, std.bytes.of_str("{\"code\":\"forbidden\",\"sentence\":\"Access lost.\"}"))
+    assert d.flights.is_empty() && d.ends[0].refusal == "Access lost."
 }

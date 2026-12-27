@@ -194,11 +194,12 @@ const twice = async () => {
 }
 
 const conversations = async () => {
-  const mine = await colleague(browser, { width: 390 }), page = seen(await mine.newPage())
+  const mine = await colleague(browser, { width: 390, as: 'admin' }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
   const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
+  let loseAnswer = false
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
   const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
@@ -207,11 +208,15 @@ const conversations = async () => {
       const call = route.request().postDataJSON()
       if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? written : {}], seen: 'reviewed', at: thread.latest } })
       tried.push(route.request().postData()!)
+      if (loseAnswer) {
+        if (call.until !== '1970-01-01T00:00:00Z') return route.abort()
+        return route.fulfill({ json: { id: call.id, answers: [{}], changes: [], later: [] } })
+      }
       return route.fulfill({ status: 409, json: { code: 'moved', sentence: 'Only trying it.' } })
     }
     if (steps.some((one) => one.with.kind === 'message')) await atOnce.promise
     const answer = await route.fetch().catch(() => undefined); if (!answer) return
-    const said = await answer.json()
+    const said = await answer.json().catch(() => undefined); if (!said) return
     steps.forEach((one, i) => {
       if (one.do === 'screens.sends') said.answers[i].sends = true
       if (one.do === 'reply.senders') said.answers[i].senders = [{ ...from, own: true }]
@@ -240,12 +245,20 @@ const conversations = async () => {
     const second = button(confirm)
     await second.waitFor()
     await second.dispatchEvent('click', { detail: 2 })
-    is(`a double click on ${ask} cannot press ${confirm}`, await second.isVisible() && tried.length === before)
+    await page.keyboard.press('Enter')
+    is(`a double click or another Enter on ${ask} cannot press ${confirm}`, await second.isVisible() && tried.length === before)
   }
   for (const name of ['Kim, Check before replying', 'kim@example.test, Visit']) {
     await tells(page, name, async () => {
       await button(name).press('Enter')
       await twice('It arrived', 'Confirm it arrived')
+      const keyboard = button('It didn’t arrive')
+      await keyboard.press('Enter')
+      await button('Send again').waitFor()
+      await page.keyboard.press('Enter')
+      is('Enter twice cannot resend', await button('Send again').isVisible())
+      await button('It arrived').press('Enter')
+      await button('Confirm it arrived').waitFor()
       await twice('It didn’t arrive', 'Send again')
       const before = tried.length
       await button('Send again').press('Enter')
@@ -264,6 +277,31 @@ const conversations = async () => {
     await button('Send reply').dblclick()
     await page.getByText('Only trying it.').first().waitFor()
     is('a double click sends the reviewed reply once', tried.length === before + 1)
+  })
+  await tells(page, 'a private draft and an interrupted send', async () => {
+    const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    const signIn = async (as: string) => {
+      await mine.request.get(`${process.env.CONTROL}/in?pass=start-${as}&to=/`, { maxRedirects: 0 })
+      await page.reload()
+      await draft.waitFor()
+    }
+    await draft.fill('Monday')
+    await signIn('colleague')
+    is('a second sign-in does not see the first draft', await draft.inputValue() === '')
+    await draft.fill('Tuesday')
+    await signIn('admin')
+    is('the first draft is still there', await draft.inputValue() === 'Monday')
+    await button('Review reply').press('Enter')
+    loseAnswer = true
+    await button('Send reply').press('Enter')
+    await button('Take it back').waitFor()
+    const first = JSON.parse(tried.at(-1)!)
+    await signIn('colleague')
+    is('the other colleague keeps their own text and cannot cancel', await draft.inputValue() === 'Tuesday' && !await button('Take it back').count())
+    const before = tried.length
+    await signIn('admin')
+    const check = JSON.parse(tried.at(-1)!)
+    is('a reload asks once for the receipt without sending', tried.length === before + 1 && check.id === first.id && check.until === '1970-01-01T00:00:00Z' && await draft.inputValue() === '')
   })
   await close(mine)
 }
