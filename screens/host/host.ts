@@ -5,7 +5,7 @@ import { href } from './link.ts'
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
-type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
+type Said = { page: (number | string)[]; css: string; then: Errand[]; holding: boolean; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
 interface Program {
@@ -92,7 +92,7 @@ let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { changing = false } }
 const changes = (text: string) => {
   if (!text) return
-  const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
+  const { page, css, then, holding, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -115,6 +115,7 @@ const changes = (text: string) => {
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // How high a new list is decides how many rows it needs, and that is known before anything is painted.
   for (const one of lists) queueMicrotask(() => { if (one.isConnected) measured(one) })
+  if (!holding && afterWrites) { const go = afterWrites; afterWrites = undefined; go() }
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
 }
@@ -159,7 +160,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
-  else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
+  else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))).catch(() => tell({ what: 'away' })) }
 }
 
 // ── Hands ──
@@ -314,26 +315,44 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 
 // ── Beginning, and beginning again with a new version ──
 
+const files: Record<string, string> = JSON.parse(document.documentElement.dataset.files ?? '{}')
+const file = (name: string) => files[name] ?? name
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
 let was_wide = wide()
 addEventListener('resize', () => { if (wide() !== was_wide) tell({ what: 'wide', text: `${was_wide = wide()}` }) })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
-const words = async (language: string) => language === 'sv' ? swedish ??= fetch('words/sv.txt').then((r) => r.text()) : ''
+const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
+  if (!r.ok) throw Error(r.statusText)
+  return r.text()
+}).catch((e) => { swedish = undefined; throw e }) : ''
 declare const AREAS: Record<string, string>
 const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
 const ready = new Map<string, Promise<WebAssembly.Module>>()
 let active = areaOf(here()), turn = 0
+class MissingProgram extends Error {}
+const load = async (area: string) => {
+  const response = await fetch(file(area + '.wasm'))
+  if (response.status === 404) throw new MissingProgram()
+  return WebAssembly.compileStreaming(response)
+}
 const prepare = (area: string) => {
-  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(area + '.wasm')).catch((e) => { ready.delete(area); throw e }))
+  if (!ready.has(area)) ready.set(area, load(area).catch((e) => { ready.delete(area); throw e }))
   return ready.get(area)!
 }
 for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
   if (link?.origin === location.origin && link.pathname.startsWith(mount + '/')) void prepare(areaOf(link.pathname.slice(mount.length))).catch(() => {})
 })
+// Drafts are kept locally, but a write can be waiting in this tab alone.
+let afterWrites: (() => void) | undefined
+const reopen = (to: string, push?: boolean) => {
+  afterWrites = () => push ? location.assign(mount + to) : location.replace(mount + to)
+  tell({ what: 'newer' })
+}
 const travel = async (to: string, push?: boolean) => {
+  afterWrites = undefined
   const area = areaOf(to), mine = ++turn
   const go = () => history[push ? 'pushState' : 'replaceState'](null, '', mount + to)
   if (area === active) { if (push === undefined) tell({ what: 'back', text: to }); else go(); return }
@@ -347,6 +366,15 @@ const travel = async (to: string, push?: boolean) => {
   } catch (e) {
     if (e instanceof WebAssembly.RuntimeError) { reportError(e); if (tries < 3) continue }
     if (mine !== turn) return
+    // A missing file and a signed-out colleague get the same answer.
+    if (e instanceof MissingProgram) {
+      const { status } = await asks(JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }))
+      if (mine !== turn) return
+      if (push === undefined) history.replaceState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
+      if (status === 401) return tell({ what: 'signed_out' })
+      if (status === 200) return reopen(to, push)
+      return tell({ what: 'away' })
+    }
     // The one that is there goes on, and the address is its own again.
     if (push === undefined) history.pushState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
     return tell({ what: 'away' })
@@ -362,8 +390,8 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now())
   back(it, head)
-  // An area of a newer release than this tab. What is written lies in the browser, and the address says the rest.
-  if (!mine) return location.assign(mount + address)
+  // A program from another release may not read this one's state.
+  if (!mine) { if (light) throw new MissingProgram(); return reopen(address) }
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
   program = it; app = mine; spare = copy
   document.documentElement.lang = language
@@ -420,11 +448,11 @@ export const renew = async (address: string) => {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
   if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
 }
+// All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
+void fetch(file('signs.svg')).then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
 export const start = async () => {
-  // All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
-  void fetch('signs.svg').then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
-  const text = words(spoken)
-  try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
+  const [module, text] = await Promise.all([prepare(active), words(spoken)])
+  try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
 Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), does: (what: unknown) => tell({ what: 'do', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })
