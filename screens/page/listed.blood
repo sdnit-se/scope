@@ -190,7 +190,7 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
             let list = part.Table {
                 name: "${lay.kind}-${tab.key}", label: web.Words { key: k.words.clone() }, count: s.order.len(), state: s.rows.state(), nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
-                leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), menu: true, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(v, true)) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
+                leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
@@ -202,7 +202,7 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
             } }
             chosen(mut v, s, at, lay, k)
         }
-        if !at.open.is_empty() { opened(mut v, s, at, lay, k) }
+        if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
 }
 /// The record that is open, with the ones before and after it in this list.
@@ -297,7 +297,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         // A file is made of what is in it, and dropped on what it belongs to.
         let makes = k.may.contains("make") && k.name != "file"
         let keeps = !v.narrow && (!at.looks.is_empty() || !at.only.is_empty() || !at.columns.is_empty() || !at.by.is_empty() || !at.sort.is_empty())
-        let room = room_of(part.list_wide(v, !at.open.is_empty()), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len(), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow { 0 } else { s.owners.len() }, lanes_by(at, tab, k).is_some())
+        let room = room_of(part.list_wide(v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len(), one.on) for one in all], std.num.max(1, lay.tabs.len()), s.order.len(), if makes { v.tongue.says(new).len() } else { 0 }, keeps, if v.narrow { 0 } else { s.owners.len() }, lanes_by(at, tab, k).is_some())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         for i in 0..all.len() { if i < room.lists || all[i].on { first.push(all[i].clone()) } else { more.push(part.Item { words: all[i].words.clone(), act: web.go(all[i].to) }) } }
@@ -311,10 +311,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let shapes: Vec<part.Item> = if lanes_by(at, tab, k).is_none() { [] } else { [part.Item { words: t"Board", act: web.go(lay.to(ListAt { looks: if !board { "board" } else if tab.looks == "board" { "table" } else { "" }, sort: "", ..at.clone() })), sign: .Board, on: board }] }
         shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !at.only.is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, at, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(v, at, lay, k, columns) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(at, lay, tab, k) } else { [] } }])
         if !room.has_shapes { shapes.truncate(if lanes_by(at, tab, k).is_some() { 2 } else { 1 }) }
-        part.actions(mut v, "list", shapes, true)
+        // Those among the settings are short, and want none of it.
+        if !lay.own { part.actions(mut v, "list", shapes, true) }
         // What somebody has made of a list can be kept, and is one of the lists from then on.
-        if keeps { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
-        if makes { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
+        if keeps && !lay.own { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
+        if lay.makes is .Some(one) { part.actions(mut v, "new", [one.clone()], !room.has_words, true) } else if makes && !lay.own { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
     }
 }
 fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Filter", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
