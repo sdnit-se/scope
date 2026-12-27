@@ -708,6 +708,13 @@ const narrow = async () => {
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
     is('nothing of the list is seen through it', await page.evaluate(() => { const box = document.querySelector('aside')!.getBoundingClientRect(); return [10, 60, 100, 300].every((y) => !!document.elementFromPoint(200, box.top + y)?.closest('aside')) }))
     await page.screenshot({ path: `${pictures}/open-390.png` })
+    await page.locator('aside').getByRole('link', { name: 'Details' }).tap()
+    await page.waitForURL((url) => url.searchParams.get('side') === 'details')
+    await page.keyboard.press('ControlOrMeta+k')
+    await page.locator('#offers').getByText('Write a note', { exact: true }).tap()
+    const note = page.getByRole('textbox', { name: 'Write a note' })
+    await note.waitFor()
+    is('Write a note from Details puts the keyboard in the writer at 390', await note.evaluate((field) => document.activeElement === field))
   })
   await close(page.context())
 }
