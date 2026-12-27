@@ -109,7 +109,7 @@ test("a window that was hung up on and never says goodbye is in nobody's way", a
 })
 test("an alarm that stands already is not set again, not after a sleep either, and one that has called is", async () => {
   // In a world of its own: a window that another trial has left open would keep the object awake.
-  const it = await world(); await it.start(); const text = async (path) => (await it.ask(path)).text
+  const it = await world(); await it.start(); await it.ask("/make/1"); const text = async (path) => (await it.ask(path)).text
   try {
   const woken = async () => (await text("/said")).split("woken").length, wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const [alarms, instances, times] = [it.alarms(), it.instances(), await woken()], moment = Date.now() + 24_000
