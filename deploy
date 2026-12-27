@@ -252,9 +252,9 @@ const live = (version: string) => cf("workers", "deployments", "create", "--work
 /** What `answers` met last, for whoever has to find out why it did not hold. */
 let met = "nobody"
 /** Whether the Worker and the object are both of this version, and the program answers. On a day when Cloudflare is slow some are met by the version before for minutes, which is
- *  nothing wrong: as long as that one answers, it waits four times as long. */
+ *  nothing wrong: each time that one answers the wait begins anew, up to four times as long in all. */
 const answers = async (revision: string, seconds: number) => {
-  for (let began = Date.now(), slow = false; Date.now() < began + seconds * (slow ? 4_000 : 1_000); await Bun.sleep(500)) {
+  for (let end = Date.now() + seconds * 1_000, last = end + seconds * 3_000; Date.now() < Math.min(end, last); await Bun.sleep(500)) {
     const said: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : { trouble: r.status }), (e) => ({ trouble: e.name })).catch(() => ({ trouble: "no version" }))
     met = said.trouble ? `an answer that is none (${said.trouble})` : `the door of ${said.revision} and the company of ${said.object || "none"}`
     // Any address does that is the program's own: whether there is something at it or not, somebody has to stand up and say so.
@@ -263,7 +263,7 @@ const answers = async (revision: string, seconds: number) => {
       if (ready >= 500) met += `, whose program says ${ready}`
       return ready < 500
     }
-    slow = !!said.revision && !!said.object
+    if (said.revision && said.object) end = Date.now() + seconds * 1_000
   }
   return false
 }
