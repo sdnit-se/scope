@@ -331,12 +331,14 @@ pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence:
 pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     let call = "${d.fresh()}"
     let changes: Vec<scope.Change> = []
+    // Undo of a creation puts it in the trash. The whole call must be reversible.
+    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && (!k.may.contains("trash") || !k.may.contains("change")) })
     for w in move writes {
         d.pending.push(Pending { turn: d.turn, call: call.clone(), ..w.shown.clone() })
         changes.push(w.change.clone())
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
-    d.flights.push(Flight { id: call, steps, says: std.json.encode(says), turn: d.turn })
+    d.flights.push(Flight { id: call, steps, stays, says: std.json.encode(says), turn: d.turn })
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
@@ -755,6 +757,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
         } }
         d.hides(f.id)
         // There is nothing to take back then.
+        d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         d.tell(refusal, true)
     }
