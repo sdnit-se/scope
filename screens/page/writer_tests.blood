@@ -13,11 +13,14 @@ impl web.Page<TextAt, str> for TextPage {
         v.el("div", web.PLAIN, [.Role("status")]) { v => part.notices(mut v, []) }
     }
 }
+const MAY: str = "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]"
+/// The name by which this browser keeps the text, for whoever is signed in.
+const KEPT: str = "text note 00000000-0000-4000-8000-0000000000aa 00000000-0000-4000-8000-0000000000ff"
 fn a_text(body: str, kept: str = "", blocks: str = "null", open: str = "") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }
     let k: Map<str, str> = Map.new()
-    if !kept.is_empty() { k.insert("text note $K", kept.clone()) }
-    web.trial(site, "/text/$open", [("note", in_note(body, blocks))], kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]", begins: web.Begins { kept: k })
+    if !kept.is_empty() { k.insert(KEPT.clone(), kept.clone()) }
+    web.trial(site, "/text/$open", [("note", in_note(body, blocks))], kinds: MAY, begins: web.Begins { kept: k })
 }
 fn in_note(body: str, blocks: str = "null") -> str { "[{\"id\":\"$K\",\"body\":${std.json.encode(body)},\"blocks\":$blocks}]" }
 /// How many times something was sent to be written, and the last of it.
@@ -29,11 +32,11 @@ test "a text saves itself when one rests, says so, and says what it goes on from
     p.writes("Text", " today")
     assert p.holds("Text") == "Called Kim today" && saves(p) == 0 && p.shows("Saving ...")
     // From the first letter on this browser has it.
-    assert (p.kept.lookup("text note $K") ?? "").contains("Called Kim t")
+    assert (p.kept.lookup(KEPT) ?? "").contains("Called Kim t")
     p.rests("Text")
     assert saves(p) == 1 && last_saved(p).contains("\"set\":{\"body\":\"Called Kim today\",\"blocks\":null}") && last_saved(p).contains("\"from\":{\"body\":\"Called Kim\",\"blocks\":null}")
     p.settles()
-    assert p.shows("Saved") && !p.shows("Saving ...") && p.kept.lookup("text note $K") == .Some("\"\"") && p.holds("Text") == "Called Kim today"
+    assert p.shows("Saved") && !p.shows("Saving ...") && p.kept.lookup(KEPT) == .Some("\"\"") && p.holds("Text") == "Called Kim today"
     // Nothing more is sent for nothing.
     p.rests("Text")
     p.waits(5_000)
@@ -77,7 +80,7 @@ test "without a line it waits in this browser, and is saved when the page is ope
     p.waits(400)
     p.loses()
     assert p.holds("Text") == "ab" && p.shows("Saving ...")
-    let kept = p.kept.lookup("text note $K") ?? ""
+    let kept = p.kept.lookup(KEPT) ?? ""
     let again = a_text("a", kept)
     assert again.holds("Text") == "ab" && saves(again) == 1 && last_saved(again).contains("\"body\":\"ab\"") && again.shows("Saved")
     // Somebody else has written in it since.
@@ -92,7 +95,7 @@ test "another window of the same browser shows what is written here at once, and
     let p = a_text("a")
     p.writes("Text", "b")
     let other = a_text("a")
-    other.happens(web.Happened { what: "kept", key: "text note $K", text: p.kept.lookup("text note $K") ?? "" })
+    other.happens(web.Happened { what: "kept", key: KEPT, text: p.kept.lookup(KEPT) ?? "" })
     assert other.holds("Text") == "ab"
     assert saves(other) == 0
     // It writes on there, letter by letter, and this one follows. Then it is that one's to save, with all of it.
@@ -100,14 +103,14 @@ test "another window of the same browser shows what is written here at once, and
     other.rests("Text")
     assert last_saved(other).contains("\"body\":\"abc\"") && last_saved(other).contains("\"from\":{\"body\":\"a\"")
     // This one has saved, and the other keeps what it shows until the server says the same.
-    p.happens(web.Happened { what: "kept", key: "text note $K", text: "\"\"" })
+    p.happens(web.Happened { what: "kept", key: KEPT, text: "\"\"" })
     assert p.holds("Text") == "ab"
 }
 
 /// The page is left, and somebody comes to it again.
 fn leaves(mut p: web.Trial) { p.happens(web.Happened { what: "go", text: "/text/closed" }) }
 fn comes_back(mut p: web.Trial) { p.happens(web.Happened { what: "go", text: "/text" }) }
-fn is_kept(p: web.Trial) -> bool { !((p.kept.lookup("text note $K") ?? "") is "" | "\"\"") }
+fn is_kept(p: web.Trial) -> bool { !((p.kept.lookup(KEPT) ?? "") is "" | "\"\"") }
 
 test "a text that somebody leaves while it is on its way is saved, and never written over what came after" {
     let p = a_text("one\n\ntwo")
@@ -149,7 +152,7 @@ test "whoever closes the tab before the answer came asks once more as the same c
     let p = a_text("Called Kim")
     p.writes("Text", ". He wants two")
     p.rests("Text")
-    let (kept, sent) = (p.kept.lookup("text note $K") ?? "", last_saved(p))
+    let (kept, sent) = (p.kept.lookup(KEPT) ?? "", last_saved(p))
     // It had arrived, and a colleague went on from it since.
     let again = a_text("Called Kim. He wants three", kept, "null", "closed")
     again.had = [sent[7..43].clone()]
@@ -175,6 +178,20 @@ test "what the page still says from before a text was saved is not taken for som
     assert p.holds("Text") == "Called Kim now" && saves(p) == 1
 }
 
+test "what was saved and is taken back again is gone here too, and one writes on from there" {
+    let p = a_text("ab")
+    p.writes("Text", "c")
+    p.rests("Text")
+    p.settles()
+    p.becomes("note", in_note("abc"))
+    p.becomes("note", in_note("ab"))
+    assert p.holds("Text") == "ab"
+    p.writes("Text", "d")
+    p.rests("Text")
+    p.settles()
+    assert p.holds("Text") == "abd" && last_saved(p).contains("\"body\":\"abd\"") && last_saved(p).contains("\"from\":{\"body\":\"ab\"")
+}
+
 test "a blank at the end that nobody keeps is not taken for something that was written" {
     let p = a_text("Called Kim\n\ntwo")
     p.has_now("note", in_note("Called Kim\n\ntwo"))
@@ -190,10 +207,22 @@ test "a blank at the end that nobody keeps is not taken for something that was w
     assert p.holds("Text") == "Called Kim today\ntwo, he wants two\nthree "
 }
 
+test "what one has left unsaved here is not saved for somebody else who signs in on the same computer" {
+    let first = a_text("one")
+    first.writes("Text", " more")
+    let kept = first.kept.lookup(KEPT) ?? ""
+    let k: Map<str, str> = Map.new()
+    k.insert(KEPT.replace("0000000000ff", "0000000000ee"), kept.clone())
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("one"))], kinds: MAY, begins: web.Begins { kept: k })
+    p.waits(20_000)
+    p.settles()
+    assert p.holds("Text") == "one" && saves(p) == 0
+}
+
 test "a text that another day's page left is saved from wherever one is" {
     let first = a_text("one")
     first.writes("Text", " more")
-    let kept = first.kept.lookup("text note $K") ?? ""
+    let kept = first.kept.lookup(KEPT) ?? ""
     // Somebody may still write in it in another window, so it is left alone for a while.
     let p = a_text("one", kept, "null", "closed")
     p.settles()
@@ -205,7 +234,7 @@ test "a text that another day's page left is saved from wherever one is" {
 }
 
 /// What one window has kept comes to another.
-fn hears_of(mut to: web.Trial, from: web.Trial) { to.happens(web.Happened { what: "kept", key: "text note $K", text: from.kept.lookup("text note $K") ?? "" }) }
+fn hears_of(mut to: web.Trial, from: web.Trial) { to.happens(web.Happened { what: "kept", key: KEPT, text: from.kept.lookup(KEPT) ?? "" }) }
 test "two windows that write by turns follow each other at every letter, and when both wrote before they had heard, both stand there once" {
     let (a, b) = (a_text("one"), a_text("one"))
     a.writes("Text", "!")
@@ -230,7 +259,7 @@ test "what the server refuses is said, stays in this browser and goes again with
     p.refuses("Your role may not change Notes.", "forbidden")
     p.rests("Text")
     p.settles()
-    assert p.shows("Your role may not change Notes.") && p.holds("Text") == "ab" && (p.kept.lookup("text note $K") ?? "").contains("ab")
+    assert p.shows("Your role may not change Notes.") && p.holds("Text") == "ab" && (p.kept.lookup(KEPT) ?? "").contains("ab")
     p.writes("Text", "c")
     p.rests("Text")
     p.settles()

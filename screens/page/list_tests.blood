@@ -44,7 +44,7 @@ test "a view that somebody has saved is a list beside the others" {
     assert in_order(p, ["All 3", "Won lately", "Cameras"]) && !p.sent.any({ one => one.contains("\"field\":\"stage\"") })
     p.press("Won lately")
     p.settles()
-    assert p.sent.any({ one => one.contains("\"field\":\"stage\",\"is\":\"won\"") && one.contains("\"fields\":[\"name\",\"closes\"]") })
+    assert p.sent.any({ one => one.contains("\"field\":\"stage\",\"is\":\"won\"") && one.contains("\"fields\":[\"name\",\"stage\",\"closes\"]") })
 }
 
 test "what somebody has made of a list is kept as a view" {
@@ -114,8 +114,8 @@ test "what one does most with a row is a letter away, and the same by its menu" 
 
 test "a new one is made with what the list asks for, and opens" {
     let p = a_list("/customers?view=prospects")
-    p.press("New customer")
-    p.types("New customer", "Kustfrys")
+    p.press("New company")
+    p.types("New company", "Kustfrys")
     p.press("Save")
     assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\"}") }) && p.address().starts_with("/customers/") && p.shows("Kustfrys")
 }
@@ -125,7 +125,7 @@ test "a new one is made with what the list asks for, and opens" {
 test "a letter in a field is that field's, whatever it does in the list around it" {
     let p = a_list("/customers")
     p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1" })
-    for key in ["/", "n", "x", "a"] { p.hits_in("Filter", key) }
+    for key in ["/", "n", "x", "a"] { p.hits_in("Search", key) }
     assert p.address() == "/customers" && !p.shows("picked")
 }
 
@@ -134,7 +134,7 @@ test "what is picked goes when it is no longer in the list, so nothing is change
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     assert p.shows("2 picked")
-    p.types("Filter", "sten")
+    p.types("Search", "sten")
     assert p.shows("1 picked")
     p.press("Move to trash")
     assert p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") }) && !p.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") })
@@ -150,7 +150,7 @@ test "a list that is kept has all of its columns that are fields" {
 
 test "customers are found by their city also where that is no column" {
     let p = a_list("/customers")
-    p.types("Filter", "luleå")
+    p.types("Search", "luleå")
     assert p.shows("Stenvik Energi") && !p.shows("Alnö Bygg")
 }
 
@@ -270,9 +270,9 @@ test "an agent does the same without a button, whichever page is open" {
 test "a heading goes when nothing stands under it" {
     let p = a_list("/deal?view=all&by=stage")
     assert p.shows("Meeting 2") && p.shows("Won 1")
-    p.types("Filter", "net")
+    p.types("Search", "net")
     assert !p.shows("Meeting") && p.shows("Won 1")
-    p.types("Filter", "")
+    p.types("Search", "")
     p.press("Filter by")
     assert p.shows("Meeting 2") && p.shows("Won 1")
 }
@@ -300,7 +300,7 @@ test "a person is found by a number however it is written" {
     let fields = "${field("name", "Name", "text")},${field("phone", "Phone", "phone")}"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people")] }
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"phone\":\"+46701234567\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\",\"phone\":null}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[$fields]}]")
-    for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Filter", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
+    for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Search", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
 }
 
 test "Tab saves, and goes on to the next that can be written in" {
@@ -491,8 +491,8 @@ test "Filter by opens the calendar even for an exact time, and changing Until re
 
 test "what is told of a change has the name and the number in it" {
     let p = a_list("/customers?view=all")
-    p.press("New customer")
-    p.types("New customer", "Kustfrys")
+    p.press("New company")
+    p.types("New company", "Kustfrys")
     p.press("Save")
     p.settles()
     assert p.shows("Kustfrys is there now.") && !p.shows("{}")
