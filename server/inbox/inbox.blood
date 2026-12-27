@@ -94,6 +94,8 @@ priv struct Asks {
     at: str,
     /// The link to whom or what it is about.
     about: str = "",
+    /// Even a reminder cannot bring back a completed review.
+    active: str = "1",
     /// Whether it waits now. Something that I have set aside comes back whether it still does or not.
     now: str,
 }
@@ -114,7 +116,8 @@ priv const DEALS: Asks = Asks {
 priv const APPLICATIONS: Asks = Asks {
     kind: "application", fields: "name stage review opening owner", title: "name", state: "stage",
     done: ["hired", "lost"], due: "review", at: CAME, about: "opening",
-    now: "(t.review < w.soon OR t.stage = 'application' AND (t.review IS NOT NULL OR t.review_task IS NULL) AND $CAME >= w.week)",
+    active: "(t.review IS NOT NULL OR t.review_task IS NULL)",
+    now: "(t.review < w.soon OR t.stage = 'application' AND $CAME >= w.week)",
 }
 
 /// Why these questions may read what they do.
@@ -205,7 +208,7 @@ priv fn Asked.rows(mut a: Asked, asks: Asks) -> Vec<Row> needs { scope.Records }
         SELECT r.uid AS id, t.${sql.ident(asks.title)} AS title, t.${sql.ident(asks.state)} AS state, $due AS due,
           ${sql.frag(asks.at)} AS at, $about AS about, $person AS applicant, $task AS follow_up
         FROM w CROSS JOIN (${asks.mine(scope.it(a.by.member))}) m CROSS JOIN ${kind.rows()}
-        WHERE t.id = m.id AND NOT t.trashed AND ${kind.guard()} AND (${sql.frag(asks.now)} OR $put_away)
+        WHERE t.id = m.id AND NOT t.trashed AND ${kind.guard()} AND ${sql.frag(asks.active)} AND (${sql.frag(asks.now)} OR $put_away)
         ORDER BY $put_away DESC, $due IS NULL, $due, t.id DESC LIMIT ${500 + away.len()}
         """)?
 }
@@ -252,6 +255,8 @@ priv struct SorterRow { uid: str, account: str, stopped: Option<str>, failures: 
 @derive(std.Json, scope.Row)
 priv struct MarkRow { what: str, read_at: Option<str>, until: Option<str>, dismissed_as: Option<str> }
 
+priv struct FollowUp { task: scope.Id, parent: u64 }
+
 priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails { scope.Refusal } {
     let by = scope.Records.by()
     let mine = sql"member = ${scope.it(by.member)}"
@@ -262,7 +267,7 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
     a.rests_on("mark")
     // Fold in only the tasks the server keeps in step with these records.
     // A task given to another person stays in their own inbox.
-    let came: Vec<scope.Id> = []
+    let came: Vec<FollowUp> = []
     let items = submissions(mut a, mut came)?
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
@@ -270,16 +275,23 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
     }
     for one in a.rows(APPLICATIONS)? {
         let state = a.worded("application", "stage", one.state)
-        if one.follow_up is .Some(task) { came.push(task.id) }
+        if one.follow_up is .Some(task) { came.push(FollowUp { task: task.id, parent: items.len() }) }
         let title = applicant(named(one.applicant), said(one.title))
         items.push(Item { title, about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
     }
-    for one in tasks(mut a)? { if !came.contains(one.id) { items.push(one.clone()) } }
     items.append_move(conversations(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
     items.append_move(clicks(mut a)?)
     for one in mut items { a.say(mut one) }
+    for task in tasks(mut a)? {
+        let own = task.clone()
+        a.say(mut own)
+        if came.any({ pair => pair.task == own.id && same_tray(own, items[pair.parent]) }) {
+            // If this reminder ends first the task must appear in its own right.
+            if own.until is .Some(until) { a.to_come.push(until.clone()) }
+        } else { items.push(own) }
+    }
     items.sort_by { one, other =>
         if one.late != other.late { return other.late.cmp(one.late) }
         if one.due != other.due { return (one.due ?? "~").cmp(other.due ?? "~") }
@@ -288,6 +300,10 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
     let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
     Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
+}
+
+priv fn same_tray(one: Item, other: Item) -> bool {
+    one.dismissed == other.dismissed && one.until.is_some() == other.until.is_some()
 }
 
 /// A website application can be named "Name <address> · reason · form id".
@@ -388,7 +404,7 @@ priv fn nobodys(x: str) -> str {
 /// A form waits for whoever has the task that came of it, or else for the one who answers for the form. One that nobody
 /// answers for waits for everybody who can put that right, and so does one that nobody has made sense of for some
 /// minutes. A job application waits as one. `came` gets the tasks that came with them.
-priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+priv fn submissions(mut a: Asked, mut came: Vec<FollowUp>) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
     let .Some(kind) = a.shows("submission", "sender source state received form task") else { return [] }
     a.rests_on("form task member")
     let message = if a.sees("submission", "message").is_some() { kind.field("message")?.at() } else { sql"NULL" }
@@ -410,22 +426,29 @@ priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { 
     let (items, tasks): (Vec<Item>, bool) = ([], a.sees("task", "due state").is_some())
     for one in rows {
         if one.young { a.to_come.push(scope.moment_after(one.received, "5 minutes")); continue }
-        if one.task is .Some(task) { came.push(task) }
+        if one.task is .Some(task) { came.push(FollowUp { task, parent: items.len() }) }
         let (due, done): (Option<str>, str) = if tasks { (one.due.clone(), said(one.done)) } else { (.None, "") }
+        let (title, about) = form_words(one.sender, named(one.form), one.source, one.message)
         items.push(Item {
-            about: form_title(named(one.form), one.source, one.message),
+            about,
             state: a.worded("submission", "state", .Some(one.state.clone())), at: .Some(one.received.clone()),
             due: due.clone(), late: one.state != "open" || a.is_over(due), facts: "${one.state} ${due ?? ""} $done",
-            ..item("submission", one.id, one.sender)?
+            ..item("submission", one.id, .Some(title))?
         })
     }
     items
 }
 
-/// Only the public message can stand in for the name of a form.
-pub fn form_title(name: str, source: str, message: Option<str>) -> str {
-    if !name.trim().is_empty() && name != source && !source.ends_with(":$name") { return name.clone() }
-    scope.shortly(said(message).trim().split("\n")[0])
+/// A form that needs mapping must say which source to enter. Otherwise
+/// prefer its title or the start of the visitor's public message.
+pub fn form_words(sender: Option<str>, name: str, source: str, message: Option<str>) -> (str, str) {
+    let who = said(sender)
+    if name.trim().is_empty() {
+        return if who.is_empty() { (source.clone(), "") } else { (who, source.clone()) }
+    }
+    if name != source && !source.ends_with(":$name") { return (who, name.clone()) }
+    let text = scope.shortly(said(message).trim().split("\n")[0])
+    (who, if text.is_empty() { source.clone() } else { text })
 }
 
 // ── Clicks ──
