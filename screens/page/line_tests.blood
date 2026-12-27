@@ -169,11 +169,40 @@ test "whoever comes from the screens before these finds there what they had open
     assert in_order(p, ["Recent", "Alnö Bygg", "Öberg Data", "Make"])
 }
 
-test "a name that nobody has can be made, and a place is gone to" {
+// Found on 27 December 2026: whoever wrote the name of a command of the screens before these, and pressed Enter as they always had, made a company that was called so.
+test "nothing is ever made by Enter alone, whatever is written" {
+    for words in ["Create person", "Shared inbox", "Kustfrys", "Skapa person", "x"] {
+        let p = a_line()
+        looks_for(mut p, words)
+        for _ in 0..3 { p.keys_if("Find or do", "Enter") }
+        p.settles()
+        assert !p.sent.any({ one => one.contains("\"make\":true") })
+    }
+}
+
+test "of a name that nobody has the form opens with the name in it, once somebody has chosen it, and saving it can be taken back" {
     let p = a_line()
     looks_for(mut p, "Kustfrys")
+    assert p.shows("Nothing is called that. You can make it:") && !p.has_attr("aria-activedescendant", "offer-0")
+    p.keys("Find or do", "ArrowDown")
     p.keys("Find or do", "Enter")
+    // Enter has opened it, and nothing is written.
+    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+    p.keys("New customer", "Enter")
     assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\"}") }) && p.address().starts_with("/customers/")
+    p.settles()
+    assert p.shows("Kustfrys is there now. Undo")
+}
+
+test "a press makes nothing by itself either" {
+    let p = a_line()
+    looks_for(mut p, "Kustfrys")
+    p.press("New customer Kustfrys")
+    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+}
+
+test "a place is gone to by its name" {
+    let p = a_line()
     looks_for(mut p, "deals")
     p.keys("Find or do", "Enter")
     assert p.address() == "/deal"
