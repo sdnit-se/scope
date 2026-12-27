@@ -71,3 +71,35 @@ test "when the shared reminder falls due, the owner sees it as unread" {
         }
     }
 }
+
+test "setting a conversation aside in the inbox can be undone and a new letter brings it back" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me")])]))?
+            let later = scope.inbox.Mark { what: "thread:$thread", until: .Some(hours(8)) }
+            let call = called(sven, "inbox.mark", later)?
+            assert inbox_item(sven, "The boat")?.until == later.until && whats(sven)? == ""
+            let _ = tried(sven, "undo", Undo { call: uuid(at(call, "id"))? })?
+            assert whats(sven)? == "The boat" && !inbox_item(sven, "The boat")?.read
+            let _ = tried(sven, "inbox.mark", later)?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "And the oars?", 1))?
+            let one = inbox_item(sven, "The boat")?
+            assert one.what == later.what && one.until.is_none() && !one.read && inbox_of(sven)?.unread == 1
+        }
+    }
+}
+
+test "Move to inbox clears the conversation reminder and Undo puts it back" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let until = hours(8)
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me"), to("until", until)])]))?
+            let call = called(sven, "inbox.mark", scope.inbox.Mark { what: "thread:$thread", back: true })?
+            assert whats(sven)? == "The boat" && inbox_item(sven, "The boat")?.until.is_none()
+            let _ = tried(sven, "undo", Undo { call: uuid(at(call, "id"))? })?
+            assert whats(sven)? == "" && inbox_item(sven, "The boat")?.until == .Some(until)
+        }
+    }
+}
