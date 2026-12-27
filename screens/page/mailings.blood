@@ -21,8 +21,13 @@ pub struct Mailings {
     /// The call that turns the main switch and to what, and what the server asks before it does.
     turns: str = "", turns_to: str = "", asks_first: str = "",
     /// How far Scope's clock is ahead of this one, in milliseconds.
-    ahead: i64 = 0, looked: str = "",
+    ahead: i64 = 0,
+    /// What a mail is with what a link does not tell: the design that it follows, also when that one is in the trash.
+    whole: web.Learnt<Follows> = web.Learnt.none(),
 }
+/// All that this page has to know of `draft.open`.
+@derive(std.Json)
+pub struct Follows { pub design: Option<scope.Id> = .None, pub design_name: Option<str> = .None }
 
 @derive(std.Json)
 pub enum MailingsSaid {
@@ -76,7 +81,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
         } } }
         if d.kind("design").is_some() { d.find(mut s.designs, scope.Find { kind: "design", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) }) }
         if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
-        if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = ""; s.looked = "" }
+        if s.of != at.open { s.of = at.open.clone(); s.reader = 0; s.sends = ""; s.unsent = "" }
         if !s.sends.is_empty() { match d.fate(s.sends) { .Goes | .Late => (), .Done => s.sends = "", .No { why, .. } => { s.sends = ""; s.unsent = why } } }
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         if me { d.find(mut s.draft, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", id)) }) }
@@ -88,20 +93,21 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             let (mailing, of) = (scope.Id.parse(r.id) catch { std.Malformed { .. } => return }, link_in(r, "draft"))
             d.asks(mut s.got, "mailing.shown", scope.mailings.Mailing { mailing })
             // The mail that it was made of, for a copy.
-            if me && of is .Some(of) { d.find(mut s.source, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", of.id)) }) } else { s.source = web.Asked.none() }
+            if me && of is .Some(of) { d.find(mut s.source, scope.Find { kind: "draft", limit: .Some(1), fits: .Some(web.is("id", of.id)) }); d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id: of.id }) } else { s.source = web.Asked.none() }
             return
         }
         if s.draft.at(at.open).is_none() { return }
+        d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id })
         d.find(mut s.tried, scope.Find { kind: "mailing", fields: .Some(["goes_at", "state", "gone"]), order: .Some(["-goes_at"]), limit: .Some(1), fits: .Some(scope.Where { all: .Some([web.is("draft", id), is_test(true)]) }) })
         d.find(mut s.lists, scope.Find { kind: "list", fields: .Some(["name", "view", "people"]), order: .Some(["name"]), limit: .Some(MOST) })
         d.asks(mut s.look, "mailing.look", scope.mailings.LookMailing { draft: id })
         if s.look.now is .Some(look) {
-            if s.looked != look.seen {
-                s.looked = look.seen.clone()
-                s.ahead = (std.num.parse_i64(look.seen.split(".")[0]) ?? d.now / 1_000) * 1_000 - d.now
-            }
+            let ask = web.step("mailing.look", scope.mailings.LookMailing { draft: id })
+            // By when the answer came, and not by when it is read: whoever comes back to a mail finds the answer that was there before.
+            let came = if d.known.get_view(ask) is .Some(k) { k.came } else { d.now }
+            s.ahead = (std.num.parse_i64(look.seen.split(".")[0]) ?? came / 1_000) * 1_000 - came
             // The server takes what somebody has seen for a quarter of an hour, so whoever sits longer before it sees it anew by itself.
-            if d.now + s.ahead - (std.num.parse_i64(look.seen.split(".")[0]) ?? 0) * 1_000 > 600_000 { let _ = d.known.modify(web.step("mailing.look", scope.mailings.LookMailing { draft: id }), { mut k => k.old = true }) }
+            if d.now - came > 600_000 { let _ = d.known.modify(ask, { mut k => k.old = true }) }
             let values: Option<scope.designer.Values> = if look.first is .Some(first) { .Some(first.values.clone()) } else { .None }
             // Another of them has their own words in the fields, and the letter of the one before stands until these are known.
             if s.reader > 0 && who_gets(look).get_view(s.reader) is .Some(i) && look.people[i.to_owned()].id is .Some(who) && values is .Some(first) {
@@ -134,6 +140,12 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             .Copy { of, name } => {
                 let there: Option<web.Record> = if s.draft.by(of) is .Some(it) { .Some(it.to_owned()) } else if s.source.by(of) is .Some(it) { .Some(it.to_owned()) } else { .None }
                 let .Some(r) = there else { return }
+                // A link to what is in the trash says nothing, and no new mail may follow such a design.
+                if link_in(r, "design").is_none() && s.whole.now is .Some(it) && it.design.is_some() {
+                    let no = t"The design ${web.or_empty(it.design_name)} is in the trash, and the copy would lose its look. Take the design back first."
+                    d.tell(no.key, true, "", no.holds)
+                    return
+                }
                 let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [web.put("name", name), web.shows_as("state", "draft"), web.put("content", std.json.decode<std.json.Value>(r.field("content")) ?? .Null)])
                 for field in ["design", "list"] { if link_in(r, field) is .Some(to) { puts.push(web.put_link(field, to)) } }
                 if r.field("ground") != "null" { puts.push(web.put("ground", read_in(r, "ground"))) }
@@ -159,7 +171,7 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
                 s.turns = d.sends_own([scope.Step { name: "mailings.turn", input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }) }], 0, "")
             },
             .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"It is stopped.", true),
-            .Move { mailing, at: when } => d.does("mailing.move", scope.mailings.MoveMailing { mailing, at: moment_of(web.Tongue { ahead: d.ahead }, when) }, t"It has another time now.", true),
+            .Move { mailing, at: when } => d.does("mailing.move", scope.mailings.MoveMailing { mailing, at: when.clone() }, t"It has another time now.", true),
         }
     }
 
@@ -397,7 +409,7 @@ fn came_of(mut v: web.View, s: Mailings, at: MailingsAt) {
         part.bar(mut v) { v =>
             v.el("h2", part.TODAY_HEAD, []) { v => v.text(name) }
             let source: Option<scope.Id> = if s.source.len() > 0 { (try scope.Id.parse(s.source.key(0))).ok() } else { .None }
-            part.menu(mut v, "record", t"More", more_with(v, source, name, "mailing", r.id))
+            part.menu(mut v, "record", t"More", more_with(v, if s.whole.now.is_some() { source } else { .None }, name, "mailing", r.id))
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
         if r.raw == "{}" { part.stands(mut v, s.mailing.state(), s.mailing.len(), t"This is not there any more, or closed to you."); return }
@@ -445,7 +457,7 @@ fn how_it_stands(mut v: web.View, r: web.Record) {
             part.button(mut v, if state == "going" { t"Stop the rest" } else { t"Stop it" }, web.say(MailingsSaid.Stop { mailing: id }), sign: .Close)
             if state == "scheduled" { v.el("div", AROUND_IT, []) { v =>
                 part.button(mut v, t"Another time", web.opens("moves"), kind: .Bare, sign: .Time, opens: .Some(v.open == "moves"))
-                if v.open == "moves" { part.popup(mut v, t"Another time", "dialog", web.shuts()) { v => plans(mut v, web.shuts().and(web.say(MailingsSaid.Move { mailing: id, at: web.TYPED })), .None) } }
+                if v.open == "moves" { part.popup(mut v, t"Another time", "dialog", web.shuts()) { v => plans(mut v, web.shuts().and(web.say(MailingsSaid.Move { mailing: id, at: web.TYPED })), when, .None) } }
             } }
         } }
     }

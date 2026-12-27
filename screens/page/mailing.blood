@@ -59,7 +59,7 @@ fn writes_it(mut v: web.View, s: Mailings, at: MailingsAt) {
         let sender: Option<scope.letters.Sender> = if senders.find_index({ one => one.address == from.now }) is .Some(i) { .Some(senders[i].clone()) } else if senders.is_empty() { .None } else { .Some(senders[0].clone()) }
         let address: str = if sender is .Some(one) { one.address.clone() } else { "" }
         let (gets, out): (u64, Vec<(str, Vec<u64>)>) = if look is .Some(it) && !ground.is_empty() { split(it, ground) } else { (0, []) }
-        let passed = web.moment(moment_of(v.tongue, when.now)) is .Some(it) && it.ms <= v.tongue.now
+        let passed = web.moment(when.now) is .Some(it) && it.ms <= v.tongue.now
         let ready = !passed && look is .Some(it) && it.ground == .Some(ground.clone()) && it.stops.is_empty() && it.refused.is_none() && gets > 0
         let short: Vec<web.Words> = if look is .Some(it) { lacking(it, list.is_some(), ground, gets) } else { [] }
         if passed { short.push(t"The time that was chosen has passed.") }
@@ -68,12 +68,11 @@ fn writes_it(mut v: web.View, s: Mailings, at: MailingsAt) {
             if !v.narrow { part.title(mut v, "draft", "name", r) }
             v.leaf("div", part.GAP, [])
             // There is no room for all of it on a phone.
-            let more = more_with(v, .Some(id), read_in(r, "name"), "draft", r.id)
+            let more = more_with(v, if s.whole.now.is_some() { .Some(id) } else { .None }, read_in(r, "name"), "draft", r.id)
             if v.narrow { let tests = tests_of_it(look, id, address); for one in tests { more.push(one.clone()) } } else { tests_it(mut v, look, id, address) }
             part.menu(mut v, "record", t"More", more)
             goes_when(mut v, when, "goes")
-            let local = if when.now.is_empty() { "" } else { moment_of(v.tongue, when.now) }
-            let send = web.say(MailingsSaid.Send { draft: id, from: address.clone(), at: local, seen: if look is .Some(it) { it.seen.clone() } else { "" } })
+            let send = web.say(MailingsSaid.Send { draft: id, from: address.clone(), at: when.now.clone(), seen: if look is .Some(it) { it.seen.clone() } else { "" } })
             v.el("div", AROUND_IT, []) { v =>
                 let words = if gets == 0 { t"Send" } else if when.now.is_empty() { t"Send to $gets" } else { t"Plan for $gets" }
                 part.button(mut v, words, if when.now.is_empty() { web.opens("send") } else { send.clone() }, kind: .Main, off: !ready, waits: !s.sends.is_empty())
@@ -159,25 +158,23 @@ fn tests_it(mut v: web.View, look: Option<scope.mailings.Look>, draft: scope.Id,
     if all.len() > 1 { part.menu(mut v, "tests", t"Test to somebody else", [all[i].clone() for i in 1..all.len()], .Down) }
 }
 
-/// `2027-01-08T09:00` where somebody sits, as the server writes a moment.
-fn moment_of(by: web.Tongue, local: str) -> str {
-    let two = local.split("T")
-    if two.len() == 2 && web.day(two[0]) is .Some(day) && part.time_said(two[1]) is .Some(minutes) { by.at(day, minutes) } else { "" }
-}
 /// Now, or a day and a time: the two that one wants most with a press, and any other in a calendar.
 fn goes_when(mut v: web.View, when: web.Own<str>, what: str) {
-    let now = web.moment(moment_of(v.tongue, when.now))
+    let now = web.moment(when.now)
     let words = if now is .Some(at) { let (day, clock) = v.tongue.clock(at); t"When: $day $clock" } else { t"When: now" }
     v.el("div", AROUND_IT, []) { v =>
         part.button(mut v, words, web.opens(what), sign: .Time, opens: .Some(v.open == what), wrong: now is .Some(at) && at.ms < v.tongue.now)
-        if v.open == what { part.popup(mut v, t"When it goes", "dialog", web.shuts()) { v => plans(mut v, web.shuts().and(when.set(web.TYPED)), .Some(web.shuts().and(when.set("")))) } }
+        if v.open == what { part.popup(mut v, t"When it goes", "dialog", web.shuts()) { v => plans(mut v, web.shuts().and(when.set(web.TYPED)), now, .Some(web.shuts().and(when.set("")))) } }
     }
 }
-/// A day and a time. `TYPED` becomes `2027-01-08T09:00`.
-fn plans(mut v: web.View, picks: web.Act, now: Option<web.Act>) {
-    let (day, clock) = (v.own("day", std.time.format_date(std.time.add_days(v.tongue.today(), 1))), v.own("clock", "09:00"))
+/// A day and a time, by the clock where somebody sits. It begins with the time that was chosen before, so that whoever changes only the hour keeps the day. `TYPED` becomes the moment as the
+/// server writes it.
+fn plans(mut v: web.View, picks: web.Act, from: Option<web.Moment>, now: Option<web.Act>) {
+    let first = if from is .Some(at) && at.ms > v.tongue.now { v.tongue.clock(at) } else { (std.time.add_days(v.tongue.today(), 1), "09:00") }
+    let (day, clock) = (v.own("day", std.time.format_date(first.0)), v.own("clock", first.1))
     let minutes = part.time_said(clock.now)
-    let (over, text): (bool, str) = if minutes is .Some(m) { let at = "${day.now}T${part.two(m / 60)}:${part.two(m % 60)}"; (web.moment(moment_of(v.tongue, at)) is .Some(it) && it.ms <= v.tongue.now, at) } else { (false, "") }
+    let text = if web.day(day.now) is .Some(on) && minutes is .Some(m) { v.tongue.at(on, m) } else { "" }
+    let over = web.moment(text) is .Some(it) && it.ms <= v.tongue.now
     let saves = if text.is_empty() || over { web.nothing() } else { picks.with(text) }
     part.calendar(mut v, web.day(day.now), day.set(web.TYPED))
     v.el("div", part.CLOCK, [.Keys("Enter", saves.clone())]) { v =>

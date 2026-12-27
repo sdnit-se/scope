@@ -17,6 +17,7 @@ fn mail_trial(address: str, drafts: str, mailings: str, look: str) -> web.Trial 
     let lists = "[{\"id\":\"$K\",\"name\":\"Customers\",\"view\":null,\"people\":{\"count\":4,\"first\":[]}},{\"id\":\"$B\",\"name\":\"Prospects\",\"view\":{\"id\":\"$C\",\"name\":\"All\"},\"people\":null}]"
     web.trial(site, address, [("draft", drafts.clone()), ("mailing", mailings.clone()), ("list", lists)], kinds: kinds, says: [
         ("mailing.look", look.clone()), ("draft.draw", "{\"subject\":\"On site within two hours\",\"preheader\":\"\",\"html\":\"<p>Hi Nora</p>\",\"text\":\"\",\"misfits\":[]}"), ("mailing.shown", "{\"subject\":\"Two new colleagues\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\",\"html\":\"<p>Hi</p>\"}"),
+        ("draft.open", "{\"id\":\"$A\",\"name\":\"On call\",\"design\":\"$B\",\"design_name\":\"Spring\"}"),
         ("mailings.standing", "{\"mode\":\"on\",\"waiting\":0,\"tests\":1,\"may_turn_on\":true}"),
     ])
 }
@@ -195,7 +196,7 @@ test "a new mail begins with what its design begins with, under ids of its own, 
     // It is there before the server has said yes, and what is typed first is its name.
     assert p.shows("Choose a list") && p.focus.starts_with("value ") && p.focus.ends_with(" name")
     assert p.address().starts_with("/mailings/") && p.sent.any({ one => one.contains("\"kind\":\"draft\"") && one.contains("\"content\":{\"subject\":\"\",\"preheader\":\"\",\"sections\":[]}") })
-    let copied = mail_trial("/mailings/$A", "[${a_draft(",\"content\":{\"subject\":\"Hi\",\"sections\":[]}")}]", "[]", a_look())
+    let copied = mail_trial("/mailings/$A", "[${a_draft(",\"design\":{\"id\":\"$B\",\"name\":\"Spring\"},\"content\":{\"subject\":\"Hi\",\"sections\":[]}")}]", "[]", a_look())
     copied.press("More")
     copied.press("Make a copy")
     assert copied.sent.any({ one => one.contains("\"name\":\"Copy of On call\"") && one.contains("\"content\":{\"subject\":\"Hi\",\"sections\":[]}") && one.contains("\"list\":\"$K\"") && one.contains("\"ground\":\"newsletter\"") })
@@ -204,4 +205,59 @@ test "a new mail begins with what its design begins with, under ids of its own, 
 test "a mail that has gone is never shown as one to send, also before its mailing is known" {
     let p = mail_trial("/mailings/$A", "[${a_draft(",\"state\":\"sent\"")}]", "[]", a_look())
     assert !p.shows("Send to 2") && !p.shows("When: now")
+}
+
+test "a press whose answer is lost goes again as the same call for the same minute, and says that nothing was sent when that was too late" {
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    p.press("Send to 2")
+    p.happens(web.Happened { what: "say", text: std.json.encode(MailingsSaid.Send { draft: scope.Id.parse(A)?, from: "sara@aspvik.example", at: "", seen: "1798372860.abc" }) })
+    p.loses()
+    p.waits(400)
+    p.loses()
+    p.waits(2_000)
+    // The time in it is that of the press, so the server never begins it later than that.
+    let sent = sent_with(p, "mailing.write")
+    assert sent.len() == 3 && sent.all({ one => one == sent[0] })
+    p.answers_no("mailing.write", "That time has passed. Choose another one.")
+    assert p.shows("This was not sent. That time has passed.") && p.shows("Send to 2")
+}
+
+test "whoever changes only the hour keeps the day, for a mail and for one that waits, by the clock of their own zone" {
+    let p = mail_trial("/mailings/$C", "[]", "[${a_mailing("scheduled").replace("2026-12-28T08", "2027-04-15T07")}]", a_look())
+    assert p.shows("15 Apr") && p.shows("at 09:00, to 29 people")
+    p.press("Another time")
+    p.types("Time, such as 14.30", "10")
+    p.press("Use this time")
+    // Ten in summer is eight in Greenwich, though it is winter where one sits now.
+    let moved = sent_with(p, "mailing.move")
+    assert moved.len() == 1 && moved[0].contains("\"at\":\"2027-04-15T08:00:00")
+    let mail = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    mail.press("When: now")
+    mail.types("A day, such as fri 8 or +2w", "2027-01-08")
+    mail.keys("A day, such as fri 8 or +2w", "Enter")
+    mail.press("Use this time")
+    mail.press("When: Fri 8 Jan 09:00")
+    mail.types("Time, such as 14.30", "10")
+    mail.press("Use this time")
+    assert mail.shows("When: Fri 8 Jan 10:00")
+}
+
+test "whoever comes back to a mail has the whole minute to stop it" {
+    let p = mail_trial("/mailings/$A", "[${a_draft()}]", "[]", a_look())
+    p.press("Mailings")
+    p.waits(300_000)
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/mailings/$A" })
+    p.settles()
+    p.happens(web.Happened { what: "say", text: std.json.encode(MailingsSaid.Send { draft: scope.Id.parse(A)?, from: "sara@aspvik.example", at: "", seen: "1798372860.abc" }) })
+    // Scope's clock is a minute ahead of this one, and five have passed.
+    let sent = sent_with(p, "mailing.write")
+    assert sent.len() == 1 && sent[0].contains("\"at\":\"2026-12-27T12:07:00")
+}
+
+test "a mail whose design is in the trash is not copied without its look" {
+    let p = mail_trial("/mailings/$A", "[${a_draft(",\"design\":null,\"content\":{\"subject\":\"Hi\",\"sections\":[]}")}]", "[]", a_look())
+    p.press("More")
+    p.press("Make a copy")
+    assert p.shows("The design Spring is in the trash, and the copy would lose its look. Take the design back first.") && !p.sent.any({ one => one.contains("Copy of On call") })
 }
