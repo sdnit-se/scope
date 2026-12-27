@@ -25,7 +25,7 @@ pub struct Flight {
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
-    /// It takes back what another did.
+    /// It takes back what another did, or is taken back itself. Neither can be taken back once more.
     pub back: bool = false,
 }
 
@@ -513,8 +513,9 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
                 d.stands_wrong(p.id, field, std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }), refusal, moved)
             }
         } }
-        d.pending.retain({ p => p.call != f.id })
-        d.refused = turn
+        d.hides(f.id)
+        // There is nothing to take back then.
+        d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         d.tell(refusal, true)
     }
     d.ends.push(End { call: f.id.clone(), refusal: refusal.clone() })
@@ -525,9 +526,30 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
     })
 }
 
-/// Takes back what one call saved, once.
+/// The call that somebody wrote last, which may still wait to be sent.
+pub fn Data.latest(d: Data) -> Option<str> {
+    let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
+    for f in d.flights { if f.asks.is_empty() && !f.back { last = .Some(f.id.clone()) } }
+    last
+}
+/// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
+pub fn Data.lets_go(mut d: Data, call: str) {
+    if !d.flights.any({ f => f.id == call && !f.out }) { return }
+    d.flights.retain({ f => f.id != call })
+    d.hides(call)
+}
+/// What shows a change that is not to be goes back.
+priv fn Data.hides(mut d: Data, call: str) {
+    d.pending.retain({ p => p.call != call })
+    d.refused = d.turn
+}
+/// Takes back what one call saved, once. One that has not been answered goes first, since the server may have done it already, and shows no more meanwhile.
 pub fn Data.takes_back(mut d: Data, call: str) {
-    if !d.past.contains(call) { return }
+    if d.flights.find_index({ f => f.id == call && f.asks.is_empty() && !f.back }) is .Some(at) {
+        d.flights[at].back = true
+        d.flights[at].says = std.json.encode("")
+        d.hides(call)
+    } else if !d.past.contains(call) { return }
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
     let id = "${d.fresh()}"

@@ -220,6 +220,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "newer" => a.d.newer = true,
         "away" => a.d.tell(AWAY),
+        "kept" => a.kept_elsewhere(w.key, w.text),
         "narrow" => {
             a.v.narrow = !w.text.is_empty()
             a.v.fits()
@@ -285,7 +286,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             },
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
-            .Undo => { if a.d.past.len() > 0 { let last = a.d.past[a.d.past.len() - 1].clone(); a.d.takes_back(last) } },
+            .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
             .Sends { slot, empty, along } => a.lends_out(slot, empty, along),
         }
@@ -301,6 +302,16 @@ priv fn App.puts(mut a: App, slot: u64, value: str) {
     if value == "\"\"" { s.sorry = "" }
     s.turn = a.v.turn
     a.keeps(slot, s)
+}
+/// What is kept in this browser is the same in all its tabs. A text that waits here to be sent, and that somebody has sent, changed or thrown away in another tab, is that tab's from then on.
+priv fn App.kept_elsewhere(mut a: App, name: str, value: str) {
+    let slot = mixed(7, name)
+    let s = a.v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone(), turn: a.v.turn }
+    if s.all() == value { return }
+    for one in std.mem.take(mut s.sent) { a.d.lets_go(one.call) }
+    s.value = value.clone()
+    s.sorry = ""
+    a.v.slots.insert(slot, s)
 }
 priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
     if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) }

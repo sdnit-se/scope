@@ -287,3 +287,21 @@ test "what is being written is there when the program has fallen and begins anew
     p.settles()
     assert p.shows("Stenvik Energi") && p.holds("Name") == "there is no Name" && p.holds("Write a note") == "They want"
 }
+
+test "a note that waits is let go of when it is written in another tab" {
+    let p = opens("/customers/$B")
+    p.types("Write a note", "They want")
+    p.press("Write")
+    p.loses(401)
+    assert p.shows("Sign in") && p.shows("They want") && p.holds("Write a note") == ""
+    // The other tab begins with what is kept, and empties it when the server has it.
+    p.happens(web.Happened { what: "kept", key: "note $B", text: "\"They want\"" })
+    assert p.shows("They want")
+    p.happens(web.Happened { what: "kept", key: "note $B", text: "\"\"" })
+    assert !p.shows("They want") && p.holds("Write a note") == ""
+    p.waits(5_000)
+    p.settles()
+    let notes: u64 = 0
+    for one in p.sent { if one.contains("They want") { notes += 1 } }
+    assert !p.shows("Sign in") && notes == 1
+}

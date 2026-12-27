@@ -247,3 +247,23 @@ test "a write that the server fails on each time is given back, and does not hol
     p.loses(500)
     assert !p.shows("Never") && p.shows("Scope cannot be reached. Try again.") && p.sent.any({ one => one.contains("Later") })
 }
+
+test "what is taken back is what was done last, also while that waits" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "First")
+    p.settles()
+    p.leaves("Name of Beta", "Second")
+    let call = p.sent[p.sent.len() - 1][7..43].clone()
+    p.loses()
+    assert p.shows("Second")
+    p.keys("All", "Mod+z")
+    assert !p.shows("Second") && p.shows("Beta")
+    p.waits(400)
+    p.settles()
+    // Both go, in their order, since the first may have arrived.
+    let sent = std.text.join(p.sent, " ")
+    assert sent.contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && p.shows("Undone.")
+    // And the next step back is about the one before.
+    p.keys("All", "Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("undo") && !p.sent[p.sent.len() - 1].contains(call)
+}

@@ -495,6 +495,16 @@ const interrupted = async () => {
     is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await text.inputValue() === 'Next draft')
     await page.getByRole('button', { name: 'Undo' }).click()
     await page.locator('article', { hasText: note }).waitFor({ state: 'hidden' })
+    // Signed out again. This time the note is written in the tab that one signs in with.
+    const twice = `In the other tab ${Date.now()}`; let out = true
+    await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
+    await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
+    const other = await page.context().newPage(); await other.goto(page.url())
+    const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
+    is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
+    await other.getByRole('button', { name: 'Write', exact: true }).click(); await other.getByText('Note written.', { exact: true }).waitFor()
+    out = false; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.waitForTimeout(600)
+    is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
   })
   await page.context().close()
 }
