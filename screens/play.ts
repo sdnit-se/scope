@@ -1,29 +1,65 @@
 #!/usr/bin/env bun
 // Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, some twenty seconds.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
 import { at, colleague, crowd, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
 
 const bad: string[] = []
+// A part can have two colleagues looking at different pages. Keep their evidence together, also when a wait to open one of them fails.
+type Trial = { name: string; pages: Set<Page>; saving?: Promise<void> }
+const current = new AsyncLocalStorage<Trial>()
+const calls = new WeakMap<Page, string[]>()
+const seen = (page: Page) => {
+  const part = current.getStore()!
+  part.pages.add(page)
+  const last: string[] = []
+  calls.set(page, last)
+  page.on('close', () => part.pages.delete(page))
+  page.on('request', (r) => {
+    if (!r.url().endsWith('/do')) return
+    const asked = r.postData()?.slice(0, 230) ?? '/do'
+    last.push(asked)
+    if (last.length > 6) last.shift()
+    void r.response().then(async (reply) => {
+      const answer = reply ? `${reply.status()} ${(await reply.text()).slice(0, 180)}` : r.failure()?.errorText ?? 'cut off'
+      const index = last.indexOf(asked)
+      if (index >= 0) last[index] += ` → ${answer}`
+    }).catch(() => {})
+  })
+  return page
+}
+const failed = (what: string, part = current.getStore()!) => {
+  bad.push(`${part.name} — ${what}`)
+  if (part.saving) return
+  const stamp = `${part.name}-${process.pid}-${Date.now()}`
+  part.saving = Promise.all([...part.pages].map(async (page, i) => {
+    const file = `play-${stamp}-${i + 1}.png`, address = page.url()
+    const picture = await page.screenshot({ path: `${pictures}/${file}`, timeout: 5000 }).then(() => `.look/${file}`, (e) => e.message.split('\n')[0])
+    console.error(`${part.name} — ${what}\n${address}  ${picture}\n${calls.get(page)!.join('\n')}`)
+  })).then(() => {})
+}
 let good = 0
-const is = (what: string, holds: unknown) => { if (holds) good++; else bad.push(what) }
-ends_by(engine === 'chromium' ? 60 : 170, () => bad.join('\n'))
+const is = (what: string, holds: unknown) => { if (holds) good++; else failed(what) }
+// A whole play now has several turns. Each step still has its own deadline.
+ends_by(engine === 'chromium' ? 150 : 240, () => bad.join('\n'))
 const browser = await starts()
 
 const opens = async (address: string, how: How = {}) => {
   const mine = await colleague(browser, how)
-  const page = await mine.newPage()
+  const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  const part = current.getStore()!
   // WebKit says the last of a request that was cut off because the page was loaded anew.
-  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`) })
+  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
-  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
   await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]')
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
-const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')} at ${page.url()}`) } }
+const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { failed(`${what} — ${(e as Error).message.split('\n').slice(0, 5).join(' ')} at ${page.url()}`) } finally { await current.getStore()!.saving } }
 /** A press where nothing is. */
 const aside_of = (page: Page) => page.locator('header').click({ position: { x: 330, y: 26 } })
 const middle = async (page: Page, on: string) => { const box = (await page.locator(on).first().boundingBox())!; return { left: box.x, x: box.x + box.width / 2, y: box.y + box.height / 2 } }
@@ -40,7 +76,7 @@ const axe = readFileSync(`${shelf}/node_modules/axe-core/axe.min.js`, 'utf8')
 const reads = async (page: Page, where: string) => {
   await page.evaluate(axe)
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
-  for (const one of found) bad.push(`axe, ${where}: ${one}`)
+  for (const one of found) failed(`axe, ${where}: ${one}`)
   if (!found.length) good++
 }
 
@@ -308,7 +344,7 @@ const values = async () => {
 
 /** The list with a hand on it: the row that one points at, rows that are picked, letters for what one does, and what it is filtered by. */
 const lists = async () => {
-  const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => (await page.locator('[role=toolbar]').innerText().catch(() => '')).split('\n')[0]
+  const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => ((await page.locator('[role=toolbar]').allInnerTexts())[0] ?? '').split('\n')[0]
   await tells(page, 'the list by hand', async () => {
     is('customers stand under headings that say why', /^Our turn\s*\d+\s*They wrote last/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
     // By what they are, since another part of this writes to the first one at the same time, which moves it.
@@ -455,7 +491,7 @@ const firsts = async () => {
 /** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
 const rooms = async () => {
   await Promise.all([false, true].map(async (sv) => {
-    const mine = await colleague(browser, { width: 1300, touch: true, sv }), page = await mine.newPage(), owners = ['Ada Alm', 'Bo Berg', 'Cilla Dal', 'Dan Ek', 'Elsa Fors'].map((name, i) => ({ id: `00000000-0000-4000-8000-0000000000f${i}`, name }))
+    const mine = await colleague(browser, { width: 1300, touch: true, sv }), page = seen(await mine.newPage()), owners = ['Ada Alm', 'Bo Berg', 'Cilla Dal', 'Dan Ek', 'Elsa Fors'].map((name, i) => ({ id: `00000000-0000-4000-8000-0000000000f${i}`, name }))
     page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
     await page.route('**/do', async (route) => {
       const answer = await route.fetch().catch(() => undefined); if (!answer) return
@@ -496,6 +532,7 @@ const rooms = async () => {
       await reads(page, 'the filter over the head'); await page.locator('aside h2, aside [data-is~=title]').first().click(); await page.waitForTimeout(80)
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
+    await page.unrouteAll({ behavior: 'wait' })
     await mine.close()
   }))
 }
@@ -583,7 +620,7 @@ const rollout = async () => {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
     for (const width of [390, 950, 1440]) {
-      const mine = await colleague(browser, { width }), tab = await mine.newPage()
+      const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
       await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
       await tab.goto(at + '/customers', { waitUntil: 'commit' })
@@ -598,7 +635,7 @@ const rollout = async () => {
   }
   await page.context().close()
 
-  const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
+  const swedish = await colleague(browser, { sv: true }), retry = seen(await swedish.newPage())
   await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
     let attempts = 0
     await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
@@ -609,7 +646,7 @@ const rollout = async () => {
   await swedish.close()
 
   await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
-    const mine = await colleague(browser), next = await mine.newPage()
+    const mine = await colleague(browser), next = seen(await mine.newPage())
     await tells(next, `a page reaches a city ten seconds before ${name}`, async () => {
       let attempts = 0
       const until = Date.now() + 10_000
@@ -691,10 +728,11 @@ const ids = async () => {
 
 /** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
 const fallen = async () => {
-  const mine = await colleague(browser, { width: 950, builds: true }), page = await mine.newPage()
+  const mine = await colleague(browser, { width: 950, builds: true }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  const part = current.getStore()!
   let fell = 0
-  page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else bad.push(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`) })
+  page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else failed(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`, part) })
   await page.addInitScript(() => {
     const ruin: Record<string, number> = ((globalThis as any).ruin = {}), { instantiate } = WebAssembly
     WebAssembly.instantiate = (async (module: WebAssembly.Module, more: WebAssembly.Imports) => {
@@ -792,7 +830,7 @@ const interrupted = async () => {
     const twice = `In the other tab ${Date.now()}`; let out = true
     await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
     await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
-    const other = await page.context().newPage(); await other.goto(page.url())
+    const other = seen(await page.context().newPage()); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
     is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
     await other.getByRole('button', { name: 'Write', exact: true }).click(); await other.getByText('Note written.', { exact: true }).waitFor()
@@ -806,7 +844,7 @@ const interrupted = async () => {
 
 // The same handles on a grid that wraps and a board with an empty lane. Listen to what the page will hear.
 const places = async () => {
-  const page = await browser.newPage({ hasTouch: engine === 'chromium' })
+  const page = seen(await browser.newPage({ hasTouch: engine === 'chromium' }))
   const bundle = await Bun.build({ entrypoints: [`${import.meta.dir}/host/hands.ts`], format: 'esm', target: 'browser' })
   const zone = (key: string, columns = 0) => `data-zone='${JSON.stringify({ list: 'a', key, columns })}'`
   const card = (key: string) => `<div data-rides="a ${key}"><button data-drag="a ${key}">${key}</button></div>`
@@ -913,8 +951,24 @@ const named = Object.entries({
 }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
-const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
-if (engine === 'chromium') await Promise.all(all.map(plays)); else for (const one of all) await plays(one)
+const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
+  const part = current.getStore()!
+  try { await one() }
+  catch (e) { failed((e as Error).message.split('\n').slice(0, 5).join(' ')) }
+  finally {
+    await part.saving
+    for (const context of new Set([...part.pages].map((page) => page.context()))) await context.close()
+  }
+})
+// Give the parts that can move a customer in the list their turns. Others can go beside them.
+// On a busy machine, twenty pages compiling the program together use up the time meant for the first row.
+if (engine === 'chromium' && !only.length) {
+  const together = ['desk', 'lists', 'finger', 'record', 'values', 'halves', 'fallen', 'interrupted']
+  const changes = all.filter(([name]) => together.includes(name))
+  const rest = all.filter(([name]) => !together.includes(name)).sort(([a], [b]) => Number(b === 'rollout') - Number(a === 'rollout'))
+  const next = async (group: typeof all) => { for (let one = group.shift(); one; one = group.shift()) await plays(one) }
+  await Promise.all([next(changes), next(rest), next(rest), next(rest)])
+} else for (const one of all) await plays(one)
 await browser.close()
 console.log(`${engine}: ${good} held, ${bad.length} did not, in ${Math.round((performance.now() - began) / 1000)} s\n${bad.join('\n')}`)
 process.exit(bad.length ? 1 : 0)
