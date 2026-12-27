@@ -92,6 +92,8 @@ test("a run is done once: sent again under its id it is not begun anew, however 
 
 test("a call of a program is no larger than anybody's, and many at once all come back", async () => {
   assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "x".repeat(1_400_000) } }] })`), /The program threw.*more than Scope takes at once, which is 1310720\. Send it in parts\./)
+  // It is counted in bytes, as the door counts it: a million letters of three bytes each are too many.
+  assert.match(await runs(`await scope("change", { changes: [{ kind: "note", id: crypto.randomUUID(), make: true, set: { body: "漢".repeat(1_000_000) } }] })`), /A call of 30\d+ bytes is more than Scope takes at once/)
   const many = await runs(`return (await Promise.all(Array.from({ length: 25 }, () => scope("find", { kind: "company", fields: ["name"] })))).map((one) => one.rows.length)`)
   assert.deepEqual([many.gives.length, new Set(many.gives).size, many.calls], [25, 1, 25])
 })
@@ -126,7 +128,7 @@ test("a program that throws says where, what it printed comes along, and each li
   // What it wrote before it was stopped stands, and the refusal says how to take it back.
   const many = await runs(`await scope("change", { changes: [{ kind: "company", id: "${uuid(40)}", make: true, set: { name: "Before the end" } }] }); for (;;) await scope("me")`, { id: uuid(902) })
   assert.match(many, /^The program made more than 1000 calls and was stopped\. Ask for many records in one call/)
-  assert.match(many, new RegExp(`stands: lines of history by kind {"company":1}, in 1000 calls\\. \`undo\` with the call ${uuid(902)} takes all of it back, and a run after that takes a new id`))
+  assert.match(many, new RegExp(`stands: lines of history by kind {"company":1}, in 1000 calls\\. \`undo\` with the call ${uuid(902)} takes all of it back\\. A run after that takes a new id`))
   assert.equal((await asks({ do: "undo", with: { call: uuid(902) } })).status, 200)
   assert.equal((await runs(`console.log("x".repeat(5000)); return 1`)).printed.length, 4000 + "… (1000 more characters)".length)
 })

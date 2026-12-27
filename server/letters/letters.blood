@@ -56,6 +56,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
 
     reports(mut b)?
     b.rule("written-letter-goes", ["letter"], ["recipient"], letters_go)?
+    b.rule("a-letter-thrown-away-is-held", ["letter"], ["trashed_at"], thrown_away)?
     b.sends("letter.send", "Sends a letter to a colleague.", take_letter, hand_over, went, open: .Inside)?
     let settles = "Says how a letter ended that nobody knew the end of, once somebody has looked."
     b.writes("letter.settle", settles, settle_letter, open: .Granted, untried: "It takes a letter that has a job.")?
@@ -478,6 +479,21 @@ pub fn taken(ask: SendLetter, held: Option<str> = .None) -> Envelope
     Envelope { letter: ask.letter, goes: .Some(Carried { server, password, set, from, name, row, turn, weights }) }
 }
 
+/// A letter that is thrown away when no job has it, as one that was stopped while it waited, has the end of one that its job finds in the trash: it is held, says why,
+/// and keeps nothing to send. So nothing that takes it out of the trash sends it. One that a job still has is ended by that job.
+priv fn thrown_away(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let gone = [one.record for one in lines if !one.value("trashed_at").is_empty()]
+    if gone.is_empty() { return }
+    let ended: Vec<scope.One> = scope.known(sql"""
+        SELECT t.id FROM letter_all t WHERE t.id IN ${scope.these(gone)} AND t.sent_at IS NULL AND t.held IS NULL AND t.handed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM ${sql.frag(JOB)})
+        """)?
+    for one in ended {
+        let _ = scope.Records.put([scope.Change.to("letter", one.id, [scope.to("held", "It was thrown away before it left.")])])?
+        scope.Records.let_go("letter", "content", one.id)?
+    }
+}
+
 /// Nothing leaves, so nobody has to look if this is cut off now.
 priv fn kept_back(letter: scope.Id, row: Row, why: str) -> Envelope needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("letter-held")?
@@ -593,12 +609,17 @@ priv fn settle_letter(ask: SettleLetter) -> scope.Nothing needs { scope.Records 
 }
 
 @derive(std.Json, scope.Row)
-priv struct Stands { state: str, left: bool, known_as: Option<str>, goes_by: str, job: Option<str> }
+priv struct Stands {
+    state: str, left: bool, known_as: Option<str>, goes_by: str, job: Option<str>,
+    /// Whether its job waits for its turn and has never been tried.
+    untried: bool,
+}
 
 priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<Stands> = scope.known_unseen("Whoever settles a letter sees it, or the reply that it is of.", sql"""
         SELECT ${sql.frag(STATE)} AS state, ${sql.frag(MAY_HAVE_LEFT)} AS left, t.known_as, t.goes_by,
-          (SELECT j.uid FROM ${sql.frag(JOB)}) AS job FROM letter_all t WHERE t.id = $letter
+          (SELECT j.uid FROM ${sql.frag(JOB)}) AS job, coalesce((SELECT j.tries = 0 AND j.began IS NULL FROM ${sql.frag(JOB)}), 0) AS untried
+        FROM letter_all t WHERE t.id = $letter
         """)?
     found.get_cloned(0) ?? fail scope.Refusal.new(.Unknown, "There is no such letter.")
 }
@@ -607,14 +628,12 @@ priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope
 pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusal } {
     let now = stands(letter)?
     if now.state is "sent" | "held" { fail no("That letter has an end already.") }
-    // An agent's waits its two minutes as it did the first time, and as a job of this call, so that the agent is told of it and it can be stopped.
-    let leaves = scope.leaves_at()?
-    if now.job is .Some(job) {
-        if leaves.is_none() { return scope.Records.job(scope.uuid(job)?, true)? }
-        scope.Records.job(scope.uuid(job)?, false)?
-    } else if now.goes_by == "mailing.send" { return scope.mailings.goes_again(letter)? }
+    // One that waits for its turn and has not been tried did not fail to arrive, since it has not left. To send it again would take it from whoever wrote it.
+    if now.untried { fail no("It waits for its time, and nothing has gone wrong with it.") }
+    // It goes again as a job of this call, so an agent's waits its two minutes as it did the first time, is told of and can be stopped.
+    if now.job is .Some(job) { scope.Records.job(scope.uuid(job)?, false)? } else if now.goes_by == "mailing.send" { return scope.mailings.goes_again(letter)? }
     let why = "letter:$letter ${scope.Records.fresh()?}"
-    scope.later(now.goes_by, SendLetter { letter }, why, leaves, .Some(letter))?
+    scope.later(now.goes_by, SendLetter { letter }, why, scope.leaves_at()?, .Some(letter))?
 }
 
 /// Ends a letter whose end nobody knew. The mail server's own report says how it is `known` there too, and may come at

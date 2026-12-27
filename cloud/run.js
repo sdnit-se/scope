@@ -46,10 +46,12 @@ class Door extends RpcTarget {
     if (this.calls === CALLS) this.stops(MANY)
     // What runs on after its end waits for an answer that never comes, and the runtime ends it.
     if (this.over) return new Promise(() => {})
+    // In bytes, as the door counts it, and before any of it is read.
+    const size = steps.length > SENDS ? steps.length : new TextEncoder().encode(steps).length
+    if (size > SENDS) throw new Error(`A call of ${size} bytes is more than Scope takes at once, which is ${SENDS}. Send it in parts.`)
     const list = JSON.parse(steps)
     this.calls++
     if (!Array.isArray(list)) throw new Error("scope.all takes a list of steps.")
-    if (steps.length > SENDS) throw new Error(`A call of ${steps.length} characters is more than Scope takes at once, which is ${SENDS}. Send it in parts.`)
     if (this.would) this.blind++
     // Only so many are out at once, and the others wait for their turn. One whose turn comes when the run is over is not sent.
     while (this.out >= SIDE && !this.over) await new Promise((turn) => this.waiting.push(turn))
@@ -111,7 +113,7 @@ export const ran = async ({ env, again }, body) => {
   const kinds = Object.keys(door.changed).length > 0, wrote = kinds && !preview
   console.log(JSON.stringify({ level: "info", msg: "ran", id, calls: door.calls, ms: Date.now() - began, program: code.length, gives: why ? 0 : gives.length, wrote, preview, ok: !why }))
   // What a program wrote before it was stopped stands, since each call is whole by itself, and whoever sent it has to know.
-  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls. \`undo\` with the call ${id} takes all of it back, and a run after that takes a new id.` : ""}${door.waits.length ? ` ${door.waits.join(" ")}` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
+  if (why) return no("invalid", `${why}${wrote ? ` What it had written by then stands: lines of history by kind ${JSON.stringify(door.changed)}, in ${door.calls} calls.${door.waits.length ? "" : ` \`undo\` with the call ${id} takes all of it back.`} A run after that takes a new id.` : ""}${door.waits.length ? ` ${door.waits.join(" ")}` : ""}${said && ` It printed: ${cut(said, 1_000)}`}`)
   const shown = preview && (door.blind ? `Nothing was written. After its first change the program made ${door.blind} more ${door.blind === 1 ? "call" : "calls"}, and those saw Scope as it is and not as that change would have left it. So from there on a real run may read, and then do, something else.` : "Nothing was written. This is what a run would change now.")
   return Response.json({ id, gives: given, ...(said && { printed: cut(said, PRINTED) }), calls: door.calls, ...(kinds && { changed: door.changed }), ...(door.waits.length && { waits: door.waits.join(" ") }), ...(shown && { preview: shown }) })
 }

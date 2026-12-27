@@ -299,11 +299,12 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
             let run = sent.id ?? ((try Id.parse(id)).ok() ?? drawn_id())
             // A run is done once. Sent again, it may read otherwise than it did and then write otherwise, so one that has written is not begun anew: whoever sent it
             // hears what stands, and decides.
-            let wrote = lines(by, Stretch { acts: .Some(acts_where(sql"whole = ${"$run"}")?) })?
-            if !sent.preview && !wrote.is_empty() {
-                let kinds = once_each([one.kind.clone() for one in wrote])
-                let said = std.text.join(["${wrote.filter({ one => one.kind == kind }).len()} of $kind" for kind in kinds], ", ")
-                fail run_next(Refusal.new(.Taken, "A run with this id has written already, and nothing is done twice. What it wrote stands: lines of history, $said."))
+            // By its acts, since a call can write what whoever sent it does not see, or leave nothing but a job.
+            let acts = acts_where(sql"whole = ${"$run"}")?
+            if !sent.preview && !acts.is_empty() {
+                let wrote = lines(by, Stretch { acts: .Some(acts) })?
+                let said = std.text.join(["${wrote.filter({ one => one.kind == kind }).len()} of $kind" for kind in once_each([one.kind.clone() for one in wrote])], ", ")
+                fail run_next(Refusal.new(.Taken, "A run with this id has written already, and nothing is done twice. What it wrote stands${if said.is_empty() { "" } else { ": lines of history, $said" }}."))
             }
             .Away(Away { call: run, by: by.clone(), does: RUN.clone(), area: "", taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }), way: .Only, writes: false })
         },

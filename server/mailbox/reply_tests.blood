@@ -119,11 +119,13 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+90 seconds")} WHERE does = 'reply.send'")?
             assert at(calls(claude, once)?, "waits") == at(first, "waits")
             assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "sending"
-            // Nobody hurries it: to try again is for what went wrong, and this waits so that it can be stopped.
-            let letter = uuid(only("letter")?)?
-            for hurried in [refusal(olga()?, "job.again", job), refusal(olga()?, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })] {
+            // Nobody hurries it, and no other agent takes it over by saying that it did not arrive: to try again is for what went wrong, and this has not left.
+            let (letter, hers) = (uuid(only("letter")?)?, token_of(agent_in(olga()?)?)?)
+            let again = scope.letters.SettleLetter { letter, arrived: false }
+            for hurried in [refusal(olga()?, "job.again", job), refusal(olga()?, "letter.settle", again), refusal(hers, "letter.settle", again)] {
                 std.test.assert_msg(hurried == "invalid: It waits for its time, and nothing has gone wrong with it.", hurried)
             }
+            assert Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")? == "${job.job}"
             // Its person stops it, and nobody else. The agent could as well, as a look at what it would do shows.
             assert refusal(olga()?, "job.stop", job).starts_with("unknown")
                 && (try calls(claude, Call { preview: true, steps: [step("job.stop", job)] })).is_ok()
@@ -132,7 +134,10 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0" && refusal(sven, "job.stop", job).starts_with("unknown")
             std.test.assert_msg(thread_state(thread)? == "needs_reply", thread_state(thread)?)
             assert refusal(olga()?, "undo", Undo { call: stop }).starts_with("moved: Something that waited to be done was given up")
+            // It has an end, as one that its job found thrown away: held, with why, and with nothing left to send. Out of the trash, nobody sends it again.
+            assert Db.ask(sql"SELECT held || ' ' || (SELECT count(*) FROM letter_content) FROM letter_all")? == "It was thrown away before it left. 0"
             let _ = as_scope([Change { kind: "letter", id: .Some(letter), trash: .Some(false) }])?
+            assert refusal(olga()?, "letter.settle", again) == "invalid: That letter has an end already."
             // (The pretended Amazon takes no letter that is signed more than five minutes from its own clock, so time is moved by little.)
             Turned.it_is(moment_after(Db.now(), "+121 seconds"))
             assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "needs_reply"
@@ -158,6 +163,8 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "", "And the sail?", -1))?
             let more = reply_to(uuid(only("thread")?)?, "sven@boats.test", "On Monday.")
             let own = calls(sven, Call { through: .Some("import"), steps: [step("reply.write", more)] })?
+            // Nor does an agent make it wait, or its own, by saying that it did not arrive before it has left.
+            assert refusal(hers, "letter.settle", scope.letters.SettleLetter { letter: uuid(only("letter")?)?, arrived: false }).starts_with("invalid: It waits for its time")
             assert at(own, "waits") == "" && worked_off()? == 1
             // Ending the agent stops what it has waiting, which is what its person has on the screens to stop a mail with.
             let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a3@kund.test", "", "And the mast?", -1))?

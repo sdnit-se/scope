@@ -49,6 +49,11 @@ test "where no program can run there is no tool for it, and where one can it goe
                 let twice = at(agent_asks(book, claude, "tools/call", "{\"name\":\"scope_run\",\"arguments\":{\"code\":\"return 1\",\"id\":\"$id\"}}")?, "result.content.0.text")
                 std.test.assert_msg(twice.contains("\"code\":\"taken\"") && twice.contains("1 of company") && twice.contains("send scope_run with a new id"), twice)
                 assert at(agent_asks(book, claude, "tools/call", program)?, "result.isError") == "false"
+                // It goes by what the run did and not by what whoever sent it may see of that: a seller sees nothing of what they say is wrong.
+                let unseen = new_id()
+                let _ = calls(claude, Call { part_of: .Some(unseen), steps: [step("wrong.tell", scope.production.Tells { page: "run" })] })?
+                let hidden = at(agent_asks(book, claude, "tools/call", "{\"name\":\"scope_run\",\"arguments\":{\"code\":\"return 1\",\"id\":\"$unseen\"}}")?, "result.content.0.text")
+                std.test.assert_msg(hidden.contains("\"code\":\"taken\"") && hidden.contains("What it wrote stands."), hidden)
                 // What scope_do gave as the beginning of a long text does not go back in by way of a program.
                 let cut = agent_asks(book, claude, "tools/call", "{\"name\":\"scope_run\",\"arguments\":{\"code\":\"return 'Vi gick… [4210 characters. $CUT'\"}}")?
                 assert at(cut, "result.isError") == "true" && at(cut, "result.content.0.text").contains("A text in this program is an excerpt")
