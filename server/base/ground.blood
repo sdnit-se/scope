@@ -95,6 +95,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.setting("country", "Which country the company is in, as two letters such as SE. A phone number without a country is read as one of its own", .Text)
     b.setting("company", "What the company is called", .Text)
     b.setting("screens.for", "Colleagues who can open the new screens, by e-mail", .Emails)
+    b.setting("screens.sends", "Colleagues who can send mail from the new screens, by e-mail", .Emails)
 
     // What a note, a task or a file is about. A link is a record of its own, so nobody takes away one they cannot see. It can be
     // led elsewhere, as when two companies turn out to be one. Whoever may not see one end does not hear that there is a link.
@@ -116,6 +117,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.reads("changes", "What has changed since a line of history, the history of one record, or what you changed yourself lately.", changes)?
     b.reads("kinds", "The kinds of record and fields you may see.", kinds)?
     b.reads("me", "Who you are here.", me)?
+    b.reads("screens.sends", "Whether the new screens let you send mail.", screens_send)?
     b.writes("change", "Makes records, changes them, and moves them into the trash and back. Kinds, fields, roles, rights and settings are records too.", change)?
     // A role that is given `undo` by name also takes back what only Scope fills in, such as a night's figures.
     b.writes("undo", "Takes back what one call or one import changed and what followed from it, unless somebody has changed it again.", undo, untried: "It takes the id of a call.")?
@@ -255,6 +257,17 @@ priv fn erase(ask: Erase) -> Touched needs { Records } fails { Refusal } {
 priv fn me(_ask: Nothing) -> Me needs { Records } {
     let by = Records.by()
     Me { member: by.member, via: by.via.clone(), roles: by.roles.clone(), zone: by.zone.clone() }
+}
+
+/// Whether the new screens let whoever asks send from them. It is theirs to ask, and the server refuses nothing because of it.
+@derive(std.Json, Ts)
+pub struct ScreensSend { pub sends: bool, pub rests: Vec<str> }
+priv fn screens_send(_ask: Nothing) -> ScreensSend needs { Records } fails { Refusal } {
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", sql"""
+        SELECT m.id FROM member m, setting s, json_each(s.value) e
+        WHERE m.id = ${it(Records.by().member)} AND lower(s.name) = 'screens.sends' AND json_type(s.value) = 'array' AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
+        """)?
+    ScreensSend { sends: !named.is_empty(), rests: ["setting", "member"] }
 }
 
 /// Somebody must be able to change the rights and what they are about, or nobody ever can again. It is asked the way that every
