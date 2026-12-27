@@ -47,7 +47,7 @@ const meanwhile = async () => {
   // An agent, a colleague or a form writes in it while the question stands open.
   const { rows } = await does('find', { kind: 'draft', fields: ['content'], where: { field: 'id', is: draft } })
   await does('change', { changes: [{ kind: 'draft', id: draft, set: { content: { ...rows[0].content, subject: 'Not to be sent' } } }] })
-  await page.getByText('Something has changed since you pressed').waitFor()
+  await page.getByText('The subject has changed since you pressed').waitFor()
   is('a question that is open is no yes to what has come since', !(await page.getByText('It leaves in a minute').count()) && !(await mailings()).length)
   await page.screenshot({ path: `${pictures}/changed.png` })
   await page.getByRole('button', { name: 'Look at it' }).click()
