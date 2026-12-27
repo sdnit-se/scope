@@ -195,6 +195,9 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
     }
 }
 
+/// Why a reply is held whose conversation somebody threw away meanwhile. Whoever wrote it hears so, though the conversation is not there any more.
+pub const THROWN_WITH_IT: str = "The conversation was thrown away before it left."
+
 /// Why more is read than somebody sees: it stands with a conversation or a reply that they do see.
 priv const WITH_IT: str = "It stands with what they were just asked to see."
 
@@ -228,7 +231,7 @@ priv fn answered_in(thread: scope.Id) -> Answers needs { scope.Records } fails {
 priv fn answered_already(thread: scope.Id, last: scope.Id) -> Option<scope.mail.HasAnswer> needs { scope.Records } fails { scope.Refusal } {
     let me = scope.it(scope.Records.by().member)
     let found: Vec<scope.mail.HasAnswer> = scope.known_unseen(WITH_IT, sql"""
-        SELECT r.id, coalesce(o.name, a.via, '') AS who, a.by IS $me AS mine, l.sent_at AS at
+        SELECT r.id, coalesce(o.name, a.via, '') AS who, coalesce(a.by = $me, false) AS mine, l.sent_at AS at
           FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
           LEFT JOIN record o ON o.id = a.by WHERE r.thread = $thread AND r.id > $last AND l.sent_at IS NOT NULL
         UNION ALL SELECT m.id, coalesce(m.sender_name, m.sender, ''),
@@ -247,7 +250,7 @@ priv fn sent_just_now(thread: scope.Id, last: scope.Id, to: str, body: str) -> O
     let by = scope.Records.by()
     let found: Vec<JustNow> = scope.known_unseen(WITH_IT, sql"""
         SELECT l.sent_at AS at FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
-        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) = ${to.lower()} AND a.by IS ${scope.it(by.member)}
+        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) = ${to.lower()} AND a.by = ${scope.it(by.member)}
           AND l.sent_at > ${scope.moment_after(scope.moment(), "-10 minutes")} ORDER BY r.id DESC LIMIT 1
         """)?
     if found.is_empty() { .None } else { .Some(scope.clock_in(by.zone, found[0].at)[11..16].clone()) }
@@ -389,7 +392,7 @@ priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
         WHERE r.letter = ${ask.letter}
         """)?
     let one = found ?? fail scope.Refusal.new(.Unknown, "That reply is gone.")
-    if one.thrown { return scope.letters.taken(ask, .Some("The conversation was thrown away before it left."))? }
+    if one.thrown { return scope.letters.taken(ask, .Some(THROWN_WITH_IT))? }
     if one.late { return scope.letters.taken(ask, .Some("Somebody has answered in its place."))? }
     if one.newer { return scope.letters.taken(ask, .Some("The customer wrote again before it left."))? }
     if one.old { return scope.letters.taken(ask, .Some("It could not leave within an hour."))? }
