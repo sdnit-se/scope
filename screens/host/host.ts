@@ -316,7 +316,8 @@ const menu = (event: Event, x: number, y: number) => {
   // So is its menu, where one pastes.
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
-  const opens = () => { pointed = { x, y, at: performance.now() }; hears_it(event, 'menu') }
+  // What is pressed in it is meant, however near the last press it is.
+  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
@@ -426,6 +427,9 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined
+  // What somebody opened in the screens before these, by its id alone.
+  const before = localStorage.getItem('scope-lately')
+  if (before) all['lately before'] = before
   const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
