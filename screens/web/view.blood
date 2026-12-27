@@ -531,9 +531,18 @@ priv fn View.storage(v: View, name: str) -> str {
 }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let key = v.storage(name)
-    if key.is_empty() { return v.own(name, first) }
-    v.slot(mixed(7, key), key, first)
+    let (key, early) = (v.storage(name), mixed(11, name))
+    if key.is_empty() { return v.slot(early, "", first) }
+    let slot = mixed(7, key)
+    if v.slots.remove(early) is .Some(was) {
+        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+        let nothing = std.json.encode(first)
+        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
+            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
+            v.changed.push(slot)
+        }
+    }
+    v.slot(slot, key, first)
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
