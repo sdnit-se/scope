@@ -14,6 +14,8 @@ pub struct Valued {
     pub now: bool = false,
     /// Colleagues by their letters alone, and a stage by its sign.
     pub short: bool = false,
+    /// What is known though the field is empty, and stands there instead.
+    pub instead: Option<web.Words> = .None,
     /// It is their own, and theirs to change whatever their role may do.
     pub mine: bool = false,
 }
@@ -61,8 +63,8 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     if !open && !has && wrong.is_none() && how != .Turns {
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
-        if now == "null" && !(small && more.short) { set.push(.Is("empty")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more.place, may) } else { shows(mut v, of, now, more.short) } }
+        if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) } }
         return
     }
     let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
@@ -73,14 +75,14 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty() && !(small && more.short)), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
-        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if text.is_empty() { label.clone() } else { "$label: $text" }) } else { .None },
+        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: $text" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
         if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", web.lets_be(r.id, f.name)) } else if !f.needed && now != "null" && !(f.holds is .Secret) { .Keys("Delete Backspace", c.writes.with_value("null", "null")) } else { .None },
-    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more.place, may) } else { shows(mut v, f, now, more.short) } }
+    ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more, may) } else { shows(mut v, f, now, more.short) } }
     if !open { return }
     let words = web.Words { key: f.words.clone() }
     if c.wrong is .Some(w) && how != .Lines { refused(mut v, f, c, w, words, web.lets_be(r.id, f.name)); return }
@@ -128,8 +130,8 @@ fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.
     } }
 }
 /// Nothing stands in a row where nothing is known, and on a record a word that leads to it. Only whom something belongs to is asked for everywhere.
-fn nothing(mut v: web.View, f: scope.Field, place: Place, may: bool) {
-    if f.links is .Some(to) && to == "member" && may { nobody(mut v) } else if place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if place != .Cell && may { v.say(t"Add") }
+fn nothing(mut v: web.View, f: scope.Field, more: Valued, may: bool) {
+    if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { nobody(mut v) } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
 }
 
 fn why_not(v: web.View, kind: str, f: scope.Field) -> web.Words {
@@ -357,11 +359,13 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
     } }
 }
 
+/// A last day, a review and what is due are days to come, so `30 jun` said in December is the next one and not the one that is nearest.
+fn lies_ahead(f: scope.Field) -> bool { f.name is "until" | "due" | "review" | "closes" | "goes_at" }
 fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let text = (try std.json.decode<str>(c.now)).ok() ?? ""
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
-        popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties) }
+        popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f)) }
         return
     }
     // A day and a time, which are one value.
@@ -372,7 +376,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         c.puts(std.json.encode("${day.now}T${two(m / 60)}:${two(m % 60)}"), std.json.encode(v.tongue.at(d, m)))
     } else { c.done.clone() }
     popup(mut v, label, "dialog", saves.clone()) { v =>
-        calendar(mut v, web.day(day.now), day.set(web.TYPED), empties)
+        calendar(mut v, web.day(day.now), day.set(web.TYPED), empties, lies_ahead(f))
         v.el("div", CLOCK, [if minutes.is_some() { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
             button(mut v, t"Save", saves.clone(), kind: .Main, off: minutes.is_none())
