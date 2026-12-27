@@ -13,9 +13,9 @@ export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { 
 /** What stands in a text that somebody writes in, line by line. */
 export const wrote = (text: Locator) => text.evaluate((here) => [...here.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n'))
 
-export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean }
-export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false }: How = {}): Promise<BrowserContext> => {
-  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: 'Europe/Stockholm' })
+export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean; zone?: string }
+export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false, zone = 'Europe/Stockholm' }: How = {}): Promise<BrowserContext> => {
+  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: zone })
   await mine.request.get(`${process.env.CONTROL}/in?pass=start-${as}&to=/`, { maxRedirects: 0 })
   if (process.env.FELL) await hears(mine)
   // As whoever writes the screens has them, with a way to their parts.

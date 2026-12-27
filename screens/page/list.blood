@@ -9,6 +9,8 @@ pub struct ListAt {
     pub columns: str = "", pub by: str = "",
     /// Tests beside those of the view, one for each field, as `find` takes them.
     pub only: str = "",
+    /// Whether the record that is open stands by itself, which part of what has happened with it is shown, and which part of it where there is one column.
+    pub full: str = "", pub told: str = "", pub side: str = "",
 }
 
 /// One of the lists of a kind: one that somebody has saved, or one that a page is made with.
@@ -40,10 +42,8 @@ pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
 @derive(std.Json)
 pub struct List {
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
-    /// The record that is open, with all of its fields, and what has been written about it.
-    pub whole: web.Asked<web.Record> = web.Asked.none(), pub notes: web.Asked<Note> = web.Asked.none(), pub texts: Texts = Texts {},
-    /// How many of these are read and drawn, since some have a hundred long letters.
-    pub reads: u64 = 12,
+    /// The record that is open.
+    pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
     pub order: Vec<u64> = [], pub groups: Vec<Grouped> = [], priv stamp: str = "",
     /// What the sums in it come to, by their fields, and whose most of it is.
@@ -54,8 +54,6 @@ pub struct List {
 }
 @derive(std.Json)
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64 }
-@derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str> }
 
 /// The notes as they are read, worked out from them once and not kept with the state.
 pub struct Texts { pub all: Vec<part.Text> = [], pub stamp: u64 = 0 }
@@ -156,12 +154,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
         if is_large { "" } else if sorted == "latest" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
     s.stands(grouped_by(at, tab), "$sort ${at.words} ${lay.stamp}", lay, known)
-    if !at.open.is_empty() && (try scope.Id.parse(at.open)).ok() is .Some(id) {
-        d.find(mut s.whole, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
-        d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", id)) })
-        let many = std.num.min(s.reads, s.notes.len())
-        if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != many { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), s.notes.row(i).kept()) for i in 0..many], stamp: s.notes.stamp() } }
-    }
+    if !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
 }
 
 fn named_in(known: Vec<scope.Field>, name: str) -> Option<scope.Field> {

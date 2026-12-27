@@ -8,7 +8,11 @@ pub struct Trial {
     has: Map<str, str> = Map.new(),
     /// What the operations answer that only look.
     pub answers: Map<str, str> = Map.new(),
-    pub copied: str = "",
+    pub copied: str = "", pub left: str = "",
+    /// What a preview would change: `[{"kind":"company","id":".."}]`.
+    pub would: str = "[]",
+    /// Files whose bytes the browser is to send. `t.poured()` has sent them.
+    pub pours: Vec<str> = [],
     fetches: Vec<(str, str)> = [],
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
@@ -30,7 +34,7 @@ struct ToDo { then: Vec<Errand> }
 /// What a server has besides rows: its kinds, who asks, and what other operations answer, by their names.
 pub struct Tried { pub kinds: str = "[]", pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}", pub says: Vec<(str, str)> = [], pub begins: Begins = Begins {} }
 
-/// Opens a page at an address. `has` is what the server has: `[("company", "[{...}]")]`.
+/// Opens a page at an address. `has` is what the server has: `[("company", "[{...}]")]`, and under `company trashed` what lies in the trash.
 pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = Tried {}) -> Trial {
     let t = Trial { site, answers: Map.new() }
     t.answers.insert("kinds", "{\"kinds\":${more.kinds},\"rests\":[\"kind\"]}")
@@ -53,7 +57,8 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
                 t.fetches.push((id.clone(), body.clone()))
                 t.sent.push(body.clone())
             },
-            .Copy { text } => t.copied = text.clone(),
+            .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
+            .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value } => t.kept.insert(name.clone(), value.clone()),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             .Focus { node, back } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
@@ -110,7 +115,7 @@ struct Sent_ { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
-struct OneInput { kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], changes: Vec<OneChange> = [] }
+struct OneInput { trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], changes: Vec<OneChange> = [] }
 @derive(std.Json)
 struct OneChange { kind: str, id: str = "", make: bool = false, set: std.json.Value = .Null }
 
@@ -135,17 +140,20 @@ pub fn Trial.settles(mut t: Trial) {
         let all = std.mem.take(mut t.fetches)
         for (id, body) in all {
             let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
-            if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && f.asks.is_empty() }) {
+            if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
                 let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}}"
                 t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
                 continue
             }
             for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } }
-            let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(one.input.kind) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
-            t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[],\"later\":[]}")
+            let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
+            t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
         }
     }
 }
+/// Somebody has dropped or picked files on what takes them there.
+pub fn Trial.drops_files(mut t: Trial, files: str) { for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") { t.tells("files", i.to_u32(), files, ""); return } } }
+pub fn Trial.poured(mut t: Trial, status: u64 = 200, said: str = "{}") { for id in std.mem.take(mut t.pours) { t.happens(Happened { what: "poured", text: id.clone(), status }, said) } }
 /// The connection is away while these are sent.
 pub fn Trial.loses(mut t: Trial, status: u64 = 0) { for (id, _) in std.mem.take(mut t.fetches) { t.happens(Happened { what: "came", text: id.clone(), status }) } }
 /// The program ends where it stands, for the how manieth time of late, and another one goes on from what was kept of it. `at` is called what had the keyboard, and it fell on something about that.
@@ -290,9 +298,9 @@ pub fn Trial.holds(t: Trial, name: str) -> str {
 /// A key that is hit while somebody writes in a field. The first around it that listens hears it, if the field leaves it to others.
 pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
     let at = NONE
-    for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(i.to_u32()) == name { at = i.to_u32() } }
+    for i in 0..t.app.drawn.nodes.len() { if t.is_written_in(i.to_u32()) && t.called(i.to_u32()) == name { at = i.to_u32() } }
     while at != NONE {
-        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.app.drawn.nodes[at].tag is "input" | "textarea")
+        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.is_written_in(at))
         for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys" && key.len() > 1) {
             t.tells("keys", at, "", key)
             return
@@ -301,10 +309,11 @@ pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
         at = t.app.drawn.nodes[at].parent
     }
 }
-/// A key that is hit wherever the keyboard is, for whatever on the page hears it.
+fn Trial.is_written_in(t: Trial, at: u32) -> bool { t.app.drawn.nodes[at.to_u64()].tag is "input" | "textarea" || t.app.drawn.attr(at, "contenteditable") == .Some("true") }
+/// A key that is hit wherever the keyboard is, for whatever on the page hears it. What one writes in hears its own only from `hits_in`.
 pub fn Trial.hits(mut t: Trial, key: str) {
     let node: Option<u32> = .None
-    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) { node = .Some(one.node) } }
+    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) } }
     if node is .Some(at) { t.tells("keys", at, "", key) }
 }
 pub fn Trial.menu(mut t: Trial, name: str) needs { std.test.Asserts } {
