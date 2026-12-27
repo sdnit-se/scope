@@ -1,8 +1,9 @@
 // Dragging, widening and pressing long, once for all that has it. Blood says what can be dragged among what (`.Drag`, `.Rides`, `.Widen`) and hears where it was put. While it is on its
 // way only what moves is touched, and Blood hears nothing, so it follows the hand whatever else there is to do.
+import { gridWidth, places } from './places.ts'
 type Tell = (what: { what: string; node: number; text?: string }) => void
 type One = { key: string; from: number; to: number; riders: HTMLElement[]; by: number }
-type Held = { node: HTMLElement; list: HTMLElement; name: string; key: string; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined }
+type Held = { node: HTMLElement; list: HTMLElement } & ({ travel: { follow(x: number, y: number): void; end(): string | undefined } } | { travel?: undefined; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined })
 
 const MOVED = 4, LIFTED = 350
 const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
@@ -12,7 +13,7 @@ const within = (edge: HTMLElement, px: number) => `${Math.min(Number(edge.getAtt
 const riders = (list: HTMLElement, name: string, key: string) => list.querySelectorAll<HTMLElement>(`[data-rides="${CSS.escape(`${name} ${key}`)}"]`)
 
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
-  let held: Held | undefined, widens: { node: HTMLElement; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
+  let held: Held | undefined, widens: { node: HTMLElement; step?: number; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
   let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
   // How wide the columns are while one of them is made wider.
   const sheet = document.head.appendChild(document.createElement('style'))
@@ -25,12 +26,15 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     return { across, all: all.map(({ key, box }): One => ({ key, from: across ? box.left : box.top, to: across ? box.right : box.bottom, riders: [...riders(list, name, key)], by: 0 })) }
   }
   const lifts = (node: HTMLElement, x: number, y: number) => {
-    const { name, key, list } = named(node, 'drag'), { across, all } = placed(list, name)
-    held = { node, list, name, key, across, x, y, all, at: all.findIndex((one) => one.key === key), before: undefined }
+    const { name, key, list } = named(node, 'drag'), travel = places(node, list, name)?.lift(x, y)
+    if (travel) { held = { node, list, travel }; return }
+    const { across, all } = placed(list, name)
+    held = { node, list, across, x, y, all, at: all.findIndex((one) => one.key === key), before: undefined }
     for (const one of all[held.at]!.riders) one.dataset.lifted = ''
     list.dataset.parting = ''
   }
   const follows = (x: number, y: number) => {
+    if (held?.travel) return held.travel.follow(x, y)
     const { all, at, across } = held!, by = across ? x - held!.x : y - held!.y, me = all[at]!, size = me.to - me.from
     // It goes before the first whose middle it has not passed.
     const [front, back] = [me.from + by, me.to + by]
@@ -46,9 +50,11 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   }
   const ends = (drops: boolean) => {
     if (held) {
-      const { list, all, node, before } = held
-      delete list.dataset.parting
-      for (const one of all) for (const rider of one.riders) { delete rider.dataset.lifted; rider.style.translate = '' }
+      const { list, node } = held, before = held.travel ? held.travel.end() : held.before
+      if (!held.travel) {
+        delete list.dataset.parting
+        for (const one of held.all) for (const rider of one.riders) { delete rider.dataset.lifted; rider.style.translate = '' }
+      }
       held = undefined; dropped = performance.now()
       if (drops && before !== undefined) tell({ what: 'drop', node: number(node), text: before })
     }
@@ -65,7 +71,12 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.button || held || widens) return
     const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
     if (edge) {
-      const { name, list } = named(edge, 'widen'), from = wide(edge), row = edge.closest('[role=row]')!
+      const { name, list } = named(edge, 'widen'), grid = gridWidth(edge, name)
+      if (grid) {
+        widens = { node: edge, list, name, tracks: [], at: 0, x: event.clientX, ...grid, now: grid.from }
+        return
+      }
+      const from = wide(edge), row = edge.closest('[role=row]')!
       widens = { node: edge, list, name, tracks: getComputedStyle(row).getPropertyValue('--tracks').trim().split(' '), at: [...row.children].indexOf(edge.closest('[data-rides]')!), x: event.clientX, from, now: from }
       return
     }
@@ -76,7 +87,11 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   })
   addEventListener('pointermove', (event) => {
     if (widens) {
-      widens.now = Number(within(widens.node, widens.from + event.clientX - widens.x))
+      widens.now = Number(within(widens.node, widens.from + (event.clientX - widens.x) / (widens.step ?? 1)))
+      if (widens.step) {
+        sheet.textContent = `[data-rides="${CSS.escape(widens.node.dataset.widen!)}"]{grid-column-end:span ${widens.now}!important}`
+        return
+      }
       const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : one))
       sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
     } else if (held) follows(event.clientX, event.clientY)
@@ -100,7 +115,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   // Pressing twice on an edge makes the column as wide as what it holds.
   root.addEventListener('dblclick', (event) => {
     const edge = (event.target as Element).closest<HTMLElement>('[data-widen]')
-    if (!edge) return
+    if (!edge || gridWidth(edge, named(edge, 'widen').name)) return
     const { name, key, list } = named(edge, 'widen'), all = [...riders(list, name, key)]
     // For a moment each is as wide as what it holds.
     sheet.textContent = `[data-rides="${CSS.escape(`${name} ${key}`)}"]{width:max-content!important}`
@@ -114,10 +129,17 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
     if (!way) return
     if (target.dataset.widen !== undefined) {
-      tell({ what: 'widened', node: number(target), text: within(target, wide(target) + way * (event.shiftKey ? 64 : 16)) })
+      const grid = gridWidth(target, named(target, 'widen').name)
+      tell({ what: 'widened', node: number(target), text: within(target, grid ? grid.from + way : wide(target) + way * (event.shiftKey ? 64 : 16)) })
     } else if (event.altKey && target.dataset.drag !== undefined) {
-      const { name, key, list } = named(target, 'drag'), { all } = placed(list, name), at = all.findIndex((one) => one.key === key), to = at + way
-      if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(target), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })
+      const { name, key, list } = named(target, 'drag'), destinations = places(target, list, name)
+      if (destinations) {
+        const text = destinations.move(way, event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+        if (text !== undefined) tell({ what: 'drop', node: number(target), text })
+      } else {
+        const { all } = placed(list, name), at = all.findIndex((one) => one.key === key), to = at + way
+        if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(target), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })
+      }
     } else return
     event.preventDefault(); event.stopImmediatePropagation()
   })

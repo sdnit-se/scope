@@ -106,7 +106,7 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
             let p = points[i]
             let x = i * 24
             let y = scale.y(p.value)
-            let ink = if i == at.now { "var(--ink)" } else { "var(--us)" }
+            let ink = if i == at.now { "var(--act)" } else { "var(--us)" }
             if lines {
                 // A round cap keeps its shape when the chart stretches to the width of its column.
                 v.leaf("path", web.PLAIN, [.Attr("d", "M${x + 12} ${tenths(y)}h0.01"), .Attr("style", "stroke:$ink;stroke-linecap:round;stroke-width:8;vector-effect:non-scaling-stroke")])
@@ -115,7 +115,7 @@ priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines
                 v.leaf("rect", web.PLAIN, [.Attr("x", "${x + 2}"), .Attr("width", "20"), .Attr("y", tenths(std.num.min(y, base))), .Attr("height", tenths(std.num.max(y, base) - std.num.min(y, base))), .Attr("rx", "2"), .Attr("style", "fill:$fill;stroke:$ink;vector-effect:non-scaling-stroke")])
             }
             let hit = mark(p, at, i, n)
-            hit.append_move([.Attr("x", "$x"), .Attr("width", "24"), .Attr("height", "100"), .Attr("fill", "transparent")])
+            hit.append_move([.Attr("x", "$x"), .Attr("width", "24"), .Attr("height", "100"), .Attr("fill", "transparent"), .Attr("style", "outline-offset:calc(-1 * var(--space-2))")])
             v.leaf("rect", MARK, hit)
         }
     }
@@ -146,7 +146,7 @@ fn pie_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>) {
         for i in 0..points.len() {
             let size = points[i].value / sum
             let hit = mark(points[i], at, i, points.len())
-            let ink = if i == at.now { "var(--ink)" } else { PIE_INK[i % 5] }
+            let ink = if i == at.now { "var(--act)" } else { PIE_INK[i % 5] }
             hit.push(.Attr("style", "fill:$ink;stroke:var(--sheet);vector-effect:non-scaling-stroke"))
             if points.len() == 1 {
                 hit.append_move([.Attr("cx", "50"), .Attr("cy", "50"), .Attr("r", "38")])
@@ -197,8 +197,9 @@ fn chart_shown(mut v: web.View) {
     }
     v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.says(t"Invoiced"), .Bars, points, compact: true, summary: v.tongue.sum("990000", "SEK")) }
     let stages: Vec<Point> = [Point { label: v.tongue.word("Meeting"), value: 12.0, shown: "12" }, Point { label: v.tongue.word("Proposal"), value: 15.0, shown: "15" }, Point { label: v.tongue.word("Won"), value: 8.0, shown: "8" }]
-    for looks in [Plot.Lines, Plot.Pie, Plot.Number] {
-        v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.says(t"Deals"), looks, if looks == .Number { stages.slice(0, 1) } else { stages.clone() }) }
-    }
+    v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.says(t"Deals"), .Bars, stages) }
+    v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.says(t"Invoiced"), .Lines, points.slice(0, 3)) }
+    v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.says(t"Deals"), .Pie, stages) }
+    v.el("div", CHART_SAMPLE, []) { v => chart(mut v, v.tongue.word("Meeting"), .Number, stages.slice(0, 1)) }
 }
 const CHART_SAMPLE: web.Look = web.look("chart-sample", [.Wide(.Beside), .AtMost(.Whole)])
