@@ -24,6 +24,8 @@ pub enum Set {
     Enter(Act), Leave(Act),
     /// A right click, a long press and the menu key alike.
     Menu(Act),
+    /// The pointer rests on a row of a list, which has its key for `TYPED`.
+    Near(Act),
     /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them. `Letter` is any letter where nothing is written in, and what is pasted there: that is `TYPED`.
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
@@ -54,11 +56,12 @@ pub fn drags(move how: Drag) -> Set { .Drag(Box.new(how)) }
 pub struct Widen { pub list: str, pub key: str, pub now: u64, pub least: u64, pub most: u64, pub called: str, pub done: Act }
 pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 
-/// How wide a column is: so many pixels, as wide as what it holds, a share of what is left, or what `Widen` says of it.
-pub enum Track { Px(u64), Hug, Share(u64), Rides { key: str, px: u64 } }
+/// How wide a column is: so many pixels, as wide as what it holds, a share of what is left, or all that is left and at least so much.
+@derive(Copy)
+pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -101,8 +104,8 @@ pub struct View {
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
-    /// How high a row is: 36 pixels, and 44 for a finger.
-    pub row: u64 = 36,
+    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
+    pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
     /// The looks that the browser has, and those that it has to get.
     pub known: Map<str, u64> = Map.new(),
     pub css: str = "",
@@ -122,6 +125,8 @@ pub struct View {
 }
 
 fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
+/// After `touch` or `narrow` has become another.
+pub fn View.fits(mut v: View) { v.row = if v.narrow { 60 } else if v.touch { 40 } else { 36 } }
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
 /// Why a value of a record was not taken, if one was not.
 pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
@@ -295,6 +300,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
         .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
         .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
+        .Near(act) => v.hears(node, .Near, act, mut hears, "near"),
         .Keys(keys, act) => {
             // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
             let writing: Vec<str> = []
@@ -334,7 +340,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             for one in tracks {
                 match one {
                     .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
-                    .Rides { px, .. } => style.push("${px}px "),
+                    .Least(n) => style.push("minmax(${n}px,1fr) "),
                 }
             }
             style.push(";")

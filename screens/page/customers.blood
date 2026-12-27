@@ -32,7 +32,7 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
                 d.change([web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])], t"Note written.")
             },
             .Trash(id) => {
-                d.change([web.trash("company", id)], t"Thrown away.")
+                d.change([web.trash("company", id)], t"Moved to the trash.")
                 at.open = ""
             },
         }
@@ -54,40 +54,45 @@ fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
         name: "customers", label: t"Customers", count: s.shown.rows.len(), state: s.companies.state(), nothing: t"Nothing here fits.", chosen: s.shown.place_of(s.companies, at.open), sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
         leads: web.to("customers", CustomersAt { open: web.TYPED, ..at.clone() }), menu: true,
         columns: [
-            part.Column { key: "name", words: t"Name", px: 240, leads: true }, part.Column { key: "customer", words: t"Relation", px: 150 }, part.Column { key: "owner", words: t"Owner", px: 170 },
-            part.Column { key: "city", words: t"City", px: 120 }, part.Column { key: "latest", words: t"Latest activity", px: 130 },
+            part.Column { key: "name", words: t"Name", px: 220, leads: true, grows: true, spot: .Name }, part.Column { key: "customer", words: t"Relation", px: 90 }, part.Column { key: "owner", words: t"Owner", px: 160 },
+            part.Column { key: "city", words: t"City", px: 110, spot: .Below }, part.Column { key: "latest", words: t"Latest update", px: 110, spot: .Corner },
         ],
     }
 }
 
 /// What can be done with a company, wherever it stands.
-fn does(c: Company) -> Vec<part.Item> { [part.Item { words: t"Throw away", bad: true, act: web.say(CustomersSaid.Trash(c.id)) }] }
+fn does(c: Company) -> Vec<part.Item> { [part.Item { words: t"Move to trash", sign: .Trash, bad: true, act: web.say(CustomersSaid.Trash(c.id)) }] }
 
 fn value_of(c: Company, field: str) -> str {
     match field { "customer" => web.or_empty(c.customer), "owner" => web.name_of(c.owner), "city" => web.or_empty(c.city), "latest" => web.or_empty(c.latest), _ => web.or_empty(c.name) }
 }
 fn cell(mut v: web.View, c: Company, key: str) {
     match key {
-        "customer" => relation(mut v, c.customer), "owner" => { if c.owner is .Some(o) { part.person(mut v, o.name ?? "") } },
+        "name" => {
+            part.logo(mut v, web.or_empty(c.name), .None)
+            part.named(mut v, web.or_empty(c.name))
+        },
+        "customer" => relation(mut v, c.customer), "owner" => { if c.owner is .Some(o) { part.colleague(mut v, o) } else { part.nobody(mut v) } },
         "latest" => { if web.moment(c.latest ?? "") is .Some(when) { v.say(t"$when") } },
         _ => v.text(value_of(c, key)),
     }
 }
 fn relation(mut v: web.View, is: Option<str>) {
-    match is ?? "" { "current" => part.tag(mut v, t"Current customer", .Good), "desired" => part.tag(mut v, t"Desired customer", .Warn), "former" => part.tag(mut v, t"Former customer"), _ => () }
+    match is ?? "" { "current" => v.say(t"Active"), "desired" => v.say(t"Prospect"), "former" => v.say(t"Former"), _ => () }
 }
 
 fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
     let shuts = web.to("customers", CustomersAt { open: "", ..at.clone() })
     part.panel(mut v, "${c.id}", c.name ?? "", shuts) { v =>
         part.bar(mut v) { v =>
+            part.logo(mut v, c.name ?? "", .None)
             part.renamed(mut v, "${c.id}", t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
-            part.menu(mut v, t"More", does(c))
-            part.button(mut v, t"Close", web.go(shuts), icon: .Cross, bare: true)
+            part.menu(mut v, "company", t"More", does(c))
+            part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
         part.facts(mut v) { v =>
-            relation(mut v, c.customer)
-            if c.owner is .Some(o) { part.person(mut v, o.name ?? "") }
+            v.el("span", web.PLAIN, []) { v => relation(mut v, c.customer) }
+            if c.owner is .Some(o) { part.colleague(mut v, o) }
             if c.city is .Some(city) { v.el("span", web.PLAIN, []) { v => v.text(city) } }
         }
         composer(mut v, c)
@@ -95,21 +100,22 @@ fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
     }
 }
 
+const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
 fn composer(mut v: web.View, c: Company) {
-    v.el("section", part.CARD, [.Key("write ${c.id}"), .Label(t"Write a note")]) { v =>
+    v.el("section", WRITES, [.Key("write ${c.id}"), .Label(t"Write a note")]) { v =>
         let draft = v.kept("note ${c.id}", "")
         let day = v.along("day ${c.id}", draft, "")
         let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", web.sends_along(day, "", web.say(CustomersSaid.Write { about: c.id, text: draft.now.trim(), day: day.now.clone() }))) }
         part.text(mut v, t"Write a note", draft, sends)
         part.bar(mut v) { v =>
-            part.date(mut v, t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
+            part.date(mut v, "when", t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
             part.button(mut v, t"Write", sends, kind: .Main, off: draft.now.trim().is_empty())
         }
     }
 }
 
 fn note(mut v: web.View, n: Note) {
-    v.el("article", part.CARD, [.Key("${n.id}")]) { v =>
+    v.el("article", part.SAID, [.Key("${n.id}")]) { v =>
         part.bar(mut v) { v =>
             v.el("h3", part.STRONG, []) { v => v.text(n.title ?? "") }
             if web.moment(n.at ?? "") is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }

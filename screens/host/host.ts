@@ -90,7 +90,7 @@ const changes = (text: string) => {
     const what = page[i] as number, dom = page[i + 1] as number
     if (what === 0) {
       const tag = page[i + 2] as string
-      const node = tag === '#' ? document.createTextNode('') : tag === 'svg' || tag === 'path' || tag === 'circle' ? document.createElementNS(svg, tag) : document.createElement(tag)
+      const node = tag === '#' ? document.createTextNode('') : ['svg', 'use', 'path', 'circle', 'rect'].includes(tag) ? document.createElementNS(svg, tag) : document.createElement(tag)
       nodes.set(dom, node); numbers.set(node, dom); i += 3
     } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
     else if (what === 2) {
@@ -165,7 +165,7 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
   if (changing) return false
   // A key that is hit while nothing has the keyboard is for the page as a whole.
   const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
-  if (node && (what === 'press' || what === 'menu' || what === 'enter')) {
+  if (node && (what === 'press' || what === 'menu' || what === 'enter' || what === 'near')) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
     if (row && node.contains(row) && row !== node) more = { text: (what === 'enter' ? row.dataset.at : row.dataset.key)! }
@@ -178,7 +178,15 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
 const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
 addEventListener('pointerdown', () => { down = true }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
-addEventListener('pointermove', () => { moved = performance.now() }, { capture: true, passive: true })
+let over: Element | null = null, rests: ReturnType<typeof setTimeout> | undefined
+addEventListener('pointermove', (event) => {
+  moved = performance.now()
+  // The row that a pointer rests on. Those that it only passes on its way are not told of.
+  const row = event.pointerType === 'mouse' && event.target instanceof Element ? event.target.closest('[data-key]') : null
+  if (row === over) return
+  over = row; clearTimeout(rests)
+  if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
+}, { capture: true, passive: true })
 root.addEventListener('click', (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
@@ -243,6 +251,8 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 
 // ── Beginning, and beginning again with a new version ──
 
+const narrow = matchMedia('(max-width:599px)')
+narrow.onchange = () => tell({ what: 'narrow', text: narrow.matches ? 'yes' : '' })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 const words = async (language: string) => (language === 'sv' ? await (await fetch('words/sv.txt')).text() : '')
 const loaded = async (from: Response | Promise<Response>) => (await WebAssembly.instantiateStreaming(from, {})).instance.exports as unknown as Program
@@ -250,7 +260,7 @@ const first_words = words(spoken)
 const begins = async (next: Program, was?: string) => {
   const language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address: here(), language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
+  const first = JSON.stringify({ address: here(), language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, kept: all })
   program = next
   // The new one brings its own looks.
   if (was) sheet.textContent = ''

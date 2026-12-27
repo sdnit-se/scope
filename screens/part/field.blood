@@ -1,22 +1,30 @@
 namespace part
 
-const FIELD: web.Look = web.look("field", [.High(.Control), .Pad(.None, .Small), .Round(.Medium), .Edge(.All, .Strong), .Back(.Page), .Shrink, .Wide(.Whole)])
-const FIELD_BOX: web.Look = web.look("field-box", [.Holds, .Wide(.Menu), .Shrink])
-@derive(Copy)
-pub struct Field { pub first: bool = false }
-
-/// What is written in it is the page's at every letter, as in a filter.
-pub fn field(mut v: web.View, label: web.Words, value: str, typed: web.Act, more: Field = Field {}) {
-    v.el("div", FIELD_BOX, []) { v => v.leaf("input", FIELD, [.Label(label.clone()), .Hint(label.clone()), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), if more.first { .First } else { .None }]) }
+const FIELD: web.Look = web.look("field", [
+    .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Back(.Near), .Edge(.All, .EdgeSeen), .Shrink, .Wide(.Whole), .Hover([.Back(.Point)]), .Is("writes", [.Back(.Near), .Ring(.ActInk), .Hover([.Back(.Near)])]), .Is("wrong", [.Ring(.Late)]), .Is("low", [.High(.Button)]),
+])
+const INNER: web.Look = web.look("inner", [.Grow, .High(.Whole), .Ring(.None)])
+pub struct Field {
+    pub sign: Sign = .None, pub first: bool = false, pub wrong: bool = false,
+    /// Said at its end, such as how many there are of what is looked for.
+    pub says: Option<web.Words> = .None,
+    pub name: str = "",
 }
 
-const HEADING_FIELD: web.Look = web.look("heading-field", [
-    .High(.Control), .Pad(.None, .Tiny), .Round(.Small), .Type(.Title), .Weight(.Strong), .Wide(.Whole), .Shrink, .Hover([.Back(.Hover)]), .Focus([.Back(.Page)]),
-])
+/// What is written in it is the page's at every letter, as in a filter. When something is in it, a press empties it.
+pub fn field(mut v: web.View, label: web.Words, value: str, typed: web.Act, more: Field = Field {}) {
+    v.el("label", FIELD, [.IsIf("wrong", more.wrong)]) { v =>
+        sign(mut v, more.sign)
+        v.leaf("input", INNER, [.Label(label.clone()), .Hint(label.clone()), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), .Name(more.name.clone()), if more.first { .First } else { .None }])
+        if more.says is .Some(words) { v.el("span", HINT, [.Aria("live", "polite")]) { v => v.say(words) } }
+        if !value.is_empty() { button(mut v, t"Empty it", typed.with(""), kind: .Bare, sign: .Close, alone: true) }
+    }
+}
 
+const HEADING_FIELD: web.Look = web.look("heading-field", [.High(.Field), .Pad(.None, .S2), .Beyond(.S2), .Round(.Small), .Type(.Read), .Weight(.Strong), .Wide(.Whole), .Shrink, .Hover([.Back(.Point)]), .Focus([.Back(.Near)])])
 /// A name that is changed where it stands. It is saved with Enter or when the keyboard leaves it, and Escape lets it be. What is typed belongs to `id`, the record that has the name.
 pub fn renamed(mut v: web.View, id: str, label: web.Words, value: str, saves: web.Act) {
-    v.el("div", WHOLE, [.Key("name of $id")]) { v =>
+    v.el("div", GAP, [.Key("name of $id")]) { v =>
         let typed = v.own("typed", Option<str>.None)
         let lets_be = typed.set(.None)
         let shown = if typed.now is .Some(text) { text.clone() } else { value.clone() }
@@ -27,21 +35,29 @@ pub fn renamed(mut v: web.View, id: str, label: web.Words, value: str, saves: we
         ])
     }
 }
-const WHOLE: web.Look = web.look("whole", [.Grow])
 
-const TEXT: web.Look = web.look("text", [.Pad(.Small, .Small), .Round(.Medium), .Edge(.All, .Strong), .Back(.Page)])
+const SORRY: web.Look = web.look("sorry", [.Row(.S3), .Ink(.Late), .Type(.Small)])
+/// Why something was not taken, under what it is about.
+pub fn sorry(mut v: web.View, english: str) {
+    if english.is_empty() { return }
+    v.el("p", SORRY, [.Role("alert")]) { v =>
+        sign(mut v, .Warning, same: true)
+        v.text(v.tongue.word(english))
+    }
+}
 
-const SORRY: web.Look = web.look("sorry", [.Ink(.Bad)])
+const WRITER: web.Look = web.look("writer", [.Pad(.S5, .S5), .Round(.Large), .Tail(.Right), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)])])
 /// A longer text. `draft` is a kept one, and `web.sends(draft, "", ..)` what sends it: then nothing that somebody has written is lost before the server has it, and why it came back stands under it.
-pub fn text(mut v: web.View, label: web.Words, draft: web.Own<str>, sends: web.Act) {
-    if !draft.sorry.is_empty() { v.el("p", SORRY, [.Role("alert")]) { v => v.text(v.tongue.word(draft.sorry)) } }
-    v.leaf("textarea", TEXT, [.Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .Keys("Mod+Enter", sends.clone())])
+pub fn text(mut v: web.View, label: web.Words, draft: web.Own<str>, sends: web.Act, more: Field = Field {}) {
+    v.leaf("textarea", WRITER, [.Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .Keys("Mod+Enter", sends.clone()), .Name(more.name.clone())])
+    sorry(mut v, draft.sorry)
 }
 
 fn field_shown(mut v: web.View) {
-    field(mut v, t"Filter", "", web.say(web.TYPED))
-    field(mut v, t"Filter", "sten", web.say(web.TYPED))
-    renamed(mut v, "shown", t"Name", "Stenvik Energi", web.say(web.TYPED))
-    let draft = v.own("draft", "Half written")
+    field(mut v, t"Phone", "", web.say(web.TYPED))
+    field(mut v, t"Find", "network umeå", web.say(web.TYPED), sign: .Find, says: .Some(t"${12u64} of ${1_261u64}"))
+    field(mut v, t"Phone", "070-17", web.say(web.TYPED), wrong: true)
+    sorry(mut v, "The address lacks its end, such as .se")
+    let draft = v.own("draft", "The cabinet in Umeå is full")
     text(mut v, t"Write a note", draft, web.nothing())
 }

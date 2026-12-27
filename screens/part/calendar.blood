@@ -1,71 +1,89 @@
 namespace part
 
-const DATE: web.Look = web.look("date", [.Row(.Tight), .High(.Control), .Pad(.None, .Small), .Round(.Medium), .Hand, .NoMarking, .OneLine, .Digits, .Ink(.Muted), .Hover([.Back(.Hover), .Ink(.Text)])])
-
-/// A day that is picked in a calendar. It opens under the day itself.
-pub fn date(mut v: web.View, label: web.Words, value: Option<std.time.Date>, picks: web.Act) {
-    v.el("div", MENU, []) { v =>
-        let open = v.own("open", false)
-        let says = if value is .Some(day) { t"$label: $day" } else { label.clone() }
-        v.el("button", DATE, [.Attr("type", "button"), .Label(says), .Aria("haspopup", "dialog"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
-            icon(mut v, .Calendar)
-            if value is .Some(day) { v.say(t"$day") } else { v.say(label) }
-        }
-        if open.now { v.el("div", POPUP, [.Popup(open.set(false)), .Role("dialog"), .Label(label.clone())]) { v => calendar(mut v, value, open.set(false).and(picks.clone())) } }
-    }
-}
-
-const CALENDAR: web.Look = web.look("calendar", [.Stack(.Tiny), .Pad(.Tiny, .Tiny)])
-const MONTH: web.Look = web.look("month", [.Row(.None), .Along(.Between), .Weight(.Strong)])
-const MONTH_NAME: web.Look = web.look("month-name", [.PadSide(.Left, .Small)])
+const CALENDAR: web.Look = web.look("calendar", [.Stack(.S2), .Pad(.S5, .S5)])
+const MONTH: web.Look = web.look("month", [.Row(.S1), .High(.Field)])
+const MONTH_NAME: web.Look = web.look("month-name", [.Weight(.Strong), .Grow])
 const WEEK: web.Look = web.look("week", [.Row(.None), .Keep])
-const WEEKDAY: web.Look = web.look("weekday", [.Row(.None), .Centered, .Wide(.Bar), .High(.Control), .Type(.Small), .Ink(.Muted)])
+const WEEKDAY: web.Look = web.look("weekday", [.Row(.None), .Centered, .Square(.MonthSide), .Type(.Small), .Ink(.Faint)])
 const DAY: web.Look = web.look("day", [
-    .Row(.None), .Centered, .Wide(.Bar), .High(.Control), .Round(.Medium), .Hand, .NoMarking, .Digits, .Hover([.Back(.Hover)]),
-    // Today is a colour, and what is picked is a field of it. Nothing else says either, here or in any list.
-    .Is("other", [.Ink(.Muted)]), .Is("today", [.Ink(.Key), .Weight(.Strong)]), .Is("picked", [.Back(.Key), .Ink(.OnKey), .Weight(.Strong), .Hover([.Back(.KeyHover)])]),
+    .Row(.None), .Centered, .Square(.MonthSide), .Round(.Corner), .Hand, .NoMarking, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]),
+    // Today is a colour, and what is picked is a ground of it. Nothing else says either, here or in any list.
+    .Is("other", [.Ink(.Faint)]), .Is("today", [.Ink(.ActInk), .Weight(.Strong)]), .Is("picked", [.Back(.Act), .Ink(.OnAct), .Weight(.Strong), .Tail(.Right), .Hover([.Back(.ActPoint)])]),
 ])
+const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .PadSide(.Top, .S2)])
 
-/// A month at a time. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act) {
+/// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
+/// there when it may be no day at all.
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
-    let day = web.day(at.now) ?? today
+    let typed = v.own("typed", v.open_text.clone())
+    let said = day_said(typed.now, today)
+    // What is typed leads the month along, and the arrows go on from there.
+    let day = said ?? web.day(at.now) ?? today
     let first = std.time.Date { day: std.time.Day(1), ..day }
-    let begins = std.time.add_days(first, 0 - weekday(first))
+    let begins = after(first, 0 - weekday(first))
     v.el("div", CALENDAR, []) { v =>
+        v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
+            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
+            if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
+        }
         v.el("div", MONTH, []) { v =>
             v.el("span", MONTH_NAME, [.Aria("live", "polite")]) { v => v.text(v.tongue.month(day)) }
-            v.el("div", WEEK, []) { v =>
-                button(mut v, t"Month before", at.set(iso(std.time.add_months(day, -1))), icon: .Left, bare: true)
-                button(mut v, t"Today", at.set(iso(today)).and(web.focus("day ${iso(today)}")))
-                button(mut v, t"Month after", at.set(iso(std.time.add_months(day, 1))), icon: .Right, bare: true)
-            }
+            button(mut v, t"Month before", at.set(iso(std.time.add_months(day, -1))).and(typed.set("")), kind: .Bare, sign: .Left, alone: true)
+            button(mut v, t"Month after", at.set(iso(std.time.add_months(day, 1))).and(typed.set("")), kind: .Bare, sign: .Right, alone: true)
         }
         v.el("div", web.PLAIN, [
-            .Role("grid"), .Label(t"Days"), .Keys("ArrowLeft", day_goes(at, std.time.add_days(day, -1))), .Keys("ArrowRight", day_goes(at, std.time.add_days(day, 1))), .Keys("ArrowUp", day_goes(at, std.time.add_days(day, -7))), .Keys("ArrowDown", day_goes(at, std.time.add_days(day, 7))),
-            .Keys("PageUp", day_goes(at, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, std.time.add_days(day, 0 - weekday(day)))), .Keys("End", day_goes(at, std.time.add_days(day, 6 - weekday(day)))),
+            .Role("grid"), .Label(t"Days"), .Keys("ArrowLeft", day_goes(at, after(day, -1))), .Keys("ArrowRight", day_goes(at, after(day, 1))), .Keys("ArrowUp", day_goes(at, after(day, -7))), .Keys("ArrowDown", day_goes(at, after(day, 7))),
+            .Keys("PageUp", day_goes(at, std.time.add_months(day, -1))), .Keys("PageDown", day_goes(at, std.time.add_months(day, 1))), .Keys("Home", day_goes(at, after(day, 0 - weekday(day)))), .Keys("End", day_goes(at, after(day, 6 - weekday(day)))),
         ]) { v =>
-            v.el("div", WEEK, [.Role("row")]) { v => for name in web.WEEKDAYS { v.el("span", WEEKDAY, [.Role("columnheader")]) { v => v.text(v.tongue.word(name)) } } }
+            v.el("div", WEEK, [.Role("row")]) { v =>
+                v.leaf("span", WEEKDAY, [.Role("columnheader"), .Label(t"Week")])
+                for name in web.WEEKDAYS { v.el("span", WEEKDAY, [.Role("columnheader")]) { v => v.text(v.tongue.word(name)) } }
+            }
             // Always six weeks, so that nothing moves from month to month.
-            for week in 0..6i64 { v.el("div", WEEK, [.Role("row"), .Key("$week")]) { v => for i in 0..7i64 {
-                let one = std.time.add_days(begins, week * 7 + i)
-                let (is_picked, is_today) = (value is .Some(it) && it == one, one == today)
-                v.el("button", DAY, [
-                    .Key(iso(one)), .Attr("type", "button"), .Role("gridcell"), .Name("day ${iso(one)}"), .Attr("tabindex", if one == day { "0" } else { "-1" }), .Label(t"$one"), .Aria("selected", "$is_picked"),
-                    if is_today { .Aria("current", "date") } else { .None }, if one == day { .First } else { .None }, .IsIf("other", one.month != day.month), .IsIf("today", is_today), .IsIf("picked", is_picked), .Press(picks.with(iso(one))),
-                ]) { v => v.text("${one.day.to_u64()}") }
-            } } }
+            for week in 0..6i64 { v.el("div", WEEK, [.Role("row"), .Key("$week")]) { v =>
+                v.el("span", WEEKDAY, [.Role("rowheader")]) { v => v.text("${number_of_week(after(begins, week * 7))}") }
+                for i in 0..7i64 {
+                    let one = after(begins, week * 7 + i)
+                    let (is_picked, is_today) = (value is .Some(it) && it == one, one == today)
+                    v.el("button", DAY, [
+                        .Key(iso(one)), .Attr("type", "button"), .Role("gridcell"), .Name("day ${iso(one)}"), .Attr("tabindex", if one == day { "0" } else { "-1" }), .Label(t"$one"), .Aria("selected", "$is_picked"),
+                        if is_today { .Aria("current", "date") } else { .None }, .IsIf("other", one.month != day.month), .IsIf("today", is_today), .IsIf("picked", is_picked), .Press(picks.with(iso(one))),
+                    ]) { v => v.text("${one.day.to_u64()}") }
+                }
+            } }
+        }
+        v.el("div", NEAR_DAYS, []) { v =>
+            button(mut v, t"Tomorrow", picks.with(iso(after(today, 1))))
+            button(mut v, t"Next Monday", picks.with(iso(after(today, 7 - weekday(today)))))
+            if empties is .Some(act) {
+                v.leaf("span", GAP, [])
+                button(mut v, t"No date", act, kind: .Bare)
+            }
         }
     }
 }
+const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
+const GAP: web.Look = web.look("gap", [.Grow])
 fn day_goes(at: web.Own<str>, to: std.time.Date) -> web.Act { at.set(iso(to)).and(web.focus("day ${iso(to)}")) }
-fn iso(d: std.time.Date) -> str { std.time.format_date(d) }
-/// Monday is 0.
-fn weekday(d: std.time.Date) -> i64 { std.i64.rem_floor(std.time.days_from_civil(d) + 3, 7) }
+/// The week that has the Thursday, as the calendars here count them.
+fn number_of_week(monday: std.time.Date) -> i64 {
+    let thursday = after(monday, 3)
+    (std.time.days_from_civil(thursday) - std.time.days_from_civil(std.time.Date { month: std.time.Month(1), day: std.time.Day(1), ..thursday })) / 7 + 1
+}
+
+/// A day that is picked in a calendar, which opens beside it. `what` names it among all that can be open.
+pub fn date(mut v: web.View, what: str, label: web.Words, value: Option<std.time.Date>, picks: web.Act) {
+    v.el("div", AROUND, []) { v =>
+        let open = v.open == what
+        button(mut v, if value is .Some(day) { t"$label: $day" } else { label.clone() }, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Date, opens: .Some(open))
+        if open { popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, value, web.shuts().and(picks.clone())) } }
+    }
+}
 
 fn date_shown(mut v: web.View) {
-    date(mut v, t"When", .None, web.say(web.TYPED))
-    date(mut v, t"When", .Some(v.tongue.today()), web.say(web.TYPED))
+    date(mut v, "shown", t"When", .None, web.say(web.TYPED))
+    date(mut v, "shown", t"When", .Some(v.tongue.today()), web.say(web.TYPED))
 }
-fn calendar_shown(mut v: web.View) { calendar(mut v, .Some(std.time.add_days(v.tongue.today(), 3)), web.say(web.TYPED)) }
+fn calendar_shown(mut v: web.View) { v.el("div", POPUP, []) { v => calendar(mut v, .Some(after(v.tongue.today(), 3)), web.say(web.TYPED), .Some(web.say(""))) } }

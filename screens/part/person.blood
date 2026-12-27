@@ -1,15 +1,40 @@
 namespace part
 
-const PERSON: web.Look = web.look("person", [.Row(.Tight), .Shrink, .Ink(.Muted)])
-const FACE: web.Look = web.look("face", [.Row(.None), .Centered, .Wide(.Mark), .High(.Mark), .Keep, .Round(.Full), .Back(.Pressed), .Ink(.Text), .Type(.Small), .NoMarking])
-const NAME: web.Look = web.look("name", [.OneLine])
+const WHO: web.Look = web.look("who", [
+    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Tail(.Left), .Back(.ThemGround), .Ink(.ThemInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
+])
+const OURS: web.Look = web.look("ours", [
+    .Row(.None), .Centered, .Square(.Who), .Round(.Full), .Tail(.Right), .Back(.UsGround), .Ink(.UsInk), .Type(.Tiny), .Weight(.Strong), .NoMarking, .Clips, .Is("large", [.Square(.WhoLarge), .Type(.Text)]),
+    .Is("me", [.Back(.Act), .Ink(.OnAct)]), .Is("nobody", [.Back(.None), .Edge(.All, .EdgeSeen)]),
+])
+const PERSON: web.Look = web.look("person", [.Row(.S4), .Shrink])
+const NAMED: web.Look = web.look("named", [.OneLine])
+/// A name beside a sign, which gives way when there is no room.
+pub fn named(mut v: web.View, name: str) { v.el("span", NAMED, []) { v => v.text(name) } }
 
-/// Somebody, the same wherever they stand: their letters, and their name beside.
-pub fn person(mut v: web.View, name: str) {
+/// `named` says the name beside the letters. Without it the letters stand alone, and the name is said to whoever does not know them.
+@derive(Copy)
+pub struct Person { pub named: bool = true, pub large: bool = false }
+
+/// Somebody at a customer: their bubble hangs to the left.
+pub fn contact(mut v: web.View, name: str, more: Person = Person {}) { person(mut v, name, WHO, "", more) }
+/// A colleague: ours hang to the right, and you are solid.
+pub fn colleague(mut v: web.View, of: web.Link, more: Person = Person {}) {
+    let me = v.me.member == .Some(of.id)
+    person(mut v, web.or_empty(of.name), OURS, if me { "me" } else { "" }, more)
+}
+/// Where a colleague would be, and is not.
+pub fn nobody(mut v: web.View) { v.el("span", OURS, [.Is("nobody"), .Role("img"), .Label(t"Nobody")]) { v => sign(mut v, .New) } }
+
+fn person(mut v: web.View, name: str, look: web.Look, is: str, more: Person) {
+    if !more.named { bubble(mut v, name, look, is, more, false); return }
     v.el("span", PERSON, []) { v =>
-        v.el("span", FACE, [.Aria("hidden", "true")]) { v => v.text(letters(name)) }
-        v.el("span", NAME, []) { v => v.text(name) }
+        bubble(mut v, name, look, is, more, true)
+        v.el("span", NAMED, []) { v => v.text(name) }
     }
+}
+fn bubble(mut v: web.View, name: str, look: web.Look, is: str, more: Person, is_named: bool) {
+    v.el("span", look, [.IsIf("large", more.large), .IsIf(is.clone(), !is.is_empty()), if is_named { .Aria("hidden", "true") } else { .Role("img") }, if is_named { .None } else { .Called(name.clone()) }, if is_named { .None } else { .Attr("title", name.clone()) }]) { v => v.text(letters(name)) }
 }
 fn letters(name: str) -> str {
     let (out, last): (str, str) = ("", "")
@@ -21,21 +46,26 @@ fn letters(name: str) -> str {
     "$out$last"
 }
 
-const TAG: web.Look = web.look("tag", [.Row(.Tiny), .Pad(.Hair, .Tight), .Round(.Small), .Type(.Small), .Weight(.Medium), .OneLine, .Back(.Hover), .Ink(.Muted), .Is("good", [.Back(.Good), .Ink(.Good)]), .Is("warn", [.Back(.Warn), .Ink(.Warn)]), .Is("bad", [.Back(.Bad), .Ink(.Bad)])])
-@derive(Copy, Eq)
-pub enum Tone { Plain, Good, Warn, Bad }
-/// A word for what state something is in. The colour only repeats what the word says.
-pub fn tag(mut v: web.View, words: web.Words, tone: Tone = .Plain) {
-    v.el("span", TAG, [.IsIf("good", tone == .Good), .IsIf("warn", tone == .Warn), .IsIf("bad", tone == .Bad)]) { v => v.say(words) }
+const LOGO: web.Look = web.look("logo", [
+    .Row(.None), .Centered, .Square(.Who), .Round(.Small), .Ink(.White), .Weight(.Strong), .Type(.Small), .NoMarking, .Clips, .Is("large", [.Square(.LogoLarge), .Round(.Corner), .Type(.Large)]), .Is("a", [.Back(.Tile1)]), .Is("b", [.Back(.Tile2)]), .Is("c", [.Back(.Tile3)]), .Is("d", [.Back(.Tile4)]), .Is("e", [.Back(.Tile5)]),
+])
+/// The mark of a company, or its first letter on a ground that is always the same for that name.
+pub fn logo(mut v: web.View, name: str, file: Option<web.Link>, large: bool = false) {
+    if file is .Some(of) { v.leaf("img", LOGO, [.IsIf("large", large), .Attr("src", "/file/${of.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]); return }
+    let sum: u64 = 0
+    for c in std.bytes.of_str(name) { sum += c.to_u64() }
+    let ground = ["a", "b", "c", "d", "e"][sum % 5].clone()
+    v.el("span", LOGO, [.Aria("hidden", "true"), .Is(ground), .IsIf("large", large)]) { v => if !name.is_empty() { v.text(name[..std.text.decode_char(name, 0).len].clone()) } }
 }
 
 fn person_shown(mut v: web.View) {
-    person(mut v, "Åsa Öberg Lind")
-    person(mut v, "Kim")
-}
-fn tag_shown(mut v: web.View) {
-    tag(mut v, t"Current customer", .Good)
-    tag(mut v, t"Desired customer", .Warn)
-    tag(mut v, t"Former customer")
-    tag(mut v, t"Late", .Bad)
+    let someone = web.Link { id: scope.Id.parse("00000000-0000-4000-8000-000000000001") ?? return, name: .Some("Karin Ek") }
+    contact(mut v, "Nora Nykund")
+    contact(mut v, "Åsa Öberg Lind", named: false)
+    colleague(mut v, someone)
+    colleague(mut v, web.Link { id: v.me.member ?? someone.id, name: .Some("Sara Lind") }, named: false)
+    nobody(mut v)
+    contact(mut v, "Nora Nykund", large: true, named: false)
+    logo(mut v, "Stenvik Energi", .None)
+    logo(mut v, "Torsö Vård", .None, true)
 }
