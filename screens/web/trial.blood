@@ -180,13 +180,25 @@ pub fn Trial.called(t: Trial, node: u32) -> str { t.app.drawn.attr(node, "aria-l
 pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     if t.app.drawn.attr(node, "aria-hidden") is .Some(_) { return "" }
     let n = t.app.drawn.nodes[node]
-    let out = n.text.clone()
+    let out = "${n.text}${t.letters_in(node)}"
     let child = n.first
     while child != NONE {
         let more = t.reads_in(child)
         if !out.is_empty() && !more.is_empty() { out.push(" ") }
         out.push(more)
         child = t.app.drawn.nodes[child].next
+    }
+    out
+}
+/// What a line of a text says.
+priv fn Trial.letters_in(t: Trial, node: u32) -> str { std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "") }
+/// The lines of the text that this is.
+priv fn Trial.lines_of(t: Trial, text: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in text..t.app.drawn.nodes.len().to_u32() {
+        let at = i
+        while at != NONE && at != text { at = t.app.drawn.nodes[at].parent }
+        if at == text && t.app.drawn.attr(i, "data-line").is_some() { out.push(i) }
     }
     out
 }
@@ -233,8 +245,40 @@ pub fn Trial.keys(mut t: Trial, name: str, key: str, text: str = "") needs { std
     let node = t.the("keys", name)
     t.tells("keys", node, text, key)
 }
+/// Letters where the caret stands in the text that is called this, as a browser puts them in, and Enter for `\n`. A program that `composes` puts a word together that is not there yet.
+pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = false) needs { std.test.Asserts } {
+    for c in letters.chars() {
+        let node = t.the("writes", name)
+        let at = [std.num.parse_u64(one) ?? 0 for one in (t.app.drawn.attr(node, "marked") ?? "").split(" ")]
+        if c == 10 { t.asks(name, "insertParagraph"); continue }
+        let line = NONE
+        for i in t.lines_of(node) { if t.app.drawn.attr(i, "data-line") == .Some("${at[2]}") { line = i } }
+        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line), std.text.from_scalar(c), 0, "")
+        // A browser counts a picture sign as two.
+        for d in now.chars() { if n == at[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
+        if at[3] >= n { out.push(one) }
+        t.tells("writes", node, "{\"Letters\":{\"line\":${at[2]},\"text\":${std.json.encode(out)},\"at\":${at[3] + (if c > 0xffff { 2 } else { 1 })},\"composes\":$composes,\"when\":${t.now.to_i64()}}}", "")
+    }
+}
+/// All of it is marked and taken away.
+pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {
+    let node = t.the("writes", name)
+    let lines = t.lines_of(node)
+    let (a, b) = (lines[0], lines[lines.len() - 1])
+    let all = "${t.app.drawn.attr(a, "data-line") ?? ""} 0 ${t.app.drawn.attr(b, "data-line") ?? ""} 100000"
+    let said = "{\"Marks\":{\"at\":\"$all\"}}"
+    t.tells("writes", node, said, "")
+    t.asks(name, "deleteContentBackward")
+}
+/// What a browser asks for itself there, by its own name for that: `deleteContentBackward`.
+pub fn Trial.asks(mut t: Trial, name: str, how: str, text: str = "") needs { std.test.Asserts } {
+    let node = t.the("writes", name)
+    let at = (t.app.drawn.attr(node, "marked") ?? "").split(" ")
+    t.tells("writes", node, "{\"Input\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}", "")
+}
 /// What stands in a field.
 pub fn Trial.holds(t: Trial, name: str) -> str {
+    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.attr(node, "marked").is_some() && t.called(node) == name { return std.text.join([t.letters_in(k) for k in t.lines_of(node)], "\n") } }
     for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" } }
     "there is no $name"
 }

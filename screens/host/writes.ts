@@ -1,0 +1,210 @@
+// A text of many lines that is written in where it stands. Letters are put in by the browser itself, since no script can do that for an IME, for what mends a spelling or for the keyboard of a
+// phone, and what the line says afterwards is told. Before the browser would do anything else, such as a new line or taking away across two, it is stopped, and Blood does it.
+type Letters = [text: string, looks: string, to: string, thing: string]
+type Place = { line: number; at: number }
+type Asked = { how: string; text: string; own: string; from: Place; to: Place; when: number }
+type Tell = (what: { what: string; node?: number; text?: string }) => void
+
+const THING = '\ufffc'
+const element = (node: Node | null | undefined) => (node instanceof HTMLElement ? node : node?.parentElement) ?? undefined
+const line_of = (node: Node | null | undefined) => element(node)?.closest<HTMLElement>('[data-line]') ?? undefined
+const text_of = (node: Node | null | undefined) => element(node)?.closest<HTMLElement>('[contenteditable=true]') ?? undefined
+const is_thing = (node: Node) => node instanceof HTMLElement && node.contentEditable === 'false'
+/** What a line says. The break that keeps an empty one open is no letter. */
+const says = (node: Node): string => (node instanceof Text ? node.data : is_thing(node) ? THING : [...node.childNodes].map(says).join(''))
+const place_of = (child: Node) => [...child.parentNode!.childNodes].indexOf(child as ChildNode)
+
+/** Which letter of which line that is. */
+const place = (node: Node, offset: number): Place | undefined => {
+  let line = line_of(node), at = 0
+  if (!line) {
+    // Between two lines: the front of the next, or the end of the one before.
+    const all = [...(text_of(node)?.querySelectorAll<HTMLElement>('[data-line]') ?? [])], next = node.childNodes[offset]
+    const after = next && all.find((one) => next.contains(one) || next.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING)
+    line = after ?? all.at(-1)
+    return line && { line: Number(line.dataset.line), at: after ? 0 : says(line).length }
+  }
+  const counts = (one: Node): boolean => {
+    if (one === node) { at += one instanceof Text ? offset : [...one.childNodes].slice(0, offset).map(says).join('').length; return true }
+    if (one instanceof Text || is_thing(one)) { at += says(one).length; return one.contains(node) }
+    return [...one.childNodes].some(counts)
+  }
+  counts(line)
+  return { line: Number(line.dataset.line), at }
+}
+/** Where in the page that is, after the letter before it when there is one. */
+const spot = (line: HTMLElement, at: number): [Node, number] => {
+  let last: [Node, number] = [line, 0]
+  const walks = (node: Node): [Node, number] | undefined => {
+    for (const one of node.childNodes) {
+      if (one instanceof Text) { if (at <= one.length) return [one, at]; at -= one.length; last = [one, one.length] }
+      else if (is_thing(one)) { if (!at) return [node, place_of(one)]; at -= 1; last = [node, place_of(one) + 1] }
+      else { const found = walks(one); if (found) return found }
+    }
+    return undefined
+  }
+  return walks(line) ?? last
+}
+
+/** Only the letters that are others are touched, so that a caret, a word that is being composed and the lines under a spelling stay. */
+const put = (node: Text, now: string) => {
+  const was = node.data
+  if (was === now) return
+  let front = 0, back = 0
+  while (front < was.length && front < now.length && was[front] === now[front]) front++
+  while (back < was.length - front && back < now.length - front && was.at(-1 - back) === now.at(-1 - back)) back++
+  node.replaceData(front, was.length - front - back, now.slice(front, now.length - back))
+}
+const fits = (node: Node, [text, looks, to, thing]: Letters) => !looks && !to && !thing ? node instanceof Text
+  : node instanceof HTMLElement && node.tagName === (to ? 'A' : 'SPAN') && node.className === looks && (node.getAttribute('href') ?? '') === to && is_thing(node) === !!thing && node.childNodes.length === 1 && node.firstChild instanceof Text && (!thing || node.textContent === text)
+const made = ([text, looks, to, thing]: Letters) => {
+  if (!looks && !to && !thing) return document.createTextNode(text)
+  const node = document.createElement(to ? 'a' : 'span')
+  node.className = looks; node.textContent = text
+  if (to) node.setAttribute('href', to)
+  if (/^https?:/.test(to)) { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer') }
+  if (thing) node.contentEditable = 'false'
+  return node
+}
+
+export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
+  const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
+  /** The line in which a word is being composed, which nobody touches until it is there. */
+  let composing: HTMLElement | undefined, asked: Asked | undefined, told = ''
+
+  const draws = (line: HTMLElement) => {
+    if (line === composing) return
+    const all = wanted.get(line) ?? []
+    let at = line.firstChild
+    for (const [i, one] of all.entries()) {
+      while (at && !fits(at, one) && !all.slice(i + 1).some((later) => fits(at!, later))) { const next = at.nextSibling; at.remove(); at = next }
+      if (at && fits(at, one)) { put((at instanceof Text ? at : at.firstChild) as Text, one[0]); at = at.nextSibling } else line.insertBefore(made(one), at)
+    }
+    // An empty line, a line break at the end and a thing there need something after them, or there is no place for a caret.
+    const last = all.at(-1), open = !last || !!last[3] || last[0].endsWith('\n')
+    let rest = false
+    while (at) { const next = at.nextSibling; if (open && !rest && at.nodeName === 'BR') rest = true; else at.remove(); at = next }
+    if (open && !rest) line.append(document.createElement('br'))
+  }
+
+  const page = () => { const now = document.activeElement; return now instanceof HTMLElement && now.contentEditable === 'true' ? now : undefined }
+  const ends = () => {
+    const it = getSelection(), here = page()
+    if (!here || !it?.anchorNode || !it.focusNode || !here.contains(it.anchorNode) || !here.contains(it.focusNode)) return undefined
+    const from = place(it.anchorNode, it.anchorOffset), to = it.isCollapsed ? from : place(it.focusNode, it.focusOffset)
+    return from && to && ([from, to] as const)
+  }
+  /** What is marked in the text that has the keyboard, for everything that is told. */
+  const marked = () => { const it = ends(); return (told = it ? `${it[0].line} ${it[0].at} ${it[1].line} ${it[1].at}` : '') }
+
+  /** After Blood has changed the page: what is marked is what it says, and what it has done itself is no news. */
+  const settles = () => {
+    const here = page(), wants = here && marks.get(here)
+    // Some browsers mark an empty text from outside of its line, and a word that is composed there would take the place of the line.
+    const it = getSelection(), outside = !line_of(it?.anchorNode) || !line_of(it?.focusNode)
+    if (here && wants && !composing && (marked() !== wants || outside)) {
+      const [a, from, b, to] = wants.split(' ').map(Number) as [number, number, number, number], line = (id: number) => here.querySelector<HTMLElement>(`[data-line="${id}"]`)
+      const [first, last] = [line(a), line(b)]
+      if (first && last) { getSelection()!.setBaseAndExtent(...spot(first, from), ...spot(last, to)); told = wants; seen(last) }
+    }
+    watching.takeRecords()
+  }
+  /** The line that is written in is on the screen, above the keyboard of a phone. */
+  const seen = (line: HTMLElement) => {
+    const it = getSelection()!, box = it.rangeCount && it.getRangeAt(0).getClientRects()[0] || line.getBoundingClientRect(), low = (visualViewport?.height ?? innerHeight) - 8
+    if (box.bottom > low || box.top < 0) line.scrollIntoView({ block: 'nearest' })
+  }
+
+  const says_now = (line: HTMLElement, here: HTMLElement) => {
+    const it = ends(), id = Number(line.dataset.line), text = says(line)
+    tell({ what: 'writes', node: number(here), text: JSON.stringify({ Letters: { line: id, text, at: it?.[1].line === id ? it[1].at : text.length, composes: !!composing, when: Date.now() } }) })
+  }
+  const asks = (here: HTMLElement, what: Asked) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Input: what }) })
+
+  /** What the browser has done by itself. When it has done more than put letters into a line, as some do while a word is composed, all of that is taken back, and Blood does what was asked. */
+  const heard = (all: MutationRecord[]) => {
+    const lines = new Set<HTMLElement>()
+    let whole = true
+    for (const one of all) { const line = line_of(one.target); if (line) lines.add(line); else if (text_of(one.target)) whole = false }
+    if (!whole) {
+      const here = text_of(all[0]!.target)
+      for (const one of all.reverse()) {
+        if (one.type === 'characterData') (one.target as Text).data = one.oldValue!
+        for (const node of one.addedNodes) (node as ChildNode).remove()
+        for (const node of one.removedNodes) one.target.insertBefore(node, one.nextSibling)
+      }
+      watching.takeRecords(); composing = undefined
+      const mine = asked; asked = undefined
+      // Safari takes the line of an empty text away and says nothing first. Then there is nothing to do but to stand where one stood.
+      if (here && mine) asks(here, mine); else settles()
+      return
+    }
+    asked = undefined
+    for (const line of lines) { const here = text_of(line); if (line.isConnected && here) says_now(line, here) }
+  }
+  const watching = new MutationObserver(heard)
+
+  root.addEventListener('beforeinput', (event) => {
+    const here = text_of(event.target as Node)
+    if (!here) return
+    const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
+    const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
+    if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
+    if (!from || !to || !it) return
+    const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', from, to, when: Date.now() }
+    asked = mine
+    const line = here.querySelector<HTMLElement>(`[data-line="${from.line}"]`), whole = line ? says(line) : '', takes = how.startsWith('delete')
+    const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)
+    const letters = /^insert(Text|ReplacementText|CompositionText|FromComposition)$/.test(how) || takes && how !== 'deleteByCut' && how !== 'deleteByDrag'
+    if (letters && from.line === to.line && !edge && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
+    // Nobody can stop what comes from an IME. What becomes of it is heard afterwards.
+    if (!event.cancelable || letters && !takes && event.isComposing) return
+    event.preventDefault(); asked = undefined
+    asks(here, mine)
+  })
+  root.addEventListener('input', (event) => { if (text_of(event.target as Node)) { const all = watching.takeRecords(); if (all.length) heard(all) } })
+  // What is marked across lines goes before a word is composed there, since a browser would take the lines apart while nobody can stop it.
+  root.addEventListener('keydown', (event) => {
+    const here = event.keyCode === 229 && !event.isComposing ? text_of(event.target as Node) : undefined, it = here && ends()
+    if (here && it && it[0].line !== it[1].line) asks(here, { how: 'deleteContentBackward', text: '', own: '', from: it[0], to: it[1], when: Date.now() })
+  }, true)
+  root.addEventListener('compositionstart', (event) => { if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
+  root.addEventListener('compositionend', (event) => {
+    const here = text_of(event.target as Node), line = composing
+    if (!here) return
+    composing = undefined
+    const all = watching.takeRecords()
+    if (all.some((one) => !line_of(one.target))) { heard(all); return }
+    // The last letters may not have been told of yet, so the line says what it is before it is made to look as it is to.
+    if (line?.isConnected) { says_now(line, here); if (line.isConnected) { draws(line); settles() } }
+  })
+  // What is copied is what Blood says of it: the words for other programs, and all of it for a text of ours.
+  for (const what of ['copy', 'cut'] as const) root.addEventListener(what, (event) => {
+    const here = text_of(event.target as Node), was = told
+    if (!here || !event.clipboardData) return
+    if (marked() !== was) tell({ what: 'marked' })
+    const [text = '', own = ''] = copies.get(here) ?? []
+    if (!text && !own) return
+    event.preventDefault()
+    const shown = document.createElement('div')
+    for (const one of text.split('\n')) shown.append(Object.assign(document.createElement('p'), { textContent: one }))
+    shown.dataset.scope = encodeURIComponent(own)
+    event.clipboardData.setData('text/plain', text); event.clipboardData.setData('text/html', shown.outerHTML)
+    const it = what === 'cut' ? ends() : undefined
+    if (it) asks(here, { how: 'deleteByCut', text: '', own: '', from: it[0], to: it[1], when: Date.now() })
+  })
+  let waits = false
+  document.addEventListener('selectionchange', () => {
+    if (waits || composing || !page()) return
+    waits = true
+    requestAnimationFrame(() => { waits = false; const was = told; if (!composing && page() && marked() !== was) tell({ what: 'marked' }) })
+  })
+
+  return {
+    marked, settles,
+    letters: (line: HTMLElement, all: string) => { wanted.set(line, JSON.parse(all) as Letters[]); draws(line) },
+    marks: (here: HTMLElement, places: string) => { marks.set(here, places) },
+    copies: (here: HTMLElement, what: string) => { copies.set(here, JSON.parse(what) as string[]) },
+    opens: (here: HTMLElement) => watching.observe(here, { subtree: true, childList: true, characterData: true, characterDataOldValue: true }),
+  }
+}

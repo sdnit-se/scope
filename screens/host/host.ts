@@ -1,6 +1,7 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
 import { href } from './link.ts'
+import { writes } from './writes.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
@@ -49,7 +50,7 @@ export const tell = (what: Happened, body = none) => {
   let about = 0n
   try {
     if (what.node) about = where(program, what.node)
-    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(program, body)
+    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, marked: written.marked(), now: Date.now() }))), rest = lent(program, body)
     const size = program.screens_happened(app, ...head, ...rest)
     back(program, head); back(program, rest)
     does(said(program, app, size))
@@ -84,11 +85,17 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     else if (node.value !== (value ?? '')) becomes(node, node.value, value ?? '')
     return
   }
+  if (name === 'letters') { written.letters(node as HTMLElement, value ?? '[]'); return }
+  if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
+  if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
+  if (name === 'contenteditable') written.opens(node as HTMLElement)
   if (name === 'href' && value !== undefined) value = href(mount, value)
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
+/** Texts of many lines that are written in where they stand. */
+const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what))
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -236,11 +243,13 @@ root.addEventListener('touchstart', (event) => {
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
-const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
+const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
 document.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
-  const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
+  const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
+  const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) { event.preventDefault(); top.hidePopover(); return }
@@ -276,7 +285,7 @@ root.addEventListener('scroll', (event) => {
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
-addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); void travel(here()) })
+addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); void travel(here()) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))

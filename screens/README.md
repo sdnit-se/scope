@@ -51,6 +51,18 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 
 `part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
 
+`part.text_shown(mut v, prose.Kept { body, blocks })` shows one. To write in one, ask for the draft first, since what has just been written comes in there, and then for what goes by it:
+
+```blood
+let draft = part.draft(mut v, "note ${c.id}")
+let sends = if draft.is_empty() { web.nothing() } else { web.sends(draft.text, "", web.say(Msg.Write { text: draft.text.now.clone() })) }
+part.writer(mut v, t"Write a note", draft, sends)
+```
+
+In `on`, `prose.kept(prose.drafted(text), prose.Kept {})` is the `body` and the `blocks` that the server gets. All that a hand does in it is data (`prose.Did`), and `part/prose_write.blood` says what becomes of the text. In a test `p.writes("Write a note", "Called\nand more")` types, `p.asks("Write a note", "deleteContentBackward")` is what a browser asks, and `p.holds` is what stands there.
+
+The browser puts letters into a line by itself, since that is what an IME, a mended spelling and the keyboard of a phone need, and `host/writes.ts` tells what the line says afterwards. Before anything else, such as a new line or a paste, the browser is stopped and Blood does it. Where a browser does more than letters without asking, it is taken back. A line in which a word is being composed is not touched.
+
 ## A page
 
 A file in `page/` and a line in `main.blood`. `page/people.blood` is a small one, `page/customers.blood` a whole one. It has four things, and every field in them something that it is from the beginning:
@@ -110,6 +122,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
+| `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 

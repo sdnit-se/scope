@@ -1,0 +1,49 @@
+/// The one place to write in: a note, a task, a letter. What stands in it is data (`prose`), so a page in a test is written in without a browser.
+namespace part
+
+/// A text that somebody writes and has not sent. `text` is what this browser keeps of it and `web.sends` sends, and `prose.drafted` reads it.
+pub struct Draft { pub text: web.Own<str>, own: web.Own<prose.Writing> }
+/// It is asked for before anything goes by it, such as what a button sends, since what has just been written comes in here.
+pub fn draft(mut v: web.View, name: str) -> Draft {
+    let text = v.kept(name, "")
+    let own = v.part<prose.Writing, prose.Did>("writing", false, prose.begun(text.now))
+    if own.now.meets(text.now) is .Some(now) {
+        if now != text.now { v.becomes(text, now); text.now = now }
+        v.becomes(own, own.now)
+    }
+    Draft { text, own }
+}
+pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is_empty() }
+
+const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Tail(.Right), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)])])
+const TEXT: web.Look = web.look("writer-text", [.Stack(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink])
+const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking])
+/// Something to write in. `sends` is done with Ctrl and Enter.
+pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, more: Field = Field {}) {
+    let w = d.own.now
+    v.el("div", WRITES, []) { v =>
+        v.el("div", TEXT, [
+            .Name(if more.name.is_empty() { "writer" } else { more.name.clone() }), .Role("textbox"), .Aria("multiline", "true"), .Label(label.clone()), .Attr("spellcheck", "true"), .Writes(d.own.hears()), .Marked(w.places()), if w.copied() is .Some(it) { .Copies { text: it.0, own: it.1 } } else { .None }, if more.first { .Last } else { .None },
+            .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", d.own.tell(prose.Did.Undo)), .Keys("Mod+Shift+z Mod+y", d.own.tell(prose.Did.Redo)),
+        ]) { v => text_of(mut v, w.lines) }
+        if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true")]) { v => v.say(label) } }
+    }
+    sorry(mut v, d.text.sorry)
+}
+
+/// A text as it is read, in lists and on a record.
+pub fn text_shown(mut v: web.View, k: prose.Kept) { v.el("div", READ, []) { v => text_of(mut v, prose.read(k).lines) } }
+const READ: web.Look = web.look("text-read", [.Stack(.S4), .Shrink])
+
+const TEXT_LINE: web.Look = web.look("text-line", [.Written, .Shrink, .Is("h1", [.Type(.Large), .Weight(.Strong)]), .Is("h2", [.Type(.Read), .Weight(.Strong)]), .Is("h3", [.Weight(.Strong)]), .Is("code", [.Mono, .Pad(.S4, .S5), .Round(.Corner), .Back(.Well)])])
+/// Each line, whatever it stands in.
+fn text_of(mut v: web.View, lines: Vec<prose.Line>) {
+    for l in lines { v.leaf("p", TEXT_LINE, [.Key("${l.id}"), .Line(l.id, letters_of(l.runs))]) }
+}
+fn letters_of(runs: Vec<prose.Run>) -> Vec<web.Letters> { [web.Letters { text: r.text.clone() } for r in runs] }
+
+fn writer_shown(mut v: web.View) {
+    let one = draft(mut v, "shown")
+    writer(mut v, t"Write a note", one, web.nothing())
+    text_shown(mut v, prose.Kept { body: "The cabinet in Umeå is full, so the weekend quote needs a second one.\n\nCan you price it before Friday?" })
+}

@@ -49,7 +49,17 @@ pub enum Set {
     At(u64, str),
     /// The keyboard goes there when it comes, and all its text is marked, or with `Last` the caret stands after it.
     First, Last,
+    /// A text of many lines that is written in where it stands. The browser puts letters in and asks before anything else, and either is said as JSON where `TYPED` stands. What is marked is
+    /// four numbers, `line at line at`, and is what the browser marks when that is another.
+    Writes(Act), Marked(str),
+    /// What a copy of what is marked in it is: the words, and all of it as we have it.
+    Copies { text: str, own: str },
+    /// One line of such a text by its number, and its letters. Nothing else may stand in the element.
+    Line(u64, Vec<Letters>),
 }
+
+/// Letters that look alike. `to` makes a link of them. `thing` is something that counts as one letter, such as a mention, and shows `text`.
+pub struct Letters { pub text: str, pub looks: Vec<Look> = [], pub to: str = "", pub thing: bool = false }
 
 /// Among those of the same list, by pointer, finger (held a while) and Alt with an arrow. `TYPED` becomes the key of the one that it is put before, or nothing for last.
 pub struct Drag { pub list: str, pub key: str, pub called: str = "", pub drop: Act }
@@ -63,7 +73,7 @@ pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near, Writes }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -361,6 +371,24 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         },
         .First => { if !v.still { v.attr("autofocus", "") } },
         .Last => { if !v.still { v.attr("autofocus", "end") } },
+        .Writes(act) => {
+            if !v.still { v.attr("contenteditable", "true") }
+            v.hears(node, .Writes, act, mut hears, "writes")
+        },
+        .Marked(places) => v.attr("marked", places),
+        .Copies { text, own } => {
+            let both: Vec<str> = [text, own]
+            v.attr("copies", std.json.encode(both))
+        },
+        .Line(id, letters) => {
+            let all: Vec<Vec<str>> = []
+            for one in letters {
+                for look in one.looks { v.dressed(look) }
+                all.push([one.text.clone(), std.text.join([look.name.clone() for look in one.looks], " "), one.to.clone(), if one.thing { "thing" } else { "" }])
+            }
+            v.attr("data-line", "$id")
+            v.attr("letters", std.json.encode(all))
+        },
     }
 }
 
@@ -405,6 +433,15 @@ pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept:
     v.slots.insert(own.slot, Slot { value, heard: [], ..slot.clone() })
     if !slot.kept.is_empty() { v.changed.push(own.slot) }
     own
+}
+
+/// What a part has for itself becomes this while it is drawn, as when it goes by something that has come meanwhile.
+pub fn View.becomes<T: std.Json>(mut v: View, own: Own<T>, value: T) {
+    let .Some(s) = v.slots.lookup(own.slot) else { return }
+    s.value = std.json.encode(value)
+    let kept = !s.kept.is_empty()
+    v.slots.insert(own.slot, s)
+    if kept { v.changed.push(own.slot) }
 }
 
 priv fn View.slot<T: std.Json>(mut v: View, slot: u64, kept: str, move first: T) -> Own<T> {

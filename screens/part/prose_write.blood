@@ -15,6 +15,8 @@ pub struct Writing {
     pub pen: Option<Vec<str>> = .None,
     /// How many times it has become another text, for whoever keeps it.
     pub edits: u64 = 0,
+    /// How many of them are in the draft, and what that was then. When it is another one, somebody else has written it: it was sent, came back, or was changed in another tab.
+    kept: u64 = 0, seal: u64 = 0,
     next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
 }
 /// These lines took the place of those, there.
@@ -30,15 +32,19 @@ const PAUSE: f64 = 900.0
 @derive(std.Json)
 pub enum Did {
     Letters { line: u64, text: str, at: u64, composes: bool, when: f64 },
-    Input { how: str, text: str, from: Place, to: Place, when: f64 },
+    Input { how: str, text: str, own: str, from: Place, to: Place, when: f64 },
     /// A mark on what is marked, or off when all of it has that. With `value` it is one that says more, such as a link or a colour, and empty takes it away.
     Mark { name: str, value: str },
     /// The marked lines become this: `paragraph`, `heading 2`, `bulletList`, `blockquote`. What they are already they are no more.
     Turn { into: str },
     /// Further in, and out again.
     Deeper, Out,
+    /// What the browser has marked: `line at line at`.
+    Marks { at: str },
     Undo, Redo,
 }
+
+impl web.On<Did> for Writing { fn on(mut w: Self, what: Did) { w.does(what) } }
 
 pub fn writing(lines: Vec<Line>) -> Writing {
     let w = Writing { lines: lines.clone(), next: 1 }
@@ -109,6 +115,14 @@ fn marks_at(runs: Vec<Run>, at: u64) -> Vec<str> {
 
 // ── Places ──
 
+priv fn Writing.marks_as(mut w: Writing, places: str) {
+    let n = [std.num.parse_u64(one) ?? 0 for one in places.split(" ")]
+    if n.len() != 4 { return }
+    let now = Marked { from: Place { line: n[0], at: n[1] }, to: Place { line: n[2], at: n[3] } }
+    if now != w.marked { w.marked = now; w.pen = .None }
+}
+pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
+
 pub fn Writing.at(w: Writing, id: u64) -> Option<u64> { w.lines.find_index({ l => l.id == id }) }
 /// Which lines are marked, the first and the last, and from where to where in them. A place that is gone is the end of the text.
 pub fn Writing.span(w: Writing) -> (u64, u64, u64, u64) { w.between(w.marked.from, w.marked.to) }
@@ -143,10 +157,11 @@ pub fn Writing.marks(w: Writing) -> Vec<str> {
 
 // ── What is done ──
 
-pub fn Writing.on(mut w: Writing, what: Did) {
+pub fn Writing.does(mut w: Writing, what: Did) {
     match what {
         .Undo => { w.goes_back(); return },
         .Redo => { w.goes_on(); return },
+        .Marks(at) => { w.marks_as(at); return },
         _ => (),
     }
     let (was, before) = (w.lines.clone(), w.marked)
@@ -165,7 +180,7 @@ pub fn Writing.on(mut w: Writing, what: Did) {
                 return
             }
         },
-        .Input { how, text, from, to, .. } => w.input(how, text, from, to),
+        .Input { how, text, own, from, to, .. } => w.input(how, text, own, from, to),
         .Mark { name, value } => w.mark(name, value),
         .Turn(into) => w.turn(into),
         .Deeper => w.deeper(),
@@ -244,7 +259,7 @@ fn Writing.letters(mut w: Writing, line: u64, now: str, at: u64) -> bool {
 }
 
 /// What a browser would do itself, and asks about.
-fn Writing.input(mut w: Writing, how: str, text: str, from: Place, to: Place) {
+fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to: Place) {
     let (a, start, b, end) = w.between(from, to)
     let nothing = a == b && start == end
     match how {
@@ -256,8 +271,76 @@ fn Writing.input(mut w: Writing, how: str, text: str, from: Place, to: Place) {
             let caret = w.marked.from == w.marked.to
             if caret && how.ends_with("Backward") && at == 0 && (nothing || a < i) { w.back(i) } else if caret && how.ends_with("Forward") && (nothing || b > last) { w.forward(i) } else { w.cuts(a, start, b, end) }
         },
-        _ => { w.cuts(a, start, b, end); w.adds_lines(text) },
+        _ => { w.cuts(a, start, b, end); if own.is_empty() { w.adds_lines(text) } else { w.adds_all(drafted(own)) } },
     }
+}
+/// What was copied from a text of ours, with all that is set on it.
+fn Writing.adds_all(mut w: Writing, lines: Vec<Line>) {
+    if lines.is_empty() { return }
+    let (i, at, _, _) = w.span()
+    let l = w.lines[i].clone()
+    if l.is == "codeBlock" || !has_letters(l.is) { w.adds_lines(plain_text(lines)); return }
+    let (front, rest) = parted(l.runs, at)
+    // Letters go among letters, and only what is more than that becomes lines.
+    if lines.len() == 1 && lines[0].within.is_empty() && lines[0].is == "paragraph" { w.lines[i].runs = joined(joined(front, lines[0].runs), rest); w.stands(i, at + size(lines[0].runs)); return }
+    let (most, new, last): (u64, Vec<Line>, u64) = (w.next, [], lines.len() - 1)
+    for one in lines {
+        let within = l.within.clone()
+        for a in one.within { within.push(Around { id: a.id + most, ..a.clone() }) }
+        for a in within { w.next = std.num.max(w.next, a.id + 1) }
+        w.next = std.num.max(w.next, one.id + most + 1)
+        new.push(Line { id: one.id + most, within, ..one.clone() })
+    }
+    let end = size(new[last].runs)
+    let plainly = has_letters(new[last].is)
+    let joins = new[0].is == "paragraph" && lines[0].within.is_empty()
+    if plainly { new[last].runs = joined(new[last].runs, rest) } else if !rest.is_empty() { let id = w.fresh(); new.push(Line { id, runs: rest, within: l.within.clone() }) }
+    if joins { new[0] = Line { id: l.id, runs: joined(front, new[0].runs), within: l.within.clone(), is: l.is.clone(), set: l.set.clone() } }
+    let gone = joins || front.is_empty() && (l.within.is_empty() || l.within[l.within.len() - 1].is == "blockquote")
+    if !gone { w.lines[i].runs = front }
+    let first = if gone { i } else { i + 1 }
+    w.puts(first, if gone { 1 } else { 0 }, new)
+    w.stands(first + last, if plainly { end } else { 0 })
+}
+/// What is marked, as words for any other program and as a draft of ours, or nothing where nothing is.
+pub fn Writing.copied(w: Writing) -> Option<(str, str)> {
+    let (a, from, b, to) = w.span()
+    if a == b && from == to { return .None }
+    let lines = w.lines.slice(a, b + 1)
+    lines[b - a].runs = parted(lines[b - a].runs, to).0
+    lines[0].runs = parted(lines[0].runs, from).1
+    // A piece of one line is letters, whatever that stands in.
+    if a == b && has_letters(lines[0].is) { lines[0] = Line { id: lines[0].id, runs: lines[0].runs.clone() } }
+    .Some((plain_text(lines), std.text.join([std.json.encode(l) for l in lines], "\n")))
+}
+/// As somebody would type it where there are only letters.
+pub fn plain_text(lines: Vec<Line>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let point = point_at(l)
+        if i > 0 { out.push(if point.is_some() && point_at(lines[i - 1]).is_some() { "\n" } else { "\n\n" }) }
+        if point is .Some(d) {
+            let deep: u64 = 0
+            for a in l.within { if a.is is "listItem" | "taskItem" { deep += 1 } }
+            out.push("  ".repeat(deep - 1))
+            let first = i == 0 || !stands_in(lines[i - 1], l.within[d].id)
+            out.push(if !first || d + 1 < l.within.len() { "  " } else if l.within[d].is == "taskItem" { if l.within[d].has("checked") == "true" { "[x] " } else { "[ ] " } } else if d > 0 && l.within[d - 1].is == "orderedList" { "${number_of(lines, i, d)}. " } else { "- " })
+        }
+        out.push(match l.is { "image" => held_text(l.set, "alt"), "file" => held_text(l.set, "name"), "divider" => "---", "kept" => if l.set.starts_with("{") { texts_in(l.set) } else { l.set.clone() }, _ => std.text.join([if r.thing.is_empty() { r.text.clone() } else { held_text(held(r.thing, "attrs"), "label") } for r in l.runs], "") })
+    }
+    out
+}
+/// Which point of its list a line begins.
+pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
+    let list = lines[i].within[d - 1]
+    let (n, last): (u64, u64) = ((try std.json.decode<u64>(list.has("start"))).ok() ?? 1, lines[i].within[d].id)
+    let k = i
+    while k > 0 && stands_in(lines[k - 1], list.id) {
+        k -= 1
+        if lines[k].within[d].id != last { n += 1; last = lines[k].within[d].id }
+    }
+    n
 }
 /// Letters where the caret stands.
 fn Writing.adds_letters(mut w: Writing, text: str) {
@@ -648,3 +731,51 @@ fn Writing.mends(mut w: Writing) {
         i += 1
     }
 }
+
+// ── As a draft ──
+
+/// A text that is not finished, as this browser keeps it: a line of JSON for each of its own, and nothing for one with nothing in it. Two of them under each other are both texts, one after
+/// the other, which is what `web.sends` does with one that comes back.
+pub fn draft(lines: Vec<Line>) -> str { if is_empty(lines) { "" } else { std.text.join([std.json.encode(l) for l in lines], "\n") } }
+pub fn drafted(draft: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    // What is no JSON was typed where there was only plain text.
+    for one in draft.split("\n") { if !one.is_empty() { lines.push((try std.json.decode<Line>(one)).ok() ?? Line { id: 1_000_000 + lines.len(), runs: [Run { text: one.clone() }] }) } }
+    // Of two with the same number the later one keeps it, since that is the one that somebody writes in now.
+    let (most, seen): (u64, Set<u64>) = (0, Set.new())
+    for l in lines { most = std.num.max(most, l.id); for a in l.within { most = std.num.max(most, a.id) } }
+    let twice = lines.len()
+    for k in 0..lines.len() {
+        let i = lines.len() - 1 - k
+        if seen.contains(lines[i].id) { twice = i + 1; break }
+        let _ = seen.insert(lines[i].id)
+    }
+    if twice < lines.len() { for i in 0..twice {
+        lines[i].id += most
+        for a in mut lines[i].within { a.id += most }
+    } }
+    lines
+}
+@overflow(wrap)
+fn seal_of(text: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for c in std.bytes.of_str(text) { h = (h ^ c.to_u64()) * 0x0000_0100_0000_01b3 }
+    h
+}
+
+/// What stands in a draft that somebody writes in, and what the draft becomes when they have written more. Nothing is when both are as they were.
+pub fn Writing.meets(mut w: Writing, now: str) -> Option<str> {
+    if w.edits != w.kept {
+        let said = draft(w.lines)
+        w.kept = w.edits
+        w.seal = seal_of(said)
+        return .Some(said)
+    }
+    if w.seal == seal_of(now) { return .None }
+    let there = writing(drafted(now))
+    if there.at(w.marked.to.line).is_some() { there.marked = w.marked }
+    there.seal = seal_of(now)
+    w = there
+    .Some(now.clone())
+}
+pub fn begun(now: str) -> Writing { Writing { seal: seal_of(now), ..writing(drafted(now)) } }
