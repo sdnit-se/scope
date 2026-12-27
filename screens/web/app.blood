@@ -64,6 +64,8 @@ pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, p
 pub struct Happened {
     pub what: str,
     pub node: u32 = 0,
+    /// Where the keyboard is.
+    pub focus: u32 = 0,
     /// What was typed, the key that something was dropped before, an address, the id of a call.
     pub text: str = "",
     pub key: str = "",
@@ -99,7 +101,7 @@ pub struct App {
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
-    focus: str = "",
+    focus: str = "", has_focus: u32 = 0,
     out: Vec<Errand> = [],
 }
 
@@ -147,6 +149,7 @@ priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
 pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.d.turn += 1
     a.d.now = w.now.to_i64()
+    a.has_focus = w.focus
     let typed = w.what == "type"
     match w.what {
         "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "keys" => a.meets(site, w, .Keys),
@@ -247,7 +250,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         a.d.past.push(.Kept { slot: one.0, value: one.1.clone() })
         if a.v.slots.get_view(one.0) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.value.clone() }) }
     }
-    let p = Patch { out: std.bytes.Bytes.new(), made: a.made }
+    let p = Patch { out: std.bytes.Bytes.new(), made: a.made, focus: a.has_focus }
     let made = a.made
     patch(a.drawn, mut a.v.tree, mut p)
     a.made = p.made

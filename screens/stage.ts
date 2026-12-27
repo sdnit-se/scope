@@ -3,7 +3,8 @@ import { chromium, type BrowserContext, type Page } from '../front/node_modules/
 
 export type { Page }
 export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures = `${import.meta.dir}/../.look`
-export const starts = () => chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none'] })
+/** `still` is without the beat of a display, for measuring. */
+export const starts = ({ still = false } = {}) => chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
 
 export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean }

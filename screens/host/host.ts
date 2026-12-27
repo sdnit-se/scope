@@ -36,7 +36,7 @@ const said = (size: number) => {
 }
 const none = new Uint8Array()
 export const tell = (what: Happened, body = none) => {
-  const head = lent(encoder.encode(JSON.stringify({ ...what, now: Date.now() }))), rest = lent(body)
+  const head = lent(encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(body)
   const size = program.screens_happened(app, ...head, ...rest)
   back(head); back(rest)
   does(said(size))
@@ -110,11 +110,18 @@ const shows = (it: HTMLElement) => {
 
 // ── What it is asked to do ──
 
+const asks = (body: string) => fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: document.visibilityState === 'hidden' && body.length < 30_000 })
+  .then(async (answer) => ({ status: answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none }))
+/** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
+declare const FIRST: Record<string, string>
+const opening = FIRST[`/${location.pathname.split('/')[1]}`]
+let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
+
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
-    fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body, keepalive: document.visibilityState === 'hidden' && one.body.length < 30_000 })
-      .then(async (answer) => ({ status: answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none }))
-      .then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
+    const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
+    early = undefined
+    mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
@@ -139,10 +146,17 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
 }
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   const node = near(event.target, what, key)
+  if (node && (what === 'press' || what === 'menu' || what === 'enter')) {
+    // A list hears it for its rows, and is told which of them it was.
+    const row = (event.target as Element).closest<HTMLElement>('[data-key]')
+    if (row && node.contains(row) && row !== node) more = { text: (what === 'enter' ? row.dataset.at : row.dataset.key)! }
+    else if (node.dataset.list !== undefined) return false
+  }
   if (node) tell({ what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
   return !!node
 }
-const typed = (event: Event) => (event.target as HTMLInputElement).value ?? ''
+/** What stands in a field, or which row it is. */
+const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
 addEventListener('pointerdown', () => { down = true }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 addEventListener('pointermove', () => { moved = performance.now() }, { capture: true, passive: true })
@@ -173,6 +187,7 @@ root.addEventListener('keydown', (event) => {
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
   if (key === 'Escape' && document.querySelector(':popover-open')) return
+  if (near(event.target, 'keys', key)?.dataset.list !== undefined && (event.target as Element).matches('input,textarea,select')) return
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   if (hears_it(event, 'keys', { text: typed(event) }, key)) event.preventDefault()
 })
@@ -189,12 +204,14 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 
 // ── Beginning, and beginning again with a new version ──
 
+const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 const words = async (language: string) => (language === 'sv' ? await (await fetch('/words/sv.txt')).text() : '')
 const loaded = async (from: Response | Promise<Response>) => (await WebAssembly.instantiateStreaming(from, {})).instance.exports as unknown as Program
+const first_words = words(spoken)
 const begins = async (next: Program, was?: string) => {
   const language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address: location.pathname + location.search, language, words: await words(language), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
+  const first = JSON.stringify({ address: location.pathname + location.search, language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
   program = next
   program.__wasm_call_ctors?.()
   const head = lent(encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"was":${was}` : ''}}`))

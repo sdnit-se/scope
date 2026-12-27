@@ -65,11 +65,12 @@ priv fn drawn(t: Tree, n: u32) -> str {
 }
 
 /// Lists in lists, with rows in any order, some with another text and other attributes.
+const REUSES: bool = true
 priv fn any_tree(mut dice: u64) -> Tree {
     let t = Tree {}
-    let _ = t.add(Node { id: 1, tag: "" })
+    let _ = t.add(Node { id: 1, own: 1, reuses: REUSES, tag: "" })
     for group in 0..2u64 {
-        let ul = t.add(Node { id: 2 + group, tag: "ul", parent: 0 })
+        let ul = t.add(Node { id: 2 + group, own: 2 + group, reuses: REUSES, tag: "ul", parent: 0 })
         let left: Vec<u64> = [i for i in 0..9u64]
         while !left.is_empty() {
             dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
@@ -80,8 +81,8 @@ priv fn any_tree(mut dice: u64) -> Tree {
             let from = t.attrs.len().to_u32()
             for name in 0..(dice >> 45) % 3 { t.attrs.push(Pair { name: "a${(name + (dice >> 50)) % 4}", value: "${(dice >> 55) % 3}" }) }
             if t.attrs.len().to_u32() == from + 2 && t.attrs[from].name == t.attrs[from + 1].name { t.attrs.truncate(from.to_u64() + 1) }
-            let li = t.add(Node { id: 100 + group * 10 + one, tag: "li", parent: ul, from, to: t.attrs.len().to_u32() })
-            let _ = t.add(Node { id: 200 + group * 10 + one, tag: "#", text: "${(dice >> 57) % 4}", parent: li })
+            let li = t.add(Node { id: 100 + group * 10 + one, own: 100 + group * 10 + one, reuses: REUSES, tag: "li", parent: ul, from, to: t.attrs.len().to_u32() })
+            let _ = t.add(Node { id: 200 + group * 10 + one, own: 200 + group * 10 + one, reuses: REUSES, tag: "#", text: "${(dice >> 57) % 4}", parent: li })
         }
     }
     t
@@ -102,17 +103,18 @@ test "whatever changes, a browser that is told of it shows what was drawn" {
     }
 }
 
-priv fn list_of(ids: Vec<u64>) -> Tree {
+priv fn list_of(ids: Vec<u64>, reuses: bool) -> Tree {
     let t = Tree {}
-    let _ = t.add(Node { id: 1, tag: "" })
-    for id in ids { let _ = t.add(Node { id, tag: "li", text: "$id", parent: 0 }) }
+    let _ = t.add(Node { id: 1, own: 1, reuses: REUSES, tag: "" })
+    for id in ids { let _ = t.add(Node { id, own: id, tag: "li", text: "$id", parent: 0, reuses }) }
     t
 }
-priv fn told_of(from: Vec<u64>, to: Vec<u64>) -> str {
-    let (old, new) = (list_of(from), list_of(to))
+priv fn told_of(from: Vec<u64>, to: Vec<u64>, reuses: bool = false, focus: u32 = 0) -> str {
+    let (old, new) = (list_of(from, reuses), list_of(to, reuses))
     let p = Patch { out: std.bytes.Bytes.new(), made: 0 }
     patch(Tree {}, mut old, mut p)
     p.out.clear()
+    p.focus = focus
     patch(old, mut new, mut p)
     p.out.to_str() ?? ""
 }
@@ -123,4 +125,9 @@ test "nothing that stays is touched" {
     assert told_of([5, 6, 7, 8], [6, 7, 8, 5]) == "4,1,0,0"
     assert told_of([5, 6, 7, 8], [5, 7, 8]) == "5,2"
     assert told_of([5, 7], [5, 6, 7]) == "0,3,\"li\",1,3,\"6\",4,3,0,2"
+}
+
+test "a row among many takes over the element of one that goes, but not where the keyboard is" {
+    assert told_of([5, 6], [5, 7], true) == "1,2,\"7\""
+    assert told_of([5, 6], [5, 7], true, 2).contains("5,2")
 }

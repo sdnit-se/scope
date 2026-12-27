@@ -5,8 +5,12 @@ pub const NONE: u32 = 0xffff_ffff
 
 @derive(std.Json)
 pub struct Node {
-    /// The same thing is the same number from one drawing to the next.
-    pub id: u64,
+    /// The same thing is the same number from one drawing to the next, on the whole page and among those that stand beside it.
+    pub id: u64, pub own: u64 = 0,
+    /// A row among many, which takes over the element of one that goes.
+    pub reuses: bool = false,
+    /// It scrolls, and says how far.
+    pub scrolls: bool = false,
     /// What the browser knows it by.
     pub dom: u32 = 0,
     /// `#` is a text that stands among elements.
@@ -50,7 +54,9 @@ pub fn Tree.attr(t: Tree, at: u32, name: str) -> Option<str> {
 
 /// What the browser is to do, as one flat list in JSON: a number for what, and after it what that takes.
 /// 0 make dom tag, 1 text dom words, 2 attribute dom name value, 3 attribute away dom name, 4 put dom parent before, 5 away dom.
-pub struct Patch { pub out: std.bytes.Bytes, pub made: u32 }
+///
+/// `focus` is where the keyboard is. Nothing that has it is taken over by something else.
+pub struct Patch { pub out: std.bytes.Bytes, pub made: u32, pub focus: u32 = 0, priv held: Vec<u32> = [] }
 
 priv fn Patch.op(mut p: Patch, what: u64, dom: u32) {
     if !p.out.is_empty() { p.out.push_byte(',') }
@@ -78,6 +84,14 @@ pub fn patch(old: Tree, mut new: Tree, mut p: Patch) {
         dressed(mut new, 0, mut p)
         return
     }
+    if p.focus != 0 { for i in 0..old.nodes.len() { if old.nodes[i].dom == p.focus {
+        let at = i.to_u32()
+        while at != NONE {
+            p.held.push(at)
+            at = old.nodes[at].parent
+        }
+        break
+    } } }
     same(old, 0, mut new, 0, mut p)
 }
 
@@ -118,7 +132,7 @@ priv fn same(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
 
 priv fn children(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
     let (a, b) = (old.nodes[o].first, new.nodes[n].first)
-    while a != NONE && b != NONE && old.nodes[a].id == new.nodes[b].id {
+    while a != NONE && b != NONE && old.nodes[a].own == new.nodes[b].own {
         same(old, a, mut new, b, mut p)
         a = old.nodes[a].next
         b = new.nodes[b].next
@@ -133,7 +147,7 @@ priv fn children(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
     let parent = new.nodes[n].dom
     let (were, at): (Vec<u32>, Map<u64, u64>) = ([], Map.new())
     while a != NONE {
-        at.insert(old.nodes[a].id, were.len())
+        at.insert(old.nodes[a].own, were.len())
         were.push(a)
         a = old.nodes[a].next
     }
@@ -141,10 +155,23 @@ priv fn children(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
     let (are, from): (Vec<u32>, Vec<u64>) = ([], [])
     while b != NONE {
         are.push(b)
-        from.push(at.remove(new.nodes[b].id) ?? std.u64.MAX)
+        from.push(at.remove(new.nodes[b].own) ?? std.u64.MAX)
         b = new.nodes[b].next
     }
-    for i in 0..were.len() { if at.contains(old.nodes[were[i]].id) { p.op(5, old.nodes[were[i]].dom) } }
+    let next: u64 = 0
+    for i in 0..were.len() {
+        let one = were[i]
+        if !at.contains(old.nodes[one].own) { continue }
+        if old.nodes[one].reuses && !p.held.contains(one) {
+            while next < are.len() && !(from[next] == std.u64.MAX && new.nodes[are[next]].reuses && new.nodes[are[next]].tag == old.nodes[one].tag) { next += 1 }
+            if next < are.len() {
+                from[next] = i
+                next += 1
+                continue
+            }
+        }
+        p.op(5, old.nodes[one].dom)
+    }
     let stays = in_order(from)
     let before: u32 = 0
     for k in 0..are.len() {

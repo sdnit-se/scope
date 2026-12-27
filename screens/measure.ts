@@ -1,0 +1,106 @@
+#!/usr/bin/env bun
+// How quick the screens are, on a processor slowed to a quarter: `./start company -- screens/measure.ts`, after `screens/make`. Some forty seconds.
+//
+// A press is a real one, sent through Chromium's own input. What is measured is the time from the moment that Chromium gives the event until the frame with what came of it has been drawn:
+// script, style, layout and paint. The display would add up to 16.7 ms of waiting for its next turn, which no page can do anything about, so its beat is off here. The first page is loaded by
+// a new browser with nothing in store, over the line that Chromium's own tools call "Fast 4G": 8.1 Mbit/s and 165 ms there and back.
+import { at, colleague, crowd, ends_by, starts, type Page } from './stage.ts'
+
+const SLOWED = 4, said: string[] = []
+ends_by(110, () => said.join('\n'))
+const middle = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)]!, worst = (all: number[]) => Math.max(...all), late = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length * 0.95)]!
+const line = (what: string, all: number[]) => said.push(`${what.padEnd(62)} middle ${middle(all).toFixed(1).padStart(5)}  95 % ${late(all).toFixed(1).padStart(5)}  worst ${worst(all).toFixed(1).padStart(5)} ms  (${all.length})`)
+
+const slowed = async (page: Page) => {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWED })
+  return cdp
+}
+/** From here on each press, key and move notes how long it was until its frame had been drawn. */
+const watches = (page: Page) => page.evaluate(() => {
+  const all: number[] = ((globalThis as any).took = [])
+  for (const what of ['keydown', 'input', 'click', 'pointermove', 'scroll'])
+    addEventListener(what, (event) => {
+      if (what === 'keydown' && (event as KeyboardEvent).key.length === 1) return // The letter itself is what counts.
+      requestAnimationFrame(() => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => all.push(performance.now() - event.timeStamp); port2.postMessage(0) })
+    }, { capture: true, passive: true })
+})
+/** A press where the middle of it is. Playwright's own looks for what lies under it from within the page, which would be measured too. */
+const press = async (page: Page, on: ReturnType<Page['locator']>) => { const box = (await on.boundingBox())!; await page.waitForTimeout(20); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }
+const taken = (page: Page) => page.evaluate(() => (globalThis as any).took.splice(0) as number[])
+const rests = async (page: Page) => { await page.waitForTimeout(700); await taken(page) }
+
+const browser = await starts({ still: true })
+const first = await colleague(browser)
+await crowd(first); await first.close()
+
+const people = async () => {
+  const page = await (await colleague(browser)).newPage()
+  await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
+  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByLabel('Filter')
+  await field.click(); await rests(page)
+  const typing: number[] = []
+  for (const word of ['andersson', 'network', 'umea lind', 'berg']) {
+    for (const letter of word) { await page.keyboard.press(letter === ' ' ? 'Space' : letter); await page.waitForTimeout(60) }
+    for (let i = 0; i < word.length; i++) { await page.keyboard.press('Backspace'); await page.waitForTimeout(60) }
+    typing.push(...(await taken(page)))
+  }
+  line(`a letter in the filter over ${count} people`, typing)
+  for (let i = 0; i < 12; i++) { await press(page, page.getByRole('button', { name: ['Job title', 'Company', 'Name'][i % 3]!, exact: true })); await page.waitForTimeout(90) }
+  line(`a press on a heading that sorts ${count} people`, await taken(page))
+  await page.locator('[role=row][tabindex="0"]').focus(); await rests(page)
+  for (let i = 0; i < 40; i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(40) }
+  line('an arrow to the next row', (await taken(page)))
+  const box = (await page.locator('[role=grid]').boundingBox())!
+  await page.mouse.move(box.x + 300, box.y + 300); await rests(page)
+  for (let i = 0; i < 40; i++) { await page.mouse.wheel(0, 400); await page.waitForTimeout(40) }
+  line('a turn of the wheel by eleven rows', await taken(page))
+  await page.context().close()
+}
+
+const customers = async () => {
+  const page = await (await colleague(browser)).newPage()
+  await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
+  for (let i = 0; i < 24; i++) { await press(page, page.locator('[role=row] a').nth(1 + (i % 12))); await page.waitForTimeout(110) }
+  line('a press that opens a company', await taken(page))
+  await page.getByRole('textbox', { name: 'Write a note' }).click(); await rests(page)
+  for (const letter of 'they want an offer before friday') { await page.keyboard.press(letter === ' ' ? 'Space' : letter); await page.waitForTimeout(50) }
+  line('a letter in a note', await taken(page))
+  for (let i = 0; i < 10; i++) { await press(page, page.getByRole('button', { name: /^When/ })); await page.waitForTimeout(90); await page.keyboard.press('Escape'); await page.waitForTimeout(90) }
+  line('a press that opens the calendar, and one that closes it', await taken(page))
+  const city = (await page.getByRole('button', { name: 'City' }).boundingBox())!
+  await page.mouse.move(city.x + 20, city.y + 10); await page.mouse.down(); await rests(page)
+  for (let i = 0; i < 50; i++) { await page.mouse.move(city.x + 20 - i * 8, city.y + 10); await page.waitForTimeout(16) }
+  line('a move of a column that is dragged', await taken(page))
+  await page.mouse.up()
+  await page.context().close()
+}
+
+const cold = async () => {
+  const loads: { page: number; seen: number; bytes: number; parts: string }[] = []
+  for (let n = 0; n < 5; n++) {
+    const mine = await colleague(browser), page = await mine.newPage(), cdp = await slowed(page)
+    const sizes = new Map<string, number>(), names = new Map<string, string>()
+    await cdp.send('Network.enable')
+    cdp.on('Network.responseReceived', ({ requestId, response }: any) => names.set(requestId, new URL(response.url).pathname))
+    cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }: any) => sizes.set(names.get(requestId) ?? requestId, (sizes.get(names.get(requestId) ?? requestId) ?? 0) + encodedDataLength))
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, downloadThroughput: (9e6 / 8) * 0.9, uploadThroughput: (1.5e6 / 8) * 0.9, latency: 165 })
+    // When the names of the first companies have been drawn.
+    await page.addInitScript(() => { const looks = () => { if (document.querySelector('[role=row] a')) requestAnimationFrame(() => { (globalThis as any).seen = performance.now() }); else requestAnimationFrame(looks) }; requestAnimationFrame(looks) })
+    await page.goto(`${at}/customers`)
+    await page.waitForFunction(() => (globalThis as any).seen, undefined, { timeout: 15_000 })
+    await page.waitForTimeout(600)
+    const [seen, paint] = await page.evaluate(() => [(globalThis as any).seen as number, performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0])
+    loads.push({ seen: seen!, page: paint!, bytes: [...sizes.values()].reduce((a, b) => a + b, 0), parts: [...sizes].map(([name, size]) => `${name} ${(size / 1000).toFixed(1)}`).join(', ') })
+    await mine.close()
+  }
+  line('the first page, cold, until something can be read', loads.map((one) => one.page))
+  line('the first page, cold, until the companies can be read', loads.map((one) => one.seen))
+  said.push(`over the line in all: ${(worst(loads.map((one) => one.bytes)) / 1000).toFixed(1)} KB   ${loads[0]!.parts}`)
+}
+
+// One after the other, so that none of them slows another.
+for (const one of [people, customers, cold]) await one().catch((e) => said.push(`${one.name}: ${(e as Error).message}`))
+await browser.close()
+console.log(said.join('\n'))
+process.exit(0)

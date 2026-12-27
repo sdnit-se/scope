@@ -4,7 +4,7 @@
 import { watch } from 'node:fs'
 
 const here = import.meta.dir, server = process.env.SCOPE_SERVER!, still = process.argv.includes('still'), listeners = new Set<(what: string) => void>()
-const kinds: Record<string, string> = { wasm: 'application/wasm', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2' }
+const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2' }
 
 const makes = async () => {
   const began = performance.now(), it = Bun.spawn([`${here}/make`, 'quick'], { stdout: 'pipe', stderr: 'pipe' })

@@ -42,7 +42,7 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
         part.beside(mut v) { v =>
             part.pane(mut v, t"Customers", s.shown.rows.len(), at.words, web.say(CustomersSaid.Filter(web.TYPED))) { v =>
                 if s.companies.waits { part.empty(mut v, if s.companies.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.companies.sorry.clone() } }) }
-                part.table(mut v, s.list(at), { i => s.row(at, i) }, { i => does(s.companies.rows[s.shown.rows[i]]) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], s.row(at, i).1, key) }
+                part.table(mut v, s.list(at), { i => "${s.companies.rows[s.shown.rows[i]].id}" }, { i => does(s.companies.rows[s.shown.rows[i]]) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], key) }
             }
             if s.open(at) is .Some(c) { opened(mut v, s, at, c) }
         }
@@ -50,17 +50,14 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
 }
 
 fn Customers.open(s: Customers, at: CustomersAt) -> Option<view Company> { s.companies.by(scope.Id.parse(at.open) catch { _ => return .None }) }
-fn Customers.row(s: Customers, at: CustomersAt, i: u64) -> (str, str) {
-    let id = "${s.companies.rows[s.shown.rows[i]].id}"
-    (id.clone(), web.to("customers", CustomersAt { open: id, ..at.clone() }))
-}
 fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
     let chosen: Option<u64> = .None
     if s.open(at) is .Some(c) { for i in 0..s.shown.rows.len() { if s.companies.rows[s.shown.rows[i]].id == c.id { chosen = .Some(i) } } }
     part.Table {
         name: "customers", label: t"Customers", count: s.shown.rows.len(), chosen, sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
+        leads: web.to("customers", CustomersAt { open: web.TYPED, ..at.clone() }), menu: true,
         columns: [
-            part.Column { key: "name", words: t"Name", px: 240 }, part.Column { key: "customer", words: t"Relation", px: 150 }, part.Column { key: "owner", words: t"Owner", px: 170 },
+            part.Column { key: "name", words: t"Name", px: 240, leads: true }, part.Column { key: "customer", words: t"Relation", px: 150 }, part.Column { key: "owner", words: t"Owner", px: 170 },
             part.Column { key: "city", words: t"City", px: 120 }, part.Column { key: "latest", words: t"Latest activity", px: 130 },
         ],
     }
@@ -72,11 +69,11 @@ fn does(c: Company) -> Vec<part.Item> { [part.Item { words: t"Throw away", bad: 
 fn value_of(c: Company, field: str) -> str {
     match field { "customer" => web.or_empty(c.customer), "owner" => web.name_of(c.owner), "city" => web.or_empty(c.city), "latest" => web.or_empty(c.latest), _ => web.or_empty(c.name) }
 }
-fn cell(mut v: web.View, c: Company, to: str, key: str) {
+fn cell(mut v: web.View, c: Company, key: str) {
     match key {
         "customer" => relation(mut v, c.customer), "owner" => { if c.owner is .Some(o) { part.person(mut v, o.name ?? "") } },
         "latest" => { if web.moment(c.latest ?? "") is .Some(when) { v.say(t"$when") } },
-        "name" => part.row_link(mut v, to, c.name ?? ""), _ => v.text(value_of(c, key)),
+        _ => v.text(value_of(c, key)),
     }
 }
 fn relation(mut v: web.View, is: Option<str>) {

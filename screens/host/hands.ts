@@ -12,6 +12,8 @@ const riders = (list: HTMLElement, name: string, key: string) => list.querySelec
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
   let held: Held | undefined, widens: { node: HTMLElement; list: HTMLElement; key: string; x: number; from: number; now: number } | undefined
   let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
+  // How each of a list is moved while one of them is dragged.
+  const sheet = document.head.appendChild(document.createElement('style'))
   const lets_go = () => { clearTimeout(down?.timer); down = undefined }
 
   // Those of a list as they stand, along the way that they go.
@@ -24,6 +26,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     const { name, key, list } = named(node, 'drag'), { across, all } = placed(list, name)
     held = { node, list, name, key, across, x, y, all, at: all.findIndex((one) => one.key === key), before: undefined }
     for (const one of riders(list, name, key)) one.dataset.lifted = ''
+    sheet.textContent = all.map((one) => `[data-list="${CSS.escape(name)}"] [data-rides="${CSS.escape(`${name} ${one.key}`)}"]{translate:var(--by-${safe(one.key)},0)}`).join('')
     list.dataset.parting = ''
   }
   const follows = (x: number, y: number) => {
@@ -43,7 +46,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (held) {
       const { list, all, node, name, key, before } = held
       for (const one of riders(list, name, key)) delete one.dataset.lifted
-      delete list.dataset.parting
+      delete list.dataset.parting; sheet.textContent = ''
       for (const one of all) list.style.removeProperty(`--by-${safe(one.key)}`)
       held = undefined; dropped = performance.now()
       if (drops && before !== undefined) tell({ what: 'drop', node: number(node), text: before })

@@ -40,8 +40,9 @@ pub enum Set {
     Scroll,
     /// The columns of a `.Grid`, and how wide all of them are at least.
     Tracks(Vec<Track>), Least(u64),
-    /// The row with this number among `v.many`.
-    At(u64),
+    /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
+    /// the keyboard coming to it the number.
+    At(u64, str),
     /// The keyboard goes there when it comes, and all its text is marked.
     First,
 }
@@ -111,7 +112,7 @@ pub fn View.begin(mut v: View) {
     v.counts.clear()
     v.turn += 1
     v.hole = NONE
-    v.at = v.tree.add(Node { id: 1, tag: "" })
+    v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
 }
 
 /// Has a style sheet with this look in it, once.
@@ -162,32 +163,37 @@ pub fn View.text(mut v: View, text: str) {
     let at = v.at
     if v.tree.nodes[at].first == NONE && v.tree.nodes[at].text.is_empty() { v.tree.nodes[at].text = text.clone(); return }
     v.alone()
-    let id = v.numbered("#", "")
-    let _ = v.tree.add(Node { id, tag: "#", text: text.clone(), parent: at })
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[at].id, own), own, tag: "#", text: text.clone(), parent: at })
 }
 
 /// A text that stood alone gets something beside it, and so becomes a node of its own.
 priv fn View.alone(mut v: View) {
     if v.tree.nodes[v.at].text.is_empty() || v.tree.nodes[v.at].first != NONE { return }
     let text = std.mem.take(mut v.tree.nodes[v.at].text)
-    let id = v.numbered("#", "")
-    let _ = v.tree.add(Node { id, tag: "#", text, parent: v.at })
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: "#", text, parent: v.at })
 }
 
 priv fn View.numbered(mut v: View, tag: str, look: str) -> u64 {
     let sort = mixed(mixed(3, tag), look) | 1
     let nth = v.count(sort)
-    mixed(v.tree.nodes[v.at].id ^ sort, "").wrapping_add(nth.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    both(sort, nth)
+}
+@overflow(wrap)
+priv fn both(a: u64, b: u64) -> u64 {
+    let h = (a ^ (b * 0x9e37_79b9_7f4a_7c15)) * 0xff51_afd7_ed55_8ccd
+    h ^ (h >> 32)
 }
 
 priv fn View.opened(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> u32 {
     v.alone()
     v.dressed(look)
     let (key, name): (str, str) = ("", "")
-    for one in set { match one { .Key(k) => key = k.clone(), .Name(n) => name = n.clone(), _ => () } }
-    let id = if key.is_empty() { v.numbered(tag, look.name) } else { mixed(mixed(v.tree.nodes[v.at].id, tag), key) }
+    for one in set { match one { .Key(k) | .At(_, k) => key = k.clone(), .Name(n) => name = n.clone(), _ => () } }
+    let own = if key.is_empty() { v.numbered(tag, look.name) } else { mixed(mixed(11, tag), key) }
     let from = v.tree.attrs.len().to_u32()
-    let node = v.tree.add(Node { id, tag: tag.clone(), name: move name, parent: v.at, from, to: from })
+    let node = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: tag.clone(), name: move name, parent: v.at, from, to: from })
     if !look.name.is_empty() { v.attr("class", look.name) }
     let (is, hears, style): (str, str, str) = ("", "", "")
     for one in move set { v.put(node, one, mut is, mut hears, mut style) }
@@ -237,7 +243,6 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .List(name) => v.attr("data-list", name),
         .Rides { list, key } => {
             v.attr("data-rides", "$list $key")
-            style.push("translate:var(--by-${safe(key)},0);")
         },
         .Drag { list, key, called, drop } => {
             v.attr("data-drag", "$list $key")
@@ -253,6 +258,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         },
         .Scroll => {
             v.attr("tabindex", "-1")
+            v.tree.nodes[node].scrolls = true
             v.hears(node, .Scroll, nothing(), mut hears, "scroll")
         },
         .Tracks(tracks) => {
@@ -266,7 +272,12 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             style.push(";")
         },
         .Least(px) => style.push("min-width:${px}px;"),
-        .At(i) => style.push("position:absolute;inset:${i * v.row}px 0 auto;height:${v.row}px;"),
+        .At(i, key) => {
+            style.push("top:${i * v.row}px")
+            v.attr("data-at", "$i")
+            v.attr("data-key", key)
+            v.tree.nodes[node].reuses = true
+        },
         .First => { if !v.still { v.attr("autofocus", "") } },
     }
 }
@@ -282,7 +293,7 @@ priv fn safe(key: str) -> str {
 pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
     let sort = mixed(5, name) | 1
     let nth = v.count(sort)
-    v.slot(mixed(v.tree.nodes[v.at].id ^ sort, "$nth"), "", first)
+    v.slot(both(v.tree.nodes[v.at].id, both(sort, nth)), "", first)
 }
 
 /// One that stays in this browser, and is the same wherever it is asked for by this name.
@@ -334,10 +345,11 @@ priv fn View.seen(mut v: View, count: u64, also: Option<u64>) -> Vec<u64> {
 }
 const MANY: Look = look("many", [.Holds])
 
-/// Where what is being drawn has been scrolled to. The browser says so by the element, and it is kept by the same number here.
+/// How far that has been scrolled which is being drawn, or what it stands in.
 priv fn View.scrolled(mut v: View) -> Scrolled {
-    let slot = scroll_slot(v.tree.nodes[v.at].id)
-    v.slot(slot, "", Scrolled {}).now
+    let at = v.at
+    while !v.tree.nodes[at].scrolls && v.tree.nodes[at].parent != NONE { at = v.tree.nodes[at].parent }
+    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled {}).now
 }
 pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
 
