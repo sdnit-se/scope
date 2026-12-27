@@ -31,10 +31,12 @@ pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out:
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
+/// Where these open there is no place to write a note.
+const UNWRITTEN: Vec<str> = ["mailing", "draft", "list"]
 /// In the order in which they stand in a menu.
 pub fn deeds() -> Vec<Deed> {
     [
-        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) } } },
+        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on => if on.many() || UNWRITTEN.contains(k.name) { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) } } },
         Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
             if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }

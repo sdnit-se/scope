@@ -85,6 +85,9 @@ await Promise.all(mailings.map(async (mailing, i) => {
   kept.run('UPDATE mailing_all SET goes_at = ? WHERE id = (SELECT id FROM record WHERE uid = ?)', [ago(went[i]![1]).replace('Z', '000Z'), mailing])
   kept.run('UPDATE mailing_result SET delivered = ?, bounced = ?, complained = ?, "left" = ?, measured = ?, opened = ?, clicked = ?, links = ? WHERE id = (SELECT id FROM record WHERE uid = ?)', [all - bounced, bounced, i === 1 ? 1 : 0, i % 4, measured, Math.round(measured * 0.7), clicked, JSON.stringify([{ link: 'https://example.com/ten', people: clicked }]), mailing])
 }))
+// The first of them is from the program before Scope, which kept what somebody had written and not what anybody got.
+const tree = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: went[0]![2] }] }, { type: 'paragraph', content: [{ type: 'text', text: 'All of it is in ' }, { type: 'text', text: 'our notes', marks: [{ type: 'link', attrs: { href: 'https://example.com/ten' } }] }, { type: 'text', text: '.' }] }] }
+kept.run('UPDATE mailing_all SET content = ?, draft = NULL WHERE id = (SELECT id FROM record WHERE uid = ?)', [JSON.stringify({ body: JSON.stringify(tree) }), mailings[0]!])
 await goes(planned.key, new Date(Date.now() + 6 * 86_400_000).toISOString())
 kept.close()
 console.log(`${gone.length} went, one is planned, and ${written.length} are being written`)
