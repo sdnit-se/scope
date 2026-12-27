@@ -20,3 +20,17 @@ test "a time, a number and a sum are understood, and what could be two things is
     for said in ["1.250", "1,250", "", "x", "1..2", "12 kr"] { assert number_said(said) is .None }
     assert sum_said("12 500 kr", "EUR") == .Some(("12500", "SEK")) && sum_said("€40", "SEK") == .Some(("40", "EUR")) && sum_said("40", "NOK") == .Some(("40", "NOK")) && sum_said("40 kronor", "SEK") is .None
 }
+
+test "the word month never picks Monday" {
+    let today = std.time.parse_date("2026-12-27")?
+    assert day_said("month", today).is_none() && day_said("monkey", today).is_none() && day_said("8 marchers", today).is_none()
+    assert day_said("Monday", today) == day_said("mon", today) && day_said("8 januari", today) == day_said("8 jan", today)
+}
+
+test "at least three letters of a day or month in either language are enough" {
+    let today = std.time.parse_date("2026-12-27")?
+    for (a, b) in [("8 febr", "8 February"), ("9 janu", "9 januari"), ("mond", "måndag"), ("månd", "mon")] {
+        assert day_said(a, today).is_some() && day_said(a, today) == day_said(b, today)
+    }
+    for bad in ["må", "mo", "month", "monkey", "8 febrary"] { assert day_said(bad, today).is_none() }
+}
