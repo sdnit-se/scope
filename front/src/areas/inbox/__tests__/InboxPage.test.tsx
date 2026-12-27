@@ -90,6 +90,24 @@ afterAll(() =>
   }),
 );
 
+it('opens an assigned conversation in the shared inbox', async () => {
+  items = [
+    task('Friday', {
+      what: 'thread:abc',
+      kind: 'thread',
+      id: 'abc',
+      state: 'needs_reply',
+    }),
+  ];
+  const user = show();
+  await user.click(await button(/Friday/));
+  expect(await screen.findByText('Needs reply')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open conversation' })).toHaveAttribute(
+    'href',
+    '/mailbox/abc',
+  );
+});
+
 it('marks what is opened as read, once, and what was read is left alone', async () => {
   const user = show();
   await user.click(await button(/Call/));
