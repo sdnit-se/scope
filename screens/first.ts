@@ -23,8 +23,8 @@ for (const area of new Set(Object.values(areas))) {
   const { instance } = await WebAssembly.instantiate(await Bun.file(`${import.meta.dir}/dist/${area}.wasm`).arrayBuffer(), {})
   const it = instance.exports as any, text = new TextEncoder()
   it.__wasm_call_ctors?.()
-  const drawn = (address: string, narrow = false) => {
-    const head = text.encode(JSON.stringify({ address, narrow })), at = it.blood_alloc(head.length, 16) >>> 0
+  const drawn = (address: string, wide = 1440) => {
+    const head = text.encode(JSON.stringify({ address, wide })), at = it.blood_alloc(head.length, 16) >>> 0
     new Uint8Array(it.memory.buffer, at, head.length).set(head)
     const app = it.screens_begin(at, head.length, 0), size = it.screens_said(app, 0, 0), out = it.blood_alloc(size, 16) >>> 0
     it.screens_said(app, out, size)
@@ -32,7 +32,7 @@ for (const area of new Set(Object.values(areas))) {
   }
   for (const address of Object.keys(areas).filter((name) => areas[name] === area && name !== '/*')) {
     const opening = drawn(address)
-    if (address === home) for (const page of [opening.page, drawn(address, true).page]) {
+    if (address === home) for (const page of [opening.page, drawn(address, 950).page, drawn(address, 390).page]) {
       for (const [i, key] of page.entries()) {
         const value = page[i + 1]
         if (key === 'href' && typeof value === 'string' && value.startsWith('#')) firstSigns.add(value.slice(1))
