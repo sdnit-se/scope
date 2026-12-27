@@ -11,6 +11,7 @@ struct Conversation {
 @derive(std.Json, web.Row)
 struct Message {
     id: scope.Id, thread: web.Link, at: str, direction: str, sender: Option<str>, sender_name: Option<str>,
+    subject: Option<str>, automatic: bool = false, answer_to: Option<str>,
     body: Option<str>, quoted: Option<str>, others: Option<Vec<scope.mail.Person>>, reply: Option<web.Link>,
 }
 @derive(std.Json, web.Row)
@@ -320,6 +321,17 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             if m.thread.id != id || m.reply.is_some() { continue }
             let from = m.sender_name ?? m.sender ?? ""
             v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
+                if m.automatic {
+                    let open = v.own("automatic", false)
+                    let label = v.tongue.says(t"Automatic answer")
+                    let subject = m.subject ?? from
+                    v.el("button", part.BUTTON, [.Is("bare"), .Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
+                        part.sign(mut v, if open.now { .Down } else { .Right })
+                        part.named(mut v, if open.now || subject.is_empty() { label.clone() } else { "$label · $subject" })
+                    }
+                    if !open.now { return }
+                    if !subject.is_empty() { v.el("span", part.PROSE, []) { v => v.text(subject.clone()) } }
+                }
                 part.bar(mut v) { v =>
                     part.contact(mut v, from)
                     if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
@@ -466,7 +478,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, draft: web.Own<str
     let others: Vec<str> = []
     for n in 0..messages.len() {
         let m = messages.row(n)
-        if m.direction != "received" || m.thread.id != c.id { continue }
+        if m.direction != "received" || m.thread.id != c.id || m.automatic || m.reply.is_some() || m.answer_to.is_none() { continue }
         for person in m.others ?? [] { others.push(person.address.clone()) }
         break
     }

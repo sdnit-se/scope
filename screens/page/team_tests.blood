@@ -447,3 +447,23 @@ test "a held addition to an earlier answer stays editable even after Done" {
         assert look.preview && look.steps[0].input.contains("\"once_more\":true") && !look.expect.is_some()
     }
 }
+
+test "an automatic answer folds and Reply all still uses the customer's message" {
+    let p = team_trial()
+    let notice = "{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"daemon@example.test\",\"answer_to\":\"daemon@example.test\",\"subject\":\"Delivery notice\",\"automatic\":true,\"at\":\"2026-12-27T09:05:00Z\",\"body\":\"Delivery is delayed\",\"direction\":\"received\",\"others\":[{\"name\":\"Bot\",\"address\":\"bot@example.test\"}]}"
+    let letter = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}]}"
+    p.becomes("message", "[$notice,$letter]")
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    assert p.shows("What about weekends?") && p.shows("Delivery notice") && !p.shows("Delivery is delayed")
+    p.press("Automatic answer · Delivery notice")
+    assert p.shows("Delivery is delayed")
+    p.press("Reply all")
+    p.types("Write a reply", "Yes")
+    p.press("Review reply")
+    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let reply = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
+    assert call.preview && reply.also.len() == 1 && reply.also[0] == "dee@example.test"
+    provide { std.sys.Host } { p.with_server()? }
+}
