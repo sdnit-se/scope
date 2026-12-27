@@ -122,6 +122,17 @@ const clocks = async () => {
   }))
 }
 
+const finding = async (page: Page, selector: string, name: string) => {
+  const list = await page.waitForSelector(selector), find = page.getByRole('textbox', { name, exact: true })
+  const before = await list.evaluate((node) => { node.scrollTop = 320; return node.scrollTop })
+  await painted(page)
+  await find.fill('a'); await page.waitForURL(/words=a/); await painted(page)
+  is(`${name} begins with the first hit in the same list`, await list.evaluate((node) => node.isConnected && node.scrollTop === 0 && node.scrollHeight > node.clientHeight))
+  await find.fill('no such task'); await page.waitForURL(/words=no/)
+  await find.clear(); await painted(page)
+  is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
+}
+
 const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
@@ -154,10 +165,8 @@ const today = async () => {
   })
   await tells(page, 'finding something in Today', async () => {
     await page.goto(at + '/today')
-    const list = await page.waitForSelector('.today-waiting'), find = page.getByRole('textbox', { name: 'Find', exact: true })
-    await find.fill('no such task'); await page.waitForURL(/words=no/)
-    await find.clear(); await page.waitForSelector('.today-row')
-    is('finding and clearing leave the same list in place', await list.evaluate((node) => node.isConnected))
+    await page.waitForSelector('.today-row')
+    await finding(page, '.today-waiting', 'Find')
   })
   await close(page.context())
 }
@@ -247,6 +256,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
+  await tells(page, 'finding a customer', () => finding(page, '[role=grid]', 'Filter'))
   await tells(page, 'an agent', async () => {
     await page.evaluate(() => { (globalThis as any).scope.say({ Filter: { words: 'granlunda' } }) })
     is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?view=all&words=granlunda')

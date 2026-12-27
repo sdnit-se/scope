@@ -274,16 +274,14 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
     for node in a.drawn.nodes {
         if node.dom != w.node { continue }
         let slot = scroll_slot(node.id)
-        let was = Scrolled { top: a.top_of(node.id), high: if a.v.slots.get_view(slot) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).high } else { a.v.high } }
-        let now = Scrolled { top: w.top, high: w.high }
+        let was = if a.v.slots.get_view(slot) is .Some(s) { std.json.decode<Scrolled>(s.value) ?? Scrolled {} } else { Scrolled { high: a.v.high } }
+        let now = Scrolled { top: w.top, high: w.high, ..was.clone() }
         a.v.slots.insert(slot, Slot { value: std.json.encode(now), turn: a.v.turn, stays: true })
         let spare = std.mem.replace(mut a.v.spare, SCROLLS)
         return spare != SCROLLS || seen_rows(was, std.u32.MAX.to_u64(), a.v.row, SCROLLS) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row, SCROLLS)
     }
     false
 }
-
-priv fn App.top_of(a: App, id: u64) -> f64 { if a.v.slots.get_view(scroll_slot(id)) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).top } else { 0.0 } }
 
 priv fn App.steps(mut a: App, site: Site, act: Act) {
     for step in act.steps {
@@ -449,11 +447,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let made = a.made
     patch(a.drawn, mut a.v.tree, mut p)
     a.made = p.made
-    // Where a list stood when somebody was here before.
-    for node in a.v.tree.nodes {
-        if node.dom <= made { continue }
-        let top = a.top_of(node.id)
-        if top > 0.0 { a.out.push(.Scroll { node: node.dom, top }) }
+    // A list can stay in place while the search in it changes.
+    for (node, place, changed) in std.mem.take(mut a.v.scrolls) {
+        let dom = a.v.tree.nodes[node].dom
+        if changed || dom > made && place.top > 0.0 { a.out.push(.Scroll { node: dom, top: place.top }) }
     }
     if a.returns != 0 || a.again != 0 {
         for node in a.v.tree.nodes {
