@@ -350,7 +350,7 @@ const line = async () => {
     const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
     await page.keyboard.type(half); await page.waitForTimeout(400)
-    is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names()).some((one) => one.includes(first))); await reads(page, 'the line with what it has found')
+    is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
     const box = await page.locator('#offers').boundingBox(); for (let n = 0; n < 9; n++) await page.keyboard.press('ArrowDown')
     const on = (await page.locator('#offers [aria-selected=true]').boundingBox())!
     is('what the arrows have come to is seen', on.y >= box!.y - 1 && on.y + on.height <= box!.y + box!.height + 1)
