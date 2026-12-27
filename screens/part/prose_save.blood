@@ -14,13 +14,16 @@ pub struct Saving {
     wants: bool = false, waits: bool = false,
     /// This window keeps what is not saved in the browser, and what the browser had last.
     holds: bool = false, seal: u64 = 0,
+    /// What another window kept last, and whether this one has kept something since.
+    others: u64 = 0, wrote: bool = false,
     pub sorry: str = "",
     /// Something has been saved since it was opened.
     pub has_saved: bool = false,
 }
-/// What the browser keeps of a text that is not saved: that, what it was begun from, and where whoever writes is in it, since they go on there in another window.
+/// What the browser keeps of a text that is not saved: that, what it was begun from, and where whoever writes is in it, since they go on there in another window. It was written `on` what
+/// another window had kept until then.
 @derive(std.Json)
-struct Unsaved { from: Kept, lines: Vec<Line>, marked: Marked = Marked {} }
+struct Unsaved { from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, on: u64 = 0 }
 
 impl web.On<Did> for Saving {
     fn on(mut s: Self, what: Did) {
@@ -39,17 +42,26 @@ impl web.On<Did> for Saving {
 
 /// `there` is what the server has, and `kept` what this browser has kept, if something was not saved when it was closed.
 pub fn saving(there: Kept, kept: str) -> Saving {
-    if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && !it.lines.is_empty() { let w = writing(it.lines); if it.marked.to.line != 0 { w.marked = it.marked }; return Saving { w, from: it.from, saved: std.u64.MAX, wants: true, holds: true, seal: seal_of(kept) } }
+    if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && !it.lines.is_empty() { let w = writing(it.lines); if it.marked.to.line != 0 { w.marked = it.marked }; return Saving { w, from: it.from, saved: std.u64.MAX, wants: true, holds: true, seal: seal_of(kept), others: seal_of(kept) } }
     Saving { w: writing(read(there).lines), from: there.clone(), seal: seal_of("") }
 }
 pub fn Saving.is_unsaved(s: Saving) -> bool { s.w.edits != s.saved || s.sent.is_some() }
 
 /// Another window of this browser has kept something else. What it has is seen here at once, and it is that one's to save.
 pub fn Saving.sees(mut s: Saving, kept: str) -> bool {
-    if s.seal == seal_of(kept) { return false }
+    let was = s.seal
+    if seal_of(kept) == was || seal_of(kept) == s.others { return false }
     s.seal = seal_of(kept)
     let .Some(it) = (try std.json.decode<Unsaved>(kept)).ok() else { return false }
-    if s.w.edits != s.saved { s.w.takes(merged(read(it.from).lines, s.w.lines, it.lines)); return true }
+    let (follows, mine) = (!s.wrote || it.on == was, s.w.lines.clone())
+    s.others = s.seal
+    s.wrote = false
+    if !follows {
+        // Both wrote before either had heard of the other. This window keeps what it has made of that once somebody writes more, or the two would answer each other for ever.
+        s.w.takes(merged(read(it.from).lines, mine, it.lines))
+        s.seal = seal_of(s.unsaved())
+        return true
+    }
     s.w.takes(it.lines)
     s.w.marked = it.marked
     s.from = it.from
@@ -57,6 +69,7 @@ pub fn Saving.sees(mut s: Saving, kept: str) -> bool {
     s.holds = false
     true
 }
+fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, on: s.others }) }
 /// The server has this now. Gives whether anything of this has become another by it.
 pub fn Saving.hears(mut s: Saving, there: Kept) -> bool {
     if there == s.from { return false }
@@ -87,9 +100,10 @@ pub fn Saving.goes(mut s: Saving) -> Option<(Kept, Kept)> {
 /// What this browser is to keep from now on, when that is something else.
 pub fn Saving.keeps(mut s: Saving) -> Option<str> {
     if !s.is_unsaved() && !s.holds { return .None }
-    let now = if s.is_unsaved() { std.json.encode(Unsaved { from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked }) } else { "" }
+    let now = if s.is_unsaved() { s.unsaved() } else { "" }
     s.holds = s.is_unsaved()
     if seal_of(now) == s.seal { return .None }
     s.seal = seal_of(now)
+    s.wrote = true
     .Some(now)
 }

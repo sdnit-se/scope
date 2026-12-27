@@ -93,13 +93,33 @@ test "another window of the same browser shows what is written here at once, and
     other.happens(web.Happened { what: "kept", key: "text note $K", text: p.kept.lookup("text note $K") ?? "" })
     assert other.holds("Text") == "ab"
     assert saves(other) == 0
-    // It writes on there, and then it is that one's to save, with all of it.
+    // It writes on there, letter by letter, and this one follows. Then it is that one's to save, with all of it.
     other.writes("Text", "c")
     other.rests("Text")
     assert last_saved(other).contains("\"body\":\"abc\"") && last_saved(other).contains("\"from\":{\"body\":\"a\"")
     // This one has saved, and the other keeps what it shows until the server says the same.
     p.happens(web.Happened { what: "kept", key: "text note $K", text: "\"\"" })
     assert p.holds("Text") == "ab"
+}
+
+/// What one window has kept comes to another.
+fn hears_of(mut to: web.Trial, from: web.Trial) { to.happens(web.Happened { what: "kept", key: "text note $K", text: from.kept.lookup("text note $K") ?? "" }) }
+test "two windows that write by turns follow each other at every letter, and when both wrote before they had heard, both stand there once" {
+    let (a, b) = (a_text("one"), a_text("one"))
+    a.writes("Text", "!")
+    hears_of(mut b, a)
+    for letter in ["x", "y", " ", "z"] { b.writes("Text", letter); hears_of(mut a, b) }
+    std.test.assert_eq_str("this one follows", a.holds("Text"), "one!xy z")
+    std.test.assert_eq_str("and that one has it", b.holds("Text"), "one!xy z")
+    for letter in ["?", "2"] { a.writes("Text", letter); hears_of(mut b, a) }
+    std.test.assert_eq_str("and the other way round", "${a.holds("Text")}|${b.holds("Text")}", "one!xy z?2|one!xy z?2")
+    // Neither has heard of the other yet.
+    a.writes("Text", "A")
+    b.writes("Text", "B")
+    hears_of(mut a, b)
+    hears_of(mut b, a)
+    for _n in 0..4 { hears_of(mut a, b); hears_of(mut b, a) }
+    for now in [a.holds("Text"), b.holds("Text")] { std.test.assert_msg(now.contains("A") && now.contains("B") && now.len() < 40, now) }
 }
 
 test "what the server refuses is said, stays in this browser and goes again with the next letter" {
