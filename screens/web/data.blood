@@ -165,16 +165,17 @@ fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool
     let .Some(k) = known.get_view(ask) else { return (true, .None) }
     (k.old || k.flies, if k.version == 0 { .None } else { (try std.json.decode<T>(k.text)).ok() })
 }
-/// What an operation that only looks has answered, as a page keeps it in its state: read once for each answer, and gone at once when the question is about another thing.
-pub struct Answer<T> {
+/// What an operation that only looks has answered, as a page keeps it in its state: read once for each answer, standing while a newer one is on its way, and gone at once when the question is
+/// another. A figure that would be wrong meanwhile asks with `v.answer`.
+pub struct Learnt<T> {
     pub now: Option<T>,
     /// Why there is none, once that is known.
     pub sorry: str,
     priv ask: str, priv version: u64,
 }
-pub fn Answer.none<T>() -> Answer<T> { Answer { now: .None, sorry: "", ask: "", version: 0 } }
+pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
 /// It is not kept with the state, since the answers themselves are.
-impl<T> std.Json for Answer<T> {
+impl<T> std.Json for Learnt<T> {
     fn to_json(x: Self, mut out: [u8], mut at: u64) {
         let _ = x
         std.Json.to_json(false, mut out, mut at)
@@ -182,12 +183,12 @@ impl<T> std.Json for Answer<T> {
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Answer.none()
+        Learnt.none()
     }
-    fn absent() -> Self fails { std.json.Bad } { Answer.none() }
+    fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 /// Asks an operation, and puts what it answers there when it comes.
-pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Answer<T>, name: str, input: I) {
+pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) {
     let ask = step(name, input)
     if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
     uses(mut d.known, ask, d.turn)
