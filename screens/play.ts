@@ -387,6 +387,27 @@ const line = async () => {
   await held.context().close()
 }
 
+/** Thrown away, put back, and erased for good, of a customer made for it. */
+const trash = async () => {
+  const page = await opens('/customers?view=all'), name = `Slängd ${Date.now()}`, row = page.locator('[role=row][tabindex]', { hasText: name })
+  const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
+  await tells(page, 'the trash', async () => {
+    await page.evaluate((name) => (globalThis as any).scope.does({ Make: { kind: 'company', name } }), name); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.getByText(`${name} is there now.`).or(page.getByText('is there now.')).first().waitFor()
+    await page.goto(`${at}/customers?view=all`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
+    await page.goto(`${at}/trash`); await page.getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
+    await page.getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
+    await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
+    await page.goto(`${at}/customers?view=all`); await row.waitFor(); is('and is back in its list once it is restored', true)
+    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes`); await does('Erase for good')
+    const sure = page.getByRole('dialog', { name: 'Erase for good' }); await sure.waitFor(); await reads(page, 'the question before something is erased')
+    is('it is asked by name, with the keyboard on what does nothing', (await sure.innerText()).includes(name) && (await page.evaluate(() => document.activeElement?.textContent)) === 'Cancel')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
+    await does('Erase for good'); await sure.getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Erased for good.').waitFor()
+    is('no way back is offered', !(await page.getByRole('button', { name: 'Undo' }).count())); await page.reload(); await page.waitForTimeout(500); is('and it is gone', await row.count() === 0)
+  })
+  await page.context().close()
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -836,7 +857,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, twice, desk, lists, line, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, twice, desk, lists, line, trash, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
