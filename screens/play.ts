@@ -560,7 +560,7 @@ const fallen = async () => {
   await tells(page, 'a trap at a change of area', async () => {
     await page.locator('[role=row] a').first().click(); await text.fill('Half written')
     const here = page.url()
-    await ruins('begin'); await parts.click(); await page.waitForSelector('h2')
+    await ruins('begin'); await parts.click(); await page.waitForURL((to) => to.pathname.endsWith('/parts')) // The list has headings too, so those say nothing.
     is('an area that falls as it begins is begun again', fell === 1 && page.url().endsWith('/parts'))
     await page.goBack(); await text.waitFor()
     is('and what was half written is there', (await text.inputValue()) === 'Half written' && page.url() === here)
