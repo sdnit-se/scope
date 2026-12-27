@@ -93,6 +93,8 @@ const does = (text: string, anew?: () => void) => { changing = true; try { anew?
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
+  // What the arrows have come to in a list whose field keeps the keyboard.
+  let points = ''
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -104,6 +106,7 @@ const changes = (text: string) => {
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
       attribute(node, name, page[i + 3] as string); i += 4
+      if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
@@ -111,6 +114,7 @@ const changes = (text: string) => {
   }
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
+  if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // How high a new list is decides how many rows it needs, and that is known before anything is painted.

@@ -1,7 +1,7 @@
 // Each release program has the same exports and a different set of pages. While writing there is just one program.
 const source = await Bun.file('main.blood').text(), dir = process.argv[2]
 const entries = [...source.matchAll(/^ +web\.page<.*>\("([^"]+)"\),(?: \/\/ area ([a-z0-9-]+))?$/gm)]
-if (!entries.length || entries.length !== source.split('web.page<').length - 1) throw Error('Each page has one line in main.blood.')
+if (!entries.length || entries.length !== source.match(/^ +web\.page</gm)?.length) throw Error('Each page has one line in main.blood.')
 const areas = Object.fromEntries(entries.map(([, name, area]) => ['/' + name, (dir && area) || 'screens']))
 const first: Record<string, string> = {}
 for (const area of new Set(Object.values(areas))) {

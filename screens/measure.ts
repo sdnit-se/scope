@@ -76,6 +76,20 @@ const customers = async () => {
   await page.context().close()
 }
 
+const finds = async () => {
+  const page = await (await colleague(browser)).newPage()
+  await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
+  const opening: number[] = [], typing: number[] = []
+  for (const word of ['berg', 'stenvik', 'ada lind', 'umea', 'offer']) {
+    await page.keyboard.press('Control+k'); await page.waitForTimeout(500); opening.push(...(await taken(page)))
+    for (const letter of word) { await page.keyboard.press(letter === ' ' ? 'Space' : letter); await page.waitForTimeout(90) }
+    typing.push(...(await taken(page))); await page.keyboard.press('Escape'); await rests(page)
+  }
+  line('Ctrl K, until the line can be written in', opening)
+  line('a letter in the line, over all names', typing)
+  await page.context().close()
+}
+
 const cold = async () => {
   const loads: { page: number; seen: number; bytes: number; parts: string }[] = []
   for (let n = 0; n < 5; n++) {
@@ -99,8 +113,9 @@ const cold = async () => {
   said.push(`over the line in all: ${(worst(loads.map((one) => one.bytes)) / 1000).toFixed(1)} KB   ${loads[0]!.parts}`)
 }
 
-// One after the other, so that none of them slows another.
-for (const one of [people, customers, cold]) await one().catch((e) => said.push(`${one.name}: ${(e as Error).message}`))
+// One after the other, so that none of them slows another. `measure.ts finds` is that part alone.
+const only = process.argv.slice(2)
+for (const one of [people, customers, finds, cold]) if (!only.length || only.includes(one.name)) await one().catch((e) => said.push(`${one.name}: ${(e as Error).message}`))
 await browser.close()
 console.log(said.join('\n'))
 process.exit(0)
