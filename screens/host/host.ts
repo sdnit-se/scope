@@ -3,7 +3,7 @@ import { hands } from './hands.ts'
 import { href } from './link.ts'
 
 type Errand =
-  | { do: 'Download'; name: string; type: string; body: string }
+  | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
@@ -197,7 +197,13 @@ const errand = (one: Errand) => {
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
-  else if (one.do === 'Download') {
+  else if (one.do === 'Read') {
+    const file = picked.get(one.key)
+    picked.delete(one.key)
+    const failed = () => tell({ what: 'read', text: one.key, status: 0 })
+    if (!file) queueMicrotask(failed)
+    else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
+  } else if (one.do === 'Download') {
     const link = document.createElement('a')
     link.download = one.name
     link.href = URL.createObjectURL(new Blob([one.body], { type: one.type }))

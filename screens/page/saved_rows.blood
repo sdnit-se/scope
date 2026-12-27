@@ -1,0 +1,95 @@
+/// Each batch is a single flight. Its id and its rows live together through every retry. A refusal is the only reason to split one.
+namespace page
+
+@derive(std.Json)
+struct Saving {
+    whole: str = "", call: str = "", stopped: bool = false, undoing: bool = false, done: bool = false,
+    pending: Vec<u64> = [], next: u64 = 0, cap: u64 = 500, parts: Vec<SavedRows> = [],
+}
+@derive(std.Json)
+struct SavedRows { call: str, rows: Vec<u64> }
+@derive(std.Json)
+struct RowChanges { changes: Vec<web.Record> = [] }
+
+fn Import.send(mut s: Import, mut d: web.Data) {
+    if s.saving.stopped || !s.saving.call.is_empty() { return }
+    let changes = RowChanges {}
+    let chosen: Vec<u64> = []
+    let i = s.saving.next
+    while i < s.plan.len() && chosen.len() < s.saving.cap {
+        let line = s.plan[i]
+        if line.why.is_empty() && !line.saved && !line.unsure && line.change is .Some(change) { chosen.push(i); changes.changes.push(change.clone()) }
+        i += 1
+    }
+    if chosen.is_empty() { s.saving.done = true; return }
+    s.saving.next = chosen[0]
+    s.saving.pending = chosen
+    s.saving.call = "${d.fresh()}"
+    let steps: Vec<scope.Step> = [scope.Step { name: "change", input: std.json.encode(changes) }]
+    d.flights.push(web.Flight { id: s.saving.call.clone(), steps: std.json.encode(steps), part_of: s.saving.whole.clone(), report: true, turn: d.turn, back: true })
+}
+fn Import.stop(mut s: Import, mut d: web.Data) {
+    if s.saving.undoing || s.saving.done { return }
+    s.saving.stopped = true
+    let call = s.saving.call.clone()
+    if d.flights.any({ f => f.id == call && f.out && f.tries == 0 }) { return }
+    let unsure = d.flights.any({ f => f.id == call && (f.tries > 0 || f.out) })
+    d.flights.retain({ f => f.id != call })
+    if unsure { for i in s.saving.pending {
+        s.plan[i].unsure = true
+        s.plan[i].why = "The answer was lost. Look for this record before importing it again."
+    } }
+    s.saving.call = ""
+    s.saving.done = true
+}
+fn Import.back(mut s: Import, mut d: web.Data) {
+    if !s.saving.done || !s.saving.call.is_empty() || s.saving.parts.is_empty() { return }
+    let part = s.saving.parts[s.saving.parts.len() - 1]
+    let id = (try scope.Id.parse(part.call)).ok() ?? return
+    let steps: Vec<scope.Step> = [scope.Step { name: "undo", input: std.json.encode(scope.Undo { call: id }) }]
+    s.saving.undoing = true
+    s.saving.call = "${d.fresh()}"
+    d.flights.push(web.Flight { id: s.saving.call.clone(), steps: std.json.encode(steps), report: true, turn: d.turn, back: true })
+}
+fn Import.progress(mut s: Import, mut d: web.Data) {
+    let call = s.saving.call.clone()
+    if call.is_empty() { return }
+    if s.saving.stopped && !s.saving.done && d.flights.any({ f => f.id == call && !f.out }) { s.stop(mut d); return }
+    let .Some(reply) = d.now_here.receipt else { return }
+    if reply.call != call { return }
+    s.saving.call = ""
+    if s.saving.undoing {
+        s.saving.undoing = false
+        if !reply.refusal.is_empty() { s.error = reply.refusal.clone(); return }
+        let .Some(batch) = s.saving.parts.try_remove(s.saving.parts.len() - 1) else { return }
+        for i in batch.rows { s.plan[i].saved = false; s.plan[i].why = "Taken back" }
+        s.back(mut d)
+        return
+    }
+    let pending = std.mem.take(mut s.saving.pending)
+    if reply.refusal.is_empty() {
+        for i in pending { s.plan[i].saved = true }
+        s.saving.next = pending[pending.len() - 1] + 1
+        s.saving.cap = 500
+        s.saving.parts.push(SavedRows { call, rows: pending })
+    } else {
+        let bad = pending.find_index({ i => s.plan[i].change is .Some(c) && c.id == reply.record })
+        if pending.len() == 1 || bad.is_some() {
+            s.plan[pending[bad ?? 0]].why = reply.refusal.clone()
+        } else { s.saving.cap = (pending.len() + 1) / 2 }
+    }
+    if s.saving.stopped { s.saving.done = true } else { s.send(mut d) }
+}
+fn Import.unsaved(s: Import, mut d: web.Data) {
+    if s.which >= s.sheets.len() { return }
+    let rows = s.sheets[s.which].rows
+    let text = "\u{feff}Row,Reason,"
+    text.push(std.text.join([part.csv_cell(cell) for cell in rows[s.head].cells], ","))
+    for line in s.plan { if !line.saved {
+        let row = rows[line.row]
+        let why = if line.why.is_empty() { "Stopped" } else { line.why.clone() }
+        text.push("\r\n${row.nr},${part.csv_cell(why)},")
+        text.push(std.text.join([part.csv_cell(cell) for cell in row.cells], ","))
+    } }
+    d.now_here.local_files.push(.Download { name: "${s.kind}-unsaved.csv", mime: "text/csv;charset=utf-8", body: text })
+}

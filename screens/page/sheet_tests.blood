@@ -1,0 +1,15 @@
+namespace part
+
+test "a saved csv cell is read as text including a quote, a line break and a harmless leading equals sign" {
+    let bytes = std.bytes.Bytes.new()
+    let name = "=1+2, \"Ångström\"\nÖ"
+    let cell = csv_cell(name)
+    assert cell.starts_with("\"\u{200d}=")
+    bytes.push_str("\u{feff}Name,City\r\n$cell,Kiruna\r\n")
+    assert text_sheet("people.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[0].at(0) == "Name" && s.rows[1].at(0) == name && s.rows[1].at(1) == "Kiruna"
+}
+test "a Swedish sheet with a title uses semicolons and keeps the original row numbers" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("December\n\nNamn;Pris\nÖn;1,20\n")
+    assert text_sheet("deals.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 3 && s.rows[2].nr == 4 && s.rows[2].at(1) == "1,20"
+}

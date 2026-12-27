@@ -1,0 +1,45 @@
+/// One kind of sheet for text files and workbooks. A row keeps its number even when the file begins with a title or has empty lines.
+namespace part
+
+@derive(std.Json)
+pub struct Sheet { pub name: str, pub rows: Vec<SheetRow> = [] }
+@derive(std.Json)
+pub struct SheetRow { pub nr: u64, pub cells: Vec<str> = [] }
+pub fn SheetRow.at(row: SheetRow, i: u64) -> str { if i < row.cells.len() { row.cells[i].clone() } else { "" } }
+
+fn unguard(text: str) -> str { if text.starts_with("\u{200d}") && guarded(text[3..]) { text[3..].clone() } else { text.clone() } }
+
+/// The delimiter with most fields outside quotes, in the first few rows. A title may stand above the headings.
+fn delimiter(data: [u8]) -> u8 {
+    let (best, most): (u8, u64) = (',', 0)
+    let marks: Vec<u8> = [',', ';', '\t']
+    for mark in marks {
+        let rec = csv.OwnedRecord.new()
+        let (at, count): (u64, u64) = (0, 0)
+        for _ in 0..12 {
+            let row = (try csv.parse_record(data, at, csv.Options { delimiter: mark, max_fields_per_row: 1024 }, 1, mut rec)).ok() ?? break
+            if row is .Some(r) { at = r.next; if rec.len() > 1 { count += rec.len() - 1 } } else { break }
+        }
+        if count > most { most = count; best = mark }
+    }
+    best
+}
+pub fn text_sheet(name: str, bytes: [u8]) -> Option<Sheet> {
+    let data = if bytes.len() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { bytes[3..] } else { bytes }
+    let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: 1024 }
+    let sheet = Sheet { name: name.clone() }
+    let rec = csv.OwnedRecord.new()
+    let (at, line, nr, cells): (u64, u64, u64, u64) = (0, 1, 0, 0)
+    while at < data.len() {
+        let row = (try csv.parse_record(data, at, opts, line, mut rec)).ok() ?? return .None
+        if row is .Some(r) { at = r.next; line = r.line } else { break }
+        nr += 1
+        cells += rec.len()
+        if cells > 500_000 { return .None }
+        let one = SheetRow { nr }
+        for i in 0..rec.len() { one.cells.push(unguard((try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None)) }
+        if one.cells.any({ s => !s.trim().is_empty() }) { sheet.rows.push(one) }
+        if sheet.rows.len() > 10_012 { break }
+    }
+    .Some(sheet)
+}

@@ -22,6 +22,8 @@ pub struct Flight {
     pub id: str, pub steps: str,
     /// The questions in it, when it only looks. `preview` is what something would do that is not done.
     pub asks: Vec<str> = [], pub preview: bool = false,
+    /// An operation whose page needs the answer. Parts of one import share a history entry.
+    pub report: bool = false, pub part_of: str = "", pub expect: str = "",
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
@@ -54,6 +56,9 @@ pub struct Notice {
 /// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
 pub struct End { pub call: str, pub refusal: str }
+pub struct Receipt { pub call: str, pub refusal: str, pub record: str, pub answers: Vec<str> = [], pub seen: str = "" }
+@derive(std.Json)
+struct Seen { seen: str = "" }
 
 /// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
 @derive(std.Json)
@@ -63,9 +68,23 @@ pub struct Wrong { pub id: str, pub field: str, pub shown: str, pub sentence: st
 @derive(Copy, std.Json)
 pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
+/// What a page exchanges with the browser in one turn. A recovery copy has no files in transit or replies already consumed.
+pub struct Exchange {
+    pub other: Map<str, str> = Map.new(), pub local_files: Vec<Errand> = [],
+    pub read: Option<Read> = .None, pub receipt: Option<Receipt> = .None,
+}
+impl std.Json for Exchange {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Exchange {}
+    }
+    fn absent() -> Self fails { std.json.Bad } { Exchange {} }
+}
 @derive(std.Json)
 pub struct Data {
-    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
+    pub now_here: Exchange = Exchange {},
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     pub pending: Vec<Pending> = [],
@@ -343,7 +362,8 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
 }
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
-struct Picked { key: str, name: str, size: u64 }
+pub struct Picked { pub key: str, pub name: str, pub size: u64 }
+pub struct Read { pub key: str, pub status: u64, pub bytes: Vec<u8> }
 @derive(std.Json)
 struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool }
 /// What the browser says of one when all of it is sent, or why it was not.
@@ -496,6 +516,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Read { key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
@@ -509,7 +530,7 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
-    out.append_move(std.mem.take(mut d.local_files))
+    out.append_move(std.mem.take(mut d.now_here.local_files))
     if d.signed_out {
         if !d.hidden && d.now >= d.again {
             d.again = d.now + 5_000
@@ -540,7 +561,10 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
-        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" })
+        let extra = ""
+        if !f.part_of.is_empty() { extra.push(",\"part_of\":\"${f.part_of}\",\"through\":\"import\"") }
+        if !f.expect.is_empty() { extra.push(",\"expect\":${std.json.encode(f.expect)}") }
+        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}$extra${if f.preview { ",\"preview\":true" } else { "" }}}" })
     }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
     if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
@@ -609,7 +633,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.flights.find_index({ f => f.id == id }) else { return }
     let f = d.flights[at].clone()
     let answers: Vec<str> = []
-    let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len()
+    let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len() && (!f.report || !answers.is_empty())
     if status == 401 {
         d.flights[at].out = false
         d.signed_out = true
@@ -618,7 +642,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     // What is written waits for as long as Scope is away. When it is there and fails each time, that is said after half a minute, since all that was written later waits behind it.
     let away = status == 0 || status == 429 || status > 500
-    if !whole && (away || status == 200 || status == 500) && (if f.asks.is_empty() { away || f.tries < 8 } else { f.tries < 2 }) {
+    let busy = !whole && f.report && (try std.json.decode_bytes<Refused>(body)).ok() is .Some(reason) && reason.code == "busy" && f.tries < 5
+    if !whole && (away || status == 200 || status == 500 || busy) && (if f.asks.is_empty() { away || f.report || f.tries < 8 } else { f.tries < 2 }) {
         d.flights[at].out = false
         d.flights[at].tries += 1
         d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else if f.tries == 1 { 1_500 } else { 5_000 })
@@ -627,6 +652,12 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let _ = d.flights.try_remove(at)
     let why = if whole { Refused { sentence: "" } } else { std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } } }
     let refusal = why.sentence.clone()
+    if f.report {
+        let seen = if whole && f.preview { ((try std.json.decode_bytes<Seen>(body)).ok() ?? Seen {}).seen } else { "" }
+        d.now_here.receipt = .Some(Receipt { call: f.id.clone(), refusal: refusal.clone(), record: why.record.clone(), answers: answers.clone(), seen })
+        if f.preview { return }
+        if !f.part_of.is_empty() && !refusal.is_empty() { return }
+    }
     if f.asks.is_empty() {
         d.written(f, refusal, why.code == "moved")
         return
@@ -682,7 +713,7 @@ fn touches(body: [u8]) -> str {
 }
 /// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)
-struct Refused { sentence: str, code: str = "" }
+struct Refused { sentence: str, code: str = "", record: str = "" }
 
 priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bool {
     try {

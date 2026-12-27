@@ -1,0 +1,77 @@
+namespace page
+
+fn dropped_sheet(text: str) -> web.Trial {
+    let p = a_list("/deal")
+    p.drops_files(r#"[{"key":"file-1","name":"sales.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, text)
+    p
+}
+
+test "a dropped spreadsheet is a preview and an unanswered part is retried with the very same id" {
+    let p = dropped_sheet("Name,Sales stage,Amount,Closes\nKiruna,Meeting,125000,2027-01-08\nBoden,Won,4900,2027-02-13")
+    assert p.shows("Import 2 deals") && p.shows("Kiruna") && p.shows("Meeting")
+    assert !p.sent.any({ sent => sent.contains("Kiruna") })
+    p.press("Import 2 deals")
+    let first = p.sent[p.sent.len() - 1].clone()
+    assert first.contains("\"through\":\"import\"") && first.contains("\"part_of\":") && first.contains("125000") && first.contains("2027-01-08")
+    p.loses()
+    p.waits(400)
+    assert p.sent[p.sent.len() - 1] == first
+    p.settles()
+    assert p.shows("2 of 2 rows saved")
+    p.press("Take all of it back")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"do\":\"undo\"") }) && p.shows("Taken back")
+}
+
+test "stopping while the server is away does not mark uncertain rows as refused" {
+    let p = dropped_sheet("Name,Amount\nSund,1250\nÖn,1.235")
+    assert p.shows("Check this value.") && p.shows("Import 1 deal")
+    p.press("Import 1 deal")
+    p.loses()
+    p.press("Stop")
+    assert p.shows("The answer was lost.") && p.shows("Download unsaved rows")
+    p.waits(1_000)
+    assert !p.app.d.flights.any({ f => !f.part_of.is_empty() })
+}
+
+test "one refusal leaves the other row to go under a fresh id" {
+    let p = dropped_sheet("Name\nLund\nMalmö")
+    p.press("Import 2 deals")
+    p.says_no = "Must go alone."
+    p.settles()
+    assert p.shows("2 of 2 rows saved")
+    let writes = [one.clone() for one in p.sent if one.contains("\"through\":\"import\"")]
+    assert writes.len() == 3 && writes[0] != writes[1] && writes[1] != writes[2]
+}
+
+test "the rows needing attention stand first and stay put while a date is typed" {
+    let p = dropped_sheet("Name,Sales stage,Closes\nKiruna,Meeting,2027-01-08\nBoden,Unknown,2027-02-13\nSund,Meeting,February")
+    assert in_order(p, ["To look at 2", "Boden", "There is no stage called Unknown. Choose one.", "Sund", "Give the day, month and four-digit year.", "New 1", "Kiruna"])
+    assert !p.shows("Leave out row 3") && !p.shows("Not saved")
+    p.press("Row 4, Closes")
+    p.types("Row 4, Closes", "8 January 2027")
+    assert p.shows("To look at 2")
+    p.leaves("Row 4, Closes", "8 January 2027")
+    assert in_order(p, ["To look at 1", "Boden", "New 2", "Kiruna", "Sund"])
+    p.press("Unknown")
+    p.press("Won")
+    assert p.shows("Import 3 deals") && !p.shows("To look at")
+}
+
+test "one choice can fix every occurrence in its column" {
+    let p = dropped_sheet("Name,Sales stage\nKiruna,Contract sent\nBoden,Contract sent")
+    p.press("Contract sent")
+    p.press("Won for all 2 rows")
+    assert p.shows("Import 2 deals") && !p.shows("To look at")
+}
+
+test "the preview and the planned write survive a new version of the screens" {
+    let p = dropped_sheet("Name,Amount\nUmeå,3270")
+    assert p.app.address.contains("/import/deal")
+    p.falls()?
+    p.settles()
+    assert p.shows("Import 1 deal")
+    p.press("Import 1 deal")
+    assert p.sent.any({ sent => sent.contains("Umeå") && sent.contains("3270") && sent.contains("\"through\":\"import\"") })
+}
