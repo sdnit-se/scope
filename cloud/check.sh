@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 bun cloud/floor.ts
 npm install --silent --no-audit --no-fund --prefix cloud
 # What can go side by side does, since most of it is waiting. Each says what it found when it is done, and one that does not hold ends this.
-said=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null || true; cat "$said"/* 2> /dev/null; rm -rf "$said"' EXIT
+said=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null || true; cat "$said"/* 2> /dev/null; rm -rf "$said"' EXIT; trap 'exit 1' INT TERM
 beside() { local name=$1; shift; "$@" > "$said/$name" 2>&1 & }
 beside trial cloud/try; trial=$!
 ./deploy build

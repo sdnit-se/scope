@@ -57,6 +57,9 @@ tried() {
   esac
 }
 
+# Ends what was started beside, and what that has started.
+ends() { local one; for one; do pkill -P "$one" || true; kill "$one" 2> /dev/null || true; done; }
+
 program() {
   local name=$1 lint tests bad=0; shift; [ "${1:-}" != -- ] || shift; [ $# != 0 ] || set -- "$name"
   if [ -n "${TRIED_AT:-}" ]; then tests --slowest 6 "$@"; return; fi
@@ -64,7 +67,9 @@ program() {
   # That also checks what no test reaches, such as `main`.
   ( store builds; exec blood lint "$name" ) & lint=$!
   ( tests --slowest 6 "$@" ) & tests=$!
-  wait $lint || { pkill -P $tests 2> /dev/null || true; kill $tests 2> /dev/null || true; bad=1; }
+  # What runs beside a script does not hear Ctrl+C.
+  trap 'ends "$lint" "$tests"; exit 1' INT TERM
+  wait $lint || { ends $tests; bad=1; }
   wait $tests 2> /dev/null || bad=1
   return $bad
 }
