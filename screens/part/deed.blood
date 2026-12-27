@@ -113,12 +113,22 @@ pub fn sign_of(kind: str) -> Sign {
     match kind { "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
 }
 
-/// What somebody has opened is what they look for first, so this browser remembers the last ones. It is said within the part that shows the record, once it is known what that is called.
-pub fn was_opened(mut v: web.View, to: web.Link) {
+/// What a colleague has opened in this browser, the last one first. Only which it was is kept, and never what it is called: that is asked of the server each time, so what has been erased or closed
+/// to them since has no name here.
+@derive(std.Json, Eq)
+pub struct Lately { pub kind: str, pub id: scope.Id }
+pub fn lately(mut v: web.View) -> Vec<Lately> {
+    // Until 27 December 2026 the names lay here too, for whoever sat at this computer.
+    if !v.kept<Vec<web.Link>>("lately", []).now.is_empty() { v.keeps<Vec<web.Link>>("lately", []) }
+    if v.me.member is .Some(me) { v.kept<Vec<Lately>>("lately $me", []).now } else { [] }
+}
+/// It is said within the part that shows the record, once that is there.
+pub fn was_opened(mut v: web.View, kind: str, id: scope.Id) {
+    let .Some(me) = v.me.member else { return }
     if !v.is_new("was opened") { return }
-    let was = v.kept<Vec<web.Link>>("lately", []).now
-    if !was.is_empty() && was[0] == to { return }
-    let all: Vec<web.Link> = [to.clone()]
-    for one in was { if one.id != to.id && all.len() < 20 { all.push(one.clone()) } }
-    v.keeps("lately", all)
+    let was = lately(mut v)
+    if !was.is_empty() && was[0].id == id { return }
+    let all: Vec<Lately> = [Lately { kind: kind.clone(), id }]
+    for one in was { if one.id != id && all.len() < 20 { all.push(one.clone()) } }
+    v.keeps("lately $me", all)
 }
