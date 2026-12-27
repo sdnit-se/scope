@@ -382,6 +382,51 @@ const lists = async () => {
   await page.context().close()
 }
 
+/** Find or do: by the keyboard on a desk, and by a finger on an unfolded phone. */
+const line = async () => {
+  const page = await opens('/customers'), field = page.getByRole('combobox'), names = () => page.locator('#offers [role=row][id]').allInnerTexts(), here = () => new URL(page.url()).pathname
+  const active = () => page.evaluate(() => { const it = document.activeElement!, id = it.getAttribute('aria-activedescendant'); return id ? document.getElementById(id)!.innerText.split('\n')[0]! : it.tagName })
+  await tells(page, 'the line', async () => {
+    const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
+    await page.keyboard.type(half); await page.waitForTimeout(400)
+    is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
+    const box = await page.locator('#offers').boundingBox(); for (let n = 0; n < 9; n++) await page.keyboard.press('ArrowDown')
+    const on = (await page.locator('#offers [aria-selected=true]').boundingBox())!
+    is('what the arrows have come to is seen', on.y >= box!.y - 1 && on.y + on.height <= box!.y + box!.height + 1)
+    await page.keyboard.press('Escape'); await page.waitForTimeout(80); is('Escape closes it, and one is where one was', !(await page.$('#offers')) && here() === '/customers')
+    await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type(first); await page.waitForTimeout(300); await page.keyboard.press('Tab'); await page.getByText('Set a date').first().waitFor(); await reads(page, 'what can be done with one')
+    is('Tab shows what can be done with it, and the keyboard stays', /^Write a note/.test(await active()))
+    await page.keyboard.type('set'); await page.keyboard.press('Enter'); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('deals'); await page.keyboard.press('Enter'); await page.waitForURL((url) => url.pathname.endsWith('/deal'))
+    is('a place is gone to by its name', true); await page.waitForSelector('[role=row][tabindex]')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(first); await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
+    is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await page.waitForTimeout(200)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.waitForTimeout(200); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await page.waitForTimeout(60)
+    // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
+    const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
+    await page.keyboard.press('ControlOrMeta+k'); await page.waitForTimeout(100); is('and the same key closes the line', !(await page.$('#offers')))
+    // Whoever looks something up in the middle of a note goes on where they were in it.
+    const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape'); await page.waitForTimeout(100); await page.keyboard.type('and ')
+    is(`after the line one writes on where one was (${await note.inputValue()})`, (await note.inputValue()) === 'before and after'); await note.fill('')
+    const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
+    await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
+    is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
+    await page.locator('body').click({ position: { x: 2, y: 2 } }); await page.keyboard.press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); await reads(page, 'the page of keys')
+  })
+  await page.context().close()
+  const held = await opens('/customers', { width: 950 })
+  await tells(held, 'the line by a finger', async () => {
+    const press = (what: ReturnType<Page['locator']>) => engine === 'firefox' ? what.click() : what.tap()
+    await press(held.getByRole('button', { name: 'Find or do' })); await held.getByRole('combobox').waitFor(); await held.keyboard.type('bygg'); await held.waitForTimeout(300)
+    await press(held.locator('#offers').getByRole('button', { name: /^What to do with/ }).first()); await held.getByText('Set a date').first().waitFor(); await reads(held, 'what can be done, by a finger')
+    await press(held.getByRole('button', { name: 'Back' })); await held.waitForTimeout(100); is('and there is a way back', !(await held.getByText('Set a date').count()))
+    await press(held.getByRole('button', { name: 'Close', exact: true })); await held.waitForTimeout(100); is('and a way out', !(await held.$('#offers')))
+  })
+  await held.context().close()
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -921,6 +966,7 @@ const named = Object.entries({
   twice,
   desk,
   lists,
+  line,
   record,
   values,
   halves,
