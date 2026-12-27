@@ -77,6 +77,24 @@ const plain = async () => {
     await keys.type('1'); await reads(page, 'and on it goes', ['abcdUVWXYZ1|efgh'])
     await text(page).locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await keys.type('2'); await reads(page, 'where one presses', ['2|abcdUVWXYZ1efgh'])
   })
+  await tells('back where one was', async () => {
+    const button = (name: string) => page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name, exact: true })
+    const shut = () => page.waitForFunction(() => !document.querySelector('[popover]:popover-open'))
+    // What the browser closes itself, as at Android's way back, gives the keyboard to the text and says so only later.
+    const native = () => page.evaluate(() => { for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open')) one.hidePopover() })
+    const ways: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => button('Text style').click(), () => keys.press('Escape')], ['where a link leads', () => button('Link').click(), () => keys.press('Escape')],
+      ['a menu that the browser closes', () => button('Text style').click(), native], ['a link that the browser closes', () => button('Link').click(), native],
+    ]
+    for (const [what, opens, closes] of ways) {
+      await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
+      await opens(); await page.waitForSelector('[popover]:popover-open'); await closes(); await shut(); await page.waitForTimeout(60)
+      is(`${what} gives the keyboard back`, await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable), 'true')
+      await keys.type('and '); await reads(page, `after ${what} one writes on where one was`, ['before and |after'])
+    }
+    await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
+    await keys.press('Shift+Tab'); await page.waitForTimeout(60); await text(page).evaluate((it) => (it as HTMLElement).focus()); await keys.type('and '); await reads(page, 'and when the keyboard comes back to it', ['before and |after'])
+  })
   await tells('keeping and sending', async () => {
     await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)
     is('what was written is there after the page was loaded anew', (await now(page)).map((one) => one.replace('|', '')), ['first', 'second'])
