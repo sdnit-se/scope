@@ -12,4 +12,16 @@ pub fn applicant(mut v: web.View, r: web.Record) {
 pub fn applicant_name(r: web.Record) -> str { if (try std.json.decode<web.Link>(r.field("person"))).ok() is .Some(it) && !web.or_empty(it.name).is_empty() { web.or_empty(it.name) } else { sender(text_in(r, "name")) } }
 /// `Kim Ek <kim@example.test> · nobody has that address · Apply` is Kim Ek.
 pub fn sender(name: str) -> str { name.split(" · ")[0].split(" <")[0].trim() }
+/// What the website knew of somebody whom nobody was found for: their address, and whether nobody or several people have it, in the words that stand there.
+pub struct Unknown { pub email: str, pub why: str, pub is_new: bool }
+pub fn unknown(name: str) -> Option<Unknown> {
+    let parts = name.split(" · ")
+    let two = (try parts[0].split_once(" <")).ok() ?? return .None
+    let email = two.after.replace(">", "").trim()
+    if !email.contains("@") { return .None }
+    // Of what else a machine wrote there, only why nobody was chosen says something to a person.
+    let why: str = ""
+    for i in 1..parts.len() { if why.is_empty() && (parts[i].contains("adress") || parts[i].contains("address")) { why = parts[i].clone() } }
+    .Some(Unknown { email, is_new: why.is_empty() || !std.text.is_ascii_digit(why.byte(0)), why })
+}
 fn applicant_shown(mut v: web.View) { for person in ["null", "{\"id\":\"00000000-0000-4000-8000-000000000001\",\"name\":\"Nora Nykund\"}"] { applicant(mut v, web.Record { id: "shown", raw: "{\"name\":\"Kim Ek <kim@example.test> · nobody has that address · Apply\",\"person\":$person}" }) } }

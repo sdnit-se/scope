@@ -53,12 +53,15 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // They come together, or each would push down the one below it.
     if !s.has_come(w.id) || s.sides.any({ side => side.rows.state() is .Waits }) { part.empty(mut v, t"Fetching ..."); return }
     for side in s.sides { if side.rows.len() > 0 { if side.kind == "month" { if part.field_of(v, "month", "amount").is_some() { v.el("section", SECTION, [.Key("side ${side.name}")]) { v => part.invoiced(mut v, w.id, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")) } } } else { listed(mut v, w, k, side) } } }
+    if k.name == "company" { in_the_books(mut v, r) }
     details(mut v, s, w, k, r)
     adds(mut v, s, k, r)
 }
 /// What stands below the fields, with one column too: how long it is kept, and what can be put there.
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    if k.name == "application" && s.has_come(r.id) { keeping(mut v, s, k, r) }
+    // One that is closed asks of that in the place of the next step.
+    if k.name == "application" && s.has_come(r.id) && r.field("keeping") is "null" | "\"open\"" { keeping(mut v, s, k, r) }
+    if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let lacks = [side.clone() for side in s.sides if side.rows.len() == 0 && side.rows.state() is .Here && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
@@ -145,11 +148,12 @@ const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine])
 fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
     if side.kind == "assignment" {
         let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""
-        let since = web.day((try std.json.decode<str>(r.field("since"))).ok() ?? "")
-        let ended = r.field("state") is "\"may_have_ended\"" | "\"ended\""
-        let last = web.day((try std.json.decode<str>(r.field("last"))).ok() ?? "")
+        // The books know months, and only somebody of ours knows the last day.
+        let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
         if !role.is_empty() { v.text(role) }
-        if ended && last is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $day") } } else if since is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"since $day") } }
+        if until is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"until $day") } } else if r.field("runs_on") == "true" { v.el("span", web.PLAIN, []) { v => v.say(t"runs on") } } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
+            if last is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $month") } }
+        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"since $month") } }
         return
     }
     let n: u64 = 0
@@ -179,6 +183,9 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let all = v.own("all", false)
         let laid = s.laid_out()
         let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
+        // Nor what has a place of its own on the record: the same value twice would open and shut at once.
+        if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
+        if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
         let first = [as_said(name, k) for name in if laid.is_empty() { usual_of(k) } else { laid }]
         let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
