@@ -15,7 +15,7 @@
   import Skeleton from '../ui/Skeleton.svelte';
   import { letter } from './MailPreview.svelte';
   import { boxes, contacts, held } from './Recipients.svelte';
-  import { type Ground, type Looked, type Outcome, type Reason, type Sent, type State, drawn, look, move, reasonsIn, send as sendTo, senderChoice, sentCopy, stop, stopsIn, watchSent } from './store.ts';
+  import { type Ground, type Looked, type Outcome, type Reason, type Sent, type State, drawn, look, move, reasonsIn, send as sendTo, senderChoice, sentCopy, stop, stopsIn, watchSent, whyStopped } from './store.ts';
 
   let { id, saved, name, brand, onrecipients, oncopy }: { id: string; saved: boolean; name: string; brand: string; onrecipients: () => void; oncopy: () => void } = $props();
 
@@ -155,9 +155,7 @@
       !who.list ? t('Choose a list first.')
       : who.refused ? t('Choose another list.')
       : !ground ? t('Choose what kind of mailing it is.')
-      : stops === 'empty_subject' ? t('stop.empty_subject', { email: who.empty_subject ?? '' })
-      : stops === 'lost_picture' ? t('stop.lost_picture', { picture: who.lost_picture ?? '' })
-      : stops ? t(`stop.${stops}`)
+      : stops ? whyStopped(stops, who)
       : who.people.length === 0 ? t('The list is empty.')
       : who.only_tests === 0 ? t('Sending to customers is not switched on yet, so only test addresses can get the email, and there are none in this list. The person responsible for the CRM switches it on in Sending and automation.')
       : !who.gets ? t('Nobody in the list can get the email.')

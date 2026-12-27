@@ -285,6 +285,13 @@ type Stop = 'only_tests' | 'customers' | 'off' | 'under_way' | 'no_sender' | 'no
 
 export const stopsIn = ({ only_tests, stops }: Looked) => [...(typeof only_tests === 'number' ? ['only_tests'] : []), ...stops] as Stop[];
 
+export function whyStopped(stop: Stop, who: Looked): string {
+  if (stop === 'empty_subject') return t('The subject is empty for {email}. Give the field a fallback.', { email: who.empty_subject ?? '' });
+  if (stop === 'lost_picture') return t('Picture {picture} is missing for everyone. Restore or replace it before sending.', { picture: who.lost_picture ?? '' });
+
+  return t(`stop.${stop}`);
+}
+
 /** Who would get a mail now. With `set`, after choosing the list or the kind of mailing. */
 export const look = (id: Id, set?: { list: Id } | { ground: Ground }, from?: string, at?: string): Promise<Outcome<Looked>> =>
   tried(scope.call([...(set ? [{ do: 'change', with: { changes: [{ kind: 'draft', id, set }] } }] : []), { do: 'mailing.look', with: { draft: id, from, at } }]).then(({ answers }) => answers.at(-1)));
