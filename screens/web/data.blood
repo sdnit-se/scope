@@ -188,8 +188,10 @@ impl<T> std.Json for Learnt<T> {
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 const WOULD: str = "would "
-/// Asks what an operation would do, which does nothing.
+/// Asks how many records an operation would change, as `{"records": 3}`, and does nothing.
 pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
+/// It is asked anew, whatever was answered before.
+pub fn Data.forgets_before<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$WOULD${step(name, input)}") }
 /// Asks an operation, and puts what it answers there when it comes.
 pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
 priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
@@ -602,7 +604,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     for i in 0..f.asks.len() {
         d.versions += 1
-        let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
+        let (version, now, text) = (d.versions, d.now, if !whole { "" } else if f.preview { touches(body) } else { answers[i].clone() })
         // Who somebody is says nothing of what it rests on, and is asked for by every page.
         let rests: Vec<str> = if f.asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
         let _ = d.known.modify(f.asks[i], { mut k =>
@@ -620,6 +622,16 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
             }
         })
     }
+}
+@derive(std.Json)
+struct Would { changes: Vec<Touched_> = [] }
+@derive(std.Json)
+struct Touched_ { kind: str, id: str }
+/// The records that a preview would change, each once. What only joins two of them is none that anybody knows of.
+fn touches(body: [u8]) -> str {
+    let ids: Vec<str> = []
+    for one in (std.json.decode_bytes<Would>(body) catch { std.json.Bad { .. } => Would {} }).changes { if one.kind != "about" && !ids.contains(one.id) { ids.push(one.id.clone()) } }
+    "{\"records\":${ids.len()}}"
 }
 /// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)
@@ -689,7 +701,11 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     } else if !d.past.contains(call) { return }
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
-    if call.starts_with(FILE) { if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) { d.change([trash("file", file)], t"Moved to the trash.") }; return }
+    if call.starts_with(FILE) { if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) {
+        d.change([trash("file", file)], t"Moved to the trash.")
+        // It is a way back, so that the next press goes on to what was done before the file.
+        d.flights[d.flights.len() - 1].back = true
+    }; return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }

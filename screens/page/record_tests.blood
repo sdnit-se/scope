@@ -94,13 +94,26 @@ test "one thing that was changed is opened, and taken back" {
 
 test "what was done to many records at once says how many go back before it does" {
     let p = much()
-    p.answers.insert("undo", "{\"touched\":3}")
+    p.would = "[{\"kind\":\"company\",\"id\":\"$A\"},{\"kind\":\"company\",\"id\":\"$B\"},{\"kind\":\"company\",\"id\":\"$C\"},{\"kind\":\"about\",\"id\":\"$N1\"}]"
     p.press("Kim Lind changed City from Umeå to Luleå Sat 26 Dec")
     p.press("Take this back")
     p.settles()
     assert p.shows("This was done to 3 records at once, and all of them go back.") && !p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
     p.press("Take back all 3")
     assert p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
+}
+
+test "two savings of one record are one record, and what was refused before is asked anew" {
+    let p = much()
+    p.would = "[{\"kind\":\"company\",\"id\":\"$B\"},{\"kind\":\"company\",\"id\":\"$B\"},{\"kind\":\"about\",\"id\":\"$N1\"}]"
+    p.press("Kim Lind changed City from Umeå to Luleå Sat 26 Dec")
+    p.refuses("Somebody has changed City since.", "moved")
+    p.press("Take this back")
+    p.settles()
+    assert p.shows("Somebody has changed City since.") && !p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
+    p.press("Take this back")
+    p.settles()
+    assert !p.shows("records at once") && p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
 }
 
 test "a mail in what has happened leads to the mail" {
@@ -139,6 +152,10 @@ test "Ctrl+Z after a file takes back the file, and not what was written before i
     p.hits("Mod+z")
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"kind\":\"file\"") && sent.contains("\"trash\":true") && !sent.contains("undo")
+    p.settles()
+    // And once more goes on to the note.
+    p.hits("Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
 }
 
 test "a note is not offered on a task, which has no place to write one" {
