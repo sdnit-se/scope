@@ -185,7 +185,12 @@ priv fn jobs_listed_now() -> Vec<Job> needs { Db } fails { Refusal } {
 @derive(std.Json, Row)
 priv struct AJob { uid: str, does: str, state: str, why: Option<str>, tries: u64, due: Option<str>, at: str }
 
-/// `again` also for one that nobody knows the end of, once a person has looked. Otherwise it is left as it is, for good.
+/// So long after something began to leave, whoever took it may still tell that it has it.
+priv const TOLD_WITHIN: str = "5 minutes"
+priv const WAITS_TO_HEAR: str = "Somebody has it tried again. It goes on when there has been time to hear what had left already."
+
+/// `again` also for one that nobody knows the end of, once a person has looked. Otherwise it is left as it is, for good. One that the server's end
+/// cut off goes on only when what had left has had time to be told of, whenever somebody presses, so that nobody gets it twice.
 priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let state = Db.ask(sql"SELECT ${sql.frag(JOB_STATE)} FROM job WHERE uid = ${"$id"}")?
     if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
@@ -195,7 +200,10 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let whose = Db.ask(sql"SELECT r.uid FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = a.by WHERE j.uid = ${"$id"}")?
     Db.touches(["job:$whose", "job:any"], false)
     if !again { has_gone_out("$id")? }
-    let _ = Db.ask(if again { sql"UPDATE job SET due = :now, tries = 0, began = NULL, trouble = NULL WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
+    let began = Db.ask(sql"SELECT began FROM job WHERE uid = ${"$id"} AND trouble = $CUT_OFF")?
+    let heard = if began.is_empty() { Db.now() } else { moment_after(began, TOLD_WITHIN) }
+    let (due, why): (str, Option<str>) = if heard > Db.now() { (heard, .Some(WAITS_TO_HEAR)) } else { (Db.now(), .None) }
+    let _ = Db.ask(if again { sql"UPDATE job SET due = $due, tries = 0, began = NULL, trouble = $why WHERE uid = ${"$id"}" } else { sql"DELETE FROM job WHERE uid = ${"$id"}" })?
 }
 
 priv fn calls_forgotten() needs { Db } fails { Refusal } {

@@ -679,6 +679,7 @@ test "a mailing that broke off goes on for whoever presses once Amazon tells of 
             assert !cut_off(2)? && nothing_in_hand()? && all_done()? == 0 && copies(second)? == "bo:waits cia:waits"
             // Somebody presses much later, and Amazon has said nothing of Anna's.
             let _ = Db.ask(sql"UPDATE act SET at = '2020-01-01T00:00:00.000000Z'")?
+            let _ = Db.ask(sql"UPDATE job SET began = '2020-01-01T00:00:00.000000Z'")?
             let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'mailing.send'")?)?
             let _ = as_a_call({ => try { job_turned(job, true)? } })?
             let _ = all_done()?
@@ -687,6 +688,30 @@ test "a mailing that broke off goes on for whoever presses once Amazon tells of 
             assert amazon_tells("m1", event_of(anna, "Delivery", arrived, "anna@acme.example"))? == 200
             due_now()?
             assert all_done()? == 1 && went_to()? == "anna bo cia" && copies(second)? == "bo:sent cia:sent"
+        }
+    }
+}
+
+test "a batch that broke off when Amazon had it waits for Amazon's word, whenever somebody presses, and passes over whoever it told of" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["bo@acme.example", "cia@acme.example"])?
+            let mailing = pressed(olga, mail_to(olga, list, "business")?)
+            assert !cut_off(3)? && nothing_in_hand()? && went_to()? == "bo cia" && copies(mailing)? == "bo:waits cia:waits"
+            // Somebody presses at once, and it waits for its time, which the page shows.
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'mailing.send'")?)?
+            let _ = as_a_call({ => try { job_turned(job, true)? } })?
+            assert all_done()? == 0 && went_to()? == "bo cia"
+            assert count(sql"SELECT 1 FROM job WHERE due > :now AND trouble LIKE '%time to hear%'")? == "1"
+            let bo = uuid(Db.ask(sql"SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id WHERE l.recipient LIKE 'bo@%'")?)?
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(bo, "Delivery", arrived, "bo@acme.example"))? == 200
+            // When the time has come, only Cia's goes again, of whom Amazon has said nothing.
+            due_now()?
+            assert all_done()? == 1 && went_to()? == "bo cia cia" && copies(mailing)? == "bo:sent cia:sent"
         }
     }
 }
