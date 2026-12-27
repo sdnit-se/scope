@@ -2,10 +2,12 @@
 namespace web
 
 /// English with holes in it, and what goes into them. After a number `[note|notes]` is the one or the many.
+@derive(std.Json)
 pub struct Words { pub key: str, pub holds: Vec<Hold> = [] }
 
 /// What a hole holds.
-pub enum Hold { Text(str), Number(i64), Day(std.time.Date), Moment(i64), Sum { amount: str, currency: str }, Words(Words) }
+@derive(std.Json)
+pub enum Hold { Text(str), Number(i64), Day(str), Moment(i64), Sum { amount: str, currency: str }, Words(Words) }
 
 /// What can stand in `t"..."`.
 pub trait Told { fn told(x: Self) -> Hold; }
@@ -13,7 +15,7 @@ impl Told for str { fn told(x: Self) -> Hold { .Text(x.clone()) } }
 impl Told for u64 { fn told(x: Self) -> Hold { .Number(x.to_i64()) } }
 impl Told for i64 { fn told(x: Self) -> Hold { .Number(x) } }
 impl Told for Words { fn told(x: Self) -> Hold { .Words(x.clone()) } }
-impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(x) } }
+impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(std.time.format_date(x)) } }
 impl Told for Moment { fn told(x: Self) -> Hold { .Moment(x.ms) } }
 impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.json.encode(x.amount), currency: x.currency.clone() } } }
 
@@ -27,8 +29,22 @@ pub fn day(text: str) -> Option<std.time.Date> { (try std.time.parse_date(text))
 @derive(Copy, Eq, std.Json)
 pub enum Language { @std.Json(rename: "en") English, @std.Json(rename: "sv") Swedish }
 
-/// Which language, and what the clock shows where somebody sits.
-pub struct Tongue { pub language: Language = .English, pub now: i64 = 0, pub ahead: i64 = 0, pub other: Map<str, str> = Map.new() }
+/// Which language, and what the clock shows where somebody sits. That is the zone that the server has for them, wherever their browser stands, since the server reads what they write by that. Until
+/// it has said which, `ahead` is how many seconds their browser is ahead of Greenwich today.
+pub struct Tongue { pub language: Language = .English, pub now: i64 = 0, pub ahead: i64 = 0, pub other: Map<str, str> = Map.new(), pub zone: str = "", pub clocks: Vec<(i64, i64)> = [] }
+/// From here on it is the clock of this zone, with summer time on the days that have it.
+pub fn Tongue.sits_in(mut t: Tongue, zone: str) {
+    if zone.is_empty() || zone == t.zone { return }
+    let year = local(t.now, 0).date.year.to_i64()
+    t.zone = zone.clone()
+    t.clocks = scope.clocks_in(zone, year - 25, year + 25)
+}
+/// How many seconds the clock is ahead at a moment.
+pub fn Tongue.ahead_at(t: Tongue, ms: i64) -> i64 {
+    let i = t.clocks.len()
+    while i > 0 { i -= 1; if t.clocks[i].0 <= std.i64.div_floor(ms, 1_000) { return t.clocks[i].1 } }
+    t.ahead
+}
 
 /// The lines of a file with words in another language: `English = the other`. A line that begins with `#` is a remark.
 pub fn lines_of(text: str) -> Map<str, str> {
@@ -71,7 +87,7 @@ priv fn Tongue.shown(t: Tongue, h: Hold) -> str {
         .Text(text) => text.clone(),
         .Words(words) => t.says(words),
         .Number(n) => t.grouped(n),
-        .Day(date) => t.day(date),
+        .Day(date) => if day(date) is .Some(d) { t.day(d) } else { date.clone() },
         .Moment(ms) => t.moment(ms),
         .Sum { amount, currency } => {
             let much = std.num.parse_f64(amount) ?? 0.0
@@ -102,15 +118,19 @@ pub fn Tongue.number(t: Tongue, number: str) -> str {
 pub fn Tongue.sum(t: Tongue, amount: str, currency: str) -> str { "${t.number(amount)}\u{a0}${if currency == "SEK" { "kr" } else { currency.clone() }}" }
 
 /// The moment in which it is so many minutes past midnight on a day, where somebody sits, as the server writes it.
-pub fn Tongue.at(t: Tongue, day: std.time.Date, minutes: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (std.time.days_from_civil(day) * 86_400 + minutes * 60 - t.ahead) * 1_000_000_000 }) }
+pub fn Tongue.at(t: Tongue, day: std.time.Date, minutes: i64) -> str {
+    // The server knows best which moment is meant in the nights when the clock is changed.
+    if !t.zone.is_empty() && minutes >= 0 && minutes < 1_440 { return scope.moment_in(t.zone, std.time.format_date(day), "${two((minutes / 60).to_u64())}:${two((minutes % 60).to_u64())}") }
+    std.time.format_rfc3339(std.time.Timestamp { ns: (std.time.days_from_civil(day) * 86_400 + minutes * 60 - t.ahead) * 1_000_000_000 })
+}
 /// The day and the time, `14:30`, of a moment.
 pub fn Tongue.clock(t: Tongue, of: Moment) -> (std.time.Date, str) {
-    let at = local(of.ms, t.ahead)
+    let at = local(of.ms, t.ahead_at(of.ms))
     (at.date, "${two(at.time.hour.to_u64())}:${two(at.time.minute.to_u64())}")
 }
 
 /// The day that it is where somebody sits.
-pub fn Tongue.today(t: Tongue) -> std.time.Date { local(t.now, t.ahead).date }
+pub fn Tongue.today(t: Tongue) -> std.time.Date { local(t.now, t.ahead_at(t.now)).date }
 priv fn local(ms: i64, ahead: i64) -> std.time.DateTime { std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, ahead) }
 
 /// The names in English, which the file with words has in the other language.
@@ -132,7 +152,7 @@ pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
 
 /// A moment of today is its time, and any other is its day.
 priv fn Tongue.moment(t: Tongue, ms: i64) -> str {
-    let at = local(ms, t.ahead)
+    let at = local(ms, t.ahead_at(ms))
     if at.date == t.today() { t.clock(Moment { ms }).1 } else { t.day(at.date) }
 }
 priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
