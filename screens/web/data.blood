@@ -181,7 +181,11 @@ pub fn put_link(field: str, to: Link) -> Put { Put { shown: std.json.encode(to),
 /// What the server works out by itself, as it will be.
 pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, ..put(field, value) } }
 /// Refused when a colleague was first, so that nobody writes over what they have not seen.
-pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(std.json.decode<std.json.Value>(std.json.encode(was)) ?? .Null), ..p } }
+pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(was_seen(std.json.encode(was))), ..p } }
+/// What was seen, as the server holds it against what stands there. A link is known by its id, whatever it is called by now.
+fn was_seen(was: str) -> std.json.Value {
+    if (try std.json.decode<Link>(was)).ok() is .Some(to) { .Str { value: "${to.id}" } } else { std.json.decode<std.json.Value>(was) ?? .Null }
+}
 
 /// A record that is changed, made or thrown away.
 pub struct Write { change: scope.Change, shown: Pending }
@@ -210,12 +214,17 @@ pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
 }
 
 /// One value of one record, from wherever it is shown. What was wrong with the one before is forgotten.
-pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, shown: str, from: str) {
-    d.wrong.retain({ one => one.id != id || one.field != field })
-    if value == from { return }
+pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, shown: str, from: str, says: str) {
+    d.stands_wrong(id, field, "", "")
+    if value == from || value == std.json.encode(was_seen(from)) { return }
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
-    let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: .Some(std.json.decode<std.json.Value>(from) ?? .Null) }
-    d.change([write(kind, at, [put], false)], Words { key: "" })
+    let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: if from.is_empty() { .None } else { .Some(was_seen(from)) } }
+    d.change([write(kind, at, [put], false)], Words { key: says.clone() })
+}
+/// One thing is wrong with a value at a time, and without a sentence nothing is.
+pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
+    d.wrong.retain({ one => one.id != id || one.field != field })
+    if !sentence.is_empty() { d.wrong.push(Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone(), moved }) }
 }
 
 /// All of it or none. What it says stands there for a while with a way back, once it is done.
@@ -412,9 +421,10 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         return
     }
     let _ = d.flights.try_remove(at)
-    let refusal = if whole { "" } else { (std.json.decode<Sentence>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Sentence { sentence: AWAY } }).sentence }
+    let why = std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }
+    let refusal = if whole { "" } else { why.sentence.clone() }
     if f.asks.is_empty() {
-        d.written(f, refusal, status == 409)
+        d.written(f, refusal, why.code == "moved")
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -443,9 +453,9 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         })
     }
 }
-/// What is said to a person of a refusal, whoever refused.
+/// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)
-struct Sentence { sentence: str }
+struct Refused { sentence: str, code: str = "" }
 
 priv fn read_answers(body: [u8], mut out: Vec<str>) -> bool {
     try {
@@ -467,7 +477,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
             while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(one) {
                 let field = one.key_str() catch { std.json.Bad { .. } => continue }
-                d.wrong.push(Wrong { id: p.id.clone(), field, shown: std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }), sentence: refusal.clone(), moved })
+                d.stands_wrong(p.id, field, std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }), refusal, moved)
             }
         } }
         d.pending.retain({ p => p.call != f.id })

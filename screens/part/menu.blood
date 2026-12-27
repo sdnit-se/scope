@@ -8,9 +8,18 @@ pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body:
 
 pub struct Item {
     pub words: web.Words, pub act: web.Act, pub sign: Sign = .None, pub key: str = "", pub bad: bool = false, pub on: bool = false,
+    /// Whom or what it leads to, which is drawn before it, and something small at its end.
+    pub to: Option<web.Link> = .None, pub more: str = "",
+    /// Its sign takes as much room as a face, among others that have one.
+    pub level: bool = false,
+    /// It is one of some that are on or not: one of them, or any.
+    pub marks: Marks = .None,
     /// A line stands before it, and it stands in the row of a list as well.
     pub apart: bool = false, pub quick: bool = false,
 }
+
+@derive(Copy, Eq)
+pub enum Marks { None, One, Any }
 
 const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2)])
 const ITEM: web.Look = web.look("item", [
@@ -33,16 +42,54 @@ pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign
 fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act) {
     let n = items.len()
     if n == 0 { return }
-    // Which one the keyboard is at.
-    let at = v.own("at", 0u64)
+    // It begins at the one that is on. Which one the keyboard is at.
+    let first = items.find_index({ one => one.on && one.marks != .Any }) ?? 0
+    let at = v.own("at", first)
     v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
-        v.el("button", ITEM, [.Attr("type", "button"), .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == 0 { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(shuts.clone().and(one.act.clone()))]) { v =>
-            sign(mut v, one.sign, same: one.bad, meets: one.on)
-            v.el("span", NAMED, []) { v => v.say(one.words) }
-            if !one.key.is_empty() { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
+        v.el("button", ITEM, [
+            .Attr("type", "button"), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
+            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
+        ]) { v => inside(mut v, one) }
+    } }
+}
+/// What a line has in it: whom it leads to or its sign, its words, and a key or a mark at the end.
+fn inside(mut v: web.View, one: Item) {
+    if one.to is .Some(to) { face(mut v, to) } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
+    v.el("span", NAMED, []) { v => v.say(one.words) }
+    if !one.more.is_empty() { v.el("span", MORE, []) { v => v.text(one.more) } }
+    if !one.key.is_empty() { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
+    if one.on && one.marks != .None { v.el("span", KEY, []) { v => sign(mut v, .Done, same: true) } }
+}
+/// The picture of whom or what a link leads to, before its name.
+fn face(mut v: web.View, to: web.Link) {
+    match web.or_empty(to.kind) { "member" => colleague(mut v, to, named: false), "person" => contact(mut v, web.or_empty(to.name), named: false), "company" => logo(mut v, web.or_empty(to.name), .None), _ => () }
+}
+const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.Who)])
+const MORE: web.Look = web.look("more", [.Away, .Type(.Small), .Ink(.Faint), .OneLine])
+const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.S2, .S2)])
+const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Side)])
+/// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
+fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act) {
+    popup(mut v, label, "dialog", shuts) { v => v.el("div", FINDER, []) { v =>
+        let n = found.len()
+        let at = v.own("at", 0u64)
+        let now = if at.now < n { at.now } else { 0 }
+        v.el("label", FIELD, []) { v =>
+            sign(mut v, .Find)
+            v.leaf("input", INNER, [
+                .Role("combobox"), .Label(label.clone()), .Hint(t"Find"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
+                if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter", found[now].act.clone()) } else { .None },
+                // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
+                if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
+            ])
+            if waits_ { waits(mut v) }
         }
+        v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v => for i in 0..n {
+            v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
+        } }
+        if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing here is called that.") } }
     } }
 }
 fn item_goes(at: web.Own<u64>, to: u64) -> web.Act { at.set(to).and(web.focus("item $to")) }

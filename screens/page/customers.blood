@@ -11,7 +11,7 @@ pub struct CustomersAt { pub open: str = "", pub words: str = "", pub sort: str 
 @derive(std.Json)
 pub struct Customers { companies: web.Asked<Company> = web.Asked.none(), shown: part.Shown = part.Shown.none(), notes: web.Asked<Note> = web.Asked.none() }
 @derive(std.Json)
-pub enum CustomersSaid { Filter { words: str }, Rename { id: scope.Id, name: str }, Write { about: scope.Id, text: str, day: str }, Trash { id: scope.Id } }
+pub enum CustomersSaid { Filter { words: str }, Write { about: scope.Id, text: str, day: str }, Trash { id: scope.Id } }
 
 impl web.Page<CustomersAt, CustomersSaid> for Customers {
     fn asks(mut s: Self, at: CustomersAt, mut d: web.Data) {
@@ -20,10 +20,9 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
         if s.companies.at(at.open) is .Some(c) { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", c.id)) }) }
     }
 
-    fn on(mut s: Self, mut at: CustomersAt, what: CustomersSaid, mut d: web.Data) {
+    fn on(mut _s: Self, mut at: CustomersAt, what: CustomersSaid, mut d: web.Data) {
         match what {
             .Filter(words) => at.words = words.clone(),
-            .Rename { id, name } => { if s.companies.by(id) is .Some(c) { d.change([web.set("company", id, [web.put("name", name).from(c.name)])], t"Renamed.") } },
             .Write { about, text, day } => {
                 let note = d.fresh()
                 let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
@@ -82,19 +81,15 @@ fn relation(mut v: web.View, is: Option<str>) {
 }
 
 fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
-    let shuts = web.to("customers", CustomersAt { open: "", ..at.clone() })
+    let (shuts, r) = (web.to("customers", CustomersAt { open: "", ..at.clone() }), web.record_of(c))
     part.panel(mut v, "${c.id}", c.name ?? "", shuts) { v =>
         part.bar(mut v) { v =>
             part.logo(mut v, c.name ?? "", .None)
-            part.renamed(mut v, "${c.id}", t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
+            part.title(mut v, "company", "name", r)
             part.menu(mut v, "company", t"More", does(c))
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
-        part.facts(mut v) { v =>
-            v.el("span", web.PLAIN, []) { v => relation(mut v, c.customer) }
-            if c.owner is .Some(o) { part.colleague(mut v, o) }
-            if c.city is .Some(city) { v.el("span", web.PLAIN, []) { v => v.text(city) } }
-        }
+        v.el("div", web.PLAIN, []) { v => for name in ["customer", "owner", "city", "domain"] { part.told(mut v, "company", name, r) } }
         composer(mut v, c)
         part.each(mut v, s.notes, t"Nothing has been written here yet.") { v, one => note(mut v, one) }
     }

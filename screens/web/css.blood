@@ -22,7 +22,7 @@ pub enum Weight { Plain, Firm, Strong }
 pub enum Round { None, Small, Corner, Large, Full, TopLeft }
 /// Heights, things that are square, and widths.
 @derive(Copy, Eq)
-pub enum Size { Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Waits, Panel, Beside, Menu, Dialog, Reading, Name, Column, Half, Whole, Hug, Screen }
+pub enum Size { Tab, Button, Field, Row, Catch, Bar, Place, Bars, Chart, Dot, Sign, SignPlace, Who, WhoLarge, LogoLarge, MonthSide, Rail, Side, Waits, Panel, Beside, Menu, Dialog, Reading, Name, Column, Half, Whole, Hug, Fit, Screen }
 @derive(Copy, Eq)
 pub enum Side { Top, Right, Bottom, Left, All }
 @derive(Copy, Eq)
@@ -46,7 +46,7 @@ pub enum Rule {
     Apart(Side, Space),
     /// Reaches so far beyond its place to the sides, so that what it does not lie on stands in line with what is around it.
     Beyond(Space),
-    Wide(Size), High(Size), AtLeast(Size), AtMost(Size), LowAtLeast(Size), Square(Size),
+    Wide(Size), High(Size), AtLeast(Size), AtMost(Size), LowAtLeast(Size), LowAtMost(Size), Square(Size),
     Ink(Ink), Back(Back), Edge(Side, Line),
     /// A line below that stands in from the sides, and is gone where there is another ground.
     Under,
@@ -60,6 +60,8 @@ pub enum Rule {
     Type(Type), Weight(Weight), Close, OneLine, Lines, Centered,
     /// Text in a cell that is as high as its row, in the middle of it. It is quicker to draw than a row of things.
     Cell, AtEnd,
+    /// What it holds stands in the middle of its height.
+    Middle,
     /// It scrolls in itself, clips what is too much, or stays at the top or the bottom of what scrolls.
     Scrolls, Clips, Sticks(Side),
     /// A child can stand over it, and it stands over its parent: at a side of it, or all of it. `Above` is over its neighbours too.
@@ -75,6 +77,8 @@ pub enum Rule {
     Meets,
     /// When a pointer is on it, a finger or a button down, or the keyboard there.
     Hover(Vec<Rule>), Pressed(Vec<Rule>), Focus(Vec<Rule>),
+    /// When the keyboard is in something within it.
+    Within(Vec<Rule>),
     /// While the element is given `.Is` with this word.
     Is(str, Vec<Rule>),
     /// When the page is narrower than 600 pixels, when it is 1,200 or more, and where a finger is what points.
@@ -127,10 +131,13 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         },
         .Pressed(rules) => written(mut out, "$whose:is(:active,[data-as~=pressed] *)", rules),
         .Focus(rules) => written(mut out, "$whose:is(:focus-visible,[data-as~=focus] *)", rules),
+        .Within(rules) => written(mut out, "$whose:focus-within", rules),
         .Is(word, rules) => written(mut out, "$whose[data-is~=$word]", rules),
         .Narrow(rules) => when(mut out, "max-width:599px", whose, rules),
         .Broad(rules) => when(mut out, "min-width:1200px", whose, rules),
         .Touch(rules) => when(mut out, "any-pointer:coarse", whose, rules),
+        // What is written in there needs its room, and lies over what is beside it.
+        .Cell => out.push("$whose:has(input){overflow:visible;z-index:1}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
         .WhenNear => out.push("$whose{opacity:0}@media(hover:none){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,:has([aria-expanded=true]),[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
         _ => (),
@@ -160,6 +167,7 @@ priv fn said(rule: Rule) -> str {
         .High(size) => "height:${size.css()};",
         .AtLeast(size) => "min-width:${size.css()};",
         .AtMost(size) => "max-width:min(${size.css()},100%);",
+        .LowAtMost(size) => "max-height:${size.css()};",
         .LowAtLeast(size) => "min-height:${size.css()};",
         .Square(size) => "width:${size.css()};height:${size.css()};flex:none;",
         .Ink(ink) => "color:${ink.css()};",
@@ -181,6 +189,7 @@ priv fn said(rule: Rule) -> str {
         .Cell => "display:block;height:100%;align-content:center;min-width:0;white-space:nowrap;overflow:clip;text-overflow:ellipsis;",
         // What sticks in it is above what else is in it, and above nothing outside.
         .Scrolls => "overflow:auto;overscroll-behavior:contain;min-height:0;isolation:isolate;",
+        .Middle => "align-content:center;",
         .AtEnd => "text-align:end;justify-items:end;",
         .Clips => "overflow:clip;",
         .Sticks(side) => "position:sticky;${if side == .Bottom { "bottom" } else { "top" }}:0;z-index:2;",
@@ -206,7 +215,7 @@ pub fn Size.css(s: Size) -> str {
     match s {
         .Tab => "var(--tab)", .Button => "var(--button)", .Field => "var(--field)", .Row => "var(--row)", .Catch => "var(--catch)", .Bar => "var(--bar)", .Place => "var(--place)", .Bars => "var(--bars)", .Chart => "var(--chart)", .Dot => "var(--dot)", .Sign => "var(--sign)",
         .SignPlace => "var(--sign-place)", .Who => "var(--who)", .WhoLarge => "var(--who-large)", .LogoLarge => "var(--logo-large)", .MonthSide => "var(--month-side)", .Rail => "var(--rail)", .Side => "var(--side)", .Waits => "var(--waits)", .Panel => "var(--panel)", .Half => "var(--half)", .Screen => "100dvh", .Beside => "var(--beside)", .Menu => "var(--menu)",
-        .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content",
+        .Dialog => "var(--dialog)", .Reading => "var(--reading)", .Name => "var(--name)", .Column => "var(--column)", .Whole => "100%", .Hug => "max-content", .Fit => "fit-content",
     }
 }
 priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "var(--corner-small)", .Corner => "var(--corner)", .Large => "var(--corner-large)", .Full => "999px", .TopLeft => "var(--corner-large) 0 0 0" } }

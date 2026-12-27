@@ -1,0 +1,248 @@
+/// The value in all its sorts, on a page that shows whatever a kind has.
+namespace page
+
+const K: str = "00000000-0000-4000-8000-0000000000aa"
+const ME: str = "00000000-0000-4000-8000-0000000000ff"
+@derive(std.Json)
+struct ThingAt { kind: str = "", open: str = "" }
+@derive(std.Json)
+struct Thing { all: web.Asked<web.Record> = web.Asked.none() }
+impl web.Page<ThingAt, str> for Thing {
+    fn asks(mut s: Self, at: ThingAt, mut d: web.Data) { d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["all"]) }) }
+    fn on(mut _s: Self, mut _at: ThingAt, _what: str, mut _d: web.Data) {}
+    fn view(s: Self, at: ThingAt, mut v: web.View) {
+        let fields: Vec<scope.Field> = if v.kind(at.kind) is .Some(k) { k.fields.clone() } else { [] }
+        for i in 0..s.all.len() { for f in fields { v.el("div", web.PLAIN, [.Key("${s.all.key(i)} ${f.name}")]) { v => part.value(mut v, at.kind, f, s.all.row(i)) } } }
+        v.el("div", web.PLAIN, [.Role("status")]) { v => part.notices(mut v, []) }
+    }
+}
+fn field(name: str, words: str, holds: str, more: str = "") -> str { "{\"name\":\"$name\",\"words\":\"$words\",\"type\":\"$holds\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false${if more.contains("\"sets\"") { "" } else { ",\"sets\":true" }}$more}" }
+fn kinds() -> str {
+    let fields: Vec<str> = [
+        field("city", "City", "text"), field("code", "Code", "text").replace("\"needed\":false", "\"needed\":true"), field("sum", "Amount", "money"), field("size", "Size", "number"), field("chance", "Chance", "number", ",\"shown\":{\"as\":\"percent\"}"), field("phone", "Phone", "phone"),
+        field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("sort", "Sort", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"Consulting\"},{\"is\":\"b\",\"words\":\"Recruitment\"},{\"is\":\"c\",\"words\":\"Old\",\"retired\":true}]"),
+        field("likes", "Interests", "choices", ",\"choices\":[{\"is\":\"net\",\"words\":\"Networks\"},{\"is\":\"it\",\"words\":\"Support\"}]"), field("mails", "Emails", "emails"), field("agreed", "Agreed", "flag"), field("owner", "Owner", "link", ",\"links\":\"member\""),
+        field("firm", "Company", "link", ",\"links\":\"company\""), field("word", "Password", "secret"), field("full", "Address", "text", ",\"sets\":false,\"reads\":[\"city\",\"code\"]"), field("made_at", "Made", "time", ",\"sets\":false").replace("\"common\":false", "\"common\":true"),
+    ]
+    "[{\"name\":\"thing\",\"words\":\"Things\",\"label\":\"city\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+}
+fn thing(more: str = "") -> str {
+    let raw = "[{\"id\":\"$K\",\"city\":\"Umeå\",\"code\":\"X1\",\"sum\":{\"amount\":12500.5,\"currency\":\"SEK\"},\"size\":1250,\"chance\":35,\"phone\":\"+46701234567\",\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T13:30:00.000000Z\",\"sort\":\"a\",\"likes\":[\"net\"],\"mails\":[\"a@example.test\",\"b@example.test\"],\"agreed\":false,\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"firm\":null,\"word\":true,\"full\":\"X1 Umeå\",\"made_at\":\"2026-12-27T08:00:00.000000Z\"}]"
+    if more.is_empty() { raw } else { let two = more.split("|"); raw.replace(two[0], two[1]) }
+}
+fn things() -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Thing, ThingAt, str>("*")] }
+    web.trial(site, "/thing", [("thing", thing()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"},{\"id\":\"$ME\",\"name\":\"Sara Berg\"}]"), ("company", "[{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}]")], kinds: kinds())
+}
+/// The last thing that was written, once the server has it.
+fn wrote(mut p: web.Trial) -> str {
+    p.settles()
+    let out: str = ""
+    for one in p.sent { if one.contains("\"do\":\"change\"") || one.contains("\"do\":\"undo\"") { out = one.clone() } }
+    out
+}
+
+test "every sort of field is shown as people write it, in both languages" {
+    let (p, said) = (things(), "")
+    for one in ["Umeå", "12,500.5\u{a0}kr", "1,250", "35%", "070-123 45 67", "Fri 8 Jan", "Consulting", "Networks", "a@example.test, b@example.test", "Kim Lind", "Filled in"] { assert "$one ${p.shows(one)}" == "$one true" }
+    assert part.said(web.Tongue { language: .Swedish }, scope.Field.plain("sum", "Amount", .Money), "{\"amount\":-1234567.25,\"currency\":\"EUR\"}") == "-1\u{a0}234\u{a0}567,25\u{a0}EUR"
+}
+
+test "a text is changed where it stands: Enter and leaving save it, and Escape lets it be" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    assert p.holds("City") == "Umeå"
+    p.types("City", "Luleå")
+    p.keys("City", "Escape")
+    assert p.sent.len() == 1 && p.shows("Umeå") && !p.shows("Luleå")
+    // It begins anew, and not with what was let be.
+    p.press("City: Umeå")
+    assert p.holds("City") == "Umeå"
+    p.types("City", "Luleå ")
+    p.keys("City", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"city\":\"Luleå\"},\"from\":{\"city\":\"Umeå\"}") && p.has("value $K city")
+    p.settles()
+    assert p.shows("City is saved.")
+    p.press("Undo")
+    said = wrote(mut p)
+    assert said.contains("\"do\":\"undo\"")
+    p.press("Code: X1")
+    p.leaves_("Code", "X2")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"code\":\"X2\"}")
+    // Whoever only looks changes nothing.
+    let sent = p.sent.len()
+    p.settles()
+    p.press("Size: 1,250")
+    p.leaves_("Size", "")
+    assert p.sent.len() == sent
+}
+
+test "a letter begins to write, one key empties and another copies" {
+    let (p, said) = (things(), "")
+    p.keys("City: Umeå", "Letter", "S")
+    assert p.holds("City") == "S"
+    p.keys("City", "Escape")
+    p.keys("City: Umeå", "Mod+c")
+    assert p.copied == "Umeå"
+    p.keys("City: Umeå", "Delete")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"city\":null}") && p.has("value $K city")
+    // What a record cannot be without is not emptied.
+    p.press("Code: X1")
+    p.types("Code", " ")
+    p.keys("Code", "Enter")
+    assert p.shows("This cannot be empty.")
+}
+
+test "numbers and sums are taken as people write them, and what is none stands there with why" {
+    let (p, said) = (things(), "")
+    p.press("Amount: 12,500.5\u{a0}kr")
+    p.types("Amount", "40 EUR")
+    p.keys("Amount", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sum\":{\"amount\":40,\"currency\":\"EUR\"}}") && p.shows("40\u{a0}EUR")
+    p.press("Size: 1,250")
+    p.types("Size", "many")
+    let sent = p.sent.len()
+    p.leaves_("Size", "many")
+    assert p.sent.len() == sent && p.shows("many")
+    p.press("Size: many")
+    assert p.holds("Size") == "many" && p.shows("This has to be a number")
+    p.types("Size", "1 300,5")
+    p.keys("Size", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"size\":1300.5}")
+}
+
+test "what the server refuses is not lost, and is written again or let be" {
+    let (p, said) = (things(), "")
+    p.press("Phone: 070-123 45 67")
+    p.types("Phone", "12")
+    p.refuses("12 is not a phone number.")
+    p.keys("Phone", "Enter")
+    p.settles()
+    p.press("Phone: 12")
+    assert p.holds("Phone") == "12" && p.shows("12 is not a phone number.")
+    // It is not sent again by whoever only looks at it.
+    let sent = p.sent.len()
+    p.leaves_("Phone", "")
+    assert p.sent.len() == sent && p.shows("12")
+    p.press("Phone: 12")
+    p.keys("Phone", "Escape")
+    assert p.shows("070-123 45 67")
+}
+
+test "nobody writes over what a colleague has written meanwhile without having seen it" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    p.types("City", "Luleå")
+    p.becomes("thing", thing("Umeå\",\"code|Piteå\",\"code"))
+    assert p.holds("City") == "Luleå" && p.shows("Somebody has written this meanwhile: Piteå")
+    p.press("Keep theirs")
+    assert p.shows("Piteå") && !p.shows("Luleå")
+    // Who leaves before they have seen it is told by the server, and nothing of theirs is lost.
+    p.press("City: Piteå")
+    p.types("City", "Boden")
+    p.becomes("thing", thing("Umeå\",\"code|Kalix\",\"code"))
+    p.refuses("Somebody has changed City since you opened it.", "moved")
+    p.leaves_("City", "Boden")
+    said = wrote(mut p)
+    assert said.contains("\"from\":{\"city\":\"Piteå\"}")
+    p.settles()
+    p.press("City: Boden")
+    assert p.holds("City") == "Boden" && p.shows("Somebody has written this meanwhile: Kalix")
+    p.press("Write mine")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"city\":\"Boden\"},\"from\":{\"city\":\"Kalix\"}")
+}
+
+test "one of some, and some of many, are picked" {
+    let (p, said) = (things(), "")
+    p.press("Sort: Consulting")
+    assert p.shows("Recruitment") && !p.shows("Old")
+    p.press("Recruitment")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sort\":\"b\"},\"from\":{\"sort\":\"a\"}") && !p.shows("Consulting")
+    p.press("Sort: Recruitment")
+    p.press("None")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sort\":null}")
+    p.press("Interests: Networks")
+    p.press("Support")
+    // It stays open for the next one.
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"likes\":[\"net\",\"it\"]}") && p.shows("Networks, Support")
+    p.press("Networks")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"likes\":[\"it\"]},\"from\":{\"likes\":[\"net\",\"it\"]}")
+}
+
+test "a link is found by its name, and colleagues are all there with oneself first" {
+    let (p, said) = (things(), "")
+    p.press("Owner: Kim Lind")
+    p.settles()
+    assert in_order(p, ["Sara Berg", "Kim Lind", "Åsa Ek", "Nobody"]) && p.sent.any({ one => one.contains("\"field\":\"left_at\",\"empty\":true") })
+    p.types("Owner", "ås")
+    p.keys("Owner", "Enter")
+    assert p.shows("Åsa Ek")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"owner\":\"$B\"},\"from\":{\"owner\":\"$A\"}")
+    p.keys("Company", "Letter", "s")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"where\":{\"words\":\"s\"}") })
+    p.press("Stenvik Energi")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"firm\":\"$C\"},\"from\":{\"firm\":null}")
+}
+
+test "a day is typed or pressed, and a time goes with its day" {
+    let (p, said) = (things(), "")
+    p.press("Closes: Fri 8 Jan")
+    p.types("A day, such as fri 8 or +2w", "+2w")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"closes\":\"2027-01-10\"}")
+    p.press("Closes: Sun 10 Jan")
+    p.press("No date")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"closes\":null}")
+    p.press("Starts: Fri 8 Jan")
+    assert p.holds("Time, such as 14.30") == "13:30"
+    p.press("Sat 9 Jan")
+    p.types("Time, such as 14.30", "8")
+    p.press("Save")
+    // Until the server has worked out the moment it shows here as it will be there.
+    assert p.shows("Sat 9 Jan")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-09T08:00\"}")
+}
+
+test "several addresses stand on lines, a switch turns, and a secret is only written" {
+    let (p, said) = (things(), "")
+    p.press("Emails: a@example.test, b@example.test")
+    assert p.holds("Emails") == "a@example.test\nb@example.test"
+    p.types("Emails", "b@example.test, c@example.test")
+    p.press("Save")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"mails\":[\"b@example.test\",\"c@example.test\"]}")
+    p.press("Agreed: No")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"agreed\":true},\"from\":{\"agreed\":false}")
+    p.press("Password: Filled in")
+    assert p.holds("Password") == ""
+    p.types("Password", "a word")
+    p.keys("Password", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"word\":\"a word\"}") && !said.contains("\"from\"") && p.shows("Filled in") && !p.reads().contains("a word")
+}
+
+test "what somebody may not write says why" {
+    let (p, said) = (things(), "")
+    let sent = p.sent.len()
+    p.press("Address: X1 Umeå")
+    assert p.shows("It is worked out from City, Code.")
+    p.keys("Made: 08:00", "Letter", "x")
+    assert p.shows("Scope keeps this by itself.") && p.sent.len() == sent
+}

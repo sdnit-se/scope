@@ -1,0 +1,15 @@
+namespace page
+
+@derive(std.Json)
+struct ToldThen { what: str, body: str, now: f64 }
+/// When the program has fallen in `play.ts`, all that it was told lies in `.look/fell.json`. Here it is told again, and Blood says where it falls. Without such a file there is nothing to do.
+test "what fell in a browser" {
+    provide { std.sys.Host } {
+        let told: Vec<ToldThen> = std.json.decode((try std.sys.Fs.read_text(".look/fell.json")).ok() ?? "[]")?
+        let (site, app) = (web.Site { around: part.site, pages: [web.page<Customers, CustomersAt, CustomersSaid>("customers"), web.page<People, PeopleAt, PeopleSaid>("people"), web.page<Parts, PartsAt, str>("parts")] }, web.App {})
+        for one in told {
+            let _ = if one.what.is_empty() { app.begin(site, std.json.decode<web.Begins>(one.body)?, one.now) } else { app.happened(site, std.json.decode<web.Happened>(one.what)?, std.bytes.of_str(one.body)) }
+        }
+        assert app.d.turn + 1 >= told.len()
+    }
+}
