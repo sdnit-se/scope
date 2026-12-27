@@ -9,7 +9,7 @@ fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25") -> web.Tria
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]}]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
-    let site = web.Site { around: part.site, pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
 }
 
@@ -245,6 +245,27 @@ test "one that is thrown away from its own menu is that one, also when others ar
     assert p.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") }) && !p.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") }) && p.shows("1 picked")
 }
 
+test "what is thrown away while it is open closes, by its menu and among several, and can be taken back" {
+    let p = a_list("/customers/$A?view=all")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: A })
+    p.press("Move to trash")
+    assert p.address() == "/customers?view=all"
+    p.settles()
+    assert p.shows("Moved to the trash. Undo")
+    let several = a_list("/customers/$A?view=all")
+    for id in [A, B] { several.happens(web.Happened { what: "pick", node: several.node_of("grid"), text: id.clone() }) }
+    several.press("Move to trash")
+    assert several.address() == "/customers?view=all" && !several.shows("picked")
+    several.settles()
+    assert several.shows("moved to the trash. Undo")
+}
+
+test "an agent does the same without a button, whichever page is open" {
+    let p = a_list("/deal")
+    p.happens(web.Happened { what: "do", text: "{\"Trash\":{\"kind\":\"company\",\"ids\":[\"$A\"]}}" })
+    assert p.address() == "/deal" && p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"trash\":true}")
+}
+
 test "a heading goes when nothing stands under it" {
     let p = a_list("/deal?by=stage")
     assert p.shows("Meeting 2") && p.shows("Won 1")
@@ -276,7 +297,7 @@ test "what cannot be read keeps the keyboard, and says why" {
 
 test "a person is found by a number however it is written" {
     let fields = "${field("name", "Name", "text")},${field("phone", "Phone", "phone")}"
-    let site = web.Site { around: part.site, pages: [web.page<Any, ListAt, ListSaid>("people")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people")] }
     let p = web.trial(site, "/people", [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\",\"phone\":\"+46701234567\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\",\"phone\":null}]")], kinds: "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[$fields]}]")
     for words in ["070-123 45 67", "0701234567", "+46701234567", "701234"] { p.types("Filter", words); assert p.shows("Kim Lind") && !p.shows("Åsa Ek") }
 }
