@@ -65,12 +65,12 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
     v.el("header", part.TOP, []) { v =>
         part.button(mut v, if s.what == "design" { t"Designs" } else { t"Mailings" }, web.go(if s.what == "design" { "/designs" } else { "/mailing" }), kind: .Bare, sign: .Left, alone: true)
         v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(said(.Text { id: "", name: "name", text: web.TYPED }))])
-        if v.narrow { v.leaf("div", part.GAP, []) } else { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
+        if !v.narrow { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
         if !locked && !v.narrow {
             part.button(mut v, t"Undo", said(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
         }
         v.el("div", part.TABS, [.Role("group"), .Label(t"How it is shown")]) { v =>
-            let phone = at.seen == "phone"
+            let phone = on_phone(at, v)
             way_to_see(mut v, t"On a computer", .Computer, !phone, LetterAt { seen: "computer", ..at.clone() })
             way_to_see(mut v, t"On a phone", .Phone, phone, LetterAt { seen: "phone", ..at.clone() })
             way_to_see(mut v, t"In the dark", .Dark, !at.dark.is_empty(), LetterAt { dark: if at.dark.is_empty() { "yes" } else { "" }, ..at.clone() })
@@ -78,6 +78,8 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
         part.menu(mut v, "letter", t"More", s.more(at, v, locked))
     }
 }
+/// Whoever sits at a phone sees it as a phone does, until they say otherwise.
+fn on_phone(at: LetterAt, v: web.View) -> bool { at.seen == "phone" || at.seen.is_empty() && v.narrow }
 fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: LetterAt) {
     v.el("button", part.TAB, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("letter", to)))]) { v => part.sign(mut v, sign, same: true, meets: on) }
 }
@@ -128,7 +130,7 @@ fn tells(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
 const DARK: str = "<style>html{background:#fff;filter:invert(1) hue-rotate(180deg)}img{filter:invert(1) hue-rotate(180deg)}</style></head>"
 
 fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: str, locked: bool) {
-    let drawn = l.drawn(s.brand, somebody(at), at.preview.is_empty())
+    let drawn = l.shown().drawn(s.brand, somebody(at), at.preview.is_empty())
     let (page, plain): (str, str) = (drawn.html.clone(), drawn.text.clone())
     // Whoever only looks sees what the server says, as soon as it has all of this.
     if !at.preview.is_empty() && !s.dirty && (try scope.Id.parse(s.id)).ok() is .Some(id) {
@@ -136,7 +138,7 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
         if seen is .Some(it) { page = it.html.clone(); plain = it.text.clone() }
     }
     let html = if at.dark.is_empty() { page } else { page.replace("</head>", DARK) }
-    let wide: u64 = if at.seen == "phone" { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
+    let wide: u64 = if on_phone(at, v) { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
     v.el("div", STAGE, [.Key("stage"), .Name("stage"), if on.is_empty() || locked { .None } else { .Keys("Delete Backspace", said(.Remove { id: on.clone() })) }]) { v =>
         if s.what == "draft" { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, hint, value) in [("subject", t"Subject", t"What they see first", l.subject.clone()), ("preheader", t"Preview", t"The line after it in the inbox", l.preheader.clone())] {
             v.el("label", INBOX, [.Key(name.clone())]) { v =>
@@ -147,7 +149,7 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
         if at.preview == "words" { v.el("pre", PLAIN_WORDS, []) { v => v.text(plain) }; return }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", PAPER, []) { v =>
             page_of_it(mut v, html, wide, t"The letter as it looks")
-            if at.preview.is_empty() && !locked { s.over(mut v, l, on, at.seen == "phone") } else { v.leaf("div", OVER, []) }
+            if at.preview.is_empty() && !locked { { let phone = on_phone(at, v); s.over(mut v, l, on, phone) } } else { v.leaf("div", OVER, []) }
         } }
     }
 }
