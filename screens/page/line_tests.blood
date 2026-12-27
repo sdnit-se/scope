@@ -281,6 +281,37 @@ test "a key goes nowhere where one may see nothing, and the page of keys does no
     assert p.address() == a_line().address()
 }
 
+test "the word of a kind before the words narrows it to that, in English and in Swedish, and hides nothing" {
+    for words in ["people sten", "person sten", "personer sten"] {
+        let p = a_line("/note")
+        looks_for(mut p, words)
+        assert in_order(p, ["People", "Sten  Lager"]) && !p.shows("Sten vik Energi  Company")
+        p.keys("Search Scope", "Enter")
+        p.settles()
+        assert p.address().starts_with("/people/")
+    }
+    // The name alone is the place.
+    let p = a_line()
+    looks_for(mut p, "people")
+    p.keys("Search Scope", "Enter")
+    assert p.address() == "/people"
+}
+
+test "a press narrows it to one kind, and Backspace in the empty field takes that away" {
+    let p = a_line("/note")
+    looks_for(mut p, "sten")
+    assert p.shows("Sten  Lager") && in_order(p, ["Sten vik Energi", "Company"])
+    press_last(mut p, "People")
+    assert p.shows("Sten  Lager") && p.shows("Person") && !p.shows("Company") && p.focus == "line"
+    p.types("Search Scope", "zzz")
+    p.settles()
+    assert p.shows("New person") && !p.shows("New company")
+    p.types("Search Scope", "")
+    p.keys("Search Scope", "Backspace")
+    p.types("Search Scope", "sten")
+    assert in_order(p, ["Sten vik Energi", "Company"])
+}
+
 // ── What a second reader found before this was given out ──
 
 test "the list stays as somebody has it when something is done from the line with what is open or picked" {
