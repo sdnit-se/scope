@@ -23,15 +23,15 @@ impl web.Page<ImportAt, ImportSaid> for Import {
     fn asks(mut s: Self, at: ImportAt, mut d: web.Data) {
         if at.open != s.kind {
             if s.saving.busy() { d.resolve(ImportAt { open: s.kind.clone() }) }
-            else { s = Import { kind: at.open.clone() }; d.importing = .None }
+            else { s = Import { kind: at.open.clone() }; d.sheet(.None) }
         }
         s.receives(mut d)
         s.prepare(mut d)
         s.progress(mut d)
-        if !s.saving.whole.is_empty() {
+        if !s.sheets.is_empty() {
             let saved = s.saving.parts.fold(0u64, { total, part => total + part.rows.len() })
             let to = web.to("import", ImportAt { open: s.kind.clone(), back: at.back.clone() })
-            d.sheet(web.Importing { whole: s.saving.whole.clone(), to, busy: s.saving.busy(), saved, total: s.plan.len() })
+            d.sheet(.Some(web.Importing { whole: s.saving.whole.clone(), to, busy: s.saving.busy(), saved, total: if s.saving.whole.is_empty() { 0 } else { s.total() } }))
         }
     }
     fn on(mut s: Self, mut at: ImportAt, what: ImportSaid, mut d: web.Data) { s.accept(at.open, what, mut d) }
@@ -161,7 +161,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
     if !k.may.contains("make") && !k.may.contains("change") { return }
     if what is .Template | .File { .. } {
         s = Import { kind: kind.clone(), where_to: destinations(k, d.kinds, d.now_here.other) }
-        d.importing = .None
+        d.sheet(.None)
     }
     if s.kind != kind { return }
     if what is .Replace { .. } | .Cell { .. } | .All | .Leave(_) | .Restore | .MapTo { .. } { s.dirty = true }
@@ -335,17 +335,17 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
         if shown.is_empty() { part.empty(mut v, t"Include a column besides the record ID."); return }
         let all: Vec<u64> = []
         let heads: Map<u64, web.Words> = Map.new()
-        for group in 0..4 {
+        for group in 0..5 {
             let start = all.len()
             for line in s.plan {
-                let one: u64 = if line.why == "Left out" { 3 } else if !line.why.is_empty() || s.saving.done && !line.saved { 0 } else if !line.existing.is_empty() { 1 } else { 2 }
-                if one == group && (!s.errors || one == 0 || !ready && one == 3) { all.push(line.row) }
+                let one: u64 = if line.why == "Left out" { 4 } else if line.unchanged() { 3 } else if !line.why.is_empty() || s.saving.done && !line.saved { 0 } else if !line.existing.is_empty() { 1 } else { 2 }
+                if one == group && (!s.errors || one == 0 || !ready && one == 4) { all.push(line.row) }
             }
             let count = all.len() - start
             if count > 0 { heads.insert(start, match group {
                 0 => if ready { t"To look at $count" } else { t"Not saved $count" },
                 1 => t"Changes what is here $count",
-                2 => t"New $count", _ => t"Left out $count",
+                2 => t"New $count", 3 => t"Unchanged $count", _ => t"Left out $count",
             }) }
         }
         let first = if s.first >= all.len() { 0 } else { s.first }
@@ -375,7 +375,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                     v.el("tr", web.PLAIN, [.Key("$nr")]) { v =>
                         v.el("th", SHEET_CELL, [.Attr("scope", "row")]) { v =>
                             v.el("div", SHEET_ROW, []) { v =>
-                                if ready && (out || line.why.is_empty()) { part.button(mut v, if out { t"Include row $nr" } else { t"Leave out row $nr" }, importing(.Leave { row: i }), kind: .Bare, sign: if out { .New } else { .Done }, alone: true, on: !out) }
+                                if ready && (out || line.change.is_some()) { part.button(mut v, if out { t"Include row $nr" } else { t"Leave out row $nr" }, importing(.Leave { row: i }), kind: .Bare, sign: if out { .New } else { .Done }, alone: true, on: !out) }
                                 else if line.saved { v.say(t"Saved") } else { v.text("$nr") }
                             }
                         }
@@ -407,9 +407,10 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             let bad = s.plan.fold(0u64, { total, row => total + if !row.why.is_empty() { 1 } else { 0 } })
             if !ready && (bad > 0 || s.errors) { part.button(mut v, t"Not saved", importing(.Errors), count: .Some(bad), on: s.errors, kind: .Bare) }
             v.leaf("div", part.GAP, [])
+            let n = s.total()
             let count = n - bad
             if ready {
-                let known = s.plan.fold(0u64, { total, line => total + if line.why.is_empty() && !line.existing.is_empty() { 1 } else { 0 } })
+                let known = s.plan.fold(0u64, { total, line => total + if line.change.is_some() && !line.existing.is_empty() { 1 } else { 0 } })
                 let add = count - known
                 if known == 1 { v.say(t"$add new, 1 changes what is there") } else if known > 1 { v.say(t"$add new, $known change what is there") } else { v.say(t"$add new") }
                 let what = if count == 1 { v.tongue.word(part.one_called(k)).lower() } else { title.lower() }

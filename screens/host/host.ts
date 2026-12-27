@@ -7,7 +7,7 @@ import { pictured, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
-  | { do: 'OnClose'; name: string; value: string }
+  | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
@@ -206,7 +206,7 @@ const warn = () => {
   else removeEventListener('beforeunload', stays)
 }
 addEventListener('pagehide', (event) => {
-  if (onClose && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
+  if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
 })
 const taken = (node: Node | undefined, all: Iterable<File>) => {
   const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
@@ -250,7 +250,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
-  else if (one.do === 'OnClose') { onClose = one.value ? one : undefined; warn() }
+  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
