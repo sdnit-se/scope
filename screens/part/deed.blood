@@ -22,6 +22,8 @@ pub struct On {
     pub r: web.Record, pub ids: Vec<str> = [],
     /// Where it opens, and where one goes when it is thrown away while it is open.
     pub opens: str, pub leaves: str = "",
+    /// Where one writes about it, when that is another place: a page of its own that is open stays.
+    pub writes: str = "",
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
 }
@@ -34,18 +36,26 @@ fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field
 /// In the order in which they stand in a menu.
 pub fn deeds() -> Vec<Deed> {
     [
-        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) } } },
+        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
+            // A text is not written about another, and nothing on what one may only see.
+            if on.many() || k.name is "note" | "task" | "file" | "message" | "reply" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
+        } },
         Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
             if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }
         } },
         Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
-            if on.many() || !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+            if on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
             .None
+        } },
+        Deed { name: "runs_on", words: t"Runs on", says: t"Says that an assignment has no last day.", sign: .Time, key: "R", undo: .Back, how: { k, on =>
+            if k.name != "assignment" || !k.may.contains("change") || !k.fields.any({ f => f.name == "runs_on" && f.sets }) { return .None }
+            let runs = !on.many() && on.r.field("runs_on") == "true"
+            .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
@@ -59,9 +69,8 @@ pub fn deeds() -> Vec<Deed> {
     ]
 }
 
-/// What leads out of Scope is a link, which only a press follows, so it promises no key.
 fn Deed.item(one: Deed, how: How) -> Item {
-    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: if how.out.is_empty() { one.key.clone() } else { "" }, quick: one.quick, apart: one.apart, bad: one.bad }
+    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
 /// What can be done with this now.
 pub fn can(k: scope.Kind, on: On) -> Vec<Item> {
@@ -77,7 +86,11 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str } }
+pub enum Do {
+    Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str },
+    /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
+    Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
+}
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
@@ -89,11 +102,55 @@ pub fn does(what: str, mut d: web.Data) {
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
         },
+        .Ends { ids, day, runs_on, quiet } => {
+            let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("assignment", id, [web.put("until", until), web.put("runs_on", runs)])) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if quiet { t"" } else { t"$n [record|records] changed." }) }
+        },
         .Plan { id, name, day } => {
             let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
-            let puts: Vec<web.Put> = [web.put("title", name), web.put("due", "${day}T09:00")]
-            if d.member is .Some(me) { puts.push(web.put("owner", me)) }
-            d.change([web.make("task", task, puts), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+            let puts: Vec<web.Put> = [web.put("title", name)]
+            // Nine in the morning where somebody sits, which the server is told as it is said there. It shows at once wherever the tasks of this record stand.
+            if web.day(day) is .Some(on) { puts.push(web.put_shown("due", .Str { value: "${day}T09:00" }, .Str { value: web.Tongue { ahead: d.ahead }.at(on, 540) })) }
+            if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
+            d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+        },
+        .Make { kind, name } => {
+            if name.trim().is_empty() { return }
+            let (id, puts) = (d.fresh(), web.named(kind, if d.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, name))
+            if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
+            d.change([web.make(kind, id, puts)], t"${name.trim()} is there now.")
+            d.go(beside_of(kind, "$id"))
         },
     }
+}
+
+/// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
+pub fn keys_everywhere() -> Vec<(str, web.Words)> {
+    [("Ctrl K", t"Find or do"), ("/", t"Filter the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Send what is written")]
+}
+/// The sign of what is not somebody and has no logo.
+pub fn sign_of(kind: str) -> Sign {
+    match kind { "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
+}
+
+/// What a colleague has opened in this browser, the last one first. Only which it was is kept, and never what it is called: that is asked of the server each time, so what has been erased or closed
+/// to them since has no name here.
+@derive(std.Json, Eq)
+pub struct Lately { pub kind: str, pub id: scope.Id }
+pub fn lately(mut v: web.View) -> Vec<Lately> {
+    // Until 27 December 2026 the names lay here too, for whoever sat at this computer.
+    if !v.kept<Vec<web.Link>>("lately", []).now.is_empty() { v.keeps<Vec<web.Link>>("lately", []) }
+    if v.me.member is .Some(me) { v.kept<Vec<Lately>>("lately $me", []).now } else { [] }
+}
+/// It is said within the part that shows the record, once that is there.
+pub fn was_opened(mut v: web.View, kind: str, id: scope.Id) {
+    let .Some(me) = v.me.member else { return }
+    if !v.is_new("was opened") { return }
+    let was = lately(mut v)
+    if !was.is_empty() && was[0].id == id { return }
+    let all: Vec<Lately> = [Lately { kind: kind.clone(), id }]
+    for one in was { if one.id != id && all.len() < 20 { all.push(one.clone()) } }
+    v.keeps("lately $me", all)
 }

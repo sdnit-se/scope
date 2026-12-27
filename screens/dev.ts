@@ -3,7 +3,7 @@
 // seconds with the state as it was. `screens/dev.ts still` gives out what `screens/make` has made, packed as people get it.
 import { existsSync, watch } from 'node:fs'
 
-const here = import.meta.dir, server = process.env.SCOPE_SERVER!, still = process.argv.includes('still'), listeners = new Set<(what: string) => void>()
+const here = import.meta.dir, server = process.env.SCOPE_SERVER!, play = process.argv[2] === 'play', still = play || process.argv.includes('still'), listeners = new Set<(what: string) => void>()
 const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', first: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' }
 
 const makes = async () => {
@@ -26,7 +26,7 @@ const file = async (name: string, take: string) => {
 
 type Line = { to: WebSocket; waits: string[] }
 const serving = Bun.serve<Line, never>({
-  port: Number(process.env.SCREENS_PORT ?? 0), hostname: '127.0.0.1', idleTimeout: 0,
+  port: play ? 0 : Number(process.env.SCREENS_PORT ?? 0), hostname: '127.0.0.1', idleTimeout: 0,
   async fetch(request, self) {
     const { pathname, search } = new URL(request.url)
     if (pathname === '/version') return fetch(`${server}/version`)
@@ -36,7 +36,7 @@ const serving = Bun.serve<Line, never>({
       return self.upgrade(request, { data: { to, waits: [] } }) ? undefined : new Response('', { status: 400 })
     }
     if (pathname === '/changed') return new Response(new ReadableStream({ start(it) { const tell = (what: string) => { try { it.enqueue(`data: ${what}\n\n`) } catch { listeners.delete(tell) } }; listeners.add(tell); it.enqueue(': here\n\n') } }), { headers: { 'content-type': 'text/event-stream' } })
-    if (pathname.startsWith('/file/')) return fetch(`${server}${pathname}`, { headers: { cookie: request.headers.get('cookie') ?? '' } })
+    if (pathname.startsWith('/file/') || pathname.startsWith('/platform/')) return fetch(`${server}${pathname}${search}`, { method: request.method, ...(request.method === 'POST' && { body: await request.arrayBuffer() }), headers: { cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
     if (pathname === '/do') return fetch(`${server}/do`, { method: 'POST', body: await request.text(), decompress: false, headers: { 'content-type': 'application/json', 'accept-encoding': request.headers.get('accept-encoding') ?? 'identity', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
     const own = `${pathname.split('/')[1] || 'index'}.first`
     return file(/\.\w+$/.test(pathname) ? pathname.slice(1) : still && existsSync(`${here}/dist/${own}`) ? own : 'index.html', request.headers.get('accept-encoding') ?? '')
@@ -58,3 +58,10 @@ if (!still) {
   })
 }
 console.log(`the screens: http://localhost:${serving.port}`)
+
+if (play) {
+  process.env.SCREENS_AT = `http://localhost:${serving.port}`
+  process.argv.splice(2, 1)
+  await import('./books.ts')
+  await import('./play.ts')
+}

@@ -29,10 +29,13 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **A day is written in one way**, `Mon 28 Dec`, and what people type for one, for a time or for a sum is understood in `part/said.blood`.
 - **Below 600 pixels** `v.narrow` holds. A look has `.Narrow` and `.Broad`, and a column of a table says with `spot` where it stands in a row of two lines.
 
-- **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish stands in `sv.txt`, and a test says what lacks it.
+- **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish of what you add stands in a file of your part, `words/NAME.txt`, and a test says what lacks it. `sv.txt` has the older ones, and nobody adds there.
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
 - **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.value` want its id. In a field Ctrl+Z is the field's.
+- **A page that saves by itself**, such as one with a letter, sends with `s.call = d.sends_own(steps, 400, s.call)`: letters that follow each other go as one, and `d.fate(s.call)` says in `asks` what became of it. `d.keep(name, text)` has the browser keep something until it is kept as `""`, also when the tab is closed, and `d.kept(name)` reads it.
+- **Files** are dropped or pasted in an element that has `.Files(web.say(Msg.Files { picked: web.TYPED }))`, or picked by a press on something in it that `.Chooses`. `d.sends_files(picked, record)` in `on` does the rest, and `v.files` are those on their way.
+- **A picture for a letter** comes in the same way, and `d.brings(picked)` has the browser make one of it that all mail programs show, or cut one that is there anew (`host/picture.ts`). `d.fate(call)` says how it goes, and `d.brought(call)` what it has become.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
@@ -61,7 +64,15 @@ part.writer(mut v, t"Write a note", draft, sends)
 
 In `on`, `prose.kept(prose.drafted(text), prose.Kept {})` is the `body` and the `blocks` that the server gets. All that a hand does in it is data (`prose.Did`), and `part/prose_write.blood` says what becomes of the text. In a test `p.writes("Write a note", "Called\nand more")` types, `p.asks("Write a note", "deleteContentBackward")` is what a browser asks, and `p.holds` is what stands there.
 
+A text that is there already is `part.text_of(mut v, "note", r, t"Text")`, where `r` has its `body` and `blocks`. It is written in where it stands and saves itself when somebody rests, without a word to the page. What has not been saved lies in the browser, so it is there without a line, when the tab was closed and in another window. When a colleague has written in the same text, both are kept (`prose.merged`), and only where two wrote other words in the same place do both stand after each other. In a test `p.rests("Text")` is when somebody has not written for a second.
+
 The browser puts letters into a line by itself, since that is what an IME, a mended spelling and the keyboard of a phone need, and `host/writes.ts` tells what the line says afterwards. Before anything else, such as a new line or a paste, the browser is stopped and Blood does it. Where a browser does more than letters without asking, it is taken back. A line in which a word is being composed is not touched.
+
+## A letter to many
+
+`part/letter.blood` is a letter, or the design that letters follow, as data: sections, their columns and the parts in those. All that is done to one (`places`, `doubles`, `in_columns`) is a function there, and what stands in a part is kept as the server has it. `part/letter_dials.blood` says what one can change of each thing in it.
+
+Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whose whole work is the server's `scope.designer.drawn`. The browser fetches it when somebody opens the first letter, and `host/letter.ts` puts what it draws into a page of its own, so that a phone's width holds in it. A view gives it with `.Attr("letter", l.asked(brand, values, marks, dark))` on an `iframe`, and what the server has drawn with `.Attr("letter-page", html)`, which stands there until `v.has("letter")`. `letter/drawn.json` has the hash of 32 letters: `letter/draw_tests.blood` holds the server to it, and `letter/letter.test.ts` the program that has been built. When the server is to draw otherwise, the failing test says what belongs there.
 
 ## A page
 
@@ -69,8 +80,13 @@ Most pages are a list. One of any kind is there without a line of ours: `/deal`,
 
 A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
 
-    s.list.asks(at, lay, mut d, { r => which_heading(r) })
+    s.list.asks(at, lay, mut d)
     s.list.draws(at, lay, mut v) { v, r, key => a_column_of_mine(mut v, r, key) }
+
+A record of any kind is `page/record.blood`, beside its list and with `full=yes` by itself. Under its name stands what says what it is, then the next step, a place to write, and all that has happened. At its side stands whatever leads to it from another kind, as the server's fields say it: a field `links` that reads `person.company`, or `about.item about.target` when a third record joins the two. In what order, and which fields first, comes from how the company has laid out the page of that kind. `part.address_of(kind, id)` is where it stands by itself. A page that opens records has an `Open` in its state and `One { said: OpenSaid }` among what is said in it, and gives a `Way` for where its presses lead:
+
+    s.one.asks("task", at.open, mut d)
+    s.one.draws(way, .None, [], mut v)
 
 Anything else is a file in `page/` and a line in `main.blood`, with four things, and every field in them something that it is from the beginning:
 
@@ -85,9 +101,13 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 
 `part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
 
+**The line** (Ctrl K, `page/line.blood`) lies over every page as `web.Site.over`. It holds the names of customers, people and deals while it is open, so a letter is answered without the server, and the server adds the rest below. A deed is in it by itself, and on the page of keys (`?`) when it has one. A page says what is open or picked with `v.about = [kind, id, ..]`, and `part.was_opened(mut v, link)` that somebody has opened a record, for "Recent".
+
 What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
+
+**A list is a board** with `looks=board` in its address, in a saved view, or with `Tab { looks: "board", .. }` for one that begins as one. It is by what the list is grouped by, or by the kind's `stage` or `state`. What the tab's test leaves out, such as won and lost, stands as closed lanes at the side. A card shows the name, the first column that says more, a sum or a day, and the owner. Where the kind has a `place` that can be set, cards keep the places that they are put in.
 
 ## A test
 
@@ -143,10 +163,14 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
+| `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
+| `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
 | `./start company -- screens/measure.ts visits` | cold and warm visits through the server itself, after `screens/make` and with the invented seller named in `screens.for` |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 
-For `see`, `play` and `measure`, `SCREENS_PORT=18777 screens/dev.ts still` stands in another window with what `make` has made.
+`screens/play` needs no other window. Use it through `heph screens/play` from the clone. The browser part takes about a minute on a busy machine. A failure says where the page stood and what the last calls and answers were, and gives the path to a picture of each open tab of that part in `.look/`.
+
+For `see.ts`, `play.ts` and `measure.ts` against a company that is already there, `SCREENS_PORT=18777 ./start company -- screens/dev.ts still` stands in another window with what `make` has made.

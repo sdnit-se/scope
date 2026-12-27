@@ -31,22 +31,23 @@ const STEPS: u64 = 100
 /// Letters that come sooner after each other than this, in milliseconds, are one step.
 const PAUSE: f64 = 900.0
 
-/// What somebody does. `Letters` is what a line says once the browser has put letters into it, with the caret after them, and `Input` is what it asks before it would do something itself, by
-/// the names that browsers have for that (`insertParagraph`, `deleteContentBackward`). Both say what `was` marked before it, since that is where one step back leads.
+/// What somebody does.
 @derive(std.Json)
 pub enum Did {
-    Letters { line: u64, text: str, at: u64, was: str, composes: bool, when: f64 },
-    Input { how: str, text: str, own: str, was: str, from: Place, to: Place, when: f64 },
-    /// A mark on what is marked, or off when all of it has that. With `value` it is one that says more, such as a link or a colour, and empty takes it away.
-    Mark { name: str, value: str },
+    /// What the browser says itself, all of it in one shape, since each shape is some kilobytes to read.
+    Said { it: Said },
+    /// This is what the browser has marked: `line at line at`.
+    Marks { at: str },
+    /// A mark on what is marked, or off when all of it has that.
+    Mark { name: str },
     /// The marked lines become this: `paragraph`, `heading 2`, `bulletList`, `blockquote`. What they are already they are no more.
     Turn { into: str },
-    /// Further in, and out again.
-    Deeper, Out,
-    /// A point that is to be done is done, or not yet. A part that folds is opened, or folded.
-    Tick { point: u64 }, Fold { part: u64 },
     /// The marked letters lead there, or those of the link where the caret is, or the address itself comes in. Nowhere takes the link away.
     Link { to: str },
+    /// A point that is to be done is done, or not yet. A part that folds is opened, or folded.
+    Tick { point: u64 }, Fold { part: u64 },
+    /// Further in, and out again.
+    Deeper, Out,
     /// A line across the text, where the caret is.
     Rule,
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
@@ -55,10 +56,12 @@ pub enum Did {
     Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
     /// Whoever wrote has not for a moment. And how it went with what was saved.
     Rests, Saved { sorry: str, moved: bool },
-    /// What the browser has marked: `line at line at`.
-    Marks { at: str },
     Undo, Redo,
 }
+/// Without `how` the browser has put letters into a line, which says `text` now, and the caret stands at `to`. With it the browser asks before it would do something itself from there to there, by
+/// the names that browsers have for that (`insertParagraph`, `deleteContentBackward`). `was` is what was marked before, since that is where one step back leads.
+@derive(std.Json)
+pub struct Said { pub how: str = "", pub text: str = "", pub own: str = "", pub was: str = "", pub from: Place = Place {}, pub to: Place = Place {}, pub composes: bool = false, pub when: f64 = 0.0 }
 
 impl web.On<Did> for Writing { fn on(mut w: Self, what: Did) { w.does(what) } }
 
@@ -194,15 +197,14 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         },
         _ => (),
     }
-    match what { .Letters { was: places, .. } | .Input { was: places, .. } => w.marks_as(places), _ => () }
+    let (typed, when): (bool, f64) = if what is .Said(it) { w.marks_as(it.was); (it.how.is_empty(), it.when) } else { (false, 0.0) }
     let (was, before) = (w.lines.clone(), w.marked)
-    let typed = what is .Letters { .. }
-    let when: f64 = match what { .Letters { when: at, .. } | .Input { when: at, .. } => at, _ => 0.0 }
     match what {
-        .Letters { line, text, at, composes, .. } => {
-            if !w.letters(line, text, at) { return }
+        .Said(it) if it.how.is_empty() => {
+            let line = it.to.line
+            if !w.letters(line, it.text, it.to.at) { return }
             // What was typed is a step of its own, so that one step back leaves the signs as they were typed.
-            if !composes {
+            if !it.composes {
                 let (now, there) = (w.lines.clone(), w.marked)
                 if w.becomes_what_it_says(line) || w.is_marked_by_signs(line) || w.is_an_address(line) {
                     let (then, after) = (std.mem.replace(mut w.lines, now.clone()), std.mem.replace(mut w.marked, there))
@@ -215,8 +217,8 @@ pub fn Writing.does(mut w: Writing, what: Did) {
                 }
             }
         },
-        .Input { how, text, own, from, to, .. } => w.input(how, text, own, from, to),
-        .Mark { name, value } => w.mark(name, value),
+        .Said(it) => w.input(it.how, it.text, it.own, it.from, it.to),
+        .Mark(name) => w.mark(name),
         .Turn(into) => w.turn(into),
         .Deeper => w.deeper(),
         .Out => w.out(),
@@ -323,15 +325,18 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
     let (a, start, b, end) = w.between(from, to)
     let nothing = a == b && start == end
     match how {
-        "insertParagraph" => { w.cuts(a, start, b, end); w.splits() },
-        "insertLineBreak" => { w.cuts(a, start, b, end); w.adds_letters("\n") },
+        "insertParagraph" | "insertLineBreak" => {
+            w.cuts(a, start, b, end)
+            let _ = w.is_an_address(w.marked.to.line, true)
+            if how == "insertParagraph" { w.splits() } else { w.adds_letters("\n") }
+        },
         _ if how.starts_with("delete") => {
             let (i, at, last, _) = w.span()
             // From the front of a line one goes out of what it stands in first, whatever the browser takes for the way back.
             let caret = w.marked.from == w.marked.to
             if caret && how.ends_with("Backward") && at == 0 && (nothing || a < i) { w.back(i) } else if caret && how.ends_with("Forward") && (nothing || b > last) { w.forward(i) } else { w.cuts(a, start, b, end) }
         },
-        "formatBold" => w.mark("bold", ""), "formatItalic" => w.mark("italic", ""), "formatUnderline" => w.mark("underline", ""), "formatStrikeThrough" => w.mark("strike", ""),
+        "formatBold" => w.mark("bold"), "formatItalic" => w.mark("italic"), "formatUnderline" => w.mark("underline"), "formatStrikeThrough" => w.mark("strike"),
         "formatIndent" => w.deeper(), "formatOutdent" => w.out(), "insertUnorderedList" => w.turn("bulletList"), "insertOrderedList" => w.turn("orderedList"),
         // What we do not know the name of does nothing, or it would take away what is marked.
         _ if !how.starts_with("insert") => (),
@@ -406,13 +411,14 @@ pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
     }
     n
 }
-/// Letters where the caret stands.
-fn Writing.adds_letters(mut w: Writing, text: str) {
+/// Letters where the caret stands, and the addresses among them are links when they were not typed.
+fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
     let (i, at, _, _) = w.span()
     if !has_letters(w.lines[i].is) || text.is_empty() { return }
     let (before, after) = parted(w.lines[i].runs, at)
     let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
-    w.lines[i].runs = joined(joined(before, [Run { text: text.clone(), marks }]), after)
+    let new: Vec<Run> = [Run { text: text.clone(), marks }]
+    w.lines[i].runs = joined(joined(before, if links { linked(new) } else { new }), after)
     w.stands(i, at + units(text))
 }
 /// Plain text, where an empty line begins another paragraph.
@@ -424,7 +430,7 @@ fn Writing.adds_lines(mut w: Writing, text: str) {
     for part in all.split("\n\n") {
         if !first { w.splits() }
         first = false
-        w.adds_letters(part.trim_matches("\n"))
+        w.adds_letters(part.trim_matches("\n"), true)
     }
 }
 
@@ -750,7 +756,8 @@ fn sign_of(text: str) -> Option<(str, u64)> {
         _ => {
             if text.starts_with("[ ] ") { return .Some(("taskList", 4)) }
             if front != "$digits." || digits.is_empty() || digits.len() > 4 || !std.bytes.of_str(digits).all({ c => std.text.is_ascii_digit(c) }) { return .None }
-            "orderedList $digits"
+            // As a number, since `01` is none in what the server keeps.
+            "orderedList ${std.bytes.of_str(digits).fold(0u64, { n, c => n * 10 + (c - '0').to_u64() })}"
         },
     }
     .Some((into, front.len() + 1))
@@ -770,8 +777,9 @@ fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
     w.lines[i].runs = parted(w.lines[i].runs, sign.1).1
     w.stands(i, 0)
     if sign.0 == "divider" {
-        w.lines[i] = Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }
-        w.splits()
+        // What already stood after the signs stays below it.
+        w.puts(i, 0, [Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }])
+        w.stands(i + 1, 0)
         return true
     }
     let into = sign.0.split(" ")
@@ -780,6 +788,12 @@ fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
     if into[0] == "orderedList" && into[1] != "1" && deep > 1 && w.is_first(i, deep - 2) { w.lines[i].within[deep - 2].set = set_with("orderedList", "", "start", into[1]) }
     if text.starts_with("[x]") && deep > 0 { w.lines[i].within[deep - 1].set = "{\"checked\":true}" }
     true
+}
+/// Where a sign stands last. `rfind` does this too, and is the largest function of all for a target without vectors.
+pub fn last_of(text: str, sign: str) -> Option<u64> {
+    let at = text.len()
+    while at > 0 { at -= 1; if text.is_char_boundary(at) && text[at..].starts_with(sign) { return .Some(at) } }
+    .None
 }
 /// Letters between two signs, such as `**these**`, are marked once the last sign is typed, and the signs go.
 fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
@@ -790,7 +804,7 @@ fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
     for (sign, name) in [("**", "bold"), ("__", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")] {
         if !text.ends_with(sign) { continue }
         let front = text[..text.len() - sign.len()].clone()
-        let .Some(open) = (try front.rfind(sign)).ok() else { return false }
+        let .Some(open) = last_of(front, sign) else { return false }
         let inner = front[open + sign.len()..].clone()
         // The first of them stands in front of a word, and it is not half of a longer one.
         let before = front[..open].clone()
@@ -806,12 +820,12 @@ fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
     }
     false
 }
-/// An address becomes a link when a blank follows it.
-fn Writing.is_an_address(mut w: Writing, line: u64) -> bool {
+/// An address becomes a link when a blank follows it, or when the line has `ended` there.
+fn Writing.is_an_address(mut w: Writing, line: u64, ended: bool = false) -> bool {
     let i = w.at(line) ?? 0
     let (l, at) = (w.lines[i].clone(), w.marked.to.at)
     let text = text_of(parted(l.runs, at).0)
-    if l.is == "codeBlock" || !text.ends_with(" ") { return false }
+    if l.is == "codeBlock" || !ended && !text.ends_with(" ") { return false }
     let words = text.trim_end().split(" ")
     let word = words[words.len() - 1].split("\n")
     let last = word[word.len() - 1].clone()
@@ -827,11 +841,15 @@ fn Writing.is_an_address(mut w: Writing, line: u64) -> bool {
 
 // ── Marks ──
 
-fn Writing.mark(mut w: Writing, name: str, value: str) {
-    let (a, from, b, to) = w.span()
-    let on = value.is_empty() && !w.marks().any({ one => mark_is(one, name) }) && !(name is "link" | "textStyle") || !value.is_empty()
-    let mark = if value.is_empty() { name.clone() } else { value.clone() }
-    if a == b && from == to { w.pen = .Some(marked_with(w.marks(), name, mark, on)); return }
+fn Writing.mark(mut w: Writing, name: str) {
+    let (a, _, b, _) = w.span()
+    let on = !w.marks().any({ one => mark_is(one, name) })
+    if w.marked.from == w.marked.to { w.pen = .Some(marked_with(w.marks(), name, name, on)); return }
+    w.marks_all(a, b, name, name, on)
+}
+/// A mark on the marked letters of these lines, or off.
+fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) {
+    let (_, from, _, to) = w.span()
     for i in a..=b {
         if w.lines[i].is == "codeBlock" { continue }
         let (front, rest) = parted(w.lines[i].runs, if i == a { from } else { 0 })
@@ -872,15 +890,7 @@ fn Writing.links(mut w: Writing, typed: str) {
             return
         }
     }
-    let (a, from, b, end) = w.span()
-    for i in a..=b {
-        if w.lines[i].is == "codeBlock" { continue }
-        let start = if i == a { from } else { 0 }
-        let (front, rest) = parted(w.lines[i].runs, start)
-        let (middle, tail) = parted(rest, if i == b { end - start } else { std.u64.MAX })
-        for r in mut middle { if r.thing.is_empty() { r.marks = marked_with(r.marks, "link", if to.is_empty() { "" } else { link_to(to) }, !to.is_empty()) } }
-        w.lines[i].runs = joined(joined(front, middle), tail)
-    }
+    w.marks_all(a, b, "link", if to.is_empty() { "" } else { link_to(to) }, !to.is_empty())
     w.marked = kept
 }
 /// What somebody looks for right where they write: a sign, and the words after it.

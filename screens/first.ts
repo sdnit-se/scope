@@ -4,7 +4,7 @@ import { frame, waiting, type Drawing } from './frame.ts'
 // Ask the program what each page shows and asks first. Its call can go out while the program is still on the way.
 const source = await Bun.file('main.blood').text(), release = !!process.argv[2]
 const entries = [...source.matchAll(/^ +web\.page<.*>\("([^"]+)"\),$/gm)]
-if (!entries.length || entries.length !== source.split('web.page<').length - 1) throw Error('Each page has one line in main.blood.')
+if (!entries.length || entries.length !== source.match(/^ +web\.page</gm)?.length) throw Error('Each page has one line in main.blood.')
 const { instance } = await WebAssembly.instantiate(await Bun.file('dist/screens.wasm').arrayBuffer(), {})
 const it = instance.exports as any, text = new TextEncoder()
 it.__wasm_call_ctors?.()

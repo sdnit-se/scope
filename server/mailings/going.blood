@@ -37,6 +37,13 @@ pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusa
         if waits(sql"m.id = ${one.mailing}")?.any({ some => some.to.any({ gets => gets.key == one.key }) }) {
             fail scope.Refusal.new(.Taken, "It waits to go again already.")
         }
+        // From here on it is this try's. What it left with goes on without it, or nobody could try the others again without sending this one once more.
+        for some in in_doubt(sql"m.id = ${one.mailing}")? {
+            let others = some.to.filter { gets => gets.key != one.key }
+            if others.is_empty() { scope.Records.job(scope.uuid(some.job)?, false)? } else if others.len() < some.to.len() {
+                scope.Records.lessened(scope.uuid(some.job)?, std.json.encode(SendMailing { mailing: one.mailing, to: others }))?
+            }
+        }
         let ask = SendMailing { mailing: one.mailing, to: [Gets { person: one.person, key: one.key.clone() }] }
         // An agent's waits its two minutes, as the mailing itself did.
         scope.later("mailing.send", ask, "mailing: $letter ${scope.Records.fresh()?}", scope.leaves_at()?, .Some(one.mailing))?

@@ -14,11 +14,11 @@ const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .PadSide(.Top, .S2
 
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
 /// there when it may be no day at all.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None) {
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
     let typed = v.own("typed", v.open_text.clone())
-    let said = day_said(typed.now, today)
+    let said = day_said(typed.now, today, ahead)
     // What is typed leads the month along, and the arrows go on from there.
     let day = said ?? web.day(at.now) ?? today
     let first = std.time.Date { day: std.time.Day(1), ..day }
@@ -64,7 +64,7 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
         }
     }
 }
-const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
+pub const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
 /// Takes what is left between what stands before it and what stands after.
 pub const GAP: web.Look = web.look("gap", [.Grow])
 /// From there the arrows go, and what was typed is behind them.
@@ -89,11 +89,12 @@ pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from:
     popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CALENDAR, []) { v =>
         let today = v.tongue.today()
         for (words, now, sets) in [(t"From", from.clone(), sets_from.clone()), (t"Until", to.clone(), sets_to.clone())] {
-            let typed = v.own("typed", (try std.json.decode<str>(now)).ok() ?? "")
+            let original = (try std.json.decode<str>(now)).ok() ?? ""
+            let typed = v.own("typed", original.clone())
             let said = day_said(typed.now, today)
             v.el("label", FIELD, [.Key(words.key.clone()), .IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
                 v.el("span", FAINT, []) { v => v.say(words) }
-                v.leaf("input", INNER, [.Label(words.clone()), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", sets.with(iso(d))) } else { .None }, if said is .Some(d) { .Leave(sets.with(iso(d))) } else { .None }, .Attr("autocomplete", "off")])
+                v.leaf("input", INNER, [.Label(words.clone()), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) && iso(d) != original { .Keys("Enter", sets.with(iso(d))) } else { .None }, if said is .Some(d) && iso(d) != original { .Leave(sets.with(iso(d))) } else { .None }, .Attr("autocomplete", "off")])
                 if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
             }
         }

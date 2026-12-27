@@ -20,22 +20,26 @@ pub struct Known {
 @derive(std.Json)
 pub struct Flight {
     pub id: str, pub steps: str,
-    /// The questions in it, when it only looks.
-    pub asks: Vec<str> = [],
+    /// The questions in it, when it only looks. `preview` is what something would do that is not done.
+    pub asks: Vec<str> = [], pub preview: bool = false,
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
     /// It takes back what another did, or is taken back itself. Neither can be taken back once more.
     pub back: bool = false,
+    /// The page that sent it asks what became of it with `d.fate`, and says that itself, or the part with this slot hears it.
+    pub own: bool = false, pub slot: u64 = 0,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
-    /// Who hears how it went, and nobody else does.
-    pub slot: u64 = 0,
 }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
 pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, pub set: str = "{}", pub beside: Vec<Pair> = [], pub make: bool = false, pub trash: bool = false, pub done: u64 = 0 }
+
+/// A file on its way to a record: first the server hears of it, then the browser sends what is in it, and then it is put there.
+@derive(std.Json)
+pub struct Sending { pub id: scope.Id, pub key: str, pub name: str, pub size: u64, pub on: scope.Id, pub picture: bool = false, pub call: str = "", pub pours: bool = false, pub out: bool = false }
 
 /// The line on which the server says what was touched.
 @derive(Copy, std.Json)
@@ -44,7 +48,7 @@ pub struct Wire { pub begun: bool = false, pub up: bool = false, pub asked: bool
 /// What somebody is told in passing.
 @derive(std.Json)
 pub struct Notice {
-    pub id: u64, pub text: str, pub bad: bool = false, pub until: i64 = 0,
+    pub id: u64, pub text: str, pub holds: Vec<Hold> = [], pub bad: bool = false, pub until: i64 = 0,
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
 }
@@ -52,10 +56,19 @@ pub struct Notice {
 /// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
 pub struct End {
-    pub call: str, pub refusal: str,
-    /// Who is to hear of it, and whether somebody else was first.
-    pub slot: u64 = 0, pub moved: bool = false,
+    pub call: str, pub refusal: str, @std.Json(omit_empty) pub code: str = "",
+    /// The part that is to hear of it, if one is.
+    pub slot: u64 = 0,
 }
+/// A picture for letters on its way: one that somebody has picked (`key`), or one that is there (`of`) and is cut anew. The browser reads it, makes one of it that all mail programs show, and
+/// gives that to the server.
+@derive(std.Json)
+pub struct Picturing { pub call: str, pub key: str, pub of: str, pub name: str, pub cut: Option<Cut> = .None, pub out: bool = false }
+/// The shape that stays of a picture, or its own, which of its parts, from 0 to 100, and how close, from 100.
+@derive(Copy, std.Json)
+pub struct Cut { pub wide: u64 = 0, pub high: u64 = 0, pub across: u64 = 50, pub down: u64 = 50, pub closer: u64 = 100 }
+/// How a call of a page's own stands: on its way, not heard from for a while, done, or refused.
+pub enum Fate { Goes, Late, Done, No { why: str, code: str } }
 
 /// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
 @derive(std.Json)
@@ -72,6 +85,8 @@ pub struct Data {
     pub pending: Vec<Pending> = [],
     pub line: Wire = Wire {},
     pub member: Option<scope.Id> = .None,
+    /// Whether they may send mail from here, which the server says.
+    pub mail_open: bool = false,
     pub signed_out: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false,
     pub notices: Vec<Notice> = [],
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
@@ -79,6 +94,10 @@ pub struct Data {
     /// What takes one of them back where the server's own way is closed to whoever sits here, by its call.
     @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
+    @std.Json(omit_empty) pub fates: Vec<End> = [],
+    @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
+    /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
+    @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
     pub wrong: Vec<Wrong> = [],
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
@@ -88,6 +107,7 @@ pub struct Data {
     pub hidden: bool = false,
     pub dice: Dice = Dice {},
     pub versions: u64 = 0,
+    @std.Json(omit_empty) pub files: Vec<Sending> = [],
     /// The full address when a page learns which record it opened only after asking.
     @std.Json(omit_empty) resolved: str = "",
     /// What a page wants done besides: the keyboard somewhere, another address.
@@ -178,6 +198,45 @@ fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool
     let .Some(k) = known.get_view(ask) else { return (true, .None) }
     (k.old || k.flies, if k.version == 0 { .None } else { (try std.json.decode<T>(k.text)).ok() })
 }
+/// What an operation that only looks has answered, as a page keeps it in its state: read once for each answer, standing while a newer one is on its way, and gone at once when the question is
+/// another. A figure that would be wrong meanwhile asks with `v.answer`.
+pub struct Learnt<T> {
+    pub now: Option<T>,
+    /// Why there is none, once that is known.
+    pub sorry: str,
+    priv ask: str, priv version: u64,
+}
+pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
+/// It is not kept with the state, since the answers themselves are.
+impl<T> std.Json for Learnt<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let _ = x
+        std.Json.to_json(false, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Learnt.none()
+    }
+    fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
+}
+const WOULD: str = "would "
+/// Asks how many records an operation would change, as `{"records": 3}`, and does nothing.
+pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
+/// It is asked anew, whatever was answered before.
+pub fn Data.forgets_before<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$WOULD${step(name, input)}") }
+/// Asks an operation, and puts what it answers there when it comes.
+pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
+priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
+    if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
+    uses(mut d.known, ask, d.turn)
+    let .Some(k) = d.known.get_view(ask) else { return }
+    into.sorry = k.sorry.clone()
+    if k.version == 0 || k.version == into.version { return }
+    into.version = k.version
+    into.now = (try std.json.decode<T>(k.text)).ok()
+}
+
 /// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
 pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
     let ask = step(name, input)
@@ -238,6 +297,11 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
+/// Out of the trash again.
+pub fn restore(kind: str, id: scope.Id) -> Write {
+    let w = write(kind, id, [], false)
+    Write { change: scope.Change { trash: .Some(false), set: .None, ..w.change }, shown: w.shown }
+}
 /// A new record shows at once in a list that is asked for by this too, though it stands in another record that is made with it.
 pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
@@ -276,7 +340,7 @@ pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pai
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
     let call = "${d.fresh()}"
-    d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", says: std.json.encode(""), turn: d.turn, slot })
+    d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", turn: d.turn, own: true, slot })
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
@@ -288,15 +352,133 @@ pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence:
 pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     let call = "${d.fresh()}"
     let changes: Vec<scope.Change> = []
+    // Undo of a creation puts it in the trash. The whole call must be reversible.
+    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && (!k.may.contains("trash") || !k.may.contains("change")) })
     for w in move writes {
         d.pending.push(Pending { turn: d.turn, call: call.clone(), ..w.shown.clone() })
         changes.push(w.change.clone())
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
-    d.flights.push(Flight { id: call, steps, says: std.json.encode(says.key), turn: d.turn })
+    d.flights.push(Flight { id: call, steps, stays, says: std.json.encode(says), turn: d.turn })
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+
+/// Sends these steps when nobody has asked for others in their place for so many milliseconds, and gives the call that they go as. `before` is the call that these take the place of, if it
+/// has not gone yet.
+pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before: str = "") -> str {
+    d.flights.retain({ f => f.out || f.id != before })
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id: id.clone(), steps: std.json.encode(steps), turn: d.turn, wait: d.now + wait, own: true })
+    id
+}
+pub fn Data.fate(d: Data, call: str) -> Fate {
+    for f in d.flights { if f.id == call { return if f.tries >= 2 { .Late } else { .Goes } } }
+    if d.pictures.any({ one => one.call == call }) { return .Goes }
+    for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
+    .Done
+}
+/// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
+pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
+pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
+    let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
+    let call = "${d.fresh()}"
+    d.pictures.push(Picturing { call: call.clone(), key: one.key.clone(), of: of.clone(), name: one.name.clone(), cut })
+    call
+}
+pub fn Data.brought(d: Data, call: str) -> str {
+    for one in d.fates { if one.call == call && one.refusal.is_empty() { return one.code.clone() } }
+    ""
+}
+/// What the browser says of one: what it has become, or why there is none.
+pub fn Data.pictured(mut d: Data, call: str, status: u64, body: [u8]) {
+    if !d.pictures.any({ one => one.call == call }) { return }
+    d.pictures.retain({ one => one.call != call })
+    let refusal = if status == 200 { "" } else { (std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence.clone() }
+    d.fates.push(End { call: call.clone(), refusal, code: if status == 200 { std.text.from_utf8_lossy(body) } else { "" } })
+}
+/// Keeps something under this name in the browser until it is kept as nothing, so that it is there after the tab has been closed.
+pub fn Data.keep(mut d: Data, name: str, value: str) {
+    if d.kept(name) == value { return }
+    d.unsaved.retain({ one => one.name != name })
+    if !value.is_empty() { d.unsaved.push(Pair { name: name.clone(), value: value.clone() }) }
+    d.keeps.push(Pair { name: "$UNSAVED$name", value: value.clone() })
+}
+pub fn Data.kept(d: Data, name: str) -> str {
+    for one in d.unsaved { if one.name == name { return one.value.clone() } }
+    ""
+}
+const UNSAVED: str = "unsaved "
+
+/// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
+pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false) {
+    for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+        let (id, call) = (d.fresh(), "${d.fresh()}")
+        d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, call: call.clone() })
+        d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+    }
+}
+/// What a hand has picked: the browser knows it by its `key`.
+@derive(std.Json)
+struct Picked { key: str, name: str, size: u64 }
+@derive(std.Json)
+struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool }
+/// What the browser says of one when all of it is sent, or why it was not.
+pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
+    let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
+    let one = d.files[at].clone()
+    if status != 200 {
+        let _ = d.files.try_remove(at)
+        d.tell((std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence, true)
+        return
+    }
+    let call = "${d.fresh()}"
+    d.files[at].pours = false
+    d.files[at].call = call.clone()
+    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture })}]", turn: d.turn, back: true })
+}
+/// The first of its two calls has come back, or the last.
+priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
+    let .Some(at) = d.files.find_index({ one => one.call == call }) else { return }
+    let one = d.files[at].clone()
+    if !refused && !one.out { d.files[at].pours = true; return }
+    let _ = d.files.try_remove(at)
+    if refused { return }
+    // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
+    let back = if one.picture { "" } else { "$FILE${one.id}" }
+    d.past.push(back.clone())
+    let says = t"${one.name} is there now."
+    d.tell(says.key, false, back, says.holds)
+}
+const FILE: str = "file "
+
+/// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
+pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+    // Whoever wants this one back is not given the one before it.
+    if for_good { d.past.push("") }
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says), turn: d.turn, back: for_good })
+}
+/// What a new record of a kind is called. The name of a person is made of two.
+pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
+    let bare = name.trim().clone()
+    if kind != "person" { return [put(label, bare)] }
+    let out: Vec<Put> = [shows_as("name", bare)]
+    if (try bare.split_once(" ")).ok() is .Some(two) { out.push(put("given", two.before)); out.push(put("family", two.after)) } else { out.push(put("given", bare)) }
+    out
+}
+/// A new record of the kind `to`, and a field of another that leads to it, in one call.
+pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: str, name: str) {
+    let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+    let (new, label) = (d.fresh(), if d.kind(to) is .Some(k) { k.label.clone() } else { "name" })
+    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(name.trim().clone()), kind: .Some(to.clone()) }) }])], t"${name.trim()} is there now.")
+}
+
+/// Letters to customers leave from here only for those whom the setting `screens.sends` names. A page shows all that it has to everybody, and its last press begins with
+/// `if !d.may_send() { d.tell(web.not_open().key, true); return }`, so that nothing lies here that would go once it is opened. It is false until the server has said yes.
+pub fn Data.may_send(d: Data) -> bool { d.mail_open }
+pub fn not_open() -> Words { t"Sending from here is not open yet." }
 
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
@@ -304,9 +486,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "") {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = []) {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -369,16 +551,19 @@ fn shows<T: Row + std.Json>(p: Pending, mut into: Asked<T>, ask: scope.Find) {
 /// Whether a new record belongs in a list, as far as that can be said here: each field that has to be something is that. Of anything else it is said by the server.
 fn fits(p: Pending, asked: Option<scope.Where>) -> bool {
     let .Some(w) = asked else { return true }
-    if w.any.is_some() || w.none.is_some() || w.words.is_some() || w.has.is_some() || w.from.is_some() || w.before.is_some() || w.to.is_some() || w.empty.is_some() || w.differs.is_some() { return false }
+    if w.any.is_some() || w.none.is_some() || w.words.is_some() || w.has.is_some() || w.from.is_some() || w.before.is_some() || w.to.is_some() || w.empty.is_some() { return false }
     for one in w.all ?? [] { if !fits(p, .Some(one.clone())) { return false } }
-    if w.field is .Some(field) && w.equals is .Some(value) {
-        let wants = std.json.encode(value)
-        for one in p.beside { if one.name == field && std.json.encode(one.value) == wants { return true } }
-        let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
-        let is = std.text.from_utf8_lossy((c.field(field) catch { std.json.Bad { .. } => return false }).raw() catch { std.json.Bad { .. } => return false })
-        return is == wants
-    }
-    true
+    let .Some(field) = w.field else { return true }
+    let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
+    // What a new one was not given is empty, which is no other value than the server will put there only if that is said with it.
+    let held: str = try { std.text.from_utf8_lossy(c.field(field)?.raw()?) } catch { std.json.Bad { .. } => "null" }
+    if w.equals is .Some(value) && !p.beside.any({ one => one.name == field && is_one_of(value, std.json.encode(one.value)) }) && !is_one_of(value, held) { return false }
+    w.differs is .None || w.differs is .Some(value) && !is_one_of(value, held)
+}
+/// Whether a value is this one, or one of these.
+pub fn is_one_of(all: std.json.Value, one: str) -> bool {
+    let raw = std.json.encode(all)
+    raw == one || raw.starts_with("[") && ((try std.json.decode<Vec<std.json.Value>>(raw)).ok() ?? []).any({ it => std.json.encode(it) == one })
 }
 
 // ── What goes and what comes ──
@@ -388,6 +573,10 @@ fn fits(p: Pending, asked: Option<scope.Where>) -> bool {
 @std.Json(tag: "do")
 pub enum Errand {
     Fetch { id: str, body: str },
+    /// Sends what is in the file that somebody has picked, in its parts.
+    Pour { id: str, key: str },
+    /// Brings a picture, as `Data.brings` has it.
+    Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
     /// `back` is to what had the keyboard when the program was begun anew.
@@ -395,7 +584,7 @@ pub enum Errand {
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str },
-    Language { is: str }, Copy { text: str },
+    Language { is: str }, Copy { text: str }, Leave { to: str },
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
@@ -430,8 +619,10 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
-        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}}" })
+        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" })
     }
+    for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
+    for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
     if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
         d.line.begun = true
         if d.line.heard == 0 { d.line.heard = now }
@@ -451,6 +642,10 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
 }
 
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
+    // What something would do is asked in a call of its own, or all that goes with it would be a preview too.
+    for one in asks { if one.starts_with(WOULD) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn }) } }
+    asks.retain({ one => !one.starts_with(WOULD) })
+    if asks.is_empty() { return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
 }
@@ -513,7 +708,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let why = if whole { Refused { sentence: "" } } else { std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } } }
     let refusal = why.sentence.clone()
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code == "moved")
+        d.written(f, refusal, why.code)
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -521,6 +716,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         for one in f.asks { d.asks_for([one.clone()]) }
         return
     }
+    if whole && f.preview { answers = [touches(body)] }
     d.heard(f.asks, answers, whole, status, refusal)
 }
 
@@ -554,6 +750,16 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
         })
     }
 }
+@derive(std.Json)
+struct Would { changes: Vec<Touched_> = [] }
+@derive(std.Json)
+struct Touched_ { kind: str, id: str }
+/// The records that a preview would change, each once. What only joins two of them is none that anybody knows of.
+fn touches(body: [u8]) -> str {
+    let ids: Vec<str> = []
+    for one in (std.json.decode_bytes<Would>(body) catch { std.json.Bad { .. } => Would {} }).changes { if one.kind != "about" && !ids.contains(one.id) { ids.push(one.id.clone()) } }
+    "{\"records\":${ids.len()}}"
+}
 /// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)
 struct Refused { sentence: str, code: str = "" }
@@ -566,13 +772,25 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
-    let turn = d.turn
+priv fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
+    let (turn, moved) = (d.turn, code == "moved")
+    d.files_go(f.id, !refusal.is_empty())
+    if f.own {
+        let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
+        if f.slot != 0 { d.ends.push(end) } else { d.fates.push(end) }
+        if d.fates.len() > 20 { let _ = d.fates.try_remove(0) }
+        d.known.for_each_mut({ _ask, mut k =>
+            k.old = true
+            k.paid = 0
+        })
+        return
+    }
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
-        if !f.back && f.slot == 0 { d.past.push(f.id.clone()) }
-        let says = std.json.decode<str>(f.says) ?? ""
-        if !says.is_empty() { d.tell(says, false, if f.back || f.stays { "" } else { f.id }) }
+        if !f.back { d.past.push(f.id.clone()) }
+        // One that was written before this version said its sentence alone.
+        let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
+        if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
     } else {
         for p in d.pending { if p.call == f.id && !p.make && !p.trash {
             let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
@@ -583,10 +801,11 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
         } }
         d.hides(f.id)
         // There is nothing to take back then.
+        d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        if f.slot == 0 { d.tell(refusal, true) }
+        d.tell(refusal, true)
     }
-    d.ends.push(End { call: f.id.clone(), refusal: refusal.clone(), slot: f.slot, moved })
+    d.ends.push(End { call: f.id.clone(), refusal: refusal.clone() })
     // Whoever does something sees at once what came of it.
     d.known.for_each_mut({ _ask, mut k =>
         k.old = true
@@ -597,7 +816,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
 /// The call that somebody wrote last, which may still wait to be sent.
 pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
-    for f in d.flights { if f.asks.is_empty() && !f.back { last = .Some(f.id.clone()) } }
+    for f in d.flights { if f.asks.is_empty() && !f.back && !f.own { last = .Some(f.id.clone()) } }
     last
 }
 /// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
@@ -613,6 +832,13 @@ priv fn Data.hides(mut d: Data, call: str) {
 }
 /// Takes back what one call saved, once. One that has not been answered goes first, since the server may have done it already, and shows no more meanwhile.
 pub fn Data.takes_back(mut d: Data, call: str) {
+    if call.is_empty() {
+        d.tell(t"This cannot be taken back.".key)
+        // It is said once, and the next press goes on to what was done before.
+        let n = d.past.len()
+        if n > 0 && d.past[n - 1].is_empty() { let _ = d.past.try_remove(n - 1) }
+        return
+    }
     if d.flights.find_index({ f => f.id == call && f.asks.is_empty() && !f.back }) is .Some(at) {
         d.flights[at].back = true
         d.flights[at].says = std.json.encode("")
@@ -620,6 +846,11 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     } else if !d.past.contains(call) { return }
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
+    if call.starts_with(FILE) { if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) {
+        d.change([trash("file", file)], t"Moved to the trash.")
+        // It is a way back, so that the next press goes on to what was done before the file.
+        d.flights[d.flights.len() - 1].back = true
+    }; return }
     let id = "${d.fresh()}"
     if d.other_ways.find_index({ one => one.name == call }) is .Some(at) {
         let steps = d.other_ways[at].value.clone()
@@ -628,6 +859,14 @@ pub fn Data.takes_back(mut d: Data, call: str) {
         return
     }
     d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
+}
+
+/// Takes back what these calls did, whoever made them and whenever, the last one first. The server says no when somebody has written there since.
+pub fn Data.undoes(mut d: Data, calls: Vec<scope.Id>) {
+    if calls.is_empty() { return }
+    let input = scope.Undo { call: calls[0], also: [calls[i] for i in 1..calls.len()] }
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${step("undo", input)}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }
 
 pub fn Data.line_opened(mut d: Data) {
