@@ -29,7 +29,7 @@ const aside_of = (page: Page) => page.locator('header').click({ position: { x: 3
 const middle = async (page: Page, on: string) => { const box = (await page.locator(on).first().boundingBox())!; return { left: box.x, x: box.x + box.width / 2, y: box.y + box.height / 2 } }
 
 /** A field of the company that is open: what stands there, and the same with something else written in it. */
-const value = (page: Page, name: string) => page.locator('aside').getByRole('button', { name: new RegExp(`^${name}(:|$)`) })
+const value = (page: Page, name: string) => page.locator('aside, section').getByRole('button', { name: new RegExp(`^${name}(:|$)`) }).first()
 const holds = async (page: Page, name: string) => (await value(page, name).getAttribute('aria-label'))!.replace(`${name}: `, '')
 const written = async (page: Page, name: string, text: string) => { await value(page, name).click(); await page.getByRole('textbox', { name, exact: true }).fill(text) }
 
