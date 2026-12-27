@@ -839,7 +839,7 @@ const side = async () => {
     const before = (await names('kept')).split(','), [low, high] = [(await kept.nth(2).boundingBox())!, (await kept.nth(0).boundingBox())!]
     await drags({ x: low.x + 60, y: low.y + 14 }, { x: high.x + 60, y: high.y + 4 }); await page.waitForFunction((first) => document.querySelector('[data-rides^="kept "]')!.textContent!.trim() === first, before[2])
     is(`a favorite is dragged over the others (${await names('kept')})`, (await names('kept')) === [before[2], before[0], before[1]].join() && new URL(page.url()).pathname === '/people')
-    await nav.getByRole('link', { name: 'Deals' }).focus(); await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction(() => [...document.querySelectorAll('[data-rides^="pages "]')].map((one) => one.textContent).join().includes('Deals,People'))
+    await nav.getByRole('link', { name: 'Deals' }).focus(); const saves = page.waitForResponse((one) => !!one.request().postData()?.includes('profile.change')); await page.keyboard.press('Alt+ArrowUp'); await saves; await page.waitForFunction(() => [...document.querySelectorAll('[data-rides^="pages "]')].map((one) => one.textContent).join().includes('Deals,People'))
     is('and a place by the keyboard', (await names('pages')).includes('Deals,People'))
     await page.reload(); await page.waitForSelector('[role=row][tabindex]'); await kept.nth(2).waitFor()
     is('all of it is so when they come back', (await names('pages')).includes('Deals,People') && (await names('kept')).startsWith(before[2]!))
@@ -859,7 +859,8 @@ const side = async () => {
     await rail.getByRole('menuitem', { name: 'Take it away from the side' }).waitFor(); is('what is held and let go opens its menu', true)
     await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
     await nav.getByRole('button', { name: 'All', exact: true }).tap(); const all = rail.getByRole('dialog', { name: 'All that is kept at the side' }); await all.waitFor()
-    is('all of it stands beside the rail', await all.evaluate((one) => { const box = one.getBoundingClientRect(); return box.left >= 76 && box.bottom <= innerHeight }))
+    const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
+    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
     await reads(rail, 'all of it beside the rail')
     await all.getByRole('link').first().tap(); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
     for (let n = await kept.count(); n; n--) { const box = (await kept.nth(0).boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd'); await rail.getByRole('menuitem', { name: 'Take it away from the side' }).tap(); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
