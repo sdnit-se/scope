@@ -12,8 +12,8 @@ pub struct Open {
     pub files: web.Asked<Filed> = web.Asked.none(), pub enclosed: web.Asked<Filed> = web.Asked.none(),
     /// Confidential notes, for the few who may read them.
     pub sealed: web.Learnt<scope.recruitment.Notes> = web.Learnt.none(),
-    /// What an applicant wrote on the website, for the same few, and the note that is on its way, which is the same one when it is sent again.
-    pub answers: web.Learnt<scope.recruitment.Answers> = web.Learnt.none(), pub sealing: Option<scope.Id> = .None,
+    /// What an applicant wrote on the website, for the same few, the note that is on its way, and whether the last one came.
+    pub answers: web.Learnt<scope.recruitment.Answers> = web.Learnt.none(), pub sealing: Option<scope.Id> = .None, pub sealed_it: bool = false,
     /// What somebody wants to take back, and how much that is.
     pub back: Vec<scope.Id> = [], pub goes_back: web.Learnt<Goes> = web.Learnt.none(),
     pub holds: web.Asked<Held> = web.Asked.none(),
@@ -105,7 +105,11 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     }
     if kind is "application" | "person" && d.kind("sealed").is_some() { d.asks(mut s.sealed, "sealed.read", scope.recruitment.ReadSealed { about: id }) }
     if kind == "application" && d.kind("sealed").is_some() { d.asks(mut s.answers, "application.answers", This { application: id }) }
-    if s.sealing is .Some(note) && s.sealed.now is .Some(all) && all.notes.any({ one => one.id == note }) { s.sealing = .None }
+    if s.sealing is .Some(note) {
+        let is_there = s.sealed.now is .Some(all) && all.notes.any({ one => one.id == note })
+        // One that was refused is no longer among what waits, and may be sent again.
+        if is_there || !d.pending.any({ one => one.id == "$note" }) { s.sealing = .None; s.sealed_it = is_there }
+    }
     if kind == "application" && d.kind("hold").is_some() { d.find(mut s.holds, scope.Find { kind: "hold", limit: .Some(20), fits: .Some(web.is("held", id)) }) }
     if d.kind("page").is_some() { d.find(mut s.laid, scope.Find { kind: "page", limit: .Some(1), fits: .Some(scope.Where { all: .Some([is_text("kind", kind), is_text("sort", "record")]) }) }) }
     let all = sides_of(k, s.laid_out(), d.kinds)
@@ -175,8 +179,11 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Confirm => d.does("case.confirm", This { application: id }, t"It is confirmed."),
         .Erase => d.does("erase", scope.Erase { id }, t"It is erased for good.", true),
         .Seal { text, day } => {
-            let note = s.sealing ?? d.fresh()
+            // One at a time: the next waits until it is known what became of this.
+            if s.sealing.is_some() { return }
+            let note = d.fresh()
             s.sealing = .Some(note)
+            s.sealed_it = false
             let puts: Vec<web.Put> = [web.put("about", id), web.put("text", text)]
             if !day.is_empty() { puts.push(web.put("written", "${day}T12:00:00.000000Z")) }
             d.change([web.make("sealed", note, puts)], t"The confidential note is saved.")

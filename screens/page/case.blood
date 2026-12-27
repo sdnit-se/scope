@@ -86,17 +86,17 @@ fn writes_sealed(mut v: web.View, s: Open, about: str) {
     if !k.may.contains("make") { return }
     // Once the note that was sent has come, what it was sent with is gone from here, and what somebody has written behind it meanwhile stays.
     let (text, day, sent) = (v.own("sealed", ""), v.own("sealed day", ""), v.own("sealed sent", ""))
-    let has_come = !sent.now.is_empty() && s.sealing.is_none()
+    let (waits, has_come) = (s.sealing.is_some(), !sent.now.is_empty() && s.sealed_it)
     let now: str = if !has_come { text.now.clone() } else if text.now.starts_with(sent.now) { text.now[sent.now.len()..].trim() } else { text.now.clone() }
     let on: str = if has_come { "" } else { day.now.clone() }
     let anew = if has_come { text.set(now.clone()).and(day.set("")).and(sent.set("")) } else { web.nothing() }
-    let sends = if now.trim().is_empty() { web.nothing() } else { anew.clone().and(sent.set(now.clone())).and(one(.Seal { text: now.trim(), day: on.clone() })) }
+    let sends = if now.trim().is_empty() || waits { web.nothing() } else { anew.clone().and(sent.set(now.clone())).and(one(.Seal { text: now.trim(), day: on.clone() })) }
     v.el("div", WRITES, [.Key("seal $about")]) { v =>
         v.el("p", HELD_BY, []) { v => v.say(t"It lies in no browser while you write it, so save it before you close this.") }
         v.leaf("textarea", part.WRITER, [.Label(t"Write a confidential note"), .Hint(t"Write a confidential note"), .Attr("rows", "2"), .Attr("autocomplete", "off"), .Value(now.clone()), .Type(anew.clone().and(text.set(web.TYPED))), .Keys("Mod+Enter", sends.clone()), .Name("seal")])
         part.bar(mut v) { v =>
             part.date(mut v, "sealed when", t"First written", web.day(on), anew.clone().and(day.set(web.TYPED)))
-            part.button(mut v, t"Save", sends, sign: .Lock, off: now.trim().is_empty())
+            part.button(mut v, t"Save", sends, sign: .Lock, off: now.trim().is_empty(), waits: waits)
         }
     }
 }
