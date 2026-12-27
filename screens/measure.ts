@@ -17,14 +17,17 @@ const slowed = async (page: Page) => {
   return cdp
 }
 /** From here on each press, key and move notes how long it was until its frame had been drawn. */
-const watches = (page: Page) => page.evaluate(() => {
+const watches = (page: Page, letters = false) => page.evaluate((letters) => {
   const all: number[] = ((globalThis as any).took = [])
-  for (const what of ['keydown', 'input', 'click', 'pointermove', 'scroll'])
+  let pressed = 0
+  if (letters) addEventListener('keydown', (event) => { pressed = event.timeStamp }, { capture: true })
+  for (const what of letters ? ['input'] : ['keydown', 'input', 'click', 'pointermove', 'scroll'])
     addEventListener(what, (event) => {
       if (what === 'keydown' && (event as KeyboardEvent).key.length === 1) return // The letter itself is what counts.
-      requestAnimationFrame(() => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => all.push(performance.now() - event.timeStamp); port2.postMessage(0) })
+      const began = pressed || event.timeStamp
+      requestAnimationFrame(() => { const { port1, port2 } = new MessageChannel(); port1.onmessage = () => all.push(performance.now() - began); port2.postMessage(0) })
     }, { capture: true, passive: true })
-})
+}, letters)
 /** A press where the middle of it is. Playwright's own looks for what lies under it from within the page, which would be measured too. */
 const press = async (page: Page, on: ReturnType<Page['locator']>) => { const box = (await on.boundingBox())!; await page.waitForTimeout(20); await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) }
 const taken = (page: Page) => page.evaluate(() => (globalThis as any).took.splice(0) as number[])
@@ -32,10 +35,10 @@ const rests = async (page: Page) => { await page.waitForTimeout(700); await take
 
 const browser = await starts({ still: true })
 // "visits" goes through the real file server with a seller named in screens.for.
-const release = process.argv.includes('visits')
+const release = process.argv.includes('visits'), keys = process.argv.includes('--keys')
 if (!release) {
   const first = await colleague(browser)
-  await crowd(first); await first.close()
+  await crowd(first, keys ? 6_452 : 0); await first.close()
 }
 
 const people = async () => {
@@ -94,6 +97,25 @@ const finds = async () => {
   await page.context().close()
 }
 
+// Include the keydown that preceded the input. Deleting the last letter puts the whole list back.
+const typing = async () => {
+  for (const [name, today] of [['Search', false], ['Search', true], ['Name', false], ['Write a note', false]] as const) {
+    const page = await (await colleague(browser)).newPage(), filters = name === 'Search'
+    await page.goto(at + (today ? '/today' : '/customers')); await page.waitForSelector(today ? '.today-row' : '[role=row] a')
+    if (!filters) {
+      await page.locator('[role=row] a').first().click()
+      await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
+      if (name === 'Name') await page.locator('aside').getByRole('button', { name: /^Name(:|$)/ }).click()
+    }
+    await page.getByRole('textbox', { name, exact: true }).click(); await slowed(page); await watches(page, true); await rests(page)
+    const keys = filters ? ['an', 'la', 'be', 'ar', 'de', 'st', 'in', 'ha'].flatMap((one) => [...one, 'Backspace', 'Backspace']) : [...'they want an offer before friday']
+    for (const key of keys) { await page.keyboard.press(key === ' ' ? 'Space' : key); await page.waitForTimeout(90) }
+    await page.waitForFunction((n) => (globalThis as any).took.length === n, keys.length, { timeout: 3_000 })
+    line(`a key in ${today ? 'Today' : 'Companies'}, ${name}`, await taken(page))
+    await page.context().close()
+  }
+}
+
 const visits = async () => {
   type Load = { after: number; page: number; seen: number; bytes: number; parts: string }
   const cold: Load[] = [], warm: Load[] = []
@@ -127,7 +149,7 @@ const visits = async () => {
 
 // One after the other, so that none of them slows another.
 let failed = false
-for (const one of release ? [visits] : [people, customers, finds, visits]) await one().catch((e) => { failed = true; said.push(`${one.name}: ${(e as Error).message}`) })
+for (const one of release ? [visits] : keys ? [typing] : [people, customers, finds, visits]) await one().catch((e) => { failed = true; said.push(`${one.name}: ${(e as Error).message}`) })
 await browser.close()
 console.log(said.join('\n'))
 process.exit(failed ? 1 : 0)

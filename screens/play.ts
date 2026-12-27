@@ -122,6 +122,17 @@ const clocks = async () => {
   }))
 }
 
+const finding = async (page: Page, selector: string, name: string) => {
+  const list = await page.waitForSelector(selector), find = page.getByRole('textbox', { name, exact: true })
+  const before = await list.evaluate((node) => { node.scrollTop = 320; return node.scrollTop })
+  await painted(page)
+  await find.fill('a'); await page.waitForURL(/words=a/); await painted(page)
+  is(`${name} begins with the first hit in the same list`, await list.evaluate((node) => node.isConnected && node.scrollTop === 0 && node.scrollHeight > node.clientHeight))
+  await find.fill('no such task'); await page.waitForURL(/words=no/)
+  await find.clear(); await painted(page)
+  is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
+}
+
 /** Mail to many: the list, and one that was sent. The company has some after `letters.ts`, and there is nothing to try here before that. */
 const mailings = async () => {
   const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
@@ -169,6 +180,11 @@ const today = async () => {
     })
     is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
     await page.keyboard.press('Escape')
+  })
+  await tells(page, 'finding something in Today', async () => {
+    await page.goto(at + '/today')
+    await page.waitForSelector('.today-row')
+    await finding(page, '.today-waiting', 'Search')
   })
   await close(page.context())
 }
@@ -326,6 +342,7 @@ const conversations = async () => {
 
 const desk = async () => {
   const page = await opens('/customers?view=all')
+  await tells(page, 'finding a customer', () => finding(page, '[role=grid]', 'Search'))
   await tells(page, 'an agent', async () => {
     await page.evaluate(() => { (globalThis as any).scope.say({ Filter: { words: 'granlunda' } }) })
     is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?view=all&words=granlunda')

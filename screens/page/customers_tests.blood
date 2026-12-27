@@ -5,8 +5,9 @@ const B: str = "00000000-0000-4000-8000-00000000000b"
 const C: str = "00000000-0000-4000-8000-00000000000c"
 fn company(id: str, name: str, city: str, latest: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"customer\":\"current\",\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"city\":\"$city\",\"domain\":null,\"latest\":\"$latest\"}" }
 fn companies() -> str { "[${company(A, "Öberg Data", "Umeå", "2026-12-26T09:00:00.000000Z")},${company(B, "Stenvik Energi", "Luleå", "2026-12-27T08:15:00.000000Z")},${company(C, "Alnö Bygg", "Sundsvall", "2026-11-02T09:00:00.000000Z")}]" }
+fn customer_site() -> web.Site { web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] } }
 fn opens(address: str, kept: Vec<(str, str)> = []) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = customer_site()
     let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${field("title", "Title", "text")}]}]"
     let lies: Map<str, str> = Map.new()
@@ -20,6 +21,21 @@ fn in_order(p: web.Trial, names: Vec<str>) -> bool {
     true
 }
 
+test "the headings and last words come from the answer, even after a restart, without being saved with each letter" {
+    let p = opens("/customers?view=former")
+    p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$B\",\"stands\":\"our_turn\",\"heard\":{\"at\":\"2026-12-27T08:15:00Z\",\"line\":\"Call the mill\"}}],\"rests\":[\"note\"]}")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.types("Search", "energ")
+    assert p.shows("Our turn") && p.shows("Call the mill") && !p.app.save(customer_site(), true).contains("Call the mill")
+    p.answers.insert("customers.standing", "{\"customers\":[{\"id\":\"$B\",\"stands\":\"their_turn\",\"heard\":{\"at\":\"2026-12-27T11:15:00Z\",\"line\":\"Left a message\"}}],\"rests\":[\"note\"]}")
+    p.becomes("note", "[]")
+    assert p.shows("Their turn") && p.shows("Left a message") && !p.shows("Call the mill")
+    p.falls(1, "Search")?
+    p.settles()
+    assert p.shows("Their turn") && p.shows("Left a message") && p.holds("Search") == "energ"
+}
+
 test "the list is filtered at every letter, and sorted by a press on a heading" {
     let p = opens("/customers?view=former")
     assert in_order(p, ["Alnö Bygg", "Stenvik Energi", "Öberg Data"]) && p.shows("Former 3")
@@ -30,6 +46,18 @@ test "the list is filtered at every letter, and sorted by a press on a heading" 
     assert p.address() == "/customers?view=former&sort=latest" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
     p.press("Latest activity")
     assert p.address() == "/customers?view=former&sort=-latest" && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "a search begins at the top, clearing it gives the old place back, and another list begins at its own top" {
+    let p = opens("/customers?view=former")
+    p.scrolls("Companies", 640.0)
+    p.types("Search", "energ")
+    assert p.above("Companies") == 0.0
+    p.types("Search", "")
+    assert p.above("Companies") == 640.0
+    p.types("Search", "energ")
+    p.press("All")
+    assert p.above("Companies") == 0.0 && p.holds("Search").is_empty()
 }
 
 test "columns are moved and widened where they stand, and that is kept" {
