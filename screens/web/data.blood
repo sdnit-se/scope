@@ -56,6 +56,13 @@ pub struct Notice {
 /// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
 pub struct End { pub call: str, pub refusal: str, @std.Json(omit_empty) pub code: str = "" }
+/// A picture for letters on its way: one that somebody has picked (`key`), or one that is there (`of`) and is cut anew. The browser reads it, makes one of it that all mail programs show, and
+/// gives that to the server.
+@derive(std.Json)
+pub struct Picturing { pub call: str, pub key: str, pub of: str, pub name: str, pub cut: Option<Cut> = .None, pub out: bool = false }
+/// The shape that stays of a picture, or its own, which of its parts, from 0 to 100, and how close, from 100.
+@derive(Copy, std.Json)
+pub struct Cut { pub wide: u64 = 0, pub high: u64 = 0, pub across: u64 = 50, pub down: u64 = 50, pub closer: u64 = 100 }
 /// How a call of a page's own stands: on its way, not heard from for a while, done, or refused.
 pub enum Fate { Goes, Late, Done, No { why: str, code: str } }
 
@@ -84,6 +91,7 @@ pub struct Data {
     @std.Json(omit_empty) pub other_ways: Vec<Pair> = [],
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     @std.Json(omit_empty) pub fates: Vec<End> = [],
+    @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
     pub wrong: Vec<Wrong> = [],
@@ -357,11 +365,30 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
 }
 pub fn Data.fate(d: Data, call: str) -> Fate {
     for f in d.flights { if f.id == call { return if f.tries >= 2 { .Late } else { .Goes } } }
+    if d.pictures.any({ one => one.call == call }) { return .Goes }
     for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
     .Done
 }
 /// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
 pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
+pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
+    let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
+    let call = "${d.fresh()}"
+    d.pictures.push(Picturing { call: call.clone(), key: one.key.clone(), of: of.clone(), name: one.name.clone(), cut })
+    call
+}
+pub fn Data.brought(d: Data, call: str) -> str {
+    for one in d.fates { if one.call == call && one.refusal.is_empty() { return one.code.clone() } }
+    ""
+}
+/// What the browser says of one: what it has become, or why there is none.
+pub fn Data.pictured(mut d: Data, call: str, status: u64, body: [u8]) {
+    if !d.pictures.any({ one => one.call == call }) { return }
+    d.pictures.retain({ one => one.call != call })
+    let refusal = if status == 200 { "" } else { (std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence.clone() }
+    d.fates.push(End { call: call.clone(), refusal, code: if status == 200 { std.text.from_utf8_lossy(body) } else { "" } })
+}
 /// Keeps something under this name in the browser until it is kept as nothing, so that it is there after the tab has been closed.
 pub fn Data.keep(mut d: Data, name: str, value: str) {
     if d.kept(name) == value { return }
@@ -539,6 +566,8 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    /// Brings a picture, as `Data.brings` has it.
+    Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
     Go { to: str, push: bool },
     /// `back` is to what had the keyboard when the program was begun anew.
@@ -583,6 +612,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.began == 0 { d.flights[i].began = now }
         out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" })
     }
+    for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
     if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
         d.line.begun = true
