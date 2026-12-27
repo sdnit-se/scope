@@ -147,7 +147,7 @@ const mailings = async () => {
     await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Make a copy' }).click(); await page.getByRole('button', { name: `Name: Copy of ${name}` }).waitFor(); made.push(open())
     await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a copy goes to the same list', (await does('find', { kind: 'draft', fields: ['list', 'ground'], where: { field: 'id', is: made[0] } })).rows[0]?.list?.id === list)
-    await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(150)
+    await page.setViewportSize({ width: 390, height: 844 }); await page.locator('.mailing-name').waitFor()
     is('nothing of it stands beyond the edge of a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('header button')].every((one) => one.getBoundingClientRect().right <= innerWidth)))
     await reads(page, 'a mail to many on a phone'); await page.setViewportSize({ width: 950, height: 900 })
     await page.getByRole('button', { name: 'Mailings', exact: true }).click(); await page.waitForURL(/mailings$/)
