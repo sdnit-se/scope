@@ -123,19 +123,21 @@ fn Open.laid_out(s: Open) -> Vec<str> {
     out
 }
 
+fn write_note(mut d: web.Data, id: scope.Id, text: str, day: str) {
+    let note = d.fresh()
+    let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
+    let k = prose.kept(prose.drafted(text), prose.Kept {})
+    let puts: Vec<web.Put> = [web.put("body", k.body), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
+    if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
+    if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
+    if !day.is_empty() { puts.push(web.put("happened", when)) }
+    d.change([web.make("note", note, puts).beside("about", id), web.make("about", d.fresh(), [web.put("item", note), web.put("target", id)])], t"Note written.")
+}
+
 pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
-        .Write { text, day } => {
-            let note = d.fresh()
-            let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
-            let k = prose.kept(prose.drafted(text), prose.Kept {})
-            let puts: Vec<web.Put> = [web.put("body", k.body), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
-            if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
-            if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
-            if !day.is_empty() { puts.push(web.put("happened", when)) }
-            d.change([web.make("note", note, puts).beside("about", id), web.make("about", d.fresh(), [web.put("item", note), web.put("target", id)])], t"Note written.")
-        },
+        .Write { text, day } => write_note(mut d, id, text, day),
         .Tick { id: task, done } => d.change([web.set("task", task, [web.put("state", if done { "done" } else { "todo" })])], if done { t"Done." } else { t"It is to be done again." }),
         .Join { kind: other, field, id: which, shown: _ } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.set(other, it, [web.put(field, id)])], t"It stands here now.") } },
         .Link { kind: by, field, other, id: which, shown } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.make(by, d.fresh(), [web.put(field, id), web.put_shown(other, .Str { value: "$it" }, shown)])], t"It stands here now.") } },
