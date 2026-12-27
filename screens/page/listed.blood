@@ -11,10 +11,6 @@ fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { s
 /// The day so many after one that stands as JSON.
 fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
 fn is_on(one: scope.Where, field: str) -> bool {
-    // Never pass a time of day or a server expression to the calendar as a day.
-    for end in [one.from.clone(), one.before.clone(), one.to.clone()] {
-        if end is .Some(value) && value.as_str() is .Some(text) && web.day(text).is_none() { return false }
-    }
     one.field == .Some(field.clone()) && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() && one.differs.is_none()
 }
 /// Said with what is typed or picked for `value`.
@@ -306,6 +302,29 @@ fn tests_offered(v: web.View, at: ListAt, k: scope.Kind) -> Vec<part.Item> {
 }
 
 const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S3), .Keep])
+/// Keep the words in the address and the saved view. Only the calendar needs dates.
+fn date_filter(one: scope.Where, today: std.time.Date) -> Option<scope.Where> {
+    let next = one.clone()
+    for (name, end) in [("from", one.from.clone()), ("before", one.before.clone()), ("to", one.to.clone())] {
+        let .Some(value) = end else { continue }
+        let day = part.boundary(value.as_str() ?? "", today) ?? return .None
+        let actual = as_value(std.time.format_date(day))
+        match name { "from" => next.from = .Some(actual), "before" => next.before = .Some(actual), _ => next.to = .Some(actual) }
+    }
+    .Some(next)
+}
+fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<web.Words> {
+    let from = (original.from ?? return .None).as_str() ?? return .None
+    let before = (original.before ?? return .None).as_str() ?? return .None
+    for p in periods() {
+        if p.from == from && p.before == before {
+            let name = v.tongue.word(f.words)
+            let when = v.tongue.says(p.name)
+            return .Some(t"$name: $when")
+        }
+    }
+    .None
+}
 /// What it is filtered by beside the list itself: each says what it is, opens to be another, and goes with a press.
 fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
     let tests = tests_of(at)
@@ -316,7 +335,9 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
         let asked = tests[i]
         let name = web.or_empty(asked.field)
         let field = named_in(k.fields, name)
-        if field.is_none() || !is_on(asked, name) || tests.find_index({ one => is_on(one, name) }) != .Some(i) {
+        let dates = field is .Some(it) && it.holds is .Date | .Time
+        let shown: Option<scope.Where> = if dates { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
+        if field.is_none() || shown.is_none() || !is_on(asked, name) || tests.find_index({ one => is_on(one, name) }) != .Some(i) {
             v.el("div", part.CHIP, [.Key("other $i")]) { v =>
                 let label = if asked.before is .Some(end) && end.as_str() == .Some("now") && field is .Some(f) && asked.from.is_none() {
                     let words = v.tongue.word(f.words)
@@ -327,10 +348,12 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
             continue
         }
         let .Some(f) = field else { continue }
+        let .Some(now) = shown else { continue }
+        let label = if dates { calendar_label(v, f, asked) ?? said_test(v, s, f, now) } else { said_test(v, s, f, now) }
         v.el("div", part.CHIP, [.Key(name.clone())]) { v =>
             let (what, open) = ("only $name", v.open == "only $name")
-            part.button(mut v, said_test(v, s, f, asked), if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
-            if open { tested(mut v, f, asked) }
+            part.button(mut v, label, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
+            if open { tested(mut v, f, now) }
             part.button(mut v, t"Take away", web.say(ListSaid.Unonly { field: name.clone() }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
         }
     } }
