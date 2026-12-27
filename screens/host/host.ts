@@ -4,13 +4,14 @@ import { href } from './link.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
-type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number }
+/** `again` is what a program has fallen on once already. */
+type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
 interface Program {
   memory: WebAssembly.Memory; __wasm_call_ctors?(): void; blood_alloc(size: number, align: number): number; blood_free(at: number, size: number): void
   screens_begin(at: number, size: number, now: number): bigint; screens_happened(app: bigint, at: number, size: number, body: number, long: number): number
-  screens_saves(app: bigint): number; screens_said(app: bigint, at: number, size: number): number
+  screens_saves(app: bigint, light: number): number; screens_where(app: bigint, node: number): bigint; screens_said(app: bigint, at: number, size: number): number
 }
 
 const mount = location.pathname.startsWith('/next/') ? '/next' : ''
@@ -18,36 +19,42 @@ const here = () => location.pathname.slice(mount.length) + location.search
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
-let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
+let program: Program | undefined, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
 
 // ── Between the two ──
 
-const lent = (bytes: Uint8Array): [number, number] => {
+const lent = (it: Program, bytes: Uint8Array): [number, number] => {
   if (!bytes.length) return [0, 0]
-  const at = program.blood_alloc(bytes.length, 16) >>> 0
-  new Uint8Array(program.memory.buffer, at, bytes.length).set(bytes)
+  const at = it.blood_alloc(bytes.length, 16) >>> 0
+  new Uint8Array(it.memory.buffer, at, bytes.length).set(bytes)
   return [at, bytes.length]
 }
-const back = ([at, size]: [number, number]) => { if (size) program.blood_free(at, size) }
-const said = (size: number) => {
+const back = (it: Program, [at, size]: [number, number]) => { if (size) it.blood_free(at, size) }
+const said = (it: Program, app: bigint, size: number) => {
   if (!size) return ''
-  const at = program.blood_alloc(size, 16) >>> 0
-  program.screens_said(app, at, size)
-  const text = decoder.decode(new Uint8Array(program.memory.buffer, at, size))
-  program.blood_free(at, size)
+  const at = it.blood_alloc(size, 16) >>> 0
+  it.screens_said(app, at, size)
+  const text = decoder.decode(new Uint8Array(it.memory.buffer, at, size))
+  it.blood_free(at, size)
   return text
 }
+/** Which thing on the page that is, whichever program draws it. A browser gives a number of 64 bits with a sign. */
+const where = (it: Program, node: number) => BigInt.asUintN(64, it.screens_where(app, node))
 const none = new Uint8Array()
+/** All that somebody would miss, as it was after the last thing that held, and what has the keyboard. */
+let spare = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
-  const head = lent(encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(body)
-  let size = 0
-  try { size = program.screens_happened(app, ...head, ...rest) } catch (e) {
-    // A mistake of ours in Blood ends the program where it stood. The page begins again from its address, with what was half written, but not over and over.
-    if (Date.now() - Number(sessionStorage.getItem(kept + 'fell') ?? 0) > 10_000) { sessionStorage.setItem(kept + 'fell', `${Date.now()}`); location.reload() }
-    throw e
-  }
-  back(head); back(rest)
-  does(said(size))
+  // While it is begun anew nothing is heard. What comes from the server then is asked for again.
+  if (!program) return
+  let about = 0n
+  try {
+    if (what.node) about = where(program, what.node)
+    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, now: Date.now() }))), rest = lent(program, body)
+    const size = program.screens_happened(app, ...head, ...rest)
+    back(program, head); back(program, rest)
+    does(said(program, app, size))
+    if (program) spare = said(program, app, program.screens_saves(app, 1))
+  } catch (e) { void falls(e, what, about) }
 }
 
 // ── What the page becomes ──
@@ -81,10 +88,10 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 let changing = false
-const does = (text: string) => { changing = true; try { changes(text) } finally { changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { changing = false } }
 const changes = (text: string) => {
   if (!text) return
-  const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = []
+  const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -96,7 +103,7 @@ const changes = (text: string) => {
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
       attribute(node, name, page[i + 3] as string); i += 4
-      if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node)
+      if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
     else { away(nodes.get(dom)!); i += 2 }
@@ -104,6 +111,9 @@ const changes = (text: string) => {
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   for (const one of then) errand(one)
+  for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
+  // How high a new list is decides how many rows it needs, and that is known before anything is painted.
+  for (const one of lists) queueMicrotask(() => { if (one.isConnected) measured(one) })
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
 }
@@ -142,9 +152,10 @@ const errand = (one: Errand) => {
     it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
-  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
-  else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
-  else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
+  else if (one.do === 'Go') void travel(one.to, one.push)
+  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
+  else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
@@ -242,7 +253,10 @@ document.addEventListener('keydown', (event) => {
   if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 const waiting = new WeakSet<HTMLElement>()
-const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })
+/** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
+const places = new Map<HTMLElement, number>()
+for (const what of ['pointerdown', 'wheel', 'keydown']) addEventListener(what, () => places.clear(), { capture: true, passive: true })
+const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: places.get(node) ?? node.scrollTop, high: node.clientHeight })
 root.addEventListener('scroll', (event) => {
   const node = event.target as HTMLElement
   if (!hears.get(node)?.has('scroll')) return
@@ -261,7 +275,7 @@ root.addEventListener('scroll', (event) => {
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
-addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
+addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); void travel(here()) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──
@@ -269,25 +283,110 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 const narrow = matchMedia('(max-width:599px)')
 narrow.onchange = () => tell({ what: 'narrow', text: narrow.matches ? 'yes' : '' })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
-const words = async (language: string) => (language === 'sv' ? await (await fetch('words/sv.txt')).text() : '')
-const loaded = async (from: Response | Promise<Response>) => (await WebAssembly.instantiateStreaming(from, {})).instance.exports as unknown as Program
-const first_words = words(spoken)
-const begins = async (next: Program, was?: string) => {
-  const language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
-  const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address: here(), language, words: await (was ? words(language) : first_words), ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, kept: all })
-  program = next
-  // The new one brings its own looks.
-  if (was) sheet.textContent = ''
-  program.__wasm_call_ctors?.()
-  const head = lent(encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"was":${was}` : ''}}`))
-  document.documentElement.lang = language
-  app = program.screens_begin(...head, Date.now())
-  back(head)
-  does(said(program.screens_said(app, 0, 0)))
+let swedish: Promise<string> | undefined
+const words = async (language: string) => language === 'sv' ? swedish ??= fetch('words/sv.txt').then((r) => r.text()) : ''
+declare const AREAS: Record<string, string>
+const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
+const ready = new Map<string, Promise<WebAssembly.Module>>()
+let active = areaOf(here()), turn = 0
+const prepare = (area: string) => {
+  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(area + '.wasm')).catch((e) => { ready.delete(area); throw e }))
+  return ready.get(area)!
 }
-/** A new version goes on with the state of the one before. */
-export const renew = async (address: string) => { const next = await loaded(fetch(address)); const was = said(program.screens_saves(app)); await begins(next, was) }
-export const start = async (address: string) => { await begins(await loaded(fetch(address))); for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) }
+for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
+  if (link?.origin === location.origin && link.pathname.startsWith(mount + '/')) void prepare(areaOf(link.pathname.slice(mount.length))).catch(() => {})
+})
+const travel = async (to: string, push?: boolean) => {
+  const area = areaOf(to), mine = ++turn
+  const go = () => history[push ? 'pushState' : 'replaceState'](null, '', mount + to)
+  if (area === active) { if (push === undefined) tell({ what: 'back', text: to }); else go(); return }
+  for (let tries = 1; ; tries++) try {
+    const next = await WebAssembly.instantiate(await prepare(area), {}), text = await words(document.documentElement.lang)
+    if (mine !== turn) return
+    begins(next, text, to, spare)
+    active = area
+    if (push !== undefined) go()
+    return
+  } catch (e) {
+    if (e instanceof WebAssembly.RuntimeError) { reportError(e); if (tries < 3) continue }
+    if (mine !== turn) return
+    // The one that is there goes on, and the address is its own again.
+    if (push === undefined) history.pushState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
+    return tell({ what: 'away' })
+  }
+}
+/** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
+const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
+  const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
+  const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
+  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, kept: all, fell })
+  it.__wasm_call_ctors?.()
+  // These are larger than the numbers of JSON.parse.
+  const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
+  const mine = it.screens_begin(...head, Date.now())
+  back(it, head)
+  // An area of a newer release than this tab. What is written lies in the browser, and the address says the rest.
+  if (!mine) return location.assign(mount + address)
+  const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
+  program = it; app = mine; spare = copy
+  document.documentElement.lang = language
+  does(page, () => {
+    if (!was) return
+    // The new one brings its own looks, and draws the page itself unless it has been told how that is.
+    sheet.textContent = ''; composing = undefined
+    if (light) { nodes.clear(); nodes.set(0, root); root.replaceChildren() }
+  })
+}
+
+let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
+/** What comes by itself and will come again. All else is somebody's doing. */
+const BY_ITSELF = ['came', 'up', 'down', 'said', 'tick', 'scroll']
+/** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
+ * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
+const falls = async (why: unknown, what?: Happened, about = 0n) => {
+  reportError(why)
+  const now = Date.now(), done = !!what && !BY_ITSELF.includes(what.what)
+  falling = falling.filter((at) => now - at < 10_000)
+  if (!done) falling.push(now)
+  program = undefined; clearTimeout(clock)
+  if (line) { line.onclose = null; line.close(); line = undefined }
+  if (falling.length > 3) {
+    const sorry = document.createElement('p')
+    sorry.role = 'alert'; sorry.style.padding = '12px 20px'
+    sorry.textContent = document.documentElement.lang === 'sv' ? 'Den här sidan har stannat. Ladda om den.' : 'This page has stopped. Reload it.'
+    root.before(sorry); return
+  }
+  // Letters stand in the field, and are heard from there.
+  again = done && !what.again && what.what !== 'type' ? what : undefined
+  try {
+    const next = await WebAssembly.instantiate(await prepare(active), {}), text = await words(document.documentElement.lang)
+    // Somebody may have gone to another area meanwhile, and that one stands.
+    if (program) { again = undefined; return }
+    // Letters may have come until now.
+    const field = document.activeElement
+    half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
+    begins(next, text, here(), spare, { fell: Math.max(1, falling.length), about: again ? about : 0n })
+    if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
+  } catch (e) { void falls(e) }
+}
+/** What was being written goes on where the caret was. */
+const goes_on = (node: HTMLElement, number: number) => {
+  if (!half || !(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return
+  const { value, from, to } = half; half = undefined
+  if (node.value !== value) { node.value = value; setTimeout(() => tell({ what: 'type', node: number, text: value, again: true })) }
+  if (from !== null) node.setSelectionRange(from, to)
+}
+root.addEventListener('focusin', (event) => { try { if (program) returns = where(program, numbers.get(event.target as Node) ?? 0) } catch (e) { void falls(e) } })
+
+/** A new version goes on with all of the state of the one before, and touches nothing on the page. */
+export const renew = async (address: string) => {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
+  if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
+}
+export const start = async () => {
+  const text = words(spoken)
+  try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
+}
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
-Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), state: () => JSON.parse(said(program.screens_saves(app))) as unknown } })
+Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })

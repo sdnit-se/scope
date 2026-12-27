@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // The screens while somebody writes them: `./start company -- screens/dev.ts` says where they stand, with the invented company behind them, and whatever is changed is there in some
 // seconds with the state as it was. `screens/dev.ts still` gives out what `screens/make` has made, packed as people get it.
-import { watch } from 'node:fs'
+import { existsSync, watch } from 'node:fs'
 
 const here = import.meta.dir, server = process.env.SCOPE_SERVER!, still = process.argv.includes('still'), listeners = new Set<(what: string) => void>()
-const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' }
+const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', first: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' }
 
 const makes = async () => {
   const began = performance.now(), it = Bun.spawn([`${here}/make`, 'quick'], { stdout: 'pipe', stderr: 'pipe' })
@@ -36,7 +36,8 @@ const serving = Bun.serve<Line, never>({
     }
     if (pathname === '/changed') return new Response(new ReadableStream({ start(it) { const tell = (what: string) => { try { it.enqueue(`data: ${what}\n\n`) } catch { listeners.delete(tell) } }; listeners.add(tell); it.enqueue(': here\n\n') } }), { headers: { 'content-type': 'text/event-stream' } })
     if (pathname === '/do') return fetch(`${server}/do`, { method: 'POST', body: await request.text(), decompress: false, headers: { 'content-type': 'application/json', 'accept-encoding': request.headers.get('accept-encoding') ?? 'identity', cookie: request.headers.get('cookie') ?? '', origin: process.env.SCREENS! } })
-    return file(/\.\w+$/.test(pathname) ? pathname.slice(1) : 'index.html', request.headers.get('accept-encoding') ?? '')
+    const own = `${pathname.split('/')[1] || 'index'}.first`
+    return file(/\.\w+$/.test(pathname) ? pathname.slice(1) : still && existsSync(`${here}/dist/${own}`) ? own : 'index.html', request.headers.get('accept-encoding') ?? '')
   },
   websocket: {
     open(line) { line.data.to.onmessage = ({ data }) => { line.send(String(data)) }; line.data.to.onclose = () => { line.close() } },

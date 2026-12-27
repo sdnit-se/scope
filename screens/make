@@ -6,10 +6,25 @@ set -euo pipefail; cd "$(dirname "$0")"
   grep -rhoP '^fn \K\w+(?=_shown\(mut v: web\.View\))' part | sort | sed 's/.*/    sample(mut v, "&", { mut v => part.&_shown(mut v) })/'; echo "}"; } > .every
 cmp -s .every page/every.blood || cp .every page/every.blood; rm .every
 [ "${1:-}" != list ] || exit 0
-mkdir -p dist; how=(--opt z --lto full); [ "${1:-}" != quick ] || how=(--dev)
-(cd .. && BLOOD_DB=$(./try stores)/screens-build blood build screens --emit cdylib --target wasm32-unknown-unknown "${how[@]}" -o screens/dist/next.wasm)
-[ "${1:-}" = quick ] || wasm-opt -Oz --all-features --strip-debug --strip-producers dist/next.wasm -o dist/next.wasm
-mv dist/next.wasm dist/screens.wasm; mkdir -p dist/words; cp sv.txt dist/words/; cp host/hanken.woff2 part/signs.svg dist/
-bun build host/begin.ts --minify --target browser --define "FIRST=$(bun first.ts)" --outfile dist/host.js > /dev/null
-cp host/index.html dist/
-[ "${1:-}" = quick ] || brotli --force --best dist/screens.wasm dist/host.js dist/index.html dist/words/sv.txt dist/signs.svg
+mkdir -p dist/words
+dir=
+# Safari 26.4 loses half of a value of 128 bits on its way into a function, and so half of an id: then nothing is found, or a note is about nobody. So there are none, and `first.ts` refuses
+# a program that has some. It costs 25 KB. Safari 27 is mended.
+export BLOOD_CPU=-mno-simd128
+export BLOOD_DB=$(cd .. && ./try stores)/screens-build
+if [ "${1:-}" = quick ]; then
+  (cd .. && blood build screens --emit cdylib --target wasm32-unknown-unknown --dev -o screens/dist/next.wasm)
+  for old in dist/*.wasm; do [ "$old" = dist/next.wasm ] || rm -f "$old"; done
+  rm -f dist/*.{br,first} dist/words/*.br
+  mv dist/next.wasm dist/screens.wasm
+else
+  # Each area has only its own pages within reach of the compiler. Leave the sources alone, also during a build.
+  dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+  (cd .. && cp workspace.blood package.lock "$dir" && find amazon cloud copies own screens server sqlite stand -type d \( -name node_modules -o -name build \) -prune -o -name '*.blood' -type f ! -name '*_tests.blood' -exec cp --parents -t "$dir" {} +)
+  export BLOOD_DB="$dir.db"
+  trap 'rm -rf "$dir" "$BLOOD_DB" "$BLOOD_DB.at"' EXIT
+  rm -f dist/*.{wasm,first}{,.br}
+fi
+rm -f dist/*.woff2; cp sv.txt dist/words/; cp host/*.woff2 host/index.html part/signs.svg dist/
+bun first.ts "$dir"
+[ "${1:-}" = quick ] || brotli --force --best dist/*.wasm dist/*.first dist/host.js dist/index.html dist/words/sv.txt dist/signs.svg

@@ -78,6 +78,14 @@ assert p.shows("Stenvik Energi")
 
 `host/host.ts` does what a browser gives to nobody but a script: it touches the page as it is told, says what a hand, the server and the clock do, and holds the line to `/live`. It never touches a field that somebody is writing in, unless the page has made it something else. `host/hands.ts` is dragging, widening and holding still. `scope.say({ Filter: { words: "sten" } })` and `scope.state()` in the browser are for an agent.
 
+When the program ends by a mistake, of ours or of the browser, nobody is to notice. After everything that happens the host takes a copy of what somebody would miss, and begins the program anew from the last one: with the same address, the same drafts and open parts, and the caret where it was. What was on its way goes again with the same id, and is done once. It hears once more what it fell on, and when it falls on that again it goes on without. When it falls four times in ten seconds though nobody does anything, the page says that it has stopped. The browser's console has each of them. So all that a part has for itself can be written as JSON and read again, and what is worked out from rows is left out of it, as `part.Shown` is.
+
+## Giving out a release
+
+Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. The worker keeps these files as private modules.
+
+The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
+
 ## Every day
 
 | | |
@@ -86,7 +94,7 @@ assert p.shows("Stenvik Energi")
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
-| `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.54.2` before it is Safari 26.0, `firefox@1.54.2` Firefox 140 |
+| `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, `firefox@1.54.2` Firefox 140. The engine that Safari 26.0 has, `webkit@1.54.2`, computes wrongly now and then while it compiles a program in the background, so a fall that comes only there and not again is its own |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 
