@@ -926,3 +926,54 @@ test "a mailing that an agent sends to many waits its two minutes too, and is no
         }
     }
 }
+
+test "the two spellings of a domain get one letter and either old link stops both" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (local, wire) = ("one@älvsjö.example", "one@xn--lvsj-koa6i.example")
+            let (list, people) = listed_people(by, [local.clone(), "two@acme.example"])?
+            let mail = mail_to(by, list, "business")?
+            // Both the people and the address that owns this link predate the change.
+            let old = std.enc.hex_str(Vault.hash(wire))
+            let _ = Db.ask(sql"UPDATE person_all SET email = $wire WHERE id = ${people[1]}")?
+            let _ = Db.ask(sql"UPDATE person_email SET email = $wire, hash = $old WHERE person = ${people[1]}")?
+            let _ = as_scope([Change.make("address", new_id(), [to("key", old)])])?
+            old_link("former")?
+            assert at(looked(by, mail)?, "gets") == "1"
+            for email in [local, wire.clone()] {
+                let ask = asking("person", "{\"where\":{\"field\":\"email\",\"is\":\"$email\"}}")
+                assert at(tried(by, "find", ask)?, "rows.*.id").split("|").len() == 2
+            }
+            assert pressed(by, mail).len() == 36 && all_done()? == 1
+            assert mail_out()?.len() == 1 && !mail_for(wire)?.is_empty()
+            assert count(sql"SELECT 1 FROM address")? == "1"
+            // An old database can also have both hashes with a different choice on each.
+            let newer = new_id()
+            let _ = as_scope([Change.make("address", newer, [to("key", address_key(wire))])])?
+            assert says(by, people[1], wire, true, "2026-03-01T10:00:00Z") == "done"
+            let other = mail_to(by, list, "business")?
+            assert pressed(by, other).len() == 36
+            assert at_way_out("POST", "former", "List-Unsubscribe=One-Click")?.starts_with("200")
+            assert all_done()? == 1 && mail_out()?.len() == 1
+            assert left_out(by, list, "business")? == "one:said_no two:twice"
+            assert left_out(by, list, "newsletter")? == "one:no_consent two:twice"
+        }
+    }
+}
+
+test "a new address is found by either spelling and cannot be written twice" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (local, wire) = ("one@räksmörgås.example", "one@xn--rksmrgs-5wao1o.example")
+            let (list, people) = listed_people(by, [wire.clone()])?
+            assert (try new_person(by, local)) is .Err(e) && e.code is .Taken
+            assert address_key(local) == address_key(wire)
+            assert at(tried(by, "search", Search { words: wire.clone() })?, "hits.0.id") == "${people[0]}"
+            assert says(by, people[0], local, false, "2026-03-01T10:00:00Z") == "done"
+            assert left_out(by, list, "business")? == "one:said_no"
+        }
+    }
+}

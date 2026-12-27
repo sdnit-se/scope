@@ -32,7 +32,7 @@ priv fn senders(who: Me) -> Vec<scope.letters.Sender> needs { scope.Records } fa
 priv fn tests_for(who: Me) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
     let all: Vec<str> = [who.email.clone()]
     all.append_move(scope.setting_or<Vec<str>>("mailings.tests", [])?)
-    scope.once_each([one.lower() for one in all])
+    scope.once_each([scope.mail_spellings(one)[0].clone() for one in all])
 }
 
 // ── What they get ──
@@ -174,7 +174,7 @@ priv fn who_gets_it(
 ) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     f.look.name = listed.name.clone()
     f.look.people = scope.audience.reached(listed)?
-    let is_test = [one.email is .Some(email) && f.look.tests.contains(email.clone()) for one in listed.people]
+    let is_test = [one.email is .Some(email) && f.look.tests.contains(scope.mail_spellings(email)[0]) for one in listed.people]
     f.ours = !listed.people.is_empty() && listed.closed == 0 && is_test.all({ one => one })
     if f.ours {
         let out = scope.audience.reasons_for("test", listed.people)?
@@ -249,7 +249,8 @@ priv fn write_mailing(ask: WriteMailing) -> Mailing needs { scope.Records, scope
     }
     if found.to.is_empty() { fail scope.Refusal.new(.Invalid, "Nobody on the list can get it.") }
     let from = chosen_sender(found.look.senders, ask.from)?
-    let all = [Gets { person: .Some(one.id), key: scope.address_key(one.email ?? "") } for one in found.to]
+    let keys = scope.audience.keys_for([(one.email ?? "").clone() for one in found.to])?
+    let all = [Gets { person: .Some(found.to[i].id), key: keys[i].clone() } for i in 0..found.to.len()]
     Mailing { mailing: begun(found, ask.draft, false, from, ask.at, all)? }
 }
 
@@ -310,14 +311,14 @@ priv fn write_test(ask: TestMailing) -> Mailing needs { scope.Records, scope.Vau
         if stop is "off" | "no_sender" | "heavy" { fail scope.Refusal.new(.Invalid, said_of(stop)) }
     }
     let from = chosen_sender(found.look.senders, ask.from)?
-    let asks = sql"SELECT id FROM person WHERE lower(email) = lower($email)"
+    let asks = sql"SELECT id FROM person WHERE lower(email) IN ${scope.listed(scope.mail_spellings(email))}"
     let person: Vec<scope.One> = scope.known_unseen("The copy leads to them, and nobody is told.", asks)?
     let who_has_it: Option<scope.Id> = if person.is_empty() { .None } else { .Some(person[0].id) }
     if scope.audience.why_not("test", [scope.audience.To { email: email.clone(), person: who_has_it }])?[0].is_some() {
         let why = "Nothing is sent to that address: it has bounced, somebody complained, or a colleague has stopped it."
         fail scope.Refusal.on("to", why)
     }
-    let to = Gets { person: who_has_it, key: scope.address_key(email) }
+    let to = Gets { person: who_has_it, key: scope.audience.keys_for([email.clone()])?[0].clone() }
     let values = values_of_test(who, email, found.month)
     found.look.first = .Some(First { name: .None, email, values })
     Mailing { mailing: begun(found, ask.draft, true, from, .None, [to])? }
@@ -327,7 +328,7 @@ priv fn write_test(ask: TestMailing) -> Mailing needs { scope.Records, scope.Vau
 /// themselves.
 priv fn values_of_test(who: Me, email: str, month: str) -> scope.designer.Values {
     scope.designer.Values {
-        first_name: if email == who.email.lower() { who.given.clone() } else { .None }, month: .Some(month.clone()),
+        first_name: if email == scope.mail_spellings(who.email)[0] { who.given.clone() } else { .None }, month: .Some(month.clone()),
     }
 }
 

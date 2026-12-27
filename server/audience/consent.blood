@@ -138,10 +138,36 @@ priv fn answered(address: scope.Id) needs { scope.Records } fails { scope.Refusa
 @derive(std.Json, scope.Row)
 priv struct Known { key: str, id: scope.Id }
 
+/// Reuse the record that owns earlier links, also when only the wire spelling was known.
+/// A job keeps that record's key so stopping, settling and retrying still find its letter.
+pub fn keys_for(emails: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys: Vec<str> = []
+    let either: Vec<str> = []
+    let other: Map<str, str> = Map.new()
+    for email in emails {
+        let both = scope.address_keys(email)
+        keys.push(both[0].clone())
+        if both.len() > 1 {
+            other.insert(both[0].clone(), both[1].clone())
+            either.append_move(move both)
+        }
+    }
+    if either.is_empty() { return keys }
+    let there: Vec<Known> = scope.known_unseen("Only the address that owns the link is used.", sql"""
+        SELECT lower(key) AS key, id FROM address_all WHERE lower(key) IN ${scope.listed(either)}
+        """)?
+    let have: Set<str> = Set.new()
+    for one in there { let _ = have.insert(one.key.clone()) }
+    for key in mut keys {
+        if !have.contains(key) && other.lookup(key) is .Some(old) && have.contains(old) { key = old.clone() }
+    }
+    keys
+}
+
 /// The records of these addresses, which are made where there are none. Only Scope writes them, so whoever calls this
 /// is acting.
 pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let keys = [scope.address_key(email) for email in emails]
+    let keys = keys_for(emails)?
     let ids: Map<str, scope.Id> = Map.new()
     let there: Vec<Known> = scope.known(sql"""
         SELECT o.value AS key, a.id FROM ${scope.listed(keys)} o JOIN address_all a ON lower(a.key) = o.value
@@ -187,7 +213,7 @@ priv fn record_consent(ask: RecordConsent) -> scope.Nothing
         kind: "person", fields: .Some(["email"]), fits: .Some(by_id([ask.person])),
     })?.each()?
     if found.is_empty() { fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.") }
-    if found[0].email.is_none() || found[0].email != scope.mail_address(ask.email) {
+    if found[0].email.is_none() || scope.mail_address(found[0].email ?? "") != scope.mail_address(ask.email) {
         let moved = "The person has another address now. Look again before you write anything down."
         fail scope.Refusal { code: .Moved, ..scope.Refusal.on("email", moved) }
     }

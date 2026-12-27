@@ -56,15 +56,23 @@ priv struct Stands { stopped: bool, bounced: bool, blocked: bool, last: Option<s
 /// the trash.
 priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let all: Vec<Vec<str>> = []
-    for one in to { all.push([scope.address_key(one.email), if one.person is .Some(id) { "$id" } else { "" }]) }
+    for one in to {
+        let keys = scope.address_keys(one.email)
+        all.push([keys[0].clone(), if one.person is .Some(id) { "$id" } else { "" }, keys.get_cloned(1) ?? ""])
+    }
     scope.known_unseen("One word comes of it, and `closed` for whoever may not know a candidate as one.", sql"""
-        SELECT a.stopped_at IS NOT NULL AS stopped, a.stopped_why IS 'bounced' AS bounced,
-          a.blocked IS 1 OR EXISTS (SELECT 1 FROM person_all p WHERE p.id = r.id AND p.blocked_at IS NOT NULL)
+        SELECT a.stopped_at IS NOT NULL OR old.stopped_at IS NOT NULL AS stopped,
+          coalesce(a.stopped_why, 'bounced') = 'bounced' AND coalesce(old.stopped_why, 'bounced') = 'bounced' AS bounced,
+          a.blocked IS 1 OR old.blocked IS 1 OR EXISTS (SELECT 1 FROM person_all p WHERE p.id = r.id AND p.blocked_at IS NOT NULL)
             OR EXISTS (SELECT 1 FROM person_email e JOIN person_all p ON p.id = e.person
-              WHERE e.hash = o.value ->> 0 AND p.blocked_at IS NOT NULL) AS blocked,
-          ${sql.frag(latest("newsletters", "a.id"))} AS last, ${sql.frag(said_no("a.id"))} AS ever_no,
+              WHERE e.hash IN (o.value ->> 0, o.value ->> 2) AND p.blocked_at IS NOT NULL) AS blocked,
+          (SELECT c.said FROM consent_all c WHERE c.address IN (a.id, old.id) AND c.about = 'newsletters'
+            ORDER BY c.happened DESC, c.said LIMIT 1) AS last,
+          EXISTS (SELECT 1 FROM consent_all c WHERE c.address IN (a.id, old.id)
+            AND c.about = 'newsletters' AND c.said = 'no') AS ever_no,
           EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id) AS candidate
         FROM json_each(${std.json.encode(all)}) o LEFT JOIN address_all a ON lower(a.key) = o.value ->> 0
+          LEFT JOIN address_all old ON lower(old.key) = o.value ->> 2
           LEFT JOIN record r ON r.uid = o.value ->> 1
         ORDER BY o.key
         """)?
@@ -337,7 +345,7 @@ priv fn reasons(grounds: Vec<str>, people: Vec<Somebody>) -> Vec<Vec<Option<str>
         let email = people[i].email ?? ""
         let unfit: Option<str> = if email.is_empty() { .Some("no_address") }
             else if !scope.letters.reaches(email) { .Some("bad_address") }
-            else if !seen.insert(email.clone()) { .Some("twice") } else { .None }
+            else if !seen.insert(scope.mail_spellings(email)[0].clone()) { .Some("twice") } else { .None }
         for g in 0..grounds.len() {
             let said = if unfit.is_some() { unfit.clone() } else { why(grounds[g], email, all[i])? }
             out[g].push(if said == .Some("candidate") && !tells { .Some("closed") } else { said })

@@ -301,13 +301,15 @@ priv struct Shut { key: str }
 
 /// Why nothing is sent to one of these any more. A no to mailings does not count, since they have written themselves.
 priv fn unreachable(addresses: Vec<str>) -> Option<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let keys = [scope.address_key(one) for one in addresses]
-    let there = scope.listed(keys)
+    let keys = [scope.address_keys(one) for one in addresses]
+    let all: Vec<str> = []
+    for both in keys { all.append_cloned(both) }
+    let there = scope.listed(all)
     let asks = sql"SELECT key FROM address WHERE lower(key) IN $there AND stopped_at IS NOT NULL"
     let shut: Vec<Shut> = scope.known_unseen("It says no more than that nothing arrives there.", asks)?
     let why = "a mail came back from there, or somebody complained of one"
     for i in 0..keys.len() {
-        if shut.any({ one => one.key == keys[i] }) { return .Some("${addresses[i]} cannot be reached: $why.") }
+        if shut.any({ one => keys[i].contains(one.key.lower()) }) { return .Some("${addresses[i]} cannot be reached: $why.") }
     }
     .None
 }

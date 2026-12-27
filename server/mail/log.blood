@@ -201,7 +201,7 @@ priv fn strangers(folk: Vec<Person>, links: Vec<Proposed>) -> Vec<Stranger>
 /// The people who have an address.
 priv fn whose(address: str) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
     let all: Vec<scope.One> = scope.known_unseen("Whoever has the mail hears only whether they are known here.", sql"""
-        SELECT p.id FROM person_email e JOIN person p ON p.id = e.person WHERE e.email = $address
+        SELECT DISTINCT p.id FROM person_email e JOIN person p ON p.id = e.person WHERE e.email IN ${scope.listed(scope.mail_spellings(address))}
         """)?
     [one.id for one in all]
 }
@@ -332,9 +332,11 @@ priv fn proposed(about: scope.Id, addresses: Vec<str>, threads: Vec<str>) -> Vec
         FROM record r LEFT JOIN deal_all d ON d.id = r.id LEFT JOIN person_all p ON p.id = r.id WHERE r.id = $about
         """)?
     let .Some(open) = open.get_view(0) else { fail gone }
+    let spellings: Vec<str> = []
+    for one in addresses { spellings.append_move(scope.mail_spellings(one)) }
     let folk: Vec<Works> = scope.known_unseen(ONLY_SEEN, sql"""
         SELECT DISTINCT p.id, p.company FROM person_email e JOIN person p ON p.id = e.person
-        WHERE e.email IN ${scope.listed(addresses)} ORDER BY p.id
+        WHERE e.email IN ${scope.listed(spellings)} ORDER BY p.id
         """)?
     // Few notes are mails, so it begins with those, which SQLite cannot know.
     let same_thread: Vec<Told> = if threads.is_empty() { [] } else { scope.known_unseen(ONLY_SEEN, sql"""
