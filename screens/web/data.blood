@@ -36,7 +36,7 @@ pub struct Flight {
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
     /// The page that it was pressed on, when it counts only for as long as somebody is there, and for a minute at most.
-    @std.Json(omit_empty) here: str = "",
+    @std.Json(omit_empty) here: str = "", pressed: i64 = 0,
 }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
@@ -404,7 +404,7 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    d.flights.push(Flight { own, here: HERE, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
+    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone() }, "$id", d.turn, "") })
     "$id"
 }
 /// Where it was pressed is known when that page is drawn next.
@@ -416,7 +416,8 @@ pub fn Data.is_at(mut d: Data, path: str) {
     for f in mut d.flights {
         if f.here == HERE { f.here = path.clone() }
         if f.here.is_empty() || f.withdrawing { continue }
-        let (left, over) = (f.here != path, f.began > 0 && d.now >= f.began + COUNTS)
+        let (left, over) = (f.here != path, d.now >= f.pressed + COUNTS)
+        // It counts from the press and not from when it went: it may stand behind something else that does not arrive.
         // Whoever goes on at once hears of it all the same, and the first answer is awaited.
         if left { f.own = false }
         if over || left && !(f.out && f.tries == 0) { lost.push((f.id.clone(), left)) }
@@ -726,7 +727,7 @@ pub fn Data.due(d: Data) -> i64 {
     if d.signed_out { return if d.hidden { std.i64.MAX } else { d.again } }
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
-    for f in d.flights { if !f.here.is_empty() && !f.withdrawing && f.began > 0 { at = std.num.min(at, f.began + COUNTS) } }
+    for f in d.flights { if !f.here.is_empty() && !f.withdrawing { at = std.num.min(at, f.pressed + COUNTS) } }
     for n in d.notices { at = std.num.min(at, n.until) }
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>

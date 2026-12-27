@@ -343,6 +343,15 @@ test "a minute without an answer is enough, and the page says so while somebody 
     assert p.shows("This was not sent.") && !p.shows("Scope does not answer.") && p.shows("Plan for 2")
 }
 
+test "a press that stands behind another that does not arrive counts for no longer" {
+    let p = mail_trial("/mailings/$C", "[]", "[${a_mailing("scheduled")}]", a_look())
+    p.press("Stop it")
+    p.happens(web.Happened { what: "say", text: std.json.encode(MailingsSaid.Move { mailing: scope.Id.parse(C)?, at: "2027-01-08T08:00:00Z", was: "" }) })
+    for _ in 0..14 { p.loses(); p.waits(5_000) }
+    // To stop goes on trying, since that hurts nobody.
+    assert sent_with(p, "mailing.move").is_empty() && sent_with(p, "mailing.stop").len() > 5 && p.shows("This was not sent.")
+}
+
 /// Stopped three seconds after its time, with nobody known to have it.
 fn stops(more: str) -> str { "[${a_mailing("stopped", ",\"draft\":{\"id\":\"$A\",\"name\":\"On call\"},\"stopped_at\":\"2026-12-28T08:00:03Z\"$more").replace("\"gone\":29", "\"gone\":0")}]" }
 test "one that is stopped while the first are on their way stays, and says how many cannot be called back" {
