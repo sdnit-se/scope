@@ -523,3 +523,37 @@ test "a day that is set asks what is to be done, with a likely word, and a day i
         assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
     }
 }
+
+test "what is typed where a day is asked goes along, whichever way the day is taken" {
+    // A press on a day, the two near ones, and a look at another month or the arrows before it: with a day in the words, and with none.
+    for (typed, words) in [("call Adam on Tuesday", "call Adam"), ("call Adam", "call Adam")] {
+        for (ways, day) in [(["Tomorrow"], "2026-12-28"), (["Next Monday"], "2026-12-28"), (["Thu 31 Dec"], "2026-12-31"), (["Month after", "Tomorrow"], "2026-12-28"), (["Month after", "Month before", "Thu 31 Dec"], "2026-12-31")] {
+            let p = much("?full=yes&view=all")
+            p.becomes("task", "[]")
+            p.press("Set a date")
+            p.types("A day, such as fri 8 or +2w", typed)
+            for way in ways { p.press(way) }
+            assert p.holds("What is to be done") == words
+            p.press("Save")
+            assert p.sent.any({ one => one.contains("\"title\":\"$words\"") && one.contains("\"due\":\"${day}T09:00\"") })
+        }
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", typed)
+        p.hits_in("Days", "ArrowRight")
+        assert p.holds("A day, such as fri 8 or +2w") == typed
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == words
+    }
+    // Words without a day have an Enter too, and then the day is asked for, with the words in sight.
+    let p = much("?full=yes&view=all")
+    p.becomes("task", "[]")
+    p.press("Set a date")
+    p.types("A day, such as fri 8 or +2w", "call Adam")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.shows("call Adam: on which day?") && p.holds("A day, such as fri 8 or +2w") == ""
+    p.types("A day, such as fri 8 or +2w", "fri 8")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    assert p.holds("What is to be done") == "call Adam" && p.shows("Fri 8 Jan")
+}
