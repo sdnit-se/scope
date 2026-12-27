@@ -1,0 +1,98 @@
+/// The words of a part as somebody writes them: one line for each paragraph, `- ` before a point, and what is bold, slanted or a link as Markdown has it. A field about whoever gets the letter
+/// is `{{firstName|there}}`, as it is in a subject.
+namespace letter
+
+@derive(std.Json)
+struct Marks_ { bold: bool = false, italic: bool = false, link: Option<str> = .None }
+@derive(std.Json)
+struct Run_ { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) field: str = "", @std.Json(omit_empty) fallback: str = "", marks: Marks_ = Marks_ {} }
+@derive(std.Json)
+struct Block_ { list: bool, inline: Vec<Run_> }
+
+pub const FIELDS: Vec<str> = ["firstName", "company", "title", "ownerName", "month"]
+
+/// `lines` is whether it is paragraphs, or one line as in a heading. `json` is what the part has.
+pub fn words(json: str, lines: bool) -> str {
+    if !lines { return said((try std.json.decode<Vec<Run_>>(json)).ok() ?? []) }
+    std.text.join(["${if b.list { "- " } else { "" }}${said(b.inline)}" for b in (try std.json.decode<Vec<Block_>>(json)).ok() ?? []], "\n")
+}
+fn said(runs: Vec<Run_>) -> str {
+    let out: str = ""
+    for r in runs {
+        let text = match r.t { "field" => "{{${r.field}${if r.fallback.is_empty() { "" } else { "|${r.fallback}" }}}}", "break" => " ", _ => signs(r.text) }
+        if r.marks.italic { text = "_${text}_" }
+        if r.marks.bold { text = "**$text**" }
+        out.push(if r.marks.link is .Some(to) { "[$text]($to)" } else { text })
+    }
+    out
+}
+/// What would be a mark, and is none here.
+fn signs(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() {
+        if c is '\\' | '*' | '[' | '`' | '~' | '<' | '_' { out.push("\\") }
+        out.push_scalar(c)
+    }
+    out
+}
+/// Where one books a time is a field and no address, which Markdown would not have.
+const BOOKING: str = "https://booking.scope.invalid"
+
+/// The same back, as the server has it.
+pub fn from_words(text: str, lines: bool) -> str {
+    if !lines { return runs_raw(runs_of(text.replace("\n", " "))) }
+    if text.trim().is_empty() { return "[]" }
+    let all: Vec<str> = []
+    for line in text.split("\n") {
+        let (list, bare) = if line.starts_with("- ") { (true, line[2..].clone()) } else { (line == "-", if line == "-" { "" } else { line.clone() }) }
+        all.push("{\"list\":$list,\"inline\":${runs_raw(runs_of(bare))}}")
+    }
+    list_of(all)
+}
+fn runs_of(line: str) -> Vec<Run_> {
+    let out: Vec<Run_> = []
+    for r in prose.runs_in(line.replace("({{bookingLink}})", "($BOOKING)")) {
+        let link: Option<str> = .None
+        for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); if to == BOOKING { link = .Some("{{bookingLink}}") } else if link_of(to) is .Some(it) { link = .Some(it.clone()) } } }
+        let marks = Marks_ { bold: r.is("bold"), italic: r.is("italic"), link }
+        let rest = r.text.clone()
+        while !rest.is_empty() {
+            let (before, field, after) = first_field(rest)
+            if !before.is_empty() { out.push(Run_ { t: "text", text: before, marks: marks.clone() }) }
+            if field is .Some(f) { out.push(Run_ { t: "field", field: f.0.clone(), fallback: f.1.clone(), marks: marks.clone() }) }
+            rest = after
+        }
+    }
+    out
+}
+/// What stands before the first field in it, that with what stands there for whoever has none, and the rest.
+fn first_field(text: str) -> (str, Option<(str, str)>, str) {
+    let at: u64 = 0
+    while (try text.find_from("{{", at)).ok() is .Some(from) {
+        let end = (try text.find_from("}}", from)).ok() ?? break
+        let inside = text[from + 2..end].clone()
+        let (name, otherwise): (str, str) = if (try inside.split_once("|")).ok() is .Some(two) { (two.before.trim().clone(), two.after.clone()) } else { (inside.trim().clone(), "") }
+        if FIELDS.contains(name) { return (text[..from].clone(), .Some((name, otherwise)), text[end + 2..].clone()) }
+        at = from + 2
+    }
+    (text.clone(), .None, "")
+}
+fn runs_raw(runs: Vec<Run_>) -> str {
+    let all: Vec<str> = []
+    for r in runs {
+        let marks = "\"marks\":${std.json.encode(r.marks)}"
+        all.push(if r.t == "field" { "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}" } else { "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}" })
+    }
+    list_of(all)
+}
+
+/// The address that somebody means by what they typed, as the server takes it, or nothing. `example.se` is a page and `eva@example.se` whom to write to. The address where one books a time with
+/// whoever the letter is from is a field by itself.
+pub fn link_of(text: str) -> Option<str> {
+    let bare = text.trim().replace("%7B%7B", "{{").replace("%7D%7D", "}}").replace("%7C", "|")
+    if bare.is_empty() { return .None }
+    let low = bare.lower()
+    let begins: Vec<str> = ["https://", "http://", "mailto:", "{{bookinglink"]
+    let whole = if begins.any({ one => low.starts_with(one) }) { bare } else if bare.contains("@") && !bare.contains("/") { "mailto:$bare" } else { "https://$bare" }
+    if scope.designer.is_link(whole) && (whole.starts_with("{{") || whole.contains(".") || whole.contains("//localhost")) { .Some(whole) } else { .None }
+}

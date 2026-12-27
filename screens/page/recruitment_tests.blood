@@ -92,3 +92,14 @@ test "the stage is asked for also where it is no column, so that a key can chang
     let p = recruits("/application?view=all&columns=name,opening")
     assert p.sent.any({ one => one.contains("\"stage\"") && one.contains("\"kind\":\"application\"") && one.contains("\"fields\"") })
 }
+
+test "several are turned down only when all of them are open" {
+    let p = recruits("/application")
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.press("Turn down")
+    p.press("Not a fit")
+    assert p.sent[p.sent.len() - 1].split("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}").len() == 3
+    p.settles()
+    // Now they are closed, and no second reason goes over the first.
+    assert p.shows("2 picked") && !p.shows("Turn down")
+}
