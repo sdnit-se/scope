@@ -165,14 +165,17 @@ priv const CLIENT: str = """
           response = await send().catch(() => response)
         }
         if (!looks) { known.clear(); for (const one of open) one.hurry() }
-        if (response?.ok) return response.json()
+        // An answer that broke off on its way is none.
+        const said = await response?.json().catch(() => undefined)
+        if (response?.ok && said !== undefined) return said
         const away: Refusal = { code: "busy", sentence: "Scope cannot be reached. Try again." }
-        const refusal: Refusal = response ? await response.json().catch(() => away) : away
+        const refusal: Refusal = said ?? away
         lost.splice(0, lost.length - 4)
         lost.push({ at: new Date().toISOString(), call: id, does: steps.map((step) => step.do).join(" "), code: refusal.code })
         // Whoever only presses something would else be told so there, on a page that goes on as if they were in.
         if (!looks && refusal.code === "signed-out") tell(["*"])
-        throw new Refused(refusal, refusal === away)
+        // What stands before the server may say no in words of its own, such as to more than it takes. That is an answer all the same.
+        throw new Refused(refusal, refusal === away && !(response && response.status >= 400 && response.status < 500))
       }
       // Answers that are as true as what stands open, by what was asked. Two parts of a page that ask the same get one answer, and a page that somebody
       // comes back to is there at once. One is forgotten when a kind that it rests on is heard of, and all are when something is done from here.
