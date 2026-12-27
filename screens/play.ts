@@ -1133,6 +1133,62 @@ const settings = async () => {
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
+/** A letter to many: words, parts, columns, a picture and a design, each by a hand of its own kind, and what the server has of it in the end. */
+const letter = async () => {
+  const mine = await colleague(browser, { width: 950, touch: engine !== 'firefox' }), page = seen(await mine.newPage()), [own, design] = [crypto.randomUUID(), crypto.randomUUID()]
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000); page.on('pageerror', (one) => failed(`error in the letter: ${one.message}`))
+  const asks = async (...steps: object[]) => { const it = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps } }); if (!it.ok()) throw Error(await it.text()); return ((await it.json()) as { answers: any[] }).answers }
+  const run = (text: string) => ({ t: 'text', text, marks: { bold: false, italic: false, link: null } }), column = (id: string, ...parts: object[]) => ({ id, share: 100, parts })
+  await asks({ do: 'change', with: { changes: [
+    { kind: 'design', id: design, make: true, set: { name: 'Played', content: { page: { outer: '@paper' }, footer: { id: 'f', cols: [column('fc', { id: 'out', type: 'footer', align: 'center', size: 12 })] }, starter: [] } } },
+    { kind: 'draft', id: own, make: true, set: { name: 'Played letter', design, content: { subject: 'Hello', preheader: '', sections: [
+      { id: 'one', cols: [column('c1', { id: 'title', type: 'heading', level: 1, text: [run('On site')] }, { id: 'body', type: 'text', text: [{ list: false, inline: [run('Within two hours.')] }] }, { id: 'press', type: 'button', label: 'Book' })] },
+      { id: 'two', cols: [column('c2', { id: 'left', type: 'heading', level: 3, text: [run('Same price')] }), column('c3', { id: 'right', type: 'heading', level: 3, text: [run('No strings')] })] }] } } },
+  ] } })
+  const paper = () => page.frames().find((one) => one !== page.mainFrame())!, order = async () => (await paper().evaluate(() => [...document.querySelectorAll<HTMLElement>('tr[data-id]')].map((one) => one.dataset.id))).join(' ')
+  const until = async (test: () => Promise<unknown>) => { for (let i = 0; i < 80; i++) { if (await test().catch(() => false)) return true; await page.waitForTimeout(50) } return false }
+  const box = async (name: RegExp) => (await page.getByRole('button', { name }).first().boundingBox())!
+  await page.goto(`${at}/letter/${own}`); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
+  is('a letter stands as it will look, with its design', await until(async () => (await order()) === 'title body press left right out'))
+  const first = await order()
+  await tells(page, 'words', async () => {
+    await page.getByRole('button', { name: 'Heading: On site' }).click()
+    await page.getByRole('textbox', { name: 'Heading' }).fill('On site **soon**')
+    is('what is typed stands in the letter', await until(async () => (await paper().locator('h1 b').innerText()) === 'soon'))
+    await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); is('and is taken back', await until(async () => (await paper().locator('h1').innerText()) === 'On site'))
+  })
+  await tells(page, 'dragging', async () => {
+    const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)
+    await page.mouse.move(a.x + 60, a.y + 12); await page.mouse.down(); await page.mouse.move(a.x + 66, a.y + 30, { steps: 3 }); await page.mouse.move(b.x + 70, b.y + b.height - 3, { steps: 5 }); await painted(page); await page.mouse.up()
+    is('a part is dragged under another', await until(async () => (await order()).startsWith('body title')))
+    await page.keyboard.press('Control+z'); is('and back by a key', await until(async () => (await order()) === first))
+    await page.getByRole('button', { name: 'Heading: On site' }).focus(); await page.keyboard.press('Alt+ArrowDown'); is('Alt and an arrow do the same', await until(async () => (await order()).startsWith('body title')))
+    await page.keyboard.press('Control+z'); await until(async () => (await order()) === first)
+    await page.locator('[data-lies=two]').click({ position: { x: 5, y: 5 } }); const line = page.getByRole('separator', { name: 'Width of column 1' }); await line.focus(); await page.keyboard.press('ArrowRight')
+    is('the line between two columns moves', await until(async () => (await line.getAttribute('aria-valuenow')) === '7')); await page.keyboard.press('Control+z')
+  })
+  await tells(page, 'a picture', async () => {
+    await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Picture', exact: true }).click()
+    const file = await page.evaluate(async () => { const it = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 }), paper = it.getContext('2d')!; paper.fillStyle = '#4549e8'; paper.fillRect(0, 0, 1600, 800); const blob = await new Promise<Blob>((go) => it.toBlob((one) => go(one!), 'image/jpeg')); return [...new Uint8Array(await blob.arrayBuffer())] })
+    const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'A picture from this device' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
+    const size = () => paper().evaluate(() => { const it = document.querySelector('img')!; return `${it.naturalWidth} ${it.naturalHeight}` })
+    is('one from this device is made as wide as letters need', await until(async () => (await size()) === '1440 720'))
+    await page.getByRole('button', { name: 'Cut the picture' }).click(); await page.getByRole('radio', { name: '1:1' }).click(); is('and is cut', await until(async () => { const [wide, high] = (await size()).split(' ').map(Number); return wide && Math.abs(wide - high!) < 3 }))
+  })
+  await tells(page, 'how it is shown', async () => {
+    await page.getByRole('button', { name: 'On a phone' }).click(); is('a phone puts columns under each other', await until(async () => paper().evaluate(() => { const [a, b] = ['left', 'right'].map((id) => document.querySelector(`[data-id=${id}]`)!.getBoundingClientRect()); return innerWidth === 375 && b!.top > a!.top })))
+    await page.getByRole('button', { name: 'On a computer' }).click()
+  })
+  await reads(page, 'a letter')
+  const has = async () => (await asks({ do: 'find', with: { kind: 'draft', fields: ['content'], where: { field: 'id', is: own } } }))[0].rows[0].content.sections
+  is('the server has all of it', await until(async () => { const all = await has(); return all.length === 3 && all[2].cols[0].parts[0].crop.w === 500 }))
+  // Without the small program that draws, the server does.
+  await page.route('**/*letter.wasm*', (route) => route.abort()); await page.reload(); await page.getByRole('button', { name: 'Heading: On site' }).click(); await page.getByRole('textbox', { name: 'Heading' }).fill('Slower')
+  is('and a letter is written also when what draws it does not come', await until(async () => (await paper().locator('h1').innerText()) === 'Slower'))
+  await close(mine)
+}
+
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
@@ -1165,6 +1221,7 @@ const named = Object.entries({
   dark,
   places,
   settings,
+  letter,
   finger,
 }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
