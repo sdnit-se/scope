@@ -351,10 +351,18 @@ const finger = async () => {
   await page.context().close()
 }
 
+const drawings = (page: Page) => page.waitForFunction(() => [...document.querySelectorAll('use')].every((one) => document.getElementById(one.getAttribute('href')!.slice(1))))
+const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
+const firstDrawings = async (page: Page) => {
+  await drawings(page)
+  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+}
+
 /** Nothing makes the page itself wider than the screen. */
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
+    await firstDrawings(page)
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
@@ -400,6 +408,8 @@ const areas = async () => {
     await page.goForward()
     await page.waitForSelector('h2')
     is('a second visit needs no second copy', await programs() <= 1)
+    await drawings(page)
+    is('the remaining drawings come just once', await moreDrawings(page) === 1)
     // Somebody comes back to a list far down, and presses before its rows are there.
     await page.getByRole('link', { name: 'People', exact: true }).click(); await page.waitForSelector('[role=row][tabindex]')
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
@@ -521,8 +531,9 @@ const fallen = async () => {
 const interrupted = async () => {
   const page = await opens('/customers', { width: 950, dark: true })
   await tells(page, 'losing a reply and signing in again', async () => {
-    let version = 'one'
-    await page.route('**/version', (route) => route.fulfill({ json: { revision: version } }))
+    await firstDrawings(page)
+    let version = 'one', checks = 0
+    await page.route('**/version', (route) => { checks++; return route.fulfill({ json: { revision: version } }) })
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
     const calls: string[] = []
     const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
@@ -540,6 +551,7 @@ const interrupted = async () => {
     const again = page.getByText('Sign in to Scope again', { exact: false })
     await again.waitFor()
     await text.fill('Next draft')
+    is('opening the line needs no second version check', checks === 1)
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })

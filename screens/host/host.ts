@@ -1,6 +1,7 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
 import { href } from './link.ts'
+import { firstSigns } from './signs.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
@@ -85,7 +86,10 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     return
   }
   // A sign leads to its drawing in the page, and all else to an address.
-  if (name === 'href' && value !== undefined && node.tagName !== 'use') value = href(mount, value)
+  if (name === 'href' && value !== undefined) {
+    if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
+    else value = href(mount, value)
+  }
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 let changing = false
@@ -143,6 +147,7 @@ declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
 let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
 
+let disconnected = false
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
@@ -150,7 +155,10 @@ const errand = (one: Errand) => {
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
-    it.onopen = () => { tell({ what: 'up' }); document.dispatchEvent(new Event('line')) }; it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
+    // Startup already asks for the version. Ask again only when a lost line comes back.
+    it.onopen = () => { tell({ what: 'up' }); if (disconnected) document.dispatchEvent(new Event('line')) }
+    it.onclose = () => { disconnected = true; if (line === it) line = undefined; tell({ what: 'down' }) }
+    it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') void travel(one.to, one.push)
@@ -403,9 +411,19 @@ export const renew = async (address: string) => {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
   if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
 }
+// Keep each drawing in the page once. External references cost some 50 ms per press at a quarter of the processor.
+const drawn = new Set<string>()
+const drawings = async (name: string) => {
+  if (drawn.has(name)) return
+  drawn.add(name)
+  try {
+    const response = await fetch(file(name))
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('image/svg+xml')) throw Error(name)
+    document.body.insertAdjacentHTML('beforeend', await response.text())
+  } catch { drawn.delete(name) }
+}
 export const start = async () => {
-  // All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
-  void fetch(file('signs.svg')).then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
+  void drawings('signs.svg')
   const text = words(spoken)
   try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }

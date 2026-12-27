@@ -1,4 +1,5 @@
 import { readdirSync, renameSync } from 'node:fs'
+import { firstSigns } from './host/signs.ts'
 
 // Each release program has the same exports and a different set of pages. While writing there is just one program.
 const source = await Bun.file('main.blood').text(), dir = process.argv[2]
@@ -34,6 +35,12 @@ for (const area of new Set(Object.values(areas))) {
 const home = Object.keys(areas)[0]!
 first['/'] = first[home]!
 areas['/'] = areas[home]!
+// Keep each drawing in one file. The frame and the first list need only a few of them.
+const signs = await Bun.file('part/signs.svg').text()
+for (const name of ['signs.svg', 'more.svg']) {
+  const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol, id) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
+  await Bun.write(`dist/${name}`, part)
+}
 await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST=' + JSON.stringify(first)} --define ${'AREAS=' + JSON.stringify(areas)} --outfile dist/host.js`.quiet()
 
 // Each page names its own release's files, including those that this tab may first need tomorrow.
