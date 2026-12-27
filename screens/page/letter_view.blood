@@ -68,16 +68,16 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
 /// Whoever sits at a phone sees it as a phone does, until they say otherwise.
 fn on_phone(at: LetterAt, v: web.View) -> bool { at.seen == "phone" || at.seen.is_empty() && v.narrow }
 fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: LetterAt) {
-    v.el("button", part.TAB, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("letter", to)))]) { v => part.sign(mut v, sign, same: true, meets: on) }
+    v.el("button", part.TAB, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("designer", to)))]) { v => part.sign(mut v, sign, same: true, meets: on) }
 }
 fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     if v.narrow && !locked { out.push(part.Item { words: t"Undo", act: presses(.Undo), sign: .Undo }) }
     if !locked { out.push(part.Item { words: t"Do it again", act: presses(.Redo), sign: .Right, key: "Ctrl Shift Z" }) }
-    for (is, words) in [("", t"Write in it"), ("yes", t"Only look at it"), ("words", t"In plain words, without pictures")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("letter", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() && !out.is_empty() }) }
+    for (is, words) in [("", t"Write in it"), ("yes", t"Only look at it"), ("words", t"In plain words, without pictures")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() && !out.is_empty() }) }
     if s.what == "draft" {
-        out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("letter", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
-        out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("letter", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
+        out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
+        out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
     }
     out.push(part.Item { words: t"Make a copy", act: presses(.Copy), sign: .Files, apart: true })
     out
@@ -92,7 +92,8 @@ fn Writes.told(s: Writes, mut v: web.View, locked: bool) {
             part.button(mut v, t"Save mine", presses(.Mine), kind: .Main)
         }
     } else if !s.sorry.is_empty() { tells(mut v, t"This was not saved: ${v.tongue.word(s.sorry)}") { v => part.button(mut v, t"Undo", presses(.Undo)) } }
-    if s.left is .Some(was) {
+    if !s.left.is_empty() {
+        let was = s.left[s.left.len() - 1].clone()
         tells(mut v, t"Something that was written here in ${was.name} never reached Scope, and somebody has saved the letter since.") { v =>
             part.button(mut v, t"Throw it away", presses(.Drop))
             part.button(mut v, t"Use it", presses(.Use), kind: .Main)
@@ -110,7 +111,7 @@ fn tells(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
 }
 
 fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, locked: bool) {
-    let ask = l.shown().asked(s.brand, somebody(at), at.preview.is_empty(), !at.dark.is_empty())
+    let ask = l.shown().asked(s.brand, somebody(at), at.preview.is_empty(), !at.dark.is_empty(), s.business)
     // What the server makes of it: for whoever only looks, and until this browser can draw it by itself.
     let (page, plain): (str, str) = ("", "")
     let looks = !at.preview.is_empty()
