@@ -180,3 +180,17 @@ priv fn to_it(method: str, url: str, body: str = "") -> (u16, str) needs { std.s
     let text = std.text.from_utf8_lossy(got.body)
     (got.status, text)
 }
+
+test "a long answer uses gzip only when asked, and says the same thing" {
+    let long = said("Träff i morgon. ".repeat(200))
+    let copy = long.clone()
+    pack(mut copy, "br, gzip;q=0")
+    assert copy.body == long.body && line_in(copy, "content-encoding").is_none()
+    let packed = long.clone()
+    pack(mut packed, "br, gzip")
+    assert line_in(packed, "vary") == .Some("accept-encoding") && line_in(packed, "content-encoding") == .Some("gzip")
+    assert packed.body.len() < long.body.len() && std.compress.gzip.decompress(packed.body, long.body.len())? == long.body
+    let small = said("ok")
+    pack(mut small, "gzip")
+    assert line_in(small, "content-encoding").is_none()
+}
