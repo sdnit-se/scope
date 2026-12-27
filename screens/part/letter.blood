@@ -30,6 +30,8 @@ pub fn Bag.at(b: Bag, name: str) -> str {
 }
 pub fn Bag.text(b: Bag, name: str) -> str { (try std.json.decode<str>(b.at(name))).ok() ?? "" }
 pub fn Bag.number(b: Bag, name: str, usual: u64) -> u64 { (try std.json.decode<u64>(b.at(name))).ok() ?? usual }
+/// A number, where it says one itself.
+pub fn Bag.said(b: Bag, name: str) -> Option<u64> { (try std.json.decode<u64>(b.at(name))).ok() }
 pub fn Bag.is(b: Bag, name: str) -> bool { b.at(name) == "true" }
 /// `null` takes it away, so that what is around it says how it is.
 pub fn Bag.with(b: Bag, name: str, value: str) -> Bag {
@@ -142,7 +144,7 @@ pub fn Letter.puts_part(mut l: Letter, part: Bag) {
 }
 
 /// Where something is put down: before a part in a column or last in it, in a column of its own, or in a section of its own before another, or last.
-@derive(std.Json, Eq)
+@derive(Eq)
 pub enum Spot { In { column: str, before: str }, Beside { section: str, at: u64 }, Own { before: str } }
 
 /// Takes a part away, and the column or the section with it when nothing else stands there.
@@ -320,24 +322,30 @@ pub fn Letter.as_design(l: Letter, mut ids: Ids) -> Letter {
 
 // ── Whether it holds ──
 
-/// What the server would say no to, in its words, before it is asked: `was` is how it stood, since what had no room already may stay so.
-pub struct No { pub part: str = "", pub phone: bool = false, pub why: str = "" }
-fn design_of(l: Letter) -> scope.designer.Design {
-    std.json.decode<scope.designer.Design>(Letter { is_design: true, ..l.clone() }.content()) catch { std.json.Bad { .. } => scope.designer.Design { footer: scope.designer.Section { id: "footer", cols: [] } } }
-}
-/// The parts without room.
-pub fn Letter.misfits(l: Letter) -> Vec<scope.designer.Misfit> { let d = design_of(l); scope.designer.misfits(d, d.starter) }
-pub fn Letter.refused(l: Letter, was: Letter) -> Option<No> {
+/// A part that has no room and had some before, which the server says no to. The rest that it asks of a letter the dials hold to, and what is refused all the same the page says.
+pub struct No { pub part: str, pub phone: bool }
+pub fn Letter.crowds(l: Letter, was: Letter) -> Option<No> {
     let (before, after) = (was.misfits(), l.misfits())
     for one in after {
         if before.filter({ it => it.part == one.part }).len() < after.filter({ it => it.part == one.part }).len() { return .Some(No { part: one.part.clone(), phone: one.phone }) }
     }
-    l.strange()
-}
-/// What cannot be in a letter at all, such as more words than there may be.
-pub fn Letter.strange(l: Letter) -> Option<No> {
-    if scope.designer.fault_in(std.json.decode<std.json.Value>(l.content()) ?? .Null, l.is_design) is .Some(why) { return .Some(No { why }) }
     .None
+}
+/// The parts without room, by the server's own reckoning. It is given what that goes by, and no more is read of each part.
+pub fn Letter.misfits(l: Letter) -> Vec<scope.designer.Misfit> {
+    let header: Option<scope.designer.Section> = if l.header is .Some(it) { .Some(measured(it)) } else { .None }
+    scope.designer.misfits(scope.designer.Design { page: page_of(l), header, footer: measured(l.footer) }, [measured(s) for s in l.body])
+}
+fn measured(s: Section) -> scope.designer.Section {
+    scope.designer.Section { id: s.id.clone(), cols: [scope.designer.Column { id: c.id.clone(), share: c.share, parts: [measured_part(p) for p in c.parts] } for c in s.cols], px: s.set.said("px"), gap: s.set.said("gap"), hide_mobile: s.set.is("hideMobile"), keep_mobile: s.set.is("keepMobile") }
+}
+fn measured_part(p: Bag) -> scope.designer.Part {
+    let box = Bag.read(p.at("box"))
+    scope.designer.Part {
+        id: p.id(), sort: p.sort(), size: p.at("size"), level: p.number("level", 1), spacing: p.said("spacing"), look: if p.at("look") == "null" { .None } else { .Some(p.text("look")) },
+        nets: (try std.json.decode<Vec<str>>(p.at("nets"))).ok() ?? [], badge: if p.at("badge") == "null" { "round" } else { p.text("badge") }, text: if p.sort() == "text" { p.at("text") } else { "[]" },
+        frame: scope.designer.Frame { px: box.number("px", 0), bw: box.number("bw", 0) },
+    }
 }
 
 /// The same, with an example in it where a design has no sections of its own, or nobody would see what its letters and buttons look like.

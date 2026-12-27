@@ -22,17 +22,17 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
         part.bar(mut v) { v =>
             v.el("nav", CRUMBS, [.Label(t"Where this stands")]) { v =>
                 if on.is_empty() || on is "page" | "history" { v.el("h2", part.STRONG, []) { v => v.say(whole) } } else {
-                    part.button(mut v, whole, said(.On { id: if v.narrow { "page" } else { "" } }), kind: .Bare)
+                    part.button(mut v, whole, presses(.On, if v.narrow { "page" } else { "" }), kind: .Bare)
                     if l.find(on) is .Some(f) {
                         let id = f.section.id.clone()
-                        part.button(mut v, letter.called(if l.is_header(id) { "header" } else if l.footer.id == id { "bottom" } else { "" }), said(.On { id }), kind: .Bare)
+                        part.button(mut v, letter.called(if l.is_header(id) { "header" } else if l.footer.id == id { "bottom" } else { "" }), presses(.On, id), kind: .Bare)
                         v.el("h2", part.STRONG, []) { v => v.say(letter.called(f.part.sort())) }
                     } else { v.el("h2", part.STRONG, []) { v => v.say(letter.called(if l.is_header(on) { "header" } else if l.footer.id == on { "bottom" } else { "" })) } }
                 }
             }
             let does = done_with(l, on)
             if !does.is_empty() { part.menu(mut v, "part", t"What can be done", does) }
-            if v.narrow { part.button(mut v, t"Close", said(.On { id: "" }), kind: .Bare, sign: .Close, alone: true) }
+            if v.narrow { part.button(mut v, t"Close", presses(.On, ""), kind: .Bare, sign: .Close, alone: true) }
         }
         if on == "history" { s.history(mut v); return }
         if on.is_empty() || on == "page" { s.of_all(mut v, l); return }
@@ -41,7 +41,7 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
             if l.misfits().any({ one => one.part == on }) { part.sorry(mut v, "There is no room for that. Make the column wider or the part smaller.") }
             if letter.leads_nowhere(f.part) && !l.is_design { part.sorry(mut v, "It leads nowhere yet. Write where under Link.") }
             for group in letter.part_dials(f.part, l) { s.group(mut v, group, on, f.part) }
-            if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", said(.Unset { id: on.clone() }), kind: .Bare, sign: .Reply) } }
+            if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", presses(.Unset, on), kind: .Bare, sign: .Reply) } }
             if f.part.sort() is "logo" | "footer" | "social" { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Change it in the brand", web.go("/designs?show=brand"), kind: .Bare, sign: .Settings) } }
         } else if l.section(on) is .Some(one) {
             if l.is_fixed(on) { s.elsewhere(mut v); return }
@@ -64,11 +64,11 @@ fn Writes.history(s: Writes, mut v: web.View) {
                 v.el("span", part.STRONG, []) { v => v.text(one.name) }
                 if web.moment(one.until) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"Until $when") } }
                 if one.by is .Some(who) { v.el("span", part.QUIET, []) { v => v.say(t"Then $who changed it") } }
-                v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Bring it back", said(.Restore { name: one.name.clone(), content })) }
+                v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Bring it back", said(.Bring { name: one.name.clone(), content })) }
             }
         } }
     }
-    v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Close", said(.On { id: "" })) }
+    v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Close", presses(.On, "")) }
 }
 const VERSION: web.Look = web.look("version", [.Row(.S5), .Across(.Start), .Pad(.S4, .None), .Keep])
 const VERSION_SEEN: web.Look = web.look("version-seen", [.Wide(.Column), .High(.Name), .Keep, .Clips, .Round(.Corner), .Rim])
@@ -82,26 +82,26 @@ fn Writes.elsewhere(s: Writes, mut v: web.View) {
     }
 }
 
-fn puts(what: str, spot: letter.Spot) -> web.Act { said(.Put { what: what.clone(), spot: spot.clone() }) }
+fn puts(what: str, to: str) -> web.Act { said(.Put { what: what.clone(), to: to.clone() }) }
 /// Up, down, beside, twice, away.
 fn done_with(l: letter.Letter, on: str) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     if l.body.find_index({ one => one.id == on }) is .Some(i) {
-        if i > 0 { out.push(part.Item { words: t"Up", sign: .Up, act: said(.Move { id: on.clone(), before: l.body[i - 1].id.clone() }) }) }
-        if i + 1 < l.body.len() { out.push(part.Item { words: t"Down", sign: .Down, act: said(.Move { id: on.clone(), before: if i + 2 < l.body.len() { l.body[i + 2].id.clone() } else { "" } }) }) }
-        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: said(.Double { id: on.clone() }) })
-        out.push(part.Item { words: t"Keep it for other letters", sign: .Favorite, act: said(.Keep { id: on.clone() }) })
+        if i > 0 { out.push(part.Item { words: t"Up", sign: .Up, act: puts(on, "over ${l.body[i - 1].id}") }) }
+        if i + 1 < l.body.len() { out.push(part.Item { words: t"Down", sign: .Down, act: puts(on, "over ${if i + 2 < l.body.len() { l.body[i + 2].id.clone() } else { "" }}") }) }
+        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: presses(.Double, on) })
+        out.push(part.Item { words: t"Keep it for other letters", sign: .Favorite, act: presses(.Keep, on) })
     } else if l.find(on) is .Some(f) && l.moves(on) {
         let (c, home) = (f.section.cols[f.column].clone(), f.section.id.clone())
-        if f.at > 0 { out.push(part.Item { words: t"Up", sign: .Up, act: puts(on, .In { column: c.id.clone(), before: c.parts[f.at - 1].id() }) }) }
-        if f.at + 1 < c.parts.len() { out.push(part.Item { words: t"Down", sign: .Down, act: puts(on, .In { column: c.id.clone(), before: if f.at + 2 < c.parts.len() { c.parts[f.at + 2].id() } else { "" } }) }) }
-        if f.column > 0 { out.push(part.Item { words: t"To the column before it", sign: .Left, act: puts(on, .In { column: f.section.cols[f.column - 1].id.clone(), before: "" }) }) }
-        if f.column + 1 < f.section.cols.len() { out.push(part.Item { words: t"To the column after it", sign: .Right, act: puts(on, .In { column: f.section.cols[f.column + 1].id.clone(), before: "" }) }) }
-        if f.section.cols.len() < letter.MOST_COLUMNS && c.parts.len() > 1 { out.push(part.Item { words: t"To a column of its own", sign: .Columns, act: puts(on, .Beside { section: home.clone(), at: f.column + 1 }) }) }
-        if l.is_body(home) && (f.section.cols.len() > 1 || c.parts.len() > 1) { out.push(part.Item { words: t"To a section of its own", sign: .Board, act: puts(on, .Own { before: home }) }) }
-        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: said(.Double { id: on.clone() }) })
+        if f.at > 0 { out.push(part.Item { words: t"Up", sign: .Up, act: puts(on, "in ${c.id} ${c.parts[f.at - 1].id()}") }) }
+        if f.at + 1 < c.parts.len() { out.push(part.Item { words: t"Down", sign: .Down, act: puts(on, "in ${c.id} ${if f.at + 2 < c.parts.len() { c.parts[f.at + 2].id() } else { "" }}") }) }
+        if f.column > 0 { out.push(part.Item { words: t"To the column before it", sign: .Left, act: puts(on, "in ${f.section.cols[f.column - 1].id} ") }) }
+        if f.column + 1 < f.section.cols.len() { out.push(part.Item { words: t"To the column after it", sign: .Right, act: puts(on, "in ${f.section.cols[f.column + 1].id} ") }) }
+        if f.section.cols.len() < letter.MOST_COLUMNS && c.parts.len() > 1 { out.push(part.Item { words: t"To a column of its own", sign: .Columns, act: puts(on, "beside $home ${f.column + 1}") }) }
+        if l.is_body(home) && (f.section.cols.len() > 1 || c.parts.len() > 1) { out.push(part.Item { words: t"To a section of its own", sign: .Board, act: puts(on, "over $home") }) }
+        out.push(part.Item { words: t"The same once more", sign: .Files, key: "Ctrl D", act: presses(.Double, on) })
     } else if !(l.is_design && l.is_header(on)) { return out }
-    out.push(part.Item { words: t"Take it away", sign: .Trash, key: "Del", bad: true, apart: true, act: said(.Remove { id: on.clone() }) })
+    out.push(part.Item { words: t"Take it away", sign: .Trash, key: "Del", bad: true, apart: true, act: presses(.Remove, on) })
     out
 }
 
@@ -121,20 +121,19 @@ fn columns(mut v: web.View, one: letter.Section) {
 
 /// While nothing is chosen: what can be put in, and of a design how all of it looks.
 fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
-    let last = letter.Spot.Own { before: "" }
     if s.what == "draft" { s.design_of(mut v) }
     part.dials(mut v, t"Put in") { v => v.el("div", TILES, [web.zone("parts", "new")]) { v => for sort in letter.SORTS {
-        v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Press(said(.Put { what: "new $sort", spot: last.clone() })), .Rides { list: "parts", key: "new $sort" }, web.drags(list: "parts", key: "new $sort", called: v.tongue.says(letter.called(sort)), drop: said(.Dropped { what: "new $sort", to: web.TYPED }))]) { v =>
+        v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Press(puts("new $sort", "over ")), .Rides { list: "parts", key: "new $sort" }, web.drags(list: "parts", key: "new $sort", called: v.tongue.says(letter.called(sort)), drop: said(.Put { what: "new $sort", to: web.TYPED }))]) { v =>
             part.sign(mut v, sign_of(sort))
             v.say(letter.called(sort))
         }
     } } }
     part.dials(mut v, t"A new section") { v =>
-        v.el("div", TILES, []) { v => for (shares, words) in layouts() { layout(mut v, shares, words, false, said(.Section { shares: shares.clone(), before: "" })) } }
-        if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", said(.Header), sign: .New) } }
+        v.el("div", TILES, []) { v => for (shares, words) in layouts() { layout(mut v, shares, words, false, said(.Share { id: "", shares: shares.clone() })) } }
+        if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", presses(.Header), sign: .New) } }
         let (_, kept) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "section", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
         if kept is .Some(all) && !all.rows.is_empty() { v.el("h4", PROSE_NAME, []) { v => v.say(t"Kept sections") }; for one in all.rows { v.el("div", part.TOLD, [.Key("${one.id}")]) { v =>
-            part.button(mut v, t"${part.text_in(one, "name")}", said(.Kept { content: one.field("content"), before: "" }), kind: .Bare, sign: .Favorite)
+            part.button(mut v, t"${part.text_in(one, "name")}", said(.Bring { name: "", content: one.field("content") }), kind: .Bare, sign: .Favorite)
             v.leaf("div", part.GAP, [])
             part.button(mut v, t"Forget ${part.text_in(one, "name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
         } } }
@@ -153,10 +152,10 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
             if open { part.popup(mut v, t"Design", "menu", web.shuts()) { v =>
                 let (_, all) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "design", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200) })
                 let items: Vec<part.Item> = []
-                if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${part.text_in(one, "name")}", marks: .One, on: s.design == "${one.id}", act: said(.Follow { design: "${one.id}" }) }) } }
-                items.push(part.Item { words: t"None", marks: .One, on: s.design.is_empty(), act: said(.Follow { design: "" }) })
+                if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${part.text_in(one, "name")}", marks: .One, on: s.design == "${one.id}", act: presses(.Follow, "${one.id}") }) } }
+                items.push(part.Item { words: t"None", marks: .One, on: s.design.is_empty(), act: presses(.Follow, "") })
                 if !s.design.is_empty() { items.push(part.Item { words: t"Open the design", sign: .Right, apart: true, act: web.go(web.to("letter", LetterAt { open: s.design.clone(), what: "design" })) }) }
-                items.push(part.Item { words: t"Make a design of this letter", sign: .New, apart: s.design.is_empty(), act: said(.AsDesign) })
+                items.push(part.Item { words: t"Make a design of this letter", sign: .New, apart: s.design.is_empty(), act: presses(.AsDesign) })
                 part.items_of(mut v, items, web.shuts())
             } }
         }

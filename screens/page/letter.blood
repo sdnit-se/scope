@@ -37,26 +37,27 @@ pub struct Writes {
 @derive(Copy, std.Json)
 pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, Words, Lines }
 
+/// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
+/// and what was left from before.
+@derive(Copy, std.Json)
+pub enum Press { On, Unset, Double, Remove, Keep, Follow, AsDesign, Header, Undo, Redo, Untrash, Copy, Theirs, Mine, Use, Drop }
+
+/// There are few of these, since each costs everybody who opens Scope some hundred bytes.
 @derive(std.Json)
 pub enum LetterSaid {
-    /// A part, a section, or `page` for the letter as a whole.
-    On { id: str },
-    /// Something of the letter (`id` is empty: `name`, `subject`, `preheader`), of its page, a section or a part becomes what `text` says, read as `as_` has it.
+    /// Something of the letter (`id` is empty: `name`, `subject`, `preheader`), of its page, a section or a part becomes what `text` says, read as `as_` has it. `line 0` of a section is where
+    /// its first two columns meet, in twelfths.
     Set { id: str, name: str, as_: As, text: str },
-    Unset { id: str },
-    /// So many columns, each with its share.
-    Share { id: str, shares: Vec<u64> }, Line { id: str, line: u64, to: str },
-    /// `new heading` is a new one, and anything else the id of one that is there.
-    Put { what: str, spot: letter.Spot }, Dropped { what: str, to: str }, Move { id: str, before: str },
-    Section { shares: Vec<u64>, before: str }, Kept { content: str, before: str },
-    Double { id: str }, Remove { id: str }, Header,
-    Undo, Redo,
-    /// A design as it was once.
-    Restore { name: str, content: str },
-    Follow { design: str }, AsDesign, Keep { id: str }, Untrash, Copy,
-    /// What becomes of what a colleague has saved meanwhile, and of what was left from before.
-    Theirs, Mine, Use, Drop,
+    /// `id` is a part, a section or a design, where it is about one.
+    Do { what: Press, id: str },
+    /// `new heading` is a new part, and anything else the id of a part or a section that is there. It goes to `in COLUMN BEFORE`, `beside SECTION 1` or `over SECTION`, or where a drag says.
+    Put { what: str, to: str },
+    /// So many columns, each with its share, in this section or in a new one.
+    Share { id: str, shares: Vec<u64> },
+    /// A section that was kept, or with a name a design as it was once.
+    Bring { name: str, content: str },
 }
+fn presses(what: Press, id: str = "") -> web.Act { web.say(LetterSaid.Do { what, id: id.clone() }) }
 
 fn Writes.letter(s: Writes) -> letter.Letter { letter.Letter.read(s.what == "design", s.text, s.look) }
 fn Writes.is_locked(s: Writes) -> bool { s.trashed || s.what == "draft" && s.sending.len() > 0 && part.text_in(s.sending.row(0), "state") is "scheduled" | "going" | "sent" | "stopped" }
@@ -81,18 +82,17 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
     fn on(mut s: Self, mut at: LetterAt, what: LetterSaid, mut d: web.Data) {
         let _ = at
         s.no = ""
-        match what {
-            .On { id } => { s.on = id.clone(); return },
-            .Theirs => { s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
-            .Drop => { s.left = .None; d.keep("letter ${s.id}", ""); return },
-            _ => (),
+        if what is .Do { what: press, id } {
+            match press {
+                .On => { s.on = id.clone(); return },
+                .Theirs => { s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
+                .Drop => { s.left = .None; d.keep("letter ${s.id}", ""); return },
+                .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.rebases = true; d.change([web.restore(s.what, it)], t"It is back.") }; return },
+                .Copy => { if s.here { s.copies(mut d) }; return },
+                _ => (),
+            }
         }
         if !s.here { return }
-        match what {
-            .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(id) { s.rebases = true; d.change([web.restore(s.what, id)], t"It is back.") }; return },
-            .Copy => { s.copies(mut d); return },
-            _ => (),
-        }
         if s.is_locked() { return }
         s.does(what, mut d)
     }
@@ -142,7 +142,7 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     s.sequence += 1
     let ask = scope.designer.SaveMail {
         kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence,
-        name: if s.name.trim().is_empty() { "–" } else { s.name.clone() }, content: std.json.decode<std.json.Value>(s.text) ?? .Null,
+        name: if s.name.trim().is_empty() { "–" } else { s.name.clone() }, content: as_json(s.text),
     }
     s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call)
     s.keeps(mut d)
@@ -165,9 +165,9 @@ fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
 fn Writes.becomes(mut s: Writes, l: letter.Letter, key: str, mut d: web.Data) {
     let was = s.letter()
     // What only says something else takes no other room.
-    let no = if key.ends_with(" text") || key.ends_with(" label") || key.ends_with(" subject") || key.ends_with(" preheader") { l.strange() } else { l.refused(was) }
-    if no is .Some(no) {
-        s.no = if !no.why.is_empty() { no.why.clone() } else if no.phone { "On a phone there is no room for that. Make the column wider or the part smaller." } else { "There is no room for that. Make the column wider or the part smaller." }
+    let words = ["text", "label", "subject", "preheader"].any({ one => key.ends_with(" $one") })
+    if !words && l.crowds(was) is .Some(no) {
+        s.no = if no.phone { "On a phone there is no room for that. Make the column wider or the part smaller." } else { "There is no room for that. Make the column wider or the part smaller." }
         d.tell(s.no, true)
         return
     }
@@ -225,6 +225,7 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
     } else if id == "page" {
         l.page = l.page.with(name, value)
     } else if l.section(id) is .Some(one) {
+        if name.starts_with("line ") { l.puts_section(one.lined(std.num.parse_u64(name[5..]) ?? 0, std.num.parse_u64(value) ?? 6)); s.becomes(l, "", mut d); return }
         l.puts_section(letter.Section { set: one.set.with(name, value), ..one.clone() })
     } else if l.find(id) is .Some(f) {
         // A heading of another size begins with that size's letters.
@@ -253,90 +254,77 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let on = s.on.clone()
     match what {
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { s.puts(id, name, json, mut d) }; return },
-        .Restore { name, content } => { s.name = name.clone(); s.on = ""; s.stands(content, "", mut d); return },
-        .Undo => { s.steps_back(mut d); return },
-        .Redo => { s.steps_on(mut d); return },
-        .Follow { design } => {
-            let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-            if s.dirty { s.saves(0, mut d) }
-            let to: Option<scope.Id> = if (try scope.Id.parse(design)).ok() is .Some(it) { .Some(it) } else { .None }
-            s.rebases = true
-            d.change([web.set("draft", id, [web.put("design", to)])], t"The letter has another design. Its words are the same.")
-            return
-        },
-        .AsDesign => {
-            let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-            if s.dirty { s.saves(0, mut d) }
-            let (design, made) = (d.fresh(), l.as_design(mut ids))
-            s.rebases = true
-            d.change([web.make("design", design, [web.put("name", s.name), web.put("content", std.json.decode<std.json.Value>(made.content()) ?? .Null)]), web.set("draft", id, [web.put("design", design)])], t"${s.name} is a design now, and this letter follows it.")
-            return
-        },
-        .Keep { id } => {
-            let .Some(one) = l.section(id) else { return }
-            d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", std.json.decode<std.json.Value>(letter.fresh(one, mut ids).raw()) ?? .Null)])], t"The section is kept, to put into any letter.")
-            return
-        },
-        .Mine => { s.moved = false; s.rebases = true; s.sorry = ""; d.touched([s.what.clone()]); return },
-        .Use => {
-            let .Some(was) = std.mem.replace(mut s.left, .None) else { return }
-            s.name = was.name.clone()
-            s.stands(was.text, "", mut d)
-            return
-        },
-        .Unset { id } => { if l.find(id) is .Some(f) { let part = f.part.clone(); for name in letter.strays(part) { part = part.with(name, "null") }; l.puts_part(part) } },
-        .Share { id, shares } => { if l.section(id) is .Some(one) { l.puts_section(one.in_columns(shares.len(), mut ids).shared(shares)) } },
-        .Line { id, line, to } => { if l.section(id) is .Some(one) { l.puts_section(one.lined(line, std.num.parse_u64(to) ?? 6)) } },
-        .Put { what, spot } => on = s.placed(mut l, what, spot, mut ids),
-        .Dropped { what, to } => {
-            let there = std.json.decode<web.Dropped>(to) catch { std.json.Bad { .. } => return }
-            let zone = there.zone.split(" ")
-            let spot = match zone[0] {
-                "over" => letter.Spot.Own { before: if zone.len() > 1 { zone[1].clone() } else { "" } },
-                "beside" if zone.len() > 2 => letter.Spot.Beside { section: zone[1].clone(), at: std.num.parse_u64(zone[2]) ?? 0 },
-                _ => letter.Spot.In { column: there.zone.clone(), before: there.before.clone() },
+        .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
+        .Share { id, shares } => {
+            if l.section(id) is .Some(one) { l.puts_section(one.in_columns(shares.len(), mut ids).shared(shares)) } else {
+                let one = letter.Section { id: ids.next() }.in_columns(shares.len(), mut ids).shared(shares)
+                l.places_section(one, "")
+                on = one.id.clone()
             }
-            on = s.placed(mut l, what, spot, mut ids)
         },
-        .Move { id, before } => {
-            let to = if (try std.json.decode<web.Dropped>(before)).ok() is .Some(it) { it.before.clone() } else { before.clone() }
-            if l.section(id) is .Some(one) && l.is_body(id) { l.places_section(one, to) }
-        },
-        .Section { shares, before } => {
-            let one = letter.Section { id: ids.next() }.in_columns(shares.len(), mut ids).shared(shares)
-            l.places_section(one, before)
-            on = one.id.clone()
-        },
-        .Kept { content, before } => {
+        .Bring { name, content } => {
+            if !name.is_empty() { s.name = name.clone(); s.on = ""; s.stands(content, "", mut d); return }
             let one = letter.fresh(letter.Section.read(content), mut ids)
-            if l.is_design { for c in one.cols { if !c.parts.is_empty() { one = letter.wordless(one, mut ids); break } } }
-            l.places_section(one, before)
+            if l.is_design { one = letter.wordless(one, mut ids) }
+            l.places_section(one, "")
             on = one.id.clone()
         },
-        .Double { id } => { let copy = l.doubles(id, mut ids); if !copy.is_empty() { on = copy } },
-        .Remove { id } => {
-            let next = l.beside(id)
-            l.removes(id)
-            if s.on == id { on = next }
+        .Do { what: press, id } => match press {
+            .Undo => { s.steps_back(mut d); return },
+            .Redo => { s.steps_on(mut d); return },
+            .Follow | .AsDesign => { s.follows(press, id, l, mut ids, mut d); return },
+            .Keep => {
+                let .Some(one) = l.section(id) else { return }
+                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", as_json(letter.fresh(one, mut ids).raw()))])], t"The section is kept, to put into any letter.")
+                return
+            },
+            .Mine => { s.moved = false; s.rebases = true; s.sorry = ""; d.touched([s.what.clone()]); return },
+            .Use => {
+                let .Some(was) = std.mem.replace(mut s.left, .None) else { return }
+                s.name = was.name.clone()
+                s.stands(was.text, "", mut d)
+                return
+            },
+            .Unset => { if l.find(id) is .Some(f) { let part = f.part.clone(); for name in letter.strays(part) { part = part.with(name, "null") }; l.puts_part(part) } },
+            .Double => { let copy = l.doubles(id, mut ids); if !copy.is_empty() { on = copy } },
+            .Remove => { let next = l.beside(id); l.removes(id); if s.on == id { on = next } },
+            .Header => { l.heads(mut ids); if l.header is .Some(it) { on = it.id.clone() } },
+            .On | .Untrash | .Copy | .Theirs | .Drop => return,
         },
-        .Header => { l.heads(mut ids); if l.header is .Some(it) { on = it.id.clone() } },
-        .On { .. } | .Untrash | .Copy | .Theirs | .Drop => return,
     }
     let before = s.text.clone()
     s.becomes(l, "", mut d)
     if s.text != before { s.on = on.clone(); d.focus("box $on") }
 }
+fn as_json(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text) ?? .Null }
+/// The letter follows another design, none, or one that is made of itself.
+fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mut ids: letter.Ids, mut d: web.Data) {
+    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
+    if s.dirty { s.saves(0, mut d) }
+    s.rebases = true
+    if press is .AsDesign {
+        let (new, made) = (d.fresh(), l.as_design(mut ids))
+        d.change([web.make("design", new, [web.put("name", s.name), web.put("content", as_json(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"${s.name} is a design now, and this letter follows it.")
+        return
+    }
+    d.change([web.set("draft", id, [web.put("design", (try scope.Id.parse(design)).ok())])], t"The letter has another design. Its words are the same.")
+}
 const NETS: Vec<str> = ["linkedin", "youtube", "instagram", "facebook", "web"]
-fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, spot: letter.Spot, mut ids: letter.Ids) -> str {
+fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, to: str, mut ids: letter.Ids) -> str {
+    // A drag says which zone, which is a column or such a place, and what it was put before there.
+    let place = if (try std.json.decode<web.Dropped>(to)).ok() is .Some(it) { if it.zone == "letter" { "over ${it.before}" } else if it.zone.starts_with("over ") { it.zone.clone() } else { "in ${it.zone} ${it.before}" } } else { to.clone() }
+    let words = place.split(" ")
+    let (first, second): (str, str) = (if words.len() > 1 { words[1].clone() } else { "" }, if words.len() > 2 { words[2].clone() } else { "" })
+    if l.is_body(what) { if l.section(what) is .Some(one) { l.places_section(one, first) }; return what.clone() }
     let part = if what.starts_with("new ") { letter.begun(what[4..]).with("id", std.json.encode(ids.next())) } else if l.find(what) is .Some(f) { f.part.clone() } else { return s.on.clone() }
-    l.places(part, spot, mut ids)
+    l.places(part, match words[0] { "over" => .Own { before: first }, "beside" => .Beside { section: first, at: std.num.parse_u64(second) ?? 0 }, _ => .In { column: first, before: second } }, mut ids)
     part.id()
 }
 
 /// Another letter with all of this in it, to send again or when a colleague was first.
 fn Writes.copies(mut s: Writes, mut d: web.Data) {
     let new = d.fresh()
-    let puts: Vec<web.Put> = [web.put("name", "Copy of ${s.name}"), web.put("content", std.json.decode<std.json.Value>(s.text) ?? .Null)]
+    let puts: Vec<web.Put> = [web.put("name", "Copy of ${s.name}"), web.put("content", as_json(s.text))]
     if s.what == "draft" && (try scope.Id.parse(s.design)).ok() is .Some(design) { puts.push(web.put("design", design)) }
     d.change([web.make(s.what, new, puts)], t"This is a copy of ${s.name}.")
     d.keep("letter ${s.id}", "")
