@@ -50,6 +50,10 @@ fn set_you(mut v: web.View, s: Settings, at: SettingsAt) {
         if s.me.len() == 0 { part.stands(mut v, s.me.state(), 0, t"Your profile cannot be shown."); return }
         let r = s.me.row(0).to_owned()
         part.settings_group(mut v, t"What colleagues see", .None) { v =>
+            let mark = (try std.json.decode<web.Link>(r.field("picture"))).ok()
+            if part.field_of(v, "member", "picture").is_some() && v.me.member is .Some(me) { part.setting(mut v, "picture", t"Picture", .Some(t"Beside what you do in Scope"), at.at == "picture") { v =>
+                part.picture(mut v, r.id, mark) { v => part.face(mut v, "member", web.Link { id: me, name: .Some(text_in(r, "name")) }, mark, true) }
+            } }
             for name in ["given", "family", "title"] { set_own(mut v, r, name, .None, at) }
             if part.field_of(v, "member", "email") is .Some(f) { part.setting(mut v, "email", web.Words { key: f.words.clone() }, .Some(t"You sign in with it"), at.at == "email") { v => v.text(part.said(v.tongue, f, r.field("email"))) } }
         }
@@ -93,6 +97,13 @@ struct Filled {
 }
 fn set_company(mut v: web.View, s: Settings, at: SettingsAt) {
     part.settings_page(mut v, "/settings/company", t"About the company") { v =>
+        for i in 0..s.filled.len() { if text_in(s.filled.row(i), "name") == "logo" {
+            let r = s.filled.row(i).to_owned()
+            let mark: Option<web.Link> = if (try scope.Id.parse(text_in(r, "value"))).ok() is .Some(id) { .Some(web.Link { id }) } else { .None }
+            part.setting(mut v, "logo", t"Logo", .Some(t"Where one signs in, and over letters and pages of the company"), at.at == "logo") { v =>
+                part.picture(mut v, r.id, mark) { v => part.logo(mut v, "Scope", mark, true) }
+            }
+        } }
         set_filled(mut v, s, at, t"The company", .None, [
             Filled { name: "company", words: t"Name" }, Filled { name: "zone", words: t"Time zone", why: .Some(t"Decides when a night begins, such as Europe/Stockholm") }, Filled { name: "country", words: t"Country", why: .Some(t"Two letters, such as SE. A phone number without a country is one of its own") },
             Filled { name: "privacy", words: t"Privacy policy", why: .Some(t"The page that says how the company treats what it knows about people. It is linked where one signs in") },

@@ -164,7 +164,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
     let (name, shuts) = (called(r, .Some(k)), lay.to(ListAt { open: "", ..at.clone() }))
     part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
-            if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.colleague(mut v, web.Link { id, name: .Some(name.clone()) }, named: false, large: true) }
+            if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field("picture"))).ok(), true) }
             v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
@@ -179,6 +179,13 @@ fn first_name(r: web.Record, name: str) -> str { let given = text_in(r, "given")
 fn colleague_open(mut v: web.View, s: Staff, r: web.Record, name: str) {
     let (me, left, who) = (v.me.member is .Some(it) && "$it" == r.id, r.field("left_at") != "null", first_name(r, name))
     v.el("div", web.PLAIN, [.Key("facts")]) { v => for one in ["given", "family", "title", "email", "zone"] { part.told(mut v, "member", one, r, me && one != "email") } }
+    if v.kind("member") is .Some(k) && k.may.contains("change") && k.fields.any({ f => f.name == "picture" }) && r.raw != "{}" {
+        let mark = (try std.json.decode<web.Link>(r.field("picture"))).ok()
+        line_of(mut v, "picture") { v =>
+            v.el("span", LINE_WORDS, []) { v => v.say(t"Picture") }
+            part.picture(mut v, r.id, mark) { v => () }
+        }
+    }
     if s.sees && !left { section_of(mut v, t"May do") { v =>
         // Nothing can be pressed before it is known who has what.
         if s.holds.state() is .Here && s.roles.now.is_some() { may_do(mut v, s, r, who, me) } else { part.stands(mut v, s.holds.state(), 1, t"Nothing yet.") }
