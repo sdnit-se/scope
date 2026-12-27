@@ -8,7 +8,7 @@ fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\"
 fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
-    if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT", kept.clone()) }
+    if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
 }
@@ -44,7 +44,7 @@ test "letters that wait are sent as one, and nothing is lost when the line is go
     p.types("Subject", "On call at")
     p.waits(100)
     p.types("Subject", "On call at weekends")
-    assert (p.kept.lookup("unsaved letter $DRAFT") ?? "").contains("weekends")
+    assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").contains("weekends")
     p.waits(500)
     p.loses()
     p.waits(400)
@@ -52,7 +52,7 @@ test "letters that wait are sent as one, and nothing is lost when the line is go
     assert p.shows("Waiting for the line")
     p.waits(2_000)
     p.settles()
-    assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT") ?? "").is_empty()
+    assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
     // The next time it is opened, what never arrived is there and goes by itself.
     let kept = unsaved("January", body_of().replace("On call", "Written on the train"))
     let again = designer(kept)
@@ -124,13 +124,13 @@ test "what was left from before is there until somebody has said what becomes of
     p.types("Subject", "Something else")
     p.waits(500)
     p.settles()
-    assert (p.kept.lookup("unsaved letters left $DRAFT") ?? "").contains("February")
+    assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
     // Somebody comes back another day, with what this browser kept.
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
     let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
     q.press("Use it")
     q.waits(100)
-    assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT") ?? "").is_empty()
+    assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()
 }
 
 test "a letter to business contacts says in its foot why they get it, as the one that leaves" {
@@ -147,7 +147,7 @@ test "of what was on its way when the tab was closed the server is asked whether
     // It did, and somebody has changed the letter since.
     let p = designer(kept, 9)
     assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("never reached Scope") && p.holds("Subject") == "On call"
-    assert (p.kept.lookup("unsaved letter $DRAFT") ?? "").is_empty()
+    assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
     // It did not: the server says that it is too late for it, and it never will.
     let q = designer(kept, 9, true)
     assert q.shows("never reached Scope") && q.holds("Subject") == "On call"
