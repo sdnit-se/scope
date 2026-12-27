@@ -253,7 +253,7 @@ pub fn question(mut v: web.View, q: Question) {
         return
     }
     let all = pieces(v.tongue, q, reply, first, second)
-    gaps(v.tongue, q, reply, mut all)
+    let even = gaps(v.tongue, q, reply, mut all)
     if q.plot(first) == .Number {
         let shown: Vec<Point> = []
         for series in all { shown.append_move(one_series(v.tongue, q, series, first)) }
@@ -266,7 +266,7 @@ pub fn question(mut v: web.View, q: Question) {
         let together = whole_of(q)
         let .Some(groups) = answer_of(mut v, together.total(), mut age) else { return }
         let combined = pieces(v.tongue, together, groups, first, .None)
-        gaps(v.tongue, together, groups, mut combined)
+        even = gaps(v.tongue, together, groups, mut combined) && even
         for series in mut combined {
             series.label = if series.currency.is_empty() { v.tongue.says(t"All") } else { "${v.tongue.says(t"All")} · ${series.currency}" }
             series.combined = true
@@ -306,6 +306,7 @@ pub fn question(mut v: web.View, q: Question) {
     let layers = if !age.updating && !points.is_empty() && all[at].combined { stack(v.tongue, q, first, all, points, all[at].currency) } else { [] }
     let stacked = !layers.is_empty()
     chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, age: age, layers: layers)
+    if !even { v.el("p", QUIET, []) { v => v.say(t"Only dates with something on them are shown.") } }
     if missing || all.len() > 1 {
         v.el("div", SERIES, [.Role("group"), .Label(t"Series")]) { v =>
             if missing { button(mut v, t"Show all", selected.set(""), kind: .Bare); return }
@@ -341,29 +342,41 @@ fn Series.id(s: Series) -> str { let key = s.key.get("id") ?? s.key.clone(); "${
 
 /// A skipped week is a week with no records. Without the zero the dates would be at
 /// uneven distances on the same axis. Do this for every series over the same span.
-fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) {
-    if q.skip_empty || q.looks == .Number || series.is_empty() { return }
-    let .Some(per) = q.ask.per else { return }
+/// One mistyped year makes the span endless: then nothing is put in, and it answers false.
+const LONGEST: i64 = 400
+fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) -> bool {
+    if q.skip_empty || q.looks == .Number || series.is_empty() { return true }
+    let .Some(per) = q.ask.per else { return true }
     let days: Vec<str> = []
     for row in groups.groups {
         if row.get_view("key") is .Some(k) && k.as_str() is .Some(day) && web.day(day).is_some() { days.push(day.clone()) }
     }
-    if days.is_empty() { return }
+    if days.is_empty() { return true }
     days.sort()
-    let .Some(at) = web.day(days[0]) else { return }
+    let .Some(at) = web.day(days[0]) else { return true }
     let last = days[days.len() - 1]
-    for _ in 0..100 {
+    let span: Vec<str> = []
+    for _ in 0..LONGEST {
         let word = iso(at)
         if word > last { break }
-        let key = std.json.Value.Str { value: word.clone() }
-        for j in 0..series.len() {
-            if !series[j].cells.any({ c => c.key.as_str() == .Some(word.clone()) }) {
-                series[j].cells.push(Cell { key: key.clone(), label: key_said(by, .None, q.ask.per, key), amount: std.json.Value.from_f64(0.0) })
-            }
-        }
+        span.push(word)
         let .Some(next) = following(at, per) else { break }
         at = next
     }
+    if span.is_empty() || span[span.len() - 1] < last { return false }
+    for j in 0..series.len() {
+        let has: Vec<str> = []
+        for c in series[j].cells { if c.key.as_str() is .Some(day) { has.push(day.clone()) } }
+        has.sort()
+        let i = 0
+        for word in span {
+            while i < has.len() && has[i] < word { i += 1 }
+            if i < has.len() && has[i] == word { continue }
+            let key = std.json.Value.Str { value: word.clone() }
+            series[j].cells.push(Cell { key: key.clone(), label: key_said(by, .None, q.ask.per, key), amount: std.json.Value.from_f64(0.0) })
+        }
+    }
+    true
 }
 
 /// The server also counts the remainder. Adding slices would double-count records
