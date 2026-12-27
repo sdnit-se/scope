@@ -1,0 +1,54 @@
+/// The designs, the brand and the trash, without a browser.
+namespace page
+
+const ONE_DESIGN: str = "22222222-2222-4222-8222-222222222222"
+fn designs_page(address: str = "/designs") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Designs, DesignsAt, DesignsSaid>("designs"), web.page<Writes, LetterAt, LetterSaid>("letter"), web.page<Any, ListAt, ListSaid>("*")] }
+    let starter = "{\"id\":\"s\",\"cols\":[{\"id\":\"c\",\"share\":1,\"parts\":[{\"id\":\"h\",\"type\":\"heading\",\"level\":1}]}]}"
+    let content = PAGE_OF_IT.replace("\"footer\":", "\"starter\":[$starter],\"footer\":")
+    web.trial(site, address, [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("design", "[{\"id\":\"$ONE_DESIGN\",\"name\":\"Winter\",\"content\":$content,\"changed_at\":null,\"trashed_at\":null}]"), ("draft", "[]")], says: [("total", "{\"groups\":[{\"key\":{\"id\":\"$ONE_DESIGN\"},\"count\":3}],\"rests\":[\"draft\"]}")])
+}
+fn last_sent(t: web.Trial, what: str) -> str {
+    let out: str = ""
+    for one in t.sent { if one.contains(what) { out = one.clone() } }
+    out
+}
+
+test "a design shows how many letters follow it, and a letter in it begins with its sections under ids of their own" {
+    let p = designs_page()
+    assert p.shows("Winter") && p.shows("3 letters follow it")
+    p.press("Write a letter in Winter")
+    let made = last_sent(p, "\"make\":true")
+    assert made.contains("\"kind\":\"draft\"") && made.contains("\"design\":\"$ONE_DESIGN\"") && made.contains("\"type\":\"heading\"") && !made.contains("\"id\":\"h\"")
+    assert p.address().starts_with("/letter/")
+}
+
+test "the brand is changed where it is seen, saved over what was seen, and taken back" {
+    let p = designs_page("/designs?show=brand")
+    p.types("Who it is from", "Aspvik AB")
+    // Nobody can be from nobody, and half a colour is none.
+    p.types("Name, where there is no picture", " ")
+    p.press("Accent: #555555")
+    p.types("Code of a colour", "#12")
+    p.waits(500)
+    let sent = last_sent(p, "\"kit\"")
+    assert sent.contains("Aspvik AB") && sent.contains("\"from\"") && sent.contains("\"name\":\"Scope\"") && sent.contains("\"accent\":\"#555555\"")
+    p.settles()
+    assert p.shows("Saved")
+    p.types("Code of a colour", "#1A5F7A")
+    p.waits(500)
+    assert last_sent(p, "\"kit\"").contains("\"accent\":\"#1a5f7a\"")
+    p.settles()
+    p.press("Undo")
+    p.waits(500)
+    assert last_sent(p, "\"kit\"").contains("\"accent\":\"#555555\"")
+    p.refuses("Somebody was first.", "moved")
+    p.settles()
+    assert p.shows("Somebody has changed the brand since you opened it")
+}
+
+test "what lies in the trash is taken back from there" {
+    let p = designs_page("/designs?show=trash")
+    p.press("Take back Winter")
+    assert last_sent(p, "\"trash\":false").contains(ONE_DESIGN) && p.shows("No letter lies here")
+}

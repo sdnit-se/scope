@@ -42,7 +42,7 @@ fn somebody(at: LetterAt) -> scope.designer.Values {
 fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
     let l = s.letter()
     let locked = s.is_locked()
-    let on = if !s.on.is_empty() && (s.on == "page" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
+    let on = if !s.on.is_empty() && (s.on is "page" | "history" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
     let part_on = l.find(on).is_some()
     v.el("section", DESK, [
         .Key(s.id.clone()), .Called(s.name.clone()), .List("parts"), .Keys("Mod+z", if locked { web.nothing() } else { said(.Undo) }), .Keys("Mod+Shift+z Mod+y", if locked { web.nothing() } else { said(.Redo) }),
@@ -93,6 +93,7 @@ fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.I
         out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("letter", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
         out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("letter", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
     }
+    if s.what == "design" { out.push(part.Item { words: t"How it was before", act: said(.On { id: "history" }), sign: .Time, apart: true }) }
     out.push(part.Item { words: t"Make a copy", act: said(.Copy), sign: .Files, apart: true })
     out
 }
@@ -145,10 +146,22 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
         } } }
         if at.preview == "words" { v.el("pre", PLAIN_WORDS, []) { v => v.text(plain) }; return }
         v.el("div", SHELL, [.Key("shell")]) { v => v.el("div", PAPER, []) { v =>
-            v.leaf("iframe", SHEET, [.Attr("srcdoc", "<!doctype html>"), .Attr("sandbox", "allow-same-origin"), .Attr("data-wide", "$wide"), .Attr("tabindex", "-1"), .Attr("style", "display:block;border:0;background:#fff"), .Label(t"The letter as it looks"), .Attr("letter", html)])
+            page_of_it(mut v, html, wide, t"The letter as it looks")
             if at.preview.is_empty() && !locked { s.over(mut v, l, on, at.seen == "phone") } else { v.leaf("div", OVER, []) }
         } }
     }
+}
+
+/// A letter in a page of its own, so wide. The browser makes it smaller where there is less room (`host/letter.ts`).
+fn page_of_it(mut v: web.View, html: str, wide: u64, words: web.Words) {
+    v.leaf("iframe", SHEET, [.Attr("srcdoc", "<!doctype html>"), .Attr("sandbox", "allow-same-origin"), .Attr("data-wide", "$wide"), .Attr("tabindex", "-1"), .Attr("style", "display:block;border:0;background:#fff"), .Label(words.clone()), .Attr("letter", html.clone())])
+}
+/// The same to look at, with nothing in it that can be pressed.
+fn sheet(mut v: web.View, html: str, wide: u64, words: web.Words) {
+    v.el("div", SHELL, []) { v => v.el("div", PAPER, []) { v =>
+        page_of_it(mut v, html, wide, words)
+        v.leaf("div", OVER, [])
+    } }
 }
 
 /// Sections, their columns and the parts in them, each laid by the browser over where it stands in the letter.

@@ -52,6 +52,8 @@ pub enum LetterSaid {
     Section { shares: Vec<u64>, before: str }, Kept { content: str, before: str },
     Double { id: str }, Remove { id: str }, Header,
     Undo, Redo,
+    /// A design as it was once.
+    Restore { name: str, content: str },
     Follow { design: str }, AsDesign, Keep { id: str }, Untrash, Copy,
     /// What becomes of what a colleague has saved meanwhile, and of what was left from before.
     Theirs, Mine, Use, Drop,
@@ -86,7 +88,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         }
         if !s.here { return }
         match what {
-            .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(id) { s.rebases = true; d.change([web.Write { change: scope.Change { trash: .Some(false), set: .None, ..scope.Change.to(s.what, id, []) }, ..web.set(s.what, id, []) }], t"It is back.") }; return },
+            .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(id) { s.rebases = true; d.change([out_of_trash(s.what, id)], t"It is back.") }; return },
             .Copy => { s.copies(mut d); return },
             _ => (),
         }
@@ -226,17 +228,27 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
     s.becomes(l, "$id $name", mut d)
 }
 
+/// What a dial says: of what, which thing on it, and what that becomes, as JSON. Nothing while what is typed is none yet, such as half an address.
+fn put_by(what: LetterSaid) -> Option<(str, str, str)> {
+    let (id, name, json): (str, str, str) = match what {
+        .Text { id, name, text } => (id.clone(), name.clone(), std.json.encode(text)),
+        .Json { id, name, json } => (id.clone(), name.clone(), json.clone()),
+        .Number { id, name, least, most, text } => { let n = std.num.parse_u64(text.trim()) catch { _ => return .None }; if n < least || n > most { return .None }; (id.clone(), name.clone(), "$n") },
+        .Paint { id, name, text } => (id.clone(), name.clone(), if text.is_empty() { "null" } else { std.json.encode(part.paint_said(text) ?? return .None) }),
+        .Link { id, name, text } => (id.clone(), name.clone(), if text.trim().is_empty() { "null" } else { std.json.encode(letter.link_of(text) ?? return .None) }),
+        .Words { id, name, lines, text } => (id.clone(), name.clone(), letter.from_words(text, lines)),
+        _ => return .None,
+    }
+    .Some((id, name, json))
+}
+
 fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let l = s.letter()
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
     match what {
-        .Text { id, name, text } => { s.puts(id, name, std.json.encode(text), mut d); return },
-        .Json { id, name, json } => { s.puts(id, name, json, mut d); return },
-        .Number { id, name, least, most, text } => { if (try std.num.parse_u64(text.trim())).ok() is .Some(n) && n >= least && n <= most { s.puts(id, name, "$n", mut d) }; return },
-        .Paint { id, name, text } => { if text.is_empty() { s.puts(id, name, "null", mut d) } else if part.paint_said(text) is .Some(one) { s.puts(id, name, std.json.encode(one), mut d) }; return },
-        .Link { id, name, text } => { if text.trim().is_empty() { s.puts(id, name, "null", mut d) } else if letter.link_of(text) is .Some(one) { s.puts(id, name, std.json.encode(one), mut d) }; return },
-        .Words { id, name, lines, text } => { s.puts(id, name, letter.from_words(text, lines), mut d); return },
+        .Text { .. } | .Json { .. } | .Number { .. } | .Paint { .. } | .Link { .. } | .Words { .. } => { if put_by(what) is .Some(one) { s.puts(one.0, one.1, one.2, mut d) }; return },
+        .Restore { name, content } => { s.name = name.clone(); s.on = ""; s.stands(content, "", mut d); return },
         .Net { id, net } => {
             let .Some(f) = l.find(id) else { return }
             let has = std.json.decode<Vec<str>>(f.part.at("nets")) ?? []
@@ -332,6 +344,9 @@ fn Writes.copies(mut s: Writes, mut d: web.Data) {
     d.keep("letter ${s.id}", "")
     d.go(web.to("letter", LetterAt { open: "$new", what: s.what.clone() }))
 }
+
+/// Out of the trash again.
+fn out_of_trash(kind: str, id: scope.Id) -> web.Write { web.Write { change: scope.Change { trash: .Some(false), set: .None, ..scope.Change.to(kind, id, []) }, ..web.set(kind, id, []) } }
 
 /// What a section says first, to know it by.
 fn section_words(s: letter.Section) -> str {
