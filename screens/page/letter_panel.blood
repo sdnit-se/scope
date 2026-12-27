@@ -181,18 +181,20 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
 /// `says` is how the page that it stands on hears it.
 fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, id, bag, s.paints(), said) }
 fn group_of(mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act) {
-    if g.folded { part.dials_folded(mut v, g.words) { v => for one in g.all { change(mut v, one, id, bag, paints, says) } } }
+    let written = g.all.find_index({ one => one.how is .Line { .. } | .Prose { .. } }) ?? 0
+    if g.folded { part.dials_folded(mut v, g.words) { v => for i in 0..g.all.len() { change(mut v, i == written, g.all[i], id, bag, paints, says) } } }
     else { part.dials(mut v, g.words) { v =>
-        for one in g.all { change(mut v, one, id, bag, paints, says) }
+        for i in 0..g.all.len() { change(mut v, i == written, g.all[i], id, bag, paints, says) }
         if g.says is .Some(why) { v.el("p", part.QUIET, []) { v => v.say(why) } }
     } }
 }
 fn sets(says: fn(LetterSaid) -> web.Act, id: str, name: str, as_: As) -> web.Act { says(.Set { id: id.clone(), name: name.clone(), as_, text: web.TYPED }) }
-fn change(mut v: web.View, d: letter.Dial, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act) {
+/// `first` is whether Enter on what is chosen leads here.
+fn change(mut v: web.View, first: bool, d: letter.Dial, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act) {
     let (now, name) = (bag.deep(d.name), d.name.clone())
     let text = (try std.json.decode<str>(now)).ok() ?? ""
     match d.how {
-        .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, "panel first"),
+        .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }),
         .Prose { lines } => prose_of(mut v, d.words, now, lines, sets(says, id, d.name, if lines { .Lines } else { .Words })),
         .Link { books } => link_of(mut v, d.words, name, text, sets(says, id, d.name, .Link), books),
         .Number { least, most, usual, step } => part.number(mut v, d.words, std.num.parse_u64(now) ?? usual, least, most, sets(says, id, d.name, .Number { least, most }), step),
@@ -208,13 +210,15 @@ fn change(mut v: web.View, d: letter.Dial, id: str, bag: letter.Bag, paints: Vec
     }
 }
 
+/// Nobody has typed in it yet, which is something else than that it is empty.
+const UNTYPED: str = "\u{0}"
 const PROSE_NAME: web.Look = web.look("prose-name", [.Ink(.Soft), .Type(.Small)])
 /// Words with what is bold, links and fields in them.
 fn prose_of(mut v: web.View, label: web.Words, now: str, lines: bool, puts: web.Act) {
     v.el("div", part.LINED, [.Key("prose")]) { v =>
         // What is typed stands as it was typed for as long as it says what the letter has.
-        let typed = v.own("typed", letter.words(now, lines))
-        let text = if letter.from_words(typed.now, lines) == now || now == "null" && typed.now.is_empty() { typed.now.clone() } else { letter.words(now, lines) }
+        let typed = v.own("typed", UNTYPED.clone())
+        let text = if typed.now != UNTYPED && letter.from_words(typed.now, lines) == now || now == "null" && typed.now.is_empty() { typed.now.clone() } else { letter.words(now, lines) }
         let act = typed.set(web.TYPED).and(puts.clone())
         part.bar(mut v) { v =>
             v.el("span", PROSE_NAME, []) { v => v.say(label) }

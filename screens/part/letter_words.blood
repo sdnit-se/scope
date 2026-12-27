@@ -1,8 +1,8 @@
 /// The words of a part as somebody writes them: one line for each paragraph, `- ` before a point, and what is bold, slanted or a link as Markdown has it. A field about whoever gets the letter
-/// is `{{firstName|there}}`, as it is in a subject.
+/// is `{{firstName|there}}`, as it is in a subject. A stroke at the end of a line is a new line in the same paragraph.
 namespace letter
 
-@derive(std.Json)
+@derive(Eq, std.Json)
 struct Marks_ { bold: bool = false, italic: bool = false, link: Option<str> = .None }
 @derive(std.Json)
 struct Run_ { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) field: str = "", @std.Json(omit_empty) fallback: str = "", marks: Marks_ = Marks_ {} }
@@ -14,24 +14,77 @@ pub const FIELDS: Vec<str> = ["firstName", "company", "title", "ownerName", "mon
 /// `lines` is whether it is paragraphs, or one line as in a heading. `json` is what the part has.
 pub fn words(json: str, lines: bool) -> str {
     if !lines { return said((try std.json.decode<Vec<Run_>>(json)).ok() ?? []) }
-    std.text.join(["${if b.list { "- " } else { "" }}${said(b.inline)}" for b in (try std.json.decode<Vec<Block_>>(json)).ok() ?? []], "\n")
+    let all: Vec<str> = []
+    for b in (try std.json.decode<Vec<Block_>>(json)).ok() ?? [] {
+        let text = said(b.inline)
+        all.push(if b.list { "- $text" } else if text == "-" || text.starts_with("- ") { "\\$text" } else { text })
+    }
+    std.text.join(all, "\n")
 }
+/// As Markdown, where that reads the same again. A letter can have marks that Markdown has no signs for, such as on half a word beside a comma, and those are written as tags.
 fn said(runs: Vec<Run_>) -> str {
-    let out: str = ""
+    let simple = written(runs, true)
+    if looks_as(runs_of(joined(simple))) == looks_as(runs) { simple } else { written(runs, false) }
+}
+fn written(runs: Vec<Run_>, simple: bool) -> str {
+    let (out, i): (str, u64) = ("", 0)
+    while i < runs.len() {
+        if runs[i].t == "break" { out.push(if simple && i + 1 < runs.len() { "\\\n" } else { "<br>" }); i += 1; continue }
+        // All that is marked alike goes as one.
+        let (m, text): (Marks_, str) = (runs[i].marks.clone(), "")
+        while i < runs.len() && runs[i].t != "break" && runs[i].marks == m {
+            let r = runs[i].clone()
+            text.push(if r.t == "field" { "{{${r.field}${if r.fallback.is_empty() { "" } else { "|${signs(r.fallback, simple)}" }}}}" } else { signs(r.text, simple) })
+            i += 1
+        }
+        // Signs have to stand close around the words.
+        let core = text.trim().clone()
+        let from = (try text.find(core)).ok() ?? 0
+        let before = text[..from].clone()
+        let after = text[from + core.len()..].clone()
+        if !core.is_empty() {
+            if m.italic { core = if simple { "_${core}_" } else { "<i>$core</i>" } }
+            if m.bold { core = if simple { "**$core**" } else { "<b>$core</b>" } }
+            if m.link is .Some(to) { core = "[$core]($to)" }
+        }
+        out.push("$before$core$after")
+    }
+    out
+}
+/// What one sees of it: each letter with its marks, where blanks beside each other are one and have no marks of their own.
+fn looks_as(runs: Vec<Run_>) -> str {
+    let (out, now, blank): (str, str, bool) = ("", "", false)
     for r in runs {
-        let text = match r.t { "field" => "{{${r.field}${if r.fallback.is_empty() { "" } else { "|${r.fallback}" }}}}", "break" => " ", _ => signs(r.text) }
-        if r.marks.italic { text = "_${text}_" }
-        if r.marks.bold { text = "**$text**" }
-        out.push(if r.marks.link is .Some(to) { "[$text]($to)" } else { text })
+        if r.t == "break" { out.push("\n"); blank = false; continue }
+        let marks = "\u{1}${r.marks.bold} ${r.marks.italic} ${r.marks.link ?? ""}\u{2}"
+        for c in (if r.t == "field" { "{{${r.field}|${r.fallback}}}" } else { r.text.clone() }).chars() {
+            if c is ' ' | '\t' | '\n' { blank = true; continue }
+            if blank && !out.is_empty() && !out.ends_with("\n") { out.push(" ") }
+            blank = false
+            if marks != now { out.push(marks.clone()); now = marks.clone() }
+            out.push_scalar(c)
+        }
     }
     out
 }
 /// What would be a mark, and is none here.
-fn signs(text: str) -> str {
+fn signs(text: str, simple: bool) -> str {
     let out: str = ""
     for c in text.chars() {
-        if c is '\\' | '*' | '[' | '`' | '~' | '<' | '_' { out.push("\\") }
+        if c == '\n' { out.push(" "); continue }
+        if c is '\\' | '*' | '[' | '`' | '~' | '<' | '_' || !simple && c is '&' | '!' | ':' | '/' | '.' | '@' | ']' | '(' | ')' | '>' | '#' | '-' | '+' | '|' { out.push("\\") }
         out.push_scalar(c)
+    }
+    out
+}
+/// A line that ends with one stroke goes on in the next.
+fn joined(text: str) -> str {
+    let (out, rows): (str, Vec<str>) = ("", text.split("\n"))
+    for i in 0..rows.len() {
+        let strokes: u64 = 0
+        while strokes < rows[i].len() && rows[i].byte(rows[i].len() - 1 - strokes) == '\\' { strokes += 1 }
+        let goes_on = i + 1 < rows.len() && strokes % 2 == 1
+        out.push(if goes_on { "${rows[i][..rows[i].len() - 1]}<br>" } else if i + 1 < rows.len() { "${rows[i]}\n" } else { rows[i].clone() })
     }
     out
 }
@@ -40,10 +93,10 @@ const BOOKING: str = "https://booking.scope.invalid"
 
 /// The same back, as the server has it.
 pub fn from_words(text: str, lines: bool) -> str {
-    if !lines { return runs_raw(runs_of(text.replace("\n", " "))) }
+    if !lines { return runs_raw(runs_of(joined(text).replace("\n", " "))) }
     if text.trim().is_empty() { return "[]" }
     let all: Vec<str> = []
-    for line in text.split("\n") {
+    for line in joined(text).split("\n") {
         let (list, bare) = if line.starts_with("- ") { (true, line[2..].clone()) } else { (line == "-", if line == "-" { "" } else { line.clone() }) }
         all.push("{\"list\":$list,\"inline\":${runs_raw(runs_of(bare))}}")
     }
@@ -55,12 +108,16 @@ fn runs_of(line: str) -> Vec<Run_> {
         let link: Option<str> = .None
         for m in r.marks { if prose.mark_is(m, "link") { let to = prose.held_text(prose.held(m, "attrs"), "href"); if to == BOOKING { link = .Some("{{bookingLink}}") } else if link_of(to) is .Some(it) { link = .Some(it.clone()) } } }
         let marks = Marks_ { bold: r.is("bold"), italic: r.is("italic"), link }
-        let rest = r.text.clone()
-        while !rest.is_empty() {
-            let (before, field, after) = first_field(rest)
-            if !before.is_empty() { out.push(Run_ { t: "text", text: before, marks: marks.clone() }) }
-            if field is .Some(f) { out.push(Run_ { t: "field", field: f.0.clone(), fallback: f.1.clone(), marks: marks.clone() }) }
-            rest = after
+        let rows = r.text.split("\n")
+        for i in 0..rows.len() {
+            if i > 0 { out.push(Run_ { t: "break" }) }
+            let rest = rows[i].clone()
+            while !rest.is_empty() {
+                let (before, field, after) = first_field(rest)
+                if !before.is_empty() { out.push(Run_ { t: "text", text: before, marks: marks.clone() }) }
+                if field is .Some(f) { out.push(Run_ { t: "field", field: f.0.clone(), fallback: f.1.clone(), marks: marks.clone() }) }
+                rest = after
+            }
         }
     }
     out
@@ -81,7 +138,7 @@ fn runs_raw(runs: Vec<Run_>) -> str {
     let all: Vec<str> = []
     for r in runs {
         let marks = "\"marks\":${std.json.encode(r.marks)}"
-        all.push(if r.t == "field" { "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}" } else { "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}" })
+        all.push(if r.t == "break" { "{\"t\":\"break\"}" } else if r.t == "field" { "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}" } else { "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}" })
     }
     list_of(all)
 }
