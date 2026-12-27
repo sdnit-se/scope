@@ -6,18 +6,16 @@
 //
 // Numbers are widths, `dark` and `sv` are what they say, and any other text is done to the page (Playwright's `page`) before the picture.
 import { mkdirSync } from 'node:fs'
-import { chromium } from '../front/node_modules/playwright-core/index.mjs'
+import { at, colleague, ends_by, pictures as to, starts } from './stage.ts'
 
 const args = process.argv.slice(2), address = args[0] ?? '/', widths = args.filter((one) => /^\d+$/.test(one)).map(Number)
-const steps = args.slice(1).filter((one) => !/^(\d+|dark|sv)$/.test(one)), at = process.env.SCREENS_AT ?? 'http://localhost:18777', to = `${import.meta.dir}/../.look`
+const steps = args.slice(1).filter((one) => !/^(\d+|dark|sv)$/.test(one))
 mkdirSync(to, { recursive: true })
-setTimeout(() => { console.log('it took longer than forty seconds'); process.exit(1) }, 40_000)
+ends_by(40)
 
-const browser = await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none'] })
+const browser = await starts()
 await Promise.all((widths.length ? widths : [1440]).map(async (width) => {
-  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: width < 1000, isMobile: width < 500, colorScheme: args.includes('dark') ? 'dark' : 'light', timezoneId: 'Europe/Stockholm' })
-  await mine.request.get(`${process.env.CONTROL}/in?pass=start-seller&to=/`, { maxRedirects: 0 })
-  if (args.includes('sv')) await mine.addInitScript(() => localStorage.setItem('scope.language', 'sv'))
+  const mine = await colleague(browser, { width, dark: args.includes('dark'), sv: args.includes('sv') })
   const page = await mine.newPage(), wrong: string[] = []
   page.on('pageerror', (one) => wrong.push(`error: ${one.message}\n${one.stack?.slice(0, 400)}`))
   page.on('console', (one) => { if (one.type() !== 'debug') wrong.push(`${one.type()}: ${one.text().slice(0, 300)}`) })

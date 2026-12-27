@@ -42,7 +42,7 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
         part.beside(mut v) { v =>
             part.pane(mut v, t"Customers", s.shown.rows.len(), at.words, web.say(CustomersSaid.Filter(web.TYPED))) { v =>
                 if s.companies.waits { part.empty(mut v, if s.companies.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.companies.sorry.clone() } }) }
-                part.table(mut v, s.list(at), { i => s.row(at, i) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], s.row(at, i).1, key) }
+                part.table(mut v, s.list(at), { i => s.row(at, i) }, { i => does(s.companies.rows[s.shown.rows[i]]) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], s.row(at, i).1, key) }
             }
             if s.open(at) is .Some(c) { opened(mut v, s, at, c) }
         }
@@ -66,6 +66,9 @@ fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
     }
 }
 
+/// What can be done with a company, wherever it stands.
+fn does(c: Company) -> Vec<part.Item> { [part.Item { words: t"Throw away", bad: true, act: web.say(CustomersSaid.Trash(c.id)) }] }
+
 fn value_of(c: Company, field: str) -> str {
     match field { "customer" => web.or_empty(c.customer), "owner" => web.name_of(c.owner), "city" => web.or_empty(c.city), "latest" => web.or_empty(c.latest), _ => web.or_empty(c.name) }
 }
@@ -85,7 +88,7 @@ fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
     part.panel(mut v, c.name ?? "", shuts) { v =>
         part.bar(mut v) { v =>
             part.renamed(mut v, t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
-            part.menu(mut v, t"More", [part.Item { words: t"Throw away", bad: true, act: web.say(CustomersSaid.Trash(c.id)) }])
+            part.menu(mut v, t"More", does(c))
             part.button(mut v, t"Close", web.go(shuts), icon: .Cross, bare: true)
         }
         part.facts(mut v) { v =>

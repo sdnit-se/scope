@@ -1,4 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
+import { hands } from './hands.ts'
+
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string }
@@ -50,7 +52,11 @@ const put = (node: Node, parent: Node, before: Node | null) => {
   active?.focus({ preventScroll: true })
 }
 const attribute = (node: Element, name: string, value: string | undefined) => {
-  if (name === 'on') { hears.set(node, new Map((value ?? '').split(' ').filter(Boolean).map((one) => { const [what, keys = ''] = one.split(':'); return [what!, keys.split(',')] }))); return }
+  if (name === 'on') {
+    const all = new Map<string, string[]>()
+    for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
+    hears.set(node, all); return
+  }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
     if (node.value === (value ?? '') || node === composing) return
@@ -95,7 +101,7 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
@@ -123,9 +129,10 @@ const errand = (one: Errand) => {
 
 // ── Hands ──
 
-let down = false, moved = -Infinity
+let down = false, moved = -Infinity, pointed: { x: number; y: number; at: number } | undefined
+const hand = hands(root, (node) => numbers.get(node)!, (what) => tell(what))
 /** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
-const free = (go: () => void) => { if (down || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
+const free = (go: () => void) => { if (down || hand.busy() || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
 const near = (from: EventTarget | null, what: string, key?: string) => {
   for (let node = from as Node | null; node; node = node.parentNode) { const keys = hears.get(node)?.get(what); if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement }
   return undefined
@@ -149,11 +156,24 @@ root.addEventListener('compositionend', (event) => { composing = undefined; hear
 root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
 root.addEventListener('focusin', (event) => hears_it(event, 'enter'))
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected) hears_it(event, 'leave', { text: typed(event) }) })
-root.addEventListener('contextmenu', (event) => { if (hears_it(event, 'menu')) event.preventDefault() })
+const menu = (event: Event, x: number, y: number) => { pointed = { x, y, at: performance.now() }; if (hears_it(event, 'menu')) event.preventDefault() }
+root.addEventListener('contextmenu', (event) => { if (!pointed || performance.now() - pointed.at > 1_000) menu(event, event.clientX, event.clientY); else event.preventDefault() })
+// An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
+let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
+root.addEventListener('touchstart', (event) => {
+  const { clientX: x, clientY: y } = event.touches[0]!
+  clearTimeout(holds); held = undefined
+  if (event.touches.length === 1 && near(event.target, 'menu') && !(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
+}, { passive: true })
+root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
+for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 root.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
+  if (key === 'Escape' && document.querySelector(':popover-open')) return
+  if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   if (hears_it(event, 'keys', { text: typed(event) }, key)) event.preventDefault()
 })
 let scrolls = new Set<HTMLElement>()

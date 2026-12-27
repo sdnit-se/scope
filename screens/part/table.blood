@@ -43,23 +43,37 @@ pub struct Table {
 const LIST: web.Look = web.look("list", [.Grow, .Scrolls, .Holds])
 const HEADS: web.Look = web.look("heads", [.Grid(.None), .Sticks, .High(.Row), .Back(.Page), .Edge(.Bottom, .Faint), .Pad(.None, .Small), .Ink(.Muted)])
 const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole)])
-const SORT: web.Look = web.look("sort", [.Row(.Tiny), .Grow, .High(.Control), .Pad(.None, .Small), .Round(.Small), .Hand, .NoMarking, .OneLine, .Type(.Small), .Weight(.Medium), .StillUnderFinger, .Hover([.Back(.Hover), .Ink(.Text)])])
+const SORT: web.Look = web.look("sort", [.Row(.Tiny), .Grow, .High(.Control), .Pad(.None, .Small), .Round(.Small), .Hand, .NoMarking, .OneLine, .Type(.Small), .Weight(.Medium), .Hover([.Back(.Hover), .Ink(.Text)])])
 const EDGE: web.Look = web.look("edge", [.Over(.Right), .Pad(.Small, .Tight), .Widens, .StillUnderFinger, .NoMarking, .Hover([.Back(.Pressed)]), .Focus([.Back(.Key)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Faint)])
 const LINE: web.Look = web.look("line", [.Grid(.None), .Pad(.None, .Small), .Edge(.Bottom, .Faint), .Hand, .Hover([.Back(.Quiet)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])])])
+const DOTS: web.Look = web.look("dots", [.Row(.None), .Along(.End), .WhenNear])
 const CELL: web.Look = web.look("cell", [.Row(.None), .Pad(.None, .Small), .Shrink, .OneLine])
 
-/// `row` says what a row is and where it leads, and `cell` draws one of its columns by the key of that.
+/// `row` says what a row is and where it leads, `items` what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and
+/// under a right click, a long press and the menu key.
 @inline
-pub fn table(mut v: web.View, of: Table, row: u64 -> (str, str), cell: (mut web.View, u64, str) -> ()) {
+pub fn table(mut v: web.View, of: Table, row: u64 -> (str, str), items: u64 -> Vec<Item>, cell: (mut web.View, u64, str) -> ()) {
     v.el("div", LIST, [.Scroll, .List(of.name.clone()), .Role("grid"), .Label(of.label.clone()), .Aria("rowcount", "${of.count + 1}")]) { v =>
         let columns = heads(mut v, of)
         let at = v.own("at", 0u64)
         let now = if at.now < of.count { at.now } else { 0 }
+        // The row whose menu is open, by its key.
+        let menu = v.own("menu", "")
         v.many(of.count, .Some(now)) { v, i =>
-            let (key, to) = row(i)
-            v.el("div", LINE, line(of, columns, at, now, i, key, to)) { v => for one in columns { v.el("div", CELL, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => cell(mut v, i, one.key) } } }
+            let ((key, to), does) = (row(i), items(i))
+            v.el("div", LINE, line(of, columns, at, now, i, key, to, if does.is_empty() { web.nothing() } else { menu.set(key) })) { v =>
+                for one in columns { v.el("div", CELL, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => cell(mut v, i, one.key) } }
+                if !does.is_empty() { dots(mut v, menu, key, does) }
+            }
         }
+    }
+}
+
+fn dots(mut v: web.View, menu: web.Own<str>, key: str, items: Vec<Item>) {
+    v.el("div", DOTS, [.Role("gridcell")]) { v =>
+        v.el("button", OPENER, [.Attr("type", "button"), .Attr("tabindex", "-1"), .Label(t"More"), .Aria("haspopup", "menu"), .Aria("expanded", "${menu.now == key}"), .Press(menu.set(if menu.now == key { "" } else { key.clone() }))]) { v => icon(mut v, .Dots) }
+        if menu.now == key { items_of(mut v, t"More", items, menu.set("")) }
     }
 }
 
@@ -72,11 +86,11 @@ fn wide(columns: Vec<Column>) -> u64 { columns.fold(16u64, { sum, one => sum + o
 
 fn row_goes(at: web.Own<u64>, n: u64) -> web.Act { at.set(n).and(web.focus("row $n")) }
 /// What is set on a row. One row is in the way of the Tab key, and the arrows go from there.
-fn line(of: Table, columns: Vec<Column>, at: web.Own<u64>, now: u64, i: u64, key: str, to: str) -> Vec<web.Set> {
+fn line(of: Table, columns: Vec<Column>, at: web.Own<u64>, now: u64, i: u64, key: str, to: str, menu: web.Act) -> Vec<web.Set> {
     let is_chosen = of.chosen is .Some(c) && c == i
     [
         .At(i), .Key(key.clone()), .Role("row"), .Aria("rowindex", "${i + 2}"), .Aria("selected", "$is_chosen"), .IsIf("chosen", is_chosen), .Tracks(tracks(columns)), .Least(wide(columns)), .Attr("tabindex", if i == now { "0" } else { "-1" }), .Name("row $i"),
-        .Press(web.go(to)), .Keys("Enter", web.go(to)), if i == now { .None } else { .Enter(at.set(i)) }, if i + 1 < of.count { .Keys("ArrowDown", row_goes(at, i + 1)) } else { .None }, if i > 0 { .Keys("ArrowUp", row_goes(at, i - 1)) } else { .None },
+        .Press(web.go(to)), .Menu(menu.clone()), .Keys("Enter", web.go(to)), if i == now { .None } else { .Enter(at.set(i)) }, if i + 1 < of.count { .Keys("ArrowDown", row_goes(at, i + 1)) } else { .None }, if i > 0 { .Keys("ArrowUp", row_goes(at, i - 1)) } else { .None },
         .Keys("Home", row_goes(at, 0)), .Keys("End", row_goes(at, of.count - 1)),
     ]
 }
@@ -107,5 +121,5 @@ pub fn row_link(mut v: web.View, to: str, name: str) { v.el("a", ROW_LINK, [.To(
 const TABLE_SHOWN: web.Look = web.look("table-shown", [.Wide(.Panel), .Row(.None), .Across(.Stretch), .Clips])
 fn table_shown(mut v: web.View) {
     let list = Table { name: "shown", label: t"Customers", columns: [Column { key: "name", words: t"Name", px: 180 }, Column { key: "city", words: t"City" }], count: 3, sort: "name", sorts: web.nothing(), chosen: .Some(1) }
-    v.el("div", TABLE_SHOWN, [.Attr("style", "height:160px")]) { v => table(mut v, list, { i => ("$i", "/parts") }) { v, i, key => if key == "name" { row_link(mut v, "/parts", "Company $i") } else { v.text("Umeå") } } }
+    v.el("div", TABLE_SHOWN, [.Attr("style", "height:160px")]) { v => table(mut v, list, { i => ("$i", "/parts") }, { _ => [Item { words: t"Open", act: web.nothing() }] }) { v, i, key => if key == "name" { row_link(mut v, "/parts", "Company $i") } else { v.text("Umeå") } } }
 }
