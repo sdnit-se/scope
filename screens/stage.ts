@@ -23,9 +23,9 @@ export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { a
 const hears = async (mine: BrowserContext) => {
   await mine.exposeFunction('fell', (told: string) => { mkdirSync(pictures, { recursive: true }); const file = `${pictures}/fell-${Date.now()}.json`; writeFileSync(file, told); console.log(`the program fell: ${file}`) })
   await mine.addInitScript(() => {
-    const real = WebAssembly.instantiateStreaming, decoder = new TextDecoder()
-    WebAssembly.instantiateStreaming = async (from, imports) => {
-      const made = await real(from, imports), its = made.instance.exports as any, told: { what: string; body: string; now: number }[] = []
+    const { instantiate } = WebAssembly, decoder = new TextDecoder()
+    WebAssembly.instantiate = (async (module: WebAssembly.Module, imports: WebAssembly.Imports) => {
+      const its = (await instantiate(module, imports)).exports as any, told: { what: string; body: string; now: number }[] = []
       const text = (at: number, size: number) => decoder.decode(new Uint8Array(its.memory.buffer).slice(at, at + size))
       const exports = { ...its,
         screens_begin(at: number, size: number, now: number) { told.push({ what: '', body: text(at, size), now }); return its.screens_begin(at, size, now) },
@@ -33,8 +33,8 @@ const hears = async (mine: BrowserContext) => {
           told.push({ what: text(at, size), body: text(body, long), now: 0 })
           try { return its.screens_happened(app, at, size, body, long) } catch (e) { void (globalThis as any).fell(JSON.stringify(told)); throw e }
         } }
-      return { module: made.module, instance: { exports } }
-    }
+      return { exports }
+    }) as typeof instantiate
   })
 }
 

@@ -149,7 +149,7 @@ const errand = (one: Errand) => {
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
-    it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
+    it.onopen = () => { tell({ what: 'up' }); document.dispatchEvent(new Event('line')) }; it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') void travel(one.to, one.push)

@@ -92,8 +92,18 @@ test "an answer that is lost is asked for again with the same id, and what waits
     p.settles()
     // The second change went when the first was in, and after each of them the list was asked for anew.
     assert p.sent.len() == 6 && p.sent[3].contains("Delta") && p.sent[4].contains("find") && p.sent[5].contains("find")
-    for _ in 0..4u64 { p.leaves("Name of Delta", "Lost"); p.loses(); p.waits(400); p.loses(); p.waits(1_600); p.loses() }
-    assert p.shows("Scope cannot be reached. Try again.") && !p.shows("Lost")
+    p.leaves("Name of Delta", "Lost")
+    let body = p.sent[p.sent.len() - 1].clone()
+    p.loses()
+    p.waits(400)
+    p.loses()
+    p.waits(1_600)
+    p.loses()
+    assert p.shows("Reconnecting") && p.shows("Lost")
+    p.waits(5_000)
+    assert p.sent[p.sent.len() - 1] == body
+    p.settles()
+    assert !p.shows("Reconnecting")
 }
 
 test "a colleague's change comes in by itself, and what nobody has touched is not asked for" {
@@ -186,6 +196,28 @@ test "a value is written from where it stands, shows at once, and what was not t
     assert p.shows("\"Beta\" in \"Kiruna\"") && !p.shows("not \"Luleå\"")
 }
 
+test "a change waits for the same colleague to come back, with one message throughout" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Changed")
+    let body = p.sent[1].clone()
+    p.loses(401)
+    p.happens(Happened { what: "newer" })
+    p.happens(Happened { what: "down" })
+    p.happens(Happened { what: "down" })
+    assert p.shows("Sign in") && !p.shows("Reconnecting") && !p.shows("new version") && p.shows("Changed")
+    let me = Tried {}.me
+    p.answers.insert("me", me.replace("00ff", "00ee"))
+    p.waits(5_000)
+    p.settles()
+    assert p.sent.len() == 3 && p.sent[2].contains("\"me\"") && p.shows("Sign in")
+    p.answers.insert("me", me)
+    p.happens(Happened { what: "seen" })
+    p.settles()
+    assert p.sent[4] == body && !p.shows("Sign in")
+    p.happens(Happened { what: "up" })
+    assert p.shows("new version") && !p.shows("Reconnecting")
+}
+
 test "a program that has fallen goes on from what held, and what was on its way is written once" {
     let p = trial(shops(), "/shops?words=x", [("company", two_shops())])
     p.leaves("Name of Alpha", "Changed")
@@ -201,4 +233,17 @@ test "a program that has fallen goes on from what held, and what was on its way 
     p.types("Filter", "y")
     p.settles()
     assert p.back == 0 && p.address() == "/shops?words=y"
+}
+
+test "a write that the server fails on each time is given back, and does not hold up what was written after it" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Never")
+    p.leaves("Name of Beta", "Later")
+    for _ in 0..8u64 {
+        p.loses(500)
+        p.waits(5_000)
+    }
+    assert p.shows("Never") && !p.sent[p.sent.len() - 1].contains("Later")
+    p.loses(500)
+    assert !p.shows("Never") && p.shows("Scope cannot be reached. Try again.") && p.sent.any({ one => one.contains("Later") })
 }

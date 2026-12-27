@@ -217,7 +217,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
-        "seen" => a.d.hidden = false,
+        "seen" => { a.d.hidden = false; a.d.again = a.d.now },
+        "newer" => a.d.newer = true,
         "away" => a.d.tell(AWAY),
         "narrow" => {
             a.v.narrow = !w.text.is_empty()
@@ -346,7 +347,7 @@ priv fn App.knows(mut a: App) {
     if now == a.kinds_of { return }
     a.kinds_of = now
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = all.kinds.clone() }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.v.me = me.clone() }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone() }
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
@@ -371,7 +372,9 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     if path != a.path && a.opened != a.d.turn { a.v.open = "" }
     a.path = path
     let around = site.around
-    around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices: a.d.notices.clone(), is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
+    let notices = a.d.notices.clone()
+    if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
+    around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }

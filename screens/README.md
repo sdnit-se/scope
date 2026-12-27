@@ -86,6 +86,8 @@ Scope checks the colleague’s email against the company setting `screens.for` o
 
 The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
 
+If a reply is lost, the call goes again with the same id. Writes wait in order in the open tab. After a 401 only a check of who is signed in may go out until the same colleague is back. A newer release leaves the tab alone. Keep anything that should survive closing it with `v.kept`.
+
 ## Two faults in Safari
 
 Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an iPhone has them has not been tried.

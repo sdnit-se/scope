@@ -63,6 +63,8 @@ pub struct Data {
     pub flights: Vec<Flight> = [],
     pub pending: Vec<Pending> = [],
     pub line: Wire = Wire {},
+    pub member: Option<scope.Id> = .None,
+    pub signed_out: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false,
     pub notices: Vec<Notice> = [],
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
     pub past: Vec<str> = [],
@@ -342,6 +344,14 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    if d.signed_out {
+        if !d.hidden && d.now >= d.again {
+            d.again = d.now + 5_000
+            let me = step("me", scope.Nothing {})
+            out.push(.Fetch { id: "resume", body: "{\"id\":\"${d.fresh()}\",\"steps\":[$me]}" })
+        }
+        return
+    }
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
         for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
@@ -391,10 +401,11 @@ priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
 
 /// When there is something to do though nothing happens, in milliseconds since 1970.
 pub fn Data.due(d: Data) -> i64 {
+    if d.signed_out { return if d.hidden { std.i64.MAX } else { d.again } }
     let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
     for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
     for n in d.notices { at = std.num.min(at, n.until) }
-    if d.line.next > 0 { at = std.num.min(at, d.line.next) }
+    if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
         if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.paid - 3 * TURN) }
         if k.used == turn { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
@@ -413,14 +424,33 @@ struct Rests { rests: Vec<str> = ["*"] }
 
 /// The answer to a call. A status of 0 is that none came.
 pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
+    if id == "resume" {
+        // Never send this person's queued writes with another person's session.
+        let answers: Vec<str> = []
+        if d.signed_out && status == 200 && read_answers(body, mut answers) && !answers.is_empty()
+            && (try std.json.decode<scope.Me>(answers[0])).ok() is .Some(me)
+            && me.member.is_some() && me.via.is_none() && (d.member == me.member || d.member.is_none() && d.pending.is_empty()) {
+            d.signed_out = false
+            d.touched(["*"])
+        }
+        return
+    }
     let .Some(at) = d.flights.find_index({ f => f.id == id }) else { return }
     let f = d.flights[at].clone()
     let answers: Vec<str> = []
     let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len()
-    if !whole && (status == 0 || status == 200 || status >= 500) && f.tries < 2 && d.now - f.began < 2_000 + f.tries.to_i64() * 1_800 {
+    if status == 401 {
+        d.flights[at].out = false
+        d.signed_out = true
+        d.again = d.now + 5_000
+        return
+    }
+    // What is written waits for as long as Scope is away. When it is there and fails each time, that is said after half a minute, since all that was written later waits behind it.
+    let away = status == 0 || status == 429 || status > 500
+    if !whole && (away || status == 200 || status == 500) && (if f.asks.is_empty() { away || f.tries < 8 } else { f.tries < 2 }) {
         d.flights[at].out = false
         d.flights[at].tries += 1
-        d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else { 1_500 })
+        d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else if f.tries == 1 { 1_500 } else { 5_000 })
         return
     }
     let _ = d.flights.try_remove(at)
@@ -505,6 +535,7 @@ pub fn Data.takes_back(mut d: Data, call: str) {
 }
 
 pub fn Data.line_opened(mut d: Data) {
+    d.away = false
     d.line.up = true
     d.line.begun = false
     d.line.asked = false
@@ -512,7 +543,7 @@ pub fn Data.line_opened(mut d: Data) {
 }
 pub fn Data.line_closed(mut d: Data) {
     // Whoever has been signed out is told so by the answers to what they have open.
-    if !d.line.up { d.touched(["*"]) }
+    if !d.line.up { d.away = true; d.touched(["*"]) }
     d.line.next = d.now + (if d.line.up { 500 } else { 5_000 })
     d.line.up = false
     d.line.begun = false
@@ -528,4 +559,12 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
     if text == "bye" { return true }
     d.touched(text.split(" "))
     false
+}
+
+/// Only one line, for as long as it is true. Its stable key keeps it quiet while the page changes underneath.
+pub fn Data.message(d: Data) -> Option<Words> {
+    if d.signed_out { return .Some(t"Sign in to Scope again in another tab. Keep this one open.") }
+    if d.away || d.flights.any({ f => f.asks.is_empty() && f.tries >= 2 }) { return .Some(t"Reconnecting to Scope. Keep this tab open.") }
+    if d.newer { return .Some(t"A new version is ready. Finish writing here, then reload.") }
+    .None
 }
