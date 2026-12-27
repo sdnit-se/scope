@@ -137,7 +137,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
-    for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot { value: b.kept.lookup(name) ?? "", kept: name.clone() }) }
+    for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot.read(name, b.kept.lookup(name) ?? "")) }
     a.v.css = GROUND
     if b.was is .Some(was) {
         a.d = was.data.clone()
@@ -240,7 +240,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "away" => a.d.tell(AWAY),
         _ => (),
     }
-    a.hears_ends()
+    a.hears_ends(site)
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
     if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" | "do" { a.typed = false }
@@ -311,7 +311,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
-            .Sends { slot, empty, along } => a.lends_out(slot, empty, along),
+            .Sends { slot, empty, along, call } => a.lends_out(slot, empty, along, call),
         }
     }
     let more = std.mem.take(mut a.d.steps)
@@ -330,31 +330,43 @@ priv fn App.puts(mut a: App, slot: u64, value: str) {
 priv fn App.kept_elsewhere(mut a: App, name: str, value: str) {
     let slot = mixed(7, name)
     let s = a.v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone(), turn: a.v.turn }
-    if s.all() == value { return }
+    if s.stored() == value { return }
+    // A different tab clearing or changing its own draft cannot withdraw
+    // this tab's request or its copy of the text while the result is unknown.
+    if s.sent.any({ one => one.checked.is_some() }) { return }
     for one in std.mem.take(mut s.sent) { a.d.lets_go(one.call) }
-    s.value = value.clone()
+    let incoming = Slot.read(name, value)
+    s.value = incoming.value
+    s.elsewhere = incoming.elsewhere
     s.sorry = ""
     a.v.slots.insert(slot, s)
 }
 priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
-    if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) }
+    if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.stored() }) }
     a.v.slots.insert(slot, s)
 }
 /// What stands there goes with the call that has just been made. When none was, it stays.
-priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool) {
+priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: str) {
     let call: str = ""
-    for f in a.d.flights { if f.turn == a.d.turn && f.asks.is_empty() { call = f.id.clone() } }
+    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
     assert !a.v.strict || !s.kept.is_empty()
     if call.is_empty() { return }
-    s.sent.push(Sent { call, value: s.value.clone(), empty: empty.clone(), along })
+    let checked: Option<scope.Step> = .None
+    if !expected.is_empty() {
+        let n = a.d.flights.find_index({ f => f.id == expected }) ?? return
+        let .Some(write) = a.d.flights[n].checked else { return }
+        checked = write.steps.get_cloned(0)
+        s.elsewhere = .None
+    }
+    s.sent.push(Sent { checked, call, value: s.value.clone(), empty: empty.clone(), along })
     s.value = empty.clone()
     s.sorry = ""
     a.keeps(slot, s)
 }
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
-priv fn App.hears_ends(mut a: App) {
+priv fn App.hears_ends(mut a: App, site: Site) {
     for end in std.mem.take(mut a.d.ends) {
         let slots: Vec<u64> = []
         a.v.slots.for_each({ id, s => if s.sent.any({ one => one.call == end.call }) { slots.push(id) } })
@@ -368,6 +380,9 @@ priv fn App.hears_ends(mut a: App) {
                 s.sorry = end.refusal.clone()
             } else { s.sent.retain({ one => one.call != end.call }) }
             a.keeps(slot, s)
+        }
+        if end.refusal.is_empty() && end.after is .Some(next) && next.here == a.address {
+            a.steps(site, Act { steps: [.Say(next.what.clone())] })
         }
     }
 }
@@ -423,7 +438,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
     if site.over is .Some(over) && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
-    for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }
+    for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored() }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     let p = Patch { out: std.bytes.Bytes.new(), made: a.made, focus: a.has_focus }

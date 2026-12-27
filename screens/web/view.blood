@@ -86,12 +86,40 @@ pub struct Slot {
     @std.Json(omit_empty) pub sent: Vec<Sent> = [], @std.Json(omit_empty) pub sorry: str = "",
     /// It goes along with a text and has begun anew, and this browser has not been told.
     pub anew: bool = false,
+    @std.Json(omit_empty) pub elsewhere: Option<InTransit> = .None,
 }
 
 pub const SPARE: u64 = 2
 pub const SCROLLS: u64 = 14
 @derive(std.Json)
-pub struct Sent { pub call: str, pub value: str, pub empty: str, pub along: bool = false }
+pub struct Sent { @std.Json(omit_empty) pub checked: Option<scope.Step> = .None, pub call: str, pub value: str, pub empty: str, pub along: bool = false }
+/// Other tabs must not offer a second Send while one is in progress.
+/// The text remains recoverable even if the tab that sent it goes away.
+@derive(std.Json)
+pub struct InTransit { pub checking: str, pub step: scope.Step, draft: str }
+
+fn Slot.stored(s: Slot) -> str {
+    if s.elsewhere is .Some(it) { return std.json.encode(it) }
+    for one in s.sent { if one.checked is .Some(step) { return std.json.encode(InTransit { checking: one.call.clone(), step: step.clone(), draft: s.all() }) } }
+    s.all()
+}
+
+fn Slot.read(name: str, value: str) -> Slot {
+    if name.starts_with("reply ") && value.starts_with("{") && (try std.json.decode<InTransit>(value)).ok() is .Some(it) {
+        return Slot { kept: name.clone(), value: it.draft.clone(), elsewhere: .Some(it) }
+    }
+    Slot { kept: name.clone(), value: value.clone() }
+}
+
+pub fn View.sending(v: View, draft: Own<str>) -> bool {
+    v.slots.get_view(draft.slot) is .Some(s) && (s.elsewhere.is_some() || s.sent.any({ sent => sent.checked.is_some() }))
+}
+
+pub fn View.elsewhere(v: View, draft: Own<str>) -> Option<InTransit> {
+    let .Some(s) = v.slots.get_view(draft.slot) else { return .None }
+    s.elsewhere.clone()
+}
+
 /// All that lies in it, as it is kept in the browser: what was sent and may not have arrived comes before what is written now. Two texts stand under each other. Of what went along with one,
 /// such as a day, there is one, and what somebody has picked since goes first.
 pub fn Slot.all(s: Slot) -> str {

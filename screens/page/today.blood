@@ -66,10 +66,22 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         match what {
             .Filter(words) => { at.words = words.clone(); at.open = ""; at.skip = "" },
             .Submission(action) => s.submission(at, action, mut d),
-            .Team(action) => s.team.on(at, action, mut d),
+            .Team(action) => {
+                s.team.on(at, action, mut d)
+                let .Some(pending) = s.team.sending.find({ pair => pair.open == at.open }) else { return }
+                if !d.flights.any({ f => f.id == pending.call && f.turn == d.turn }) { return }
+                let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
+                let .Some(box) = answer else { return }
+                let rows = s.queue(at, box, d.now)
+                if rows.find_index({ i => i.what == at.open }) is .Some(n) && n + 1 < rows.len() {
+                    let next = rows[n + 1]
+                    d.after(pending.call, web.to("today", at), TodaySaid.Open(next.what.clone()))
+                }
+            },
             .Refresh => d.touched(["*"]),
             .Review(pile) => at.pile = pile.clone(),
             .Open(key) => {
+                if key != at.open { s.team.review = web.Review.none() }
                 at.open = key.clone()
                 d.focus("today heading")
                 let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
@@ -110,6 +122,10 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         let overview = at.open == "older" || preview
         let rows = s.queue(at, box, v.tongue.now)
         let here = rows.find_index({ i => i.what == at.open })
+        let outside = if here.is_none() && s.team.thread(at) is .Some(id) {
+            let draft = v.kept("reply $id", "")
+            !draft.now.is_empty() || v.sending(draft)
+        } else { false }
         let next = if here is .Some(n) { n + 1 } else { 0u64 }
         let keys: Vec<web.Set> = [.Label(t"Today")]
         if v.open.is_empty() && (!overview || preview) {
@@ -117,8 +133,8 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             if here is .Some(n) && n > 0 { keys.push(.Keys("k", open_waiting(rows[n - 1]))) }
         }
         v.el("section", TODAY, keys) { v =>
-            if !v.narrow || here.is_none() && !overview {
-                v.el("div", QUEUE, [.IsIf("alone", here.is_none() && !overview)]) { v =>
+            if !v.narrow || here.is_none() && !overview && !outside {
+                v.el("div", QUEUE, [.IsIf("alone", here.is_none() && !overview && !outside)]) { v =>
                     if reviewing {
                         v.el("header", ACTIONS, []) { v =>
                             part.button(mut v, t"Older tasks", web.go("/today/older"), sign: .Left, kind: .Bare, alone: true)
@@ -156,6 +172,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             if overview { s.older.show(mut v, old, mine, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
             else if here is .Some(n) {
                 read_waiting(mut v, s, at, rows, n)
+            } else if outside && s.team.thread(at) is .Some(id) {
+                let shuts = web.to("today", TodayAt { open: "", ..at.clone() })
+                part.reading(mut v, at.open, v.tongue.says(t"Mail"), shuts) { v => s.team.read(mut v, at, id, web.go(shuts)) }
             }
         }
     }
@@ -212,7 +231,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) 
     if at.tray == "forms" { archive_filters(mut v, at); return }
     let team = team_tray(at)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"Mine", to: "/today", on: !team, count: .Some(box.unread) }]
-    if v.kind("thread").is_some() { tabs.push(part.Tab { words: t"Team", to: "/today?tray=team", on: team, count: .Some(count) }) }
+    if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Team", to: "/today?tray=team", on: team, count: .Some(count) }) }
     let items: Vec<part.Item> = []
     if team {
         items.push(part.Item { words: t"Waiting", act: web.go("/today?tray=team"), marks: .One, on: at.tray == "team" })
@@ -251,7 +270,8 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
     let title = if i.title.is_empty() { v.tongue.says(label) } else { i.title.clone() }
     part.reading(mut v, i.what, title, shuts) { v =>
         let next = if n + 1 < rows.len() { open_waiting(rows[n + 1]) } else { web.go(if at.pile.is_empty() { shuts.clone() } else { "/today/older" }) }
-        if i.kind == "thread" { s.team.read(mut v, at, i.id, next) }
+        if i.kind == "letter" { s.team.letter(mut v, at, i.id, shuts) }
+        else if i.kind == "thread" { s.team.read(mut v, at, i.id, next) }
         else if i.kind == "reply" && s.team.thread(at) is .Some(id) && s.team.opened.by(id).is_some() {
             s.team.read(mut v, at, id, next)
         }

@@ -1,0 +1,120 @@
+/// A preview is a question, but not one that can be asked anew by the clock.
+/// Only a second press can turn it into a write, with the same id, steps and
+/// the server's word for exactly what was shown.
+namespace web
+
+@derive(std.Json)
+pub struct Review {
+    pub id: str = "",
+    priv step: str = "",
+    priv seen: str = "",
+    priv at: Option<i64> = .None,
+    priv received: i64 = 0,
+    pub answer: str = "",
+    pub sorry: str = "",
+    pub taken: Option<str> = .None,
+}
+
+pub fn Review.none() -> Review { Review {} }
+
+pub fn Review.matches<I: std.Json>(r: Review, name: str, input: I) -> bool {
+    !r.id.is_empty() && r.step == std.json.encode(scope.Step { name: name.clone(), input: std.json.encode(input) })
+}
+pub fn Review.ready(r: Review) -> bool { !r.seen.is_empty() && !r.answer.is_empty() && r.sorry.is_empty() }
+
+/// Keep the entire call apart from ordinary steps. An older program that
+/// knows nothing of previews must never replay one as a write.
+fn checked(call: scope.Call, id: str, turn: u64, says: str) -> Flight {
+    Flight { id: id.clone(), steps: "[]", checked: .Some(call.clone()), turn, back: true, says: std.json.encode(says) }
+}
+
+/// In on, when somebody asks to see what would happen.
+pub fn Data.preview<I: std.Json>(mut d: Data, name: str, input: I) -> Review {
+    let id = d.fresh()
+    let one = scope.Step { name: name.clone(), input: std.json.encode(input) }
+    let call = scope.Call { id: .Some(id), steps: [one.clone()], preview: true }
+    // Only the server id is shared. A delayed preview answer must not
+    // finish the write in the browser.
+    d.flights.push(checked(call, "preview:$id", d.turn, ""))
+    Review { id: "$id", step: std.json.encode(one) }
+}
+
+/// In asks. A reply to a question that has been put away cannot open it again.
+pub fn Data.collect(mut d: Data, mut r: Review) {
+    if r.id.is_empty() || r.ready() || !r.sorry.is_empty() { return }
+    if d.reviewed is .Some(one) && one.id == r.id {
+        r.seen = one.seen.clone()
+        r.at = one.at
+        r.received = one.received
+        r.answer = one.answer.clone()
+        r.sorry = one.sorry.clone()
+        r.taken = one.taken.clone()
+        d.reviewed = .None
+    }
+}
+
+/// In on, only for the preview on the button, and only while nothing has changed.
+/// It cannot be taken back by Ctrl Z. A retry is always the identical call.
+pub fn Data.confirm<I: std.Json>(mut d: Data, mut r: Review, id: str, name: str, input: I, says: Words, subject: str = "") -> bool {
+    if r.id != id || !r.ready() || !r.matches(name, input) { return false }
+    let .Some(uid) = (try scope.Id.parse(id)).ok() else { return false }
+    let one = std.json.decode<scope.Step>(r.step) ?? return false
+    // The browser measures elapsed time. Only Scope tells the time of day.
+    let at = r.at ?? return false
+    let last = at + std.num.max(0, d.now - r.received) + 60_000
+    let until = std.time.format_rfc3339(std.time.Timestamp { ns: last * 1_000_000 })
+    let call = scope.Call { id: .Some(uid), steps: [one], expect: .Some(r.seen.clone()), until: .Some(until) }
+    d.flights.push(Flight { subject: subject.clone(), ..checked(call, id, d.turn, says.key) })
+    r = Review {}
+    true
+}
+
+@derive(std.Json)
+struct Seen { id: str, seen: str, at: str }
+
+fn Data.saw(mut d: Data, id: str, body: [u8], answers: Vec<str>, refusal: str, why: Refused) {
+    if refusal.is_empty() && answers.len() == 1 && (try std.json.decode_bytes<Seen>(body)).ok() is .Some(heard) && heard.id == id && !heard.seen.is_empty() && moment(heard.at) is .Some(stamp) {
+        d.reviewed = .Some(Review { id: id.clone(), seen: heard.seen.clone(), at: .Some(stamp.ms), received: d.now, answer: answers[0].clone() })
+    } else {
+        d.reviewed = .Some(Review { id: id.clone(), taken: if why.code == "taken" { why.field.clone() } else { .None }, sorry: if refusal.is_empty() { AWAY } else { refusal.clone() } })
+    }
+}
+
+/// Asking with an expired deadline cannot start a send. Scope returns the
+/// original answer if it began already, or permanently closes this id.
+pub fn Data.withdraw(mut d: Data, id: str) {
+    let .Some(n) = d.flights.find_index({ f => f.id == id }) else { return }
+    let f = d.flights[n].clone()
+    let .Some(call) = f.checked.clone() else { return }
+    if call.preview || f.withdrawing { return }
+    if !f.out && f.began == 0 && f.tries == 0 {
+        let _ = d.flights.try_remove(n)
+        d.written(f, t"This was not sent.".key, false)
+        return
+    }
+    call.until = .Some("1970-01-01T00:00:00Z")
+    d.flights[n].checked = .Some(call)
+    d.flights[n].withdrawing = true
+    // The original request might still be on the wire. The first
+    // conclusive answer to either request settles this one id.
+    d.flights[n].out = false
+    d.flights[n].wait = 0
+    d.flights[n].after = .None
+    d.flights[n].says = std.json.encode(t"It had gone already.".key)
+}
+
+/// A page can open the next item once a write succeeds, if still here.
+pub fn Data.after<M: std.Json>(mut d: Data, call: str, here: str, what: M) {
+    if d.flights.find_index({ f => f.id == call }) is .Some(n) {
+        d.flights[n].after = .Some(Follow { here: here.clone(), what: std.json.encode(what) })
+    }
+}
+
+/// From another tab only an expired call can be issued. Reconstruct it
+/// from the original step, ignoring any deadline kept in the browser.
+pub fn Data.withdraw_elsewhere(mut d: Data, subject: str, id: str, step: scope.Step) {
+    let uid = scope.Id.parse(id) ?? return
+    if d.flights.any({ f => f.id == id }) { return }
+    let call = scope.Call { id: .Some(uid), steps: [step.clone()], until: .Some("1970-01-01T00:00:00Z") }
+    d.flights.push(Flight { withdrawing: true, subject: subject.clone(), ..checked(call, id, d.turn, t"It had gone already.".key) })
+}
