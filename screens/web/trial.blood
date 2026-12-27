@@ -17,6 +17,8 @@ pub struct Trial {
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
+    /// Calls that the server has done already, so it answers as it did and does nothing more.
+    pub had: Vec<str> = [],
     says_no: str = "", says_code: str = "",
     pub now: f64 = 1_798_372_800_000.0,
     /// How often the keyboard has been given back, or an event told again, since it fell.
@@ -148,7 +150,7 @@ pub fn Trial.settles(mut t: Trial) {
                 t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
                 continue
             }
-            for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } }
+            if !t.had.contains(id) { for one in steps { for c in one.input.changes { if !c.make { t.keeps(c) } } } }
             let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
             t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
         }

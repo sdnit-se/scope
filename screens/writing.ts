@@ -207,6 +207,16 @@ const saves = async () => {
     await page.goto('about:blank'); await page.context().setOffline(false); await page.goto(there); await mine(page).waitFor()
     is('it is there when the page is opened again', await stands(page, ['Price > 900 & more', 'two three four'])); await saved(page)
   })
+  await tells('left at once', async () => {
+    const left = () => page.evaluate(() => Object.entries(localStorage).filter(([name, value]) => name.includes('text note') && value.length > 4).length)
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type(' five'); await page.getByRole('link', { name: 'Today', exact: true }).click(); await page.waitForURL(/today/)
+    await page.waitForFunction(() => !Object.entries(localStorage).some(([name, value]) => name.includes('text note') && value.length > 4)); is('what one leaves at once is saved from another page', await left(), 0)
+    // A tab that is closed in the middle of a word has it when it is opened again, whether or not that had arrived.
+    await page.goto(there); await mine(page).waitFor(); is('and is there', await stands(page, ['Price > 900 & more', 'two three four five']))
+    await mine(page).click(); await keys.press('ControlOrMeta+End'); for (let i = 0; i < 5; i++) await keys.press('Backspace')
+    const closed = await page.context().newPage(); await page.goto('about:blank'); await closed.goto(there); await mine(closed).waitFor(); is('nor is what was taken away there again', await stands(closed, ['Price > 900 & more', 'two three four'])); await saved(closed).catch(() => undefined); await closed.close()
+    await page.goto(there); await mine(page).waitFor(); is('nor later', await stands(page, ['Price > 900 & more', 'two three four']))
+  })
   await tells('in two windows', async () => {
     const other = await page.context().newPage(); await other.goto(there); await mine(other).waitFor()
     await mine(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); is('the other window shows it at once', await stands(other, ['Price > 900 & more', 'two three four!']))

@@ -334,13 +334,12 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
 /// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not, and the key that takes back the last thing leaves
-/// them alone.
-pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64) {
+/// them alone. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
-    let call = "${d.fresh()}"
-    d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", turn: d.turn, own: true, slot })
+    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [change] })}}]", turn: d.turn, own: true, slot })
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
@@ -500,11 +499,12 @@ fn thrown(seed: u64) -> u64 {
 }
 
 /// An id for a new record.
+pub fn Data.fresh(mut d: Data) -> scope.Id { d.dice.throws() }
 @overflow(wrap)
-pub fn Data.fresh(mut d: Data) -> scope.Id {
-    d.dice = Dice { one: d.dice.one + 0x9e37_79b9_7f4a_7c15, two: d.dice.two + 0xd1b5_4a32_d192_ed03 }
-    let (a, b) = (std.text.fmt_hex_u64(thrown(d.dice.one), 16), std.text.fmt_hex_u64(thrown(d.dice.two ^ d.dice.one), 16))
-    scope.Id.parse("${a[..8]}-${a[8..12]}-4${a[13..16]}-a${b[1..4]}-${b[4..16]}") ?? d.fresh()
+fn Dice.throws(mut d: Dice) -> scope.Id {
+    d = Dice { one: d.one + 0x9e37_79b9_7f4a_7c15, two: d.two + 0xd1b5_4a32_d192_ed03 }
+    let (a, b) = (std.text.fmt_hex_u64(thrown(d.one), 16), std.text.fmt_hex_u64(thrown(d.two ^ d.one), 16))
+    scope.Id.parse("${a[..8]}-${a[8..12]}-4${a[13..16]}-a${b[1..4]}-${b[4..16]}") ?? d.throws()
 }
 
 // ── What shows before the server has it ──

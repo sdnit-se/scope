@@ -140,6 +140,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
+    a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     for name in b.kept.keys() { if name.starts_with(UNSAVED) && !(b.kept.lookup(name) ?? "").is_empty() { a.d.unsaved.push(Pair { name: name[UNSAVED.len()..].clone(), value: b.kept.lookup(name) ?? "" }) } }
     for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot { value: b.kept.lookup(name) ?? "", kept: name.clone() }) }
     a.v.css = GROUND
@@ -313,7 +314,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot } => a.d.saves(kind, id, set, from, slot),
+            .Saves { kind, id, set, from, slot, call } => a.d.saves(kind, id, set, from, slot, call),
             .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
@@ -373,7 +374,8 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool) {
 priv fn App.hears_ends(mut a: App) {
     for end in std.mem.take(mut a.d.ends) {
         if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
-            s.heard.push("{\"Saved\":{\"sorry\":${std.json.encode(end.refusal)},\"moved\":${end.code == "moved"}}}")
+            // One that was done long ago is refused by that name.
+            s.heard.push("{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}")
             a.v.slots.insert(end.slot, s)
         }
         let slots: Vec<u64> = []

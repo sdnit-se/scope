@@ -150,6 +150,7 @@ pub struct View {
     pub known: Map<str, u64> = Map.new(),
     pub css: str = "",
     pub turn: u64 = 0,
+    dice: Dice = Dice {},
     /// What parts want done when all is drawn.
     pub wants: Vec<Act> = [],
     /// What is kept and has become something else while this was drawn.
@@ -519,6 +520,28 @@ pub fn View.along<T: std.Json>(mut v: View, name: str, draft: Own<str>, move fir
 /// The state of a part that has an `on`. What it was told since it was drawn last happens now.
 pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept: bool, move first: T) -> Own<T> {
     let own = if kept { v.kept(name, first) } else { v.own(name, first) }
+    v.heard<T, M>(own)
+}
+/// A part that is the same wherever it is asked for by this name, and goes on while it is not drawn, such as a text that is on its way to the server. It lasts as long as the page is open.
+pub fn View.stays<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
+    let own = v.slot(mixed(8, name), "", first)
+    if v.slots.lookup(own.slot) is .Some(s) { v.slots.insert(own.slot, Slot { stays: true, ..s }) }
+    v.heard<T, M>(own)
+}
+/// What that has for itself, if it has been asked for, and whether the page has it: it is drawn now, or was when the page was drawn last.
+pub fn View.stayed<T: std.Json>(v: View, name: str) -> Option<(T, bool)> {
+    let s = v.slots.lookup(mixed(8, name))?
+    .Some(((try std.json.decode<T>(s.value)).ok()?, s.turn + 1 >= v.turn))
+}
+/// The names of what this browser keeps that begin so, but for those with nothing in them.
+pub fn View.all_kept(v: View, begins: str) -> Vec<str> {
+    let out: Vec<str> = []
+    v.slots.for_each({ _id, s => if s.kept.starts_with(begins) && !(s.value is "" | "\"\"") { out.push(s.kept.clone()) } })
+    out
+}
+/// An id for something that a part sends itself, such as a call.
+pub fn View.fresh(mut v: View) -> str { "${v.dice.throws()}" }
+priv fn View.heard<T: On<M> + std.Json, M: std.Json>(mut v: View, move own: Own<T>) -> Own<T> {
     let .Some(slot) = v.slots.lookup(own.slot) else { return own }
     if slot.heard.is_empty() { return own }
     for what in slot.heard { if (try std.json.decode<M>(what)).ok() is .Some(said) { own.now.on(said) } }
