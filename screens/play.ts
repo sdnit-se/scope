@@ -72,6 +72,30 @@ const today = async () => {
   await page.context().close()
 }
 
+const twice = async () => {
+  for (const touch of engine === 'chromium' ? [false, true] : [false]) {
+    const page = await opens('/today', { touch })
+    await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
+      await page.getByText('Look first', { exact: true }).first().click()
+      const done = page.getByRole('button', { name: 'Done', exact: true })
+      await done.waitFor()
+      // Warm the next record so the second Done stands where the first was.
+      await page.keyboard.press('j')
+      await done.waitFor()
+      const next = page.url()
+      await page.keyboard.press('k')
+      await done.waitFor()
+      // Leave both tasks as they were, also if this check fails.
+      await page.route('**/do', (route) => route.request().postData()?.includes('"do":"change"') ? route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } }) : route.continue())
+      const box = (await done.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
+      if (touch) { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y) }
+      else await page.mouse.dblclick(x, y)
+      is('only the first task was finished', page.url() === next)
+    })
+    await page.context().close()
+  }
+}
+
 const desk = async () => {
   const page = await opens('/customers?view=all')
   await tells(page, 'an agent', async () => {
@@ -80,6 +104,11 @@ const desk = async () => {
     await page.goBack()
   })
   await tells(page, 'the filter', async () => {
+    await page.locator('[role=row][tabindex]').first().focus()
+    for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[aria-label^="City:"]:focus')
+    await page.keyboard.press('/')
+    is('slash on a value gives the keyboard to the filter', await page.getByRole('textbox', { name: 'Filter' }).evaluate((field) => field === document.activeElement))
     const all = await page.locator('[role=grid]').first().getAttribute('aria-rowcount')
     await page.getByRole('textbox', { name: 'Filter' }).pressSequentially('energi ume')
     is('the filter leaves those that have both words', (await rows(page)).every((one) => /Energi/.test(one!)) && (await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) !== all)
@@ -642,7 +671,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

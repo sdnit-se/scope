@@ -195,7 +195,8 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
 }
 /** What stands in a field, or which row it is. */
 const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
-addEventListener('pointerdown', () => { down = true }, true)
+let touch = false
+addEventListener('pointerdown', (event) => { down = true; touch = event.pointerType === 'touch' }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 let over: Element | null = null, rests: ReturnType<typeof setTimeout> | undefined
 addEventListener('pointermove', (event) => {
@@ -206,10 +207,24 @@ addEventListener('pointermove', (event) => {
   over = row; clearTimeout(rests)
   if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
 }, { capture: true, passive: true })
+// The first press may have replaced what was under the pointer. Browsers
+// start counting clicks at one again on a new element, as do two taps.
+let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
 root.addEventListener('click', (event) => {
+  const target = event.target as Element
+  const link = target.closest<HTMLAnchorElement>('a[href]'), press = near(target, 'press')
+  const row = target.closest('[data-key]')
+  const on = row && press?.contains(row) ? row : press ?? link ?? target
+  const last = lastPress
+  // Keyboard activation has no click count or pointer position.
+  lastPress = event.detail ? { on, x: event.clientX, y: event.clientY, at: event.timeStamp, touch } : undefined
+  if (lastPress && last && last.touch === touch && last.on !== on &&
+      (event.detail > 1 || event.timeStamp - last.at < 450 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= (touch ? 18 : 5))) {
+    event.preventDefault()
+    return
+  }
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
-  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
@@ -263,7 +278,7 @@ document.addEventListener('keydown', (event) => {
   const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
   const letter = character && near(event.target, 'keys', key) !== event.target
   // A value that can be written in takes the first letter before a shortcut around it.
-  if (letter && key !== 'Space' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
   if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
