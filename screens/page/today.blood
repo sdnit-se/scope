@@ -218,7 +218,7 @@ fn fits_today(i: scope.inbox.Item, at: TodayAt) -> bool {
     let tray = if i.dismissed { "dismissed" } else if i.until.is_some() { "later" } else { "" }
     if at.tray != tray || !at.only.is_empty() && i.kind != at.only { return false }
     if at.words.is_empty() { return true }
-    let text = "${i.title} ${i.about} ${i.state} ${i.email ?? ""}".lower()
+    let text = "${i.title} ${i.about} ${i.state} ${i.email ?? ""} ${i.written ?? ""}".lower()
     at.words.lower().split(" ").all({ word => text.contains(word) })
 }
 
@@ -280,7 +280,7 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
         let kind = if i.kind == "click" { "note" } else { i.kind.clone() }
         if !today_fields(kind).is_empty() && v.kind(kind).is_some() {
             part.stands(mut v, s.detail.state(), s.detail.len(), t"This record is no longer available.")
-            if s.detail.by(i.id) is .Some(r) { detail_of(mut v, kind, r) }
+            if s.detail.by(i.id) is .Some(r) { detail_of(mut v, kind, r, about) }
         }
         let next = if n + 1 < rows.len() { open_waiting(rows[n + 1]) } else { web.go(if at.pile.is_empty() { shuts.clone() } else { "/today/older" }) }
         v.el("div", ACTIONS, []) { v =>
@@ -359,11 +359,15 @@ fn choose_applicant(mut v: web.View, r: web.Record) {
     }
 }
 
-fn detail_of(mut v: web.View, kind: str, r: web.Record) {
+fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
     if kind == "submission" { visitor_words(mut v, r) }
     if kind == "application" && r.field("person") == "null" { choose_applicant(mut v, r) }
     for name in today_fields(kind) {
-        if name == "name" && (r.field("person") == "null" || r.field("name").contains(" · ") || r.field("name").contains("<")) || name == "about" || name == "company" && kind == "deal" || name == "said" || kind == "submission" && name == "form" { continue }
+        // Without a person the heading is the name, up to its first point. One from the website with an address in it is told in parts.
+        if name == "name" && (r.field("name").contains("<") || r.field("person") == "null" && !r.field("name").contains(" · ")) { continue }
+        if name == "about" || name == "company" && kind == "deal" || name == "said" { continue }
+        // The heading says the form, unless what the visitor wrote stands there.
+        if name == "form" && kind == "submission" && (try std.json.decode<web.Link>(r.field("form"))).ok() is .Some(form) && heading.contains(form.name ?? "") { continue }
         let raw = r.field(name)
         if name == "body" {
             if (try std.json.decode<str>(raw)).ok() is .Some(body) { v.el("p", part.PROSE, []) { v => v.text(body) } }

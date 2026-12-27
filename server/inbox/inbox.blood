@@ -72,6 +72,8 @@ pub struct Item {
     @std.Json(omit_empty) pub text: Option<str> = .None,
     /// The address to find this applicant by.
     @std.Json(omit_empty) pub email: Option<str> = .None,
+    /// The name as it was written, where the title is another: the application's own, or that of the form. It can be found by that too.
+    @std.Json(omit_empty) pub written: Option<str> = .None,
     /// Mark this task in the same call as the review, using its own facts for dismissal.
     @std.Json(omit_empty) pub along: Option<Along> = .None,
 }
@@ -318,7 +320,8 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records } fails { scope.Re
             }
             if !written.email.is_empty() { email = .Some(written.email.clone()) }
         }
-        items.push(Item { title, about, email, state, late: a.is_over(one.due), ..of("application", one)? })
+        let own = if together { one.title.clone() } else { .None }
+        items.push(Item { title, about, email, written: own, state, late: a.is_over(one.due), ..of("application", one)? })
     }
     items.append_move(conversations(mut a)?)
     items.append_move(kept_back(mut a)?)
@@ -488,7 +491,7 @@ priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { 
         let (title, about) = if a.together { form_words(one.sender, named(one.form), one.source, one.message) }
             else { ((one.sender ?? one.source).clone(), if named(one.form).is_empty() { one.source.clone() } else { named(one.form) }) }
         items.push(Item {
-            about,
+            about, written: if a.together { .Some(named(one.form)) } else { .None },
             state: a.worded("submission", "state", .Some(one.state.clone())), at: .Some(one.received.clone()),
             due: due.clone(), late: one.state != "open" || a.is_over(due), facts: "${one.state} ${due ?? ""} $done",
             ..item("submission", one.id, .Some(title))?
