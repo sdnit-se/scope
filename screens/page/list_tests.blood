@@ -445,3 +445,27 @@ test "the exact time on a dashboard stays on the server and is removable beside 
     p.press("Starts: before now")
     assert p.address() == "/deal?view=all"
 }
+
+test "a saved list keeps this month while its two calendar dates follow the clock" {
+    let tests = r#"[{"field":"closes","from":"month","before":"month+1m"}]"#
+    let url = "/deal?view=all&only=${web.encoded(tests)}"
+    let p = a_list(url)
+    p.press("Closes: This month")
+    assert p.holds("From") == "2026-12-01" && p.holds("Until") == "2026-12-31"
+    p.leaves_("From", "")
+    p.leaves_("Until", "")
+    assert p.address() == url
+    p.happens(web.Happened { what: "shut" })
+    p.press("Keep this list")
+    p.types("Keep this list", "Closing soon")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("Closing soon") && sent.contains("\"from\":\"month\",\"before\":\"month+1m\"") })
+    p.waits(10 * 86_400_000)
+    p.happens(web.Happened { what: "go", text: url.clone() })
+    p.settles()
+    p.press("Closes: This month")
+    assert p.holds("From") == "2027-01-01" && p.holds("Until") == "2027-01-31"
+    p.leaves_("From", "2027-01-10")
+    assert p.address().contains("2027-01-10") && p.address().contains("month%2B1m") && p.shows("31 Jan")
+}

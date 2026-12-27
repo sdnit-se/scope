@@ -100,7 +100,7 @@ pub fn each_of(tests: Vec<scope.Where>) -> Vec<scope.Where> {
 
 /// The list edits whole calendar days. Leave expressions involving hours or “now”
 /// to the server so that a task due earlier today still counts as overdue.
-fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
+pub fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
     let month = std.time.Date { day: std.time.Day(1), ..today }
     let quarter = std.time.add_months(month, -((today.month.to_i64() - 1) % 3))
     let year = std.time.add_months(month, 1 - today.month.to_i64())
@@ -120,14 +120,14 @@ fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
 }
 
 /// One chip for the intersection, including a partial first or last month.
-fn add_group(mut tests: Vec<scope.Where>, group: scope.Where) {
+fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, today: std.time.Date) {
     if group.from is .Some(start) && group.before is .Some(end) {
         let low = web.day(start.as_str() ?? "") ?? return
         let high = web.day(end.as_str() ?? "") ?? return
         tests.retain({ one => {
             if one.field != group.field || std.json.encode(one) != std.json.encode(scope.Where { field: one.field.clone(), from: one.from.clone(), before: one.before.clone(), to: one.to.clone() }) { return true }
-            let a = if one.from is .Some(val) { web.day(val.as_str() ?? "") ?? return true } else { low }
-            let b = if one.before is .Some(val) { web.day(val.as_str() ?? "") ?? return true } else if one.to is .Some(val) { after(web.day(val.as_str() ?? "") ?? return true, 1) } else { high }
+            let a = if one.from is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else { low }
+            let b = if one.before is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else if one.to is .Some(val) { after(boundary(val.as_str() ?? "", today) ?? return true, 1) } else { high }
             if std.time.days_from_civil(a) > std.time.days_from_civil(low) { low = a }
             if std.time.days_from_civil(b) < std.time.days_from_civil(high) { high = b }
             false
@@ -136,26 +136,11 @@ fn add_group(mut tests: Vec<scope.Where>, group: scope.Where) {
     } else { tests.push(group.clone()) }
 }
 
-/// Take the period along as dates. A list can then show and edit both ends independently.
-fn calendar_end(value: Option<std.json.Value>, today: std.time.Date) -> Option<std.json.Value> {
-    if value is .Some(end) && end.as_str() is .Some(text) && boundary(text, today) is .Some(day) { return .Some(.Str { value: iso(day) }) }
-    value.clone()
-}
-fn dated_test(one: scope.Where, today: std.time.Date) -> scope.Where {
-    let next = one.clone()
-    next.from = calendar_end(one.from, today)
-    next.before = calendar_end(one.before, today)
-    next.to = calendar_end(one.to, today)
-    if one.all is .Some(tests) { next.all = .Some([dated_test(w, today) for w in tests]) }
-    if one.any is .Some(tests) { next.any = .Some([dated_test(w, today) for w in tests]) }
-    if one.none is .Some(tests) { next.none = .Some([dated_test(w, today) for w in tests]) }
-    next
-}
 fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str, by: web.Tongue = web.Tongue {}) -> web.Act {
     if ask.trashed { return web.Act {} }
-    let tests = if ask.fits is .Some(original) { each_of([dated_test(original, by.today())]) } else { [] }
-    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}) }
-    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}) }
+    let tests = if ask.fits is .Some(original) { each_of([original.clone()]) } else { [] }
+    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}, by.today()) }
+    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}, by.today()) }
     if (ask.sum is .None || ask.sum == .Some([])) && ask.figures is .Some(all) && !all.is_empty() {
         let one = all[0]
         // A distinct value may belong to many records. No list represents that number.
