@@ -673,6 +673,25 @@ test "a note awaiting its receipt and the next reply both survive refusal and re
     assert again.holds("Write a reply") == both
 }
 
+test "a held answer warns about a new letter before anyone edits it" {
+    let p = team_trial()
+    let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_name\":\"Kim\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}"
+    p.becomes("message", "[$first]")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.press("Send again")
+    assert !p.shows("Kim wrote again while you were writing.")
+    let second = first.replace("$C", "$B").replace("09:00", "10:30")
+    p.becomes("message", "[$second,$first]")
+    assert p.shows("Kim wrote again while you were writing.") && p.holds("Write a reply") == "Sunday at noon"
+    p.waits(450)
+    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
+    assert call.preview && answer.also == ["dee@example.test"] && !p.sent.any({ q => q.contains("\"expect\":") })
+}
+
 test "Reply all follows the latest people and an incoming message invalidates a review" {
     let p = team_trial()
     let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_name\":\"Kim\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}"
