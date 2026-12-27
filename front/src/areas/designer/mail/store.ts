@@ -42,7 +42,7 @@ const watched = <Body>(ask: () => Promise<{ body: Body; rests: string[] }>, show
 /** A mail or a design as a window opens it. */
 export type Opened = { doc: Doc; trashed: boolean; revision: number; state: State; ground: Ground | null; followers: Follower[] };
 
-export type State = 'draft' | 'scheduled' | 'going' | 'sent' | 'stopped';
+export type State = 'draft' | 'scheduled' | 'going' | 'sent' | 'unsure' | 'stopped';
 
 async function opened(kind: Kind, id: Id): Promise<{ body: Opened; rests: string[] }> {
   const steps: Step[] = [{ do: 'draft.open', with: { kind: KIND[kind], id } }];
@@ -326,7 +326,7 @@ export const lists = (): Promise<Outcome<List[]>> =>
     })(),
   );
 
-const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'delivered', 'bounced', 'complained', 'left'] as const;
+const SENT = ['name', 'subject', 'sender', 'sender_name', 'list_name', 'people', 'goes_at', 'state', 'gone', 'leaving', 'unsure', 'unsent', 'delivered', 'bounced', 'complained', 'left'] as const;
 
 export type Sent = Row<'mailing', (typeof SENT)[number]>;
 

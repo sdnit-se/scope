@@ -74,7 +74,7 @@
       const last = answer.body;
       const before = send;
 
-      send = last && !(last.state === 'stopped' && last.gone === 0) ? last : null;
+      send = last && !(last.state === 'stopped' && last.gone === 0 && !last.leaving && !last.unsure) ? last : null;
 
       if (send && send.id !== before?.id) now = {};
 
@@ -169,6 +169,7 @@
       scheduled: { icon: 'clock', title: t('The email goes {when}', { when: due(new Date(send.goes_at ?? '')) }), lead: t('To about {who} in {list}, from {sender}. Consent is checked again then, so it can be a few fewer.', { who: to, list, sender }), note: t('The email is locked while it waits. If you stop the send it becomes a draft again, and you can change it.') },
       going: { icon: 'send', title: t('The email is on its way'), lead: t('It goes to {who} in {list}. It usually takes a few minutes.', { who: to, list }), note: t('Those who have already got the email are not affected.') },
       sent: { icon: 'circle-check', title: t('The email is sent'), lead: t('{who} in {list} got it.', { who: reached, list }), note: '' },
+      unsure: { icon: 'alert-triangle', title: t('Delivery uncertain'), lead: t('{who} in {list} got it.', { who: reached, list }), note: '' },
       stopped: { icon: 'x', title: t('The send was stopped'), lead: t('{who} got the email before it was stopped.', { who: reached }), note: '' },
     };
 
@@ -243,6 +244,9 @@
       <span class="mark {status}"><Icon name={says.icon} /></span>
       <h2>{says.title}</h2>
       <p class="lead-line">{says.lead}</p>
+      {#if send.leaving}<p class="lead-line">{t('{count} copies are already on their way.', { count: send.leaving })}</p>{/if}
+      {#if send.unsure}<Notice icon="alert-triangle">{t('{count} copies may have gone. Check before sending again.', { count: send.unsure })}</Notice>{/if}
+      {#if send.unsent}<p class="lead-line">{t('{count} copies did not go.', { count: send.unsent })}</p>{/if}
       {#if status === 'going'}
         <progress max={send.people} value={send.gone}></progress>
         <p class="hint">{t('{gone} of {count} have gone', { gone: (send.gone ?? 0).toLocaleString(LOCALE), count: send.people ?? 0 })}</p>
