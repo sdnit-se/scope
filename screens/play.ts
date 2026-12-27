@@ -211,6 +211,51 @@ const twice = async () => {
   }
 }
 
+const conversations = async () => {
+  const mine = await colleague(browser, { width: 390 }), page = seen(await mine.newPage())
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
+  const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const tried: string[] = []
+  await page.route('**/do', async (route) => {
+    const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
+    if (steps.some((one) => one.do === 'reply.settle')) {
+      tried.push(route.request().postData()!)
+      return route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } })
+    }
+    if (steps.some((one) => one.with.kind === 'message')) await atOnce.promise
+    const answer = await route.fetch().catch(() => undefined); if (!answer) return
+    const said = await answer.json()
+    steps.forEach((one, i) => {
+      if (one.with.kind === 'thread') said.answers[i].rows = [thread]
+      if (one.with.kind === 'reply') said.answers[i].rows = [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
+    })
+    await route.fulfill({ status: answer.status(), json: said }).catch(() => {})
+  })
+  const kim = page.getByRole('button', { name: 'Kim, Check before replying' })
+  await page.goto(at + '/today?tray=team')
+  await tells(page, 'a slow conversation on a phone', async () => {
+    await kim.click()
+    await page.locator('.panel').waitFor()
+    is('a conversation opens with a heading and a way out while fetching', await page.locator('.panel h2:focus').count() && await page.locator('.panel').getByRole('button', { name: 'Close' }).count())
+    await page.keyboard.press('Escape')
+    await page.locator('.panel').waitFor({ state: 'hidden' })
+  })
+  atOnce.resolve()
+  await tells(page, 'a double click on It arrived', async () => {
+    if (!await page.locator('.panel').count()) await kim.press('Enter')
+    const arrived = page.getByRole('button', { name: 'It arrived', exact: true })
+    await arrived.dblclick()
+    is('a double click has settled nothing', tried.length === 0)
+    // Two presses on the same trigger may close the question again.
+    if (!await page.getByRole('button', { name: 'Confirm it arrived' }).count()) await arrived.press('Enter')
+    await page.getByRole('button', { name: 'Confirm it arrived' }).click()
+    await page.getByText('Only trying it.').first().waitFor()
+    is('a separate confirmation settles it once', tried.length === 1)
+  })
+  await close(mine)
+}
+
 const desk = async () => {
   const page = await opens('/customers?view=all')
   await tells(page, 'an agent', async () => {
@@ -688,7 +733,7 @@ const board = async () => {
   const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
   await tells(page, 'a board', async () => {
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
-    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()) === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
     await reads(page, 'a board')
     const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
     const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!
@@ -1164,6 +1209,7 @@ const named = Object.entries({
   clocks,
   today,
   twice,
+  conversations,
   desk,
   lists,
   line,

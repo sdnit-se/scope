@@ -3,13 +3,23 @@ namespace page
 @derive(std.Json)
 pub struct FiguresAt { pub open: str = "", pub tab: str = "", pub period: str = "" }
 @derive(std.Json)
-pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none() }
+pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none(), mine: web.Asked<Favourite> = web.Asked.none() }
+@derive(std.Json, web.Row)
+struct Favourite { id: scope.Id, target: Option<web.Link> = .None }
+fn Figures.favourite(s: Figures, id: str) -> Option<scope.Id> {
+    for i in 0..s.mine.len() {
+        let one = s.mine.row(i)
+        if one.target is .Some(target) && "${target.id}" == id { return .Some(one.id) }
+    }
+    .None
+}
 @derive(std.Json)
 pub enum FiguresSaid {
+    Copy { id: str, name: str }, Favourite { id: str, remove: Option<scope.Id> }, Icon { id: str, name: str },
     Make { name: str }, Trash { id: str }, Rename { id: str, name: str },
     AddTab { name: str }, TabTitle { name: str }, RemoveTab, MoveTab { id: str, before: str },
     Chart { id: str, question: part.Question, saw: std.json.Value },
-    Add { what: str, title: str, kind: str }, Duplicate { id: str }, Remove { id: str },
+    Block { id: str, settings: OtherBlock }, Duplicate { id: str }, Remove { id: str },
     Move { id: str, drop: str }, Widen { id: str, columns: str },
     Set { id: str, name: str, value: std.json.Value },
 }
@@ -35,6 +45,9 @@ fn fresh_tab(id: scope.Id, name: str) -> Piece {
 impl web.Page<FiguresAt, FiguresSaid> for Figures {
     fn asks(mut s: Self, at: FiguresAt, mut d: web.Data) {
         d.find(mut s.pages, scope.Find { kind: "dashboard", order: .Some(["-made_at"]), limit: .Some(2_000) })
+        if d.member is .Some(me) && d.kind("entry").is_some() {
+            d.find(mut s.mine, scope.Find { kind: "entry", fits: .Some(web.is("member", me)), limit: .Some(2000) })
+        }
         if s.pages.len() == 0 || !at.open.is_empty() && !at.tab.is_empty() { return }
         let next = at.clone()
         if next.open.is_empty() { next.open = s.pages.key(0) }
@@ -54,6 +67,23 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
             return
         }
         let .Some(here) = s.which(at) else { return }
+        if what is .Copy { id, name } && id == at.open && may.contains("make") && !name.trim().is_empty() {
+            let copy = d.fresh()
+            d.change([web.make("dashboard", copy, [web.put("name", name.trim()), web.put("layout", here.layout)])], t"Dashboard created.")
+            at.open = "$copy"
+            return
+        }
+        if what is .Favourite { id, remove } && id == at.open && s.mine.state() is .Here && s.favourite(id) == remove {
+            let .Some(me) = d.member else { return }
+            let .Some(k) = d.kind("entry") else { return }
+            if remove is .Some(entry) && k.may.contains("trash") {
+                d.change([web.trash("entry", entry)], t"Removed from favorites.")
+            } else if remove.is_none() && k.may.contains("make") {
+                let target = web.Link { id: here.id, name: here.name.clone(), kind: .Some("dashboard") }
+                d.change([web.make("entry", d.fresh(), [web.put_link("target", target), web.put("member", me)])], t"Added to favorites.")
+            }
+            return
+        }
         if what is .Trash { id } && id == at.open && may.contains("trash") {
             d.change([web.trash("dashboard", here.id)], t"Moved to the trash.")
             at.open = ""
@@ -75,6 +105,10 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
         } else {
             let .Some(i) = l.tab(at.tab) else { return }
             match what {
+                .Icon { id, name } => {
+                    if l.tabs[i].id != id { return }
+                    if name.is_empty() { let _ = l.tabs[i].whole.remove("icon") } else { l.tabs[i].set("icon", name) }
+                },
                 .TabTitle(name) => { if name.trim().is_empty() { return }; l.tabs[i].set("title", name.trim()) },
                 .RemoveTab => {
                     let id = l.tabs[i].id.clone()
@@ -98,7 +132,7 @@ fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> b
     let repack = true
     match change {
         .Chart { id, question, .. } => {
-            if question.title.trim().is_empty() || question.looks != .Number && question.ask.by.is_none() { return false }
+            if !question.valid_scale() || question.title.trim().is_empty() || question.looks != .Number && question.ask.by.is_none() { return false }
             let at = if id.is_empty() {
                 let p = fresh_piece(d.fresh(), question.title)
                 p.set("type", "chart")
@@ -115,18 +149,18 @@ fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> b
                 if value is .Null { let _ = blocks[at].whole.remove(name) } else { blocks[at].set(name, value) }
             } })
         },
-        .Add { what, title, kind } => {
-            if !(what is "chart" | "table" | "text" | "web") { return false }
-            let p = fresh_piece(d.fresh(), title)
-            p.set("type", what)
-            if what == "chart" {
-                p.set("ask", scope.Total { kind: kind.clone() })
-                p.set("looks", "number")
-                p.at.columns = 4
-                p.at.rows = 3
+        .Block { id, settings } => {
+            if settings.missing().is_some() { return false }
+            if id.is_empty() {
+                let p = fresh_piece(d.fresh(), settings.title)
+                p.other_fields(settings)
+                if settings.what == "text" { p.at.columns = 12; p.at.rows = 2 }
+                blocks.push(p)
+            } else {
+                repack = false
+                let .Some(j) = blocks.find_index({ p => p.id == id && p.text("type") == settings.what }) else { return false }
+                blocks[j].other_fields(settings)
             }
-            if what == "table" { p.set("view", kind) }
-            blocks.push(p)
         },
         .Duplicate(id) => {
             let .Some(j) = blocks.find_index({ p => p.id == id }) else { return false }
