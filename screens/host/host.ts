@@ -303,7 +303,8 @@ for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventList
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
 document.addEventListener('paste', (event) => {
-  if (event.clipboardData?.files.length && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
+  // A program such as Excel puts a picture of the words beside them. Whoever writes in a field wants the words.
+  if (event.clipboardData?.files.length && !(in_field(event) && event.clipboardData.getData('text/plain')) && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return

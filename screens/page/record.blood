@@ -70,7 +70,8 @@ const FIRST: u64 = 40
 
 pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
-    if s.of != open { s.of = open.clone(); s.many = FIRST }
+    // Another record begins with nothing of the one before: what is confidential there, or lies on its notes, is never seen here.
+    if s.of != "$kind $open" { s = Open { of: "$kind $open", many: FIRST } }
     d.find(mut s.whole, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
     if s.whole.at(open).is_none() && s.whole.state() is .Here { d.find(mut s.gone, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)), trashed: true }) }
     d.asks(mut s.told, "timeline", scope.activity.Timeline { record: id })
@@ -82,7 +83,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     if d.kind("file").is_some() {
         d.find(mut s.files, scope.Find { kind: "file", order: .Some(["-made_at"]), limit: .Some(500), fits: .Some(web.is("on", id)) })
         let notes: Vec<std.json.Value> = [.Str { value: s.notes.key(i) } for i in 0..s.notes.len()]
-        if !notes.is_empty() { d.find(mut s.enclosed, scope.Find { kind: "file", order: .Some(["made_at"]), limit: .Some(500), fits: .Some(scope.Where { field: .Some("on"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(notes))).ok() ?? .Null) }) }) }
+        if notes.is_empty() { s.enclosed = web.Asked.none() } else { d.find(mut s.enclosed, scope.Find { kind: "file", order: .Some(["made_at"]), limit: .Some(500), fits: .Some(scope.Where { field: .Some("on"), equals: .Some((try std.json.decode<std.json.Value>(std.json.encode(notes))).ok() ?? .Null) }) }) }
     }
     if kind is "application" | "person" && d.kind("sealed").is_some() { d.asks(mut s.sealed, "sealed.read", scope.recruitment.ReadSealed { about: id }) }
     if kind == "application" && d.kind("hold").is_some() { d.find(mut s.holds, scope.Find { kind: "hold", limit: .Some(20), fits: .Some(web.is("held", id)) }) }

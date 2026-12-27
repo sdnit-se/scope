@@ -27,7 +27,8 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
         a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
-    if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
+    for one in has { if one.0 == "nine" { kinds[8] = kinds[8].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
+    if has.any({ one => one.0 == "sealed" }) { kinds.push(a_kind("application", "Applications", "Application", [field("name", "Name", "text")])); kinds.push(a_kind("sealed", "Confidential notes", "Confidential note", [field("written", "First written", "time")], "written")) }
     if has.any({ one => one.0 == "only seen" }) { kinds[0] = kinds[0].replace("\"may\":[\"see\",\"make\",\"change\",\"trash\"]", "\"may\":[\"see\"]") }
     let rows: Vec<(str, str)> = [("company", companies()), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"long\":12}]")]
     for one in has { rows.push((one.0.clone(), one.1.clone())) }
@@ -200,4 +201,34 @@ test "confidential notes stand apart for those who may read them, and are not as
 test "whoever may only see a record is offered nothing that the server would refuse" {
     let p = a_record("/customers/$B?full=yes&view=all", all_told(), [("only seen", ""), ("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":null,\"phone\":null,\"email\":null}]")])
     assert p.shows("Nora Nykund") && !p.shows("Nothing is planned") && !p.shows("Set a date") && p.holds("Write a note") == "there is no Write a note"
+}
+
+test "nothing of one record stands on the next: no confidential note, and no file of its notes" {
+    let p = a_record("/application/$A?full=yes", nothing_told(), [("application", "[{\"id\":\"$A\",\"name\":\"Nora Nykund\"}]"), ("sealed", "[]")])
+    assert p.shows("Asked for a quiet room")
+    // Applications and boats share a page, and so its state.
+    p.happens(web.Happened { what: "go", text: "/boat/$A?full=yes" })
+    assert !p.shows("Asked for a quiet room")
+    p.settles()
+    assert p.shows("Saltkråkan") && !p.shows("Confidential") && !p.shows("Asked for a quiet room")
+    let files = "[{\"id\":\"$C\",\"name\":\"Network.pdf\",\"type\":\"application/pdf\",\"size\":21,\"on\":{\"id\":\"$N1\",\"name\":\"x\"},\"made_at\":\"2026-12-24T10:00:00Z\",\"picture\":null}]"
+    let q = a_record("/customers/$B?full=yes&view=all&told=files", all_told(), [("file", files), ("note", "[{\"id\":\"$N1\",\"title\":\"Went\",\"body\":\"Went\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":null,\"made_by\":null}]")])
+    assert q.shows("Network.pdf")
+    q.has.insert("file", "[]")
+    q.has.insert("note", "[]")
+    q.press("The next one")
+    q.settles()
+    assert q.address().starts_with("/customers/$A") && !q.shows("Network.pdf")
+}
+
+test "a note is written from a row whatever part of a record was open" {
+    let p = much("?view=all&side=details")
+    p.press("Write a note")
+    assert !p.address().contains("side=") && p.has("write")
+}
+
+test "every field that the company has laid out is there, however many they are" {
+    let nine: Vec<str> = [field("f$i", "Field $i", "text") for i in 0..9]
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(nine, ",")), ("page", "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"groups\":[{\"fields\":[${std.text.join(["\"f$i\"" for i in 0..9], ",")}]}]}]}]}}]")])
+    assert p.shows("Field 0") && p.shows("Field 8")
 }

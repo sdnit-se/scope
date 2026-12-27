@@ -378,6 +378,13 @@ const whole = async () => {
     await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
     await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
   })
+  await tells(page, 'cells out of a sheet', async () => {
+    // They come as words with a picture of them beside, and the words are what is meant.
+    const text = page.getByRole('textbox', { name: 'Write a note' }), sent: string[] = []
+    page.on('request', (one) => { if (one.postData()?.includes('"file"')) sent.push(one.postData()!) }); await text.focus()
+    const left = await text.evaluate((it) => { const data = new DataTransfer(); data.setData('text/plain', 'Umeå\t12'); data.items.add(new File(['x'], 'image.png', { type: 'image/png' })); return it.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })) })
+    await page.waitForTimeout(150); is('cells that are pasted in a text are its words, and no file', left && !sent.some((one) => one.includes('image.png')))
+  })
   await tells(page, 'what has happened', async () => {
     await page.getByRole('navigation', { name: 'Show' }).getByRole('link', { name: /^Changes/ }).tap(); is('one sort of thing has an address', page.url().includes('told=changes'))
     const line = page.locator('.quiet-line[role=button]').first(); await line.focus(); await page.keyboard.press('Enter')
