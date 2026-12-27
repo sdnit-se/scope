@@ -59,7 +59,7 @@ Most pages are a list. One of any kind is there without a line of ours: `/deal`,
 
 A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
 
-    s.list.asks(at, lay, mut d, { r => which_heading(r) })
+    s.list.asks(at, lay, mut d)
     s.list.draws(at, lay, mut v) { v, r, key => a_column_of_mine(mut v, r, key) }
 
 A record of any kind is `page/record.blood`, beside its list and with `full=yes` by itself. Under its name stands what says what it is, then the next step, a place to write, and all that has happened. At its side stands whatever leads to it from another kind, as the server's fields say it: a field `links` that reads `person.company`, or `about.item about.target` when a third record joins the two. In what order, and which fields first, comes from how the company has laid out the page of that kind. `part.address_of(kind, id)` is where it stands by itself. A page that opens records has an `Open` in its state and `One { said: OpenSaid }` among what is said in it, and gives a `Way` for where its presses lead:
@@ -85,6 +85,8 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
+
+**A list is a board** with `looks=board` in its address, in a saved view, or with `Tab { looks: "board", .. }` for one that begins as one. It is by what the list is grouped by, or by the kind's `stage` or `state`. What the tab's test leaves out, such as won and lost, stands as closed lanes at the side. A card shows the name, the first column that says more, a sum or a day, and the owner. Where the kind has a `place` that can be set, cards keep the places that they are put in.
 
 ## A test
 
