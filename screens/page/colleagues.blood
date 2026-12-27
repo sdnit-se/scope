@@ -52,14 +52,14 @@ fn Staff.here_last(s: Staff, member: str) -> str {
 
 fn staff_lay(s: Staff, at: ListAt) -> Lay {
     if at.kind == "roles" {
-        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], extra: [part.Column { key: "words", words: t"Name", px: 160, leads: true, spot: .Name }, part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
+        return Lay { page: "roles", kind: "role", own: true, usual: ["words", "held"], with: ["name"], fills: ["held"], extra: [part.Column { key: "words", words: t"Name", px: 160, leads: true, spot: .Name }, part.Column { key: "held", words: t"Who has it", px: 200, sorts: false, still: true, grows: true, spot: .Below }], stamp: "${s.holds.stamp()}",
             tabs: [Tab { key: "all", words: t"Roles", fits: .Some(scope.Where { field: .Some("program"), equals: .Some(.Bool { value: false }) }) }], makes: .Some(part.Item { words: t"New role", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: access(.Role { name: web.TYPED }) } }) }
     }
     let invites = part.Item { words: t"Invite", act: web.go("/colleagues/new"), sign: .New }
     let tabs: Vec<Tab> = [Tab { key: "here", words: t"Colleagues", fits: .Some(empty_field("left_at", true)) }, Tab { key: "left", words: t"Have left", fits: .Some(empty_field("left_at", false)), columns: ["name", "email", "left_at"] }]
-    if s.sees { tabs.push(Tab { key: "invited", words: t"Invited", fits: .Some(empty_field("came", true)), columns: ["email", "asked", "ends_at", "again"] }) }
+    if s.sees { tabs.push(Tab { key: "invited", kind: "invitation", words: t"Invited", fits: .Some(empty_field("came", true)), columns: ["email", "asked", "ends_at", "again"] }) }
     if at.view == "invited" {
-        return Lay { page: "colleagues", kind: "invitation", own: true, tabs, with: ["role"], extra: [part.Column { key: "asked", words: t"Role", px: 130, sorts: false, still: true, spot: .Below }, part.Column { key: "again", words: t"Invitation", px: 170, sorts: false, still: true }], makes: .Some(invites) }
+        return Lay { page: "colleagues", kind: "invitation", own: true, tabs, with: ["role"], fills: ["asked", "again"], extra: [part.Column { key: "asked", words: t"Role", px: 130, sorts: false, still: true, spot: .Below }, part.Column { key: "again", words: t"Invitation", px: 170, sorts: false, still: true }], makes: .Some(invites) }
     }
     let (extra, usual, stands, heads): (Vec<part.Column>, Vec<str>, Map<str, Stand>, Vec<Head>) = ([], ["name"], Map.new(), [])
     if s.sees {
@@ -77,7 +77,7 @@ fn staff_lay(s: Staff, at: ListAt) -> Lay {
     }
     usual.push("title")
     if s.sees_ways { extra.push(part.Column { key: "used", words: t"Last here", px: 100, sorts: false, still: true, spot: .Corner }); usual.push("used") } else { usual.push("email") }
-    Lay { page: "colleagues", kind: "member", own: true, usual, extra, heads, stands, tabs, stamp: "${s.holds.stamp()} ${s.list.rows.stamp()}", makes: if s.sees { .Some(invites) } else { .None } }
+    Lay { page: "colleagues", kind: "member", own: true, usual, extra, fills: ["role", "used"], heads, stands, tabs, stamp: "${s.holds.stamp()} ${s.list.rows.stamp()}", makes: if s.sees { .Some(invites) } else { .None } }
 }
 
 impl web.Page<ListAt, ListSaid> for Staff {
@@ -90,7 +90,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
         }
         if at.kind != "roles" && s.sees_ways { d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) }) }
         let lay = staff_lay(s, at)
-        s.list.asks(at, lay, mut d)
+        s.list.asks(at, lay.clone(), mut d)
         // Who waits is known once the rows are there.
         let after = staff_lay(s, at)
         if after.stamp != lay.stamp { s.list.asks(at, after, mut d) }
@@ -106,7 +106,7 @@ impl web.Page<ListAt, ListSaid> for Staff {
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = staff_lay(s, at)
         part.beside(mut v) { v =>
-            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay, mut v) { v, r, key => staff_cell(mut v, s, r, key) } }
+            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay.clone(), mut v) { v, r, key => staff_cell(mut v, s, r, key) } }
             if at.open == "new" { invites(mut v, s, lay.to(ListAt { open: "", ..at.clone() })) } else if !at.open.is_empty() { staffed(mut v, s, at, lay) }
         }
     }
