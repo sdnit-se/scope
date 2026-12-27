@@ -94,6 +94,7 @@ export const Composer = ({
     id: Id;
     seen: string;
     shown: WrittenReply;
+    isOnceMore: boolean;
   }>();
   const [working, setWorking] = useState(false);
   const [sorry, setSorry] = useState<string>();
@@ -158,7 +159,7 @@ export const Composer = ({
         isOnceMore ? { ...ask, once_more: true } : ask,
         { id, preview: true },
       );
-      setLook({ id, seen: seen ?? '', shown: answer });
+      setLook({ id, seen: seen ?? '', shown: answer, isOnceMore });
     });
   const send = () =>
     attempt(async () => {
@@ -170,8 +171,9 @@ export const Composer = ({
       });
       await scope.act(
         'reply.write',
-        // Whoever has seen that somebody answered already sends it all the same.
-        look.shown.answered ? { ...ask, once_more: true } : ask,
+        // Only for whoever has said so, so a colleague who answers after the look is still heard of. The rest is as it stands now, and is refused when that is
+        // more than was looked at, such as a file that came late.
+        look.isOnceMore ? { ...ask, once_more: true } : ask,
         { id: look.id, expect: look.seen },
       );
       setLook(undefined);
