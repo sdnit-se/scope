@@ -20,7 +20,7 @@ fn leads_by(kind: str, reads: str) -> str { ",\"links\":\"$kind\",\"sets\":false
 fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds: Vec<str> = [
-        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
+        a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
@@ -351,4 +351,36 @@ test "what a third record joins stands with the newest first, and all of it is c
     let sides = sides_of(kinds[0], [], kinds)
     assert sides.len() == 1 && sides[0].order == "-made_at" && sides[0].other == "list"
     assert much().sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("\"limit\":2000") })
+}
+
+test "what the old system logged stands among the changes, and is no note and not the last that was said" {
+    let log = "{\"at\":\"2026-12-26T09:00:00Z\",\"did\":\"linked\",\"kind\":\"note\",\"id\":\"$T2\",\"name\":\"Deal history\",\"sort\":null,\"who\":null,\"via\":null,\"rule\":null,\"calls\":[],\"fields\":[],\"logged\":true}"
+    let set = "{\"name\":\"city\",\"was\":\"Umeå\",\"now\":\"Luleå\"}"
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[$log,${entry("2026-12-26T08:00:00Z", "changed", "company", B, "Stenvik Energi", "Kim Lind", "\"$CALL\"", set)},${entry("2026-12-24T10:00:00Z", "linked", "note", N1, "Called them", "Kim Lind", "", "", "\"call\"")}],\"more\":null,\"rests\":[]}", [("note", "[{\"id\":\"$N1\",\"title\":\"Called them\",\"body\":\"Called them\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"made_by\":null}]")])
+    assert in_order(p, ["Notes 1", "Changes 2", "2 changes", "Called them"]) && !p.shows("Deal history")
+    assert p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("{\"field\":\"said\",\"is\":true}") })
+    // It is read behind that press, and leads to all of it.
+    p.press("2 changes Sat 26 Dec")
+    p.press("Deal history Sat 26 Dec")
+    assert p.address().starts_with("/note/$T2")
+}
+
+test "a letter from the old system says once what it is about, and on one line from whom to whom" {
+    let read = part.read_text("Two more sites", "Subject: Two more sites\nFrom: Nora Nykund <nora@example.test>\nTo: kim@example.test; Sara Lind <sara@example.test>\n\nCould you be there in January?")
+    assert read.title == "Two more sites" && read.lines.len() == 1
+    assert read.from == "Nora Nykund"
+    assert read.to == "kim@example.test, Sara Lind"
+    let marked = part.read_text("Two more sites", "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\nHello")
+    assert marked.from == "Kim Lind" && marked.to == "" && marked.lines.len() == 1
+    // What somebody wrote can begin with such a word.
+    let note = part.read_text("To: do on Monday", "To: do on Monday\nCall Nora")
+    assert note.from == "" && note.to == "" && note.title == "To: do on Monday"
+}
+
+test "a field of the company's own beside ours is there once while both say the same" {
+    let twice = field("c_length", "Length", "number")
+    let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", twice), ("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":12}]")])
+    assert p.reads().split("Length").len() == 2
+    p.becomes("boat", "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":null,\"long\":12,\"c_length\":14}]")
+    assert p.reads().split("Length").len() == 3
 }

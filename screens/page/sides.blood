@@ -159,6 +159,16 @@ fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
     }
 }
 
+/// A company can have a field of its own beside ours with the same name. While both say the same, one is enough: the one that it looks at, or else the first.
+fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.Field>) {
+    let said: Vec<(str, str, str)> = []
+    for looked_at in [true, false] { for f in fields { if first.contains(f.name) == looked_at && r.field(f.name) != "null" {
+        let (words, value) = (v.tongue.word(f.words), part.said(v.tongue, f, r.field(f.name)))
+        if !said.any({ one => one.0 == words && one.1 == value }) { said.push((words, value, f.name.clone())) }
+    } } }
+    fields.retain({ f => r.field(f.name) == "null" || said.any({ one => one.2 == f.name }) })
+}
+
 /// The fields that the company looks at, those with something in them first, and all others behind a press.
 fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // What is not here yet is not empty.
@@ -168,9 +178,10 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let laid = s.laid_out()
         let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
-        let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks")]
+        let first = [as_said(name, k) for name in if laid.is_empty() { usual_of(k) } else { laid }]
+        let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
+        said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
-        let first = [name.clone() for name in if laid.is_empty() { usual_of(k) } else { laid }]
         let hidden: u64 = 0
         for name in first { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { part.told(mut v, k.name, name, r) } } }
         for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }

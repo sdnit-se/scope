@@ -14,7 +14,7 @@ const TEXT_CELL: web.Look = web.look("text-cell", [.Pad(.S2, .S3), .Edge(.Bottom
 const LINK: web.Look = web.look("link", [.Linked])
 
 /// What it is called, and the lines below that. Of a long one these are the first, until somebody wants all of it.
-pub struct Text { pub title: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
+pub struct Text { pub title: str = "", pub from: str = "", pub to: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
 
 /// Reads a text as the server keeps it. What it is called is often its first line, and is not said twice.
 pub fn read_text(title: str, body: str, whole: bool = false) -> Text {
@@ -34,6 +34,7 @@ pub fn read_text(title: str, body: str, whole: bool = false) -> Text {
         if !whole && rows > 24 && !t.lines.is_empty() { t.is_cut = true; break }
         t.lines.push(line)
     }
+    letter_head(mut t)
     if t.lines.is_empty() || t.lines[0].is == "codeBlock" { return t }
     let first = said_in(t.lines[0]).split("\n")[0].trim().clone()
     // The server cuts a long first line for a name, and here it has room.
@@ -76,6 +77,41 @@ fn tidy(runs: Vec<prose.Run>) -> Vec<prose.Run> {
         out.truncate(last)
     }
     out
+}
+/// Letters that came along from the system before this one begin with what they are about, from whom and to whom, as rows of text. What it is about is its name already, and who is said on one line.
+fn letter_head(mut t: Text) {
+    let (lines, from, to, rows, last): (Vec<prose.Line>, str, str, u64, str) = (t.lines.clone(), "", "", 0, "")
+    while !lines.is_empty() && lines[0].within.is_empty() && prose.has_letters(lines[0].is) {
+        let row = said_in(lines[0]).split("\n")[0].trim().clone()
+        let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) { (two.before.trim().lower(), two.after.trim().clone()) } else { ("", "") }
+        match key {
+            "from" | "från" => { from = who_of(rest); last = "from" },
+            "to" | "till" => { to = who_of(rest); last = "to" },
+            "subject" | "ämne" | "cc" | "bcc" | "kopia" | "date" | "datum" | "sent" | "skickat" => last = "other",
+            // An address can stand on the row below its name.
+            _ => if rows == 0 || !(row.contains("@") && !row.contains(" ")) { break } else if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) },
+        }
+        rows += 1
+        without_first(mut lines)
+    }
+    // One row alone can be the beginning of what somebody wrote.
+    if rows < 2 || from.is_empty() && to.is_empty() { return }
+    if !lines.is_empty() && lines[0].is == "divider" { let _ = lines.try_remove(0) }
+    t.lines = lines
+    t.from = from
+    t.to = to
+}
+/// By name, and by the address only where no name is given.
+fn who_of(text: str) -> str {
+    let all: Vec<str> = []
+    for one in text.replace(";", ",").split(",") {
+        let bare = plain(one).replace("\"", "").replace("<", " ").replace(">", " ").replace("\\", "")
+        let words = [word.clone() for word in bare.split(" ") if !word.is_empty()]
+        let names = [word.clone() for word in words if !word.contains("@")]
+        let said = std.text.join(if names.is_empty() { words } else { names }, " ")
+        if !said.is_empty() { all.push(said) }
+    }
+    std.text.join(all, ", ")
 }
 /// Takes away the first row, and the line that has no other.
 fn without_first(mut lines: Vec<prose.Line>) {

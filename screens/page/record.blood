@@ -91,7 +91,7 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     // What stands beside it, and whether they may see notes at all, is known once the kinds are.
     let known: Option<scope.Kind> = if d.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     let .Some(k) = known else { return }
-    if d.kind("note").is_some() { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(s.many), fits: .Some(web.is("about", id)) }) }
+    if d.kind("note").is_some() { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(s.many), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("said"), equals: .Some(.Bool { value: true }) }]) }) }) }
     if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != s.notes.len() { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), web.or_empty(s.notes.row(i).body)) for i in 0..s.notes.len()], stamp: s.notes.stamp() } }
     if d.kind("task").is_some() { d.find(mut s.tasks, scope.Find { kind: "task", order: .Some(["due"]), limit: .Some(50), fits: .Some(scope.Where { all: .Some([web.is("about", id), scope.Where { field: .Some("state"), differs: .Some(.Str { value: "done" }) }]) }) }) }
     if d.kind("file").is_some() {
@@ -126,7 +126,7 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Write { text, day } => {
             let note = d.fresh()
             let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
-            let puts: Vec<web.Put> = [web.put("body", text), web.shows_as("title", text.split("\n")[0]), web.shows_as("at", when)]
+            let puts: Vec<web.Put> = [web.put("body", text), web.shows_as("title", text.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
             if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
             if !day.is_empty() { puts.push(web.put("happened", when)) }
             d.change([web.make("note", note, puts).beside("about", id), web.make("about", d.fresh(), [web.put("item", note), web.put("target", id)])], t"Note written.")

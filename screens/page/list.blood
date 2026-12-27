@@ -30,7 +30,7 @@ pub struct By { pub by: str = "" }
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
 pub struct Lay {
     pub page: str, pub kind: str, pub tabs: Vec<Tab> = [], pub usual: Vec<str> = [], pub extra: Vec<part.Column> = [], pub with: Vec<str> = [], pub heads: Vec<Head> = [],
-    /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `latest` says there.
+    /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     /// Another text when the groups are to be worked out anew.
     pub stamp: str = "",
@@ -78,7 +78,7 @@ const MOST: u64 = 2_000
 
 /// What a list of a kind shows when nobody has said anything else. Of any other kind it is what it is called by and its first five fields.
 const USUAL: [(str, str); 9] = [
-    ("company", "name owner city domain customer latest"), ("person", "name title company email phone latest"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last state"),
+    ("company", "name owner city domain customer last_said"), ("person", "name title company email phone last_said"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last state"),
     ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name opening stage made_at"), ("mailing", "name state goes_at people list"), ("opening", "name company state owner"),
 ]
 fn usual_of(k: scope.Kind) -> Vec<str> {
@@ -117,9 +117,11 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
 /// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something.
 fn grouped_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
 /// The names of what shows, without those that whoever sits here may not see.
+/// Lists that were kept before ask when anything was, which counts what the old system logged by itself. Here they are given when somebody said something, down the same way.
+fn as_said(name: str, k: scope.Kind) -> str { if name is "latest" | "-latest" && k.fields.any({ f => f.name == "last_said" }) { name.replace("latest", "last_said") } else { name.clone() } }
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
     let all: Vec<str> = if !at.columns.is_empty() { at.columns.split(",") } else if !tab.columns.is_empty() { tab.columns.clone() } else if !lay.usual.is_empty() { lay.usual.clone() } else if kind is .Some(k) { usual_of(k) } else { [] }
-    if kind is .Some(k) { [one.clone() for one in all if lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all }
+    if kind is .Some(k) { all = [as_said(one, k) for one in all]; [one.clone() for one in all if lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all }
 }
 fn tests_of(at: ListAt) -> Vec<scope.Where> { if at.only.is_empty() { [] } else { (try std.json.decode<Vec<scope.Where>>(at.only)).ok() ?? [] } }
 fn all_of(tests: Vec<scope.Where>) -> Option<scope.Where> { if tests.is_empty() { .None } else if tests.len() == 1 { .Some(tests[0].clone()) } else { .Some(scope.Where { all: .Some(tests.clone()) }) } }
@@ -143,6 +145,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     let board = as_board(at, tab, kind)
     let is_placed = board.is_some() && kind is .Some(k) && by_places(at, tab, k)
     let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
+    if kind is .Some(k) { sort = as_said(sort, k) }
     let grouped: str = if board is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" || f.name == "phone" && lay.kind != "company" || f.name == sorted) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
@@ -159,7 +162,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     let by = named_in(known, sorted)
     // It is sorted by what one reads in it.
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
-        if is_large { "" } else if sorted == "latest" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
+        if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
     s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known)
     if board is .Some(f) {

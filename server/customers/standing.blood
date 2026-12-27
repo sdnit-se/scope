@@ -24,7 +24,7 @@ pub enum Stands {
     @std.Json(rename: "quiet") Quiet,
 }
 
-/// The latest that was noted about a customer or somebody there.
+/// The latest that somebody said about a customer or somebody there. What a system logged by itself says nothing of where we stand.
 @derive(std.Json, scope.Ts)
 pub struct Heard {
     pub id: scope.Id,
@@ -94,13 +94,14 @@ priv fn seen_of(kind: str) -> Vec<str> needs { scope.Records } fails { scope.Ref
 priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails { scope.Refusal } {
     let current = is("company.customer", "current")
     let companies: Vec<Named_> = every("company", [], is("customer", "current"))?
-    // Which note is the latest is what the list of companies says already by its date. What stands in it is asked for as they may see it.
+    // Which note is the latest that somebody said is what the list of companies says already by its date. What stands in it is asked for as they may see it.
+    // It begins at the customers, or SQLite would walk all that anybody ever wrote.
     let latest: Vec<Latest_> = scope.known_unseen("Only which note is the latest of each, whose day everybody sees on the company.", sql"""
         SELECT company AS id, item AS note FROM (
           SELECT g.company, d.item, row_number() OVER (PARTITION BY g.company ORDER BY d.at DESC, d.item DESC) AS n
             FROM (SELECT c.id AS company, c.id AS target FROM company c WHERE c.customer = 'current'
                   UNION ALL SELECT p.company, p.id FROM person p JOIN company c ON c.id = p.company WHERE c.customer = 'current' AND NOT EXISTS (SELECT 1 FROM candidate x WHERE x.id = p.id)) g
-            JOIN dated d ON d.target = g.target JOIN note t ON t.id = d.item
+            CROSS JOIN dated d ON d.target = g.target JOIN note t ON t.id = d.item AND ${sql.frag(scope.activity.by_somebody("t"))}
             WHERE d.at <= :now AND NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = d.item))
         WHERE n = 1
         """)?

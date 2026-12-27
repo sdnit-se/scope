@@ -4,6 +4,8 @@ namespace page
 /// What one can look at alone.
 const PARTS_OF_IT: [(str, str); 5] = [("notes", "Notes"), ("mail", "Emails"), ("tasks", "Tasks"), ("files", "Files"), ("changes", "Changes")]
 fn part_of(e: scope.activity.Entry, record: str) -> str {
+    // The system before this one kept what it logged of itself as notes. The server says which they are.
+    if e.logged == .Some(true) { return "changes" }
     if e.kind is "message" | "reply" || e.did is .Clicked || e.kind == "note" && e.did is .Linked && e.sort == .Some("email") { return "mail" }
     if "${e.id}" == record || !(e.did is .Linked) { return "changes" }
     match e.kind { "note" => "notes", "task" => "tasks", "file" => "files", _ => "changes" }
@@ -182,6 +184,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
             }
             // A short name over more words is their heading, and one alone is all that was said.
             if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
+            if !read.from.is_empty() || !read.to.is_empty() { v.el("p", ABOUT_IT, []) { v => if read.to.is_empty() { v.say(t"From ${read.from}") } else if read.from.is_empty() { v.say(t"To ${read.to}") } else { v.say(t"${read.from} to ${read.to}") } } }
             part.written_text(mut v, read.lines)
             if first.is_cut { v.el("div", web.PLAIN, []) { v => part.button(mut v, if whole.now { t"Less" } else { t"All of it" }, whole.set(!whole.now), kind: .Bare, sign: if whole.now { .Up } else { .Down }) } }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id])
@@ -205,7 +208,7 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
         let open = v.own("open", false)
         let more = !e.fields.is_empty() || !e.calls.is_empty()
         // A mail has no more to it here than where it stands, so its line leads there.
-        let leads = !more && e.kind is "message" | "reply"
+        let leads = !more && (e.kind is "message" | "reply" || e.logged == .Some(true))
         let press = if more { open.set(!open.now) } else if leads { web.go(part.address_of(e.kind, "${e.id}")) } else { web.nothing() }
         v.el("div", QUIET_LINE, [.IsIf("may", more || leads), if more { .Role("button") } else if leads { .Role("link") } else { .None }, if more || leads { .Attr("tabindex", "0") } else { .None }, if more { .Aria("expanded", "${open.now}") } else { .None }, .Press(press.clone()), .Keys("Enter Space", press.clone())]) { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, sign_for(e)) }
@@ -234,6 +237,7 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
 fn sign_for(e: scope.activity.Entry) -> part.Sign {
     if e.did is .Trashed { return .Trash }
     if e.did is .Clicked { return .Link }
+    if e.logged == .Some(true) { return .Time }
     match e.kind { "task" => .Tasks, "file" => .Attach, "message" => .Mail, "reply" => .Reply, "note" => .Note, "person" => .People, "company" => .Customers, "deal" => .Deals, "application" => .Recruitment, "assignment" => .Consultants, _ => .Time }
 }
 /// Who did what to what, in a sentence. Who is left out where nobody is known.
@@ -247,7 +251,7 @@ fn sentence(v: web.View, k: scope.Kind, e: scope.activity.Entry, record: str) ->
         .Made => t"$who added this $single",
         .Trashed => if own { t"$who moved this to the trash" } else { t"$who threw away $name" },
         .Restored => if own { t"$who took this back from the trash" } else { t"$who took $name back from the trash" },
-        .Linked => match e.kind { "task" => t"Task: $name", "file" => t"File: $name", "message" => t"$who wrote: $name", "reply" => t"$who replied: $name", "note" => t"Note: $name", _ => t"$who added the $kind $name" },
+        .Linked => match e.kind { "task" => t"Task: $name", "file" => t"File: $name", "message" => t"$who wrote: $name", "reply" => t"$who replied: $name", "note" => if e.logged == .Some(true) { t"$name" } else { t"Note: $name" }, _ => t"$who added the $kind $name" },
         .Unlinked => t"$who took off the $kind $name",
         .Clicked => t"$who pressed a link in $name",
         .Changed => if e.fields.len() == 1 {

@@ -39,7 +39,12 @@ const bare = notes.filter((_, i) => i % 10 === 7 || i % 10 === 5)
 for (const { about } of bare) { const all = (await does(seller, 'find', { kind: 'note', fields: [], where: { field: 'about', is: about }, limit: 200 })).rows as { id: string }[]; if (all.length) await does(seller, 'change', { changes: all.map(({ id }) => ({ kind: 'note', id, trash: true })) }) }
 notes.splice(0, notes.length, ...notes.filter((one) => !bare.includes(one)))
 await does(seller, 'change', { changes: notes.flatMap(({ note, about, body, happened }) => [{ kind: 'note', id: note, make: true, set: { body, happened } }, { kind: 'about', id: crypto.randomUUID(), make: true, set: { item: note, target: about } }]) })
-// Only the program that reads mail says who wrote to whom, so here that is written where it keeps it.
+// The system before this one logged its own changes as notes, later than most of what people said, and its letters begin with who wrote to whom.
+const LOGGED = ['Deal history', 'Updated in Accounts after the first sync', 'Contact-create', 'Lifecycle stage history', 'Owner history'], logged = companies.flatMap((one, i) => Array.from({ length: i % 3 ? 4 + (i % 5) * 9 : 0 }, (_, n) => ({ note: crypto.randomUUID(), about: one.id, body: `${LOGGED[(i + n) % LOGGED.length]}\n\nstage: ${n} to ${n + 1}`, happened: ago(1 + n * 6 + (i % 7)) })))
+const letters = companies.filter((_, i) => i % 6 === 2).map((one) => ({ note: crypto.randomUUID(), about: one.id, heading: 'Email: Two more sites', sort: 'email', body: '**Subject:** Two more sites\\\n**From:** Nora Nykund \\<nora@example.test\\>\\\n**To:** seller@scope.example.test\n\nCould you be there in January? It is the same work as last time.', happened: ago(130) }))
+const imported = [...logged, ...letters]
+for (let n = 0; n < imported.length; n += 90) await does(seller, 'change', { changes: imported.slice(n, n + 90).flatMap(({ note, about, ...set }) => [{ kind: 'note', id: note, make: true, set }, { kind: 'about', id: crypto.randomUUID(), make: true, set: { item: note, target: about } }]) })
+// Only the program that reads mail says who wrote to whom, and only an import where something came from, so here that is written where they keep it.
 const kept = new Database(process.env.SCOPE_DATABASE!)
 kept.run('PRAGMA busy_timeout = 5000')
 for (const [i, { note, about }] of notes.entries()) {
@@ -48,6 +53,7 @@ for (const [i, { note, about }] of notes.entries()) {
   kept.run(`UPDATE note_all SET sort = 'email' WHERE id = (SELECT id FROM record WHERE uid = ?)`, [note])
   kept.run(`INSERT OR REPLACE INTO note_mail (id, sender, direction) VALUES ((SELECT id FROM record WHERE uid = ?), ?, ?)`, [note, i % 8 ? 'seller@scope.example.test' : (who?.email ?? 'somebody@example.test'), i % 8 ? 'sent' : 'received'])
 }
+kept.transaction(() => { for (const { note } of imported) kept.run(`UPDATE note_all SET origin = id WHERE id = (SELECT id FROM record WHERE uid = ?)`, [note]) })()
 kept.close()
 const stands = (await does(seller, 'customers.standing', {})).customers as { stands: string }[]
 console.log(Object.entries(Object.groupBy(stands, (one) => one.stands)).map(([name, all]) => `${name} ${all!.length}`).join(', '))

@@ -69,3 +69,59 @@ test "without invoices nothing is said of them, and who sees no notes hears of n
         }
     }
 }
+
+test "what a system logged by itself is not the last that was heard of anybody" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (yesterday, long_ago) = (day_before("-1 day")?, day_before("-5 months")?)
+            let (one, below) = (a_customer("Logged"), new_id())
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", one.id)])
+            wrote(sven, [one.clone(), kim.clone(), Change.make("company", below, [to("name", "Logged below"), to("parent", one.id)])])?
+            wrote(sven, noted_on(kim.id, "Lunch with Kim", long_ago))?
+            let _ = as_scope([works_at(one, "Bea", "ongoing")])?
+            let _ = as_scope(noted_on(kim.id, "Kim history", yesterday, [to("origin", "7")]))?
+            assert stands_to(sven)? == "Logged out_of_touch"
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "Lunch with Kim"
+            // The day that the old screens go by is as it was, and beside it stands the one of what somebody said.
+            let ask = asking("company", r#"{"fields":["latest","last_said"],"order":["name"]}"#)
+            assert at(tried(sven, "find", ask)?, "rows.0.latest").starts_with(yesterday) && at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(long_ago)
+            assert at(tried(sven, "find", asking("person", r#"{"fields":["last_said"]}"#))?, "rows.0.last_said").starts_with(long_ago)
+            // What is said at a company below counts for the one above it.
+            wrote(sven, noted_on(.Some(below), "They want more", yesterday))?
+            assert at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(yesterday)
+        }
+    }
+}
+
+test "a company that is there already begins with the same days that the rule keeps from then on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let one = a_customer("Boats")
+            let people = [Change.make("person", new_id(), [to("given", name), to("company", one.id)]) for name in ["Kim", "Bo", "Cia"]]
+            let deal = Change.make("deal", new_id(), [to("name", "Two people"), to("company", one.id), to("sort", "recruitment")])
+            let task = new_id()
+            wrote(sven, [one.clone()])?
+            wrote(sven, people)?
+            wrote(sven, [deal.clone(), Change.make("task", task, [to("title", "Call"), to("state", "done")])])?
+            wrote(sven, [Change.make("about", new_id(), [to("item", task), to("target", one.id)])])?
+            wrote(sven, noted_on(one.id, "Said", day_before("-9 days")?))?
+            wrote(sven, noted_on(people[0].id, "To come", day_before("+9 days")?))?
+            wrote(sven, noted_on(people[1].id, "About work here", day_before("-3 days")?))?
+            wrote(sven, noted_on(deal.id, "About the two", day_before("-2 days")?))?
+            let _ = as_scope(noted_on(one.id, "Boats history", day_before("-1 day")?, [to("origin", "7")]))?
+            let gone = noted_on(people[2].id, "Thrown away", day_before("-4 days")?)
+            wrote(sven, gone)?
+            wrote(sven, [Change { kind: "note", id: gone[0].id, trash: .Some(true) }])?
+            // Bo becomes a candidate, and what was written with them concerns the company no more.
+            wrote(rut, [Change.to("person", people[1].id ?? new_id(), [to("candidate", "hot_lead")])])?
+            let all = "SELECT group_concat(concat_ws(' ', id, at, again, candidate), '\n') FROM (SELECT * FROM last_said WHERE at IS NOT NULL OR again IS NOT NULL ORDER BY id)"
+            let kept = Db.ask(sql.frag(all))?
+            assert kept.split("\n").len() >= 4 && !kept.contains(day_before("-4 days")?)
+            let _ = Db.ask(sql"DELETE FROM last_said")?
+            let _ = Db.ask(sql.frag("INSERT INTO last_said ${scope.customers.LAST_SAID.split("INSERT INTO last_said ")[1].replace(";", "")}"))?
+            assert Db.ask(sql.frag(all))? == kept
+        }
+    }
+}
