@@ -306,8 +306,25 @@ fn mail_files(mut v: web.View, files: web.Asked<Filed>, by: Map<str, Vec<u64>>, 
     cards(mut v, kept)
 }
 
-fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act) {
-    let .Some(c) = box.opened.by(id) else {
+fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str) {
+    // The heading takes focus on the very first drawing, even when the mail is still on its way.
+    let opened = box.opened.by(id)
+    let subject = if opened is .Some(c) { (c.subject ?? c.who ?? c.address ?? title).clone() }
+        else if box.rows(at).by(id) is .Some(row) { (row.subject ?? title).clone() } else { title.clone() }
+    part.bar(mut v) { v =>
+        v.el("span", UPCOMING, []) { v =>
+            part.sign(mut v, .Mail)
+            if opened is .Some(c) {
+                part.named(mut v, web.name_of(c.mailbox))
+                if c.person is .Some(person) {
+                    part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
+                }
+            } else { v.text(about) }
+        }
+        part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+    }
+    v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(subject) }
+    let .Some(c) = opened else {
         part.stands(mut v, box.opened.state(), 0, t"This record is no longer available.")
         return
     }
@@ -324,18 +341,6 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         draft = v.kept("reply $id", "")
     }
     let source = v.along("enclosures $id", draft, "")
-    let name = c.who ?? c.address ?? ""
-    part.bar(mut v) { v =>
-        v.el("span", UPCOMING, []) { v =>
-            part.sign(mut v, .Mail)
-            part.named(mut v, web.name_of(c.mailbox))
-            if c.person is .Some(person) {
-                part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
-            }
-        }
-        part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
-    }
-    v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text((c.subject ?? name).clone()) }
     part.stands(mut v, box.messages.state(), box.messages.len(), t"No messages here.")
     if !(box.messages.state() is .Here) { return }
     if box.messages.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 messages.") }
