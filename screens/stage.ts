@@ -7,7 +7,7 @@ export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures =
 /** Which engine: `BROWSER=webkit@1.60.0` is Safari 26.4, and `firefox@1.54.2` Firefox 140, the oldest that the screens have to work in. */
 export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 /** `still` is without the beat of a display, for measuring. */
-export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
+export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
 
 export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean }

@@ -10,6 +10,19 @@ said=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null || true; cat "$said"/* 2> 
 beside() { local name=$1; shift; "$@" > "$said/$name" 2>&1 & }
 beside trial cloud/try; trial=$!
 ./deploy build
+# A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
+limit=40000
+bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.woff2} | awk 'END { print $1 }')
+mkdir -p .look
+if [ -s .look/first.bytes ]; then
+  before=$(cat .look/first.bytes)
+  awk -v was="$before" -v now="$bytes" -v limit="$limit" 'BEGIN {
+    printf "First page compared with main  %+.1f KB (%+d bytes), now %.1f KB (%d bytes)\n", (now-was)/1000, now-was, now/1000, now
+    if (now-was > limit) { printf "One change may add at most %d KB.\n", limit/1000; exit 1 }
+  }'
+else echo "First page  $bytes bytes. No earlier count."
+fi
+echo "$bytes" > .look/first.bytes
 # Whether it sleeps when nobody asks, and a day of nine people, whose rows may not become more than budget.json says without somebody meaning it.
 export PROGRAM=$PWD/cloud/build/scope.wasm; counted=$PWD/cloud/build/counted.json
 beside quiet bun cloud/bill/quiet.ts "$PROGRAM"; quiet=$!
