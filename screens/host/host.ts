@@ -1,7 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
 import { href } from './link.ts'
-import { firstSigns } from './signs.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
@@ -438,7 +437,8 @@ export const renew = async (address: string) => {
   if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
 }
 // Keep each drawing in the page once. External references cost some 50 ms per press at a quarter of the processor.
-const drawn = new Set<string>()
+declare const FIRST_SIGNS: string[]
+const firstSigns = new Set(FIRST_SIGNS), drawn = new Set<string>()
 const drawings = async (name: string) => {
   if (drawn.has(name)) return
   drawn.add(name)

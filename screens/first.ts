@@ -1,5 +1,4 @@
 import { readdirSync, renameSync } from 'node:fs'
-import { firstSigns } from './host/signs.ts'
 
 // Each release program has the same exports and a different set of pages. While writing there is just one program.
 const source = await Bun.file('main.blood').text(), dir = process.argv[2]
@@ -7,6 +6,10 @@ const entries = [...source.matchAll(/^ +web\.page<.*>\("([^"]+)"\),(?: \/\/ area
 if (!entries.length || entries.length !== source.split('web.page<').length - 1) throw Error('Each page has one line in main.blood.')
 const areas = Object.fromEntries(entries.map(([, name, area]) => ['/' + name, (dir && area) || 'screens']))
 const first: Record<string, string> = {}
+// The rows arrive after the opening draw. All other signs come from the frame and the list themselves.
+const firstSigns = new Set('find filter columns list new down note call date assign more mail'.split(' '))
+const home = Object.keys(areas)[0]!
+
 for (const area of new Set(Object.values(areas))) {
   if (dir) {
     const away = entries.filter(([, name]) => areas['/' + name] !== area)
@@ -20,19 +23,28 @@ for (const area of new Set(Object.values(areas))) {
   const { instance } = await WebAssembly.instantiate(await Bun.file(`${import.meta.dir}/dist/${area}.wasm`).arrayBuffer(), {})
   const it = instance.exports as any, text = new TextEncoder()
   it.__wasm_call_ctors?.()
-  const drawn = (address: string) => {
-    const head = text.encode(JSON.stringify({ address })), at = it.blood_alloc(head.length, 16) >>> 0
+  const drawn = (address: string, narrow = false) => {
+    const head = text.encode(JSON.stringify({ address, narrow })), at = it.blood_alloc(head.length, 16) >>> 0
     new Uint8Array(it.memory.buffer, at, head.length).set(head)
     const app = it.screens_begin(at, head.length, 0), size = it.screens_said(app, 0, 0), out = it.blood_alloc(size, 16) >>> 0
     it.screens_said(app, out, size)
     return JSON.parse(new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size))) as { page: (string | number)[]; then: { do: string; body: string }[] }
   }
   for (const address of Object.keys(areas).filter((name) => areas[name] === area && name !== '/*')) {
-    const body = drawn(address).then.find((one) => one.do === 'Fetch')?.body
+    const opening = drawn(address)
+    if (address === home) for (const page of [opening.page, drawn(address, true).page]) {
+      for (const [i, key] of page.entries()) {
+        const value = page[i + 1]
+        if (key === 'href' && typeof value === 'string' && value.startsWith('#')) firstSigns.add(value.slice(1))
+      }
+    }
+    const body = opening.then.find((one) => one.do === 'Fetch')?.body
     if (body) first[address] = body.slice(body.indexOf(',"steps":'))
   }
 }
-const home = Object.keys(areas)[0]!
+// The frame can add a place only after it knows the colleague's rights.
+const frame = await Bun.file('part/frame.blood').text()
+for (const [, sign] of frame.matchAll(/places\.push\(\([^\n]*?, \.(\w+)\)\)/g)) firstSigns.add(sign!.toLowerCase() + '-20')
 first['/'] = first[home]!
 areas['/'] = areas[home]!
 // Keep each drawing in one file. The frame and the first list need only a few of them.
@@ -41,7 +53,7 @@ for (const name of ['signs.svg', 'more.svg']) {
   const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol, id) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
   await Bun.write(`dist/${name}`, part)
 }
-await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST=' + JSON.stringify(first)} --define ${'AREAS=' + JSON.stringify(areas)} --outfile dist/host.js`.quiet()
+await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --define ${'FIRST=' + JSON.stringify(first)} --define ${'AREAS=' + JSON.stringify(areas)} --outfile dist/host.js`.quiet()
 
 // Each page names its own release's files, including those that this tab may first need tomorrow.
 const files: Record<string, string> = {}

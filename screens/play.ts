@@ -431,6 +431,7 @@ const narrow = async () => {
 
 const looks = async (dark: boolean) => {
   const [list, parts] = await Promise.all([opens('/customers', { dark }), opens('/parts', { dark })])
+  await firstDrawings(list)
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
   is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
   await tells(list, 'the calendar', async () => {
