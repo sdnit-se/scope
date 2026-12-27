@@ -13,7 +13,8 @@ beside trial cloud/try; trial=$!
 # A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
 limit=40000
 bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.woff2} | awk 'END { print $1 }')
-mkdir -p .look
+# The pipeline puts the count of main in `first.bytes`, and nobody else does. This one goes beside it.
+mkdir -p .look; echo "$bytes" > .look/now.bytes
 if [ -s .look/first.bytes ]; then
   before=$(cat .look/first.bytes)
   awk -v was="$before" -v now="$bytes" -v limit="$limit" 'BEGIN {
@@ -22,7 +23,6 @@ if [ -s .look/first.bytes ]; then
   }'
 else echo "First page  $bytes bytes. No earlier count."
 fi
-echo "$bytes" > .look/first.bytes
 # Whether it sleeps when nobody asks, and a day of nine people, whose rows may not become more than budget.json says without somebody meaning it.
 export PROGRAM=$PWD/cloud/build/scope.wasm; counted=$PWD/cloud/build/counted.json
 beside quiet bun cloud/bill/quiet.ts "$PROGRAM"; quiet=$!
