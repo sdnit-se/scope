@@ -4,7 +4,7 @@ import { href } from './link.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -147,6 +147,13 @@ declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
 let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
 
+/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const chance = () => {
+  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let out = ''
+  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  return out
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
@@ -163,6 +170,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') { localStorage.setItem(kept + one.name, one.value); if (one.name === 'look') lights() }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
 }
 
@@ -361,7 +369,7 @@ const travel = async (to: string, push?: boolean) => {
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   it.__wasm_call_ctors?.()
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))

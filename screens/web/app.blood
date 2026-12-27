@@ -84,6 +84,8 @@ pub struct Begins {
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// Somebody writes the screens here.
     pub builds: bool = false,
+    /// Where Scope stands, such as `https://scope.example.com`.
+    pub home: str = "",
     /// The state of the program before, when there was one, and what had the keyboard there.
     pub was: Option<Saved> = .None, pub returns: u64 = 0,
     /// What the event was about that it fell on, which is to be told again.
@@ -120,6 +122,8 @@ pub struct App {
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
     out: Vec<Errand> = [],
+    /// What waits for the browser to throw its dice.
+    chances: Vec<Act> = [],
 }
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
@@ -127,6 +131,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     a.v.touch = b.touch
     a.v.wide = b.wide
     a.v.builds = b.builds
+    a.v.home = b.home.clone()
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
@@ -224,6 +229,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "hidden" => a.d.hidden = true,
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "newer" => a.d.newer = true,
+        "chance" => { if !a.chances.is_empty() { let act = a.chances[0].with(w.text); let _ = a.chances.try_remove(0); a.steps(site, act) } },
         "away" => a.d.tell(AWAY),
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
@@ -302,6 +308,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.v.open_text = text.clone()
             },
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+            .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),

@@ -79,7 +79,7 @@ fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
         v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind) }
         let (all, records): (Vec<Shaped>, u64) = (s.of(kind), if s.uses.now is .Some(it) { it.records } else { 0 })
         part_of(mut v, t"Fields") { v =>
-            if records > 0 { v.el("p", part.QUIET_LINES, []) { v => v.say(t"$records [record|records] of this kind") } }
+            v.el("p", part.QUIET_LINES, []) { v => if s.uses.now.is_some() { v.say(t"$records [record|records] of this kind") } else { v.text("\u{a0}") } }
             for f in all { field_line(mut v, s, at, lay, f, false, records) }
             for i in 0..s.off.len() { let f = s.off.row(i).to_owned(); if web.or_empty(f.kind) == kind { field_line(mut v, s, at, lay, f, true, records) } }
             if !is_off { part.bar(mut v) { v => part.button(mut v, t"New field", web.go(lay.to(ListAt { open: "new-${r.id}", ..at.clone() })), sign: .New) } }
@@ -132,7 +132,8 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
                 if web.or_empty(f.type) == "link" { v.el("span", LOW, []) { v => v.text(there) } }
             }
             if f.is_scopes() { v.el("p", part.QUIET_LINES, []) { v => v.say(t"Scope fills it in by itself.") } } else {
-                if s.used(name) is .Some(use) { v.el("p", part.QUIET_LINES, []) { v => v.say(t"${use.filled} [record has|records have] something in it") } }
+                // Its place is there before the answer, so that nothing below it moves under a finger.
+                v.el("p", part.QUIET_LINES, []) { v => if s.used(name) is .Some(use) { v.say(t"${use.filled} [record has|records have] something in it") } else { v.text("\u{a0}") } }
                 if web.or_empty(f.type) is "text" | "prose" | "email" | "emails" { switched(mut v, r, "searched", t"Found by search", f.searched == .Some(true)) }
                 if web.or_empty(f.type) is "text" | "number" | "email" | "date" { switched(mut v, r, "one", t"No two records alike", f.one == .Some(true)) }
             }

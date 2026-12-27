@@ -6,7 +6,7 @@ pub struct Setting { pub words: web.Words, pub to: str, pub sign: Sign, pub need
 /// One thing that is set, in the words of somebody who looks for it, and what it is called in the address.
 pub struct Finds { pub words: web.Words, pub at: str, pub needs: str = "" }
 /// On a list what is looked for is done with one of its rows, so it leads to the list, or to what makes a new one.
-fn Finds.to_from(it: Finds, one: Setting) -> str { if one.to.starts_with("/settings") { "${one.to}?at=${web.encoded(it.at)}" } else if it.at is "invite" | "new" { "${one.to}/new" } else { one.to.clone() } }
+fn Finds.to_from(it: Finds, one: Setting) -> str { if it.at.is_empty() { one.to.clone() } else if one.to.starts_with("/settings") { "${one.to}?at=${web.encoded(it.at)}" } else if it.at == "invite" { "${one.to}/new" } else if it.at is "new" | "agents" { "${one.to}/${it.at}" } else { one.to.clone() } }
 pub struct Settings { pub head: web.Words, pub all: Vec<Setting> }
 
 pub fn settings() -> Vec<Settings> {
@@ -14,13 +14,17 @@ pub fn settings() -> Vec<Settings> {
         Settings { head: t"You", all: [
             Setting { words: t"Your profile", to: "/settings/you", sign: .People, finds: [Finds { words: t"Your name", at: "given" }, Finds { words: t"Your job title", at: "title" }, Finds { words: t"Your time zone", at: "zone" }] },
             Setting { words: t"Look and language", to: "/settings/look", sign: .Settings, finds: [Finds { words: t"Language, English or Swedish", at: "language" }, Finds { words: t"Dark mode, light or dark", at: "look" }] },
+            Setting { words: t"Something is wrong", to: "/settings/wrong", sign: .Warning, finds: [Finds { words: t"Report a fault to whoever runs Scope", at: "" }] },
         ] },
         Settings { head: t"Company", all: [
             Setting { words: t"About the company", to: "/settings/company", sign: .Customers, needs: "setting change", finds: [Finds { words: t"Name of the company", at: "company" }, Finds { words: t"Time zone of the company", at: "zone" }, Finds { words: t"Country, for phone numbers", at: "country" }, Finds { words: t"Privacy policy", at: "privacy" }, Finds { words: t"How long applications are kept", at: "recruitment.months" }] },
             Setting { words: t"Colleagues", to: "/colleagues", sign: .People, needs: "member see", finds: [Finds { words: t"Invite somebody", at: "invite", needs: "invitation make" }, Finds { words: t"Give somebody a role", at: "role", needs: "holds make" }, Finds { words: t"Somebody leaves", at: "leave", needs: "member change" }] },
             Setting { words: t"Roles", to: "/roles", sign: .Key, needs: "rights change", finds: [Finds { words: t"What a role may see and do", at: "rights" }] },
             Setting { words: t"Kinds and fields", to: "/kinds", sign: .Columns, needs: "field change", finds: [Finds { words: t"A new kind of record", at: "new" }, Finds { words: t"A new field, or another name for one", at: "" }, Finds { words: t"What a field may be, such as stages", at: "" }] },
+            Setting { words: t"Shared mailboxes", to: "/mailboxes", sign: .Inbox, needs: "mailbox make", finds: [Finds { words: t"An address that several answer from", at: "new" }] },
+            Setting { words: t"Agents and keys", to: "/keys", sign: .Agent, needs: "role change", finds: [Finds { words: t"Connect an agent, such as Claude, by MCP", at: "agents" }, Finds { words: t"A key for a program, the API", at: "new" }] },
             Setting { words: t"Connections", to: "/settings/connections", sign: .Link, needs: "setting change", finds: [Finds { words: t"Mail server and sender", at: "mail" }, Finds { words: t"Shared mailboxes and Resend", at: "resend" }, Finds { words: t"Bookkeeping, Kleer", at: "kleer" }, Finds { words: t"Gmail for colleagues", at: "gmail.client" }] },
+            Setting { words: t"How Scope stands", to: "/settings/health", sign: .Computer, needs: "setting change", finds: [Finds { words: t"Backup", at: "backup" }, Finds { words: t"Plan a pause", at: "pause" }, Finds { words: t"Work that has stopped", at: "" }] },
         ] },
     ]
 }
@@ -119,7 +123,7 @@ pub fn settings_list(mut v: web.View, here: str, body: (mut web.View) -> ()) {
 }
 const TOP_BACK: web.Look = web.look("top-back", [.Keep, .Pad(.None, .Line)])
 /// Which pages of Scope these are.
-pub const AMONG_SETTINGS: Vec<str> = ["settings", "colleagues", "roles", "kinds"]
+pub const AMONG_SETTINGS: Vec<str> = ["settings", "colleagues", "roles", "kinds", "keys", "mailboxes"]
 /// On a phone, where the places are a page of their own.
 pub fn to_settings(mut v: web.View) {
     v.el("a", SET_BACK, [.To("/settings")]) { v =>

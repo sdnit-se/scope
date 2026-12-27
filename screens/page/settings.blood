@@ -7,7 +7,10 @@ pub struct SettingsAt {
     pub open: str = "", pub at: str = "",
 }
 @derive(std.Json)
-pub struct Settings { me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none() }
+pub struct Settings {
+    me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none(),
+    told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
+}
 @derive(std.Json, web.Row)
 pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 impl web.Page<SettingsAt, str> for Settings {
@@ -17,6 +20,12 @@ impl web.Page<SettingsAt, str> for Settings {
             "company" | "connections" => {
                 d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["name", "words", "type", "value", "secret"]), order: .Some(["name"]), limit: .Some(200) })
                 d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
+            },
+            "health" => {
+                d.find(mut s.told, scope.Find { kind: "wrong", order: .Some(["-made_at"]), limit: .Some(50), fits: .Some(empty_field("looked_at", true)) })
+                d.find(mut s.pauses, scope.Find { kind: "pause", order: .Some(["starts_at"]), limit: .Some(1), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }) })
+                d.asks(mut s.jobs, "jobs", scope.Nothing {})
+                d.asks(mut s.stands, "production.look", scope.Nothing {})
             },
             _ => (),
         }
@@ -28,6 +37,8 @@ impl web.Page<SettingsAt, str> for Settings {
             "look" => set_looks(mut v, at),
             "company" => set_company(mut v, s, at),
             "connections" => set_connections(mut v, s, at),
+            "health" => set_health(mut v, s, at),
+            "wrong" => set_wrong(mut v),
             _ => set_you(mut v, s, at),
         }
     }
