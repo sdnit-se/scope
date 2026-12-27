@@ -192,7 +192,9 @@ priv fn found_for(draft: scope.Id, from: Option<str>, at: Option<str>, test_only
     let sender: Option<scope.letters.Sender> = if from is .Some(address) {
         .Some(chosen_sender(found.look.senders, address)?)
     } else { found.look.senders.get_cloned(0) }
-    found.look.seen = seen(draft, found, pictures, sender, if at.is_some() { chosen_time } else { "" })
+    // Send now includes the minute in which somebody may still stop it. A month boundary still changes the mail.
+    let later = chosen_time > scope.moment_after(scope.moment(), "+2 minutes")
+    found.look.seen = seen(draft, found, pictures, sender, if later { chosen_time } else { "" })
     found
 }
 
@@ -215,8 +217,9 @@ priv fn seen(draft: scope.Id, found: Found, pictures: Vec<scope.letters.Picture>
     "$together.${stamp(together)}"
 }
 
-priv fn changed(why: str) -> scope.Refusal {
-    scope.Refusal { code: .Moved, ..scope.Refusal.on("seen", "$why, so look again before sending.") }
+priv fn changed(why: str, part: str = "") -> scope.Refusal {
+    let field = if part.is_empty() { "seen" } else { "seen.${part.replace(" ", "_")}" }
+    scope.Refusal { code: .Moved, next: .Some("mailing.look"), ..scope.Refusal.on(field, "$why, so look again before sending.") }
 }
 
 priv fn still_same(before: str, now: str) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -228,7 +231,7 @@ priv fn still_same(before: str, now: str) needs { scope.Records, scope.Vault } f
     let (when, today) = (std.num.parse_i64(old[0]) ?? 0, scope.seconds_of(scope.moment()))
     if when > today || when < today - SEEN_FOR { fail changed("This preview has expired") }
     for i in 0..PARTS.len() {
-        if old[i + 1] != current[i + 1] { fail changed("The ${PARTS[i]} changed") }
+        if old[i + 1] != current[i + 1] { fail changed("The ${PARTS[i]} changed", PARTS[i]) }
     }
 }
 
