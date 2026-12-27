@@ -63,5 +63,6 @@ if (play) {
   process.env.SCREENS_AT = `http://localhost:${serving.port}`
   process.argv.splice(2, 1)
   await import('./books.ts')
-  await import('./play.ts')
+  if (process.argv[2] === '--keys') await import('./measure.ts')
+  else await import('./play.ts')
 }

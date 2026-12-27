@@ -242,15 +242,9 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
-/// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
-pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
-    let ask = step(name, input)
-    uses(mut d.known, ask, d.turn)
-    let now = answered(d.known, ask)
-    if now == seen { return false }
-    seen = now
-    true
-}
+/// A list that groups or sorts by this answer has to do so again when the answer changes.
+pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
+
 /// Another number when there is another answer, for what is worked out from it. 0 is none.
 fn answered(known: Map<str, Known>, ask: str) -> u64 { if known.get_view(ask) is .Some(k) { k.version } else { 0 } }
 
@@ -304,6 +298,8 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
+/// Refused when this is not so any more.
+pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
 /// Out of the trash again.
 pub fn restore(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
@@ -326,8 +322,10 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
     let is_secret = from.is_empty()
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
     // The one before is gone for good on the server.
-    if is_secret { let last = d.flights.len() - 1; d.flights[last].stays = true }
+    if is_secret { d.stays() }
 }
+/// The server takes back for nobody what was just done, such as a letter that has left.
+pub fn Data.stays(mut d: Data) { if !d.flights.is_empty() { let last = d.flights.len() - 1; d.flights[last].stays = true } }
 /// What everybody says of themselves, whatever else their role may do.
 const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language"]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
