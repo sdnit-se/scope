@@ -1,7 +1,15 @@
 /// What stands beside the letter: what one can change of what is chosen in it, and what can be put in while nothing is.
 namespace page
 
-const CRUMBS: web.Look = web.look("crumbs", [.Row(.S1), .Shrink])
+const CRUMBS: web.Look = web.look("crumbs", [.Row(.S1), .Shrink, .Ink(.Soft)])
+/// One step on the way to what is chosen, with a sign to the next. The last one is where one is.
+const CRUMB: web.Look = web.look("crumb", [.Row(.None), .High(.Button), .Pad(.None, .S2), .Beyond(.S2), .Round(.Small), .Hand, .Catch, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)])])
+const CRUMB_HERE: web.Look = web.look("crumb-here", [.Weight(.Strong), .Ink(.Ink), .OneLine])
+fn step_to(mut v: web.View, words: web.Words, to: str) {
+    v.el("button", CRUMB, [.Key("to $to"), .Attr("type", "button"), .Press(presses(.On, to))]) { v => v.say(words) }
+    part.sign(mut v, .Right, same: true)
+}
+fn section_called(l: letter.Letter, id: str) -> web.Words { letter.called(if l.is_header(id) { "header" } else if l.footer.id == id { "bottom" } else { "" }) }
 const TILES: web.Look = web.look("tiles", [.Row(.S3), .Wrap])
 const TILE: web.Look = web.look("tile", [.Row(.S3), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Catch, .Hover([.Back(.Point)])])
 const BARS: web.Look = web.look("bars-of", [.Row(.S1), .Wide(.Panel), .High(.Who)])
@@ -21,14 +29,15 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
     v.el("aside", part.PANEL, [.Key("panel $on"), .Label(t"What is chosen")]) { v =>
         part.bar(mut v) { v =>
             v.el("nav", CRUMBS, [.Label(t"Where this stands")]) { v =>
-                if on.is_empty() || on is "page" | "history" { v.el("h2", part.STRONG, []) { v => v.say(whole) } } else {
-                    part.button(mut v, whole, presses(.On, if v.narrow { "page" } else { "" }), kind: .Bare)
+                let here = whole.clone()
+                if !(on.is_empty() || on is "page" | "history") {
+                    step_to(mut v, whole, if v.narrow { "page" } else { "" })
                     if l.find(on) is .Some(f) {
-                        let id = f.section.id.clone()
-                        part.button(mut v, letter.called(if l.is_header(id) { "header" } else if l.footer.id == id { "bottom" } else { "" }), presses(.On, id), kind: .Bare)
-                        v.el("h2", part.STRONG, []) { v => v.say(letter.called(f.part.sort())) }
-                    } else { v.el("h2", part.STRONG, []) { v => v.say(letter.called(if l.is_header(on) { "header" } else if l.footer.id == on { "bottom" } else { "" })) } }
+                        step_to(mut v, section_called(l, f.section.id), f.section.id)
+                        here = letter.called(f.part.sort())
+                    } else { here = section_called(l, on) }
                 }
+                v.el("h2", CRUMB_HERE, []) { v => v.say(here) }
             }
             let does = done_with(l, on)
             if !does.is_empty() { part.menu(mut v, "part", t"What can be done", does) }
