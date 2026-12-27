@@ -1,0 +1,43 @@
+/// What somebody had written in the program before Scope, which kept a mail to many as a tree of paragraphs, headings, lists, pictures and buttons, as HTML or as plain text. It is only read here.
+namespace part
+
+fn safe_html(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+/// The first of these that says something.
+fn one_said(of: std.json.Value, names: Vec<str>) -> str {
+    for name in names { if of.get_view(name) is .Some(it) && it.as_str() is .Some(text) && !text.is_empty() { return text.clone() } }
+    ""
+}
+fn in_tag(tag: str, inside: str) -> str { "<$tag>$inside</$tag>" }
+
+fn old_node(node: std.json.Value) -> str {
+    let (type_, attrs): (str, std.json.Value) = (one_said(node, ["type"]), if node.get_view("attrs") is .Some(it) { it.to_owned() } else { .Null })
+    if type_ == "text" {
+        let out = safe_html(one_said(node, ["text"]))
+        if node.get_view("marks") is .Some(.List { items }) { for i in 0..items.len() {
+            let mark: view std.json.Value = items.get(i)
+            out = match one_said(mark, ["type"]) {
+                "bold" => in_tag("strong", out), "italic" => in_tag("em", out), "underline" => in_tag("u", out), "strike" => in_tag("s", out),
+                "link" => "<a href=\"${safe_html(if mark.get_view("attrs") is .Some(its) { one_said(its, ["href"]) } else { "" })}\">$out</a>",
+                _ => out,
+            }
+        } }
+        return out
+    }
+    let inside: str = ""
+    if node.get_view("content") is .Some(.List { items }) { for i in 0..items.len() { inside.push(old_node(items.get(i))) } }
+    match type_ {
+        "paragraph" => in_tag("p", inside), "blockquote" => in_tag("blockquote", inside), "bulletList" => in_tag("ul", inside), "orderedList" => in_tag("ol", inside), "listItem" => in_tag("li", inside),
+        "hardBreak" => "<br>", "horizontalRule" | "divider" => "<hr>", "variableTag" => "{${safe_html(one_said(attrs, ["variable", "label"]))}}",
+        "image" => "<img src=\"${safe_html(one_said(attrs, ["src"]))}\" alt=\"${safe_html(one_said(attrs, ["alt"]))}\">",
+        "button" => "<p><a href=\"${safe_html(one_said(attrs, ["href", "url"]))}\">${if inside.is_empty() { safe_html(one_said(attrs, ["label", "text"])) } else { inside }}</a></p>",
+        "heading" => { let level = if attrs.get_view("level") is .Some(it) { std.num.clamp(it.as_u64() ?? 2, 1, 6) } else { 2 }; in_tag("h$level", inside) },
+        _ => inside,
+    }
+}
+/// As a page that a frame can show.
+pub fn old_letter(body: str) -> str {
+    let page = if (try std.json.decode<std.json.Value>(body)).ok() is .Some(tree) && tree is .Object { .. } { old_node(tree) } else if body.contains("</") || body.contains("<br") || body.contains("<p>") { body.clone() } else {
+        std.text.join([in_tag("p", safe_html(one).replace("\n", "<br>")) for one in body.replace("\r", "").split("\n\n") if !one.trim().is_empty()], "")
+    }
+    "<style>body{font:15px/1.5 Arial,sans-serif;margin:16px}img{max-width:100%;height:auto}</style>$page"
+}
