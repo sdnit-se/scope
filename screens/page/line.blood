@@ -12,6 +12,8 @@ pub struct Findable { to: web.Link, about: str = "", mark: Option<web.Link> = .N
 
 const HELD: [(str, str, str); 3] = [("company", "city", "logo"), ("person", "company", ""), ("deal", "company", "")]
 const AS_MANY: u64 = 8
+/// Which line is chosen while nobody has chosen one.
+const NOBODY: u64 = 1_000_000
 /// Of one kind there are no more than this while others fit too, or people would hide the customer that was meant.
 const OF_ONE: u64 = 5
 /// What the server is asked for beside those that are held here.
@@ -87,6 +89,8 @@ struct Offer {
     head: Option<web.Words> = .None, mark: Option<web.Link> = .None, thing: Option<web.Link> = .None,
     /// Its name is on the way.
     waits: bool = false,
+    /// The words fit nothing, and this would make something that is called so. It is never chosen by itself.
+    guess: str = "",
 }
 
 @derive(std.Json)
@@ -205,7 +209,8 @@ fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
     if says_so(v, t"Settings", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Settings", sign: .Settings, act: web.go("/settings") } }) }
     if says_so(v, t"Keys", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
 }
-/// Something new, when the words say which. When they say nothing that is known they are what it is to be called.
+/// Something new, when the words say which. When they say nothing that is known they may be what it is to be called. Nothing is made from here: the form opens, with that name in it, and somebody
+/// has to save it.
 fn makes(v: web.View, mut out: Vec<Offer>, words: str, sought: Vec<str>, named: bool) {
     let (first, name) = (out.len(), words.trim().clone())
     for (kind, new, sign) in [("company", t"New company", part.Sign.Customers), ("person", t"New person", .People), ("deal", t"New deal", .Deals), ("task", t"New task", .Tasks)] {
@@ -213,8 +218,7 @@ fn makes(v: web.View, mut out: Vec<Offer>, words: str, sought: Vec<str>, named: 
         let called = says_so(v, new, sought)
         if !may || !called && !named { continue }
         let field = scope.Field { needed: true, ..scope.Field.plain("name", label, .Text) }
-        let make = web.does(part.Do.Make { kind: kind.clone(), name: if called { web.TYPED } else { name.clone() } })
-        out.push(Offer { about: if called { "" } else { name.clone() }, head: if out.len() == first { .Some(t"Make") } else { .None }, item: part.Item { words: new.clone(), sign, act: make.clone(), body: if called { .Value { field, now: "null", writes: make } } else { .None } } })
+        out.push(Offer { about: if called { "" } else { name.clone() }, head: if out.len() == first && called { .Some(t"Make") } else { .None }, guess: if called { "" } else { name.clone() }, item: part.Item { words: new.clone(), sign, act: web.nothing(), body: .Value { field, now: "null", writes: web.does(part.Do.Make { kind: kind.clone(), name: web.TYPED }) } } })
     }
 }
 fn thing_of(v: web.View, to: web.Link, about: str, mark: Option<web.Link>, head: Option<web.Words>) -> Offer {
@@ -237,26 +241,30 @@ const HINT: web.Look = web.look("line-hint", [.Row(.S3)])
 const CAP: web.Look = web.look("line-cap", [.Pad(.S1, .S3), .Round(.Small), .Back(.Press), .Ink(.Ink)])
 const NOTHING: web.Look = web.look("line-nothing", [.Pad(.S6, .S5), .Ink(.Soft)])
 
+const GUESS: web.Look = web.look("line-guess", [.Pad(.S4, .S6), .PadSide(.Bottom, .None), .Ink(.Soft), .Keep])
+
 fn drawn(mut v: web.View, s: Line) {
     v.el("div", LIES, [.Popup(web.shuts()), .Attr("data-middle", ""), .Role("dialog"), .Label(t"Search")]) { v =>
-        let (typed, chosen, of) = (v.own("words", ""), v.own("chosen", 0u64), v.own<Option<web.Link>>("of", .None))
+        let (typed, chosen, of) = (v.own("words", ""), v.own("chosen", NOBODY), v.own<Option<web.Link>>("of", .None))
         let (waits, all) = offers(mut v, s, typed.now, of.now)
         let n = all.len()
-        let now = if chosen.now < n { chosen.now } else { 0 }
-        let begins = chosen.set(0)
+        // The first one is chosen by itself, unless it is only a guess. Then nobody has chosen anything, and Enter does nothing.
+        let now = if chosen.now < n { chosen.now } else if n > 0 && all[0].guess.is_empty() { 0 } else { NOBODY }
+        let begins = chosen.set(NOBODY)
         let asks = if of.now is .Some(to) { let name = web.or_empty(to.name); t"What to do with $name" } else { t"Search" }
         v.el("label", ASKS, []) { v =>
             if of.now is .Some(_) { part.button(mut v, t"Back", to_one(of, .None, typed, chosen), kind: .Bare, sign: .Left, alone: true) } else { part.sign(mut v, .Find) }
             v.leaf("input", part.INNER, [
                 .Role("combobox"), .Name("line"), .Label(if of.now.is_some() { asks.clone() } else { t"Search Scope" }), .Hint(asks), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(begins)),
-                .Aria("expanded", "true"), .Aria("haspopup", "grid"), .Aria("controls", "offers"), if n > 0 { .Aria("activedescendant", "offer-$now") } else { .None },
-                if n > 0 { .Keys("ArrowDown", chosen.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", chosen.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter", does(all[now])) } else { .None },
-                if n > 0 && all[now].thing is .Some(to) { .Keys("Tab", to_one(of, .Some(to.clone()), typed, chosen)) } else { .None }, if n > 0 && all[now].thing is .Some(to) { .Keys("Mod+Enter", web.shuts().and(web.go(part.beside_of(web.or_empty(to.kind), "${to.id}")))) } else { .None },
+                .Aria("expanded", "true"), .Aria("haspopup", "grid"), .Aria("controls", "offers"), if now < n { .Aria("activedescendant", "offer-$now") } else { .None },
+                if n > 0 { .Keys("ArrowDown", chosen.set(if now < n { (now + 1) % n } else { 0 })) } else { .None }, if n > 0 { .Keys("ArrowUp", chosen.set(if now < n { (now + n - 1) % n } else { n - 1 })) } else { .None }, if now < n { .Keys("Enter", does(all[now])) } else { .None },
+                if now < n && all[now].thing is .Some(to) { .Keys("Tab", to_one(of, .Some(to.clone()), typed, chosen)) } else { .None }, if now < n && all[now].thing is .Some(to) { .Keys("Mod+Enter", web.shuts().and(web.go(part.beside_of(web.or_empty(to.kind), "${to.id}")))) } else { .None },
                 if of.now.is_some() && typed.now.is_empty() { .Keys("Backspace", to_one(of, .None, typed, chosen)) } else { .None }, .First, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), .Attr("enterkeyhint", "go"),
             ])
             if waits { part.waits(mut v) }
             if v.touch { part.button(mut v, t"Close", web.shuts(), kind: .Bare, sign: .Close, alone: true) }
         }
+        if n > 0 && !all[0].guess.is_empty() { v.el("p", GUESS, [.Role("status")]) { v => v.say(t"Nothing is called that. You can make it:") } }
         v.el("div", OFFERS, [.Attr("id", "offers"), .Role("grid"), .Label(t"Search")]) { v => for i in 0..n {
             let one = all[i]
             if one.head is .Some(head) { v.el("div", OVER_SOME, [.Key("head $i"), .Role("row")]) { v => v.el("span", web.PLAIN, [.Role("gridcell")]) { v => v.say(head) } } }
@@ -268,14 +276,14 @@ fn drawn(mut v: web.View, s: Line) {
         } }
         if n == 0 { v.el("p", NOTHING, [.Role("status")]) { v => v.say(if waits { t"Looking ..." } else { t"Nothing is called that." }) } }
         if !v.touch { v.el("div", FOOT, [.Aria("hidden", "true")]) { v =>
-            hint(mut v, "Enter", if n > 0 && all[now].thing.is_none() { t"Do it" } else { t"Open" })
-            if n > 0 && all[now].thing.is_some() { hint(mut v, "Tab", t"What to do with it"); hint(mut v, "Ctrl Enter", t"Open beside") }
+            if now < n { hint(mut v, "Enter", if all[now].thing.is_none() { t"Do it" } else { t"Open" }) }
+            if now < n && all[now].thing.is_some() { hint(mut v, "Tab", t"What to do with it"); hint(mut v, "Ctrl Enter", t"Open beside") }
         } }
     }
 }
 /// What can be done with this one, or back to all.
-fn to_one(of: web.Own<Option<web.Link>>, to: Option<web.Link>, typed: web.Own<str>, chosen: web.Own<u64>) -> web.Act { of.set(to.clone()).and(typed.set("")).and(chosen.set(0)) }
-fn does(one: Offer) -> web.Act { if one.waits { web.nothing() } else if one.item.opens() { one.item.does("line") } else { web.shuts().and(one.item.does("line")) } }
+fn to_one(of: web.Own<Option<web.Link>>, to: Option<web.Link>, typed: web.Own<str>, chosen: web.Own<u64>) -> web.Act { of.set(to.clone()).and(typed.set("")).and(chosen.set(NOBODY)) }
+fn does(one: Offer) -> web.Act { if one.waits { web.nothing() } else if !one.guess.is_empty() { web.opens("line does ${one.item.words.key}", one.guess) } else if one.item.opens() { one.item.does("line") } else { web.shuts().and(one.item.does("line")) } }
 fn hint(mut v: web.View, key: str, words: web.Words) { v.el("span", HINT, []) { v => v.el("kbd", CAP, []) { v => v.text(key) }; v.say(words) } }
 
 fn offer_drawn(mut v: web.View, one: Offer, sought: Vec<str>) {
