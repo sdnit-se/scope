@@ -13,7 +13,8 @@ pub struct Point {
 }
 /// From the base of its column up. A segment has its own readout and link.
 pub struct Layer { pub column: u64, pub series: u64, pub from: f64, pub point: Point }
-pub struct ChartOptions { pub layers: Vec<Layer> = [], pub age: web.Age = web.Age {}, pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
+pub struct Axes { pub below: str = "", pub side: str = "", pub least: Option<f64> = .None, pub most: Option<f64> = .None }
+pub struct ChartOptions { pub axes: Axes = Axes {}, pub layers: Vec<Layer> = [], pub age: web.Age = web.Age {}, pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
 
 fn as_of(mut v: web.View, age: web.Age) {
     if age.since == 0 { return }
@@ -66,16 +67,32 @@ priv fn draw_chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>,
         } else if pie {
             pie_plot(mut v, points, at, more.whole)
             v.el("div", PIE_LIST, []) { v => chart_table(mut v, title, points, at, true) }
-        } else if more.lying && looks == .Bars {
-            lying_plot(mut v, points, at)
         } else {
-            // A credit or a zero has no slice. Keep every value and its action.
-            if looks == .Pie { v.el("p", QUIET, []) { v => v.say(t"Shown as bars because some values are zero or negative.") } }
-            v.el("div", PLOT_WINDOW, []) { v =>
-                v.el("div", web.PLAIN, [.Least(points.len() * (if more.compact { 24 } else if points.len() > 10 { 0 } else { 64 }))]) { v =>
-                    across_plot(mut v, points, at, looks == .Lines, more.compact, more.layers)
+            let axes = more.axes
+            let scale = scale_of(points, axes)
+            if scale.fixed {
+                let (low, high) = (v.tongue.number("${scale.low}"), v.tongue.number("${scale.high}"))
+                v.el("span", SPOKEN_SCALE, []) { v => v.say(t"Scale from $low to $high") }
+            }
+            if !axes.side.is_empty() { v.el("span", QUIET, []) { v => v.text(axes.side) } }
+            if points.any({ p => !p.remainder && (p.value < scale.low || p.value > scale.high) }) {
+                v.el("p", QUIET, []) { v => v.say(t"Values outside the scale are shown at its edges.") }
+            }
+            if more.lying && looks == .Bars {
+                lying_plot(mut v, points, at, scale)
+                if scale.fixed {
+                    v.el("div", RANK_KEY, []) { v => for value in [scale.low, scale.high] { v.el("span", QUIET, []) { v => v.text(v.tongue.number("$value")) } } }
+                }
+            } else {
+                // A credit or a zero has no slice. Keep every value and its action.
+                if looks == .Pie { v.el("p", QUIET, []) { v => v.say(t"Shown as bars because some values are zero or negative.") } }
+                v.el("div", PLOT_WINDOW, []) { v =>
+                    v.el("div", web.PLAIN, [.Least(points.len() * (if more.compact { 24 } else if points.len() > 10 { 0 } else { 64 }))]) { v =>
+                        across_plot(mut v, points, at, looks == .Lines, more.compact, more.layers, scale)
+                    }
                 }
             }
+            if !axes.below.is_empty() { v.el("span", AXIS_NAME, []) { v => v.text(axes.below) } }
         }
     }
 }
@@ -100,26 +117,39 @@ fn mark(p: Point, at: web.Own<u64>, i: u64, n: u64) -> Vec<web.Set> {
     ]
 }
 
-/// Zero is always on the scale, even when every amount is a credit.
+const SPOKEN_SCALE: web.Look = web.look("spoken-scale", [.OnlySaid])
+const AXIS_NAME: web.Look = web.look("axis-name", [.Ink(.Faint), .Type(.Small), .Centered])
+
+/// Include zero by default. A fixed scale is shared across periods even when a value goes past its end.
 @derive(Copy)
-struct Scale { low: f64 = 0.0, high: f64 = 0.0 }
+struct Scale { low: f64 = 0.0, high: f64 = 0.0, fixed: bool = false }
+fn scale_of(points: Vec<Point>, axes: Axes) -> Scale {
+    let auto = Scale {}
+    for p in points { if p.remainder { continue }; auto.low = std.num.min(auto.low, p.value); auto.high = std.num.max(auto.high, p.value) }
+    let low = axes.least ?? auto.low
+    let high = axes.most ?? auto.high
+    if low >= high {
+        if axes.least.is_some() && axes.most.is_none() { high = low + std.num.max(1.0, std.num.max(low, -low) / 10.0) }
+        else if axes.most.is_some() && axes.least.is_none() { low = high - std.num.max(1.0, std.num.max(high, -high) / 10.0) }
+        else { return auto }
+    }
+    Scale { low, high, fixed: axes.least.is_some() || axes.most.is_some() }
+}
 fn Scale.y(s: Scale, value: f64) -> f64 {
     if s.low == s.high { return 96.0 }
-    4.0 + 92.0 * ((s.high - value) / (s.high - s.low))
+    4.0 + 92.0 * ((s.high - std.num.max(s.low, std.num.min(value, s.high))) / (s.high - s.low))
 }
 
-priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, layers: Vec<Layer>) {
+priv fn across_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, lines: bool, compact: bool, layers: Vec<Layer>, scale: Scale) {
     let n = points.len()
-    let scale = Scale {}
-    for p in points { scale.low = std.num.min(scale.low, p.value); scale.high = std.num.max(scale.high, p.value) }
     let base = scale.y(0.0)
     let width = n * 24
-    let axis = lines || n > 10
+    let axis = lines || n > 10 || scale.fixed
     v.el("div", PLOT_ROW, []) { v =>
         if axis && !compact {
             v.el("div", SCALE, [.Aria("hidden", "true")]) { v =>
                 for n in [scale.high, (scale.high + scale.low) / 2.0, scale.low] {
-                    v.el("span", web.PLAIN, []) { v => v.text(short_sum(v.tongue, n)) }
+                    v.el("span", web.PLAIN, []) { v => v.text(if scale.fixed { v.tongue.number("$n") } else { short_sum(v.tongue, n) }) }
                 }
             }
         }
@@ -304,9 +334,7 @@ const RANK_LINE: web.Look = web.look("rank-line", [.Wide(.Whole), .LowAtLeast(.D
 const PIE_LIST: web.Look = web.look("pie-list", [.Scrolls, .LowAtMost(.Name), .Print([.Flow])])
 
 /// Names on their own line leave room for both people with long names and large sums.
-fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>) {
-    let scale = Scale {}
-    for p in points { if p.remainder { continue }; scale.low = std.num.min(scale.low, p.value); scale.high = std.num.max(scale.high, p.value) }
+fn lying_plot(mut v: web.View, points: Vec<Point>, at: web.Own<u64>, scale: Scale) {
     let base = 100.0 - scale.y(0.0)
     v.el("div", RANKS, []) { v =>
         for i in 0..points.len() {

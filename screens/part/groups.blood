@@ -5,6 +5,7 @@ namespace part
 pub struct Question {
     pub title: str = "", pub looks: Plot = .Bars, pub ask: scope.Total,
     pub share: Option<scope.Where> = .None,
+    pub axes: Option<str> = .None, pub least: std.json.Value = .Null, pub most: std.json.Value = .Null,
     pub order: std.json.Value = .Null, pub then_order: std.json.Value = .Null,
     pub lying: bool = false, pub stacked: bool = false, pub whole: bool = false,
     pub skip_empty: bool = false, pub running: bool = false,
@@ -303,6 +304,23 @@ pub fn Question.available(q: Question, v: web.View) -> bool {
     if q.share is .Some(rule) && !visible_filter(v, q.ask.kind, rule) { return false }
     visible_question(v, q.total())
 }
+pub fn Question.valid_scale(q: Question) -> bool {
+    if q.looks is .Pie | .Number { return true }
+    if q.least.as_f64() is .Some(low) && q.most.as_f64() is .Some(high) { return low < high }
+    true
+}
+
+fn Question.axes_for(q: Question, v: web.View, first: Option<scope.Field>) -> Axes {
+    if q.looks is .Pie | .Number { return Axes {} }
+    let names = web.or_empty(q.axes)
+    let group = if first is .Some(f) { v.tongue.word(f.words) } else { "" }
+    let amount = if path(v, q.ask.kind, measure(q.ask).1) is .Some(f) { v.tongue.word(f.words) } else { v.tongue.says(t"Count") }
+    let across = q.lying && q.looks == .Bars
+    let below = if names is "x" | "both" { if across { amount.clone() } else { group.clone() } } else { "" }
+    let side = if names is "y" | "both" { if across { group.clone() } else { amount.clone() } } else { "" }
+    Axes { below, side, least: q.least.as_f64(), most: q.most.as_f64() }
+}
+
 pub fn question(mut v: web.View, q: Question) {
     let ask = q.total()
     if !q.available(v) {
@@ -372,7 +390,7 @@ pub fn question(mut v: web.View, q: Question) {
     let unit = if missing || all.is_empty() { "" } else if all[at].currency == "SEK" { "kr" } else { all[at].currency.clone() }
     let layers = if !age.updating && !points.is_empty() && all[at].combined { stack(v.tongue, q, first, all, points, all[at].currency) } else { [] }
     let stacked = !layers.is_empty()
-    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, age: age, layers: layers)
+    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, age: age, layers: layers, axes: q.axes_for(v, first))
     if !even { v.el("p", QUIET, []) { v => v.say(t"Only dates with something on them are shown.") } }
     if missing || all.len() > 1 {
         v.el("div", SERIES, [.Role("group"), .Label(t"Series")]) { v =>

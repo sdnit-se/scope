@@ -54,7 +54,8 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         e.filters(mut v, false)
         if q.looks == .Number && q.ask.sum.is_none() && q.ask.figures.is_none() { e.filters(mut v, true) }
         if ready && q.looks != .Number { e.options(mut v) }
-        if ready { part.question(mut v, q) }
+        if !q.valid_scale() { v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The upper limit must be greater than the lower limit.") } }
+        if ready && q.valid_scale() { part.question(mut v, q) }
         if started { part.sorry(mut v, draft.sorry) }
         if moved {
             v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The dashboard changed while you were editing. The saved chart is below.") }
@@ -67,7 +68,7 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         if missing is .Some(why) { v.el("span", part.QUIET, []) { v => v.say(why) } }
         part.bar(mut v) { v =>
             part.button(mut v, if moved { t"Keep theirs" } else { t"Cancel" }, cancel)
-            part.button(mut v, if moved { t"Write mine" } else { t"Save" }, save, kind: .Main, off: missing.is_some())
+            part.button(mut v, if moved { t"Write mine" } else { t"Save" }, save, kind: .Main, off: missing.is_some() || !q.valid_scale())
         }
     }
 }
@@ -180,6 +181,27 @@ fn Editor.group(e: Editor, mut v: web.View, second: bool) {
     choose(mut v, "$key per", t"$each", periods)
 }
 
+fn Editor.scale(e: Editor, mut v: web.View) {
+    let q = e.q
+    let axes: Vec<part.Item> = []
+    for (name, label) in [("", t"No axis names"), ("x", t"Below"), ("y", t"At the side"), ("both", t"Both axes")] {
+        let next: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
+        axes.push(part.Item { words: label.clone(), marks: .One, on: q.axes == next, act: web.shuts().and(e.change(part.Question { axes: next, ..q.clone() })) })
+    }
+    choose(mut v, "${e.key} axes", t"Axis names", axes)
+    for (lower, label) in [(true, t"Lower limit"), (false, t"Upper limit")] {
+        let now = if lower { q.least.encode() } else { q.most.encode() }
+        let next = q.clone()
+        let put = std.json.Value.Str { value: web.TYPED }
+        if lower { next.least = put } else { next.most = put }
+        let field = scope.Field.plain("limit", "Number", .Number)
+        part.actions(mut v, "${e.key} limit $lower", [part.Item { words: label.clone(), on: now != "null", act: web.nothing(), body: .Value { field, now, writes: e.change(next) } }])
+    }
+    if !(q.least is .Null) || !(q.most is .Null) {
+        part.button(mut v, t"Automatic scale", e.change(part.Question { least: .Null, most: .Null, ..q.clone() }), kind: .Bare)
+    }
+}
+
 fn Editor.options(e: Editor, mut v: web.View) {
     let q = e.q
     v.el("div", DASH_HEAD, []) { v =>
@@ -192,6 +214,11 @@ fn Editor.options(e: Editor, mut v: web.View) {
         else { items.push(part.Item { words: t"Running total", marks: .Any, on: q.running, act: e.change(part.Question { running: !q.running, stacked: false, ..q.clone() }) }) }
         items.push(part.Item { words: t"Skip empty groups", marks: .Any, on: q.skip_empty, act: e.change(part.Question { skip_empty: !q.skip_empty, ..q.clone() }) })
         choose(mut v, "${e.key} style", t"Appearance", items)
+        if q.looks is .Bars | .Lines {
+            let open = v.own("scale", false)
+            part.button(mut v, t"Scale", open.set(!open.now), kind: .Bare, on: open.now)
+            if open.now { e.scale(mut v) }
+        }
         for second in [false, true] {
             if second && (q.ask.then.is_none() || q.looks == .Pie) || !second && q.looks == .Lines { continue }
             let sorts: Vec<part.Item> = []
