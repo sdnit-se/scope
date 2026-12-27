@@ -119,7 +119,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
         if writes && !inside && !call.preview { let _ = call_noted(w)?; kept(w, "late ${mark(w, asked)}", "{}")? }
         fail late()
     }
-    let (answers, seen, wrote, before): (Vec<str>, u64, Vec<Done>, u64) = ([], 0, [], Db.writes())
+    let (answers, seen, wrote, beside, before): (Vec<str>, u64, Vec<Done>, str, u64) = ([], 0, [], "", Db.writes())
     provide { Working.Live(w.clone()), Records.Live, Outside.WhenOut } {
         for step in call.steps {
             let does = allowed(book, step.name, w.by, inside)?
@@ -139,6 +139,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
         // A call that writes nothing leaves its act too, since its id is what says that it was done.
         if writes && !call.preview { let _ = call_act(w)? }
         wrote = Working.lines(0)
+        beside = Working.stood_for().replace(Db.now(), "")
     }
     let told = "[${std.text.join(answers, ",")}]"
     if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
@@ -146,7 +147,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
     // The moment itself differs between looking and doing, so it is left out. What is closed to the caller is in it too, so nobody else can work
     // it out, or they could find by trying what that is.
     let lines = std.text.join(["${one.kind} ${one.record} ${std.json.encode(one.was)} ${std.json.encode(one.now).replace(Db.now(), "")}" for one in wrote], " ")
-    let seen = std.enc.hex_str(Vault.sign("seen $lines"))
+    let seen = std.enc.hex_str(Vault.sign("seen $lines$beside"))
     // A cheap model sent the `seen` of an earlier call along with every later one, and took the refusal for the record having changed. A look is not held against
     // it, since a look writes nothing and is what gives the right one.
     if !call.preview && call.expect is .Some(expected) && expected != seen {

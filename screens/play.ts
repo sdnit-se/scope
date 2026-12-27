@@ -62,12 +62,17 @@ const today = async () => {
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
-    for (const key of ['j', 'k']) {
-      await task.focus()
-      await page.keyboard.type(key)
-      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
-      await page.keyboard.press('Escape')
-    }
+    await task.focus()
+    await page.keyboard.type('j')
+    const picker = page.getByRole('combobox')
+    is('the assignee receives j', await picker.inputValue() === 'j' && page.url() === here)
+    // The next key may already be waiting when Escape gives focus back.
+    await picker.evaluate((input) => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    })
+    is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
+    await page.keyboard.press('Escape')
   })
   await page.context().close()
 }

@@ -16,6 +16,7 @@ import { useAddFiles } from '~/areas/files/useAddFiles';
 import { type Other } from '~/areas/mailbox/Reader';
 import { written } from '~/areas/mailbox/mail';
 import { asWritten, useDraft } from '~/areas/unsent';
+import { word } from '~/areas/word';
 
 type Draft = {
   text: string;
@@ -25,7 +26,14 @@ type Draft = {
   reply: string;
   sent: string;
   files: string;
+  /** The reply that did not leave and is written once more here, for the files that lie on it. */
+  again: string;
+  /** Those of its files that do not go along this time. */
+  left: string;
 };
+
+/** What is being written in a conversation, for whoever has something to put there. */
+export const useReply = (thread: Id) => useDraft<Draft>(`reply of ${thread}`);
 
 type ComposerProps = {
   thread: Id;
@@ -52,25 +60,34 @@ export const Composer = ({
     'senders',
   );
   const senders = answer?.senders ?? [];
-  const [draft, write, letGo] = useDraft<Draft>(`reply of ${thread}`);
+  const [draft, write, letGo] = useReply(thread);
   const text = draft.text ?? '';
-  const now = asWritten<Draft>(draft, 'reply', 'sent', 'files');
+  const now = asWritten<Draft>(draft, 'reply', 'sent', 'files', 'again', 'left');
   // Whoever is not in the latest mail any more gets no answer to it.
   const also = (draft.also ?? '')
     .split(' ')
     .filter((address) => others.some((one) => one.address === address));
-  // What somebody has put on the conversation themselves waits there for their reply, and goes with it.
+  // What somebody has put on the conversation themselves waits there for their reply, and goes with it. So does what lies on one that did not leave.
   const files = useFind('file', {
-    fields: ['name'],
+    fields: ['name', 'on'],
     where: {
       all: [
-        { field: 'on', is: thread },
-        { field: 'made_by', is: 'me' },
         { field: 'type', empty: false },
+        {
+          any: [
+            {
+              all: [
+                { field: 'on', is: thread },
+                { field: 'made_by', is: 'me' },
+              ],
+            },
+            { field: 'on', is: draft.again || [] },
+          ],
+        },
       ],
     },
     order: ['made_at'],
-  });
+  })?.filter(({ id }) => !draft.left?.includes(id));
   const addFiles = useAddFiles(thread);
   const [open, setOpen] = useState(text !== '');
   const [look, setLook] = useState<{
@@ -80,12 +97,16 @@ export const Composer = ({
   }>();
   const [working, setWorking] = useState(false);
   const [sorry, setSorry] = useState<string>();
+  const [isAnswered, setIsAnswered] = useState(false);
   const [isAnother, setIsAnother] = useState(false);
   const field = useId();
   const from =
     (senders.find(({ address }) => address === draft.from) ?? senders[0])
       ?.address ?? '';
   useEffect(() => setLook(undefined), [thread]);
+  useEffect(() => {
+    if (draft.again) setOpen(true);
+  }, [draft.again]);
 
   // No answer came, and the reply had been taken. Whoever finds it here still would send it twice. What was written since is another one.
   const isTaken =
@@ -119,21 +140,24 @@ export const Composer = ({
   const attempt = async (what: () => Promise<void>) => {
     setWorking(true);
     setSorry(undefined);
+    setIsAnswered(false);
     await what().catch((e) => {
       setSorry(sentence(e));
+      setIsAnswered(e instanceof Refused && e.refusal.field === 'once_more');
       // When nobody knows whether it went, the same call is sent again, and not a second reply.
       if (e instanceof Refused && !['busy', 'broken'].includes(e.refusal.code))
         setLook(undefined);
     });
     setWorking(false);
   };
-  const review = () =>
+  const review = (isOnceMore = false) =>
     attempt(async () => {
       const id = crypto.randomUUID();
-      const { answer, seen } = await scope.act('reply.write', ask, {
-        id,
-        preview: true,
-      });
+      const { answer, seen } = await scope.act(
+        'reply.write',
+        isOnceMore ? { ...ask, once_more: true } : ask,
+        { id, preview: true },
+      );
       setLook({ id, seen: seen ?? '', shown: answer });
     });
   const send = () =>
@@ -144,7 +168,12 @@ export const Composer = ({
         sent: now,
         files: ask.files.join(' '),
       });
-      await scope.act('reply.write', ask, { id: look.id, expect: look.seen });
+      await scope.act(
+        'reply.write',
+        // Whoever has seen that somebody answered already sends it all the same.
+        look.shown.answered ? { ...ask, once_more: true } : ask,
+        { id: look.id, expect: look.seen },
+      );
       setLook(undefined);
       letGo();
       setIsAnother(false);
@@ -162,7 +191,7 @@ export const Composer = ({
               disabled={busy}
               onClick={() => {
                 // Whoever has begun with all of them and written nothing has thought better of it.
-                if (!text) write({ also: '' });
+                if (!text) write({ also: '', again: '', left: '' });
                 setOpen(true);
               }}
             >{t`Reply`}</Button>
@@ -191,6 +220,7 @@ export const Composer = ({
     return (
       <section aria-label={t`Review reply`}>
         {before}
+        {look.shown.answered && <p role="status">{word(look.shown.answered)}</p>}
         <dl>
           <dt>{t`From`}</dt>
           <dd>{written(look.shown.from.address, look.shown.from.name)}</dd>
@@ -288,7 +318,7 @@ export const Composer = ({
         value={text}
         onChange={(event) => write({ text: event.target.value })}
       />
-      {files?.map(({ id, name }) => (
+      {files?.map(({ id, name, on }) => (
         <span key={id}>
           <IconPaperclip size={14} /> {name}{' '}
           <button
@@ -296,7 +326,9 @@ export const Composer = ({
             aria-label={t`Take ${name ?? ''} away`}
             onClick={() =>
               void attempt(async () => {
-                await scope.change([{ kind: 'file', id, trash: true }]);
+                if (on && on.id === draft.again)
+                  write({ left: `${draft.left ?? ''} ${id}` });
+                else await scope.change([{ kind: 'file', id, trash: true }]);
               })
             }
           >
@@ -318,12 +350,20 @@ export const Composer = ({
         />
       </label>
       {sorry && <p role="alert">{sorry}</p>}
+      {isAnswered && (
+        <div>
+          <Button
+            disabled={working}
+            onClick={() => void review(true)}
+          >{t`Reply all the same`}</Button>
+        </div>
+      )}
       <div>
         <Button
           color="accent"
           variant="solid"
           disabled={working || !text.trim()}
-          onClick={review}
+          onClick={() => void review()}
         >
           {working ? t`Preparing` : t`Review reply`}
         </Button>
