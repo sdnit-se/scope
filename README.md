@@ -69,7 +69,7 @@ The last line gives a link that holds for an hour, and whoever opens it first ow
 ## Changing it
 
 The server is in [server/](server), written in Blood, and the screens are in [front/](front), written in React. Each area, such as mail or
-recruitment, is a folder in both.
+recruitment, is a folder in both. New screens in Blood are on their way in [screens/](screens), and nobody gets them yet.
 
 - `./try server/mail` tries one area of the server, and `./try` all that has changed. `front/check.sh` tries the screens.
 - `./start company -- front/look.ts /objects/companies` shows a page and leaves pictures in `.look/`. With `--wide 390` it is a phone.

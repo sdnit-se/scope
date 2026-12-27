@@ -1,0 +1,445 @@
+/// Everything that goes to the server and comes from it, through its own `/do` and `/live`, in its own types. What a page wants to know in one breath goes as one call. A call whose answer
+/// was lost is sent again with the same id, which is safe. What stands open is asked again when somebody has touched what it rests on, and nothing else is. A change shows at once.
+namespace web
+
+/// An answer as it came, which several parts of a page can rest on.
+@derive(std.Json)
+pub struct Known {
+    pub text: str = "", pub sorry: str = "",
+    /// Every answer has a number of its own. 0 is none yet.
+    pub version: u64 = 0,
+    /// When it was asked, by the count of what has happened, and when it came, by the clock.
+    pub asked: u64 = 0, pub came: i64 = 0,
+    pub rests: Vec<str> = [],
+    pub old: bool = true, pub flies: bool = false, pub used: u64 = 0,
+    /// Until when it has asked ahead of its turn.
+    pub paid: i64 = 0,
+}
+
+/// A call on its way, or one that waits to be sent, again or for the first time.
+@derive(std.Json)
+pub struct Flight {
+    pub id: str, pub steps: str,
+    /// The questions in it, when it only looks.
+    pub asks: Vec<str> = [],
+    pub says: str = "",
+    /// Is out until it has come back. Before that it waits until then.
+    pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
+    /// It takes back what another did.
+    pub back: bool = false,
+}
+
+/// A change that shows before the server has said yes, and after that until a newer answer has it.
+@derive(std.Json)
+pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, pub set: str = "{}", pub beside: Vec<Pair> = [], pub make: bool = false, pub trash: bool = false, pub done: u64 = 0 }
+
+/// The line on which the server says what was touched.
+@derive(Copy, std.Json)
+pub struct Wire { pub begun: bool = false, pub up: bool = false, pub asked: bool = false, pub heard: i64 = 0, pub next: i64 = 0, pub day: i64 = 0 }
+
+/// What somebody is told in passing.
+@derive(std.Json)
+pub struct Notice { pub id: u64, pub text: str, pub bad: bool = false, pub undo: bool = false, pub until: i64 = 0 }
+
+@derive(Copy, Eq)
+pub enum Telling { Said, Done, Wrong }
+
+@derive(std.Json)
+pub enum Past { Call(str), Kept { slot: u64, value: str } }
+
+/// What new ids are made of. The browser gives the first two numbers.
+@derive(Copy, std.Json)
+pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
+
+@derive(std.Json)
+pub struct Data {
+    pub known: Map<str, Known> = Map.new(),
+    pub flights: Vec<Flight> = [],
+    pub pending: Vec<Pending> = [],
+    pub line: Wire = Wire {},
+    pub notices: Vec<Notice> = [],
+    pub past: Vec<Past> = [],
+    pub turn: u64 = 0, pub now: i64 = 0, pub ahead: i64 = 0,
+    /// When something was refused, so that what showed it goes back.
+    pub refused: u64 = 0,
+    pub hidden: bool = false,
+    pub dice: Dice = Dice {},
+    pub versions: u64 = 0,
+    /// What a page wants done besides: the keyboard somewhere, another address.
+    @std.Json(omit_empty) pub steps: Vec<Said> = [],
+}
+/// The steps that a page takes itself.
+@derive(std.Json)
+pub enum Said { Go(str), Focus(str) }
+
+/// How often a question is asked again that has news all the time, in milliseconds.
+const TURN: i64 = 3_000
+const AWAY: str = "Scope cannot be reached. Try again."
+
+// ── What a page says ──
+
+/// Asks for rows, and puts them there when they come. They stand until others do, also when the question has become another one.
+pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find) {
+    ask.fields = .Some(Row.names<T>())
+    let text = "{\"do\":\"find\",\"with\":${std.json.encode(ask)}}"
+    if into.ask != text {
+        into.ask = text.clone()
+        into.version = 0
+        into.waits = true
+    }
+    let _ = d.known.update_or_insert(text.clone(), { => Known {} }, { mut _k => {} })
+    let turn = d.turn
+    let _ = d.known.modify(text, { mut k => k.used = turn })
+    let .Some(k) = d.known.get_view(text) else { return }
+    into.sorry = k.sorry.clone()
+    if k.version == 0 { return }
+    let since = into.turn
+    if k.version != into.version || d.refused > since {
+        let found = std.json.decode<Rows<T>>(k.text) catch { bad => {
+            into.sorry = "The answer cannot be read: ${bad.format()}"
+            return
+        } }
+        into.rows = found.rows
+        into.touched = 0
+        since = 0
+    }
+    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.asked) {
+        shows(p, mut into, ask)
+        into.touched = p.turn
+    } }
+    into.version = k.version
+    into.turn = turn
+    into.waits = false
+}
+@derive(std.Json)
+struct Rows<T> { rows: Vec<T> }
+
+/// The rows whose field leads to this record.
+pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
+
+/// One value that is written, and how it shows until the server has it.
+pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None, sent: bool = true }
+pub fn put<T: std.Json>(field: str, value: T) -> Put {
+    let shown = std.json.encode(value)
+    Put { field: field.clone(), value: std.json.decode<std.json.Value>(shown) ?? .Null, shown }
+}
+/// To another record, which is shown by its name.
+pub fn put_link(field: str, to: Link) -> Put { Put { shown: std.json.encode(to), ..put(field, to.id) } }
+/// What the server works out by itself, as it will be.
+pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, ..put(field, value) } }
+/// Refused when a colleague was first, so that nobody writes over what they have not seen.
+pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(std.json.decode<std.json.Value>(std.json.encode(was)) ?? .Null), ..p } }
+
+/// A record that is changed, made or thrown away.
+pub struct Write { change: scope.Change, shown: Pending }
+priv fn write(kind: str, id: scope.Id, puts: Vec<Put>, make: bool) -> Write {
+    let (set, from, shown): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>, str) = ([], [], "{")
+    for one in puts {
+        if one.sent { set.push((one.field.clone(), one.value.clone())) }
+        if one.from is .Some(was) { from.push((one.field.clone(), was.clone())) }
+        shown.push("${if shown.len() == 1 { "" } else { "," }}${std.json.encode(one.field)}:${one.shown}")
+    }
+    shown.push("}")
+    let change = scope.Change { make, ..scope.Change.to(kind, id, set) }
+    if !from.is_empty() { change.from = scope.Change.to(kind, id, from).set }
+    Write { change, shown: Pending { turn: 0, call: "", kind: kind.clone(), id: "$id", set: shown, make } }
+}
+pub fn set(kind: str, id: scope.Id, move puts: Vec<Put>) -> Write { write(kind, id, puts, false) }
+pub fn make(kind: str, id: scope.Id, move puts: Vec<Put>) -> Write { write(kind, id, puts, true) }
+pub fn trash(kind: str, id: scope.Id) -> Write {
+    let w = write(kind, id, [], false)
+    Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
+}
+/// A new record shows at once in a list that is asked for by this too, though it stands in another record that is made with it.
+pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
+    w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
+    w
+}
+
+/// All of it or none. What it says stands there for a while with a way back, once it is done.
+pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
+    let call = "${d.fresh()}"
+    let changes: Vec<scope.Change> = []
+    for w in move writes {
+        d.pending.push(Pending { turn: d.turn, call: call.clone(), ..w.shown.clone() })
+        changes.push(w.change.clone())
+    }
+    let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
+    d.flights.push(Flight { id: call, steps, says: std.json.encode(says.key), turn: d.turn })
+}
+@derive(std.Json)
+struct Changes_ { changes: Vec<scope.Change> }
+
+/// This moment as the server writes one.
+pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
+pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
+pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
+/// `how` is whether it is about something that went wrong, or can be taken back.
+pub fn Data.tell(mut d: Data, english: str, how: Telling = .Said) {
+    let (bad, undo) = (how == .Wrong, how == .Done)
+    d.versions += 1
+    d.notices.push(Notice { id: d.versions, text: english.clone(), bad, undo, until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
+}
+
+@overflow(wrap)
+fn thrown(seed: u64) -> u64 {
+    let x = (seed ^ (seed >> 30)) * 0xbf58_476d_1ce4_e5b9
+    let y = (x ^ (x >> 27)) * 0x94d0_49bb_1331_11eb
+    y ^ (y >> 31)
+}
+
+/// An id for a new record.
+@overflow(wrap)
+pub fn Data.fresh(mut d: Data) -> scope.Id {
+    d.dice = Dice { one: d.dice.one + 0x9e37_79b9_7f4a_7c15, two: d.dice.two + 0xd1b5_4a32_d192_ed03 }
+    let (a, b) = (std.text.fmt_hex_u64(thrown(d.dice.one), 16), std.text.fmt_hex_u64(thrown(d.dice.two ^ d.dice.one), 16))
+    scope.Id.parse("${a[..8]}-${a[8..12]}-4${a[13..16]}-a${b[1..4]}-${b[4..16]}") ?? d.fresh()
+}
+
+// ── What shows before the server has it ──
+
+/// Two objects in one, where the first one goes first.
+fn merged(over: str, under: str) -> str {
+    let (out, names): (str, Vec<str>) = ("{", [])
+    for text in [over.clone(), under.clone()] {
+        let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
+        while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
+            let name = f.key_str() catch { std.json.Bad { .. } => continue }
+            if names.contains(name) { continue }
+            if !names.is_empty() { out.push(",") }
+            out.push("${std.json.encode(name)}:${std.text.from_utf8_lossy(f.value.raw() catch { std.json.Bad { .. } => continue })}")
+            names.push(name)
+        }
+    }
+    out.push("}")
+    out
+}
+
+fn shows<T: Row + std.Json>(p: Pending, mut into: Asked<T>, ask: scope.Find) {
+    let at: Option<u64> = .None
+    for i in 0..into.rows.len() { if Row.key(into.rows[i]) == p.id {
+        at = .Some(i)
+        break
+    } }
+    if at is .Some(i) {
+        if p.trash {
+            let _ = into.rows.try_remove(i)
+            return
+        }
+        into.rows[i] = std.json.decode<T>(merged(p.set, std.json.encode(into.rows[i]))) catch { std.json.Bad { .. } => return }
+    } else if p.make && ask.after.is_none() && fits(p, ask.fits) {
+        let row = std.json.decode<T>(merged("{\"id\":\"${p.id}\"}", p.set)) catch { std.json.Bad { .. } => return }
+        if ask.order is .Some(order) && !order.is_empty() && order[0].starts_with("-") {
+            into.rows.reverse()
+            into.rows.push(row)
+            into.rows.reverse()
+        } else { into.rows.push(row) }
+    }
+}
+
+/// Whether a new record belongs in a list, as far as that can be said here: each field that has to be something is that. Of anything else it is said by the server.
+fn fits(p: Pending, asked: Option<scope.Where>) -> bool {
+    let .Some(w) = asked else { return true }
+    if w.any.is_some() || w.none.is_some() || w.words.is_some() || w.has.is_some() || w.from.is_some() || w.before.is_some() || w.to.is_some() || w.empty.is_some() || w.differs.is_some() { return false }
+    for one in w.all ?? [] { if !fits(p, .Some(one.clone())) { return false } }
+    if w.field is .Some(field) && w.equals is .Some(value) {
+        let wants = std.json.encode(value)
+        for one in p.beside { if one.name == field && std.json.encode(one.value) == wants { return true } }
+        let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
+        let is = std.text.from_utf8_lossy((c.field(field) catch { std.json.Bad { .. } => return false }).raw() catch { std.json.Bad { .. } => return false })
+        return is == wants
+    }
+    true
+}
+
+// ── What goes and what comes ──
+
+/// What the browser is asked to do.
+@derive(std.Json)
+@std.Json(tag: "do")
+pub enum Errand {
+    Fetch { id: str, body: str },
+    Line { to: str }, Ping, Hang,
+    Go { to: str, push: bool },
+    Focus { node: u32 }, Scroll { node: u32, top: f64 },
+    Keep { name: str, value: str },
+    Language { is: str },
+}
+
+/// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
+pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
+    d.known.for_each_mut({ ask, mut k =>
+        for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
+        if k.used == turn && k.old && !k.flies && !(hidden && k.version > 0) && k.paid - now <= 3 * TURN {
+            k.flies = true
+            k.old = false
+            k.asked = turn
+            k.paid = std.num.max(k.paid, now) + TURN
+            asks.push(ask.clone())
+        }
+    })
+    if !asks.is_empty() { d.asks_for(move asks) }
+    // What is written goes one after the other, since the second may build on the first.
+    let writes = false
+    for i in 0..d.flights.len() {
+        let f = d.flights[i].clone()
+        let looks = !f.asks.is_empty()
+        if !looks && writes { continue }
+        writes = writes || !looks
+        if f.out || f.wait > now { continue }
+        d.flights[i].out = true
+        if f.began == 0 { d.flights[i].began = now }
+        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}}" })
+    }
+    if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
+        d.line.begun = true
+        if d.line.heard == 0 { d.line.heard = now }
+        out.push(.Line { to: "/live?ago=${std.num.max(0, now - d.line.heard)}" })
+    }
+    // Neither side notices when a line is cut. So something is said now and then, and a line that has not answered since the last time is left.
+    if d.line.up && d.line.next <= now {
+        if d.line.asked { out.push(.Hang) } else {
+            d.line.asked = true
+            out.push(.Ping)
+        }
+        d.line.next = now + 20_000
+    }
+    if d.known.len() > 100 { d.known.retain({ _ask, k => k.used + 200 > turn || k.flies }) }
+    d.pending.retain({ p => p.done == 0 || p.done + 200 > turn })
+    d.notices.retain({ n => n.until > now })
+}
+
+priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
+}
+
+/// When there is something to do though nothing happens, in milliseconds since 1970.
+pub fn Data.due(d: Data) -> i64 {
+    let (at, turn): (i64, u64) = (std.i64.MAX, d.turn)
+    for f in d.flights { if !f.out && f.wait > d.now { at = std.num.min(at, f.wait) } }
+    for n in d.notices { at = std.num.min(at, n.until) }
+    if d.line.next > 0 { at = std.num.min(at, d.line.next) }
+    d.known.for_each({ _ask, k =>
+        if k.used == turn && k.old && !k.flies && !d.hidden { at = std.num.min(at, k.paid - 3 * TURN) }
+        if k.used == turn { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
+    })
+    std.num.max(at, d.now + 1)
+}
+
+/// Kinds that somebody has touched. `*` is all of them.
+pub fn Data.touched(mut d: Data, kinds: Vec<str>) {
+    let all = kinds.contains("*")
+    d.known.for_each_mut({ _ask, mut k => { if all || k.rests.any({ one => one == "*" || kinds.contains(one) }) { k.old = true } } })
+}
+
+@derive(std.Json)
+struct Rests { rests: Vec<str> = ["*"] }
+
+/// The answer to a call. A status of 0 is that none came.
+pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
+    let .Some(at) = d.flights.find_index({ f => f.id == id }) else { return }
+    let f = d.flights[at].clone()
+    let answers: Vec<str> = []
+    let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len()
+    if !whole && (status == 0 || status == 200 || status >= 500) && f.tries < 2 && d.now - f.began < 2_000 + f.tries.to_i64() * 1_800 {
+        d.flights[at].out = false
+        d.flights[at].tries += 1
+        d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else { 1_500 })
+        return
+    }
+    let _ = d.flights.try_remove(at)
+    let refusal = if whole { "" } else { (std.json.decode<Sentence>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Sentence { sentence: AWAY } }).sentence }
+    if f.asks.is_empty() {
+        d.written(f, refusal)
+        return
+    }
+    if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
+        // One that is refused takes the others with it, so each is asked alone and hears its own.
+        for one in f.asks { d.asks_for([one.clone()]) }
+        return
+    }
+    for i in 0..f.asks.len() {
+        d.versions += 1
+        let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
+        let rests = (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests
+        let _ = d.known.modify(f.asks[i], { mut k =>
+            k.flies = false
+            k.sorry = refusal.clone()
+            if whole {
+                k.text = text.clone()
+                k.version = version
+                k.came = now
+                k.rests = rests.clone()
+            } else {
+                // It may be there again in a while, and nothing else may come to tell of it.
+                k.old = status == 0 || status >= 500
+                k.paid = now + 3 * TURN + 5_000
+            }
+        })
+    }
+}
+/// What is said to a person of a refusal, whoever refused.
+@derive(std.Json)
+struct Sentence { sentence: str }
+
+priv fn read_answers(body: [u8], mut out: Vec<str>) -> bool {
+    try {
+        let list = std.json.Cursor.new(body).field("answers")?
+        while list.next_elem()? is .Some(one) { out.push(std.text.from_utf8_lossy(one.raw()?)) }
+        true
+    } catch { std.json.Bad { .. } => false }
+}
+
+priv fn Data.written(mut d: Data, f: Flight, refusal: str) {
+    let turn = d.turn
+    if refusal.is_empty() {
+        for p in mut d.pending { if p.call == f.id { p.done = turn } }
+        if !f.back { d.past.push(.Call(f.id.clone())) }
+        let says = std.json.decode<str>(f.says) ?? ""
+        if !says.is_empty() { d.tell(says, if f.back { .Said } else { .Done }) }
+    } else {
+        d.pending.retain({ p => p.call != f.id })
+        d.refused = turn
+        d.tell(refusal, .Wrong)
+    }
+    // Whoever does something sees at once what came of it.
+    d.known.for_each_mut({ _ask, mut k =>
+        k.old = true
+        k.paid = 0
+    })
+}
+
+/// Takes back what was done last with the server.
+pub fn Data.takes_back(mut d: Data, call: str) {
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
+}
+
+pub fn Data.line_opened(mut d: Data) {
+    d.line.up = true
+    d.line.begun = false
+    d.line.asked = false
+    d.line.next = d.now + 20_000
+}
+pub fn Data.line_closed(mut d: Data) {
+    // Whoever has been signed out is told so by the answers to what they have open.
+    if !d.line.up { d.touched(["*"]) }
+    d.line.next = d.now + (if d.line.up { 500 } else { 5_000 })
+    d.line.up = false
+    d.line.begun = false
+}
+pub fn Data.line_said(mut d: Data, text: str) -> bool {
+    d.line.asked = false
+    d.line.heard = d.now
+    // What is late or due today has changed, and nobody did it.
+    let day = std.i64.div_floor(d.now / 1_000 + d.ahead, 86_400)
+    if d.line.day != 0 && d.line.day != day { d.touched(["*"]) }
+    d.line.day = day
+    if text.is_empty() || text == "pong" { return false }
+    if text == "bye" { return true }
+    d.touched(text.split(" "))
+    false
+}

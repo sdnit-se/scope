@@ -1,0 +1,121 @@
+/// Words, dates and sums in the language of whoever reads.
+namespace web
+
+/// English with holes in it, and what goes into them. After a number `[note|notes]` is the one or the many.
+pub struct Words { pub key: str, pub holds: Vec<Hold> = [] }
+
+/// What a hole holds.
+pub enum Hold { Text(str), Number(i64), Day(std.time.Date), Moment(i64), Sum { amount: f64, currency: str }, Words(Words) }
+
+/// What can stand in `t"..."`.
+pub trait Told { fn told(x: Self) -> Hold; }
+impl Told for str { fn told(x: Self) -> Hold { .Text(x.clone()) } }
+impl Told for u64 { fn told(x: Self) -> Hold { .Number(x.to_i64()) } }
+impl Told for i64 { fn told(x: Self) -> Hold { .Number(x) } }
+impl Told for Words { fn told(x: Self) -> Hold { .Words(x.clone()) } }
+impl Told for std.time.Date { fn told(x: Self) -> Hold { .Day(x) } }
+impl Told for Moment { fn told(x: Self) -> Hold { .Moment(x.ms) } }
+impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.num.parse_f64(std.json.encode(x.amount)) ?? 0.0, currency: x.currency.clone() } } }
+
+/// A moment as the server writes it, in milliseconds since 1970.
+@derive(Copy, Eq)
+pub struct Moment { pub ms: i64 }
+pub fn moment(text: str) -> Option<Moment> { .Some(Moment { ms: (std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return .None }).ns / 1_000_000 }) }
+/// A day as the server writes it.
+pub fn day(text: str) -> Option<std.time.Date> { (try std.time.parse_date(text)).ok() }
+
+@derive(Copy, Eq, std.Json)
+pub enum Language { @std.Json(rename: "en") English, @std.Json(rename: "sv") Swedish }
+
+/// Which language, and what the clock shows where somebody sits.
+pub struct Tongue { pub language: Language = .English, pub now: i64 = 0, pub ahead: i64 = 0, pub other: Map<str, str> = Map.new() }
+
+/// The lines of a file with words in another language: `English = the other`. A line that begins with `#` is a remark.
+pub fn lines_of(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for line in text.lines() {
+        if line.starts_with("#") { continue }
+        let two = line.split_once(" = ") catch { NotFound => continue }
+        out.insert(two.before.clone(), two.after.clone())
+    }
+    out
+}
+
+pub fn Tongue.says(t: Tongue, w: Words) -> str {
+    let pattern = if t.other.get_view(w.key) is .Some(known) { known.to_owned() } else { w.key.clone() }
+    if w.holds.is_empty() && !pattern.contains("[") { return pattern }
+    let (out, next, last): (str, u64, i64) = ("", 0, 2)
+    let i: u64 = 0
+    while i < pattern.len() {
+        let rest: view str = pattern[i..]
+        if rest.starts_with("{}") && next < w.holds.len() {
+            if w.holds[next] is .Number(n) { last = n }
+            out.push(t.shown(w.holds[next]))
+            next += 1
+            i += 2
+        } else if rest.starts_with("[") && (try rest.find("]")).ok() is .Some(end) {
+            let between = (try rest.find("|")).ok() ?? end
+            if last == 1 { out.push(rest[1..std.num.min(between, end)]) } else { out.push(rest[std.num.min(between + 1, end)..end]) }
+            i += end + 1
+        } else {
+            let c = std.text.decode_char(pattern, i)
+            out.push(pattern[i..i + c.len])
+            i += c.len
+        }
+    }
+    out
+}
+
+priv fn Tongue.shown(t: Tongue, h: Hold) -> str {
+    match h {
+        .Text(text) => text.clone(),
+        .Words(words) => t.says(words),
+        .Number(n) => t.grouped(n),
+        .Day(date) => t.day(date),
+        .Moment(ms) => t.moment(ms),
+        .Sum { amount, currency } => {
+            let whole = t.grouped((amount + (if amount < 0.0 { -0.5 } else { 0.5 })).to_i64())
+            if t.language == .Swedish { "$whole ${if currency == "SEK" { "kr" } else { currency.clone() }}" } else { "$currency $whole" }
+        },
+    }
+}
+
+/// `12,500`, or `12 500` with a space that no line breaks at.
+priv fn Tongue.grouped(t: Tongue, n: i64) -> str {
+    let digits = "${if n < 0 { 0 - n } else { n }}"
+    let out: str = if n < 0 { "-" } else { "" }
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(if t.language == .Swedish { "\u{a0}" } else { "," }) }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+/// The day that it is where somebody sits.
+pub fn Tongue.today(t: Tongue) -> std.time.Date { local(t.now, t.ahead).date }
+priv fn local(ms: i64, ahead: i64) -> std.time.DateTime { std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, ahead) }
+
+/// The names in English, which the file with words has in the other language.
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+priv const LONG_MONTHS: [str; 12] = ["January", "February", "March", "April", "May (month)", "June", "July", "August", "September", "October", "November", "December"]
+pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+pub fn Tongue.word(t: Tongue, english: str) -> str { t.says(Words { key: english.clone() }) }
+/// `March 2027`, over a calendar.
+pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str { "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}" }
+
+/// `Today`, `Tomorrow`, `28 Dec`, and with its year when that is another one.
+pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
+    let today = t.today()
+    match std.time.days_from_civil(date) - std.time.days_from_civil(today) {
+        0 => t.word("Today"), 1 => t.word("Tomorrow"), -1 => t.word("Yesterday"),
+        _ => "${date.day.to_u64()} ${t.word(MONTHS[date.month.to_u64() - 1])}${if date.year == today.year { "" } else { " ${date.year}" }}",
+    }
+}
+
+/// A moment of today is its time, and any other is its day.
+priv fn Tongue.moment(t: Tongue, ms: i64) -> str {
+    let at = local(ms, t.ahead)
+    if at.date == t.today() { "${two(at.time.hour.to_u64())}:${two(at.time.minute.to_u64())}" } else { t.day(at.date) }
+}
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }

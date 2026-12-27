@@ -1,0 +1,369 @@
+/// What a view is written with. `v.el("button", LOOK, [.Press(act)]) { v => v.say(t"Save") }` is an element with its look, what is set on it, and what stands in it.
+namespace web
+
+/// What can be set on an element.
+pub enum Set {
+    /// Nothing, for a set that only sometimes is there.
+    None,
+    /// Tells one row from the next, so that each keeps what is its own when they change places.
+    Key(str),
+    /// What `focus("...")` finds it by.
+    Name(str),
+    /// Which `.Is` of its look holds.
+    Is(str), IsIf(str, bool),
+    /// What a screen reader says that it is, and how it calls it: in words of ours, or by a name from the database.
+    Role(str), Label(Words), Called(str),
+    /// `aria-` with this name, and any other attribute.
+    Aria(str, str), Attr(str, str), Flag(str, bool),
+    /// A link to an address of ours.
+    To(str),
+    /// What stands in a field, and what it says while nothing does.
+    Value(str), Hint(Words),
+    Press(Act), Type(Act),
+    /// The keyboard comes to it or to something in it, and leaves.
+    Enter(Act), Leave(Act),
+    /// A right click, a long press and the menu key alike.
+    Menu(Act),
+    /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them.
+    Keys(str, Act),
+    /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
+    Popup(Act),
+    /// Can be dragged. It is written `web.drags(list: ..)`.
+    Drag(Box<Drag>),
+    /// Goes along when that one is dragged, as the cells of a column do.
+    Rides { list: str, key: str },
+    /// Changes a width. It is written `web.widens(list: ..)`.
+    Widen(Box<Widen>),
+    /// A list that `Drag` and `Widen` happen in.
+    List(str),
+    /// Scrolls, and is asked how far it has by `v.many`.
+    Scroll,
+    /// The columns of a `.Grid`, and how wide all of them are at least.
+    Tracks(Vec<Track>), Least(u64),
+    /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
+    /// the keyboard coming to it the number.
+    At(u64, str),
+    /// The keyboard goes there when it comes, and all its text is marked.
+    First,
+}
+
+/// Among those of the same list, by pointer, finger (held a while) and Alt with an arrow. `TYPED` becomes the key of the one that it is put before, or nothing for last.
+pub struct Drag { pub list: str, pub key: str, pub called: str = "", pub drop: Act }
+pub fn drags(move how: Drag) -> Set { .Drag(Box.new(how)) }
+/// The width of what `.Rides` with this key, by pointer, finger and arrow. `TYPED` becomes the new width.
+pub struct Widen { pub list: str, pub key: str, pub now: u64, pub least: u64, pub most: u64, pub called: str, pub done: Act }
+pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
+
+/// How wide a column is: so many pixels, as wide as what it holds, a share of what is left, or what `Widen` says of it.
+pub enum Track { Px(u64), Hug, Share(u64), Rides { key: str, px: u64 } }
+
+@derive(Copy, Eq, std.Json)
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll }
+
+pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
+
+/// What parts have for themselves. One that is not drawn any more loses it, unless it is `kept`, which has a name and stays in this browser.
+@derive(std.Json)
+pub struct Slot {
+    pub value: str, pub kept: str = "", pub turn: u64 = 0, pub stays: bool = false,
+    /// What a part has been told since it was drawn.
+    @std.Json(omit_empty) pub heard: Vec<str> = [],
+}
+
+pub const SPARE: u64 = 2
+pub const SCROLLS: u64 = 12
+/// How far something has been scrolled and how high it is.
+@derive(Copy, Eq, std.Json)
+pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0 }
+
+pub struct View {
+    pub tree: Tree = Tree {},
+    pub deeds: Vec<Deed> = [],
+    pub slots: Map<u64, Slot> = Map.new(),
+    pub tongue: Tongue = Tongue {},
+    /// How high a row is: 36 pixels, and 44 for a finger.
+    pub row: u64 = 36,
+    /// The looks that the browser has, and those that it has to get.
+    pub known: Map<str, u64> = Map.new(),
+    pub css: str = "",
+    pub turn: u64 = 0,
+    /// What is kept and has become something else while this was drawn, and what it was.
+    pub changed: Vec<(u64, str)> = [],
+    /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
+    pub spare: u64 = SPARE,
+    /// In a test: whatever `.Is` says has to be in the look.
+    pub strict: bool = false,
+    /// While parts are shown and not used, none of them takes the keyboard.
+    pub still: bool = false,
+    /// Where the page goes in what stands around it.
+    pub hole: u32 = NONE,
+    priv at: u32 = NONE,
+    priv counts: Vec<(u64, u64)> = [],
+}
+
+@overflow(wrap)
+priv fn mixed(seed: u64, text: str) -> u64 {
+    let h = (seed ^ 0x9e37_79b9_7f4a_7c15) * 0x0000_0100_0000_01b3
+    for c in std.bytes.of_str(text) { h = (h ^ c.to_u64()) * 0x0000_0100_0000_01b3 }
+    h ^ (h >> 29)
+}
+
+/// The how manieth of its sort this is in what is being drawn.
+priv fn View.count(mut v: View, sort: u64) -> u64 {
+    for i in 0..v.counts.len() {
+        let k = v.counts.len() - 1 - i
+        if v.counts[k].0 == 0 { break }
+        if v.counts[k].0 == sort { v.counts[k].1 += 1; return v.counts[k].1 }
+    }
+    v.counts.push((sort, 0))
+    0
+}
+
+pub fn View.begin(mut v: View) {
+    v.tree.clear()
+    v.deeds.clear()
+    v.counts.clear()
+    v.turn += 1
+    v.hole = NONE
+    v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
+}
+
+/// Has a style sheet with this look in it, once.
+priv fn View.dressed(mut v: View, look: Look) {
+    if v.known.get_view(look.name) is .Some(size) {
+        // Two looks have the same name.
+        assert !v.strict || size == look.css.len()
+        return
+    }
+    v.known.insert(look.name.clone(), look.css.len())
+    v.css.push(look.css)
+}
+
+/// It is `@inline`, as everything has to be that takes a body: without that Blood 0.0.25 refuses one in a loop that uses what the loop has.
+@inline
+pub fn View.el(mut v: View, tag: str, look: Look, move set: Vec<Set>, body: (mut View) -> ()) {
+    let around = v.goes_in(tag, look, set)
+    body(mut v)
+    v.goes_out(around)
+}
+pub fn View.goes_in(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> (u32, u64) {
+    let around = (v.at, v.counts.len())
+    let id = v.opened(tag, look, set)
+    v.counts.push((0, 0))
+    v.at = id
+    around
+}
+pub fn View.goes_out(mut v: View, around: (u32, u64)) {
+    v.at = around.0
+    // The parent may have counted this one, which stays.
+    let first = around.1
+    while first < v.counts.len() && v.counts[first].0 != 0 { first += 1 }
+    v.counts.truncate(first)
+}
+
+/// The page goes here, after all else that stands in the same element.
+pub fn View.here(mut v: View) { v.hole = v.at }
+pub fn View.into_hole(mut v: View) {
+    if v.hole != NONE { v.at = v.hole }
+    v.counts.push((0, 0))
+}
+
+/// One with nothing in it, such as a field.
+pub fn View.leaf(mut v: View, tag: str, look: Look, move set: Vec<Set>) { let _ = v.opened(tag, look, set) }
+
+/// Words of ours.
+pub fn View.say(mut v: View, words: Words) { v.text(v.tongue.says(words)) }
+
+/// What stands in the database, as it is.
+pub fn View.text(mut v: View, text: str) {
+    if text.is_empty() { return }
+    let at = v.at
+    if v.tree.nodes[at].first == NONE && v.tree.nodes[at].text.is_empty() { v.tree.nodes[at].text = text.clone(); return }
+    v.alone()
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[at].id, own), own, tag: "#", text: text.clone(), parent: at })
+}
+
+/// A text that stood alone gets something beside it, and so becomes a node of its own.
+priv fn View.alone(mut v: View) {
+    if v.tree.nodes[v.at].text.is_empty() || v.tree.nodes[v.at].first != NONE { return }
+    let text = std.mem.take(mut v.tree.nodes[v.at].text)
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: "#", text, parent: v.at })
+}
+
+priv fn View.numbered(mut v: View, tag: str, look: str) -> u64 {
+    let sort = mixed(mixed(3, tag), look) | 1
+    let nth = v.count(sort)
+    both(sort, nth)
+}
+@overflow(wrap)
+priv fn both(a: u64, b: u64) -> u64 {
+    let h = (a ^ (b * 0x9e37_79b9_7f4a_7c15)) * 0xff51_afd7_ed55_8ccd
+    h ^ (h >> 32)
+}
+
+priv fn View.opened(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> u32 {
+    v.alone()
+    v.dressed(look)
+    let (key, name): (str, str) = ("", "")
+    for one in set { match one { .Key(k) | .At(_, k) => key = k.clone(), .Name(n) => name = n.clone(), _ => () } }
+    let own = if key.is_empty() { v.numbered(tag, look.name) } else { mixed(mixed(11, tag), key) }
+    let from = v.tree.attrs.len().to_u32()
+    let node = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: tag.clone(), name: move name, parent: v.at, from, to: from })
+    if !look.name.is_empty() { v.attr("class", look.name) }
+    let (is, hears, style): (str, str, str) = ("", "", "")
+    for one in move set { v.put(node, one, mut is, mut hears, mut style) }
+    if !is.is_empty() {
+        v.attr("data-is", is)
+        if v.strict { for one in is.split(" ") { assert look.css.contains("[data-is~=$one]") } }
+    }
+    if !style.is_empty() { v.attr("style", style) }
+    // What the browser has to tell of. It is no attribute there.
+    if !hears.is_empty() { v.attr("on", hears) }
+    v.tree.nodes[node].to = v.tree.attrs.len().to_u32()
+    node
+}
+
+priv fn View.attr(mut v: View, name: str, value: str) { v.tree.attrs.push(Pair { name: name.clone(), value: value.clone() }) }
+priv fn word(mut words: str, one: str) {
+    if !words.is_empty() { words.push(" ") }
+    words.push(one)
+}
+priv fn View.hears(mut v: View, node: u32, on: On_, move act: Act, mut hears: str, said: str, keys: str = "") {
+    if act.is_nothing() && on != .Scroll { return }
+    word(mut hears, said)
+    v.deeds.push(Deed { node, on, keys: keys.clone(), act })
+}
+
+priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: str, mut style: str) {
+    match move set {
+        .None | .Key(_) | .Name(_) => (),
+        .Is(what) => word(mut is, what),
+        .IsIf(what, on) => { if on { word(mut is, what) } },
+        .Role(role) => v.attr("role", role),
+        .Label(words) => { let said = v.tongue.says(words); v.attr("aria-label", said) },
+        .Called(name) => v.attr("aria-label", name),
+        .Aria(name, value) => v.attr("aria-$name", value),
+        .Attr(name, value) => v.attr(name, value),
+        .Flag(name, on) => { if on { v.attr(name, "") } },
+        .To(address) => v.attr("href", address),
+        .Value(value) => v.attr("value", value),
+        .Hint(words) => { let said = v.tongue.says(words); v.attr("placeholder", said) },
+        .Press(act) => v.hears(node, .Press, act, mut hears, "press"),
+        .Type(act) => v.hears(node, .Type, act, mut hears, "type"),
+        .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
+        .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
+        .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
+        .Keys(keys, act) => v.hears(node, .Keys, act, mut hears, "keys:${keys.replace(" ", ",")}", keys),
+        .Popup(act) => {
+            v.attr("popover", "auto")
+            v.hears(node, .Shut, act, mut hears, "shut")
+        },
+        .List(name) => v.attr("data-list", name),
+        .Rides { list, key } => {
+            v.attr("data-rides", "$list $key")
+        },
+        .Drag(how) => {
+            let d = how.take()
+            v.attr("data-drag", "${d.list} ${d.key}")
+            v.attr("aria-roledescription", v.tongue.word("can be moved with Alt and an arrow"))
+            v.hears(node, .Drop, d.drop, mut hears, "drop")
+        },
+        .Widen(how) => {
+            let w = how.take()
+            for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "${w.list} ${w.key}"), ("aria-valuenow", "${w.now}"), ("aria-valuemin", "${w.least}"), ("aria-valuemax", "${w.most}"), ("aria-label", w.called.clone())] { v.attr(name, value) }
+            v.hears(node, .Widened, w.done, mut hears, "widened")
+        },
+        .Scroll => {
+            v.attr("tabindex", "-1")
+            v.tree.nodes[node].scrolls = true
+            v.hears(node, .Scroll, nothing(), mut hears, "scroll")
+        },
+        .Tracks(tracks) => {
+            style.push("--tracks:")
+            for one in tracks {
+                match one {
+                    .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
+                    .Rides { px, .. } => style.push("${px}px "),
+                }
+            }
+            style.push(";")
+        },
+        .Least(px) => style.push("min-width:${px}px;"),
+        .At(i, key) => {
+            style.push("top:${i * v.row}px")
+            v.attr("data-at", "$i")
+            v.attr("data-key", key)
+            v.tree.nodes[node].reuses = true
+        },
+        .First => { if !v.still { v.attr("autofocus", "") } },
+    }
+}
+
+/// A state of its own for the part that is being drawn. It is asked for inside the element that the part is.
+pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
+    let sort = mixed(5, name) | 1
+    let nth = v.count(sort)
+    v.slot(both(v.tree.nodes[v.at].id, both(sort, nth)), "", first)
+}
+
+/// One that stays in this browser, and is the same wherever it is asked for by this name.
+pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> { v.slot(mixed(7, name), name, first) }
+
+/// The state of a part that has an `on`. What it was told since it was drawn last happens now.
+pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept: bool, move first: T) -> Own<T> {
+    let own = if kept { v.kept(name, first) } else { v.own(name, first) }
+    let .Some(slot) = v.slots.lookup(own.slot) else { return own }
+    if slot.heard.is_empty() { return own }
+    for what in slot.heard { if (try std.json.decode<M>(what)).ok() is .Some(said) { own.now.on(said) } }
+    let value = std.json.encode(own.now)
+    v.slots.insert(own.slot, Slot { value, heard: [], ..slot.clone() })
+    if !slot.kept.is_empty() { v.changed.push((own.slot, slot.value.clone())) }
+    own
+}
+
+priv fn View.slot<T: std.Json>(mut v: View, slot: u64, kept: str, move first: T) -> Own<T> {
+    let turn = v.turn
+    if v.slots.get_view(slot) is .Some(known) {
+        let now = (try std.json.decode<T>(known.value)).ok()
+        let same = Slot { kept: kept.clone(), turn, ..known.to_owned() }
+        v.slots.insert(slot, same)
+        return Own { now: now ?? first, slot }
+    }
+    v.slots.insert(slot, Slot { value: std.json.encode(first), kept: kept.clone(), turn })
+    Own { now: first, slot }
+}
+
+/// Which rows are to be drawn: those that can be seen, and some on either side so that whoever scrolls sees no hole.
+pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
+    let (top, high) = ((s.top / row.to_f64()).to_u64(), (s.high / row.to_f64()).to_u64() + 1)
+    let from = (if top > spare { top - spare } else { 0 }) / 4 * 4
+    (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, top + high + spare))
+}
+
+/// Many rows of one height in an element that has `.Scroll`. Only those that are seen are drawn, and `also`, such as where the keyboard is. Each sets `.At(i)` on itself.
+@inline
+pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64) -> ()) {
+    let rows = v.seen(count, also)
+    v.el("div", MANY, [.Attr("style", "height:${count * v.row}px"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+}
+priv fn View.seen(mut v: View, count: u64, also: Option<u64>) -> Vec<u64> {
+    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare)
+    let out: Vec<u64> = [i for i in from..to]
+    if also is .Some(i) && i < count && !out.contains(i) { out.push(i) }
+    out.sort()
+    out
+}
+const MANY: Look = look("many", [.Holds])
+
+/// How far that has been scrolled which is being drawn, or what it stands in.
+priv fn View.scrolled(mut v: View) -> Scrolled {
+    let at = v.at
+    while !v.tree.nodes[at].scrolls && v.tree.nodes[at].parent != NONE { at = v.tree.nodes[at].parent }
+    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled {}).now
+}
+pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
+
+/// Without a look.
+pub const PLAIN: Look = Look { name: "", css: "" }

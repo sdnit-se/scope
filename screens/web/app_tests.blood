@@ -1,0 +1,126 @@
+namespace web
+
+@derive(std.Json, Row)
+struct Shop { id: scope.Id, name: str, city: Option<str> }
+@derive(std.Json)
+struct At { open: str = "", words: str = "", sort: str = "name" }
+@derive(std.Json)
+struct Shops { shops: Asked<Shop> = Asked.none(), more: Asked<Shop> = Asked.none(), notes: u64 = 0 }
+@derive(std.Json)
+enum Said_ { Words(str), Rename { id: scope.Id, name: str }, Add, Drop(scope.Id) }
+
+impl Page<At, Said_> for Shops {
+    fn asks(mut s: Self, at: At, mut d: Data) {
+        d.find(mut s.shops, scope.Find { kind: "company", order: .Some([at.sort.clone()]) })
+        if !at.open.is_empty() { d.find(mut s.more, scope.Find { kind: "person" }) }
+    }
+    fn on(mut s: Self, mut at: At, what: Said_, mut d: Data) {
+        match what {
+            .Words(words) => { at.words = words.clone(); s.notes += 1 },
+            .Rename { id, name } => { if s.shops.by(id) is .Some(was) { d.change([set("company", id, [put("name", name).from(was.name)])], t"Renamed.") } },
+            .Add => { let id = d.fresh(); d.change([make("company", id, [put("name", "New")])], t"Added.") },
+            .Drop(id) => d.change([trash("company", id)], t"Thrown away."),
+        }
+    }
+    fn view(s: Self, at: At, mut v: View) {
+        v.leaf("input", PLAIN, [.Label(t"Filter"), .Value(at.words.clone()), .Type(say(Said_.Words(TYPED)))])
+        if s.shops.waits { v.el("p", PLAIN, []) { v => v.say(t"Waits") } }
+        for one in s.shops.rows { v.el("li", PLAIN, [.Key("${one.id}")]) { v =>
+            v.el("a", PLAIN, [.To(to("shops", At { open: "${one.id}", ..at.clone() }))]) { v => v.text(one.name) }
+            v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
+            v.leaf("button", PLAIN, [.Called("Throw away ${one.name}"), .Press(say(Said_.Drop(one.id)))])
+        } }
+        v.el("button", PLAIN, [.Press(say(Said_.Add))]) { v => v.say(t"Add") }
+        v.el("p", PLAIN, []) { v => v.text("${at.open} ${s.more.rows.len()} ${s.notes}") }
+    }
+}
+
+fn around(a: Around, mut v: View) {
+    v.el("main", PLAIN, [.Keys("Mod+z", Act { steps: [.Undo] }), .Label(t"All")]) { v => v.here() }
+    for one in a.notices { v.el("p", PLAIN, [.Key("${one.id}")]) { v => v.text(one.text) } }
+}
+fn shops() -> Site { Site { pages: [page<Shops, At, Said_>("shops")], around } }
+
+const A: str = "00000000-0000-4000-8000-00000000000a"
+const B: str = "00000000-0000-4000-8000-00000000000b"
+fn two_shops() -> str { "[{\"id\":\"$A\",\"name\":\"Alpha\",\"city\":\"Umeå\"},{\"id\":\"$B\",\"name\":\"Beta\",\"city\":null}]" }
+
+test "what is said becomes the state, the state the address, and the address the state" {
+    let p = trial(shops(), "/shops?words=x", [("company", two_shops()), ("person", two_shops())])
+    assert p.shows("Alpha") && p.sent.len() == 1 && p.sent[0].contains("\"fields\":[\"name\",\"city\"],\"order\":[\"name\"]")
+    p.types("Filter", "al")
+    // A colleague's change comes in between two letters.
+    p.becomes("company", two_shops())
+    p.types("Filter", "alp ha")
+    assert p.address() == "/shops?words=alp%20ha" && p.pushed == 1
+    p.press("Alpha")
+    p.settles()
+    assert p.address() == "/shops/$A?words=alp%20ha" && p.shows("$A 2 2") && p.pushed == 2
+    p.happens(Happened { what: "back", text: "/shops" })
+    assert p.address() == "/shops" && p.shows(" 2 2")
+}
+
+test "a change shows at once, stays when it is done, and goes back with a sentence when it is refused" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    assert p.shows("Gamma") && !p.shows("Alpha")
+    assert p.sent[1].contains("\"set\":{\"name\":\"Gamma\"},\"from\":{\"name\":\"Alpha\"}")
+    p.settles()
+    // The server here still says what it said before, so what it says is what stands.
+    assert p.shows("Renamed.") && p.shows("Alpha")
+    p.refuses("A colleague was first.")
+    p.leaves("Name of Beta", "Delta")
+    assert p.shows("Delta")
+    p.settles()
+    assert p.shows("Beta") && !p.shows("Delta") && p.shows("A colleague was first.")
+    p.press("Add")
+    p.press("Throw away Beta")
+    assert p.shows("New") && !p.shows("Throw away Beta") && !p.reads().contains("Beta")
+}
+
+test "an answer that is lost is asked for again with the same id, and what waits its turn goes after" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    p.leaves("Name of Beta", "Delta")
+    assert p.sent.len() == 2
+    p.loses()
+    assert p.sent.len() == 2 && p.shows("Gamma")
+    p.waits(300)
+    assert p.sent.len() == 3 && p.sent[2] == p.sent[1]
+    p.settles()
+    // The second change went when the first was in, and after each of them the list was asked for anew.
+    assert p.sent.len() == 6 && p.sent[3].contains("Delta") && p.sent[4].contains("find") && p.sent[5].contains("find")
+    for _ in 0..4u64 { p.leaves("Name of Beta", "Lost"); p.loses(); p.waits(400); p.loses(); p.waits(1_600); p.loses() }
+    assert p.shows("Scope cannot be reached. Try again.") && !p.shows("Lost")
+}
+
+test "a colleague's change comes in by itself, and what nobody has touched is not asked for" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    let asked = p.sent.len()
+    p.becomes("deal", "[]")
+    assert p.sent.len() == asked
+    p.becomes("company", two_shops().replace("Alpha", "Omega"))
+    assert p.shows("Omega") && !p.shows("Alpha")
+}
+
+test "the next version goes on where this one was, and touches nothing on the page" {
+    let p = trial(shops(), "/shops?words=x", [("company", two_shops())])
+    p.types("Filter", "y")
+    let next = App {}
+    let said = next.begin(shops(), Begins { address: "/shops?words=y", was: .Some(std.json.decode<Saved>(p.app.save(shops()))?) }, p.now)
+    assert said.contains("\"page\":[]") && next.address == "/shops?words=y"
+}
+
+test "one step takes back what was done last" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.press("Throw away Beta")
+    p.settles()
+    let call = p.sent[1][7..43].clone()
+    p.keys("All", "Mod+z")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}")
+}
+
+test "a link is sent by its id and shown by its name" {
+    let p = put_link("owner", Link { id: scope.Id.parse(A)?, name: .Some("Kim") })
+    assert std.json.encode(p.value) == "\"$A\"" && p.shown.contains("\"name\":\"Kim\"")
+}

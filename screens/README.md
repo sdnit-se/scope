@@ -1,0 +1,71 @@
+# The new screens
+
+Pages in Blood that run in the browser. `web/` is the small framework, `part/` what pages are put together of, `page/` the pages, `host/` the TypeScript under it all. It goes away when Blood's own framework comes, so a page knows only `web.` and `part.`
+
+The state is data, what happens is data, and a page is a function of the state:
+
+    something happens → `on` makes another state of it → `asks` says what that wants to know → `view` draws it → the browser is told of what has changed
+
+## A part
+
+A function that takes the view first, what it needs, and then what can be left out, by name. Its look stands beside it and touches nothing else. This is `tag` in `part/person.blood`, with one tone of its four.
+
+```blood
+const TAG: web.Look = web.look("tag", [.Pad(.Hair, .Tight), .Round(.Small), .Back(.Hover), .Is("bad", [.Back(.Bad), .Ink(.Bad)])])
+
+/// A word for what state something is in. The colour only repeats what the word says.
+pub fn tag(mut v: web.View, words: web.Words, tone: Tone = .Plain) {
+    v.el("span", TAG, [.IsIf("bad", tone == .Bad)]) { v => v.say(words) }
+}
+fn tag_shown(mut v: web.View) { tag(mut v, t"Late", .Bad) }
+```
+
+- **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish stands in `sv.txt`, and a test says what lacks it.
+- **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
+- **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
+- **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
+- Whatever takes a body is `@inline`, and calls it in one place.
+- `tag_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
+
+## A page
+
+A file in `page/` and a line in `main.blood`. `page/people.blood` is a small one, `page/customers.blood` a whole one. It has four things, and every field in them something that it is from the beginning:
+
+- **a row** for each kind, `@derive(std.Json, web.Row)`, whose fields are what the server is asked for and are called what they are there;
+- **an address**, a struct of texts. `open` stands in the path, the others behind the question mark, and back and forward work by themselves;
+- **a state**, and an enum of **what is said** in it, whose fields have names, since an agent says the same;
+- **`asks`, `on` and `view`.** `d.find(mut s.companies, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `d.change([web.set("company", id, [web.put("name", name).from(was)])], t"Renamed.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
+
+## A test
+
+Without a browser, in milliseconds. `page/customers_tests.blood` has them all.
+
+```blood
+let p = web.trial(site, "/customers", [("company", companies())])
+p.press("Stenvik Energi")
+p.types("Name of the company", "Stenvik Kraft")
+p.keys("Name of the company", "Enter")
+assert p.shows("Stenvik Kraft")
+p.refuses("Somebody was first.")
+p.settles()
+assert p.shows("Stenvik Energi")
+```
+
+`p.with_server()?` holds what a page asks for against the fields that the server names.
+
+## The host
+
+`host/host.ts` does what a browser gives to nobody but a script: it touches the page as it is told, says what a hand, the server and the clock do, and holds the line to `/live`. It never touches a field that somebody is writing in, unless the page has made it something else. `host/hands.ts` is dragging, widening and holding still. `scope.say({ Filter: { words: "sten" } })` and `scope.state()` in the browser are for an agent.
+
+## Every day
+
+| | |
+|---|---|
+| `screens/try` | what the compiler says and all tests, in some 15 seconds. `screens/try web` is the framework alone, `screens/try page/customers_tests.blood -k note` one test |
+| `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
+| `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
+| `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
+| `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.54.2` before it is Safari 26.0, `firefox@1.54.2` Firefox 140 |
+| `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
+
+For `see`, `play` and `measure`, `SCREENS_PORT=18777 screens/dev.ts still` stands in another window with what `make` has made.

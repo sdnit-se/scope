@@ -1,0 +1,27 @@
+namespace web
+
+priv fn swedish() -> Tongue { Tongue { language: .Swedish, now: 1_798_372_800_000, ahead: 3_600, other: lines_of("# x\n{} [note|notes] by {} = {} [anteckning|anteckningar] av {}\nToday = I dag\nDec = dec\nSave = Spara\n") } }
+
+test "words keep their holes in both languages, and a number picks the one or the many" {
+    let (en, sv) = (Tongue {}, swedish())
+    let who: str = "Kim [x]"
+    assert en.says(t"${1u64} [note|notes] by $who") == "1 note by Kim [x]"
+    assert en.says(t"${1_250u64} [note|notes] by $who") == "1,250 notes by Kim [x]"
+    assert sv.says(t"${1u64} [note|notes] by $who") == "1 anteckning av Kim [x]"
+    assert sv.says(t"${1_250u64} [note|notes] by $who") == "1\u{a0}250 anteckningar av Kim [x]"
+    assert sv.says(t"Save") == "Spara" && sv.says(t"No such line") == "No such line"
+}
+
+test "a day is said as people say it, with its year when that is another one" {
+    let sv = swedish()
+    let today = sv.today()
+    assert sv.says(t"$today") == "I dag"
+    assert sv.day(std.time.add_days(today, -5)) == "22 dec"
+    assert sv.day(std.time.add_days(today, -365)) == "27 dec 2025"
+    assert moment("2026-12-27T12:05:00.000000Z") is .Some(m) && sv.says(t"$m") == "13:05"
+}
+
+test "a sum is said without its hundredths, in the way of the language" {
+    let sum = std.json.decode<scope.Money>("{\"amount\":1250000.4,\"currency\":\"SEK\"}")?
+    assert Tongue {}.says(t"$sum") == "SEK 1,250,000" && swedish().says(t"$sum") == "1\u{a0}250\u{a0}000 kr"
+}

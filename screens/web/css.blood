@@ -1,0 +1,178 @@
+/// How things look. A look is a constant beside its component and can touch nothing but the element it is given to. All it can say is here, so a colour or a
+/// space that is not one of ours does not compile. It is made into CSS when the program is built.
+namespace web
+
+/// The colours of what is written and drawn.
+@derive(Copy, Eq)
+pub enum Ink { Text, Muted, Key, OnKey, Good, Warn, Bad, Inherit }
+/// The colours of what lies behind.
+@derive(Copy, Eq)
+pub enum Back { None, Page, Quiet, Raised, Hover, Pressed, Chosen, Key, KeyHover, Good, Warn, Bad }
+@derive(Copy, Eq)
+pub enum Line { None, Faint, Strong, Key, Bad }
+/// 0, 2, 4, 6, 8, 12, 16 and 24 pixels.
+@derive(Copy, Eq)
+pub enum Space { None, Hair, Tiny, Tight, Small, Medium, Large, Wide }
+/// Letters of 12, 13, 15 and 20 pixels.
+@derive(Copy, Eq)
+pub enum Type { Small, Body, Title, Head }
+@derive(Copy, Eq)
+pub enum Weight { Plain, Medium, Strong }
+@derive(Copy, Eq)
+pub enum Round { None, Small, Medium, Full }
+/// What a thing measures: a sign 16, a mark 20, a control 28, a row 36, a bar 44, a menu 220, a panel 420.
+@derive(Copy, Eq)
+pub enum Size { Sign, Mark, Control, Row, Bar, Menu, Panel, Whole, Hug }
+@derive(Copy, Eq)
+pub enum Side { Top, Right, Bottom, Left, All }
+@derive(Copy, Eq)
+pub enum Along { Start, Middle, End, Between, Stretch }
+
+/// One thing that a look says.
+pub enum Rule {
+    /// Children beside each other, and under each other, with so much between them.
+    Row(Space), Stack(Space),
+    /// In columns that whoever draws it gives with `.Tracks`.
+    Grid(Space),
+    /// Where the children stand along the way they go, and across it.
+    Along(Along), Across(Along),
+    /// Takes what is left, may get smaller than its words, or keeps its size.
+    Grow, Shrink, Keep, Wrap,
+    Pad(Space, Space), PadSide(Side, Space),
+    Wide(Size), High(Size), AtLeast(Size), AtMost(Size),
+    Ink(Ink), Back(Back), Edge(Side, Line), Round(Round), Lifted,
+    Type(Type), Weight(Weight), Digits, OneLine, Lines, Centered,
+    /// It scrolls in itself, clips what is too much, or stays at the top of what scrolls.
+    Scrolls, Clips, Sticks,
+    /// A child can stand over it, and it stands over its parent: at a side of it, or all of it.
+    Holds, Over(Side),
+    /// What a hand does: a cursor, and that a finger moves this and not the page.
+    Hand, Widens, StillUnderFinger, NoMarking,
+    Faded,
+    /// When a pointer is on it, a finger or a button down, or the keyboard there.
+    Hover(Vec<Rule>), Pressed(Vec<Rule>), Focus(Vec<Rule>),
+    /// While the element is given `.Is` with this word.
+    Is(str, Vec<Rule>),
+    /// When the page is narrower than 640 pixels.
+    Narrow(Vec<Rule>),
+    /// Only seen when a pointer or the keyboard is in the row that has it. Always seen by finger.
+    WhenNear,
+}
+
+/// The name is the class, so there is one of each.
+pub struct Look { pub name: str, pub css: str }
+
+pub fn look(name: str, rules: [Rule]) -> Look {
+    let out: str = ""
+    written(mut out, ".$name", rules)
+    Look { name: name.clone(), css: move out }
+}
+
+priv fn written(mut out: str, whose: str, rules: [Rule]) {
+    let own: str = ""
+    for rule in rules { own.push(said(rule)) }
+    if !own.is_empty() { out.push("$whose{$own}\n") }
+    for rule in rules { nested(mut out, whose, rule) }
+}
+
+priv fn nested(mut out: str, whose: str, rule: Rule) {
+    match rule {
+        // The page of parts shows these without a hand on them.
+        .Hover(rules) => {
+            written(mut out, "$whose:is([data-as~=hover] *)", rules)
+            out.push("@media(hover:hover){")
+            written(mut out, "$whose:hover", rules)
+            out.push("}\n")
+        },
+        .Pressed(rules) => written(mut out, "$whose:is(:active,[data-as~=pressed] *)", rules),
+        .Focus(rules) => written(mut out, "$whose:is(:focus-visible,[data-as~=focus] *)", rules),
+        .Is(word, rules) => written(mut out, "$whose[data-is~=$word]", rules),
+        .Narrow(rules) => {
+            out.push("@media(max-width:639px){")
+            written(mut out, whose, rules)
+            out.push("}\n")
+        },
+        .WhenNear => out.push("@media(hover:hover){$whose{opacity:0}:is(:hover,:focus-within)>$whose,$whose:is(:focus-visible,[aria-expanded=true],[data-as~=hover] *){opacity:1}}\n"),
+        _ => (),
+    }
+}
+
+priv fn said(rule: Rule) -> str {
+    match rule {
+        .Row(gap) => "display:flex;flex-direction:row;align-items:center;gap:${gap.css()};",
+        .Stack(gap) => "display:flex;flex-direction:column;gap:${gap.css()};",
+        .Grid(gap) => "display:grid;grid-template-columns:var(--tracks);align-items:center;column-gap:${gap.css()};",
+        .Along(how) => "justify-content:${how.css()};",
+        .Across(how) => "align-items:${how.css()};",
+        .Grow => "flex:1 1 0;min-width:0;min-height:0;",
+        .Shrink => "min-width:0;",
+        .Keep => "flex:none;",
+        .Wrap => "flex-wrap:wrap;",
+        .Pad(y, x) => "padding:${y.css()} ${x.css()};",
+        .PadSide(side, much) => "padding${side.css()}:${much.css()};",
+        .Wide(size) => "width:${size.css()};",
+        .High(size) => "height:${size.css()};",
+        .AtLeast(size) => "min-width:${size.css()};",
+        .AtMost(size) => "max-width:min(${size.css()},100%);",
+        .Ink(ink) => "color:${ink.css()};",
+        .Back(back) => "background:${back.css()};",
+        // Drawn within, so that it moves nothing.
+        .Edge(side, line) => if side == .All { "box-shadow:inset 0 0 0 1px ${line.css()};" } else { "border${side.css()}:1px solid ${line.css()};" },
+        .Round(round) => "border-radius:${round.css()};",
+        .Lifted => "box-shadow:var(--lifted);",
+        .Type(size) => "font-size:var(--type-${match size { .Small => "small", .Body => "body", .Title => "title", .Head => "head" }});",
+        .Weight(much) => "font-weight:${match much { .Plain => "400", .Medium => "500", .Strong => "600" }};",
+        .Digits => "font-variant-numeric:tabular-nums;",
+        .OneLine => "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
+        .Lines => "white-space:pre-wrap;overflow-wrap:anywhere;",
+        .Centered => "text-align:center;justify-content:center;",
+        // What sticks in it is above what else is in it, and above nothing outside.
+        .Scrolls => "overflow:auto;overscroll-behavior:contain;min-height:0;isolation:isolate;",
+        .Clips => "overflow:clip;",
+        .Sticks => "position:sticky;top:0;z-index:1;",
+        .Holds => "position:relative;",
+        .Over(side) => "position:absolute;${match side { .Top => "inset:0 0 auto 0", .Right => "inset:0 0 0 auto", .Bottom => "inset:auto 0 0 0", .Left => "inset:0 auto 0 0", .All => "inset:0" }};",
+        .Hand => "cursor:pointer;touch-action:manipulation;",
+        .Widens => "cursor:col-resize;",
+        .StillUnderFinger => "touch-action:none;",
+        .NoMarking => "user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;",
+        .Faded => "opacity:.5;",
+        _ => "",
+    }
+}
+
+pub fn Space.css(s: Space) -> str { match s { .None => "0", .Hair => "2px", .Tiny => "4px", .Tight => "6px", .Small => "8px", .Medium => "12px", .Large => "16px", .Wide => "24px" } }
+pub fn Size.css(s: Size) -> str { match s { .Sign => "16px", .Mark => "20px", .Control => "28px", .Row => "var(--row)", .Bar => "44px", .Menu => "220px", .Panel => "420px", .Whole => "100%", .Hug => "max-content" } }
+priv fn Round.css(r: Round) -> str { match r { .None => "0", .Small => "4px", .Medium => "8px", .Full => "999px" } }
+priv fn Side.css(s: Side) -> str { match s { .Top => "-top", .Right => "-right", .Bottom => "-bottom", .Left => "-left", .All => "" } }
+priv fn Along.css(a: Along) -> str { match a { .Start => "flex-start", .Middle => "center", .End => "flex-end", .Between => "space-between", .Stretch => "stretch" } }
+priv fn Ink.css(i: Ink) -> str { match i { .Text => "var(--text)", .Muted => "var(--muted)", .Key => "var(--key-text)", .OnKey => "#fff", .Good => "var(--good)", .Warn => "var(--warn)", .Bad => "var(--bad)", .Inherit => "inherit" } }
+priv fn Line.css(l: Line) -> str { match l { .None => "transparent", .Faint => "var(--line)", .Strong => "var(--line-strong)", .Key => "var(--key)", .Bad => "var(--bad)" } }
+priv fn Back.css(b: Back) -> str {
+    match b {
+        .None => "transparent", .Page => "var(--page)", .Quiet => "var(--quiet)", .Raised => "var(--raised)", .Hover => "var(--hover)", .Pressed => "var(--pressed)", .Chosen => "var(--chosen)", .Key => "var(--key)",
+        .KeyHover => "var(--key-hover)", .Good => "var(--good-back)", .Warn => "var(--warn-back)", .Bad => "var(--bad-back)",
+    }
+}
+
+/// What the names above stand for, by day and by night, and the little that a browser has to unlearn. It is given out once.
+pub const GROUND: str = """
+    :root{color-scheme:light dark;--page:light-dark(#fff,#0e1013);--quiet:light-dark(#f9fafb,#18191d);--raised:light-dark(#fff,#23252a);--hover:light-dark(#f3f4f6,#23252a);--pressed:light-dark(#e5e6e9,#35383d);--chosen:light-dark(#ececfd,#24264d);
+    --text:light-dark(#0e1013,#f9fafb);--muted:light-dark(#4f5359,#b2b4b9);--line:light-dark(#e5e6e9,#35383d);--line-strong:light-dark(#898c92,#898c92);--key:#4549e8;--key-hover:#383cd0;--key-text:light-dark(#4549e8,#b4b1fc);--focus:light-dark(#4549e8,#a5a1fb);
+    --good:light-dark(#005a2c,#98e2a9);--good-back:light-dark(#dcf7e1,#06301a);--warn:light-dark(#694000,#f9c700);--warn-back:light-dark(#fef0af,#3a2300);--bad:light-dark(#b52429,#ffb9b5);--bad-back:light-dark(#ffe9e8,#4a0c0e);
+    --lifted:0 0 0 1px var(--line),0 12px 32px -12px light-dark(rgb(14 16 19/.28),rgb(0 0 0/.7));--type-small:.75rem;--type-body:.8125rem;--type-title:.9375rem;--type-head:1.25rem;--row:36px}
+    @media(any-pointer:coarse){:root{--row:44px}}
+    :root[data-theme=light],[data-theme=light]{color-scheme:light}:root[data-theme=dark],[data-theme=dark]{color-scheme:dark}
+    *,::before,::after{box-sizing:border-box}
+    body,h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+    body{font:400 var(--type-body)/1.45 Inter,system-ui,sans-serif;color:var(--text);background:var(--page);-webkit-text-size-adjust:100%}
+    h1,h2,h3{font-size:inherit;font-weight:inherit}
+    a,button,input,textarea,select{font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none;-webkit-tap-highlight-color:transparent}
+    button,input,textarea{border:0;margin:0;padding:0;background:none;text-align:start}textarea{display:block;width:100%;resize:none;field-sizing:content}
+    :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--focus);outline-offset:1px}input:focus-visible,textarea:focus-visible{outline-offset:-1px}
+    ::placeholder{color:var(--muted);opacity:1}
+    dialog,[popover]{border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
+    svg{display:block;width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+    [data-lifted]{z-index:3;opacity:.92}.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    @media(prefers-reduced-motion:no-preference){[data-parting] [data-rides]:not([data-lifted]){transition:translate .12s ease-out}}
+    """

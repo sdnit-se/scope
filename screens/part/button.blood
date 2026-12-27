@@ -1,0 +1,34 @@
+namespace part
+
+@derive(Copy, Eq)
+pub enum Kind { Quiet, Main, Edged }
+@derive(Copy)
+pub struct Button { pub kind: Kind = .Quiet, pub icon: Icon = .None, pub off: bool = false, pub bare: bool = false }
+
+const BUTTON: web.Look = web.look("button", [
+    .Row(.Tight), .High(.Control), .Pad(.None, .Small), .Round(.Medium), .Hand, .NoMarking, .OneLine, .Keep, .Weight(.Medium), .Ink(.Muted),
+    .Hover([.Back(.Hover), .Ink(.Text)]), .Pressed([.Back(.Pressed)]),
+    .Is("main", [.Back(.Key), .Ink(.OnKey), .Hover([.Back(.KeyHover), .Ink(.OnKey)]), .Pressed([.Back(.KeyHover)])]),
+    .Is("edged", [.Edge(.All, .Faint), .Ink(.Text)]), .Is("bare", [.Pad(.None, .Tight)]), .Is("off", [.Faded]),
+])
+
+/// Does something, and says what with its words. `bare` shows the icon alone, and the words are said to whoever does not see it.
+pub fn button(mut v: web.View, words: web.Words, press: web.Act, more: Button = Button {}) {
+    let act = if more.off { web.nothing() } else { press.clone() }
+    v.el("button", BUTTON, [
+        .Attr("type", "button"), .Press(act), .Flag("disabled", more.off), .IsIf("off", more.off), .IsIf("bare", more.bare), .IsIf("main", more.kind == .Main), .IsIf("edged", more.kind == .Edged),
+        if more.bare { .Label(words.clone()) } else { .None },
+    ]) { v =>
+        icon(mut v, more.icon)
+        if !more.bare { v.say(words) }
+    }
+}
+
+fn button_shown(mut v: web.View) {
+    let act = web.say("pressed")
+    button(mut v, t"Save", act, kind: .Main)
+    button(mut v, t"New note", act, kind: .Edged, icon: .Plus)
+    button(mut v, t"Cancel", act)
+    button(mut v, t"More", act, icon: .Dots, bare: true)
+    button(mut v, t"Save", act, kind: .Main, off: true)
+}

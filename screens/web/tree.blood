@@ -1,0 +1,236 @@
+/// A page as it was drawn, and what of it has changed since. The browser is told of that and of nothing else.
+namespace web
+
+pub const NONE: u32 = 0xffff_ffff
+
+@derive(std.Json)
+pub struct Node {
+    /// The same thing is the same number from one drawing to the next, on the whole page and among those that stand beside it.
+    pub id: u64, pub own: u64 = 0,
+    /// A row among many, which takes over the element of one that goes.
+    pub reuses: bool = false,
+    /// It scrolls, and says how far.
+    pub scrolls: bool = false,
+    /// What the browser knows it by.
+    pub dom: u32 = 0,
+    /// `#` is a text that stands among elements.
+    pub tag: str,
+    pub text: str = "",
+    /// What `Step.Focus` finds it by.
+    pub name: str = "",
+    pub parent: u32 = NONE, pub first: u32 = NONE, pub last: u32 = NONE, pub next: u32 = NONE,
+    /// Its attributes stand between these.
+    pub from: u32 = 0, pub to: u32 = 0,
+}
+
+@derive(std.Json)
+pub struct Pair { pub name: str, pub value: str }
+
+@derive(std.Json)
+pub struct Tree { pub nodes: Vec<Node> = [], pub attrs: Vec<Pair> = [] }
+
+pub fn Tree.clear(mut t: Tree) {
+    t.nodes.clear()
+    t.attrs.clear()
+}
+
+/// Puts a node last in its parent.
+pub fn Tree.add(mut t: Tree, move node: Node) -> u32 {
+    let at = t.nodes.len().to_u32()
+    let parent = node.parent
+    t.nodes.push(node)
+    if parent != NONE {
+        let last = t.nodes[parent].last
+        if last == NONE { t.nodes[parent].first = at } else { t.nodes[last].next = at }
+        t.nodes[parent].last = at
+    }
+    at
+}
+
+pub fn Tree.attr(t: Tree, at: u32, name: str) -> Option<str> {
+    for i in t.nodes[at].from..t.nodes[at].to { if t.attrs[i].name == name { return .Some(t.attrs[i].value.clone()) } }
+    .None
+}
+
+/// What the browser is to do, as one flat list in JSON: a number for what, and after it what that takes.
+/// 0 make dom tag, 1 text dom words, 2 attribute dom name value, 3 attribute away dom name, 4 put dom parent before, 5 away dom.
+///
+/// `focus` is where the keyboard is. Nothing that has it is taken over by something else.
+pub struct Patch { pub out: std.bytes.Bytes, pub made: u32, pub focus: u32 = 0, priv held: Vec<u32> = [] }
+
+priv fn Patch.op(mut p: Patch, what: u64, dom: u32) {
+    if !p.out.is_empty() { p.out.push_byte(',') }
+    p.out.push_u64(what)
+    p.out.push_byte(',')
+    p.out.push_u64(dom.to_u64())
+}
+priv fn Patch.with(mut p: Patch, text: str) {
+    p.out.push_byte(',')
+    std.json.push_str_with(mut p.out, text, std.json.PutStrOptions {})
+}
+priv fn Patch.put(mut p: Patch, dom: u32, parent: u32, before: u32) {
+    p.op(4, dom)
+    p.out.push_byte(',')
+    p.out.push_u64(parent.to_u64())
+    p.out.push_byte(',')
+    p.out.push_u64(before.to_u64())
+}
+
+/// Says what has to be done to a page that looks like `old` for it to look like `new`, whose first node is the same.
+pub fn patch(old: Tree, mut new: Tree, mut p: Patch) {
+    if new.nodes.is_empty() { return }
+    if old.nodes.is_empty() {
+        // The browser has the first one already, and it is number 0.
+        dressed(mut new, 0, mut p)
+        return
+    }
+    if p.focus != 0 { for i in 0..old.nodes.len() { if old.nodes[i].dom == p.focus {
+        let at = i.to_u32()
+        while at != NONE {
+            p.held.push(at)
+            at = old.nodes[at].parent
+        }
+        break
+    } } }
+    same(old, 0, mut new, 0, mut p)
+}
+
+priv fn same(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
+    let dom = old.nodes[o].dom
+    new.nodes[n].dom = dom
+    let (a, b, c, d) = (old.nodes[o].from, old.nodes[o].to, new.nodes[n].from, new.nodes[n].to)
+    let alike = b - a == d - c
+    if alike { for i in 0..d - c { if old.attrs[a + i].name != new.attrs[c + i].name { alike = false; break } } }
+    for i in c..d {
+        if alike {
+            if old.attrs[a + (i - c)].value == new.attrs[i].value { continue }
+        } else {
+            let there = false
+            for k in a..b { if old.attrs[k].name == new.attrs[i].name { there = old.attrs[k].value == new.attrs[i].value; break } }
+            if there { continue }
+        }
+        p.op(2, dom)
+        p.with(new.attrs[i].name)
+        p.with(new.attrs[i].value)
+    }
+    if !alike {
+        for k in a..b {
+            let there = for i in c..d { if new.attrs[i].name == old.attrs[k].name { break true } } else { false }
+            if !there {
+                p.op(3, dom)
+                p.with(old.attrs[k].name)
+            }
+        }
+    }
+    if old.nodes[o].text != new.nodes[n].text {
+        p.op(1, dom)
+        p.with(new.nodes[n].text)
+    }
+    children(old, o, mut new, n, mut p)
+}
+
+priv fn children(old: Tree, o: u32, mut new: Tree, n: u32, mut p: Patch) {
+    let (a, b) = (old.nodes[o].first, new.nodes[n].first)
+    while a != NONE && b != NONE && old.nodes[a].own == new.nodes[b].own {
+        same(old, a, mut new, b, mut p)
+        a = old.nodes[a].next
+        b = new.nodes[b].next
+    }
+    if b == NONE {
+        while a != NONE {
+            p.op(5, old.nodes[a].dom)
+            a = old.nodes[a].next
+        }
+        return
+    }
+    let parent = new.nodes[n].dom
+    let (were, at): (Vec<u32>, Map<u64, u64>) = ([], Map.new())
+    while a != NONE {
+        at.insert(old.nodes[a].own, were.len())
+        were.push(a)
+        a = old.nodes[a].next
+    }
+    // Where each stood before, or the largest number for one that is new.
+    let (are, from): (Vec<u32>, Vec<u64>) = ([], [])
+    while b != NONE {
+        are.push(b)
+        from.push(at.remove(new.nodes[b].own) ?? std.u64.MAX)
+        b = new.nodes[b].next
+    }
+    let next: u64 = 0
+    for i in 0..were.len() {
+        let one = were[i]
+        if !at.contains(old.nodes[one].own) { continue }
+        if old.nodes[one].reuses && !p.held.contains(one) {
+            while next < are.len() && !(from[next] == std.u64.MAX && new.nodes[are[next]].reuses && new.nodes[are[next]].tag == old.nodes[one].tag) { next += 1 }
+            if next < are.len() {
+                from[next] = i
+                next += 1
+                continue
+            }
+        }
+        p.op(5, old.nodes[one].dom)
+    }
+    let stays = in_order(from)
+    let before: u32 = 0
+    for k in 0..are.len() {
+        let i = are.len() - 1 - k
+        if from[i] == std.u64.MAX {
+            made(mut new, are[i], mut p)
+            p.put(new.nodes[are[i]].dom, parent, before)
+        } else {
+            same(old, were[from[i]], mut new, are[i], mut p)
+            if !stays[i] { p.put(new.nodes[are[i]].dom, parent, before) }
+        }
+        before = new.nodes[are[i]].dom
+    }
+}
+
+/// Which of them stay where they are when as few as possible are moved: the longest row of them that is in order already.
+priv fn in_order(from: Vec<u64>) -> Vec<bool> {
+    let (ends, before, out): (Vec<u64>, Vec<u64>, Vec<bool>) = ([], Vec.filled(from.len(), std.u64.MAX), Vec.filled(from.len(), false))
+    for i in 0..from.len() {
+        if from[i] == std.u64.MAX { continue }
+        let (low, high) = (0u64, ends.len())
+        while low < high {
+            let middle = (low + high) / 2
+            if from[ends[middle]] < from[i] { low = middle + 1 } else { high = middle }
+        }
+        if low > 0 { before[i] = ends[low - 1] }
+        if low == ends.len() { ends.push(i) } else { ends[low] = i }
+    }
+    if ends.is_empty() { return out }
+    let at = ends[ends.len() - 1]
+    while at != std.u64.MAX {
+        out[at] = true
+        at = before[at]
+    }
+    out
+}
+
+priv fn made(mut new: Tree, n: u32, mut p: Patch) {
+    p.made += 1
+    new.nodes[n].dom = p.made
+    p.op(0, p.made)
+    p.with(new.nodes[n].tag)
+    dressed(mut new, n, mut p)
+}
+
+priv fn dressed(mut new: Tree, n: u32, mut p: Patch) {
+    let dom = new.nodes[n].dom
+    for i in new.nodes[n].from..new.nodes[n].to {
+        p.op(2, dom)
+        p.with(new.attrs[i].name)
+        p.with(new.attrs[i].value)
+    }
+    if !new.nodes[n].text.is_empty() {
+        p.op(1, dom)
+        p.with(new.nodes[n].text)
+    }
+    let child = new.nodes[n].first
+    while child != NONE {
+        made(mut new, child, mut p)
+        p.put(new.nodes[child].dom, dom, 0)
+        child = new.nodes[child].next
+    }
+}

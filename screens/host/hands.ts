@@ -1,0 +1,122 @@
+// Dragging, widening and pressing long, once for all that has it. Blood says what can be dragged among what (`.Drag`, `.Rides`, `.Widen`) and hears where it was put. While it is on its
+// way only what moves is touched, and Blood hears nothing, so it follows the hand whatever else there is to do.
+type Tell = (what: { what: string; node: number; text?: string }) => void
+type One = { key: string; from: number; to: number; riders: HTMLElement[]; by: number }
+type Held = { node: HTMLElement; list: HTMLElement; name: string; key: string; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined }
+
+const MOVED = 4, LIFTED = 350
+const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
+const riders = (list: HTMLElement, name: string, key: string) => list.querySelectorAll<HTMLElement>(`[data-rides="${CSS.escape(`${name} ${key}`)}"]`)
+
+export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
+  let held: Held | undefined, widens: { node: HTMLElement; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
+  let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
+  // How wide the columns are while one of them is made wider.
+  const sheet = document.head.appendChild(document.createElement('style'))
+  const lets_go = () => { clearTimeout(down?.timer); down = undefined }
+
+  // Those of a list as they stand, along the way that they go.
+  const placed = (list: HTMLElement, name: string) => {
+    const all = [...list.querySelectorAll<HTMLElement>(`[data-drag^="${CSS.escape(name)} "]`)].map((one) => ({ key: named(one, 'drag').key, box: (one.closest(`[data-rides^="${CSS.escape(name)} "]`) ?? one).getBoundingClientRect() }))
+    const across = all.length > 1 && all[0]!.box.top === all[1]!.box.top
+    return { across, all: all.map(({ key, box }): One => ({ key, from: across ? box.left : box.top, to: across ? box.right : box.bottom, riders: [...riders(list, name, key)], by: 0 })) }
+  }
+  const lifts = (node: HTMLElement, x: number, y: number) => {
+    const { name, key, list } = named(node, 'drag'), { across, all } = placed(list, name)
+    held = { node, list, name, key, across, x, y, all, at: all.findIndex((one) => one.key === key), before: undefined }
+    for (const one of all[held.at]!.riders) one.dataset.lifted = ''
+    list.dataset.parting = ''
+  }
+  const follows = (x: number, y: number) => {
+    const { all, at, across } = held!, by = across ? x - held!.x : y - held!.y, me = all[at]!, size = me.to - me.from
+    // It goes before the first whose middle it has not passed.
+    const [front, back] = [me.from + by, me.to + by]
+    let to = at
+    for (let i = at + 1; i < all.length; i++) if (back > (all[i]!.from + all[i]!.to) / 2) to = i
+    for (let i = at - 1; i >= 0; i--) if (front < (all[i]!.from + all[i]!.to) / 2) to = i
+    for (const [i, one] of all.entries()) {
+      const px = i === at ? by : i > at && i <= to ? -size : i < at && i >= to ? size : 0
+      if (one.by !== px) for (const rider of one.riders) rider.style.translate = across ? `${px}px` : `0 ${px}px`
+      one.by = px
+    }
+    held!.before = to === at ? undefined : (all[to > at ? to + 1 : to]?.key ?? '')
+  }
+  const ends = (drops: boolean) => {
+    if (held) {
+      const { list, all, node, before } = held
+      delete list.dataset.parting
+      for (const one of all) for (const rider of one.riders) { delete rider.dataset.lifted; rider.style.translate = '' }
+      held = undefined; dropped = performance.now()
+      if (drops && before !== undefined) tell({ what: 'drop', node: number(node), text: before })
+    }
+    if (widens) {
+      const { node, from, now } = widens
+      widens = undefined; dropped = performance.now()
+      if (drops && now !== from) tell({ what: 'widened', node: number(node), text: `${now}` })
+      sheet.textContent = ''
+    }
+    lets_go()
+  }
+
+  root.addEventListener('pointerdown', (event) => {
+    if (event.button || held || widens) return
+    const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
+    if (edge) {
+      const { name, list } = named(edge, 'widen'), from = Number(edge.getAttribute('aria-valuenow')), row = edge.closest('[role=row]')!
+      widens = { node: edge, list, name, tracks: getComputedStyle(row).gridTemplateColumns.split(' '), at: [...row.children].indexOf(edge.closest('[data-rides]')!), x: event.clientX, from, now: from }
+      return
+    }
+    const node = target.closest<HTMLElement>('[data-drag]')
+    if (!node) return
+    down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
+    if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
+  })
+  addEventListener('pointermove', (event) => {
+    if (widens) {
+      const least = Number(widens.node.getAttribute('aria-valuemin')), most = Number(widens.node.getAttribute('aria-valuemax'))
+      widens.now = Math.round(Math.min(most, Math.max(least, widens.from + event.clientX - widens.x)))
+      const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : i === widens!.tracks.length - 1 ? 'minmax(0,1fr)' : one))
+      sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
+    } else if (held) follows(event.clientX, event.clientY)
+    else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 2 * MOVED : MOVED)) {
+      // A finger that moves before it has been held still scrolls the page.
+      if (down.touch) lets_go(); else { lifts(down.node, down.x, down.y); follows(event.clientX, event.clientY) }
+    }
+  })
+  addEventListener('pointerup', () => ends(true))
+  // A browser takes the pointer away from a finger that it has begun to do something with. What is lifted goes on with the finger itself.
+  addEventListener('pointercancel', () => { if (!held && !widens) lets_go() })
+  root.addEventListener('touchmove', (event) => { const one = event.touches[0]!; if (held) follows(one.clientX, one.clientY); if (held || widens) event.preventDefault() }, { passive: false })
+  root.addEventListener('touchcancel', () => ends(false))
+  root.addEventListener('touchend', () => ends(true))
+  // The press that ends a drag is no press.
+  root.addEventListener('click', (event) => { if (performance.now() - dropped < 50) { event.stopImmediatePropagation(); event.preventDefault() } }, true)
+  // A lifted thing is not a menu, and a link that is dragged is not a file.
+  root.addEventListener('contextmenu', (event) => { if (held) { event.stopImmediatePropagation(); event.preventDefault() } }, true)
+  root.addEventListener('dragstart', (event) => { if ((event.target as Element).closest?.('[data-drag],[data-list]')) event.preventDefault() })
+
+  // Pressing twice on an edge makes the column as wide as what it holds.
+  root.addEventListener('dblclick', (event) => {
+    const edge = (event.target as Element).closest<HTMLElement>('[data-widen]')
+    if (!edge) return
+    const { name, key, list } = named(edge, 'widen'), range = document.createRange()
+    let wide = 0
+    for (const one of riders(list, name, key)) { range.selectNodeContents(one.getAttribute('role') === 'columnheader' ? one.firstElementChild! : one); wide = Math.max(wide, range.getBoundingClientRect().width) }
+    tell({ what: 'widened', node: number(edge), text: `${Math.min(640, Math.max(60, Math.ceil(wide) + 24))}` })
+  })
+
+  root.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && (held || widens)) { ends(false); event.stopImmediatePropagation(); return }
+    const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
+    if (!way) return
+    if (target.dataset.widen !== undefined) {
+      const now = Number(target.getAttribute('aria-valuenow')) + way * (event.shiftKey ? 64 : 16)
+      tell({ what: 'widened', node: number(target), text: `${Math.min(Number(target.getAttribute('aria-valuemax')), Math.max(Number(target.getAttribute('aria-valuemin')), now))}` })
+    } else if (event.altKey && target.dataset.drag !== undefined) {
+      const { name, key, list } = named(target, 'drag'), { all } = placed(list, name), at = all.findIndex((one) => one.key === key), to = at + way
+      if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(target), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })
+    } else return
+    event.preventDefault(); event.stopImmediatePropagation()
+  })
+  return { busy: () => !!(held || widens) }
+}

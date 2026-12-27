@@ -1,0 +1,49 @@
+/// What the browser starts. It holds one app, tells it what has happened, and does what comes back.
+namespace screens
+
+/// A new page is a line here.
+priv fn site() -> web.Site {
+    web.Site {
+        around: part.site,
+        pages: [
+            web.page<page.Customers, page.CustomersAt, page.CustomersSaid>("customers"),
+            web.page<page.People, page.PeopleAt, page.PeopleSaid>("people"),
+            web.page<page.Parts, page.PartsAt, str>("parts"),
+        ],
+    }
+}
+
+/// What was said last lies here until the browser has read it.
+struct Held { app: web.App, out: str = "" }
+
+@export("screens_begin")
+pub fn begin(first: [u8], now: f64) -> u64 {
+    let app = web.App {}
+    let out = app.begin(site(), std.json.decode_bytes<web.Begins>(first) catch { std.json.Bad { .. } => web.Begins {} }, now)
+    std.hot.box_new(Held { app, out })
+}
+
+/// How long the answer is, which `screens_said` then gives.
+@export("screens_happened")
+pub fn happened(at: u64, what: [u8], body: [u8]) -> u32 {
+    std.hot.with_box_mut<Held, u32>(at) { mut h =>
+        h.out = h.app.happened(site(), std.json.decode_bytes<web.Happened>(what) catch { std.json.Bad { .. } => web.Happened { what: "" } }, body)
+        h.out.len().to_u32()
+    }
+}
+
+@export("screens_saves")
+pub fn saves(at: u64) -> u32 {
+    std.hot.with_box_mut<Held, u32>(at) { mut h =>
+        h.out = h.app.save(site())
+        h.out.len().to_u32()
+    }
+}
+
+@export("screens_said")
+pub fn said(at: u64, mut out: [u8]) -> u32 {
+    std.hot.with_box<Held, u32>(at) { h =>
+        if out.len() >= h.out.len() { for i in 0..h.out.len() { out[i] = h.out.byte(i) } }
+        h.out.len().to_u32()
+    }
+}

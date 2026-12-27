@@ -1,0 +1,42 @@
+namespace part
+
+pub struct Item { pub words: web.Words, pub act: web.Act, pub icon: Icon = .None, pub bad: bool = false }
+
+const POPUP: web.Look = web.look("popup", [.Back(.Raised), .Round(.Medium), .Lifted, .Pad(.Tiny, .Tiny)])
+const MENU: web.Look = web.look("menu", [.Holds, .Keep, .Row(.None)])
+const ITEMS: web.Look = web.look("items", [.Stack(.None), .AtLeast(.Menu)])
+const ITEM: web.Look = web.look("item", [.Row(.Small), .High(.Control), .Pad(.None, .Small), .Round(.Small), .Wide(.Whole), .Hand, .NoMarking, .Hover([.Back(.Hover)]), .Focus([.Back(.Hover)]), .Is("bad", [.Ink(.Bad)])])
+
+/// What can be done with a thing, behind three dots. The same opens with a right click, a long press and the menu key on whatever is given `.Menu(menu_opens(...))`.
+pub fn menu(mut v: web.View, label: web.Words, items: Vec<Item>) {
+    v.el("div", MENU, []) { v =>
+        let open = v.own("open", false)
+        popup_button(mut v, label, .Dots, open)
+        if open.now { items_of(mut v, label, items, open.set(false)) }
+    }
+}
+fn popup_button(mut v: web.View, label: web.Words, sign: Icon, open: web.Own<bool>) {
+    v.el("button", OPENER, [.Attr("type", "button"), .Label(label.clone()), .Aria("haspopup", "menu"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now)), .Keys("ArrowDown", open.set(true))]) { v => icon(mut v, sign) }
+}
+const OPENER: web.Look = web.look("opener", [.Row(.None), .High(.Control), .Pad(.None, .Tight), .Round(.Medium), .Hand, .Ink(.Muted), .Hover([.Back(.Hover), .Ink(.Text)])])
+
+fn items_of(mut v: web.View, label: web.Words, items: Vec<Item>, shuts: web.Act) {
+    v.el("div", POPUP, [.Popup(shuts.clone()), .Role("menu"), .Label(label.clone())]) { v =>
+        // Which one the keyboard is at.
+        let at = v.own("at", 0u64)
+        let (n, next, before) = (items.len(), (at.now + 1) % items.len(), (at.now + items.len() - 1) % items.len())
+        v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", at.set(next).and(web.focus("item $next"))), .Keys("ArrowUp", at.set(before).and(web.focus("item $before"))), .Keys("End", at.set(n - 1).and(web.focus("item ${n - 1}"))), .Keys("Home", at.set(0).and(web.focus("item 0")))]) { v =>
+            for i in 0..n {
+                v.el("button", ITEM, [.Attr("type", "button"), .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == 0 { .First } else { .None }, .IsIf("bad", items[i].bad), .Press(shuts.clone().and(items[i].act.clone()))]) { v =>
+                    icon(mut v, items[i].icon)
+                    v.say(items[i].words)
+                }
+            }
+        }
+    }
+}
+
+fn menu_shown(mut v: web.View) {
+    let items: Vec<Item> = [Item { words: t"Open", act: web.nothing() }, Item { words: t"Throw away", act: web.nothing(), bad: true }]
+    menu(mut v, t"More", items)
+}
