@@ -82,6 +82,7 @@ fn named(mut v: web.View, key: str, words: web.Words, first: str, act: web.Act, 
     v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", forget.clone()), if name.trim().is_empty() { .None } else { .Keys("Enter", save.clone()) }]) { v =>
         v.el("span", part.STRONG, []) { v => v.say(words) }
         part.field(mut v, words, name, draft.set(.Some(web.TYPED)), first: true)
+        if name.trim().is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Enter a name.") } }
         part.bar(mut v) { v =>
             part.button(mut v, t"Cancel", forget, kind: .Bare)
             part.button(mut v, t"Save", save, kind: .Main, off: name.trim().is_empty())
@@ -162,7 +163,7 @@ fn update(p: Piece, name: str, value: std.json.Value) -> web.Act {
     web.say(FiguresSaid.Set { id: p.id.clone(), name: name.clone(), value: value.clone() })
 }
 fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut v: web.View) {
-    let title = p.title.clone()
+    let title = if !p.title.trim().is_empty() { p.title.clone() } else { v.tongue.says(match p.text("type") { "text" => t"Text", "table" => t"List", "web" => t"Web page", _ => t"Chart" }) }
     let id = p.id.clone()
     let handles = v.own("handles $id", false)
     let quiet = !handles.now && v.open != "block $id"
@@ -194,7 +195,7 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut
             else { part.question(mut v, in_period(q, at.period)) }
         }
         else {
-            v.el("h2", BLOCK_TITLE, []) { v => v.text(title) }
+            if !p.title.trim().is_empty() { v.el("h2", BLOCK_TITLE, []) { v => v.text(title) } }
             if what == "web" { part.block_page(mut v, title, p.text("address")) }
             else if what == "text" { part.block_text(mut v, p.value("body")) }
             else if what == "table" { part.block_list(mut v, id, title, p.text("view"), std.num.parse_u64(p.value("limit").encode()) ?? 10) }

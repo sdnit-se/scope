@@ -11,6 +11,10 @@ fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { s
 /// The day so many after one that stands as JSON.
 fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
 fn is_on(one: scope.Where, field: str) -> bool {
+    // Never pass a time of day or a server expression to the calendar as a day.
+    for end in [one.from.clone(), one.before.clone(), one.to.clone()] {
+        if end is .Some(value) && value.as_str() is .Some(text) && web.day(text).is_none() { return false }
+    }
     one.field == .Some(field.clone()) && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() && one.differs.is_none()
 }
 /// Said with what is typed or picked for `value`.
@@ -314,7 +318,11 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
         let field = named_in(k.fields, name)
         if field.is_none() || !is_on(asked, name) || tests.find_index({ one => is_on(one, name) }) != .Some(i) {
             v.el("div", part.CHIP, [.Key("other $i")]) { v =>
-                part.button(mut v, t"More conditions", web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
+                let label = if asked.before is .Some(end) && end.as_str() == .Some("now") && field is .Some(f) && asked.from.is_none() {
+                    let words = v.tongue.word(f.words)
+                    t"$words: before now"
+                } else { t"More conditions" }
+                part.button(mut v, label, web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
             }
             continue
         }

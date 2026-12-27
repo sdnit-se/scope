@@ -98,30 +98,36 @@ pub fn each_of(tests: Vec<scope.Where>) -> Vec<scope.Where> {
     out
 }
 
-/// The calendar periods offered in the editor. Keep other expressions intact for the server.
+/// The list edits whole calendar days. Leave expressions involving hours or “now”
+/// to the server so that a task due earlier today still counts as overdue.
 fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
     let month = std.time.Date { day: std.time.Day(1), ..today }
     let quarter = std.time.add_months(month, -((today.month.to_i64() - 1) % 3))
     let year = std.time.add_months(month, 1 - today.month.to_i64())
-    .Some(match text {
-        "today" => today, "today+1d" => after(today, 1), "today-29d" => after(today, -29),
-        "week" => after(today, -weekday(today)), "week-1w" => after(today, -7 - weekday(today)), "week+1w" => after(today, 7 - weekday(today)),
-        "month" => month, "month+1m" => std.time.add_months(month, 1),
-        "quarter" => quarter, "quarter+3m" => std.time.add_months(quarter, 3),
-        "year" => year, "year+1y" => std.time.add_months(year, 12),
-        _ => return web.day(text),
-    })
+    for (name, day) in [("today", today), ("week", after(today, -weekday(today))), ("month", month), ("quarter", quarter), ("year", year), ("", today)] {
+        let .Some(by) = (try text.strip_prefix(name)).ok() else { continue }
+        if by.is_empty() && !name.is_empty() { return .Some(day) }
+        if by.len() < 3 || !(by.starts_with("+") || by.starts_with("-")) { continue }
+        for unit in ["d", "w", "m", "y"] {
+            let .Some(count) = (try by[1..].strip_suffix(unit)).ok() else { continue }
+            let n = std.num.parse_u64(count) ?? return .None
+            if n >= 100_000 { return .None }
+            let shift = if by.starts_with("-") { -n.to_i64() } else { n.to_i64() }
+            return .Some(match unit { "d" => after(day, shift), "w" => after(day, shift * 7), "m" => std.time.add_months(day, shift), _ => std.time.add_months(day, shift * 12) })
+        }
+    }
+    web.day(text)
 }
 
 /// One chip for the intersection, including a partial first or last month.
-fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, by: web.Tongue) {
+fn add_group(mut tests: Vec<scope.Where>, group: scope.Where) {
     if group.from is .Some(start) && group.before is .Some(end) {
         let low = web.day(start.as_str() ?? "") ?? return
         let high = web.day(end.as_str() ?? "") ?? return
         tests.retain({ one => {
             if one.field != group.field || std.json.encode(one) != std.json.encode(scope.Where { field: one.field.clone(), from: one.from.clone(), before: one.before.clone(), to: one.to.clone() }) { return true }
-            let a = if one.from is .Some(val) { boundary(val.as_str() ?? "", by.today()) ?? return true } else { low }
-            let b = if one.before is .Some(val) { boundary(val.as_str() ?? "", by.today()) ?? return true } else if one.to is .Some(val) { after(web.day(val.as_str() ?? "") ?? return true, 1) } else { high }
+            let a = if one.from is .Some(val) { web.day(val.as_str() ?? "") ?? return true } else { low }
+            let b = if one.before is .Some(val) { web.day(val.as_str() ?? "") ?? return true } else if one.to is .Some(val) { after(web.day(val.as_str() ?? "") ?? return true, 1) } else { high }
             if std.time.days_from_civil(a) > std.time.days_from_civil(low) { low = a }
             if std.time.days_from_civil(b) < std.time.days_from_civil(high) { high = b }
             false
@@ -130,11 +136,26 @@ fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, by: web.Tongue) {
     } else { tests.push(group.clone()) }
 }
 
+/// Take the period along as dates. A list can then show and edit both ends independently.
+fn calendar_end(value: Option<std.json.Value>, today: std.time.Date) -> Option<std.json.Value> {
+    if value is .Some(end) && end.as_str() is .Some(text) && boundary(text, today) is .Some(day) { return .Some(.Str { value: iso(day) }) }
+    value.clone()
+}
+fn dated_test(one: scope.Where, today: std.time.Date) -> scope.Where {
+    let next = one.clone()
+    next.from = calendar_end(one.from, today)
+    next.before = calendar_end(one.before, today)
+    next.to = calendar_end(one.to, today)
+    if one.all is .Some(tests) { next.all = .Some([dated_test(w, today) for w in tests]) }
+    if one.any is .Some(tests) { next.any = .Some([dated_test(w, today) for w in tests]) }
+    if one.none is .Some(tests) { next.none = .Some([dated_test(w, today) for w in tests]) }
+    next
+}
 fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str, by: web.Tongue = web.Tongue {}) -> web.Act {
     if ask.trashed { return web.Act {} }
-    let tests = if ask.fits is .Some(original) { each_of([original.clone()]) } else { [] }
-    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}, by) }
-    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}, by) }
+    let tests = if ask.fits is .Some(original) { each_of([dated_test(original, by.today())]) } else { [] }
+    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}) }
+    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}) }
     if (ask.sum is .None || ask.sum == .Some([])) && ask.figures is .Some(all) && !all.is_empty() {
         let one = all[0]
         // A distinct value may belong to many records. No list represents that number.
@@ -267,7 +288,7 @@ fn percentage(by: web.Tongue, q: Question, reply: Groups, of: Groups) -> Point {
     let n = count_of(reply)
     let value = if n == 0.0 { 0.0 } else { std.f64.round(count_of(of) * 1000.0 / n) / 10.0 }
     let ask = if q.share is .Some(rule) { with_share(q.total(), rule) } else { q.total() }
-    Point { label: q.title.clone(), value, shown: "${by.number(std.json.Value.from_f64(value).encode())}%", press: records_of(ask, .Null, .Null, "") }
+    Point { label: q.title.clone(), value, shown: "${by.number(std.json.Value.from_f64(value).encode())}%", press: records_of(ask, .Null, .Null, "", by) }
 }
 
 const SERIES: web.Look = web.look("series", [.Row(.S5), .Wrap, .Keep, .Pad(.S2, .S2)])
@@ -278,9 +299,13 @@ fn answer_of(mut v: web.View, ask: scope.Total, mut age: web.Age) -> Option<Grou
         .Here(groups) => .Some(groups.clone()),
     }
 }
+pub fn Question.available(q: Question, v: web.View) -> bool {
+    if q.share is .Some(rule) && !visible_filter(v, q.ask.kind, rule) { return false }
+    visible_question(v, q.total())
+}
 pub fn question(mut v: web.View, q: Question) {
     let ask = q.total()
-    if !visible_question(v, ask) || q.share is .Some(rule) && !visible_filter(v, ask.kind, rule) {
+    if !q.available(v) {
         empty(mut v, t"This chart is not available.")
         return
     }
@@ -299,7 +324,7 @@ pub fn question(mut v: web.View, q: Question) {
     if q.plot(first) == .Number {
         let shown: Vec<Point> = []
         for series in all { shown.append_move(one_series(v.tongue, q, series, first)) }
-        if shown.is_empty() && measure(ask).0 == "count" { shown.push(Point { label: q.title.clone(), shown: "0", value: 0.0, press: records_of(ask, .Null, .Null, "") }) }
+        if shown.is_empty() && measure(ask).0 == "count" { shown.push(Point { label: q.title.clone(), shown: "0", value: 0.0, press: records_of(ask, .Null, .Null, "", v.tongue) }) }
         chart(mut v, q.title, .Number, shown, age: age)
         return
     }
