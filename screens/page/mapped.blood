@@ -198,9 +198,13 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, foun
         }
     }
     if previous.is_none() {
-        for f in k.fields { if f.sets && f.needed && !(f.choices is .Some(all) && all.any({ c => c.usual == .Some(true) && c.retired != .Some(true) })) && !puts.any({ p => p.0 == f.name }) {
-            line.why = "Required field"; line.field = f.name.clone(); return line
-        } }
+        // Match the name asked for on a list. A blank cell in an update still leaves the existing name alone.
+        for f in k.fields {
+            let named = (k.name is "deal" | "company") && f.name == "name"
+            if f.sets && (f.needed || named) && !(f.choices is .Some(all) && all.any({ c => c.usual == .Some(true) && c.retired != .Some(true) })) && !puts.any({ p => p.0 == f.name }) {
+                line.why = "Required field"; line.field = f.name.clone(); return line
+            }
+        }
     }
     if puts.is_empty() && !line.trashed { line.why = "Nothing to save."; return line }
     // Keep exactly what is sent. Neither a retry nor recovery parses and rewrites the values of a row.
