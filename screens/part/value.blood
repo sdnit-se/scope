@@ -45,6 +45,8 @@ fn way(f: scope.Field) -> Way {
 struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> = .None, done: web.Act,
     /// Makes a new one that is called what is typed, where that can be.
     makes: Option<web.Act> = .None,
+    /// Why the server did not take what was given before.
+    sorry: str = "",
 }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
@@ -93,16 +95,17 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     }
 }
 /// The value of a field that stands nowhere yet, such as one for several records at once or in a filter, over what opened it.
-pub fn changes(mut v: web.View, f: scope.Field, now: str, writes: web.Act, label: web.Words, makes: Option<web.Act> = .None) {
-    let c = Change { what: v.open.clone(), now: now.clone(), writes: writes.clone(), done: web.shuts(), makes: makes.clone() }
+pub fn changes(mut v: web.View, f: scope.Field, now: str, writes: web.Act, label: web.Words, makes: Option<web.Act> = .None) { asks(mut v, f, Change { what: v.open.clone(), now: now.clone(), writes: writes.clone(), done: web.shuts(), makes: makes.clone() }, label) }
+fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
+    let now = c.now.clone()
     match way(f) {
         .Picks => picks(mut v, f, c, label), .Days => days(mut v, f, c, label), .Lines => lines(mut v, f, c, label, web.nothing()),
         .Turns => popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")], web.nothing()) },
-        .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
+        .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
             let text = v.own("text", if v.open_text.is_empty() { written(v.tongue, f, now) } else { v.open_text.clone() })
             let (sorry_, saves) = match read(f, text.now, now) { .Is(put) => ("", c.puts(put, put)), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
-            if !text.now.is_empty() { sorry(mut v, sorry_) }
+            if !text.now.is_empty() { sorry(mut v, if sorry_.is_empty() { c.sorry.clone() } else { sorry_.clone() }) }
             v.el("div", BAR, []) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: !sorry_.is_empty()) }
         } },
     }
@@ -453,7 +456,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     }
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
-    if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(web.shuts()), sign: .New, level: true }) }
+    if !words.is_empty() && !waits_ && c.makes is .Some(act) { items.push(Item { words: t"New: $words", act: act.with(words).and(c.done.clone()), sign: .New, level: true }) }
     finds(mut v, label, typed, items, waits_, web.shuts())
 }
 
