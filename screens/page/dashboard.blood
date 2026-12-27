@@ -73,17 +73,28 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, saved: std.json.Value, m
     let tab = l.tab(at.tab)
     let pieces: Option<Vec<Piece>> = if tab is .Some(i) { l.blocks(i) } else { .None }
     v.el("div", ROW_OF_TABS, []) { v =>
+        let short = v.narrow && tab.is_some() && l.tabs.len() > 1
+        let others: Vec<part.Item> = []
         v.el("nav", part.TABS, [.List("tabs"), .Label(t"Dashboard tabs")]) { v =>
             for j in 0..l.tabs.len() {
                 let one = l.tabs[j]
                 let active = tab == .Some(j)
                 let title = one.title.clone()
-                v.el("a", part.TAB, [.Key(one.id.clone()), .IsIf("on", active), .To(web.to("figures", FiguresAt { tab: one.id.clone(), ..at.clone() })), .Rides { list: "tabs", key: one.id.clone() },
+                let to = web.to("figures", FiguresAt { tab: one.id.clone(), ..at.clone() })
+                if short && !active {
+                    others.push(part.Item { words: t"$title", act: web.shuts().and(web.go(to)) })
+                    continue
+                }
+                v.el("a", part.TAB, [.Key(one.id.clone()), .IsIf("on", active), .To(to), .Rides { list: "tabs", key: one.id.clone() },
                     if active { .Aria("current", "page") } else { .None },
-                    if changes { web.drags(list: "tabs", key: one.id.clone(), drop: web.say(FiguresSaid.MoveTab { before: web.TYPED, id: one.id.clone() })) } else { .None }]) { v =>
+                    if changes && !short { web.drags(list: "tabs", key: one.id.clone(), drop: web.say(FiguresSaid.MoveTab { before: web.TYPED, id: one.id.clone() })) } else { .None }]) { v =>
                     v.el("span", part.TAB_NAME, []) { v => v.text(title) }
                 }
             }
+        }
+        if short {
+            let count = others.len()
+            choose(mut v, "other tabs", t"+$count", others)
         }
         if changes && tab.is_some() {
             part.menu(mut v, "tab options", t"Tab settings", [
@@ -94,7 +105,7 @@ fn Layout.draw(l: Layout, at: FiguresAt, changes: bool, saved: std.json.Value, m
         v.leaf("div", SPACE, [])
         if pieces is .Some(blocks) { period_menu(mut v, blocks, at) }
         if changes && tab.is_some() {
-            part.button(mut v, t"Add block", menu.set("add"), kind: .Main, sign: .New)
+            part.button(mut v, t"Add block", menu.set("add"), kind: .Main, sign: .New, alone: short)
         }
     }
     let .Some(i) = tab else { part.empty(mut v, t"No tab selected"); return }
