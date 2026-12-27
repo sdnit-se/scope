@@ -1,0 +1,190 @@
+// What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
+type Errand =
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string }
+type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
+type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number }
+interface Program {
+  memory: WebAssembly.Memory; __wasm_call_ctors?(): void; blood_alloc(size: number, align: number): number; blood_free(at: number, size: number): void
+  screens_begin(at: number, size: number, now: number): bigint; screens_happened(app: bigint, at: number, size: number, body: number, long: number): number
+  screens_saves(app: bigint): number; screens_said(app: bigint, at: number, size: number): number
+}
+
+const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
+const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
+const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
+let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: Node | undefined
+
+// ── Between the two ──
+
+const lent = (bytes: Uint8Array): [number, number] => {
+  if (!bytes.length) return [0, 0]
+  const at = program.blood_alloc(bytes.length, 16) >>> 0
+  new Uint8Array(program.memory.buffer, at, bytes.length).set(bytes)
+  return [at, bytes.length]
+}
+const back = ([at, size]: [number, number]) => { if (size) program.blood_free(at, size) }
+const said = (size: number) => {
+  if (!size) return ''
+  const at = program.blood_alloc(size, 16) >>> 0
+  program.screens_said(app, at, size)
+  const text = decoder.decode(new Uint8Array(program.memory.buffer, at, size))
+  program.blood_free(at, size)
+  return text
+}
+const none = new Uint8Array()
+export const tell = (what: Happened, body = none) => {
+  const head = lent(encoder.encode(JSON.stringify({ ...what, now: Date.now() }))), rest = lent(body)
+  const size = program.screens_happened(app, ...head, ...rest)
+  back(head); back(rest)
+  does(said(size))
+}
+
+// ── What the page becomes ──
+
+const put = (node: Node, parent: Node, before: Node | null) => {
+  // What moves keeps its caret, what plays goes on, and nobody is told that the keyboard has left.
+  if (node.isConnected && 'moveBefore' in parent) { (parent as Node & { moveBefore(node: Node, before: Node | null): void }).moveBefore(node, before); return }
+  const active = node.isConnected && node.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
+  parent.insertBefore(node, before)
+  active?.focus({ preventScroll: true })
+}
+const attribute = (node: Element, name: string, value: string | undefined) => {
+  if (name === 'on') { hears.set(node, new Map((value ?? '').split(' ').filter(Boolean).map((one) => { const [what, keys = ''] = one.split(':'); return [what!, keys.split(',')] }))); return }
+  // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
+  if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
+    if (node.value === (value ?? '') || node === composing) return
+    const at = document.activeElement === node ? node.selectionStart : null
+    node.value = value ?? ''
+    if (at !== null) node.setSelectionRange(at, at)
+    return
+  }
+  if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
+}
+const does = (text: string) => {
+  if (!text) return
+  const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = []
+  if (css) sheet.append(css)
+  for (let i = 0; i < page.length; ) {
+    const what = page[i] as number, dom = page[i + 1] as number
+    if (what === 0) {
+      const tag = page[i + 2] as string
+      const node = tag === '#' ? document.createTextNode('') : tag === 'svg' || tag === 'path' || tag === 'circle' ? document.createElementNS(svg, tag) : document.createElement(tag)
+      nodes.set(dom, node); numbers.set(node, dom); i += 3
+    } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
+    else if (what === 2) {
+      const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
+      attribute(node, name, page[i + 3] as string); i += 4
+      if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node)
+    } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
+    else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, nodes.get(page[i + 3] as number) ?? null); if (!page[i + 3]) (nodes.get(page[i + 2] as number)!).appendChild; i += 4 }
+    else { away(nodes.get(dom)!); i += 2 }
+  }
+  for (const one of opened) if (one.isConnected) shows(one)
+  for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement) one.select() }
+  for (const one of then) errand(one)
+  clearTimeout(clock)
+  if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
+}
+/** The keyboard goes back to what stood before a thing that goes away under it. */
+const away = (node: Node) => {
+  if (node.contains(document.activeElement)) { const to = (node as Element).previousElementSibling ?? node.parentElement; (to as HTMLElement | null)?.focus?.({ preventScroll: true }) }
+  forget(node); (node as ChildNode).remove()
+}
+const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
+
+/** A menu or a calendar beside what opened it, where there is room for it. */
+const shows = (it: HTMLElement) => {
+  const by = (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  it.showPopover()
+  const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
+  it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
+  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+}
+
+// ── What it is asked to do ──
+
+const errand = (one: Errand) => {
+  if (one.do === 'Fetch') {
+    fetch('/do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body, keepalive: document.visibilityState === 'hidden' && one.body.length < 30_000 })
+      .then(async (answer) => ({ status: answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none }))
+      .then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
+  } else if (one.do === 'Line') {
+    const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
+    it.onopen = () => tell({ what: 'up' }); it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
+  } else if (one.do === 'Ping') line?.send('ping')
+  else if (one.do === 'Hang') line?.close()
+  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', one.to)
+  else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
+  else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
+  else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
+  else document.documentElement.lang = one.is
+}
+
+// ── Hands ──
+
+let down = false, moved = -Infinity
+/** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
+const free = (go: () => void) => { if (down || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
+const near = (from: EventTarget | null, what: string, key?: string) => {
+  for (let node = from as Node | null; node; node = node.parentNode) { const keys = hears.get(node)?.get(what); if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement }
+  return undefined
+}
+const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
+  const node = near(event.target, what, key)
+  if (node) tell({ what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
+  return !!node
+}
+const typed = (event: Event) => (event.target as HTMLInputElement).value ?? ''
+addEventListener('pointerdown', () => { down = true }, true)
+addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
+addEventListener('pointermove', () => { moved = performance.now() }, { capture: true, passive: true })
+root.addEventListener('click', (event) => {
+  if (hears_it(event, 'press')) { event.preventDefault(); return }
+  const link = (event.target as Element).closest('a[href]')
+  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || (link as HTMLAnchorElement).origin !== location.origin) return
+  event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')! })
+})
+root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
+root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
+root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
+root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected) hears_it(event, 'leave', { text: typed(event) }) })
+root.addEventListener('contextmenu', (event) => { if (hears_it(event, 'menu')) event.preventDefault() })
+root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
+root.addEventListener('keydown', (event) => {
+  if (event.isComposing) return
+  const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
+  if (hears_it(event, 'keys', { text: typed(event) }, key)) event.preventDefault()
+})
+let scrolls = new Set<HTMLElement>()
+const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })
+root.addEventListener('scroll', (event) => {
+  const node = event.target as HTMLElement
+  if (!hears.get(node)?.has('scroll') || scrolls.has(node)) return
+  scrolls.add(node); requestAnimationFrame(() => { scrolls.delete(node); if (node.isConnected) measured(node) })
+}, { capture: true, passive: true })
+addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
+addEventListener('popstate', () => tell({ what: 'back', text: location.pathname + location.search }))
+document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
+
+// ── Beginning, and beginning again with a new version ──
+
+const words = async (language: string) => (language === 'sv' ? await (await fetch('/words/sv.txt')).text() : '')
+const loaded = async (from: Response | Promise<Response>) => (await WebAssembly.instantiateStreaming(from, {})).instance.exports as unknown as Program
+const begins = async (next: Program, was?: string) => {
+  const language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
+  const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
+  const first = JSON.stringify({ address: location.pathname + location.search, language, words: await words(language), ahead: -new Date().getTimezoneOffset() * 60, row: matchMedia('(any-pointer:coarse)').matches ? 44 : 36, kept: all })
+  program = next
+  program.__wasm_call_ctors?.()
+  const head = lent(encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"was":${was}` : ''}}`))
+  document.documentElement.lang = language
+  app = program.screens_begin(...head, Date.now())
+  back(head)
+  does(said(program.screens_said(app, 0, 0)))
+}
+/** A new version goes on with the state of the one before. */
+export const renew = async (address: string) => { const next = await loaded(fetch(address)); const was = said(program.screens_saves(app)); await begins(next, was) }
+export const start = async (address: string) => { await begins(await loaded(fetch(address))); for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) }
+/** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
+Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), state: () => JSON.parse(said(program.screens_saves(app))) as unknown } })

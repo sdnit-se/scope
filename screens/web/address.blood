@@ -1,0 +1,36 @@
+/// An address is what a page is drawn from that somebody can send to a colleague and come back to: `/customers/UUID?words=sten&sort=-latest`. A page has a struct for it with texts, choices
+/// and `Option`s of them, whose field `open` stands in the path. What is as it is from the beginning is left out.
+namespace web
+
+/// The address of a page as it is with this.
+pub fn to<A: std.Json>(page: str, at: A) -> str { address_of(page, std.json.encode(at), std.json.encode(std.json.decode<A>("{}") catch { _ => return "/$page" })) }
+
+fn text_of(c: std.json.Cursor) -> str { c.as_str() catch { _ => "" } }
+
+fn address_of(page: str, at: str, usual: str) -> str {
+    let (out, query): (str, str) = ("/$page", "")
+    let (c, u) = (std.json.Cursor.new(std.bytes.of_str(at).view_of()), std.json.Cursor.new(std.bytes.of_str(usual).view_of()))
+    while (c.next_field() catch { _ => .None }) is .Some(f) {
+        let name = f.key_str() catch { _ => continue }
+        let value = text_of(f.value)
+        if value.is_empty() || value == text_of(u.field(name) catch { _ => f.value }) { continue }
+        if name == "open" { out.push("/${encoded(value)}") } else { query.push("${if query.is_empty() { "?" } else { "&" }}$name=${encoded(value)}") }
+    }
+    "$out$query"
+}
+
+/// The page that an address leads to, and the rest of it as JSON.
+fn read_address(address: str) -> (str, str) {
+    let (path, query): (str, str) = (address.clone(), "")
+    if (try address.split_once("?")).ok() is .Some(two) { path = two.before.clone(); query = two.after.clone() }
+    let parts = [one.clone() for one in path.split("/") if !one.is_empty()]
+    let out: Vec<str> = []
+    if parts.len() > 1 {
+        let open: str = ""
+        let _ = try std.url.decode_segment(parts[1], mut open)
+        out.push("\"open\":${std.json.encode(open)}")
+    }
+    let at: u64 = 0
+    while (try std.url.next_param(query, mut at)).ok() is .Some(one) { if one.key != "open" { out.push("${std.json.encode(one.key)}:${std.json.encode(one.value)}") } }
+    (if parts.is_empty() { "" } else { parts[0].clone() }, "{${std.text.join(out, ",")}}")
+}

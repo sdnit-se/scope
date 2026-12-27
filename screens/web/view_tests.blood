@@ -1,0 +1,46 @@
+namespace web
+
+const BOX: Look = look("box", [.Row(.Small), .Hover([.Back(.Hover)]), .Is("on", [.Ink(.Key)])])
+
+test "a look can say what it wants of its own element and of no other" {
+    assert BOX.css == ".box{display:flex;align-items:center;gap:8px;}\n.box[data-as~=hover]{background:var(--hover);}\n@media(hover:hover){.box:hover{background:var(--hover);}\n}\n.box[data-is~=on]{color:var(--key-text);}\n"
+}
+
+@derive(std.Json)
+enum Msg { Rename { name: str }, More }
+
+priv fn drawn_box(mut v: View, first: bool) {
+    v.begin()
+    if first { v.el("p", PLAIN, []) { v => v.say(t"First") } }
+    v.el("div", BOX, [.IsIf("on", first), .Press(say(Msg.More))]) { v =>
+        let open = v.own("open", false)
+        if open.now { v.text("open") }
+        v.leaf("input", PLAIN, [.Type(say(Msg.Rename { name: TYPED })), .Label(t"Name")])
+    }
+}
+
+test "what a part has for itself stays when something comes before it, and what is typed gets into what is said" {
+    let v = View {}
+    drawn_box(mut v, false)
+    let slot = v.slots.keys()[0]
+    v.slots.insert(slot, Slot { value: "true" })
+    drawn_box(mut v, true)
+    assert v.slots.len() == 1 && v.tree.nodes[2].text == "" && v.tree.nodes[3].text == "open"
+    assert v.deeds[1].act.with("Å \"b\"").steps[0] is .Say(said) && said == "{\"Rename\":{\"name\":\"Å \\\"b\\\"\"}}"
+    assert v.css.split(".box{").len() == 2
+}
+
+test "of many rows only those that are seen are drawn" {
+    assert seen_rows(Scrolled { top: 0.0, high: 900.0 }, 1_261, 36) == (0, 46)
+    assert seen_rows(Scrolled { top: 36_000.0, high: 900.0 }, 1_261, 36) == (992, 1_038)
+    assert seen_rows(Scrolled { top: 45_000.0, high: 900.0 }, 1_261, 36) == (1_235, 1_261)
+    assert seen_rows(Scrolled { top: 45_000.0, high: 900.0 }, 3, 36) == (0, 3)
+}
+
+test "a list draws each of its own" {
+    let v = View {}
+    v.begin()
+    for one in ["a", "b"] { v.el("li", BOX, [.Key(one.clone())]) { v => v.text(one) } }
+    v.leaf("hr", PLAIN, [])
+    assert v.tree.nodes.len() == 4 && v.tree.nodes[2].text == "b" && v.tree.nodes[1].id != v.tree.nodes[2].id
+}

@@ -1,0 +1,63 @@
+/// What happens, as data: what a button will do can be read before anybody presses it, and a test, an agent and a hand all do the same.
+namespace web
+
+/// What is typed, picked or dropped stands where this does: `say(Msg.Rename { id, name: TYPED })`.
+pub const TYPED: str = "\u{1}"
+
+pub enum Step {
+    /// Said to the page, whose `on` gets it.
+    Say(str),
+    /// Said to a part with a state of its own.
+    Tell { slot: u64, what: str },
+    /// The own state of a part becomes this.
+    Own { slot: u64, value: str },
+    /// To an address of ours.
+    Go(str),
+    /// The keyboard goes to what has this `.Name`.
+    Focus(str),
+    /// Takes back what was done last.
+    Undo,
+}
+
+pub struct Act { pub steps: Vec<Step> = [] }
+
+pub fn say<M: std.Json>(what: M) -> Act { Act { steps: [.Say(std.json.encode(what))] } }
+pub fn go(to: str) -> Act { Act { steps: [.Go(to.clone())] } }
+pub fn focus(name: str) -> Act { Act { steps: [.Focus(name.clone())] } }
+pub fn nothing() -> Act { Act {} }
+pub fn Act.and(move a: Act, move b: Act) -> Act {
+    a.steps.append_move(move b.steps)
+    a
+}
+pub fn Act.is_nothing(a: Act) -> bool { a.steps.is_empty() }
+
+/// The same with this in the place of `TYPED`.
+pub fn Act.with(a: Act, text: str) -> Act {
+    let (hole, put) = (std.json.encode(TYPED), std.json.encode(text))
+    let steps: Vec<Step> = []
+    for one in a.steps {
+        steps.push(match one {
+            .Say(what) => .Say(what.replace(hole, put)),
+            .Tell { slot, what } => .Tell { slot, what: what.replace(hole, put) },
+            .Own { slot, value } => .Own { slot, value: value.replace(hole, put) },
+            .Go(to) => .Go(to.replace(TYPED, encoded(text))),
+            other => other.clone(),
+        })
+    }
+    Act { steps }
+}
+
+/// As it stands in an address.
+pub fn encoded(text: str) -> str {
+    let out: str = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// A state that a part has to itself, such as whether it is open. It lasts for as long as the part is drawn.
+pub struct Own<T> { pub now: T, pub slot: u64 }
+pub fn Own.set<T: std.Json>(o: Own<T>, value: T) -> Act { Act { steps: [.Own { slot: o.slot, value: std.json.encode(value) }] } }
+
+/// A part whose own state is more than something that is set, such as columns that are moved, says what comes of each thing. It asks for its state with `v.part`.
+pub trait On<M> { fn on(mut s: Self, what: M); }
+pub fn Own.tell<T, M: std.Json>(o: Own<T>, what: M) -> Act { Act { steps: [.Tell { slot: o.slot, what: std.json.encode(what) }] } }
