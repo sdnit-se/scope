@@ -233,13 +233,14 @@ const conversations = async () => {
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
   const thread = { id, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
-  let loseAnswer = false
+  let loseAnswer = false, postpone: Promise<void> | undefined
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
   const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
     if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
       const call = route.request().postDataJSON()
+      if (call.preview && postpone) await postpone
       if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? { ...written, text: call.steps[0].with.text } : {}], seen: 'reviewed', at: thread.latest } })
       tried.push(route.request().postData()!)
       if (loseAnswer) {
@@ -348,6 +349,30 @@ const conversations = async () => {
     await signIn('admin')
     const check = JSON.parse(tried.at(-1)!)
     is('a reload asks once for the receipt without sending', tried.length === before + 1 && check.id === first.id && check.until === '1970-01-01T00:00:00Z' && await draft.inputValue() === '')
+  })
+  await tells(page, 'leaving while checking and reviewing a letter without a subject', async () => {
+    const before = tried.length
+    const wait = Promise.withResolvers<void>()
+    postpone = wait.promise
+    const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    try {
+      await draft.fill('Monday at noon')
+      await page.keyboard.press('ControlOrMeta+Enter')
+      await button('Sending…').waitFor()
+      is('a pending Send leaves the keyboard in the locked reply', await draft.evaluate((node) => node === document.activeElement && (node as HTMLTextAreaElement).readOnly))
+      await page.locator('.panel').getByRole('button', { name: 'Close', exact: true }).click()
+      await page.getByText('Not sent. Your draft is still here.').waitFor()
+      await button('Back to draft').click()
+      is('leaving during the check offers a way back to the same words', await draft.inputValue() === 'Monday at noon')
+    } finally { wait.resolve(); postpone = undefined }
+    thread.subject = ''
+    await page.reload()
+    await draft.fill('Monday')
+    await button('Review reply').waitFor()
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await button('Edit').waitFor()
+    await page.keyboard.type('jk')
+    is('review without a subject leaves the keyboard in the reply and nothing goes', await draft.inputValue() === 'Mondayjk' && tried.length === before)
   })
   await close(mine)
 }

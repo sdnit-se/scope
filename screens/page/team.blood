@@ -494,7 +494,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             part.button(mut v, t"Discard draft", draft.set(LetterDraft {}).and(team_action(.Edit)), kind: .Bare)
         } }
     }
-    if v.waiting_to_send() { part.button(mut v, t"Sending…", web.nothing(), kind: .Main, off: true); return }
+    if v.waiting_to_send() { part.button(mut v, if composed.review { t"Review reply" } else { t"Sending…" }, web.nothing(), kind: .Main, off: true); return }
     let (send, quote) = (composed.send, composed.quote)
     if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
     if v.kind("thread") is .Some(k) && k.may.contains("change") {
@@ -587,7 +587,10 @@ fn Team.held_draft(box: Team, r: Reply, subject: Option<str>) -> LetterDraft {
 fn reply_field(mut v: web.View, draft: web.Own<LetterDraft>, look: web.Act, more: bool = false) {
     let label = if more { t"Write one more thing" } else { t"Write a reply" }
     let typed = draft.set(LetterDraft { text: web.TYPED, ..draft.now.clone() })
-    v.leaf("textarea", part.WRITER, [.Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Type(typed), .Keys("Mod+Enter", look.clone()), .Name("write")])
+    let field: Vec<web.Set> = [.Key("reply text"), .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.text.clone()), .Name("write")]
+    if v.waiting_to_send() { field.push(.Attr("readonly", "readonly")) }
+    else { field.push(.Type(typed)); field.push(.Keys("Mod+Enter", look.clone())) }
+    v.leaf("textarea", part.WRITER, move field)
     part.sorry(mut v, draft.sorry)
 }
 
@@ -648,8 +651,9 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     } else { web.nothing() }
     let all = !others.is_empty() && others.len() == also.len() && others.all({ address => also.contains(address) })
     let moved = draft.now.began_on != latest
+    let required = moved || again || web.or_empty(c.subject).trim().is_empty()
     let changed = if letter is .Some(it) {
-        !complete || moved || (!source.is_empty() || !also.is_empty()) && !others.is_empty() && !all || web.or_empty(c.subject).trim().is_empty() || again || reply.once_more || it.answered.is_some() || !draft.sorry.is_empty()
+        !complete || required || (!source.is_empty() || !also.is_empty()) && !others.is_empty() && !all || reply.once_more || it.answered.is_some() || !draft.sorry.is_empty()
             || it.from.address != from || it.to.address.lower() != draft.now.to.lower()
             || it.also.any({ person => !others.contains(person.address) || !also.contains(person.address) }) || it.also.len() != also.len()
             || !(it.text == reply.text.trim() || it.text.starts_with("${reply.text.trim()}\n\n"))
@@ -660,15 +664,21 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     let key = std.json.encode(seen)
     let opened = v.own("review latest reply", "")
     if !opened.now.is_empty() && opened.now != key { v.becomes(opened, "") }
-    let open = moved && opened.now == key && letter.is_some()
-    let send = if moved && filled && v.may_send() {
-        if open { web.nothing() } else { opened.set(key.clone()).and(ask.clone()) }
+    let open = required && opened.now == key && letter.is_some()
+    let send = if required && filled && v.may_send() {
+        if open { if moved { web.nothing() } else { checked.clone() } }
+        else {
+            // This press can only open the review, even if its answer is instant.
+            let show = if letter.is_some() { opened.set(key.clone()).and(web.focus("write")) } else { web.nothing() }
+            v.send_after(key, ask, show, pending, false)
+        }
     } else if filled && !recipient.is_empty() {
         v.send_after(key, ask, checked, pending, changed)
     } else { checked.clone() }
     if v.waiting_to_send() {
-        v.el("p", part.PROSE, [.Role("status")]) { v => v.text(reply.text.clone()) }
-        return ReplyControls {}
+        if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, web.nothing()) }
+        else { reply_field(mut v, draft, web.nothing()) }
+        return ReplyControls { review: required }
     }
     v.el("div", MAIL_TO, []) { v =>
         if senders.senders.len() > 1 {
@@ -693,7 +703,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         }
     }
     if letter is .Some(it) {
-        if changed && (!moved || open) {
+        if changed && (!required || open) {
             v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
                 if it.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(answered_words(v.tongue, said)) } }
                 v.el("div", ADDRESS, []) { v =>
@@ -716,7 +726,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, send) }
     else { reply_field(mut v, draft, send) }
     if letter is .Some(it) {
-        return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: moved, open }
+        return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: required, open }
     } else if matching && (review.ready() || !review.sorry.is_empty()) {
         if review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
         part.sorry(mut v, answered_words(v.tongue, review.sorry))
@@ -731,7 +741,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
             v.el("p", SIGNED, []) { v => v.text("—\n${who.name}\n$brand\n$from\n${pair.after}") }
         }
     }
-    ReplyControls { send, review: moved }
+    ReplyControls { send, review: required }
 }
 
 fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str) {

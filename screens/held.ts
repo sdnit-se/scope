@@ -138,21 +138,24 @@ try {
       console.log(way, from, letter.to, newer ? '' : name)
       if (newer) {
         assert(letter.to.includes(eva) && letter.to.includes(kim) && !letter.to.includes(bo))
-        await context.close()
+        await page.unrouteAll({ behavior: 'wait' })
+    await context.close()
         continue
       }
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
       assert(from?.includes(sender) && !from.includes(senders[0].address))
       assert(letter.to.includes(bo) && letter.to.includes(kim))
     } catch (e) { release.resolve(); console.log((await page.innerText('body')).slice(-700)); throw e }
-    await page.unrouteAll({ behavior: 'wait' })
     if (way === 'Team') {
       await page.goto(at + '/today/thread%3A' + thread + '?tray=archive')
       const next = page.getByRole('textbox', { name: 'Write one more thing' })
       await next.click()
       await page.keyboard.type('Bring boots.')
       assert.equal(await page.getByRole('textbox', { name: 'Write a reply' }).inputValue(), 'Bring boots.')
+      await page.getByRole('button', { name: 'Review reply', exact: true }).waitFor()
+      await page.keyboard.press('ControlOrMeta+Enter')
       await page.getByText(/You answered this/).waitFor()
+      assert(await page.getByRole('textbox', { name: 'Write a reply' }).evaluate((node) => node === document.activeElement))
       await page.getByRole('button', { name: 'Edit', exact: true }).click()
       const here = page.url()
       assert(await page.getByRole('textbox', { name: 'Write a reply' }).evaluate((node) => node === document.activeElement))
