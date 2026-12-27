@@ -70,8 +70,9 @@ test "of whom little is known there is no box that is empty" {
     assert in_order(p, ["Nothing is planned", "Set a date", "Nothing has been written here yet.", "Add", "Person", "Deal"]) && !p.shows("People 0") && !p.shows("Invoiced")
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     let sent = p.sent[p.sent.len() - 1]
-    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Stenvik Energi\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
+    assert sent.contains("\"kind\":\"task\"") && sent.contains("\"title\":\"Follow up\"") && sent.contains("\"due\":\"2026-12-29T09:00\"") && sent.contains("\"target\":\"$B\"") && p.shows("Tue 29 Dec") && !p.shows("Nothing is planned")
 }
 
 test "what has happened is narrowed to one sort of thing, and that stands in the address" {
@@ -328,6 +329,7 @@ test "of a quiet customer the consultants and the invoices tell the history, and
     assert in_order(p, ["Ask Disa & Petra how it is going", "They work there. Nothing has been noted yet.", "Invoiced 138,400\u{a0}kr", "December 2026", "2 more months", "Disa Lund started here", "2 Mar 2026"])
     p.press("Set a date")
     p.press("Tue 29 Dec")
+    p.press("Save")
     assert p.sent[p.sent.len() - 1].contains("\"title\":\"Ask Disa & Petra how it is going\"")
 }
 
@@ -394,15 +396,17 @@ test "a field of the company's own beside ours is there once while both say the 
     assert p.reads().split("Length").len() == 3
 }
 
+/// The last call that made something.
+fn last_made(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"make\":true") { one.clone() } else { last } }) }
 test "a call says when it was and with whom by itself, and takes no more to save than a note" {
     let p = much()
     assert in_order(p, ["Note", "Call", "Meeting"]) && !p.shows("With Nora Nykund")
     p.writes("Write a note", "She wants")
     // What is written stays when it turns out to be a call.
-    p.press("Call")
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&view=all&write=call" })
     assert p.address().ends_with("&write=call") && p.holds("Write a note") == "She wants" && p.shows("With Nora Nykund")
     p.press("Write")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = last_made(p)
     assert sent.contains("\"sort\":\"call\"") && sent.contains("\"target\":\"$B\"") && sent.contains("\"target\":\"$P1\"") && !sent.contains("happened")
     assert in_order(p, ["Call", "With Nora Nykund", "She wants"]) && !p.address().contains("write")
     p.settles()
@@ -418,7 +422,7 @@ test "a meeting began when the last hour did, unless somebody says otherwise, an
     assert p.shows("With whom")
     p.types("What time", "09:30")
     p.press("Write")
-    let sent = p.sent[p.sent.len() - 1]
+    let sent = last_made(p)
     assert sent.contains("\"sort\":\"meeting\"") && sent.contains("T08:30:00") && !sent.contains("\"target\":\"$P1\"")
     // The next one is a note again. One that the server did not take comes back as what it was.
     p.settles()
@@ -428,15 +432,13 @@ test "a meeting began when the last hour did, unless somebody says otherwise, an
     p.press("Write")
     assert !p.address().contains("write")
     p.settles()
-    assert p.holds("Write a note") == "Met again" && p.shows("What time") == p.shows("no such words") && p.has("write") && p.shows("With Nora Nykund")
+    assert p.holds("Write a note") == "Met again" && p.has_attr("aria-label", "What time") && p.shows("With Nora Nykund")
 }
 
 test "the phone beside somebody has a note of the call ready before it rings, and keeps nothing by itself" {
     let p = much()
-    let n = p.sent.len()
     p.press("Call Nora Nykund")
     assert p.left == "tel:+46701234567" && p.address().ends_with("&write=call.$P1") && p.shows("With Nora Nykund") && !p.sent.any({ one => one.contains("\"make\":true") })
-    let _ = n
 }
 
 test "a day that is set asks what is to be done, with a likely word, and a day in the words is the day" {

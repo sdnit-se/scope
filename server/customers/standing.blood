@@ -3,7 +3,7 @@
 /// the same.
 namespace scope.customers
 
-/// A customer stands under the first of these that is true.
+/// A customer stands under the first of these that is true, and that whoever asks could see for themselves: one that rests on what is closed to them would be told as if it were not there.
 @derive(Copy, Eq, std.Json, scope.Ts)
 pub enum Stands {
     /// They wrote last, in a mail that Scope has seen come.
@@ -51,7 +51,8 @@ pub struct Placed {
 @derive(std.Json, scope.Ts)
 pub struct Customer {
     pub id: scope.Id,
-    pub stands: Stands,
+    /// Nothing for whoever may see no notes, since each of these says what was noted or that nothing was.
+    @std.Json(omit_empty) pub stands: Option<Stands> = .None,
     @std.Json(omit_empty) pub heard: Option<Heard> = .None,
     pub placed: Vec<Placed> = [],
     /// What was invoiced in each of the last twelve months, this one last, in kronor and without VAT. Only for those who may see sums.
@@ -111,13 +112,14 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
             WHERE d.at <= :now AND NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = d.item))
         WHERE n = 1
         """)?
+    let (sees_notes, sees_work) = (!seen_of("note")?.is_empty(), !seen_of("assignment")?.is_empty())
     let mails = seen_of("note")?.contains("direction")
     let asked: Vec<str> = if mails { ["title", "at", "sort", "made_by", "direction", "sender"] } else { ["title", "at", "sort", "made_by"] }
-    let notes: Vec<NoteLine> = if latest.is_empty() || seen_of("note")?.is_empty() { [] } else { every("note", asked, among("id", ["${one.note}" for one in latest]))? }
+    let notes: Vec<NoteLine> = if latest.is_empty() || !sees_notes { [] } else { every("note", asked, among("id", ["${one.note}" for one in latest]))? }
     let senders: Vec<str> = []
     for one in notes { if one.sender is .Some(from) { senders.push(from.clone()) } }
     let writers: Vec<Writer> = if senders.is_empty() { [] } else { every("person", ["name", "email", "more_emails"], scope.Where { any: .Some([among("email", senders), among("more_emails", senders)]) })? }
-    let placed: Vec<PlacedLine> = if seen_of("assignment")?.is_empty() { [] } else { every("assignment", ["name", "company", "state", "until", "last"], scope.Where { all: .Some([current.clone(), among("state", ["ongoing", "may_have_ended"])]) })? }
+    let placed: Vec<PlacedLine> = if !sees_work { [] } else { every("assignment", ["name", "company", "state", "until", "last"], scope.Where { all: .Some([current.clone(), among("state", ["ongoing", "may_have_ended"])]) })? }
     let (of_month, today) = (seen_of("month")?, (scope.known_one<Today_>(sql"SELECT date(:today) AS day")? ?? Today_ { day: "" }).day)
     let first = months_back(today, 11)
     let months: Vec<MonthLine> = if of_month.is_empty() { [] } else { every("month", if of_month.contains("amount") { ["company", "month", "amount"] } else { ["company", "month"] }, scope.Where { all: .Some([current, scope.Where { field: .Some("month"), from: .Some(.Str { value: first.clone() }) }]) })? }
@@ -131,7 +133,7 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
             direction = text_of(line.direction)
             heard = .Some(Heard { id: line.id, at: text_of(line.at), line: text_of(line.title), sort: line.sort.clone(), who: said_by(line, writers) })
         }
-        let there = [Placed { id: one.id, name: text_of(one.name), may_have_ended: one.state == .Some("may_have_ended"), until: one.until.clone() } for one in placed if of(one.company, company.id) && !has_left(one, today)]
+        let there = [Placed { id: one.id, name: text_of(one.name), may_have_ended: !of_month.is_empty() && one.state == .Some("may_have_ended"), until: one.until.clone() } for one in placed if of(one.company, company.id) && !has_left(one, today)]
         let (sums, this_year): (Vec<f64>, bool) = ([0.0 for _ in 0..12], false)
         for one in months { if of(one.company, company.id) && one.month is .Some(month) {
             if month[..4] == today[..4] { this_year = true }
@@ -140,7 +142,7 @@ priv fn standing(_ask: scope.Nothing) -> Standing needs { scope.Records } fails 
         } }
         let lately = heard is .Some(h) && h.at[..std.num.min(10, h.at.len())] >= months_from(today, -2)
         out.push(Customer {
-            id: company.id, stands: where_it_stands(direction, lately, there, this_year, !months.is_empty(), today), heard, placed: there,
+            id: company.id, stands: if sees_notes { .Some(where_it_stands(direction, lately, there, this_year, !months.is_empty(), sees_work, today)) } else { .None }, heard, placed: there,
             months: if of_month.contains("amount") && sums.any({ one => one > 0.0 }) { .Some(sums) } else { .None },
         })
     }
@@ -153,15 +155,16 @@ priv fn has_left(one: PlacedLine, today: str) -> bool {
 }
 priv fn of(company: Option<Named_>, id: scope.Id) -> bool { if company is .Some(it) { it.id == id } else { false } }
 
-/// `direction` is that of the latest that was noted, when it is a mail of which that is known. `knows` is whether anything is known of invoices at all.
-priv fn where_it_stands(direction: str, lately: bool, placed: Vec<Placed>, this_year: bool, knows: bool, today: str) -> Stands {
+/// `direction` is that of the latest that was noted, when it is a mail of which that is known. `knows` is whether anything is known of invoices at all, and `sees_work` whether whoever asks
+/// sees who works there.
+priv fn where_it_stands(direction: str, lately: bool, placed: Vec<Placed>, this_year: bool, knows: bool, sees_work: bool, today: str) -> Stands {
     if direction == "received" { return .OurTurn }
     if placed.any({ one => one.may_have_ended }) { return .MayHaveEnded }
     if placed.any({ one => one.until is .Some(day) && day <= months_from(today, 2) }) { return .Ending }
     if direction == "sent" && lately { return .TheirTurn }
     if !placed.is_empty() && !lately { return .OutOfTouch }
     if lately { return .InTouch }
-    if !knows { return .Quiet }
+    if !knows || this_year && !sees_work { return .Quiet }
     if this_year { .NobodyThere } else { .NotInvoiced }
 }
 

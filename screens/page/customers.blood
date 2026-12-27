@@ -2,10 +2,16 @@
 namespace page
 
 @derive(std.Json)
-pub struct Customers { list: List = List {}, stands: Vec<Stood> = [], version: u64 = 0 }
+pub struct Customers {
+    list: List = List {}, stands: Vec<Stood> = [], version: u64 = 0,
+    /// Whoever may see no notes is told of nobody where we stand with them. Then it is a list by name.
+    is_plain: bool = false,
+    /// Whether they see when somebody was last in touch.
+    is_dated: bool = true,
+}
 /// What the server knows of one, as `customers.standing` gives it.
 @derive(std.Json)
-pub struct Stood { id: str, stands: str, heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
+pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
 @derive(std.Json)
 pub struct Heard { at: str, line: str, sort: Option<str> = .None, who: Option<web.Link> = .None }
 @derive(std.Json)
@@ -27,13 +33,17 @@ fn headings() -> Vec<Head> {
 /// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
 fn has_headings(at: ListAt) -> bool { at.view is "" | "active" && !tests_of(at).any({ one => is_on(one, "customer") }) }
 fn customers(s: Customers, at: ListAt) -> Lay {
-    let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if has_headings(at) { headings() } else { [] }, Map.new())
-    if has_headings(at) { for one in s.stands { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
+    let headed = has_headings(at) && !s.is_plain
+    let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if headed { headings() } else { [] }, Map.new())
+    if headed { for one in s.stands { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
     let extra: Vec<part.Column> = [
-        part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }, part.Column { key: "last_said", words: if has_headings(at) { t"When" } else { t"Last in touch" }, px: if has_headings(at) { 90 } else { 110 }, still: true, spot: .Corner }, part.Column { key: "placed", words: t"Consultants", px: if s.stands.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
+        part.Column { key: "placed", words: t"Consultants", px: if s.stands.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
         part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot },
     ]
-    let first: Vec<str> = ["name", "heard", "last_said", "placed"]
+    if headed { extra.push(part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }) }
+    if headed || s.is_dated { extra.push(part.Column { key: "last_said", words: if headed { t"When" } else { t"Last in touch" }, px: if headed { 90 } else { 110 }, still: true, spot: .Corner }) }
+    let first: Vec<str> = if headed { ["name", "heard", "last_said"] } else { ["name", "city", "domain"] }
+    if headed || s.stands.any({ one => !one.placed.is_empty() }) { first.push("placed") }
     if s.stands.any({ one => one.months.is_some() }) {
         extra.push(part.Column { key: "months", words: t"Invoiced", px: 60, sorts: false, still: true })
         first.push("months")
@@ -41,9 +51,9 @@ fn customers(s: Customers, at: ListAt) -> Lay {
     first.push("owner")
     let others: Vec<str> = ["name", "city", "domain", "last_said", "owner"]
     Lay {
-        page: "customers", kind: "company", usual: others, extra, with: ["last_said", "owner", "city", "domain", "logo"], heads, stands, new: .Some(t"New customer"), stamp: "${s.version}",
+        page: "customers", kind: "company", usual: others, extra, with: if s.is_dated { ["last_said", "owner", "city", "domain", "logo"] } else { ["owner", "city", "domain", "logo"] }, heads, stands, new: .Some(t"New customer"), stamp: "${s.version}",
         tabs: [
-            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: "-last_said", columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-last_said" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
+            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: if headed { "-last_said" } else { "" }, columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: if s.is_dated { "-last_said" } else { "" } }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
             Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "last_said", "owner"] },
         ],
     }
@@ -58,8 +68,10 @@ fn Customers.of(s: Customers, at: ListAt, id: str) -> Option<view Stood> {
 
 impl web.Page<ListAt, ListSaid> for Customers {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
+        if d.kind("company") is .Some(k) { s.is_dated = k.fields.any({ f => f.name == "last_said" }) }
         if has_headings(at) && d.is_new("customers.standing", scope.Nothing {}, mut s.version) && d.look<scope.Nothing, Standing_>("customers.standing", scope.Nothing {}).1 is .Some(all) {
             s.stands = all.customers.clone()
+            s.is_plain = !s.stands.is_empty() && !s.stands.any({ one => !one.stands.is_empty() })
             for one in mut s.stands { if one.heard.is_some() { let heard = one.heard.clone() ?? continue; heard.line = part.plain(heard.line); one.heard = .Some(heard) } }
         }
         s.list.asks(at, customers(s, at), mut d)
