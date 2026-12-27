@@ -1,0 +1,83 @@
+/// What somebody has written, as one reads it: its headings, points, links and marks, and none of the signs that it is kept with.
+namespace part
+
+/// What it is called, and the lines below that. Of a long one these are the first, until somebody wants all of it.
+pub struct Text { pub title: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
+
+/// Reads a text as the server keeps it. What it is called is often its first line, and is not said twice.
+pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
+    // Of a long one only as much is read as is shown. A document cannot be cut, and few notes have one.
+    let some = if whole || k.body.len() <= 1_200 || !k.blocks.is_empty() { k.body.clone() } else { k.body[..k.body.floor_char_boundary(1_200)].clone() }
+    if some.len() < k.body.len() && (try some.rfind("\n")).ok() is .Some(at) && at > 600 { some = some[..at].clone() }
+    let t = Text { title: plain(title), is_cut: some.len() < k.body.len() }
+    let rows: u64 = 0
+    for one in prose.read(prose.Kept { body: some, blocks: k.blocks.clone() }).lines {
+        let line = one.clone()
+        if prose.has_letters(line.is) {
+            line.runs = tidy(line.runs)
+            // A cell and a point are there also when nothing stands in them.
+            if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) { continue }
+        }
+        let text = said_in(line)
+        rows += 1 + text.len() / 48 + text.split("\n").len()
+        if !whole && rows > 24 && !t.lines.is_empty() { t.is_cut = true; break }
+        t.lines.push(line)
+    }
+    if t.lines.is_empty() || t.lines[0].is == "codeBlock" { return t }
+    let first = said_in(t.lines[0]).split("\n")[0].trim().clone()
+    // The server cuts a long first line for a name, and here it has room.
+    let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
+    if !first.is_empty() && (first == t.title || !short.is_empty() && first.starts_with(short)) {
+        t.title = first.clone()
+        without_first(mut t.lines)
+    }
+    t
+}
+/// The name of a note as the server has it, which has no marks in it but for the sign of a row that ended there.
+pub fn plain(name: str) -> str { let said = name.trim(); if said.ends_with("\\") { said[..said.len() - 1].trim().clone() } else { said.clone() } }
+fn said_in(l: prose.Line) -> str {
+    let out: str = ""
+    for r in l.runs { if r.thing.is_empty() { out.push(r.text) } else { out.push(prose.held_text(prose.held(r.thing, "attrs"), "label")) } }
+    out
+}
+/// Without empty rows, which old letters are full of, and without the sign of one that ends it.
+fn tidy(runs: Vec<prose.Run>) -> Vec<prose.Run> {
+    let (out, begins): (Vec<prose.Run>, bool) = ([], true)
+    for one in runs {
+        if !one.thing.is_empty() { out.push(one.clone()); begins = false; continue }
+        let text: str = ""
+        let rows = one.text.split("\n")
+        for i in 0..rows.len() {
+            let row = rows[i].clone()
+            if i > 0 && !begins { text.push("\n"); begins = true }
+            if begins && row.trim().is_empty() { continue }
+            text.push(row)
+            if !row.is_empty() { begins = false }
+        }
+        if !text.is_empty() { out.push(prose.Run { text, ..one.clone() }) }
+    }
+    while !out.is_empty() && out[out.len() - 1].thing.is_empty() {
+        let last = out.len() - 1
+        let text = prose.trimmed("|${out[last].text}")
+        if text.ends_with("\\") { text = prose.trimmed(text[..text.len() - 1]) }
+        out[last].text = text[1..].clone()
+        if !out[last].text.is_empty() { break }
+        out.truncate(last)
+    }
+    out
+}
+/// Takes away the first row, and the line that has no other.
+fn without_first(mut lines: Vec<prose.Line>) {
+    while !lines[0].runs.is_empty() {
+        if (try lines[0].runs[0].text.split_once("\n")).ok() is .Some(two) { lines[0].runs[0].text = two.after.clone(); break }
+        let _ = lines[0].runs.try_remove(0)
+    }
+    if lines[0].runs.is_empty() { let _ = lines.try_remove(0) }
+}
+
+const READ: web.Look = web.look("text-read", [.Spaced(.S4), .Shrink])
+pub fn written_text(mut v: web.View, lines: Vec<prose.Line>) { if !lines.is_empty() { v.el("div", READ, []) { v => blocks(mut v, lines, 0, lines.len(), 0, Hand {}) } } }
+
+fn written_text_shown(mut v: web.View) {
+    written_text(mut v, read_text("", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```" }).lines)
+}

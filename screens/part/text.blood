@@ -107,11 +107,13 @@ fn line_of(mut v: web.View, l: prose.Line, hand: Hand) {
         "image" => {
             let (src, side, wide) = (prose.held_text(l.set, "src"), prose.held_text(l.set, "align"), prose.held_number(l.set, "width"))
             if side is "center" | "right" { mine.push(.Is(side)) }
-            v.el("figure", PICTURE, mine) { v => v.leaf("img", PICTURE_IN, [.Attr("src", if prose.is_safe(src) { src } else { "" }), .Attr("alt", prose.held_text(l.set, "alt")), .Attr("loading", "lazy"), if wide > 0 { .Attr("width", "$wide") } else { .None }]) }
+            // Nothing is fetched from elsewhere because somebody reads a letter, since that tells whoever sent it.
+            if !src.starts_with("/file/") { v.el("div", KEPT, mine) { v => let alt = prose.held_text(l.set, "alt"); if alt.is_empty() { v.say(t"A picture") } else { v.say(t"A picture: $alt") } }; return }
+            v.el("figure", PICTURE, mine) { v => v.leaf("img", PICTURE_IN, [.Attr("src", src), .Attr("alt", prose.held_text(l.set, "alt")), .Attr("loading", "lazy"), if wide > 0 { .Attr("width", "$wide") } else { .None }]) }
         },
         "file" => {
             let (url, name) = (prose.held_text(l.set, "url"), prose.held_text(l.set, "name"))
-            if !live && prose.is_safe(url) { mine.push(.To(url.clone())); mine.push(.Attr("target", "_blank")); mine.push(.Attr("rel", "noopener noreferrer")) }
+            if !live && leads(url) { mine.push(.To(url.clone())); mine.push(.Attr("target", "_blank")); mine.push(.Attr("rel", "noopener noreferrer")) }
             v.el(if live { "div" } else { "a" }, FILE, mine) { v =>
                 sign(mut v, .Attach)
                 v.el("span", NAMED, []) { v => if name.is_empty() && url.is_empty() { v.say(t"File") } else { v.text(if name.is_empty() { url } else { name }) } }
@@ -150,7 +152,7 @@ fn dressed(r: prose.Run, live: bool) -> web.Letters {
                 if prose.mark_is(mark, "link") {
                     looks.push(LINKED.clone())
                     let href = prose.held_text(a, "href")
-                    if !live && prose.is_safe(href) { to = href }
+                    if !live && leads(href) { to = href }
                 }
                 let (ink, ground) = (prose.held_text(a, "textColor"), prose.held_text(a, "backgroundColor"))
                 for i in 0..HUES.len() {
@@ -162,5 +164,7 @@ fn dressed(r: prose.Run, live: bool) -> web.Letters {
     }
     web.Letters { text: r.text.clone(), looks, to }
 }
+/// Whether a link goes there: anywhere safe that is elsewhere, and to a file of ours. The addresses of the old screens lead nowhere here.
+fn leads(to: str) -> bool { prose.is_safe(to) && (!to.starts_with("/") || to.starts_with("/file/")) }
 /// Where a record stands by itself.
 fn way_to(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", _ => kind.clone() }}/$id" }

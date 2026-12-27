@@ -17,7 +17,10 @@ fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         facts(mut v, r, k)
         if k.name != "note" {
             composer(mut v, r)
-            part.each(mut v, s.notes, t"Nothing has been written here yet.") { v, one => note(mut v, one) }
+            part.stands(mut v, s.notes.state(), s.notes.len(), t"Nothing has been written here yet.")
+            for i in 0..std.num.min(s.notes.len(), s.texts.all.len()) { note(mut v, s.notes.row(i), s.texts.all[i]) }
+            let rest = s.notes.len() - std.num.min(s.notes.len(), s.texts.all.len())
+            if rest > 0 { part.button(mut v, t"Show $rest earlier", web.say(ListSaid.Earlier), kind: .Bare, sign: .Down) }
         }
     }
 }
@@ -48,12 +51,17 @@ fn composer(mut v: web.View, r: web.Record) {
     }
 }
 
-fn note(mut v: web.View, n: Note) {
+/// What is written in it, as the server keeps it.
+fn Note.kept(n: Note) -> prose.Kept { prose.Kept { body: web.or_empty(n.body), blocks: web.or_empty(n.blocks) } }
+fn note(mut v: web.View, n: Note, first: part.Text) {
     v.el("article", part.SAID, [.Key("${n.id}")]) { v =>
+        let whole = v.own("whole", false)
+        let read = if whole.now { part.read_text(web.or_empty(n.title), n.kept(), true) } else { first.clone() }
         part.bar(mut v) { v =>
-            v.el("h3", part.STRONG, []) { v => v.text(n.title ?? "") }
+            v.el("h3", if read.title.len() < 160 { part.STRONG } else { part.PROSE }, []) { v => v.text(read.title) }
             if web.moment(n.at ?? "") is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
         }
-        if n.body is .Some(body) && (body != (n.title ?? "") || !web.or_empty(n.blocks).is_empty()) { let _ = part.text_shown(mut v, prose.Kept { body: body.clone(), blocks: web.or_empty(n.blocks) }) }
+        part.written_text(mut v, read.lines)
+        if first.is_cut { v.el("div", web.PLAIN, []) { v => part.button(mut v, if whole.now { t"Less" } else { t"All of it" }, whole.set(!whole.now), kind: .Bare, sign: if whole.now { .Up } else { .Down }) } }
     }
 }

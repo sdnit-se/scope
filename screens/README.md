@@ -51,7 +51,7 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 
 `part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
 
-`part.text_shown(mut v, prose.Kept { body, blocks })` shows one. To write in one, ask for the draft first, since what has just been written comes in there, and then for what goes by it:
+`part.read_text(title, prose.Kept { body, blocks })` is what one reads of it: without the empty rows of old letters, without its title once more, and of a long one the beginning, with `is_cut`. `part.written_text(mut v, lines)` draws it. To write in one, ask for the draft first, since what has just been written comes in there, and then for what goes by it:
 
 ```blood
 let draft = part.draft(mut v, "note ${c.id}")
@@ -115,9 +115,13 @@ When the program ends by a mistake, of ours or of the browser, nobody is to noti
 
 ## Giving out a release
 
-Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. The worker keeps these files as private modules.
+Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. A browser asks for the page each time. It can keep every other file of the release for a year, privately, since each has a hash of its content in its name. The page names its files so a tab stays on its release. On a server of your own the older files stay beside the database. At Cloudflare, deploy from the same folder and keep `cloud/.deployed` between releases. That is where `./deploy` keeps these private files for a day after they change, outside the public list of releases.
 
-The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
+During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
+
+One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. Going to another page needs no other program.
+
+See [what comes with a page](SIZE.md) for the sizes of the programs and how to find the functions that cost most.
 
 If a reply is lost, the call goes again with the same id. Writes wait in order in the open tab. After a 401 only a check of who is signed in may go out until the same colleague is back. A newer release leaves the tab alone. Keep anything that should survive closing it with `v.kept`, which is the same in all tabs of the browser.
 
@@ -141,6 +145,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/writing.ts` | writes as people do, with a word that is composed, what is copied and a colleague who changes something meanwhile, in the engine that `BROWSER` says |
+| `./start company -- screens/measure.ts visits` | cold and warm visits through the server itself, after `screens/make` and with the invented seller named in `screens.for` |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 

@@ -62,12 +62,17 @@ const today = async () => {
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
-    for (const key of ['j', 'k']) {
-      await task.focus()
-      await page.keyboard.type(key)
-      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
-      await page.keyboard.press('Escape')
-    }
+    await task.focus()
+    await page.keyboard.type('j')
+    const picker = page.getByRole('combobox')
+    is('the assignee receives j', await picker.inputValue() === 'j' && page.url() === here)
+    // The next key may already be waiting when Escape gives focus back.
+    await picker.evaluate((input) => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    })
+    is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
+    await page.keyboard.press('Escape')
   })
   await page.context().close()
 }
@@ -243,6 +248,10 @@ const record = async () => {
     await more.click(); await aside_of(page); await page.waitForTimeout(50)
     is('and so does a press anywhere else', !(await page.$('[role=menu]')))
     is('Escape closes the menu and not the company', !(await page.$('[role=menu]')) && !!(await page.$('aside')))
+    await page.route('**/*sv.txt', (route) => route.abort())
+    await page.getByRole('button', { name: 'Svenska' }).click(); await page.waitForSelector('text=Scope cannot be reached')
+    is('Swedish that does not arrive says so, and the page stays English', (await page.evaluate(() => document.documentElement.lang)) === 'en' && /^Name,/.test((await heads(page)).join()))
+    await page.unroute('**/*sv.txt')
     await page.getByRole('button', { name: 'Svenska' }).click(); await page.waitForSelector('text=Kunder')
     is('all of it is in Swedish after one press, and nothing else has changed', (await page.innerText('aside')).includes('Sigge') !== undefined && /^Namn,/.test((await heads(page)).join()) && !/City|Domain/.test((await heads(page)).join()) && page.url().includes('words=havsbris'))
     await reads(page, 'a company in Swedish')
@@ -299,17 +308,19 @@ const lists = async () => {
   const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => (await page.locator('[role=toolbar]').innerText().catch(() => '')).split('\n')[0]
   await tells(page, 'the list by hand', async () => {
     is('customers stand under headings that say why', /^Our turn\s*\d+\s*They wrote last/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
+    // By what they are, since another part of this writes to the first one at the same time, which moves it.
+    const [second, third, fifth] = await Promise.all([1, 2, 4].map(async (n) => page.locator(`[role=row][data-key="${await row(n).getAttribute('data-key')}"]`)))
     // A browser that has no pointer, as this Firefox says of itself, has none of it in the row. There it stands in the menu.
     if (await page.evaluate(() => matchMedia('(hover:hover)').matches)) {
-      await row(2).hover({ position: { x: 480, y: 18 } }); await page.waitForTimeout(120)
-      is('what one does most stands in the row that is pointed at, and in no other', (await page.locator('[role=row] [aria-label="Set a date"]').count()) <= 2 && (await row(2).getByRole('button', { name: 'Set a date' }).isVisible()))
+      await third!.hover({ position: { x: 480, y: 18 } }); await page.waitForTimeout(120)
+      is('what one does most stands in the row that is pointed at, and in no other', (await page.locator('[role=row] [aria-label="Set a date"]').count()) <= 2 && (await third!.getByRole('button', { name: 'Set a date' }).isVisible()))
       await reads(page, 'the list with a row that is pointed at')
-      await row(2).getByRole('button', { name: 'Set a date' }).click(); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+      await third!.getByRole('button', { name: 'Set a date' }).click(); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
       is('Escape closes the calendar of a row', !(await page.$('[role=grid][aria-label=Days]')))
     }
-    await row(1).click({ modifiers: ['ControlOrMeta'], position: { x: 480, y: 18 } }); await row(4).click({ modifiers: ['Shift'], position: { x: 480, y: 18 } })
+    await second!.click({ modifiers: ['ControlOrMeta'], position: { x: 480, y: 18 } }); await fifth!.click({ modifiers: ['Shift'], position: { x: 480, y: 18 } })
     is(`Shift picks as far as there (${await picked()})`, (await picked()) === '4 picked')
-    await row(2).click({ position: { x: 480, y: 18 } })
+    await third!.click({ position: { x: 480, y: 18 } })
     is(`once some are picked, a press lets one go (${await picked()})`, (await picked()) === '3 picked' && !new URL(page.url()).pathname.includes('/customers/'))
     await reads(page, 'rows that are picked')
     await row(1).focus(); await page.keyboard.press('Escape'); await page.waitForTimeout(60)
@@ -357,11 +368,16 @@ const halves = async () => {
     await page.waitForTimeout(50); await page.keyboard.press('ControlOrMeta+z')
     await page.waitForTimeout(50)
     is(`the field takes back its own letters (${await field.inputValue()})`, (await left) && (engine === 'webkit' || (await field.inputValue()) !== `${second} X`) && !said.some((one) => one.includes('"undo"')))
-    await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
+    await field.fill(`${second} Y`); await page.goBack()
+    await page.getByText('Name is saved.', { exact: true }).waitFor()
     is('a name that is half typed does not come along to another company', (await holds(page, 'Name')) === first)
-    is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
-    await aside_of(page); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForFunction((name) => [...document.querySelectorAll('[role=row] a')].some((one) => one.lastElementChild!.textContent === name), second).catch(() => {})
-    is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
+    const saved = said.find((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`))
+    is('and is saved where it was typed', !!saved)
+    await aside_of(page); await page.keyboard.press('ControlOrMeta+z')
+    await page.getByText('Undone.', { exact: true }).waitFor()
+    is('outside of a field that key takes back the saved change', saved && said.some((one) => one.includes(`"do":"undo","with":{"call":"${JSON.parse(saved).id}"}`)))
+    await page.waitForFunction((name) => [...document.querySelectorAll('[role=row] a')].some((one) => one.lastElementChild!.textContent === name), second)
+    is('the original name is back on its row', (await rows(page)).includes(second))
     // The line is cut while a note is on its way.
     const text = page.getByRole('textbox', { name: 'Write a note' })
     await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write', exact: true }).click()
@@ -408,10 +424,84 @@ const finger = async () => {
   await page.context().close()
 }
 
+const drawings = (page: Page) => page.waitForFunction(() => [...document.querySelectorAll('use')].every((one) => document.getElementById(one.getAttribute('href')!.slice(1))))
+const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
+const firstDrawings = async (page: Page) => {
+  await drawings(page)
+  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+}
+
 /** Nothing makes the page itself wider than the screen. */
+/** What each place in the menu shows first, and that nothing is cut beside something that is open. */
+const firsts = async () => {
+  const page = await opens('/people', { width: 950 })
+  await tells(page, 'what each place shows first', async () => {
+    for (const [kind, tab] of [['deal', 'Open'], ['assignment', 'Ongoing'], ['application', 'Open'], ['mailing', 'All']]) {
+      await page.goto(`${at}/${kind}`); const on = page.locator('header nav [aria-current=page]'); await on.waitFor()
+      is(`${kind} begins with ${tab} (${await on.innerText()})`, (await on.innerText()).startsWith(tab!)); await reads(page, `the first view of ${kind}`)
+    }
+    const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
+    await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+    is('beside a customer no column is cut', await fits())
+  })
+  await page.context().close()
+}
+
+/** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
+const rooms = async () => {
+  await Promise.all([false, true].map(async (sv) => {
+    const mine = await colleague(browser, { width: 1300, touch: true, sv }), page = await mine.newPage(), owners = ['Ada Alm', 'Bo Berg', 'Cilla Dal', 'Dan Ek', 'Elsa Fors'].map((name, i) => ({ id: `00000000-0000-4000-8000-0000000000f${i}`, name }))
+    page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    await page.route('**/do', async (route) => {
+      const answer = await route.fetch().catch(() => undefined); if (!answer) return
+      let n = 0; const said = JSON.parse((await answer.text()).replace(/"owner":\{[^}]*\}/g, () => `"owner":${JSON.stringify(owners[n++ % 5])}`)), asked = (JSON.parse(route.request().postData()!) as { steps: { with: { kind?: string } }[] }).steps
+      asked.forEach((one, i) => { if (one.with.kind === 'view') said.answers[i].rows = ['Kunder', 'All that we have met in the north'].map((name, i) => ({ id: `00000000-0000-4000-8000-0000000000e${i}`, name, ask: { kind: 'company' }, columns: null, groups: null })) })
+      await route.fulfill({ status: answer.status(), contentType: 'application/json', body: JSON.stringify(said) }).catch(() => {})
+    })
+    await tells(page, `the head of a list${sv ? ' in Swedish' : ''}`, async () => {
+      const looks = async (open: boolean) => {
+        const wrong: string[] = []
+        for (const width of [700, 750, 800, 850, 900, 950, 1000, 1050, 1100, 1200, 1250, 1300]) {
+          await page.setViewportSize({ width, height: 900 })
+          // The page hears of it a moment later.
+          let now: string[] = []
+          for (let n = 0; n < 12; n++) { await page.waitForTimeout(50); now = await page.evaluate(() => {
+            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left
+            for (const one of head.children) {
+              const { left, right: end, width } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
+              if (left < right - 0.5 || end > box.right + 0.5) out.push(`${one.textContent || one.className} from ${Math.round(left)} to ${Math.round(end)} of ${Math.round(box.right)}, after ${Math.round(right)}`)
+              right = end
+            }
+            for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
+            const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
+            return out
+          }); if (!now.length) break }
+          wrong.push(...now.map((one) => `${width}: ${one}`))
+        }
+        is(`nothing in the head is cut or squeezed${open ? ' beside a customer' : ''}${sv ? ' in Swedish' : ''} (${wrong.slice(0, 4).join('; ')})`, !wrong.length)
+      }
+      await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
+      is('more than three colleagues stand there', (await page.locator('header [role=group] button').count()) > 3)
+      await looks(false); await page.setViewportSize({ width: 950, height: 900 }); await page.locator('header').getByRole('button', { name: sv ? 'Fler listor' : 'More lists' }).click()
+      is('a list that has no room stands behind a press', (await page.getByRole('menuitem').count()) > 0); await page.keyboard.press('Escape')
+      await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside'); await looks(true)
+      await page.setViewportSize({ width: 950, height: 900 }); await page.waitForTimeout(70)
+      const field = page.locator('header input'); await page.locator('header .finds').click(); await page.waitForTimeout(60)
+      is('the sign of the filter opens it over the head', (await field.boundingBox())!.width > 300); await page.keyboard.type('bygg')
+      await reads(page, 'the filter over the head'); await page.locator('aside h2, aside [data-is~=title]').first().click(); await page.waitForTimeout(80)
+      is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
+    })
+    await mine.close()
+  }))
+}
+
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
+    await firstDrawings(page)
+    await reads(page, 'Customers at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
@@ -422,48 +512,144 @@ const narrow = async () => {
 }
 
 const looks = async (dark: boolean) => {
-  const [list, parts] = await Promise.all([opens('/customers', { dark }), opens('/parts', { dark })])
+  const list = await opens('/customers', { dark })
+  await firstDrawings(list)
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
   is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
   await tells(list, 'the calendar', async () => {
     await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
     await reads(list, `the calendar, ${dark ? 'dark' : 'light'}`)
   })
-  await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
-  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` }); await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
-  await Promise.all([list.context().close(), parts.context().close()])
+  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` })
+  const writes = await list.evaluate(() => !document.documentElement.dataset.files)
+  await list.context().close()
+  if (writes) {
+    const parts = await opens('/parts', { dark })
+    await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
+    await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
+    await parts.context().close()
+  }
+}
+
+const figures = async () => {
+  const page = await opens('/customers')
+  const id = crypto.randomUUID()
+  const change = async (how: object) => {
+    const changes = [{ kind: 'dashboard', id, ...how }]
+    const answer = await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+    if (!answer.ok()) throw new Error(await answer.text())
+  }
+  const blocks = [
+    { type: 'chart', title: 'Deals by stage', looks: 'bars', ask: { kind: 'deal', by: 'stage' } },
+    { type: 'text', title: 'Target', body: 'Three meetings' },
+  ]
+  await change({ make: true, set: { name: 'Sales', layout: { tabs: [{ title: 'Today', blocks }, { title: 'Later', blocks: [] }] } } })
+  try {
+    await tells(page, 'a dashboard on paper and on the keyboard', async () => {
+      await page.emulateMedia({ media: 'print' })
+      is('printing the dashboard has left ordinary lists their rows', (await page.locator('[role=grid]').first().boundingBox())!.height > 100)
+      await page.goto(at + '/figures/' + id)
+      await page.locator('.plot-mark').first().waitFor()
+      is('the report stands without the side rail', !await page.locator('.side').isVisible())
+      await page.emulateMedia({ media: 'screen' })
+      const tabs = page.getByRole('navigation', { name: 'Dashboard tabs' })
+      await tabs.getByText('Later').click()
+      await page.getByText('No blocks on this tab').waitFor()
+      await tabs.getByText('Today').click()
+      const table = page.getByRole('button', { name: 'Show table' })
+      await table.click()
+      await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
+      await reads(page, 'a dashboard')
+      await page.getByRole('button', { name: 'Show chart' }).click()
+      const bar = page.locator('.plot-mark').first()
+      await bar.focus()
+      await page.keyboard.press('Enter')
+      await page.waitForURL(/\/deal\?view=all&only=/)
+      const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
+      is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
+    })
+  } finally {
+    await change({ trash: true })
+    await page.context().close()
+  }
+}
+
+const rollout = async () => {
+  const page = await opens('/customers')
+  if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+    const old = await page.request.get(at + '/next/today.wasm')
+    is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    for (const width of [390, 950, 1440]) {
+      const mine = await colleague(browser, { width }), tab = await mine.newPage()
+      const release = Promise.withResolvers<void>()
+      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      await tab.goto(at + '/customers', { waitUntil: 'commit' })
+      try {
+        await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
+        is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
+      } finally { release.resolve() }
+      await tab.waitForSelector('[role=row][tabindex]')
+      is('the frame leaves when the page is ready', !await tab.$('#waiting'))
+      await mine.close()
+    }
+  }
+  await page.context().close()
+
+  const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
+  await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
+    let attempts = 0
+    await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
+    await retry.goto(at + '/customers')
+    await retry.waitForSelector('[role=row][tabindex]')
+    is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Kunder', exact: true }).isVisible())
+  })
+  await swedish.close()
+
+  await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
+    const mine = await colleague(browser), next = await mine.newPage()
+    await tells(next, `a page reaches a city ten seconds before ${name}`, async () => {
+      let attempts = 0
+      const until = Date.now() + 10_000
+      await next.route((url) => url.pathname.endsWith(name), (route) => {
+        attempts++
+        return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
+      })
+      await next.goto(at + '/customers')
+      await next.getByText('Scope is trying again …').waitFor()
+      await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
+      is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
+    })
+    await mine.close()
+  }))
 }
 
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
-    const parts = page.getByRole('link', { name: 'Parts', exact: true })
-    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('parts.wasm')).length)
-    is('a list does without the program of another area', await programs() === 0)
+    const today = page.getByRole('link', { name: 'Today', exact: true })
+    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.wasm')).length)
+    is('a list brings one program', await programs() === 1)
     await page.locator('[role=row] a').first().click()
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
     const here = page.url()
-    if (existsSync(`${import.meta.dir}/dist/parts.wasm.br`)) {
-      const asked = page.waitForResponse((r) => r.url().endsWith('/parts.wasm'))
-      await parts.focus()
-      is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
-    }
-    await parts.click()
-    await page.waitForSelector('h2')
+    await today.click()
+    await page.waitForSelector('.today-row')
     await page.goBack()
     await page.waitForSelector('aside [contenteditable]')
     is('back from another area keeps the note', (await wrote(field)) === 'Half written' && page.url() === here)
     await page.goForward()
-    await page.waitForSelector('h2')
-    is('a second visit needs no second copy', await programs() <= 1)
-    // Somebody comes back to a list far down, and presses before its rows are there.
+    await page.waitForSelector('.today-row')
+    is('a second visit needs no second copy', await programs() === 1)
+    await drawings(page)
+    is('the remaining drawings come just once', await moreDrawings(page) === 1)
+    // Somebody comes back to a list far down while the line is slow.
     await page.getByRole('link', { name: 'People', exact: true }).click(); await page.waitForSelector('[role=row][tabindex]')
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
-    await parts.click(); await page.waitForSelector('h2')
+    await today.click(); await page.waitForSelector('.today-row')
     await page.route('**/do', async (route) => { await new Promise((go) => setTimeout(go, 600)); await route.continue().catch(() => {}) })
     await page.goBack(); await page.getByRole('textbox', { name: 'Filter' }).click()
-    is('the rows are not there yet', !(await page.$('[role=row][tabindex]')))
+    is('the rows are still there without a second answer', !!(await page.$('[role=row][tabindex]')))
     await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(100)
     is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
     await page.unroute('**/do')
@@ -476,7 +662,8 @@ const areas = async () => {
 const ids = async () => {
   const page = await opens('/customers')
   await tells(page, 'ids', async () => {
-    const said = await page.evaluate(async (file) => {
+    const said = await page.evaluate(async () => {
+      const file = document.querySelector<HTMLLinkElement>('link[type="application/wasm"]')?.href ?? '/next/screens.wasm'
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
@@ -493,7 +680,7 @@ const ids = async () => {
         tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
       }
       return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
-    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    })
     is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
   })
   await page.context().close()
@@ -519,20 +706,10 @@ const fallen = async () => {
   })
   /** The next time that it begins, or hears of a press or a letter. */
   const ruins = (what: 'begin' | 'press' | 'type', times = 1) => page.evaluate(([what, times]) => { (globalThis as any).ruin[what] = times }, [what, times] as const)
-  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true }), parts = page.getByRole('link', { name: 'Parts', exact: true })
+  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true })
   const caret = () => page.evaluate(() => { const at = document.activeElement as HTMLInputElement; return `${at.getAttribute('aria-label') ?? at.getAttribute('placeholder')} ${at.selectionStart}` })
   await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
-  await tells(page, 'a trap at a change of area', async () => {
-    await page.locator('[role=row] a').first().click(); await text.fill('Half written')
-    const here = page.url()
-    await ruins('begin'); await parts.click(); await page.waitForSelector('h2')
-    is('an area that falls as it begins is begun again', fell === 1 && page.url().endsWith('/parts'))
-    await page.goBack(); await text.waitFor()
-    is('and what was half written is there', (await wrote(text)) === 'Half written' && page.url() === here)
-    await ruins('begin', 3); await parts.click(); await page.getByText('Scope cannot be reached.', { exact: false }).waitFor()
-    is('when it falls each time the old one goes on', page.url() === here && (await wrote(text)) === 'Half written')
-    await text.fill('More'); is('and hears what is written', (await page.evaluate(() => JSON.stringify((globalThis as any).scope.state()))).includes('More')); await text.fill('')
-  })
+  await page.locator('[role=row] a').first().click(); await text.waitFor()
   await tells(page, 'a trap in a page that is open', async () => {
     const line = `Written once ${Date.now()}`, was = await holds(page, 'Name'), calls: string[] = []
     let lets = () => {}
@@ -577,8 +754,9 @@ const fallen = async () => {
 const interrupted = async () => {
   const page = await opens('/customers', { width: 950, dark: true })
   await tells(page, 'losing a reply and signing in again', async () => {
-    let version = 'one'
-    await page.route('**/version', (route) => route.fulfill({ json: { revision: version } }))
+    await firstDrawings(page)
+    let version = 'one', checks = 0
+    await page.route('**/version', (route) => { checks++; return route.fulfill({ json: { revision: version } }) })
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
     const calls: string[] = []
     const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
@@ -596,6 +774,7 @@ const interrupted = async () => {
     const again = page.getByText('Sign in to Scope again', { exact: false })
     await again.waitFor()
     await text.fill('Next draft')
+    is('opening the line needs no second version check', checks === 1)
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })
@@ -664,14 +843,35 @@ const places = async () => {
   await page.close()
 }
 
-
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+// Each on a line of its own, so that two who add one do not meet.
+const named = Object.entries({
+  figures,
+  today,
+  twice,
+  desk,
+  lists,
+  record,
+  values,
+  halves,
+  rooms,
+  firsts,
+  narrow,
+  rollout,
+  areas,
+  ids,
+  fallen,
+  interrupted,
+  light,
+  dark,
+  places,
+  finger,
+}), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
