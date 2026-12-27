@@ -1,0 +1,20 @@
+namespace part
+
+test "a note that begins with a list keeps all of it, one that begins with a link keeps that, and one that begins with words is called by them" {
+    let list = read_text("A plan", prose.Kept { body: "1. A plan\n2. A price" })
+    assert list.title == "" && list.lines.len() == 2
+    // A name is only letters, so what is more than that stands in its line.
+    for (title, body) in [("See https://boats.example/x", "See https://boats.example/x"), ("See the offer", "See [the offer](https://boats.example/x)"), ("Ask Kim Lund", "Ask [[record:person:0a0b0c0d-0000-4000-8000-000000000001:Kim Lund]]\n\nToday")] {
+        let one = read_text(title, prose.Kept { body: body.clone() })
+        assert one.title == "" && one.lines[0].runs.len() == 2
+    }
+    let words = read_text("A plan", prose.Kept { body: "A plan\n\nA price" })
+    assert words.title == "A plan" && words.lines.len() == 1
+}
+
+test "an address in a note leads there, whether or not somebody has made a link of it" {
+    let kept = prose.kept([prose.Line { id: 1, runs: [prose.Run { text: "Hej" }] }, prose.Line { id: 2, runs: [prose.Run { text: "Se https://boats.example/x (eller kim@boats.example)." }] }], prose.Kept {})
+    assert !kept.blocks.is_empty()
+    let runs = read_text("", kept).lines[1].runs
+    std.test.assert_eq_str("links", std.text.join(["${r.text}${if r.is("link") { "!" } else { "" }}" for r in runs], "|"), "Se |https://boats.example/x!| (eller |kim@boats.example!|).")
+}

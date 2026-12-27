@@ -1,0 +1,98 @@
+/// Whoever writes a command of the screens before these in the line gets there. The commands are read where those screens have them, so one that is added there is missed here.
+namespace page
+
+/// Every `label: '..'` and ``label: t`..` `` in a file.
+fn labels(source: str) -> Vec<str> {
+    let (out, parts): (Vec<str>, Vec<str>) = ([], source.split("label: "))
+    for i in 1..parts.len() {
+        let rest = parts[i].clone()
+        let (from, ends): (u64, str) = if rest.starts_with("'") { (1, "'") } else if rest.starts_with("t`") { (2, "`") } else { continue }
+        let end = (try rest.find_from(ends, from)).ok() ?? continue
+        out.push(rest[from..end].clone())
+    }
+    out
+}
+fn commands() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for area in std.sys.Fs.list("front/src/areas")? {
+        let file = "front/src/areas/${area.name}/index.ts"
+        if area.kind == .Dir && std.sys.Fs.exists(file)? { out.append_move(labels(std.sys.Fs.read_text(file)?)) }
+    }
+    for file in ["front/src/modules/settings/hooks/useSettingsNavigationItems.tsx", "front/src/modules/command-menu-item/display/hooks/useCommandMenuAppActions.ts"] { out.append_move(labels(std.sys.Fs.read_text(file)?)) }
+    for theme in ["light", "dark", "system"] { out.push("Change theme to $theme") }
+    out
+}
+
+/// What is not here yet. A line goes when it has a place, and nobody adds one without knowing.
+const NOWHERE: str = "Edit layout | Stop automatic mailings | Consent to mail | Add to a mailing list | Add everybody here to a mailing list | Duplicate list | Take everything with you | Export | Import | Merge records | Merge with another | Find doubles | Everything about this person | Apps preferences | Send mail | Add to Favorites | Remove from Favorites | Set up | Running Scope | Something is wrong | Mail sorting | Data model | Layout | Developers | Source code | Logout | Collapse sidebar"
+
+test "every command that the screens before these had is known here, and it is said which lead nowhere yet" {
+    let nowhere = std.text.join([one.was.key.clone() for one in part.before() if one.now is .Not(says) && says.key == "Not here yet"], " | ")
+    assert nowhere == NOWHERE
+    provide { std.sys.Host } {
+        let all = commands()?
+        assert all.len() > 50
+        let unknown: Vec<str> = []
+        for one in all {
+            // The headings of the settings, and what is said of a kind, which the next test goes through.
+            if one is "User" | "Workspace" | "Other" || one.contains("$") || one == "New deal" { continue }
+            if !part.before().any({ it => it.was.key == one }) && one != "Go to Settings" && !unknown.contains(one) { unknown.push(one.clone()) }
+        }
+        assert std.text.join(unknown, " | ") == ""
+    }
+}
+
+/// A company with all the kinds that somebody could go to.
+fn before_line(address: str) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("deal", "Deals"), ("task", "Tasks"), ("note", "Notes"), ("opening", "Jobs"), ("list", "Mailing lists"), ("dashboard", "Dashboards"), ("thread", "Conversations"), ("setting", "Settings"), ("member", "Colleagues")]]
+    web.trial(site, address, [("company", companies()), ("person", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")])
+}
+fn for_kind(kind: str, words: str) -> str { "{\"name\":\"$kind\",\"words\":\"$words\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" }
+
+/// What a line that is chosen by itself is, after somebody has written this: where Enter leads, or the form that it opens. Nothing is ever written.
+fn enters(words: str, address: str = "/note") -> str needs { std.test.Asserts } {
+    let p = before_line(address)
+    looks_for(mut p, words)
+    p.keys_if("Find or do", "Enter")
+    p.settles()
+    assert !p.sent.any({ one => one.contains("\"make\":true") || one.contains("\"trash\":true") })
+    for form in ["New customer", "New person", "New deal", "New task", "New job", "New mailing list"] { let holds = p.holds(form); if !holds.starts_with("there is no") { return "$form: $holds" } }
+    p.address()
+}
+
+test "the two that made a company of their own name lead where they did" {
+    assert enters("Create person") == "New person: " && enters("Shared inbox") == "/today?tray=team"
+}
+
+test "what somebody could go to or begin is found by the words that it had, in English and in Swedish" {
+    for (words, to) in [
+        ("Skapa person", "New person: "), ("Create company", "New customer: "), ("Skapa företag", "New customer: "), ("Create deal", "New deal: "), ("Ny affär", "New deal: "), ("Skapa uppgift", "New task: "), ("Create job", "New job: "),
+        ("Go to people", "/people"), ("Gå till personer", "/people"), ("Companies", "/customers"), ("Företag", "/customers"), ("Delad inkorg", "/today?tray=team"), ("Reports", "/figures"), ("Rapporter", "/figures"), ("Go to dashboards", "/figures"), ("Go to tasks", "/task"),
+        ("Gå till anteckningar", "/note"), ("Go to settings: Profile", "/settings/you"), ("Go to Settings", "/settings"), ("Gå till inställningar", "/settings"), ("Change theme to dark", "/settings/look?at=look"), ("Inkorg", "/today"),
+    ] { let got = enters(words, "/deal"); assert "$words: $got" == "$words: $to" }
+}
+
+test "whoever writes what a place was called sees beside its name that this is it" {
+    let p = before_line("/note")
+    looks_for(mut p, "shared inbox")
+    assert p.reads().replace("  ", " ").contains("Conversations Shared inbox")
+}
+
+test "what is done with a record says that it needs one, and does it once there is one" {
+    let p = before_line("/note")
+    looks_for(mut p, "Log mail")
+    assert p.shows("Open a record first, or pick some in a list") && !p.shows("New customer")
+    let open = before_line("/customers/$B?view=all")
+    looks_for(mut open, "Ta bort")
+    open.keys("Find or do", "Enter")
+    assert open.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
+}
+
+test "one that has nothing here yet says so by its name, and nothing else is offered in its place" {
+    let p = a_line("/note")
+    looks_for(mut p, "Mail sorting")
+    assert p.shows("Mail sorting") && p.shows("Not here yet") && !p.shows("New customer")
+    p.keys_if("Find or do", "Enter")
+    assert p.address() == "/note" && p.has_attr("role", "dialog")
+}
