@@ -10,7 +10,7 @@ type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: numb
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
 interface Program {
   memory: WebAssembly.Memory; __wasm_call_ctors?(): void; blood_alloc(size: number, align: number): number; blood_free(at: number, size: number): void
-  screens_begin(at: number, size: number, now: number): bigint; screens_happened(app: bigint, at: number, size: number, body: number, long: number): number
+  screens_begin(at: number, size: number, now: number, body: number, long: number): bigint; screens_happened(app: bigint, at: number, size: number, body: number, long: number): number
   screens_saves(app: bigint, light: number): number; screens_where(app: bigint, node: number): bigint; screens_said(app: bigint, at: number, size: number): number
 }
 
@@ -116,8 +116,12 @@ const changes = (text: string) => {
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
-  // How high a new list is decides how many rows it needs, and that is known before anything is painted.
-  for (const one of lists) queueMicrotask(() => { if (one.isConnected) measured(one) })
+  // A new list fills the viewport. A list that returns may have stood in a smaller window.
+  for (const one of lists) {
+    const range = windowOf(one)
+    if (range && !range[0] && (!range[1] || range[1] >= innerHeight) && !places.has(one)) continue
+    queueMicrotask(() => { if (one.isConnected) measured(one) })
+  }
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
 }
@@ -144,7 +148,9 @@ const asks = (body: string) => fetch('/do', { method: 'POST', headers: { 'conten
 /** What this page asks first, which goes while the program is still on its way. Which that is stands here since the program was built. */
 declare const FIRST: Record<string, string>
 const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
-let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
+const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
+let answered = none
+let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
 let disconnected = false
 const errand = (one: Errand) => {
@@ -295,13 +301,14 @@ const waiting = new WeakSet<HTMLElement>()
 const places = new Map<HTMLElement, number>()
 // The program thinks that it stands there already, so it is told where it really is.
 for (const what of ['pointerdown', 'wheel', 'keydown']) addEventListener(what, () => { const all = [...places.keys()]; places.clear(); for (const one of all) if (one.isConnected) measured(one) }, { capture: true, passive: true })
+const windowOf = (node: HTMLElement) => node.querySelector<HTMLElement>('[data-window]')?.dataset.window?.split(' ').map(Number)
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: places.get(node) ?? node.scrollTop, high: node.clientHeight })
 root.addEventListener('scroll', (event) => {
   const node = event.target as HTMLElement
   if (!hears.get(node)?.has('scroll')) return
   // If every visible row is already here, only the spare rows need refilling. Let the browser paint first.
   // A larger jump always wins, even if an idle callback is still waiting.
-  const range = node.querySelector<HTMLElement>('[data-window]')?.dataset.window?.split(' ').map(Number)
+  const range = windowOf(node)
   if (range && node.scrollTop >= range[0]! && node.scrollTop + node.clientHeight <= range[1]!) {
     if (waiting.has(node)) return
     waiting.add(node)
@@ -339,19 +346,21 @@ const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('scre
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   it.__wasm_call_ctors?.()
+  const body = lent(it, was ? none : answered)
+  if (body[1]) early = undefined
+  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
-  const mine = it.screens_begin(...head, Date.now())
-  back(it, head)
+  const mine = it.screens_begin(...head, Date.now(), ...body)
+  back(it, head); back(it, body); answered = none
   // A program from another release may not read this one's state.
   if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
   program = it; app = mine; spare = copy
   document.documentElement.lang = language
   does(page, () => {
-    if (!was) return
+    if (!was) { document.getElementById('waiting')?.replaceChildren(); return }
     // The new one brings its own looks, and draws the page itself unless it has been told how that is.
     sheet.textContent = ''; composing = undefined
     if (light) { nodes.clear(); nodes.set(0, root); root.replaceChildren() }
