@@ -48,13 +48,17 @@ test "what somebody wrote on the website and confidential notes are for those wh
     p.press("Save")
     let sent = p.sent[p.sent.len() - 1].clone()
     assert sent.contains("\"set\":{\"about\":\"$A\",\"text\":\"Asked for a quiet room again\"}")
-    let note = sent.split("\"kind\":\"sealed\",\"id\":\"")[1][..36].clone()
-    // It is no other note when it is sent once more, and it lies in no browser.
+    // What was refused stands there still, and goes again.
     p.refuses("Somebody was first.")
     p.settles()
     assert p.holds("Write a confidential note") == "Asked for a quiet room again"
     p.press("Save")
-    assert p.sent[p.sent.len() - 1].contains(note)
+    let note = p.sent[p.sent.len() - 1].split("\"kind\":\"sealed\",\"id\":\"")[1][..36].clone()
+    // While it is on its way no other goes, and what is written meanwhile stays.
+    let many = p.sent.len()
+    p.types("Write a confidential note", "Something else")
+    p.hits_in("Write a confidential note", "Mod+Enter")
+    assert p.sent.len() == many && p.holds("Write a confidential note") == "Something else"
     for name in p.kept.keys() { assert !name.contains("seal") }
     // Once it has come it is gone from the field, and what was written behind it meanwhile stays.
     p.types("Write a confidential note", "Asked for a quiet room again. And tea")
@@ -82,6 +86,11 @@ test "a case whose time is over is erased where it stands, after it has said wha
     q.types("Until, such as 30 jun", "30 jun")
     q.hits_in("Until, such as 30 jun", "Enter")
     assert q.sent.any({ one => one.contains("\"set\":{\"held\":\"$A\",\"why\":\"They asked us to\"}") && one.contains("\"set\":{\"review\":\"2027-06-30T09:00\",\"owner\":\"00000000-0000-4000-8000-0000000000ff\"}") })
+    // The day that was written stands among the details once nobody is asked for it, so that a wrong one can be put right.
+    let written = applying("over", "lost").replace("\"keeping\"", "\"closed_on\":\"2016-01-31\",\"keeping\"")
+    let old = a_case("/application/$A?full=yes", application: written, sealed: false)
+    old.press("All fields")
+    assert old.shows("Case closed on (from source)") && old.shows("31 Jan 2016")
     // One that is not over offers it nowhere, and one from before asks for its day.
     assert !a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false).shows("Erase")
     assert a_case("/application/$A?full=yes", application: applying("check", "lost")).shows("Nobody knows when it was closed Write the day")
