@@ -325,8 +325,14 @@ declare const AREAS: Record<string, string>
 const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
 const ready = new Map<string, Promise<WebAssembly.Module>>()
 let active = areaOf(here()), turn = 0
+class MissingProgram extends Error {}
+const load = async (area: string) => {
+  const response = await fetch(file(area + '.wasm'))
+  if (response.status === 404) throw new MissingProgram()
+  return WebAssembly.compileStreaming(response)
+}
 const prepare = (area: string) => {
-  if (!ready.has(area)) ready.set(area, WebAssembly.compileStreaming(fetch(file(area + '.wasm'))).catch((e) => { ready.delete(area); throw e }))
+  if (!ready.has(area)) ready.set(area, load(area).catch((e) => { ready.delete(area); throw e }))
   return ready.get(area)!
 }
 for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
@@ -347,6 +353,9 @@ const travel = async (to: string, push?: boolean) => {
   } catch (e) {
     if (e instanceof WebAssembly.RuntimeError) { reportError(e); if (tries < 3) continue }
     if (mine !== turn) return
+    // A tab older than the kept files. Drafts are already in local storage.
+    // The new page retries its own program in place, so this cannot loop.
+    if (e instanceof MissingProgram) return push ? location.assign(mount + to) : location.replace(mount + to)
     // The one that is there goes on, and the address is its own again.
     if (push === undefined) history.pushState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
     return tell({ what: 'away' })
@@ -420,9 +429,9 @@ export const renew = async (address: string) => {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
   if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
 }
+// All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
+void fetch(file('signs.svg')).then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
 export const start = async () => {
-  // All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
-  void fetch(file('signs.svg')).then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
   const text = words(spoken)
   try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }

@@ -434,6 +434,49 @@ const looks = async (dark: boolean) => {
   await Promise.all([list.context().close(), parts.context().close()])
 }
 
+const rollout = async () => {
+  const page = await opens('/customers')
+  await tells(page, 'a tab older than the files kept for it', async () => {
+    if (!await page.evaluate(() => !!document.documentElement.dataset.files)) return
+    const old = await page.request.get(at + '/next/today.wasm')
+    is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    await page.locator('[role=row] a').first().click()
+    const field = page.getByRole('textbox', { name: 'Write a note' })
+    await field.fill('Keep this through the release')
+    let pages = 0, gone = 0
+    page.on('request', (r) => { if (r.isNavigationRequest() && r.url().endsWith('/today')) pages++ })
+    await page.route('**/*.today.wasm', (route) => {
+      if (pages) return route.continue()
+      gone++
+      return route.fulfill({ status: 404 })
+    })
+    await page.getByRole('link', { name: 'Today', exact: true }).click()
+    await page.waitForSelector('.today-row')
+    is('a missing program brings the requested page anew once', gone > 0 && pages === 1)
+    await page.goBack()
+    await field.waitFor()
+    is('the unfinished note is still there', await field.inputValue() === 'Keep this through the release')
+  })
+  await page.context().close()
+
+  const mine = await colleague(browser), next = await mine.newPage()
+  await tells(next, 'a page reaches a city ten seconds before its files', async () => {
+    let scripts = 0, programs = 0
+    const until = Date.now() + 10_000
+    await next.route(/\bhost\.js(\?|$)|\bscreens\.wasm$/, (route) => {
+      const script = route.request().url().includes('host.js')
+      if (script) scripts++
+      else programs++
+      return Date.now() < until || (!script && programs === 1) ? route.fulfill({ status: 404 }) : route.continue()
+    })
+    await next.goto(at + '/customers')
+    await next.getByText('Scope is trying again …').waitFor()
+    await next.waitForSelector('[role=row][tabindex]', { timeout: 36_000 })
+    is('both files were tried again and the page opened', scripts > 1 && programs > 1 && !await next.$('#waiting'))
+  })
+  await mine.close()
+}
+
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
@@ -672,7 +715,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

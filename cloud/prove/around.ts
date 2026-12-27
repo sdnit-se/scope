@@ -80,6 +80,12 @@ try {
     const denied = await fetch(url, { headers: { ...headers, cookie: "twenty-session=former" } })
     is("a validator cannot stand in for permission", denied.status !== 304 && denied.headers.get("etag") !== tag)
   }
+  const gone = "/next/1234567890abcdef1234.today.wasm"
+  const late = await fetch(at + gone, { headers: { cookie: "twenty-session=named" } })
+  const trials = (await heard()).filter((one) => one.path === gone)
+  is("a missing named file is asked for again as the same colleague", late.status === 404 && trials.length === 4 && trials.every((one) => one.head.cookie === "twenty-session=named"), trials.length)
+  const stranger = await fetch(at + gone)
+  is("an unknown address makes no such attempts", stranger.status === 404 && (await heard()).filter((one) => one.path === gone).length === 5)
   for (const method of ["POST", "PUT"]) {
     const answer = await fetch(`${at}/next/customers`, { method, body: "hello" })
     is(`${method} at the new screens is like any other unknown address`, answer.status === 405 && answer.status === (await fetch(`${at}/absent`, { method, body: "hello" })).status, answer.status)

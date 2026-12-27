@@ -99,7 +99,7 @@ const met = async (request, env, ctx) => {
         if (small) headers.set("content-encoding", "br")
         return new Response(found.body, { status: found.status, headers, ...(small && { encodeBody: "manual" }) })
       }
-      return missing(url, request, env)
+      return missing(url, request, env, /^[a-f0-9]{20}\./.test(file))
     }
     if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
   }
@@ -310,13 +310,17 @@ const taken = async (request, env, ctx, ask) => {
  * A file of the front end that this version does not have. Those of older versions are kept for windows that have been open for long, so this is
  * mostly one of a version that is on its way here: a new one reaches some cities seconds before others.
  */
-const missing = async (url, request, env) => {
-  if (url.pathname.startsWith("/assets/") && !request.headers.has(`${OURS}again`))
+const missing = async (url, request, env, named = false) => {
+  if ((named || url.pathname.startsWith("/assets/")) && !request.headers.has(`${OURS}again`)) {
+    const headers = new Headers({ [`${OURS}again`]: "1" })
+    // Only Scope can let a named file through, also on the next attempt.
+    if (named) for (const key of ["cookie", "x-gate", "accept-encoding", "if-none-match"]) if (request.headers.has(key)) headers.set(key, request.headers.get(key))
     for (const wait of [500, 1500, 3000]) {
       await scheduler.wait(wait)
-      const there = await fetch(`${env.SCOPE_ADDRESS}${url.pathname}`, { headers: { [`${OURS}again`]: "1" } }).catch(() => undefined)
-      if (there?.ok) return there
+      const there = await fetch(`${env.SCOPE_ADDRESS}${url.pathname}`, { headers, method: request.method, redirect: "manual" }).catch(() => undefined)
+      if (there?.ok || there?.status === 304) return there
       await there?.body?.cancel()
     }
+  }
   return no(404, "unknown", "There is nothing at this address.")
 }
