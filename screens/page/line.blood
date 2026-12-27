@@ -249,7 +249,7 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
     // What has no place at the side was found by its name before, and is so here.
     if !meant.trim().is_empty() {
         for one in part.KINDS_BEFORE { if !sides.any({ it => it.0 == one.to }) { if v.kind(one.kind) is .Some(k) { all.push((one.to.clone(), web.Words { key: k.words.clone() }, part.sign_of(one.kind))) } } }
-        for one in old { if one.now is .Goes(to) { if opens_for(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
+        for one in old { if one.now is .Goes(to) { if is_open_to(v, to) { all.push((to.clone(), one.was.clone(), if to.starts_with("/settings") { .Settings } else { .Link })) } } }
     }
     let jumps = part.jumps(v)
     for i in 0..all.len() {
@@ -260,14 +260,17 @@ fn goes(v: web.View, words: str, old: Vec<part.Before>) -> Section {
         // Whoever wrote what it was called sees that this is it.
         let about = ""
         if !says_so(v, name, wanted(meant)) { for one in old { if one.now is .Goes(it) && it == to && about.is_empty() && (has_all(one.was.key, wanted(meant)) || has_all(one.sv, wanted(meant))) { about = v.tongue.says(one.was) } } }
-        // One that does not stand at the side comes after what an ordinary word has always led to, unless it is called just that.
-        out.all.push(Offer { about, rank: if fits == 0 || i < many { fits } else { fits + 2 }, item: part.Item { words: name, sign, key: if jumps.find_index({ one => one.to == to }) is .Some(n) { v.tongue.says(t"G then ${jumps[n].letter}") } else { "" }, act: web.go(to) } })
+        // One that does not stand at the side comes after what an ordinary word has always led to, unless it is called just that, or was a place by a name that begins so: `shared` is on its way to Shared inbox.
+        let said = std.text.join(wanted(meant), " ")
+        let was_so = said.len() > 2 && old.any({ one => one.now is .Goes(it) && it == to && (plainly(one.was.key).starts_with(said) || plainly(one.sv).starts_with(said)) })
+        let rank = if fits == 0 || i < many { fits } else { fits + 2 }
+        out.all.push(Offer { about, rank: if was_so { std.num.min(rank, 3) } else { rank }, item: part.Item { words: name, sign, key: if jumps.find_index({ one => one.to == to }) is .Some(n) { v.tongue.says(t"G then ${jumps[n].letter}") } else { "" }, act: web.go(to) } })
     }
     if fits_it(v, t"Keys", meant, []) is .Some(rank) { out.all.push(Offer { rank, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
     out
 }
 /// Whether a setting, or the list of a kind, is there for whoever sits here.
-fn opens_for(v: web.View, to: str) -> bool {
+fn is_open_to(v: web.View, to: str) -> bool {
     let path = to.split("?")[0].clone()
     for group in part.settings() { for one in group.all { if one.to == path { return part.may(v, one.needs) } } }
     !(path is "/news" | "/form" | "/list") || v.kind(path[1..].clone()).is_some()
@@ -281,7 +284,10 @@ fn not_yet(v: web.View, words: str, old: Vec<part.Before>) -> Section {
 /// Something new, when the words say which. The form opens, and nothing is made before somebody has saved it.
 fn makes(v: web.View, words: str) -> Section {
     let out = Section { head: t"Make" }
-    for one in all_new(v) { if fits_it(v, one.1.words, words, part.was_made(one.0)) is .Some(rank) { out.all.push(Offer { rank, item: one.1.clone() }) } }
+    for one in all_new(v) { if fits_it(v, one.1.words, words, part.was_made(one.0)) is .Some(rank) {
+        // Swedish has `Ny person` and `Nytt företag`, and `ny` means both as `new` does.
+        out.all.push(Offer { rank: if rank == 2 { 1 } else { rank }, item: one.1.clone() })
+    } }
     out
 }
 /// When the words say nothing that is known they may be what something new is to be called. It is never chosen by itself, and opens the form with that name in it.
