@@ -75,6 +75,10 @@ pub enum Rule {
     /// A press goes through it to what is behind, and not through this that stands in it.
     Through, Solid,
     Faded, Gone, Seen,
+    /// A picture that shows whole, on white, as most marks are made for.
+    Fits,
+    /// Not seen, and said to whoever does not see.
+    OnlySaid,
     /// Comes out of what lies behind it, over what it covers.
     Fades,
     /// Its signs are drawn as the two that meet.
@@ -140,10 +144,10 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         .Narrow(rules) => when(mut out, "max-width:599px", whose, rules),
         .Broad(rules) => when(mut out, "min-width:1200px", whose, rules),
         .Touch(rules) => when(mut out, "any-pointer:coarse", whose, rules),
-        // What is written in there needs its room, and lies over what is beside it.
-        .Cell => out.push("$whose:has(input){overflow:visible;z-index:1}\n"),
+        // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
+        .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}\n"),
         .Catch => out.push(":where($whose){position:relative}@media(any-pointer:coarse){$whose::after{content:\"\";position:absolute;inset:min(0px,calc((100% - var(--catch))/2)) calc(var(--space-1)*-1)}}\n"),
-        .WhenNear => out.push("$whose{opacity:0}@media(hover:none){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,:has([aria-expanded=true]),[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
+        .WhenNear => out.push("$whose{opacity:0}@media(hover:none){$whose{visibility:hidden}}:is(:hover,:focus-within)>$whose,$whose:is(:focus-within,[data-is~=open],[data-as~=hover] *,[data-as~=focus] *){opacity:1}\n"),
         _ => (),
     }
 }
@@ -214,8 +218,10 @@ priv fn said(rule: Rule) -> str {
         .Through => "pointer-events:none;",
         .Solid => "pointer-events:auto;",
         .Faded => "opacity:.5;",
+        .Fits => "object-fit:contain;background:#fff;",
         .Gone => "display:none;",
         .Seen => "display:revert;",
+        .OnlySaid => "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;",
         .Meets => "--body:var(--us);--lap:light-dark(var(--act),var(--them));",
         _ => "",
     }
@@ -264,10 +270,13 @@ pub const GROUND: str = """
     h1,h2,h3{font-size:inherit;line-height:inherit;font-weight:var(--strong)}
     a,button,input,textarea,select,kbd{font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none}
     button,input,textarea{border:0;margin:0;padding:0;background:none;text-align:start;border-radius:0}textarea{display:block;width:100%;resize:none;field-sizing:content}input{min-width:0}
-    :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--act-ink);outline-offset:2px;z-index:1}[role=grid]:focus{outline:0}
+    :focus-visible,[data-as~=focus] :is(a[href],button,input,textarea,[tabindex="0"]){outline:2px solid var(--act-ink);outline-offset:2px;z-index:1}[role=grid]:focus,:is(h1,h2,h3,h4,h5,h6)[tabindex="-1"]:focus{outline:0}
     ::placeholder{color:var(--faint);opacity:1}mark{background:var(--mark-ground);color:inherit;border-radius:var(--corner-small)}
     dialog,[popover]{visibility:visible;border:0;margin:0;padding:0;color:inherit;background:none;overflow:visible;inset:auto}
     svg,img{display:block;flex:none}
+    [data-origin]{opacity:.35}[data-insert]{outline:2px solid var(--act-ink);outline-offset:-2px}
+    [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}
+    [data-insert=left]{outline:0;box-shadow:-3px 0 var(--act-ink)!important}[data-insert=right]{outline:0;box-shadow:3px 0 var(--act-ink)!important}
     [data-lifted]{z-index:3;opacity:.92}.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     @media(prefers-reduced-motion:no-preference){[data-parting] [data-rides]:not([data-lifted]){transition:translate .12s ease-out}.wait{animation:turns .8s linear infinite}@keyframes turns{to{rotate:1turn}}}
     """

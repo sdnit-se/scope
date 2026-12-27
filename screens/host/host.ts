@@ -89,7 +89,8 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'marked') { written.marks(node as HTMLElement, value ?? ''); return }
   if (name === 'copies') { written.copies(node as HTMLElement, value ?? '[]'); return }
   if (name === 'contenteditable') written.opens(node as HTMLElement)
-  if (name === 'href' && value !== undefined) value = href(mount, value)
+  // A sign leads to its drawing in the page, and all else to an address.
+  if (name === 'href' && value !== undefined && node.tagName !== 'use') value = href(mount, value)
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
@@ -174,19 +175,26 @@ let down = false, moved = -Infinity, pointed: { x: number; y: number; at: number
 const hand = hands(root, (node) => numbers.get(node)!, (what) => tell(what))
 /** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
 const free = (go: () => void) => { if (down || hand.busy() || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
+const presses = ['press', 'menu', 'near', 'pick', 'reach']
 const near = (from: EventTarget | null, what: string, key?: string) => {
-  for (let node = from as Node | null; node; node = node.parentNode) { const keys = hears.get(node)?.get(what); if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement }
+  for (let node = from as Node | null; node; node = node.parentNode) {
+    const keys = hears.get(node)?.get(what)
+    if (keys && (key === undefined || keys.includes(key))) return node as HTMLElement
+    // A key or a press in what lies on top does nothing in the list under it. Taking back does, wherever one is.
+    if ((key ? !key.startsWith('Mod+') : presses.includes(what)) && (node as Element).hasAttribute?.('popover')) return undefined
+  }
   return undefined
 }
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   // A key that is hit while nothing has the keyboard is for the page as a whole.
-  const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
-  if (node && (what === 'press' || what === 'menu' || what === 'enter' || what === 'near')) {
+  const from = event.target === document.body ? root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild : event.target
+  const node = near(from, what, key)
+  if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
-    if (row && node.contains(row) && row !== node) more = { text: (what === 'enter' ? row.dataset.at : row.dataset.key)! }
+    if (row && node.contains(row) && row !== node) more = { text: what === 'enter' ? `${row.dataset.at} ${row.dataset.key}` : row.dataset.key! }
     else if (node.dataset.list !== undefined) return false
   }
   if (node) tell({ what: what === 'writing' ? 'keys' : what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
@@ -194,7 +202,8 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
 }
 /** What stands in a field, or which row it is. */
 const typed = (event: Event) => (event.target as HTMLInputElement).value ?? (event.target as HTMLElement).dataset?.key ?? ''
-addEventListener('pointerdown', () => { down = true }, true)
+let touch = false
+addEventListener('pointerdown', (event) => { down = true; touch = event.pointerType === 'touch' }, true)
 addEventListener('pointerup', () => { down = false }, true); addEventListener('pointercancel', () => { down = false }, true)
 let over: Element | null = null, rests: ReturnType<typeof setTimeout> | undefined
 addEventListener('pointermove', (event) => {
@@ -205,8 +214,26 @@ addEventListener('pointermove', (event) => {
   over = row; clearTimeout(rests)
   if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
 }, { capture: true, passive: true })
+// The first press may have replaced what was under the pointer. Browsers
+// start counting clicks at one again on a new element, as do two taps.
+let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
 root.addEventListener('click', (event) => {
-  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
+  const target = event.target as Element
+  const link = target.closest<HTMLAnchorElement>('a[href]'), press = near(target, 'press')
+  const row = target.closest('[data-key]')
+  const on = row && press?.contains(row) ? row : press ?? link ?? target
+  const last = lastPress
+  // Keyboard activation has no click count or pointer position.
+  lastPress = event.detail ? { on, x: event.clientX, y: event.clientY, at: event.timeStamp, touch } : undefined
+  if (lastPress && last && last.touch === touch && last.on !== on &&
+      (event.detail > 1 || event.timeStamp - last.at < 450 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= (touch ? 18 : 5))) {
+    event.preventDefault()
+    return
+  }
+  // A press in a field is the field's: it moves the caret, or marks a word.
+  if (in_field(event)) return
+  // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
+  if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
@@ -225,7 +252,8 @@ root.addEventListener('focusout', (event) => { if ((event.target as Node).isConn
 root.addEventListener('mousedown', (event) => { if ((event.target as Element).closest('button') && near(event.target, 'leave')) event.preventDefault() })
 /** The menu of a thing where the pointer is, once that is up again: a browser shuts whatever has opened under a button that is let go. */
 const menu = (event: Event, x: number, y: number) => {
-  if (!near(event.target, 'menu')) return
+  // So is its menu, where one pastes.
+  if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
   const opens = () => { pointed = { x, y, at: performance.now() }; hears_it(event, 'menu') }
   if (!down) return opens()
@@ -255,11 +283,14 @@ document.addEventListener('keydown', (event) => {
   if (top) { event.preventDefault(); top.hidePopover(); return }
   // Enter on a button in a row is the button's.
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
-  if (hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
+  const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
+  const letter = character && near(event.target, 'keys', key) !== event.target
+  // A value that can be written in takes the first letter before a shortcut around it.
+  if (letter && key !== 'Space' && key !== '/' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
-  // A letter on something that can be written in begins it, and so does what is pasted there.
-  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */
@@ -332,7 +363,7 @@ const travel = async (to: string, push?: boolean) => {
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, kept: all, fell })
+  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   it.__wasm_call_ctors?.()
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
@@ -397,8 +428,10 @@ export const renew = async (address: string) => {
   if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
 }
 export const start = async () => {
+  // All signs stand in the page once. From a file beside it a browser reads all of them again whenever new ones are drawn, some 50 ms at each press with the processor at a quarter.
+  void fetch('signs.svg').then((it) => it.text()).then((all) => document.body.insertAdjacentHTML('beforeend', all))
   const text = words(spoken)
   try { begins(await WebAssembly.instantiate(await prepare(active), {}), await text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
-Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })
+Object.assign(globalThis, { scope: { say: (what: unknown) => tell({ what: 'say', text: JSON.stringify(what) }), does: (what: unknown) => tell({ what: 'do', text: JSON.stringify(what) }), state: () => program && JSON.parse(said(program, app, program.screens_saves(app, 0))) as unknown } })

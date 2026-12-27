@@ -57,7 +57,8 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 }
 
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
-pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> () }
+/// `does` hears what is said with `web.does`, whichever page is open.
+pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None }
 /// What stands around a page can show of the whole.
 pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub is_up: bool }
 
@@ -83,6 +84,8 @@ pub struct Happened {
 pub struct Begins {
     pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub narrow: bool = false,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
+    /// Somebody writes the screens here.
+    pub builds: bool = false,
     /// The state of the program before, when there was one, and what had the keyboard there.
     pub was: Option<Saved> = .None, pub returns: u64 = 0,
     /// What the event was about that it fell on, which is to be told again.
@@ -125,6 +128,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     a.d.now = now.to_i64()
     a.v.touch = b.touch
     a.v.narrow = b.narrow
+    a.v.builds = b.builds
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
@@ -209,13 +213,14 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     if w.what is "press" | "type" | "go" | "back" | "keys" | "enter" | "writes" { a.returns = 0; a.again = 0 }
     if !w.marked.is_empty() { a.marks(site, w) }
     match w.what {
-        "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "keys" => a.meets(site, w, .Keys),
+        "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "pick" => a.meets(site, w, .Pick), "reach" => a.meets(site, w, .Reach), "keys" => a.meets(site, w, .Keys),
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "writes" => a.meets(site, w, .Writes),
         "scroll" => { if !a.scrolled(w) { return "" } },
         "go" => a.steps(site, go(w.text)),
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
+        "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
         "came" => a.d.came(w.text, w.status, body),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
@@ -237,7 +242,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.hears_ends()
     let out = a.draws(site)
     // What comes from elsewhere between two letters makes no step of its own.
-    if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" { a.typed = false }
+    if w.what == "type" { a.typed = true } else if w.what is "press" | "keys" | "go" | "back" | "say" | "do" { a.typed = false }
     out
 }
 
@@ -277,7 +282,19 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Say(what) => {
                 let on = site.pages[a.page].on
                 let (state, at) = (a.state, a.at.clone())
+                // It knows the kinds then as it does while it asks.
+                std.mem.swap(mut a.d.kinds, mut a.v.kinds)
                 a.at = on(state, at, what, mut a.d).clone()
+                std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+            },
+            .Do(what) => {
+                // A test that gives its site no `does` would press and see nothing.
+                assert !a.v.strict || site.does.is_some()
+                if site.does is .Some(does) {
+                    std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+                    does(what, mut a.d)
+                    std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+                }
             },
             .Own { slot, value } => a.puts(slot, value),
             .Tell { slot, what } => { if a.v.slots.lookup(slot) is .Some(s) {

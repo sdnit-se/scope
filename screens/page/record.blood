@@ -1,0 +1,59 @@
+/// What is open beside a list: a record of any kind with all that is known of it, and what has been written about it.
+namespace page
+
+fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
+    // Until all of it has come it is what the list has of it.
+    let r = web.Record { id: at.open.clone(), raw: "{}" }
+    if s.whole.at(at.open) is .Some(it) { r = it.to_owned() } else if s.rows.at(at.open) is .Some(it) { r = it.to_owned() }
+    let (name, shuts) = (called(r, .Some(k)), lay.to(ListAt { open: "", ..at.clone() }))
+    part.panel(mut v, r.id, name, shuts) { v =>
+        part.bar(mut v) { v =>
+            if (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, k.name, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field("logo"))).ok()) }
+            part.title(mut v, k.name, k.label, r)
+            part.menu(mut v, "record", t"More", [one.clone() for one in part.can(k, on(s, at, lay, r)) if !one.opens() && !(one.sign == .Beside)])
+            part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
+        }
+        if s.whole.at(at.open).is_none() && s.whole.state() is .Here { part.empty(mut v, t"This is not there any more, or closed to you.") }
+        facts(mut v, r, k)
+        if k.name != "note" {
+            composer(mut v, r)
+            part.each(mut v, s.notes, t"Nothing has been written here yet.") { v, one => note(mut v, one) }
+        }
+    }
+}
+
+/// What one looks for first, and the rest behind a press.
+fn facts(mut v: web.View, r: web.Record, k: scope.Kind) {
+    v.el("div", web.PLAIN, [.Key("facts")]) { v =>
+        let all = v.own("all", false)
+        let first = [one.clone() for one in usual_of(k) if one != k.label]
+        for name in first { part.told(mut v, k.name, name, r) }
+        if all.now { for f in k.fields { if f.name != k.label && !first.contains(f.name) && !(f.holds is .Data | .Id) && (f.sets || r.field(f.name) != "null") { part.told(mut v, k.name, f.name, r) } } }
+        part.button(mut v, if all.now { t"Less" } else { t"All fields" }, all.set(!all.now), kind: .Bare, sign: if all.now { .Up } else { .Down })
+    }
+}
+
+const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
+fn composer(mut v: web.View, r: web.Record) {
+    let about = scope.Id.parse(r.id) catch { std.Malformed { .. } => return }
+    v.el("section", WRITES, [.Key("write ${r.id}"), .Label(t"Write a note")]) { v =>
+        let draft = part.draft(mut v, "note ${r.id}")
+        let day = v.along("day ${r.id}", draft.text, "")
+        let sends = if draft.is_empty() { web.nothing() } else { web.sends(draft.text, "", web.sends_along(day, "", web.say(ListSaid.Write { about, text: draft.text.now.clone(), day: day.now.clone() }))) }
+        part.writer(mut v, t"Write a note", draft, sends, name: "write")
+        part.bar(mut v) { v =>
+            part.date(mut v, "when", t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
+            part.button(mut v, t"Write", sends, kind: .Main, off: draft.is_empty())
+        }
+    }
+}
+
+fn note(mut v: web.View, n: Note) {
+    v.el("article", part.SAID, [.Key("${n.id}")]) { v =>
+        part.bar(mut v) { v =>
+            v.el("h3", part.STRONG, []) { v => v.text(n.title ?? "") }
+            if web.moment(n.at ?? "") is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+        }
+        if n.body is .Some(body) && body != (n.title ?? "") { let _ = part.text_shown(mut v, prose.Kept { body: body.clone(), blocks: web.or_empty(n.blocks) }) }
+    }
+}

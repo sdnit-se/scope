@@ -44,3 +44,22 @@ test "a list draws each of its own" {
     v.leaf("hr", PLAIN, [])
     assert v.tree.nodes.len() == 4 && v.tree.nodes[2].text == "b" && v.tree.nodes[1].id != v.tree.nodes[2].id
 }
+
+test "a part that needs a current answer never takes an older one or one to another question" {
+    let v = View { hears_turn: 7 }
+    let ask = step("count", "one")
+    assert v.answer<str, u64>("count", "one") is .Waits
+    assert v.answers.get_view(ask) is .Some(k) && k.used == 7
+    let known = Known { version: 1, text: "13", old: false }
+    v.answers.insert(ask.clone(), known.clone())
+    assert v.answer<str, u64>("count", "one") is .Here(13)
+    assert v.answer<str, u64>("count", "two") is .Waits
+    v.answers.insert(ask.clone(), Known { old: true, ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Waits
+    v.answers.insert(ask.clone(), Known { flies: true, ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Waits
+    v.answers.insert(ask.clone(), Known { sorry: "Closed", ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Sorry("Closed")
+    v.answers.insert(ask.clone(), Known { text: "{}", ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Sorry(_)
+}

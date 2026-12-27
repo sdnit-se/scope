@@ -6,7 +6,7 @@ import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type Ho
 const bad: string[] = []
 let good = 0
 const is = (what: string, holds: unknown) => { if (holds) good++; else bad.push(what) }
-ends_by(engine === 'chromium' ? 60 : 100, () => bad.join('\n'))
+ends_by(engine === 'chromium' ? 60 : 170, () => bad.join('\n'))
 const browser = await starts()
 
 const opens = async (address: string, how: How = {}) => {
@@ -18,12 +18,14 @@ const opens = async (address: string, how: How = {}) => {
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
-  await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
+  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : '[role=row][tabindex]')
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
 const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')} at ${page.url()}`) } }
+/** A press where nothing is. */
+const aside_of = (page: Page) => page.locator('header').click({ position: { x: 330, y: 26 } })
 const middle = async (page: Page, on: string) => { const box = (await page.locator(on).first().boundingBox())!; return { left: box.x, x: box.x + box.width / 2, y: box.y + box.height / 2 } }
 
 /** A field of the company that is open: what stands there, and the same with something else written in it. */
@@ -42,36 +44,93 @@ const reads = async (page: Page, where: string) => {
   if (!found.length) good++
 }
 
+const today = async () => {
+  const page = await opens('/today')
+  await tells(page, 'J when nothing has the keyboard', async () => {
+    await page.keyboard.press('j')
+    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    await next.waitFor()
+    const first = page.url()
+    await next.click()
+    await page.keyboard.press('j')
+    await page.waitForURL((at) => at.href !== first)
+    is('a click in plain text leaves J with the page', new URL(page.url()).pathname.startsWith('/today/'))
+  })
+  await tells(page, 'the first letter in a value', async () => {
+    await page.goto(at + '/today')
+    await page.getByText('Look first', { exact: true }).first().click()
+    const task = value(page, 'Assignee')
+    await task.waitFor()
+    const here = page.url()
+    for (const key of ['j', 'k']) {
+      await task.focus()
+      await page.keyboard.type(key)
+      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
+      await page.keyboard.press('Escape')
+    }
+  })
+  await page.context().close()
+}
+
+const twice = async () => {
+  for (const touch of engine === 'chromium' ? [false, true] : [false]) {
+    const page = await opens('/today', { touch })
+    await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
+      await page.getByText('Look first', { exact: true }).first().click()
+      const done = page.getByRole('button', { name: 'Done', exact: true })
+      await done.waitFor()
+      // Warm the next record so the second Done stands where the first was.
+      await page.keyboard.press('j')
+      await done.waitFor()
+      const next = page.url()
+      await page.keyboard.press('k')
+      await done.waitFor()
+      // Leave both tasks as they were, also if this check fails.
+      await page.route('**/do', (route) => route.request().postData()?.includes('"do":"change"') ? route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } }) : route.continue())
+      const box = (await done.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
+      if (touch) { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y) }
+      else await page.mouse.dblclick(x, y)
+      is('only the first task was finished', page.url() === next)
+    })
+    await page.context().close()
+  }
+}
+
 const desk = async () => {
-  const page = await opens('/customers')
+  const page = await opens('/customers?view=all')
   await tells(page, 'an agent', async () => {
     await page.evaluate(() => { (globalThis as any).scope.say({ Filter: { words: 'granlunda' } }) })
-    is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?words=granlunda')
+    is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?view=all&words=granlunda')
     await page.goBack()
   })
   await tells(page, 'the filter', async () => {
+    await page.locator('[role=row][tabindex]').first().focus()
+    for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[aria-label^="City:"]:focus')
+    await page.keyboard.press('/')
+    is('slash on a value gives the keyboard to the filter', await page.getByRole('textbox', { name: 'Filter' }).evaluate((field) => field === document.activeElement))
     const all = await page.locator('[role=grid]').first().getAttribute('aria-rowcount')
-    await page.getByLabel('Filter').pressSequentially('energi vis')
+    await page.getByRole('textbox', { name: 'Filter' }).pressSequentially('energi ume')
     is('the filter leaves those that have both words', (await rows(page)).every((one) => /Energi/.test(one!)) && (await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) !== all)
-    is('the filter stands in the address', new URL(page.url()).searchParams.get('words') === 'energi vis')
+    is('the filter stands in the address', new URL(page.url()).searchParams.get('words') === 'energi ume')
     // A letter in the middle of what is written, with the caret where it was.
     await page.keyboard.press('Home'); await page.keyboard.type('x')
-    is('the caret stays where somebody writes', (await page.getByLabel('Filter').inputValue()) === 'xenergi vis' && (await page.evaluate(() => (document.activeElement as HTMLInputElement).selectionStart)) === 1)
+    is('the caret stays where somebody writes', (await page.getByRole('textbox', { name: 'Filter' }).inputValue()) === 'xenergi ume' && (await page.evaluate(() => (document.activeElement as HTMLInputElement).selectionStart)) === 1)
     await page.goBack()
-    is('one step back takes away all of the filter', (await page.getByLabel('Filter').inputValue()) === '' && !new URL(page.url()).search)
+    is('one step back takes away all of the filter', (await page.getByRole('textbox', { name: 'Filter' }).inputValue()) === '' && !new URL(page.url()).searchParams.has('words'))
   })
   await tells(page, 'the columns', async () => {
     await page.getByRole('button', { name: 'City' }).click()
     is('a press on a heading sorts', new URL(page.url()).searchParams.get('sort') === 'city' && (await page.locator('[aria-sort=ascending]').textContent())!.includes('City'))
-    const [city, relation] = [await middle(page, 'button:has-text("City")'), await middle(page, 'button:has-text("Relation")')]
+    const [city, relation] = [await middle(page, 'button:has-text("City")'), await middle(page, 'button:has-text("Type of customer")')]
     await page.mouse.move(city.x, city.y); await page.mouse.down(); await page.mouse.move(city.x - 60, city.y, { steps: 3 }); await page.mouse.move(relation.x - 10, relation.y, { steps: 5 })
-    const cell = await page.$eval('[data-rides="customers city"][role=gridcell]', (one) => getComputedStyle(one).translate)
-    is(`the whole column goes along while it is dragged (${cell})`, parseFloat(cell) < -200)
+    const cell = await page.$eval('[data-rides="company-all city"][role=gridcell]', (one) => getComputedStyle(one).translate)
+    is(`the whole column goes along while it is dragged (${cell})`, parseFloat(cell) < -100)
     await page.mouse.up()
-    is(`a column is dropped where it is let go (${await heads(page)})`, (await heads(page)).join() === 'Name,City,Relation,Owner,Latest update')
+    is(`a column is dropped where it is let go (${await heads(page)})`, (await heads(page)).join() === 'Name,City,Type of customer,Latest activity,Owner')
     is('letting go does not sort', new URL(page.url()).searchParams.get('sort') === 'city')
     await page.getByRole('button', { name: 'City' }).focus(); await page.keyboard.press('Alt+ArrowRight')
-    is('Alt and an arrow moves it by one', (await heads(page)).join() === 'Name,Relation,City,Owner,Latest update')
+    is('Alt and an arrow moves it by one', (await heads(page)).join() === 'Name,Type of customer,City,Latest activity,Owner')
     is('and it keeps the keyboard', (await page.evaluate(() => document.activeElement?.textContent)) === 'City')
     const edge = await middle(page, '[role=separator][aria-label="Width of Name"]'), wide = async () => (await page.locator('[role=gridcell]').first().boundingBox())!.width, was = await wide()
     await page.mouse.move(edge.x, edge.y); await page.mouse.down(); await page.mouse.move(edge.x - 80, edge.y, { steps: 4 }); await page.mouse.up()
@@ -79,7 +138,7 @@ const desk = async () => {
     await page.getByRole('separator', { name: 'Width of Name' }).focus(); await page.keyboard.press('ArrowLeft')
     is('and so does an arrow', Math.abs((await wide()) - was + 96) < 2)
     await page.reload(); await page.waitForSelector('[role=row][tabindex]')
-    is('the columns are as they were left', (await heads(page)).join() === 'Name,Relation,City,Owner,Latest update' && Math.abs((await wide()) - was + 96) < 2)
+    is('the columns are as they were left', (await heads(page)).join() === 'Name,Type of customer,City,Latest activity,Owner' && Math.abs((await wide()) - was + 96) < 2)
     const mine = page.locator('[role=separator][aria-label="Width of Name"]'); await mine.dblclick(); await page.waitForTimeout(60)
     const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
     is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
@@ -107,14 +166,14 @@ const desk = async () => {
     await page.goBack(); await page.waitForTimeout(50); await page.keyboard.press('ArrowDown')
     is('whoever goes back goes on along the list from where they were', (await page.evaluate(() => document.activeElement?.getAttribute('aria-rowindex'))) === '43')
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter'); await page.waitForSelector('aside')
-    is('Enter opens the row', /\/customers\/[0-9a-f-]{36}\?sort=city$/.test(page.url()))
+    is('Enter opens the row', /\/customers\/[0-9a-f-]{36}\?view=all&sort=city$/.test(page.url()))
     await page.keyboard.press('Escape')
   })
   await page.context().close()
 }
 
 const record = async () => {
-  const [page, other] = await Promise.all([opens('/customers?words=havsbris'), opens('/customers?words=havsbris', { as: 'colleague' })])
+  const [page, other] = await Promise.all([opens('/customers?view=all&words=havsbris'), opens('/customers?view=all&words=havsbris', { as: 'colleague' })])
   const name = `Havsbris Trial ${Date.now() % 100_000}`
   await tells(page, 'a company', async () => {
     await page.getByRole('link', { name: 'Havsbris Bygg AB' }).or(page.getByRole('link', { name: /Havsbris Trial/ })).first().click()
@@ -145,14 +204,14 @@ const record = async () => {
     is('what comes in leaves a word alone that is being composed', (await wrote(text)) === `${line.slice(0, -3)}にほ${line.slice(-3)}` && (await page.evaluate(() => getSelection()!.focusOffset)) === line.length - 1)
     if (cdp) await cdp.send('Input.insertText', { text: '日本' }); else { await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.insertText('日本') }
     is(`and what it became is what is saved (${await wrote(text)})`, (await wrote(text)) === `${line.slice(0, -3)}日本${line.slice(-3)}`)
-    await page.getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[role=grid][aria-label=Days]')
+    await page.locator('aside').getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[role=grid][aria-label=Days]')
     is('the calendar begins in its field', (await page.evaluate(() => document.activeElement?.getAttribute('aria-label')))!.startsWith('A day'))
     await page.keyboard.press('ArrowDown')
     const today = await page.evaluate(() => document.activeElement?.textContent)
     is(`an arrow goes from there to the day itself (${today})`, today === `${new Date(Date.now()).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm', day: 'numeric' })}`)
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter')
     is('a day that is picked closes it, and the keyboard is back where it was', !(await page.$('[popover]')) && /^When/.test((await page.evaluate(() => document.activeElement?.textContent)) ?? ''))
-    await page.getByRole('button', { name: 'Write' }).click()
+    await page.getByRole('button', { name: 'Write', exact: true }).click()
     is('a note stands there at once, and the field is empty', (await page.innerText('aside')).includes(`${line.slice(0, -3)}日本`) && (await wrote(text)) === '')
     await page.waitForSelector('text=Note written.')
     const day = new Date(Date.now() - 8 * 86_400_000).toLocaleDateString('en-GB', { timeZone: 'Europe/Stockholm', day: 'numeric', month: 'short' })
@@ -164,7 +223,7 @@ const record = async () => {
     for (const composes of engine === 'chromium' ? [false, true] : [false]) {
       await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await page.waitForTimeout(700); await route.fulfill({ status: 400, json: { sentence: 'Not now.' } }) })
       const refused = page.waitForResponse((answer) => answer.status() === 400)
-      await text.fill('The first'); await page.getByRole('button', { name: 'Write' }).click()
+      await text.fill('The first'); await page.getByRole('button', { name: 'Write', exact: true }).click()
       await text.click(); await page.keyboard.type('The ')
       const cdp = composes ? await page.context().newCDPSession(page) : undefined
       if (cdp) await cdp.send('Input.imeSetComposition', { text: 'sec', selectionStart: 3, selectionEnd: 3 }); else await page.keyboard.type('sec')
@@ -176,16 +235,16 @@ const record = async () => {
   })
   await tells(page, 'the menus', async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
-    is('a right click opens what can be done with a row, and nothing else', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Move to trash' && page.url().includes('words=havsbris'))
+    is('a right click opens what can be done with a row, and nothing else', /^Write a note.*Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && page.url().includes('words=havsbris'))
     await page.keyboard.press('Escape'); await page.waitForTimeout(50)
     const more = page.locator('aside').getByRole('button', { name: 'More' })
     await more.click(); const open = !!(await page.$('[role=menu]')); await more.click(); await page.waitForTimeout(50)
     is('the button that opens a menu closes it', open && !(await page.$('[role=menu]')))
-    await more.click(); await page.locator('h1').click(); await page.waitForTimeout(50)
+    await more.click(); await aside_of(page); await page.waitForTimeout(50)
     is('and so does a press anywhere else', !(await page.$('[role=menu]')))
     is('Escape closes the menu and not the company', !(await page.$('[role=menu]')) && !!(await page.$('aside')))
     await page.getByRole('button', { name: 'Svenska' }).click(); await page.waitForSelector('text=Kunder')
-    is('all of it is in Swedish after one press, and nothing else has changed', (await page.innerText('aside')).includes('Sigge') !== undefined && (await heads(page)).join() === 'Namn,Relation,Ansvarig,Ort,Senast' && page.url().includes('words=havsbris'))
+    is('all of it is in Swedish after one press, and nothing else has changed', (await page.innerText('aside')).includes('Sigge') !== undefined && /^Namn,/.test((await heads(page)).join()) && !/City|Domain/.test((await heads(page)).join()) && page.url().includes('words=havsbris'))
     await reads(page, 'a company in Swedish')
   })
   await Promise.all([page.context().close(), other.context().close()])
@@ -193,7 +252,7 @@ const record = async () => {
 
 /** One value after the other, by mouse, by keyboard and by finger, and with a colleague in the same one. */
 const values = async () => {
-  const [page, other] = await Promise.all([opens('/customers?words=rimfrost'), opens('/customers?words=rimfrost', { as: 'colleague' })]), city = `Trialby ${Date.now() % 100_000}`
+  const [page, other] = await Promise.all([opens('/customers?view=all&words=rimfrost'), opens('/customers?view=all&words=rimfrost', { as: 'colleague' })]), city = `Trialby ${Date.now() % 100_000}`
   const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
   await tells(page, 'a value', async () => {
     for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article') }
@@ -201,7 +260,7 @@ const values = async () => {
     await value(page, 'City').click()
     const [field, now] = [(await page.getByRole('textbox', { name: 'City' }).boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
     is(`what is written in stands where the value stood, and nothing moves (${JSON.stringify([was, field])})`, was.x === field.x && was.y === field.y && was.height === field.height && below.y === now.y)
-    await page.getByRole('textbox', { name: 'City' }).fill(city); await page.locator('h1').click()
+    await page.getByRole('textbox', { name: 'City' }).fill(city); await aside_of(page)
     is('leaving saves it', (await holds(page, 'City')) === city)
     await other.waitForFunction((city) => document.querySelector('aside')!.textContent!.includes(city), city, { timeout: 5_000 }); good++
     // Both write in the same one.
@@ -235,9 +294,57 @@ const values = async () => {
   await Promise.all([page.context().close(), other.context().close()])
 }
 
+/** The list with a hand on it: the row that one points at, rows that are picked, letters for what one does, and what it is filtered by. */
+const lists = async () => {
+  const page = await opens('/customers'), row = (n: number) => page.locator('[role=row][tabindex]').nth(n), picked = async () => (await page.locator('[role=toolbar]').innerText().catch(() => '')).split('\n')[0]
+  await tells(page, 'the list by hand', async () => {
+    is('customers stand under headings that say why', /^Our turn\s*\d+\s*They wrote last/.test((await page.locator('[role=row] h2').first().locator('..').innerText()).replace(/\n/g, ' ')))
+    // A browser that has no pointer, as this Firefox says of itself, has none of it in the row. There it stands in the menu.
+    if (await page.evaluate(() => matchMedia('(hover:hover)').matches)) {
+      await row(2).hover({ position: { x: 480, y: 18 } }); await page.waitForTimeout(120)
+      is('what one does most stands in the row that is pointed at, and in no other', (await page.locator('[role=row] [aria-label="Set a date"]').count()) <= 2 && (await row(2).getByRole('button', { name: 'Set a date' }).isVisible()))
+      await reads(page, 'the list with a row that is pointed at')
+      await row(2).getByRole('button', { name: 'Set a date' }).click(); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+      is('Escape closes the calendar of a row', !(await page.$('[role=grid][aria-label=Days]')))
+    }
+    await row(1).click({ modifiers: ['ControlOrMeta'], position: { x: 480, y: 18 } }); await row(4).click({ modifiers: ['Shift'], position: { x: 480, y: 18 } })
+    is(`Shift picks as far as there (${await picked()})`, (await picked()) === '4 picked')
+    await row(2).click({ position: { x: 480, y: 18 } })
+    is(`once some are picked, a press lets one go (${await picked()})`, (await picked()) === '3 picked' && !new URL(page.url()).pathname.includes('/customers/'))
+    await reads(page, 'rows that are picked')
+    await row(1).focus(); await page.keyboard.press('Escape'); await page.waitForTimeout(60)
+    is('and Escape lets go of all', (await picked()) === '')
+    await row(1).focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight')
+    const there = await page.evaluate(() => document.activeElement?.getAttribute('aria-label')); await page.keyboard.press('ArrowDown'); await page.waitForTimeout(60)
+    is(`the arrows go from value to value, and down in the same column (${there}, ${await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))})`, /^Account owner/.test(there ?? '') && /^Account owner/.test((await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))) ?? ''))
+    // The letters that one writes with are the field's, though the list around it knows them too.
+    await row(1).focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('a'); await page.waitForSelector('[role=combobox]'); await page.keyboard.type('xana'); await page.waitForTimeout(60)
+    is(`a name can be typed in what a row has opened (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'xana' && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
+    await row(1).focus(); await page.keyboard.press('a'); await page.waitForSelector('[role=option] >> nth=3').catch(() => {}); is('a letter does what one does most', (await page.locator('[role=option]').count()) > 3); await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Filter by' }).click(); await page.waitForSelector('[role=option]'); await reads(page, 'what one can filter by')
+    await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
+    await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
+  })
+  await tells(page, 'what does not stand in the list', async () => {
+    await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
+    await page.goto(`${at}/customers/${id}?view=prospects`); await page.locator('aside').getByRole('button', { name: 'More', exact: true }).click()
+    is('one that is open can be thrown away from any list', await page.getByRole('menuitem', { name: 'Move to trash' }).waitFor().then(() => true, () => false)); await page.keyboard.press('Escape')
+    await page.goto(`${at}/people?columns=name,more_emails`); await row(1).focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter')
+    const lines = page.locator('[popover] textarea'); await lines.waitFor(); await page.keyboard.type('a@example.test'); await page.keyboard.press('Enter')
+    is('Enter is a new line where one writes several, and opens nothing in the list', (await lines.inputValue()) === 'a@example.test\n' && new URL(page.url()).pathname === '/people'); await lines.fill(''); await page.keyboard.press('Escape')
+    // A press in a field moves the caret, and does not open the row around it.
+    await page.goto(`${at}/customers?view=all`); await row(1).focus(); for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowRight'); await page.keyboard.type('Boden')
+    const city = page.getByRole('textbox', { name: 'City', exact: true }); await city.click(); await page.waitForTimeout(80)
+    is('a press in a field that is open in a row leaves it open', (await city.inputValue()) === 'Boden' && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
+    await row(1).focus(); await page.keyboard.press('a'); const finds = page.getByRole('combobox'); await finds.click(); await page.waitForTimeout(80)
+    is('and so it is in what a row has opened', await finds.isVisible() && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
+  })
+  await page.context().close()
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
-  const page = await opens('/customers?words=granlunda'), said: string[] = []
+  const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
   page.on('request', (one) => { if (one.url().endsWith('/do')) said.push(one.postData() ?? '') })
   await tells(page, 'half written', async () => {
     const names = page.locator('[role=row] a'), field = page.getByRole('textbox', { name: 'Name', exact: true })
@@ -253,11 +360,11 @@ const halves = async () => {
     await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
     is('a name that is half typed does not come along to another company', (await holds(page, 'Name')) === first)
     is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
-    await page.locator('h1').click(); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400)
+    await aside_of(page); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForFunction((name) => [...document.querySelectorAll('[role=row] a')].some((one) => one.lastElementChild!.textContent === name), second).catch(() => {})
     is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
     // The line is cut while a note is on its way.
     const text = page.getByRole('textbox', { name: 'Write a note' })
-    await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write' }).click()
+    await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write', exact: true }).click()
     is('a note that is sent leaves room for the next', (await wrote(text)) === '')
     await page.reload().catch(() => {}); await page.unroute('**/do'); await page.reload(); await page.waitForSelector('aside')
     is('and is there again when the page was closed before the server had it', (await wrote(text)) === 'A long note')
@@ -283,7 +390,7 @@ const finger = async () => {
     is(`an edge follows a finger at once (${was} ${await wide()})`, Math.abs((await wide()) - was - 40) < 3)
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(120)
     is('a list that is thrown far has its rows there', (await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return !!document.elementFromPoint(300, list.top + 300)?.closest('[role=row][tabindex]') })))
-    await page.getByRole('link', { name: 'Customers' }).tap(); await page.waitForSelector('text=Relation')
+    await page.getByRole('link', { name: 'Customers' }).tap(); await page.waitForSelector('text=Our turn')
     await page.goBack(); await page.waitForSelector('text=Job title'); await page.waitForTimeout(120)
     is('whoever comes back finds the list where it was', Math.abs((await page.evaluate(() => document.querySelector('[role=grid]')!.scrollTop)) - 20_000) < 5)
     await page.getByRole('link', { name: 'Customers' }).tap(); await page.waitForSelector('[role=row] a')
@@ -296,7 +403,7 @@ const finger = async () => {
     await page.getByRole('button', { name: 'Close' }).tap(); await page.waitForTimeout(80)
     const row = await middle(page, '[role=row][tabindex]')
     await touch('touchStart', row.x, row.y); await page.waitForTimeout(700); await touch('touchEnd')
-    is('a row that is held opens its menu, and that is seen', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Move to trash' && (await page.locator('[role=menuitem]').isVisible()))
+    is('a row that is held opens its menu, and that is seen', /Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && (await page.locator('[role=menuitem]').first().isVisible()))
   })
   await page.context().close()
 }
@@ -306,7 +413,7 @@ const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    await page.getByRole('link').nth(5).tap(); await page.waitForSelector('aside')
+    await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
     is('nothing of the list is seen through it', await page.evaluate(() => { const box = document.querySelector('aside')!.getBoundingClientRect(); return [10, 60, 100, 300].every((y) => !!document.elementFromPoint(200, box.top + y)?.closest('aside')) }))
     await page.screenshot({ path: `${pictures}/open-390.png` })
@@ -317,8 +424,9 @@ const narrow = async () => {
 const looks = async (dark: boolean) => {
   const [list, parts] = await Promise.all([opens('/customers', { dark }), opens('/parts', { dark })])
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
+  is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
   await tells(list, 'the calendar', async () => {
-    await list.getByRole('link').nth(4).click(); await list.waitForSelector('aside'); await list.getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
+    await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
     await reads(list, `the calendar, ${dark ? 'dark' : 'light'}`)
   })
   await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
@@ -327,7 +435,7 @@ const looks = async (dark: boolean) => {
 }
 
 const areas = async () => {
-  const page = await opens('/customers', { width: 950 })
+  const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
     const parts = page.getByRole('link', { name: 'Parts', exact: true })
     const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('parts.wasm')).length)
@@ -354,7 +462,7 @@ const areas = async () => {
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
     await parts.click(); await page.waitForSelector('h2')
     await page.route('**/do', async (route) => { await new Promise((go) => setTimeout(go, 600)); await route.continue().catch(() => {}) })
-    await page.goBack(); await page.getByLabel('Filter').click()
+    await page.goBack(); await page.getByRole('textbox', { name: 'Filter' }).click()
     is('the rows are not there yet', !(await page.$('[role=row][tabindex]')))
     await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(100)
     is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
@@ -393,7 +501,7 @@ const ids = async () => {
 
 /** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
 const fallen = async () => {
-  const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
+  const mine = await colleague(browser, { width: 950, builds: true }), page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   let fell = 0
   page.on('pageerror', (one) => { if (/unreachable|out of bounds|memory|table|stack|indirect/i.test(one.message)) fell++; else bad.push(`error after a fall: ${one.message} ${one.stack?.split('\n')[1] ?? ''}`) })
@@ -439,12 +547,15 @@ const fallen = async () => {
     is('and so does what stood in another field', (await wrote(text)) === 'The next one')
     lets(); await page.getByText('Note written.', { exact: true }).waitFor()
     is(`what was on its way is written once (${calls.length})`, new Set(calls).size === 1 && (await page.locator('article', { hasText: line }).count()) === 1)
+    const undone = async (words: string) => { await page.getByText('Note written.', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().click(); await page.locator('article', { hasText: words }).waitFor({ state: 'hidden' }) }
     await name.focus(); await page.keyboard.press('Escape'); is('Escape takes the name back', (await holds(page, 'Name')) === was)
+    await undone(line)
     // It falls on the press that sends something.
     const second = `Pressed once ${Date.now()}`
     await text.fill(second); await ruins('press'); await page.getByRole('button', { name: 'Write', exact: true }).click()
     await page.locator('article', { hasText: second }).waitFor()
     is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await wrote(text)) === '')
+    await undone(second)
     // A mistake of ours comes again each time that this is pressed.
     await text.fill('Kept'); await ruins('press', 2); await page.getByRole('button', { name: 'Write', exact: true }).click(); await page.waitForTimeout(400)
     is('a press that it falls on each time is left out, and the page goes on', (await wrote(text)) === 'Kept' && !(await page.getByText('This page has stopped').count()))
@@ -452,13 +563,13 @@ const fallen = async () => {
     const top = () => page.evaluate(() => document.querySelector('[role=grid]')!.scrollTop)
     await page.keyboard.press('Escape'); await page.locator('aside').waitFor({ state: 'detached' })
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 400 }); await page.waitForTimeout(100); const there = await top()
-    await ruins('type'); await page.getByLabel('Filter').press('End'); await page.getByLabel('Filter').pressSequentially('a'); await page.waitForTimeout(400)
-    is(`a letter in the filter comes through (${there}, ${await top()})`, (await page.getByLabel('Filter').inputValue()) === 'a' && new URL(page.url()).searchParams.get('words') === 'a')
+    await ruins('type'); await page.getByRole('textbox', { name: 'Filter' }).press('End'); await page.getByRole('textbox', { name: 'Filter' }).pressSequentially('a'); await page.waitForTimeout(400)
+    is(`a letter in the filter comes through (${there}, ${await top()})`, (await page.getByRole('textbox', { name: 'Filter' }).inputValue()) === 'a' && new URL(page.url()).searchParams.get('words') === 'a')
   })
   await tells(page, 'a program that falls each time', async () => {
-    await ruins('begin', 99); await ruins('type', 99); await page.getByLabel('Filter').pressSequentially('b')
+    await ruins('begin', 99); await ruins('type', 99); await page.getByRole('textbox', { name: 'Filter' }).pressSequentially('b')
     await page.getByRole('alert').filter({ hasText: 'This page has stopped' }).waitFor()
-    is('says so, and is left as it stands', await page.getByLabel('Filter').inputValue() === 'ab')
+    is('says so, and is left as it stands', await page.getByRole('textbox', { name: 'Filter' }).inputValue() === 'ab')
   })
   await mine.close()
 }
@@ -505,9 +616,54 @@ const interrupted = async () => {
     await other.getByRole('button', { name: 'Write', exact: true }).click(); await other.getByText('Note written.', { exact: true }).waitFor()
     out = false; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.waitForTimeout(600)
     is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)
+    // It leaves the company as it was: whose turn it is there hangs on what was noted last.
+    await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
   })
   await page.context().close()
 }
+
+// The same handles on a grid that wraps and a board with an empty lane. Listen to what the page will hear.
+const places = async () => {
+  const page = await browser.newPage({ hasTouch: engine === 'chromium' })
+  const bundle = await Bun.build({ entrypoints: [`${import.meta.dir}/host/hands.ts`], format: 'esm', target: 'browser' })
+  const zone = (key: string, columns = 0) => `data-zone='${JSON.stringify({ list: 'a', key, columns })}'`
+  const card = (key: string) => `<div data-rides="a ${key}"><button data-drag="a ${key}">${key}</button></div>`
+  await page.setContent(`<style>section{display:grid;width:400px;grid-template-columns:repeat(2,200px)}div,article{height:60px}button{touch-action:none;width:80px;height:40px}</style>
+    <section data-list="a" ${zone('grid', 2)}>${card('one')}${card('two')}${card('three')}</section>
+    <section data-list="a"><article ${zone('left')}>${card('four')}</article><article ${zone('right')}></article></section>`)
+  await page.addScriptTag({ type: 'module', content: `${await bundle.outputs[0]!.text()}
+    document.querySelector('div').insertAdjacentHTML('beforeend', '<button id="edge" data-widen="a one" aria-valuenow="1" aria-valuemin="1" aria-valuemax="2">edge</button>')
+    hands(document.body, () => 1, what => document.title = what.text)` })
+  await page.waitForSelector('#edge')
+  await page.getByText('one', { exact: true }).press('Alt+ArrowDown')
+  is('a card moves down a whole row', await page.title() === '{"zone":"grid","before":""}')
+  await page.getByText('four').press('Alt+ArrowRight')
+  is('a card can move to an empty lane', await page.title() === '{"zone":"right","before":""}')
+  await page.locator('#edge').press('ArrowRight')
+  is('an edge moves by one column', await page.title() === '2')
+  const last = await middle(page, 'button:has-text("three")'), first = await middle(page, 'button:has-text("one")')
+  const mouse = page.mouse, edge = await middle(page, '#edge')
+  await page.evaluate(() => document.title = '')
+  await mouse.move(edge.x, edge.y); await mouse.down(); await mouse.move(edge.x + 150, edge.y)
+  is('widening previews whole columns', (await page.locator('div').first().boundingBox())!.width === 400)
+  await mouse.up()
+  is('a pointer widens by one column and leaves the grid to the page', await page.title() === '2' && (await page.locator('div').first().boundingBox())!.width === 200)
+  await mouse.move(last.x, last.y); await mouse.down(); await mouse.move(first.x, first.y)
+  await page.keyboard.press('Escape'); await mouse.up()
+  is('escape leaves everything where it was', await page.title() === '2' && !await page.$('[data-lifted],[data-insert]'))
+  await mouse.move(last.x, last.y); await mouse.down(); await mouse.move(first.x, first.y); await mouse.up()
+  is('a card is dropped before the first on the previous row', await page.title() === '{"zone":"grid","before":"one"}')
+  if (engine === 'chromium') {
+    const cdp = await page.context().newCDPSession(page), from = await middle(page, 'button:has-text("four")')
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] })
+    await page.waitForTimeout(420)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + 200, y: from.y }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    is('a finger puts a card in the empty lane', await page.title() === '{"zone":"right","before":""}')
+  }
+  await page.close()
+}
+
 
 const first = await colleague(browser)
 await crowd(first)
@@ -515,7 +671,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

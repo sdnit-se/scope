@@ -1,0 +1,33 @@
+namespace part
+
+const A: str = "00000000-0000-4000-8000-00000000000a"
+fn kind(name: str, may: Vec<str>, fields: Vec<scope.Field> = []) -> scope.Kind { scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: may.clone(), fields: fields.clone() } }
+fn on(raw: str, ids: Vec<str> = []) -> On { On { r: web.Record { id: A, raw: raw.clone() }, ids: ids.clone(), opens: "/x/$A" } }
+fn names(k: scope.Kind, o: On) -> str {
+    let out: Vec<str> = []
+    for one in deeds() { let how = one.how; if how(k, o).is_some() { out.push(one.name.clone()) } }
+    std.text.join(out, " ")
+}
+
+test "no two deeds have the same name or key, and each says what becomes of it" {
+    let seen: Set<str> = Set.new()
+    for one in deeds() {
+        assert seen.insert(one.name.clone()) && (one.key.is_empty() || seen.insert(one.key.clone()))
+        assert one.says.key.ends_with(".")
+    }
+}
+
+test "a deed is there only when it can be done" {
+    let owner = scope.Field { sets: true, ..scope.Field.plain("owner", "Owner", .Link) }
+    assert names(kind("company", ["see", "change", "trash"], [owner.clone()]), on("{\"name\":\"Stenvik\"}")) == "note call date assign open trash"
+    // Who may only look, and somebody without a number.
+    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":null}")) == "note date open"
+    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":\"+46701234567\"}")) == "note call date open"
+    // With several there is only what is done with all of them at once.
+    assert names(kind("company", ["see", "change", "trash"], [owner]), on("{}", [A, "b"])) == "trash"
+}
+
+fn key(k: scope.Kind, o: On) -> str { if can_one("call", k, o) is .Some(it) { it.key.clone() } else { "none" } }
+test "a key stands only beside what it does" {
+    assert key(kind("company", ["see"]), on("{}")) == "C" && key(kind("person", ["see"]), on("{\"phone\":\"+46701234567\"}")) == ""
+}

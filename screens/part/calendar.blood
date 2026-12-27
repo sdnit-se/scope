@@ -65,7 +65,8 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     }
 }
 const FAINT: web.Look = web.look("faint", [.Ink(.Faint), .OneLine, .Keep])
-const GAP: web.Look = web.look("gap", [.Grow])
+/// Takes what is left between what stands before it and what stands after.
+pub const GAP: web.Look = web.look("gap", [.Grow])
 /// From there the arrows go, and what was typed is behind them.
 fn day_goes(at: web.Own<str>, typed: web.Own<str>, to: std.time.Date) -> web.Act { at.set(iso(to)).and(typed.set("")).and(web.focus("day ${iso(to)}")) }
 /// The week that has the Thursday, as the calendars here count them.
@@ -81,6 +82,26 @@ pub fn date(mut v: web.View, what: str, label: web.Words, value: Option<std.time
         button(mut v, if value is .Some(day) { t"$label: $day" } else { label.clone() }, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Date, opens: .Some(open))
         if open { popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, value, web.shuts().and(picks.clone())) } }
     }
+}
+
+/// From one day until another, either of which may be open. Each is typed as people say it, and what is meant most is a press.
+pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from: web.Act, sets_to: web.Act) {
+    popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CALENDAR, []) { v =>
+        let today = v.tongue.today()
+        for (words, now, sets) in [(t"From", from.clone(), sets_from.clone()), (t"Until", to.clone(), sets_to.clone())] {
+            let typed = v.own("typed", (try std.json.decode<str>(now)).ok() ?? "")
+            let said = day_said(typed.now, today)
+            v.el("label", FIELD, [.Key(words.key.clone()), .IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
+                v.el("span", FAINT, []) { v => v.say(words) }
+                v.leaf("input", INNER, [.Label(words.clone()), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", sets.with(iso(d))) } else { .None }, if said is .Some(d) { .Leave(sets.with(iso(d))) } else { .None }, .Attr("autocomplete", "off")])
+                if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
+            }
+        }
+        v.el("div", NEAR_DAYS, []) { v =>
+            button(mut v, t"Last 30 days", sets_from.with(iso(after(today, -30))).and(sets_to.with(iso(today))).and(web.shuts()))
+            button(mut v, t"Next 30 days", sets_from.with(iso(today)).and(sets_to.with(iso(after(today, 30)))).and(web.shuts()))
+        }
+    } }
 }
 
 fn date_shown(mut v: web.View) {
