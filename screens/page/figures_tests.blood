@@ -3,6 +3,7 @@ namespace page
 fn dashboard(may: Vec<str>, filter: str = "null") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds: Vec<scope.Kind> = [
+        scope.Kind { name: "entry", words: "Menu", label: "name", may: ["see", "make", "trash"], fields: [scope.Field.plain("target", "Leads to", .Any), scope.Field.plain("member", "Only for", .Link)] },
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: may.clone(), fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
         scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("stage", "Stage", .Choice)] },
     ]
@@ -55,7 +56,7 @@ fn figures_with_list() -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
     let kinds: Vec<scope.Kind> = [
         scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
-        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field.plain("stage", "Stage", .Text)] },
+        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { choices: .Some([scope.Choice { value: "Requested" }, scope.Choice { value: "meeting" }, scope.Choice { value: "won" }, scope.Choice { value: "lost" }]), ..scope.Field.plain("stage", "Stage", .Choice) }] },
     ]
     let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"table","title":"Open deals","limit":200,"view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
     let views = r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","city","stage"]}}]"#
@@ -71,7 +72,7 @@ test "even a list saved as editable opens the record and leaves changes to the f
         let n = i.to_u32()
         if p.called(n) is "Switches" | "Mora" | "Requested" { assert !(p.app.drawn.attr(n, "on") ?? "").contains("press") }
     }
-    assert p.shows("Open list")
+    assert p.shows("Open all 11")
     p.press("Switches")
     assert p.address().starts_with("/deal/00000000-0000-4000-8000-000000000059")
 }
@@ -241,4 +242,196 @@ test "a refused chart comes back with the original baseline until its author cho
     assert p.sent.any({ sent => sent.contains("\"from\":{\"layout\":") && sent.contains("Theirs") && sent.contains("Mine") })
     assert p.shows("Mine") && p.shows("A new goal") && !p.shows("Theirs")
     p.press("Settings for Mine")
+}
+
+test "a text block is written on the dashboard and may be changed there again" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Block title", "Goal")
+    p.types("Text", "Another meeting")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Goal") && p.shows("Another meeting")
+    p.press("Settings for Goal")
+    p.press("Edit block")
+    assert p.holds("Text") == "Another meeting"
+    p.types("Text", "Twelve meetings")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Twelve meetings") && !p.shows("Another meeting")
+}
+
+test "a web page keeps its sandbox and only an HTTPS address can be saved" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Web page")
+    p.types("Block title", "News")
+    p.types("HTTPS address", "http://example.org")
+    assert p.shows("Enter an HTTPS address.")
+    p.types("HTTPS address", "https://example.org")
+    p.press("Save")
+    p.settles()
+    assert p.has_attr("src", "https://example.org") && p.has_attr("sandbox", "allow-scripts")
+}
+
+test "the list editor takes a shared view and keeps the requested number of rows" {
+    let p = dashboard(["see", "change"])
+    p.becomes("view", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","kind":"deal","ask":{"kind":"deal","fields":["stage"]}}]"#)
+    p.press("Add block")
+    p.press("List")
+    p.settles()
+    p.press("Choose a view.")
+    p.press("Current · Deals")
+    p.settles()
+    p.types("Block title", "Open")
+    p.types("Rows at most", "175")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"limit\":175") && sent.contains("\"view\":\"00000000-0000-4000-8000-000000000058\"") })
+}
+
+test "the draft is there after a refused save and belongs only to its own dashboard and tab" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Block title", "Forecast")
+    p.types("Text", "January")
+    p.refuses("The dashboard has changed.")
+    p.press("Save")
+    p.settles()
+    p.press("Later")
+    p.press("Add block")
+    p.press("Text")
+    assert p.holds("Text") == ""
+    p.press("Cancel")
+    p.press("This week")
+    p.press("Add block")
+    p.press("Text")
+    assert p.holds("Block title") == "Forecast" && p.holds("Text") == "January"
+}
+
+test "the saved text stands beside a draft when a colleague changes the same block" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Target")
+    p.press("Edit block")
+    p.types("Text", "My goal")
+    p.becomes("dashboard", changed_chart())
+    assert p.holds("Text") == "My goal" && p.shows("A new goal") && p.shows("Write mine")
+    p.press("Keep theirs")
+    assert !p.shows("My goal") && p.shows("A new goal") && !p.sent.any({ sent => sent.contains("\"change\"") })
+}
+
+test "on a phone the chosen tab keeps its title and the others open by name" {
+    let p = dashboard(["see", "change"])
+    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Summary"},{"title":"People"},{"title":"By week"},{"title":"Invoicing"}]}}]"#)
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.shows("Summary") && p.shows("+3") && !p.shows("Invoicing")
+    p.press("+3")
+    p.press("Invoicing")
+    p.settles()
+    assert p.address().contains("tab=tab-3")
+    assert p.shows("Invoicing")
+    assert !p.shows("Summary")
+    p.happens(web.Happened { what: "wide", text: "1400" })
+    assert p.shows("Summary") && p.shows("By week") && !p.shows("+3")
+}
+
+test "the menu moves in both directions and a copy keeps the tab icon and all the blocks" {
+    let p = dashboard(["see", "change", "make"])
+    p.press("Tab settings")
+    p.press("Tab icon")
+    p.press("Calendar")
+    p.settles()
+    p.press("Dashboard settings")
+    p.press("Duplicate dashboard")
+    p.types("Duplicate dashboard", "Forecast")
+    p.press("Save")
+    assert p.shows("Forecast") && p.shows("Pipeline") && p.shows("More than ten")
+    assert p.sent.any({ sent => sent.contains("\"make\":true") && sent.contains("Forecast") && sent.contains("IconCalendar") })
+    p.press("Dashboards")
+    p.press("Next dashboard")
+    assert p.shows("Sales")
+    p.press("Dashboards")
+    p.press("Previous dashboard")
+    assert p.shows("Forecast")
+}
+
+test "a reader may keep a favourite of their own without changing the dashboard" {
+    let p = dashboard(["see"])
+    p.press("Dashboards")
+    p.press("Add to favorites")
+    assert p.sent.any({ sent => sent.contains("\"make\":true") && sent.contains("\"target\":\"00000000-0000-4000-8000-000000000057\"") && sent.contains("\"member\":\"00000000-0000-4000-8000-0000000000ff\"") })
+    p.settles()
+    p.becomes("entry", r#"[{"id":"00000000-0000-4000-8000-000000000012","target":{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","kind":"dashboard"}}]"#)
+    p.press("Dashboards")
+    p.press("Remove from favorites")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"trash\":true") && sent.contains("00000000-0000-4000-8000-000000000012") })
+}
+
+test "the words of an existing text block can be changed without giving it a title" {
+    let p = dashboard(["see", "change"])
+    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"text","title":"","body":"Old words"}]}]}}]"#)
+    p.press("Settings for Text")
+    p.press("Edit block")
+    p.types("Text", "New words")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("New words") && sent.contains("\"title\":\"\"") })
+}
+
+test "disabled saves explain what the editor needs" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    assert p.shows("Write some text.")
+    p.press("Cancel")
+    p.press("Add block")
+    p.press("Web page")
+    assert p.shows("Enter a block title.")
+    p.types("Block title", "News")
+    assert p.shows("Enter an HTTPS address.")
+    p.press("Cancel")
+    p.press("Add block")
+    assert p.shows("Enter a chart title.")
+}
+
+test "the axes and their limits are saved with the chart, without changing its question" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.press("Bars")
+    p.press("Scale")
+    p.press("Axis names")
+    p.press("Both axes")
+    p.press("Lower limit")
+    p.types("Lower limit", "4")
+    p.keys("Lower limit", "Enter")
+    assert p.shows("Values outside the scale")
+    p.press("Upper limit")
+    p.types("Upper limit", "3")
+    p.keys("Upper limit", "Enter")
+    assert p.shows("The upper limit must be greater")
+    p.press("Upper limit")
+    p.types("Upper limit", "35")
+    p.keys("Upper limit", "Enter")
+    assert !p.shows("The upper limit must be greater") && p.shows("35")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"axes\":\"both\"") && sent.contains("\"least\":4") && sent.contains("\"most\":35") && sent.contains("\"by\":\"stage\"") })
+}
+
+test "the sales stage still says its name in a narrow dashboard list" {
+    let p = figures_with_list()
+    p.becomes("view", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","stage"]}}]"#)
+    p.happens(web.Happened { what: "wide", text: "390" })
+    p.settles()
+    // The print table also has the stage. Only its cell in the live grid counts here.
+    let says = false
+    for i in 0..p.app.drawn.nodes.len() {
+        let n = i.to_u32()
+        if p.app.drawn.attr(n, "role") == .Some("gridcell") && p.reads_in(n).contains("Requested") { says = true }
+    }
+    assert says
 }
