@@ -15,6 +15,7 @@ fn column_at(cell: str, next: u64) -> Option<u64> {
     .Some(if n == 0 { next } else { n - 1 })
 }
 struct Book {
+    preview: bool = false, tokens: u64 = 0,
     paths: Map<str, str> = Map.new(), pages: Vec<(str, str)> = [], shared: Vec<str> = [],
     styles: Vec<u64> = [], dates: Vec<u64> = [14, 15, 16, 17, 22], later: bool = false,
     numbers: Map<u64, NumberInBook> = Map.new(),
@@ -95,7 +96,7 @@ fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
     .Some(unguard(text))
 }
 fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
-    let bytes = (try archive.bytes(path, BOOK_LIMITS)).ok() ?? return false
+    let bytes = (try archive.bytes(path, if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
     let scan = xml.Scanner.new()
     scan.push(bytes)
     scan.finish()
@@ -103,6 +104,8 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
     let (row, column, style) = (SheetRow { nr: 0 }, 0u64, 0u64)
     let (what, text, reading, formats, inside, shared) = ("", "", false, false, false, false)
     loop {
+        book.tokens += 1
+        if book.preview && (book.tokens > 600_000 || book.pages.len() > 64 || text.len() > 64_000 || book.dates.len() > 512) { return false }
         let step = (try scan.next()).ok() ?? return false
         if step is .Eof { break }
         let .Token { token: t } = step else { return false }
@@ -130,7 +133,10 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                 else { book.numbers.insert(id, number_in_book(format)) }
             },
             "si" => { text = ""; shared = true },
-            "row" => row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) },
+            "row" => {
+                if row.nr == std.u64.MAX { return false }
+                row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) }
+            },
             "c" => {
                 inside = true
                 text = ""
@@ -151,6 +157,7 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                 let value = book.value(what, style, text) ?? return false
                 book.cells += column + 1 - row.cells.len()
                 book.letters += value.len()
+                if book.preview && (book.cells > 150_000 || book.letters > 5_000_000 || column >= 128) { return false }
                 if book.cells > 500_000 || book.letters > 32_000_000 { return false }
                 while row.cells.len() < column { row.cells.push("") }
                 row.cells.push(value)
@@ -165,15 +172,20 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
     if !name.is_empty() && !sheet.rows.is_empty() { book.sheets.push(sheet) }
     true
 }
-pub fn workbook(bytes: [u8]) -> Option<Vec<Sheet>> {
-    let archive = (try zip.Archive.from_bytes_with(bytes, BOOK_LIMITS)).ok() ?? return .None
-    let book = Book {}
+pub fn workbook(bytes: [u8], preview: bool = false) -> Option<Vec<Sheet>> {
+    let archive = (try zip.Archive.from_bytes_with(bytes, if preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return .None
+    let book = Book { preview }
     for path in ["xl/_rels/workbook.xml.rels", "xl/workbook.xml", "xl/sharedStrings.xml", "xl/styles.xml"] {
         if archive.find(path).is_some() && !book.read_part(archive, path) { return .None }
     }
+    let read: Vec<str> = []
     for pair in book.pages.clone() {
         let path = book.paths.lookup(pair.1) ?? return .None
         if !path.starts_with("xl/worksheets/") { continue }
+        if preview {
+            if read.contains(path) { return .None }
+            read.push(path.clone())
+        }
         if !book.read_part(archive, path, pair.0) { return .None }
     }
     if book.sheets.is_empty() { .None } else { .Some(book.sheets) }

@@ -1,0 +1,38 @@
+namespace part
+
+test "reading Word keeps headings, points, rows and local images, and ignores instructions and remote pictures" {
+    let a = zip.Archive.new()
+    a.put("word/document.xml", std.bytes.of_str(r#"<w:document><w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>At sea</w:t></w:r></w:p>
+        <w:p><w:numPr/><w:t>One &amp; two</w:t><w:instrText>do something</w:instrText></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:t>Boat</w:t></w:p></w:tc><w:tc><w:p><w:t>Ship</w:t></w:p></w:tc></w:tr></w:tbl>
+        <a:blip r:link="outside"/><a:blip r:embed="outside"/><a:blip r:embed="photo"/>
+        </w:body></w:document>"#), .Deflated)?
+    a.put("word/_rels/document.xml.rels", std.bytes.of_str(r#"<Relationships>
+        <Relationship Id="outside" Target="https://elsewhere.test/spy.png" TargetMode="External"/>
+        <Relationship Id="photo" Target="media/inside.png"/>
+        </Relationships>"#), .Deflated)?
+    let picture: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1]
+    a.put("word/media/inside.png", picture, .Deflated)?
+    let got = document(a.to_bytes()) ?? []
+    assert got.len() == 4 && got[0].heading && got[0].text == "At sea"
+    assert got[1].point && got[1].text == "One & two"
+    assert got[2].cells == ["Boat", "Ship"] && got[3].picture.starts_with("data:image/png;base64,")
+    assert !std.json.encode(got).contains("elsewhere.test")
+}
+
+test "an entry declaring gigabytes and a broken document are refused before drawing" {
+    let a = zip.Archive.new()
+    a.put("word/document.xml", b"<document><p><t>Hello</t></p></document>", .Deflated)?
+    let bytes = a.to_bytes()
+    assert document(bytes).is_some()
+    // Set the inflated length to two gigabytes in both ZIP headers.
+    for i in 0..bytes.len() - 28 {
+        if bytes[i] == 80 && bytes[i + 1] == 75 {
+            if bytes[i + 2] == 3 && bytes[i + 3] == 4 { bytes[i + 25] = 128 }
+            if bytes[i + 2] == 1 && bytes[i + 3] == 2 { bytes[i + 27] = 128 }
+        }
+    }
+    assert document(bytes).is_none() && workbook(bytes, true).is_none()
+    assert document(b"PK").is_none()
+}

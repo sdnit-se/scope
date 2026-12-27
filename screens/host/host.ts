@@ -10,7 +10,7 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -214,6 +214,32 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 }
 
 let disconnected = false
+// A bounded read from the same file store as a picture. Never follow a redirect.
+let reading: AbortController | undefined
+const readFile = async (path: string) => {
+  reading?.abort()
+  const controller = reading = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15000)
+  try {
+    const response = await fetch(path, { redirect: 'error', signal: controller.signal })
+    const limit = 8_000_000
+    if (!response.ok || !response.body || Number(response.headers.get('Content-Length')) > limit) throw Error()
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      size += part.value.length
+      if (size > limit) throw Error()
+      chunks.push(part.value)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
+    return bytes
+  } finally { clearTimeout(timeout); controller.abort() }
+}
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
@@ -224,7 +250,9 @@ const errand = (one: Errand) => {
     const file = picked.get(one.key)
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
-    if (!file) queueMicrotask(failed)
+    if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
+      void readFile(one.key).then(bytes => tell({ what: 'read', text: one.key, status: 200 }, bytes), failed)
+    } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
     const link = document.createElement('a')
@@ -260,6 +288,7 @@ const errand = (one: Errand) => {
     if (one.name === 'look') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
+  else if (one.do === 'CopyLink') void navigator.clipboard.writeText(location.href)
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -379,6 +408,18 @@ const menu = (event: Event, x: number, y: number) => {
 root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event.clientY))
 // An iPhone says nothing of a finger that is held still. The menu comes when it is lifted, since a browser shuts whatever has opened under a finger that is down.
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
+// On a surface that asks for it, a horizontal swipe acts like an arrow key.
+let swipe: Touch | undefined
+root.addEventListener('touchstart', (event) => {
+  swipe = event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
+}, { passive: true })
+root.addEventListener('touchend', (event) => {
+  const start = swipe, end = event.changedTouches[0]
+  swipe = undefined
+  if (!start || !end || start.identifier !== end.identifier) return
+  const dx = end.clientX - start.clientX, dy = end.clientY - start.clientY
+  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'keys', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
+}, { passive: true })
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined

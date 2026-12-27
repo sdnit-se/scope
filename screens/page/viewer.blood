@@ -1,0 +1,145 @@
+/// An address for the file over the page that led to it. Only this file's
+/// contents are kept, independently of the records underneath.
+namespace page
+
+@derive(std.Json)
+struct FileView {
+    id: str = "", info: web.Asked<Filed> = web.Asked.none(),
+    reading: bool = false, asked: bool = false, failed: bool = false,
+    sheets: Vec<part.Sheet> = [], passages: Vec<part.Passage> = [],
+}
+
+fn FileView.asks(mut s: FileView, id: str, mut d: web.Data) {
+    if id != s.id { s = FileView { id: id.clone() } }
+    let key = scope.Id.parse(id) ?? return
+    d.find(mut s.info, scope.Find { kind: "file", fits: .Some(web.is("id", key)) })
+    let .Some(file) = s.info.by(key) else { return }
+    let name = web.or_empty(file.name)
+    let low = name.lower()
+    let book = low.ends_with(".xlsx")
+    let word = low.ends_with(".docx")
+    if !book && !word && !low.ends_with(".csv") && !low.ends_with(".tsv") { return }
+    let path = "/file/$id"
+    if !s.asked {
+        s.asked = true
+        if (file.size ?? 0.0) > 8_000_000.0 { s.failed = true; return }
+        s.reading = true
+        d.now_here.local_files.push(.Read { key: path })
+        return
+    }
+    if !s.reading || !(d.now_here.read is .Some(it) && it.key == path) { return }
+    let file_read = std.mem.take(mut d.now_here.read) ?? return
+    s.reading = false
+    s.failed = true
+    if file_read.status != 200 || file_read.bytes.len() > 8_000_000 { return }
+    if word { s.passages = part.document(file_read.bytes) ?? [] }
+    else if book { s.sheets = part.workbook(file_read.bytes, true) ?? [] }
+    else if part.text_sheet(name, file_read.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    if s.sheets.any({ page => page.rows.len() > 10_012 || page.rows.any({ r => r.cells.len() > 128 }) }) { s.sheets = [] }
+    s.failed = s.sheets.is_empty() && s.passages.is_empty()
+}
+
+const VIEW_FILE: web.Look = web.look("view-file", [.Over(.All), .Above, .Back(.Ground), .Stack(.None), .Pad(.S5, .S5), .Narrow([.Pad(.None, .None)]), .Ring(.None)])
+const FILE_TOP: web.Look = web.look("file-top", [.Row(.S3), .Keep, .Pad(.S3, .S4), .Narrow([.Pad(.S2, .S2), .Row(.None)]), .Back(.Sheet), .Edge(.Bottom, .Line)])
+const FILE_NAME: web.Look = web.look("file-name", [.Weight(.Firm), .OneLine, .Grow])
+const FILE_BODY: web.Look = web.look("file-body", [.Grow, .Stack(.None), .Holds, .Back(.Sheet), .Clips])
+const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Across(.Middle), .Along(.Middle), .Back(.Well)])
+const FILE_FIT: web.Look = web.look("file-fit", [.AtMost(.Whole), .LowAtMost(.Whole)])
+const FILE_FRAME: web.Look = web.look("file-frame", [.Grow, .Wide(.Whole)])
+const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Pad(.S6, .S5)])
+const FILE_WORDS: web.Look = web.look("file-words", [.Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
+const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
+const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Row(.None), .Across(.Stretch)])
+const FILE_CELL: web.Look = web.look("file-cell", [.Cell, .Keep, .Wide(.Column), .Pad(.None, .S4), .OneLine, .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("number", [.Wide(.Chart), .Back(.Well), .Ink(.Soft), .AtEnd])])
+const FILE_TABS: web.Look = web.look("file-tabs", [.Row(.S3), .Slides, .Keep, .Edge(.Bottom, .Line), .Pad(.S2, .S4)])
+const FILE_ROWS: web.Look = web.look("file-rows", [.Grow, .Scrolls, .Holds])
+const FILE_WORD_CELL: web.Look = web.look("file-word-cell", [.Grow, .Pad(.S3, .S3), .Edge(.All, .Line)])
+
+fn FileView.draws(s: FileView, under: str, mut v: web.View) {
+    let i = v.gallery.find_index({ it => it == s.id })
+    let back = if i is .Some(at) && at > 0 { web.go(part.address_of("file", v.gallery[at - 1])) } else { web.nothing() }
+    let next = if i is .Some(at) && at + 1 < v.gallery.len() { web.go(part.address_of("file", v.gallery[at + 1])) } else { web.nothing() }
+    let close = web.go(under)
+    let file = s.info.at(s.id)
+    let name = if file is .Some(f) { web.or_empty(f.name) } else { v.tongue.says(t"File") }
+    let src = "/file/${s.id}"
+    v.el("section", VIEW_FILE, [.Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
+        .Keys("Escape", close.clone()), .Keys("ArrowLeft", back.clone()), .Keys("ArrowRight", next.clone())]) { v =>
+        v.el("div", FILE_TOP, [.Attr("data-swipe", "")]) { v =>
+            v.el("h2", FILE_NAME, [.Attr("title", name.clone())]) { v => v.text(name) }
+            if i.is_some() && v.gallery.len() > 1 {
+                part.button(mut v, t"Previous file", back, sign: .Left, alone: true, kind: .Bare, off: back.is_nothing())
+                part.button(mut v, t"Next file", next, sign: .Right, alone: true, kind: .Bare, off: next.is_nothing())
+            }
+            if file.is_some() {
+                v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Down) }
+                part.menu(mut v, "file menu", t"More for $name", [
+                    part.Item { words: t"Copy file name", act: web.copies(name), sign: .Files },
+                    part.Item { words: t"Copy link", act: web.Act { steps: [.CopyLink] }, sign: .Link },
+                ])
+            }
+            part.button(mut v, t"Close", close, sign: .Close, alone: true, kind: .Bare)
+        }
+        v.el("div", FILE_BODY, [.Key(s.id.clone()), if s.sheets.is_empty() { .Attr("data-swipe", "") } else { .None }]) { v =>
+            let .Some(one) = file else { part.stands(mut v, s.info.state(), 0, t"This record is no longer available."); return }
+            if s.reading { part.waits(mut v); return }
+            if s.failed { part.empty(mut v, t"This file is too large or could not be read. Download it to open it."); return }
+            if !s.sheets.is_empty() { s.table(mut v); return }
+            if !s.passages.is_empty() { s.document(mut v); return }
+            let holds = web.or_empty(one.type)
+            if holds is "application/pdf" | "text/plain" {
+                v.leaf("iframe", FILE_FRAME, [.Attr("src", src), .Attr("title", name.clone())])
+                return
+            }
+            v.el("div", FILE_CENTER, []) { v =>
+                if is_drawn(holds) { v.leaf("img", FILE_FIT, [.Attr("src", src), .Called(name)]) }
+                else if holds is "video/mp4" | "video/webm" { v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
+                else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" { v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
+                else {
+                    part.sign(mut v, .Files)
+                    v.text(what_and_how_large(v.tongue, one))
+                    v.say(t"Download this file to open it.")
+                    v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v => v.say(t"Download") }
+                }
+            }
+        }
+    }
+}
+
+fn FileView.table(s: FileView, mut v: web.View) {
+    let page = v.own("sheet ${s.id}", 0u64)
+    let which = if page.now < s.sheets.len() { page.now } else { 0 }
+    if s.sheets.len() > 1 { v.el("div", FILE_TABS, []) { v =>
+        for i in 0..s.sheets.len() {
+            part.button(mut v, t"${s.sheets[i].name}", page.set(i), kind: .Bare, on: which == i)
+        }
+    } }
+    let sheet = s.sheets[which]
+    v.el("div", FILE_ROWS, [.Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
+        v.many(sheet.rows.len(), .None) { v, i =>
+            let row = sheet.rows[i]
+            v.el("div", FILE_LINE, [.Role("row"), .At(i, "$i")]) { v =>
+                v.el("div", FILE_CELL, [.Role("rowheader"), .Is("number")]) { v => v.text("${row.nr}") }
+                for value in row.cells {
+                    v.el("div", FILE_CELL, [.Role("cell"), .Attr("title", value.clone())]) { v => v.text(value) }
+                }
+            }
+        }
+    }
+}
+
+fn FileView.document(s: FileView, mut v: web.View) {
+    v.el("div", FILE_READ, []) { v =>
+        v.el("article", FILE_WORDS, []) { v => for line in s.passages {
+            if !line.picture.is_empty() { v.leaf("img", FILE_FIT, [.Attr("src", line.picture.clone()), .Attr("alt", "")]) }
+            else if !line.cells.is_empty() {
+                v.el("div", FILE_TOP, [.Role("row")]) { v => for cell in line.cells {
+                    v.el("div", FILE_WORD_CELL, [.Role("cell")]) { v => v.text(cell) }
+                } }
+            } else if line.heading { v.el("h3", FILE_SECTION, []) { v => v.text(line.text) } }
+            else if line.point { v.el("ul", WORD_POINTS, []) { v => v.el("li", web.PLAIN, []) { v => v.text(line.text) } } }
+            else { v.el("p", web.PLAIN, []) { v => v.text(line.text) } }
+        } }
+    }
+}
+const WORD_POINTS: web.Look = web.look("word-points", [.Points])

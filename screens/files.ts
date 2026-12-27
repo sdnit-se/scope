@@ -1,0 +1,92 @@
+#!/usr/bin/env bun
+// Only the stand's file store. No document is allowed to phone home.
+import assert from 'node:assert/strict'
+import { at, colleague, ends_by, starts, engine } from './stage.ts'
+
+assert(process.env.SCREENS_TRIAL === '1' && process.env.CONTROL?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
+const clock = ends_by(165)
+const browser = await starts()
+try {
+  const seed = await colleague(browser)
+  const act = async (name: string, input: object) => {
+    const answer = await seed.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } })
+    assert(answer.ok(), await answer.text())
+    return (await answer.json()).answers[0]
+  }
+  const company = crypto.randomUUID()
+  await act('change', { changes: [{ kind: 'company', id: company, make: true, set: { name: 'Sail ' + engine } }] })
+  const put = async (name: string, bytes: Buffer) => {
+    const id = crypto.randomUUID()
+    await act('change', { changes: [{ kind: 'file', id, make: true, set: { name } }] })
+    const part = 1048576
+    for (let i = 0; i * part < bytes.length; i++) {
+      const result = await seed.request.post(at + '/file/' + id + '/' + i, { data: bytes.subarray(i * part, (i + 1) * part) })
+      assert(result.ok(), await result.text())
+    }
+    await act('file.done', { id, on: company, size: bytes.length, picture: false })
+    return id
+  }
+  const csv = await put('Cargo.csv', Buffer.from('Port,Count\n' + Array.from({ length: 2000 }, (_, i) => 'Boat ' + i + ',' + i).join('\n')))
+  const large = await put('Tall.csv', Buffer.from('One\n'.repeat(1_000_000)))
+  const word = await put('Report.docx', await Bun.file('screens/samples/view.docx').bytes().then(data => Buffer.from(data)))
+  const book = await put('Offers.xlsx', await Bun.file('screens/samples/view.xlsx').bytes().then(data => Buffer.from(data)))
+  await seed.close()
+  for (const width of [390, 950, 1440]) {
+    const context = await colleague(browser, { width })
+    const page = await context.newPage()
+    page.setDefaultTimeout(12500)
+    const calls: string[] = []
+    const errors: string[] = []
+    page.on('pageerror', err => errors.push(String(err)))
+    await page.route('https://elsewhere.test/**', route => { calls.push(route.request().url()); return route.abort() })
+    const dialog = page.getByRole('dialog')
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+    await page.goto(at + '/customers/' + company + '?full=yes')
+    const card = page.getByRole('link', { name: /Cargo\.csv/ }).first()
+    await card.waitFor()
+    const before = page.url()
+    await card.click()
+    await dialog.getByText('Boat 0', { exact: true }).waitFor()
+    assert(page.url().includes('/files/' + csv))
+    assert(await dialog.getByRole('row').count() < 150)
+    await dialog.getByRole('table').evaluate(el => { el.scrollTop = el.scrollHeight })
+    await dialog.getByText('Boat 1999', { exact: true }).waitFor()
+    const direction = await button('Next file').isEnabled() ? 'Next' : 'Previous'
+    if (width === 1440) await page.keyboard.press(direction === 'Next' ? 'ArrowRight' : 'ArrowLeft')
+    else {
+      await dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
+        for (const start of [true, false]) {
+          const point = { identifier: 1, clientX: start === forward ? 260 : 100, clientY: 40 }
+          const e = new Event(start ? 'touchstart' : 'touchend', { bubbles: true })
+          Object.assign(e, { touches: start ? [point] : [], changedTouches: [point] })
+          el.dispatchEvent(e)
+        }
+      }, direction === 'Next')
+    }
+    await page.waitForURL(url => !url.href.includes(csv))
+    await page.goBack()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(page.url(), before)
+    await page.getByRole('link', { name: /Report\.docx/ }).first().click()
+    await dialog.getByRole('heading', { name: 'At sea' }).waitFor()
+    assert(page.url().includes(word) && !calls.length)
+    await dialog.getByText('Two ships').waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByRole('link', { name: /Offers\.xlsx/ }).first().click()
+    await dialog.getByText('Oslo', { exact: true }).waitFor()
+    await button('Second').click()
+    await dialog.getByText('Kiruna', { exact: true }).waitFor()
+    assert(page.url().includes(book))
+    await button('Close').click()
+    await page.getByRole('link', { name: /Tall\.csv/ }).first().click()
+    await dialog.getByText(/too large/).waitFor()
+    assert(page.url().includes(large))
+    await button('Close').click()
+    assert.equal(page.url(), before)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(calls, [])
+    console.log(engine, width, 'returned to the company after CSV, Word, Excel and one million rows')
+    await context.close()
+  }
+} finally { await browser.close(); clearTimeout(clock) }
