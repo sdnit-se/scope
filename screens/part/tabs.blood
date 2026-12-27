@@ -16,8 +16,8 @@ pub const TAB: web.Look = web.look("tab", [
 /// and is no part of it. With `room`, in pixels, those that do not fit whole are behind a press that says how many they are.
 pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = false, room: i64 = 0) {
     if room > 0 {
-        // A letter is taken for eight pixels, which is more than most take, and a small one for seven. The one that is open is always there.
-        let (around, letter): (i64, i64) = if quiet { (12, 7) } else { (16, 8) }
+        // A letter is taken for eight pixels, which is more than most take, and a small one for the six that it takes. The one that is open is always there.
+        let (around, letter): (i64, i64) = if quiet { (12, 6) } else { (16, 8) }
         let wide = [around + letter * v.tongue.says(one.words).len().to_i64() + (if one.count is .Some(n) { 6 + 8 * "$n".len().to_i64() } else { 0 }) for one in all]
         if wide.fold(4i64, { sum, one => sum + one }) > room {
             let left = room - 4 - 64
@@ -31,7 +31,12 @@ pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = fals
             let n = rest.len()
             v.el("div", FITTED, []) { v =>
                 tabs(mut v, label, fit, quiet)
-                actions(mut v, "tabs", [Item { words: t"+$n", act: web.nothing(), sign: .Down, body: .Lines, lines: rest }])
+                v.el("div", AROUND, []) { v =>
+                    let what = "more of ${label.key}"
+                    let open = v.open == what
+                    button(mut v, t"+$n", if open { web.shuts() } else { web.opens(what) }, kind: if quiet { .Bare } else { .Edged }, sign: .Down, opens: .Some(open))
+                    if open { popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, rest, web.shuts()) } }
+                }
             }
             return
         }
