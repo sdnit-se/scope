@@ -231,7 +231,7 @@ const conversations = async () => {
   const mine = await colleague(browser, { width: 390, as: 'admin' }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
-  const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const thread = { id, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
   let loseAnswer = false
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
@@ -240,7 +240,7 @@ const conversations = async () => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
     if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
       const call = route.request().postDataJSON()
-      if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? written : {}], seen: 'reviewed', at: thread.latest } })
+      if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? { ...written, text: call.steps[0].with.text } : {}], seen: 'reviewed', at: thread.latest } })
       tried.push(route.request().postData()!)
       if (loseAnswer) {
         if (call.until !== '1970-01-01T00:00:00Z') return route.abort()
@@ -305,12 +305,24 @@ const conversations = async () => {
   await tells(page, 'a reply', async () => {
     await page.goto(at + '/today?tray=team')
     await button('Kim, A quote').press('Enter')
-    await page.getByRole('textbox', { name: 'Write a reply' }).fill('Yes')
-    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Send' && !b.hasAttribute('aria-disabled')))
+    const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    await draft.fill('Yes')
     const before = tried.length
-    await button('Send').dblclick()
+    await draft.evaluate((node) => {
+      // Android commits the word between the tap and the click.
+      const field = node as HTMLTextAreaElement
+      const send = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Send')!
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      field.value = 'Yes tomorrow'
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+      send.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+      send.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }))
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'tomorrow' }))
+      send.click()
+      send.click()
+    })
     await page.getByText('Only trying it.').first().waitFor()
-    is('a double click sends the reviewed reply once', tried.length === before + 1)
+    is('two presses include the word committed on the tap and send it once', tried.length === before + 1 && JSON.parse(tried[before]!).steps[0].with.text === 'Yes tomorrow')
   })
   await tells(page, 'a private draft and an interrupted send', async () => {
     const draft = page.getByRole('textbox', { name: 'Write a reply' })

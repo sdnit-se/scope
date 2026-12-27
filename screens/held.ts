@@ -40,8 +40,18 @@ try {
     let stop = way === 'Reload' || way === 'Withdraw', stopped = '', checked = false
     const letters = async () => (await page.request.get(control + '/letters')).json() as Promise<{ raw: string; to: string[] }[]>
     const before = (await letters()).length
+    const seen = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    let delay = newer, attempts = 0
     await page.route('**/do', async (route) => {
       const { id: call, steps, preview, until } = route.request().postDataJSON()
+      if (delay && preview && steps[0]?.do === 'reply.write') {
+        delay = false
+        const ready = await route.fetch()
+        seen.resolve()
+        await release.promise
+        return route.fulfill({ response: ready })
+      }
+      if (steps[0]?.do === 'reply.write' && !preview) attempts++
       if (steps[0]?.do === 'reply.write' && !preview && stop) {
         if (until !== '1970-01-01T00:00:00Z') {
           stopped = call
@@ -71,11 +81,18 @@ try {
       if (newer) {
         await page.getByRole('button', { name: 'Reply all', exact: true }).click()
         await page.getByRole('textbox', { name: 'Write a reply' }).fill(body)
+        await page.getByRole('button', { name: 'Send', exact: true }).click()
+        await page.getByRole('button', { name: 'Sending…' }).waitFor()
+        await seen.promise
         const second = raw.replace('Bo <' + bo + '>', 'Eva <' + eva + '>')
           .replace('Message-ID: ', 'Message-ID: <' + crypto.randomUUID() + '@kund.example.test>\r\nIn-Reply-To: ')
           .replace('Weekend?', 'Are we still on for Sunday?').replace('10:00:00', '10:30:00')
         assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['ch_0123456789ab@in.example.test'] } })).ok())
         await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
+        release.resolve()
+        await page.getByText(eva, { exact: false }).last().waitFor()
+        await page.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+        assert.equal(attempts, 0)
       } else if (!mine) {
         await again.click()
         const text = page.getByRole('textbox', { name: 'Write a reply' })
@@ -112,7 +129,7 @@ try {
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
       assert(from?.includes(sender) && !from.includes(senders[0].address))
       assert(letter.to.includes(bo) && letter.to.includes(kim))
-    } catch (e) { console.log((await page.innerText('body')).slice(-700)); throw e }
+    } catch (e) { release.resolve(); console.log((await page.innerText('body')).slice(-700)); throw e }
     await page.unrouteAll({ behavior: 'wait' })
     if (way === 'Team') {
       await page.goto(at + '/today/thread%3A' + thread + '?tray=archive')

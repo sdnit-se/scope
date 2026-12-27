@@ -7,7 +7,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
     let later = field("until", "Set aside until", "time")
     let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
-    let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
+    let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
     let message = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"quoted\":\"Older words\"}"
     let replies = if state != "unsure" { "[]" } else { "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"state\":\"unsure\",\"body\":\"Our answer\",\"made_at\":\"2026-12-27T10:00:00Z\"}]" }
@@ -23,6 +23,48 @@ fn looked_at(mut p: web.Trial, answer: str) -> str fails { std.json.Bad } {
     let .Some(id) = call.id else { return "" }
     p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$answer],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}")
     "$id"
+}
+
+const QUICK_REPLY: str = r#"{"reply":"00000000-0000-4000-8000-00000000000b","from":{"name":"Sara","address":"seller@example.test"},"to":{"name":"Kim","address":"kim@example.test"},"also":[],"answers_go_to":"","subject":"Re: A quote","text":"Yes","html":"","files":[]}"#
+
+fn quick_answer() -> web.Trial needs { std.test.Asserts } {
+    let p = team_trial()
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.types("Write a reply", "Yes")
+    p
+}
+
+test "Send before the pause or during a slow preview sends once when the exact answer comes" {
+    for slow in [false, true] {
+        let p = quick_answer()
+        if slow { p.waits(450); p.press("Send") }
+        else { p.hits_in("Write a reply", "Mod+Enter"); p.hits_in("Write a reply", "Mod+Enter") }
+        assert p.shows("Sending…") && p.sent.filter({ q => q.contains("reply.write") }).len() == 1
+        p.waits(3500)
+        assert !p.sent.any({ q => q.contains("\"expect\":") })
+        let id = looked_at(mut p, QUICK_REPLY)?
+        let writes = p.sent.filter({ q => q.contains("\"expect\":") })
+        assert writes.len() == 1 && writes[0].contains(id) && writes[0].contains("\"text\":\"Yes\"")
+    }
+}
+
+test "a warning, expired press, lost line or leaving the page cannot send a late preview" {
+    for why in ["changed", "timeout", "down", "gone", "leave"] {
+        let p = quick_answer()
+        p.press("Send")
+        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let .Some(id) = call.id else { assert false; return }
+        if why == "timeout" { p.waits(10000) }
+        if why == "down" || why == "gone" { p.happens(web.Happened { what: why.clone() }) }
+        if why == "leave" { p.hits("j"); p.settles(); p.hits("k"); p.settles() }
+        let answer = if why == "changed" { QUICK_REPLY.replace("kim@", "bo@") } else { QUICK_REPLY.clone() }
+        p.happens(web.Happened { what: "came", text: "preview:$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$answer],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}")
+        assert !p.sent.any({ q => q.contains("\"expect\":") }) && p.holds("Write a reply") == "Yes"
+        if why == "changed" { assert p.shows("bo@example.test") }
+        if why is "timeout" | "down" { assert p.shows("Not sent. Your draft is still here.") }
+    }
 }
 
 test "Team keeps each draft on its conversation and sends only the reviewed reply" {
