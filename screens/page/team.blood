@@ -666,7 +666,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if !opened.now.is_empty() && opened.now != key { v.becomes(opened, "") }
     let open = required && opened.now == key && letter.is_some()
     let send = if required && filled && v.may_send() {
-        if open { if moved { web.nothing() } else { checked.clone() } }
+        if open { web.nothing() }
         else {
             // This press can only open the review, even if its answer is instant.
             let show = if letter.is_some() { opened.set(key.clone()).and(web.focus("write")) } else { web.nothing() }
@@ -723,8 +723,10 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         }
         if !v.may_send() { part.empty(mut v, web.not_open()) }
     }
-    if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, send) }
-    else { reply_field(mut v, draft, send) }
+    // Where somebody has something to see first, the keys of the field open it and never send, however quickly they are pressed again.
+    let by_key = if changed && !pending && (open || !required) && v.may_send() { web.tells(t"Read the review, then press Send.".key) } else { send.clone() }
+    if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, by_key) }
+    else { reply_field(mut v, draft, by_key) }
     if letter is .Some(it) {
         return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: required, open }
     } else if matching && (review.ready() || !review.sorry.is_empty()) {

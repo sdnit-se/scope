@@ -113,7 +113,7 @@ test "Team keeps each draft on its conversation and sends only the reviewed repl
     p.types("Write a reply", "Yes, on Sunday")
     assert !p.has("send checked reply")
     p.waits(450)
-    let id = looked_at(mut p, preview.replace("Yes,", "Yes, on Sunday,"))?
+    let id = looked_at(mut p, preview.replace("Yes, signed by Sara", "Yes, on Sunday\\n\\nSara"))?
     p.hits_in("Write a reply", "Mod+Enter")
     let confirmed = p.sent.filter({ call => call.contains("\"expect\":") })
     assert confirmed.len() == 1
@@ -793,7 +793,8 @@ test "a held answer with only some copies requires review and Reply all selects 
     p.press("Send again")
     p.press("Send")
     let _ = looked_at(mut p, QUICK_REPLY.replace("\"also\":[]", "\"also\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}]"))?
-    assert p.shows("Copies to") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.shows("Copies to") && p.shows("Read the review, then press Send.") && !p.sent.any({ q => q.contains("\"expect\":") })
     p.press("Reply all")
     p.waits(450)
     let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
@@ -811,6 +812,9 @@ test "a follow-up asks for review from the first letter and keeps the field for 
     assert p.holds("Write a reply") == "Y" && p.has_attr("readonly", "readonly")
     let _ = looked_at(mut p, QUICK_REPLY.replace("Yes", "Y"))?
     assert p.has("send checked reply") && !p.sent.any({ q => q.contains("\"expect\":") })
+    // The same keys once more, before anybody has read it.
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.shows("Read the review, then press Send.") && p.holds("Write a reply") == "Y" && !p.sent.any({ q => q.contains("\"expect\":") })
     p.types("Write a reply", "Yes")
     assert !p.has("send checked reply") && p.shows("Review reply")
 }
