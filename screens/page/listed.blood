@@ -10,8 +10,9 @@ pub enum ListSaid {
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
 /// The day so many after one that stands as JSON.
 fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
-fn is_on(one: scope.Where, field: str) -> bool {
-    one.field == .Some(field.clone()) && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() && one.differs.is_none()
+fn is_on(one: scope.Where, field: str) -> bool { if one.field is .Some(it) { it == field } else { false } }
+fn editable_on(one: scope.Where, field: str) -> bool {
+    is_on(one, field) && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() && one.differs.is_none()
 }
 /// Said with what is typed or picked for `value`.
 fn only(index: u64, field: str, how: str) -> web.Act { web.say(ListSaid.Only { index: .Some(index), field: field.clone(), how: how.clone(), value: .Str { value: web.TYPED } }) }
@@ -23,9 +24,9 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             let (tests, given) = (tests_of(at), std.json.encode(value))
             let f: Option<scope.Field> = if d.kind(lay.kind) is .Some(k) { named_in(k.fields, field) } else { .None }
             let which = if index is .Some(i) {
-                if i > tests.len() || i < tests.len() && !is_on(tests[i], field) { return }
+                if i > tests.len() || i < tests.len() && !editable_on(tests[i], field) { return }
                 index.clone()
-            } else { tests.find_index({ one => is_on(one, field) }) }
+            } else { tests.find_index({ one => editable_on(one, field) }) }
             // Nobody is an answer too. Any other that is empty asks for nothing.
             let nobody = given == "null" && f is .Some(it) && it.holds is .Link
             if !nobody && given is "null" | "[]" | "\"\"" {
@@ -50,7 +51,7 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             at.only = kept_as([tests[i].clone() for i in 0..tests.len() if i != index])
         },
         .Unonly(field) => {
-            at.only = kept_as([one.clone() for one in tests_of(at) if !is_on(one, field)])
+            at.only = kept_as([one.clone() for one in tests_of(at) if !editable_on(one, field)])
         },
         .Pick(id) => {
             if s.picked.contains(id) { s.picked.retain({ one => one != id }) } else { s.picked.push(id.clone()) }
@@ -301,7 +302,7 @@ fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part
 fn owners(mut v: web.View, s: List, at: ListAt, many: u64) {
     v.el("div", OWNERS, [.Role("group"), .Label(t"Owner")]) { v => for i in 0..many {
         let who = s.owners[i].clone()
-        let on = tests_of(at).any({ one => is_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
+        let on = tests_of(at).any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
         v.el("button", OWNER, [.Key("${who.id}"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Called(web.or_empty(who.name)), .Attr("title", web.or_empty(who.name)), .Press(if on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "${who.id}" } }) })]) { v => part.face(mut v, "member", who) }
     } }
 }
@@ -331,7 +332,7 @@ fn groups_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Ite
 /// What a list can be filtered by. Each opens what it can be.
 fn tests_offered(v: web.View, at: ListAt, k: scope.Kind) -> Vec<part.Item> {
     let _ = v
-    [part.Item { words: web.Words { key: f.words.clone() }, act: web.opens("only ${f.name}"), marks: .None, on: tests_of(at).any({ one => is_on(one, f.name) }) } for f in k.fields if !(f.holds is .Data | .Id | .Secret | .Links | .Any)]
+    [part.Item { words: web.Words { key: f.words.clone() }, act: web.opens("only ${f.name}"), marks: .None, on: tests_of(at).any({ one => editable_on(one, f.name) }) } for f in k.fields if !(f.holds is .Data | .Id | .Secret | .Links | .Any)]
 }
 
 const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S3), .Keep])
@@ -370,7 +371,7 @@ fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<
 fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
     let tests = tests_of(at)
     let new: str = if v.open.starts_with("only ") { v.open[5..].clone() } else { "" }
-    if !new.is_empty() && !tests.any({ one => is_on(one, new) }) { tests.push(scope.Where { field: .Some(new.clone()) }) }
+    if !new.is_empty() && !tests.any({ one => editable_on(one, new) }) { tests.push(scope.Where { field: .Some(new.clone()) }) }
     if tests.is_empty() { return }
     v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for i in 0..tests.len() {
         let asked = tests[i]
@@ -378,10 +379,10 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
         let field = part.path(v, k.name, name)
         let dates = field is .Some(it) && it.holds is .Date | .Time
         let shown: Option<scope.Where> = if dates { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
-        if field.is_none() || shown.is_none() || !is_on(asked, name) {
+        if field.is_none() || shown.is_none() || !editable_on(asked, name) {
             v.el("div", part.CHIP, [.Key("other $i")]) { v =>
                 part.button(mut v, t"More conditions", web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
-                if new == name && !new.is_empty() && field is .Some(f) && is_on(asked, name) && shown.is_none() {
+                if new == name && !new.is_empty() && field is .Some(f) && editable_on(asked, name) && shown.is_none() {
                     tested(mut v, f, asked, i, name)
                 }
             }
@@ -390,7 +391,7 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
         let .Some(f) = field else { continue }
         let .Some(now) = shown else { continue }
         let label = if dates { calendar_label(v, f, asked) ?? said_test(v, s, f, now) } else { said_test(v, s, f, now) }
-        let what = if tests.find_index({ one => is_on(one, name) }) == .Some(i) { "only $name" } else { "test $i $name" }
+        let what = if tests.find_index({ one => editable_on(one, name) }) == .Some(i) { "only $name" } else { "test $i $name" }
         v.el("div", part.CHIP, [.Key(what.clone())]) { v =>
             let open = v.open == what
             part.button(mut v, label, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
