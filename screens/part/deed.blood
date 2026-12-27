@@ -38,7 +38,7 @@ pub fn deeds() -> Vec<Deed> {
     [
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
-            if on.many() || k.name is "note" | "task" | "file" | "message" | "reply" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
+            if on.many() || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(if on.writes.is_empty() { on.opens } else { on.writes }).and(web.focus("write")) }) }
         } },
         Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
@@ -51,6 +51,11 @@ pub fn deeds() -> Vec<Deed> {
             if on.many() || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
             .None
+        } },
+        Deed { name: "runs_on", words: t"Runs on", says: t"Says that an assignment has no last day.", sign: .Time, key: "R", undo: .Back, how: { k, on =>
+            if k.name != "assignment" || !k.may.contains("change") || !k.fields.any({ f => f.name == "runs_on" && f.sets }) { return .None }
+            let runs = !on.many() && on.r.field("runs_on") == "true"
+            .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "list", words: t"Open the list", says: t"Shows what is in it.", sign: .List, quick: true, how: { k, on =>
@@ -85,7 +90,11 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str } }
+pub enum Do {
+    Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str },
+    /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
+    Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
+}
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
@@ -96,6 +105,12 @@ pub fn does(what: str, mut d: web.Data) {
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
+        },
+        .Ends { ids, day, runs_on, quiet } => {
+            let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("assignment", id, [web.put("until", until), web.put("runs_on", runs)])) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if quiet { t"" } else { t"$n [record|records] changed." }) }
         },
         .Plan { id, name, day } => {
             let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
@@ -124,12 +139,22 @@ pub fn sign_of(kind: str) -> Sign {
     match kind { "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
 }
 
-/// What somebody has opened is what they look for first, so this browser remembers the last ones. It is said within the part that shows the record, once it is known what that is called.
-pub fn was_opened(mut v: web.View, to: web.Link) {
+/// What a colleague has opened in this browser, the last one first. Only which it was is kept, and never what it is called: that is asked of the server each time, so what has been erased or closed
+/// to them since has no name here.
+@derive(std.Json, Eq)
+pub struct Lately { pub kind: str, pub id: scope.Id }
+pub fn lately(mut v: web.View) -> Vec<Lately> {
+    // Until 27 December 2026 the names lay here too, for whoever sat at this computer.
+    if !v.kept<Vec<web.Link>>("lately", []).now.is_empty() { v.keeps<Vec<web.Link>>("lately", []) }
+    if v.me.member is .Some(me) { v.kept<Vec<Lately>>("lately $me", []).now } else { [] }
+}
+/// It is said within the part that shows the record, once that is there.
+pub fn was_opened(mut v: web.View, kind: str, id: scope.Id) {
+    let .Some(me) = v.me.member else { return }
     if !v.is_new("was opened") { return }
-    let was = v.kept<Vec<web.Link>>("lately", []).now
-    if !was.is_empty() && was[0] == to { return }
-    let all: Vec<web.Link> = [to.clone()]
-    for one in was { if one.id != to.id && all.len() < 20 { all.push(one.clone()) } }
-    v.keeps("lately", all)
+    let was = lately(mut v)
+    if !was.is_empty() && was[0].id == id { return }
+    let all: Vec<Lately> = [Lately { kind: kind.clone(), id }]
+    for one in was { if one.id != id && all.len() < 20 { all.push(one.clone()) } }
+    v.keeps("lately $me", all)
 }

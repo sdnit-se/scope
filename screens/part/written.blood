@@ -1,31 +1,21 @@
 /// What somebody has written, as one reads it: its headings, points, links and marks, and none of the signs that it is kept with.
 namespace part
 
-const TEXT: web.Look = web.look("text", [.Stack(.S4), .Shrink])
-const TEXT_LINE: web.Look = web.look("text-line", [.Lines, .Shrink, .Is("head", [.Weight(.Strong)]), .Is("code", [.Back(.Well), .Pad(.S3, .S4), .Round(.Small)])])
-const POINTS: web.Look = web.look("points", [.Points, .PadSide(.Left, .S6)])
-/// Something to do in a text: whether it is done, and the words beside that.
-const TASK: web.Look = web.look("text-task", [.Row(.S4), .Across(.Start)])
-const TASK_BOX: web.Look = web.look("text-task-box", [.Row(.None), .Centered, .Square(.SignPlace), .Keep, .Round(.Small), .Edge(.All, .EdgeSeen)])
-const TASK_TEXT: web.Look = web.look("text-task-text", [.Stack(.S4), .Grow, .Shrink])
-const QUOTE: web.Look = web.look("quote", [.Stack(.S4), .Apart(.All, .None), .PadSide(.Left, .S5), .Edge(.Left, .Edge), .Ink(.Soft)])
-const SEAM: web.Look = web.look("seam", [.Edge(.Top, .Line)])
-const TEXT_CELL: web.Look = web.look("text-cell", [.Pad(.S2, .S3), .Edge(.Bottom, .Line)])
-const LINK: web.Look = web.look("link", [.Linked])
-
 /// What it is called, and the lines below that. Of a long one these are the first, until somebody wants all of it.
 pub struct Text { pub title: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
 
 /// Reads a text as the server keeps it. What it is called is often its first line, and is not said twice.
-pub fn read_text(title: str, body: str, whole: bool = false) -> Text {
-    let some = if whole || body.len() <= 1_200 { body.clone() } else { body[..body.floor_char_boundary(1_200)].clone() }
-    if some.len() < body.len() && (try some.rfind("\n")).ok() is .Some(at) && at > 600 { some = some[..at].clone() }
-    let t = Text { title: plain(title), is_cut: some.len() < body.len() }
+pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
+    // Of a long one only as much is read as is shown. A document cannot be cut, and few notes have one.
+    let some = if whole || k.body.len() <= 1_200 || !k.blocks.is_empty() { k.body.clone() } else { k.body[..k.body.floor_char_boundary(1_200)].clone() }
+    if some.len() < k.body.len() && prose.last_of(some, "\n") is .Some(at) && at > 600 { some = some[..at].clone() }
+    let t = Text { title: plain(title), is_cut: some.len() < k.body.len() }
     let rows: u64 = 0
-    for one in prose.lines_of(some) {
+    for one in prose.read(prose.Kept { body: some, blocks: k.blocks.clone() }).lines {
         let line = one.clone()
         if prose.has_letters(line.is) {
-            line.runs = tidy(line.runs)
+            // The words alone have their addresses as links already.
+            line.runs = tidy(if k.blocks.is_empty() || line.is == "codeBlock" { line.runs.clone() } else { prose.linked(line.runs) })
             // A cell and a point are there also when nothing stands in them.
             if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) { continue }
         }
@@ -39,8 +29,8 @@ pub fn read_text(title: str, body: str, whole: bool = false) -> Text {
     // The server cuts a long first line for a name, and here it has room.
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     if !first.is_empty() && (first == t.title || !short.is_empty() && first.starts_with(short)) {
-        t.title = first.clone()
-        without_first(mut t.lines)
+        // A name is letters alone, so a line with a link, somebody named or a mark says it itself. So does a point, or its list would begin with the next one.
+        if t.lines[0].within.is_empty() && t.lines[0].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) { t.title = first.clone(); without_first(mut t.lines) } else { t.title = "" }
     }
     t
 }
@@ -86,54 +76,9 @@ fn without_first(mut lines: Vec<prose.Line>) {
     if lines[0].runs.is_empty() { let _ = lines.try_remove(0) }
 }
 
-pub fn written_text(mut v: web.View, lines: Vec<prose.Line>) {
-    if !lines.is_empty() { v.el("div", TEXT, []) { v => puts_lines(mut v, lines, 0, lines.len(), 0) } }
-}
-/// From this line to that, all of which stand so far in.
-fn puts_lines(mut v: web.View, lines: Vec<prose.Line>, from: u64, to: u64, depth: u64) {
-    let i = from
-    while i < to {
-        let (at, end) = (i, prose.block_end(lines, i, depth))
-        i = end
-        if lines[at].within.len() <= depth { puts_line(mut v, lines[at]); continue }
-        let around = lines[at].within[depth].clone()
-        let look: web.Look = match around.is { "bulletList" | "orderedList" => POINTS.clone(), "blockquote" => QUOTE.clone(), "tableCell" | "tableHeader" => TEXT_CELL.clone(), "taskList" | "toggle" => TEXT.clone(), "taskItem" => TASK.clone(), _ => web.PLAIN.clone() }
-        let tag: str = match around.is { "bulletList" | "taskList" => "ul", "orderedList" => "ol", "listItem" | "taskItem" => "li", "blockquote" => "blockquote", "table" => "table", "tableRow" => "tr", "tableCell" => "td", "tableHeader" => "th", _ => "div" }
-        let into = v.goes_in(tag, look, [if around.is == "orderedList" { .Attr("start", around.has("start")) } else { .None }])
-        if around.is == "taskItem" {
-            let done = around.has("checked") == "true"
-            v.el("span", TASK_BOX, [.Role("img"), .Label(if done { t"Done" } else { t"To do" })]) { v => if done { sign(mut v, .Done) } }
-            v.el("div", TASK_TEXT, []) { v => puts_lines(mut v, lines, at, end, depth + 1) }
-        } else { puts_lines(mut v, lines, at, end, depth + 1) }
-        v.goes_out(into)
-    }
-}
-fn puts_line(mut v: web.View, l: prose.Line) {
-    match l.is {
-        "divider" => v.leaf("div", SEAM, [.Role("separator")]),
-        // Nothing is fetched from elsewhere because somebody reads a letter.
-        "image" => v.el("p", QUIET, []) { v => let alt = prose.held_text(l.set, "alt"); if alt.is_empty() { v.say(t"A picture") } else { v.say(t"A picture: $alt") } },
-        "file" => { let into = goes_to(mut v, prose.held_text(l.set, "url")); v.text(prose.held_text(l.set, "name")); v.goes_out(into) },
-        "kept" => v.el("p", TEXT_LINE, []) { v => v.text(prose.words([l.clone()])) },
-        _ => v.el(if l.is == "codeBlock" { "pre" } else { "p" }, TEXT_LINE, [.IsIf("head", l.is == "heading"), .IsIf("code", l.is == "codeBlock")]) { v => for r in l.runs { marked(mut v, r, 0) } },
-    }
-}
-/// Letters within their marks, from the outside in.
-fn marked(mut v: web.View, r: prose.Run, n: u64) {
-    if !r.thing.is_empty() { v.text(prose.held_text(prose.held(r.thing, "attrs"), "label")); return }
-    if n >= r.marks.len() { v.text(r.text); return }
-    let mark = r.marks[n].clone()
-    let into = if prose.mark_is(mark, "link") { goes_to(mut v, prose.held_text(prose.held(mark, "attrs"), "href")) } else if prose.mark_is(mark, "bold") { v.goes_in("strong", STRONG, []) } else {
-        v.goes_in(if prose.mark_is(mark, "italic") { "em" } else if prose.mark_is(mark, "strike") { "s" } else if prose.mark_is(mark, "underline") { "u" } else if prose.mark_is(mark, "code") { "code" } else { "span" }, web.PLAIN, [])
-    }
-    marked(mut v, r, n + 1)
-    v.goes_out(into)
-}
-/// Into a link to elsewhere or to a file, in a tab of its own. One that leads nowhere that is safe is only its words.
-fn goes_to(mut v: web.View, to: str) -> (u32, u64) {
-    if prose.is_safe(to) && (!to.starts_with("/") || to.starts_with("/file/")) { v.goes_in("a", LINK, [.Attr("href", to.clone()), .Attr("target", "_blank"), .Attr("rel", "noopener noreferrer")]) } else { v.goes_in("span", web.PLAIN, []) }
-}
+const READ: web.Look = web.look("text-read", [.Spaced(.S4), .Shrink])
+pub fn written_text(mut v: web.View, lines: Vec<prose.Line>) { if !lines.is_empty() { v.el("div", READ, []) { v => blocks(mut v, lines, 0, lines.len(), 0, Hand {}) } } }
 
 fn written_text_shown(mut v: web.View) {
-    written_text(mut v, read_text("", "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n- [x] Send the profiles\n- [ ] Ask what a weekend is worth to them\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```").lines)
+    written_text(mut v, read_text("", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```" }).lines)
 }
