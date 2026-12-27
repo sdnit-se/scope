@@ -130,6 +130,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `./start company -- screens/dev.ts` | the screens with the invented company. What is changed is there in two seconds, with the state as it was |
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
+| `./start company -- screens/letters.ts` | mail to many: a design, mails that are written, one that waits and six that went |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/measure.ts visits` | cold and warm visits through the server itself, after `screens/make` and with the invented seller named in `screens.for` |

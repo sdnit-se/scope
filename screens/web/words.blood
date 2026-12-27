@@ -136,7 +136,19 @@ priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
 priv const LONG_MONTHS: [str; 12] = ["January", "February", "March", "April", "May (month)", "June", "July", "August", "September", "October", "November", "December"]
 pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-pub fn Tongue.word(t: Tongue, english: str) -> str { t.says(Words { key: english.clone() }) }
+pub fn Tongue.word(t: Tongue, english: str) -> str {
+    let parts = english.split(HOLE)
+    let holds: Vec<Hold> = []
+    for i in 1..parts.len() { holds.push(if parts[i].starts_with("n") && (try std.num.parse_i64(parts[i][1..])).ok() is .Some(n) { .Number(n) } else { .Text(if parts[i].is_empty() { "" } else { parts[i][1..].clone() }) }) }
+    t.says(Words { key: parts[0].clone(), holds })
+}
+priv const HOLE: str = "\u{1f}"
+/// Words with what stands in their holes as one text, to be said later in the language that is spoken then: `Tongue.word` reads it.
+pub fn Words.kept(w: Words) -> str {
+    let out = w.key.clone()
+    for one in w.holds { out.push("$HOLE${match one { .Number(n) => "n$n", .Text(text) => "t$text", .Words(inner) => "t${inner.key}", .Sum { amount, currency } => "t$amount $currency", .Day(day) => "t${std.time.format_date(day)}", .Moment(ms) => "n$ms" }}") }
+    out
+}
 /// `March 2027`, over a calendar.
 pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str { "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}" }
 

@@ -70,6 +70,24 @@ const clocks = async () => {
   }))
 }
 
+/** Mail to many: the list, and one that was sent. The company has some after `letters.ts`, and there is nothing to try here before that. */
+const mailings = async () => {
+  const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  await tells(page, 'mail to many', async () => {
+    await page.goto(`${at}/mailings`); await page.getByRole('grid', { name: 'Mailings' }).waitFor(); await page.waitForTimeout(500)
+    const sent = page.getByRole('link', { name: 'October news' })
+    if (await sent.count()) {
+      await reads(page, 'the list of mailings')
+      await sent.click(); await page.getByText(/^Sent to \d+ on/).waitFor(); await page.getByTitle('The letter').or(page.locator('iframe')).first().waitFor()
+      await reads(page, 'a mailing that went')
+      is('and what became of it stands in one row', new Set(await page.locator('aside section > div > div').evaluateAll((all) => all.slice(0, 4).map((one) => one.getBoundingClientRect().top))).size === 1)
+      await page.keyboard.press('Escape'); await page.waitForURL(/mailings$/); good++
+    }
+  })
+  await mine.close()
+}
+
 const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
@@ -916,6 +934,7 @@ const light = () => looks(false), dark = () => looks(true)
 // Each on a line of its own, so that two who add one do not meet.
 const named = Object.entries({
   figures,
+  mailings,
   clocks,
   today,
   twice,
