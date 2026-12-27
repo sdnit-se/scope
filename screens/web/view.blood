@@ -75,6 +75,8 @@ pub struct Slot {
     @std.Json(omit_empty) pub heard: Vec<str> = [],
     /// What has been sent from it and are not known to have arrived, and why the last one came back.
     @std.Json(omit_empty) pub sent: Vec<Sent> = [], @std.Json(omit_empty) pub sorry: str = "",
+    /// It goes along with a text and has begun anew, and this browser has not been told.
+    pub anew: bool = false,
 }
 
 pub const SPARE: u64 = 2
@@ -377,11 +379,18 @@ pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
 /// One that goes along with a text that somebody writes, such as the day of a note: `v.along("day ..", draft, "")`. It stays for as long as there is a text, and begins anew when somebody comes to
 /// where none is.
 pub fn View.along<T: std.Json>(mut v: View, name: str, draft: Own<str>, move first: T) -> Own<T> {
-    let slot = mixed(7, name)
-    if draft.now.trim().is_empty() && v.slots.lookup(slot) is .Some(was) && (was.turn == 0 || was.turn + 1 < v.turn) {
-        was.value = std.json.encode(first)
-        v.slots.insert(slot, was)
-        v.changed.push(slot)
+    let (slot, empty) = (mixed(7, name), draft.now.trim().is_empty())
+    if v.slots.lookup(slot) is .Some(was) {
+        if empty && (was.turn == 0 || was.turn + 1 < v.turn) {
+            // It is kept from the first letter on. Before that somebody may have picked another in another tab, which is theirs.
+            was.value = std.json.encode(first)
+            was.anew = true
+            v.slots.insert(slot, was)
+        } else if !empty && was.anew {
+            was.anew = false
+            v.slots.insert(slot, was)
+            v.changed.push(slot)
+        }
     }
     v.kept(name, first)
 }
