@@ -59,7 +59,7 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
-pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "" }
@@ -163,7 +163,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     a.draws(site)
 }
 
-/// For the program that comes after this one. The next version gets all of it, and touches nothing on the page. Another area, or one that is begun anew, gets it `light`: without what the
+/// For the program that comes after this one. The next version gets all of it, and touches nothing on the page. After a fault it begins anew `light`: without what the
 /// server says again and what is drawn again.
 pub fn App.save(mut a: App, site: Site, light: bool = false) -> str {
     let save = site.pages[a.page].save
@@ -189,11 +189,6 @@ priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
     let to: u64 = 0
     let found = false
     for i in 0..site.pages.len() { if site.pages[i].name == name { to = i; found = true } }
-    // Keep this page usable until the browser has the program for the next one.
-    if !found && a.state != 0 && (site.elsewhere.contains(name) || site.elsewhere.contains("*")) {
-        a.out.push(.Go { to: address.clone(), push: true })
-        return
-    }
     // A kind without a page of its own has the one that is called `*`.
     if !found && !name.is_empty() { for i in 0..site.pages.len() { if site.pages[i].name == "*" { to = i } } }
     a.at = at
@@ -228,8 +223,6 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "hidden" => a.d.hidden = true,
         "seen" => { a.d.hidden = false; a.d.again = a.d.now },
         "newer" => a.d.newer = true,
-        "signed_out" => { a.d.signed_out = true; a.d.again = a.d.now + 5_000 },
-        "away" => a.d.tell(AWAY),
         "kept" => a.kept_elsewhere(w.key, w.text),
         "wide" => {
             a.v.wide = std.num.parse_u64(w.text) ?? a.v.wide
@@ -239,6 +232,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
             a.v.tongue.other = lines_of(std.text.from_utf8_lossy(body))
             a.v.tongue.language = if w.key == "sv" { .Swedish } else { .English }
         },
+        "away" => a.d.tell(AWAY),
         _ => (),
     }
     a.hears_ends()
@@ -456,8 +450,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     }
     a.d.sends(mut a.out)
     let due = a.d.due()
-    let holding = a.d.signed_out || a.d.flights.any({ f => f.asks.is_empty() })
     let css = std.mem.take(mut a.v.css)
     let then = std.json.encode(std.mem.take(mut a.out))
-    "{\"page\":[${p.out.to_str() ?? ""}],\"css\":${std.json.encode(css)},\"then\":$then,\"holding\":$holding,\"wake\":${if due == std.i64.MAX { -1 } else { due - a.d.now }}}"
+    "{\"page\":[${p.out.to_str() ?? ""}],\"css\":${std.json.encode(css)},\"then\":$then,\"wake\":${if due == std.i64.MAX { -1 } else { due - a.d.now }}}"
 }

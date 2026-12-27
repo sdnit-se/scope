@@ -93,9 +93,16 @@ pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
 
 /// As it stands in an address.
 pub fn encoded(text: str) -> str {
-    let out: str = ""
-    std.url.encode_component(mut out, text)
-    out
+    // The vector path of encode_component becomes 30 KB of scalar instructions without SIMD.
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let bytes: [u8] = text
+    for c in bytes {
+        if std.text.is_ascii_alnum(c) || c is '-' | '.' | '_' | '~' { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    out.into_str() ?? ""
 }
 
 /// A state that a part has to itself, such as whether it is open. It lasts for as long as the part is drawn.
