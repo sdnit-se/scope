@@ -249,7 +249,7 @@ root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposi
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
 // It has left when it is in none of what hears of that: a field and the buttons under it are one. A press on such a button leaves the keyboard in the field, which Safari would otherwise not.
 root.addEventListener('focusout', (event) => { if ((event.target as Node).isConnected && !near(event.target, 'leave')?.contains(event.relatedTarget as Node | null)) hears_it(event, 'leave', { text: typed(event) }) })
-root.addEventListener('mousedown', (event) => { if ((event.target as Element).closest('button') && near(event.target, 'leave')) event.preventDefault() })
+root.addEventListener('mousedown', (event) => { const button = (event.target as Element).closest('button'); if (button && (near(event.target, 'leave') || button.closest('[data-text]'))) event.preventDefault() })
 /** The menu of a thing where the pointer is, once that is up again: a browser shuts whatever has opened under a button that is let go. */
 const menu = (event: Event, x: number, y: number) => {
   // So is its menu, where one pastes.

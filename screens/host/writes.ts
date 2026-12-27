@@ -2,7 +2,7 @@
 // phone, and what the line says afterwards is told. Before the browser would do anything else, such as a new line or taking away across two, it is stopped, and Blood does it.
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
-type Asked = { how: string; text: string; own: string; from: Place; to: Place; when: number }
+type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
 type Tell = (what: { what: string; node?: number; text?: string }) => void
 
 const THING = '\ufffc'
@@ -115,14 +115,14 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     if (box.bottom > low || box.top < 0) line.scrollIntoView({ block: 'nearest' })
   }
 
-  const says_now = (line: HTMLElement, here: HTMLElement) => {
+  const says_now = (line: HTMLElement, here: HTMLElement, was = '') => {
     const it = ends(), id = Number(line.dataset.line), text = says(line)
-    tell({ what: 'writes', node: number(here), text: JSON.stringify({ Letters: { line: id, text, at: it?.[1].line === id ? it[1].at : text.length, composes: !!composing, when: Date.now() } }) })
+    tell({ what: 'writes', node: number(here), text: JSON.stringify({ Letters: { line: id, text, at: it?.[1].line === id ? it[1].at : text.length, was, composes: !!composing, when: Date.now() } }) })
   }
   const asks = (here: HTMLElement, what: Asked) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Input: what }) })
 
   /** What the browser has done by itself. When it has done more than put letters into a line, as some do while a word is composed, all of that is taken back, and Blood does what was asked. */
-  const heard = (all: MutationRecord[]) => {
+  const heard = (all: MutationRecord[], how = '') => {
     const lines = new Set<HTMLElement>()
     let whole = true
     for (const one of all) { const line = line_of(one.target); if (line) lines.add(line); else if (text_of(one.target)) whole = false }
@@ -134,15 +134,16 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
         for (const node of one.removedNodes) one.target.insertBefore(node, one.nextSibling)
       }
       watching.takeRecords(); composing = undefined
-      const mine = asked; asked = undefined
-      // Safari takes the line of an empty text away and says nothing first. Then there is nothing to do but to stand where one stood.
+      // Safari takes the line of an empty text away and asks nothing first. Then it is asked for where one stood.
+      const [line = 0, at = 0] = told.split(' ').map(Number), mine = asked ?? (how && told ? { how, text: '', own: '', was: told, from: { line, at }, to: { line, at }, when: Date.now() } : undefined)
+      asked = undefined
       if (here && mine) asks(here, mine); else settles()
       return
     }
-    asked = undefined
-    for (const line of lines) { const here = text_of(line); if (line.isConnected && here) says_now(line, here) }
+    const was = asked?.was; asked = undefined
+    for (const line of lines) { const here = text_of(line); if (line.isConnected && here) says_now(line, here, was) }
   }
-  const watching = new MutationObserver(heard)
+  const watching = new MutationObserver((all) => heard(all))
 
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
@@ -151,7 +152,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
     if (!from || !to || !it) return
-    const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', from, to, when: Date.now() }
+    const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', was: marked(), from, to, when: Date.now() }
     asked = mine
     const line = here.querySelector<HTMLElement>(`[data-line="${from.line}"]`), whole = line ? says(line) : '', takes = how.startsWith('delete')
     const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)
@@ -162,11 +163,11 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     event.preventDefault(); asked = undefined
     asks(here, mine)
   })
-  root.addEventListener('input', (event) => { if (text_of(event.target as Node)) { const all = watching.takeRecords(); if (all.length) heard(all) } })
+  root.addEventListener('input', (event) => { if (text_of(event.target as Node)) { const all = watching.takeRecords(); if (all.length) heard(all, (event as InputEvent).inputType) } })
   // What is marked across lines goes before a word is composed there, since a browser would take the lines apart while nobody can stop it.
   root.addEventListener('keydown', (event) => {
     const here = event.keyCode === 229 && !event.isComposing ? text_of(event.target as Node) : undefined, it = here && ends()
-    if (here && it && it[0].line !== it[1].line) asks(here, { how: 'deleteContentBackward', text: '', own: '', from: it[0], to: it[1], when: Date.now() })
+    if (here && it && it[0].line !== it[1].line) asks(here, { how: 'deleteContentBackward', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
   }, true)
   root.addEventListener('compositionstart', (event) => { if (text_of(event.target as Node)) composing = line_of(getSelection()?.focusNode) })
   root.addEventListener('compositionend', (event) => {
@@ -191,7 +192,7 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     shown.dataset.scope = encodeURIComponent(own)
     event.clipboardData.setData('text/plain', text); event.clipboardData.setData('text/html', shown.outerHTML)
     const it = what === 'cut' ? ends() : undefined
-    if (it) asks(here, { how: 'deleteByCut', text: '', own: '', from: it[0], to: it[1], when: Date.now() })
+    if (it) asks(here, { how: 'deleteByCut', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
   })
   let waits = false
   document.addEventListener('selectionchange', () => {

@@ -16,7 +16,7 @@ const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
-  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 3 + nth).click()
+  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 4 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
   return page
 }
@@ -61,6 +61,11 @@ const plain = async () => {
     await keys.press('Backspace'); await reads(page, 'nothing is left', ['|'])
     await keys.type('🙂🇸🇪å'); await keys.press('Backspace'); await keys.press('Backspace'); await reads(page, 'a flag is one letter', ['🙂|'])
     await empties(page); await keys.type('one word'); await keys.press('ControlOrMeta+Backspace'); await reads(page, 'a word', ['one |'])
+  })
+  await tells('one step back', async () => {
+    await empties(page); await keys.type('abcd'); await keys.press('ArrowLeft'); await keys.press('ArrowLeft'); await page.waitForTimeout(1_000)
+    await keys.type('XY'); await keys.press('ControlOrMeta+z'); await reads(page, 'takes back what was typed in one go, and the caret stands where it did', ['ab|cd'])
+    await keys.type('Z'); await reads(page, 'so that one writes on there', ['abZ|cd'])
   })
   await tells('a caret that never jumps', async () => {
     await empties(page); await keys.type('abcdefgh'); for (let i = 0; i < 4; i++) await keys.press('ArrowLeft')
@@ -131,6 +136,35 @@ const composed = async () => {
   await page.context().close()
 }
 
+/** Lists, marks and links: by what one types, by a key and by a button, with the keyboard in the text all the while. */
+const tools = async () => {
+  const page = await opens(3), keys = page.keyboard, looks = () => page.evaluate(() => document.querySelector('[contenteditable=true]')!.innerHTML.replace(/ (class|data-[a-z]+|type|style|contenteditable|role|aria-[a-z]+)="[^"]*"/g, '').replace(/<svg.*?<\/svg>|<br>/g, ''))
+  const has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
+  await tells('what one types makes something of a line', async () => {
+    await text(page).click(); await keys.type('# Head'); await keys.press('Enter'); await keys.type('- one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Tab'); await keys.press('Enter'); await keys.press('Enter'); await keys.press('Enter'); await keys.type('and **bold** too')
+    is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
+    is('and Blood holds the same', await held(page), await now(page))
+  })
+  await tells('marks', async () => {
+    await empties(page); await keys.type('a word here'); await page.evaluate(() => { const node = document.querySelector('[contenteditable=true] [data-line]')!.firstChild!; getSelection()!.setBaseAndExtent(node, 2, node, 6) }); await page.waitForTimeout(40)
+    await keys.press('ControlOrMeta+b'); await page.waitForTimeout(40); is('Ctrl and B make bold what is marked, and nothing goes', await looks(), '<p>a <span>word</span> here</p>')
+    await press('Italic'); is('a button does so too, and the keyboard stays in the text', [await looks(), await has()], ['<p>a <span>word</span> here</p>', 'true'])
+    is('and what is marked stays marked', await now(page), ['a |word| here'])
+    is('the button says that it is on', await page.getByRole('button', { name: 'Italic', exact: true }).getAttribute('aria-pressed'), 'true')
+    await press('Link'); await page.getByRole('textbox', { name: 'Where it leads' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
+    is('a link gets its address, and one is back in the text', [await has(), await now(page), (await page.evaluate(() => (globalThis as any).scope.state().slots.map((s: any) => s.slot.value).join(' '))).includes('https://boats.example')], ['true', ['a |word| here'], true])
+    await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
+  })
+  await tells('what a line is', async () => {
+    await press('Text style'); await page.getByRole('menuitemradio', { name: 'Quote' }).click(); await page.waitForTimeout(80)
+    is('is picked from a menu, and one goes on writing', [(await looks()).startsWith('<blockquote><p>a '), await has()], [true, 'true'])
+    await press('To-do list'); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
+    await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and that is taken back too', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'false')
+    await page.screenshot({ path: `${pictures}/writer-tools.png` })
+  })
+  await page.context().close()
+}
+
 /** Pasting, and what a spelling checker or a phone puts in the place of a word. */
 const others = async () => {
   const page = await opens(2, { width: 950, touch: true }), keys = page.keyboard
@@ -150,7 +184,7 @@ const others = async () => {
   await page.context().close()
 }
 
-await Promise.all([plain(), composed(), others()])
+await Promise.all([plain(), composed(), others(), tools()])
 console.log(`${engine}: ${good} held${bad.length ? `, ${bad.length} did not:\n${bad.join('\n')}` : ''}`)
 await browser.close()
 process.exit(bad.length ? 1 : 0)

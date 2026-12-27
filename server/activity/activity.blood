@@ -93,9 +93,14 @@ priv fn without_marks(line: str) -> str {
     while at < rest.len() {
         let c = rest.byte(at)
         // An escaped mark is the mark itself.
-        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!>|~-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
+        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!<>|~&-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
         if rest[at..].starts_with("**") || rest[at..].starts_with("__") { at += 2; continue }
         if c == '`' { at += 1; continue }
+        // A line under words has no sign of its own.
+        if rest[at..].starts_with("<u>") { at += 3; continue }
+        if rest[at..].starts_with("</u>") { at += 4; continue }
+        // Whom or what somebody has named stands there by that name.
+        if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) { let said = rest[at + 9..end].clone().splitn(":", 3); if said.len() == 3 { out.push(said[2]); at = end + 2; continue } }
         let open = if c == '!' && rest[at..].starts_with("![") { at + 1 } else { at }
         if rest.byte(open) == '[' && (try rest.find_from("](", open)).ok() is .Some(close) && (try rest.find_from(")", close)).ok() is .Some(end) && !rest[open + 1..close].contains("]") { out.push(rest[open + 1..close]); at = end + 1; continue }
         let next = at + 1

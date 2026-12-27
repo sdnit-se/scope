@@ -15,6 +15,8 @@ pub struct Writing {
     pub pen: Option<Vec<str>> = .None,
     /// How many times it has become another text, for whoever keeps it.
     pub edits: u64 = 0,
+    /// The parts that are unfolded here.
+    @std.Json(omit_empty) pub open: Vec<u64> = [],
     /// How many of them are in the draft, and what that was then. When it is another one, somebody else has written it: it was sent, came back, or was changed in another tab.
     kept: u64 = 0, seal: u64 = 0,
     next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
@@ -28,17 +30,25 @@ const STEPS: u64 = 100
 const PAUSE: f64 = 900.0
 
 /// What somebody does. `Letters` is what a line says once the browser has put letters into it, with the caret after them, and `Input` is what it asks before it would do something itself, by
-/// the names that browsers have for that (`insertParagraph`, `deleteContentBackward`).
+/// the names that browsers have for that (`insertParagraph`, `deleteContentBackward`). Both say what `was` marked before it, since that is where one step back leads.
 @derive(std.Json)
 pub enum Did {
-    Letters { line: u64, text: str, at: u64, composes: bool, when: f64 },
-    Input { how: str, text: str, own: str, from: Place, to: Place, when: f64 },
+    Letters { line: u64, text: str, at: u64, was: str, composes: bool, when: f64 },
+    Input { how: str, text: str, own: str, was: str, from: Place, to: Place, when: f64 },
     /// A mark on what is marked, or off when all of it has that. With `value` it is one that says more, such as a link or a colour, and empty takes it away.
     Mark { name: str, value: str },
     /// The marked lines become this: `paragraph`, `heading 2`, `bulletList`, `blockquote`. What they are already they are no more.
     Turn { into: str },
     /// Further in, and out again.
     Deeper, Out,
+    /// A point that is to be done is done, or not yet. A part that folds is opened, or folded.
+    Tick { point: u64 }, Fold { part: u64 },
+    /// The marked letters lead there, or those of the link where the caret is, or the address itself comes in. Nowhere takes the link away.
+    Link { to: str },
+    /// A line across the text, where the caret is.
+    Rule,
+    /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
+    Remove, Before, After,
     /// What the browser has marked: `line at line at`.
     Marks { at: str },
     Undo, Redo,
@@ -121,6 +131,11 @@ priv fn Writing.marks_as(mut w: Writing, places: str) {
     let now = Marked { from: Place { line: n[0], at: n[1] }, to: Place { line: n[2], at: n[3] } }
     if now != w.marked { w.marked = now; w.pen = .None }
 }
+/// The line that is marked as a whole, since it has no letters to stand among, or 0.
+pub fn Writing.marked_whole(w: Writing) -> u64 {
+    let (a, _, b, _) = w.span()
+    if a == b && !has_letters(w.lines[a].is) { w.lines[a].id } else { 0 }
+}
 pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
 
 pub fn Writing.at(w: Writing, id: u64) -> Option<u64> { w.lines.find_index({ l => l.id == id }) }
@@ -162,8 +177,16 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Undo => { w.goes_back(); return },
         .Redo => { w.goes_on(); return },
         .Marks(at) => { w.marks_as(at); return },
+        .Fold(part) => { if w.open.contains(part) { w.open.retain({ one => one != part }) } else { w.open.push(part) }; return },
+        .Before | .After => {
+            let (i, _, _, _) = w.span()
+            let to = if what is .Before { if i > 0 { i - 1 } else { return } } else if i + 1 < w.lines.len() { i + 1 } else { return }
+            w.stands(to, if what is .Before { size(w.lines[to].runs) } else { 0 })
+            return
+        },
         _ => (),
     }
+    match what { .Letters { was: places, .. } | .Input { was: places, .. } => w.marks_as(places), _ => () }
     let (was, before) = (w.lines.clone(), w.marked)
     let typed = what is .Letters { .. }
     let when: f64 = match what { .Letters { when: at, .. } | .Input { when: at, .. } => at, _ => 0.0 }
@@ -171,13 +194,17 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Letters { line, text, at, composes, .. } => {
             if !w.letters(line, text, at) { return }
             // What was typed is a step of its own, so that one step back leaves the signs as they were typed.
-            if !composes && w.begins_something(line) {
-                w.steps(was, before, true, when)
+            if !composes {
                 let (now, there) = (w.lines.clone(), w.marked)
-                w.becomes_what_it_says(line)
-                w.mends()
-                w.steps(now, there, false, 0.0)
-                return
+                if w.becomes_what_it_says(line) || w.is_marked_by_signs(line) || w.is_an_address(line) {
+                    let (then, after) = (std.mem.replace(mut w.lines, now.clone()), std.mem.replace(mut w.marked, there))
+                    w.steps(was, before, true, when)
+                    w.lines = then
+                    w.marked = after
+                    w.mends()
+                    w.steps(now, there, false, 0.0)
+                    return
+                }
             }
         },
         .Input { how, text, own, from, to, .. } => w.input(how, text, own, from, to),
@@ -185,6 +212,17 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Turn(into) => w.turn(into),
         .Deeper => w.deeper(),
         .Out => w.out(),
+        .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
+        .Link(to) => w.links(to),
+        .Rule => {
+            w.splits()
+            let (i, _, _, _) = w.span()
+            let id = w.fresh()
+            let rule = Line { id, is: "divider", within: w.lines[i].within.clone() }
+            // It takes the place of an empty line.
+            if i > 0 && w.lines[i - 1].runs.is_empty() && w.lines[i - 1].is == "paragraph" { w.lines[i - 1] = rule } else { w.puts(i, 0, [rule]); w.stands(i + 1, 0) }
+        },
+        .Remove => { let (i, _, _, _) = w.span(); if !has_letters(w.lines[i].is) { w.gone(i) } },
         _ => (),
     }
     w.mends()
@@ -271,6 +309,10 @@ fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to:
             let caret = w.marked.from == w.marked.to
             if caret && how.ends_with("Backward") && at == 0 && (nothing || a < i) { w.back(i) } else if caret && how.ends_with("Forward") && (nothing || b > last) { w.forward(i) } else { w.cuts(a, start, b, end) }
         },
+        "formatBold" => w.mark("bold", ""), "formatItalic" => w.mark("italic", ""), "formatUnderline" => w.mark("underline", ""), "formatStrikeThrough" => w.mark("strike", ""),
+        "formatIndent" => w.deeper(), "formatOutdent" => w.out(), "insertUnorderedList" => w.turn("bulletList"), "insertOrderedList" => w.turn("orderedList"),
+        // What we do not know the name of does nothing, or it would take away what is marked.
+        _ if !how.starts_with("insert") => (),
         _ => { w.cuts(a, start, b, end); if own.is_empty() { w.adds_lines(text) } else { w.adds_all(drafted(own)) } },
     }
 }
@@ -433,6 +475,7 @@ fn Writing.splits(mut w: Writing) {
     if l.runs.is_empty() && deep > 0 {
         if point_at(l) is .Some(d) && d + 1 == deep && w.is_first(i, d) && block_end(w.lines, i, d) == i + 1 { w.out(); return }
         if l.within[deep - 1].is == "blockquote" { w.leaves(i, deep - 1); return }
+        if l.within[deep - 1].is == "toggle" { if w.is_title(i) { if block_end(w.lines, i, deep - 1) == i + 1 { w.unfolds(i); return } } else if block_end(w.lines, i, deep - 1) == i + 1 || i + 1 == w.lines.len() || !stands_in(w.lines[i + 1], l.within[deep - 1].id) { w.leaves(i, deep - 1); return } }
     }
     let id = w.fresh()
     let next = Line { id, runs: after, ..l.clone() }
@@ -459,6 +502,7 @@ fn Writing.back(mut w: Writing, i: u64) {
     let deep = l.within.len()
     if point_at(l) is .Some(d) && d + 1 == deep && w.is_first(i, d) { w.stands(i, 0); w.out(); return }
     if deep > 0 && l.within[deep - 1].is == "blockquote" && w.is_first(i, deep - 1) { w.leaves(i, deep - 1); return }
+    if w.is_title(i) { w.unfolds(i); return }
     if l.is is "heading" | "codeBlock" { w.lines[i] = Line { id: l.id, runs: l.runs.clone(), within: l.within.clone() }; w.stands(i, 0); return }
     if held_number(l.set, "indent") > 0 { w.lines[i].set = set_with(l.is, l.set, "indent", "${held_number(l.set, "indent") - 1}"); return }
     if i == 0 || w.cell_of(i) != w.cell_of(i - 1) { return }
@@ -572,6 +616,7 @@ fn Writing.turn(mut w: Writing, into: str) {
     let (a, _, b, _) = w.span()
     let now = if w.sort() == into { "paragraph" } else { into.clone() }
     if now is "bulletList" | "orderedList" | "taskList" { w.lists(a, b, now); return }
+    if into == "toggle" { if w.lines[a].within.any({ one => one.is == "toggle" }) && w.is_title(a) { w.unfolds(a) } else { w.folds_from(a) }; return }
     let quote: Option<Around> = .None
     let i = a
     while i <= b {
@@ -605,6 +650,31 @@ fn Writing.turn(mut w: Writing, into: str) {
         i += 1
     }
 }
+/// Whether it is the line that a part folds under.
+fn Writing.is_title(w: Writing, i: u64) -> bool { let deep = w.lines[i].within.len(); deep > 0 && w.lines[i].within[deep - 1].is == "toggle" && w.is_first(i, deep - 1) }
+/// A line becomes the one that others fold under, and it stands open.
+fn Writing.folds_from(mut w: Writing, i: u64) {
+    if !(w.lines[i].is is "paragraph" | "heading") || w.lines[i].within.any({ one => one.is == "blockquote" }) || point_at(w.lines[i]) is .Some(d) && w.is_first(i, d) { return }
+    let id = w.fresh()
+    w.lines[i].within.push(Around { id, is: "toggle" })
+    w.open.push(id)
+}
+/// All that folds under it stands by itself again.
+fn Writing.unfolds(mut w: Writing, i: u64) {
+    let d = w.lines[i].within.len() - 1
+    let id = w.lines[i].within[d].id
+    for k in i..w.lines.len() {
+        if !stands_in(w.lines[k], id) { break }
+        let kept = w.lines[k].within.slice(0, d)
+        kept.append_cloned(w.lines[k].within.slice(d + 1, w.lines[k].within.len()))
+        w.lines[k].within = kept
+    }
+}
+/// Whether both stand in the same as far in as this.
+fn alike_to(a: Vec<Around>, b: Vec<Around>, depth: u64) -> bool {
+    for i in 0..depth { if a[i].id != b[i].id { return false } }
+    true
+}
 /// The marked lines become points of a list, each of its own, and go on in one of the same sort that stands before them.
 fn Writing.lists(mut w: Writing, a: u64, b: u64, sort: str) {
     let point = if sort == "taskList" { "taskItem" } else { "listItem" }
@@ -631,7 +701,7 @@ fn Writing.lists(mut w: Writing, a: u64, b: u64, sort: str) {
         if deep > 0 && l.within[deep - 1].is == "blockquote" { w.leaves(i, deep - 1) }
         let within = w.lines[i].within.clone()
         let n = within.len()
-        let same = i > 0 && w.lines[i - 1].within.len() == n + 2 && w.lines[i - 1].within[n].is == sort
+        let same = i > 0 && w.lines[i - 1].within.len() == n + 2 && w.lines[i - 1].within[n].is == sort && alike_to(w.lines[i - 1].within, within, n)
         within.push(if same { w.lines[i - 1].within[n].clone() } else { Around { id: w.fresh(), is: sort.clone() } })
         within.push(Around { id: w.fresh(), is: point.clone() })
         w.lines[i] = Line { id: l.id, runs: l.runs.clone(), within }
@@ -641,7 +711,7 @@ fn Writing.lists(mut w: Writing, a: u64, b: u64, sort: str) {
     let last = w.lines[b].within.clone()
     if last.len() < 2 || b + 1 >= w.lines.len() { return }
     let d = last.len() - 2
-    if w.lines[b + 1].within.len() > d && w.lines[b + 1].within[d].is == last[d].is && w.lines[b + 1].within[d].id != last[d].id {
+    if w.lines[b + 1].within.len() > d && alike_to(w.lines[b + 1].within, last, d) && w.lines[b + 1].within[d].is == last[d].is && w.lines[b + 1].within[d].id != last[d].id {
         let id = w.lines[b + 1].within[d].id
         for k in b + 1..w.lines.len() { if stands_in(w.lines[k], id) { w.lines[k].within[d] = last[d].clone() } }
     }
@@ -670,22 +740,67 @@ fn Writing.begins_something(w: Writing, line: u64) -> bool {
     if l.is != "paragraph" || l.runs.is_empty() || !l.runs[0].marks.is_empty() || l.within.len() > 0 && !(l.within[l.within.len() - 1].is is "toggle" | "tableCell" | "tableHeader") { return false }
     if sign_of(text_of(l.runs)) is .Some(sign) { w.marked.to.at == sign.1 } else { false }
 }
-fn Writing.becomes_what_it_says(mut w: Writing, line: u64) {
-    let .Some(i) = w.at(line) else { return }
+fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
+    if !w.begins_something(line) { return false }
+    let i = w.at(line) ?? 0
     let text = text_of(w.lines[i].runs)
-    let .Some(sign) = sign_of(text) else { return }
+    let .Some(sign) = sign_of(text) else { return false }
     w.lines[i].runs = parted(w.lines[i].runs, sign.1).1
     w.stands(i, 0)
     if sign.0 == "divider" {
-        w.lines[i] = Line { id: w.lines[i].id, is: "divider", within: w.lines[i].within.clone() }
+        w.lines[i] = Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }
         w.splits()
-        return
+        return true
     }
     let into = sign.0.split(" ")
     w.turn(if into[0] == "orderedList" { "orderedList" } else { sign.0.clone() })
     let deep = w.lines[i].within.len()
     if into[0] == "orderedList" && into[1] != "1" && deep > 1 && w.is_first(i, deep - 2) { w.lines[i].within[deep - 2].set = set_with("orderedList", "", "start", into[1]) }
     if text.starts_with("[x]") && deep > 0 { w.lines[i].within[deep - 1].set = "{\"checked\":true}" }
+    true
+}
+/// Letters between two signs, such as `**these**`, are marked once the last sign is typed, and the signs go.
+fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
+    let i = w.at(line) ?? 0
+    let (l, at) = (w.lines[i].clone(), w.marked.to.at)
+    if l.is == "codeBlock" { return false }
+    let text = text_of(parted(l.runs, at).0)
+    for (sign, name) in [("**", "bold"), ("__", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")] {
+        if !text.ends_with(sign) { continue }
+        let front = text[..text.len() - sign.len()].clone()
+        let .Some(open) = (try front.rfind(sign)).ok() else { return false }
+        let inner = front[open + sign.len()..].clone()
+        // The first of them stands in front of a word, and it is not half of a longer one.
+        let before = front[..open].clone()
+        if inner.trim() != inner || inner.is_empty() || !(before.is_empty() || before.ends_with(" ") || before.ends_with("(") || before.ends_with("\n")) { return false }
+        let (from, to, n) = (units(before), at, units(sign))
+        let (a, rest) = parted(l.runs, from)
+        let (middle, end) = parted(parted(rest, n).1, to - from - 2 * n)
+        for r in mut middle { if r.is("code") || !r.thing.is_empty() { return false }; r.marks = marked_with(r.marks, name, name, true) }
+        w.lines[i].runs = joined(joined(a, middle), parted(end, n).1)
+        w.stands(i, to - 2 * n)
+        w.pen = .Some(marks_at(a, from))
+        return true
+    }
+    false
+}
+/// An address becomes a link when a blank follows it.
+fn Writing.is_an_address(mut w: Writing, line: u64) -> bool {
+    let i = w.at(line) ?? 0
+    let (l, at) = (w.lines[i].clone(), w.marked.to.at)
+    let text = text_of(parted(l.runs, at).0)
+    if l.is == "codeBlock" || !text.ends_with(" ") { return false }
+    let words = text.trim_end().split(" ")
+    let word = words[words.len() - 1].split("\n")
+    let last = word[word.len() - 1].clone()
+    let .Some(found) = address_at(last) else { return false }
+    let from = units(text.trim_end()) - units(last)
+    let (a, rest) = parted(l.runs, from)
+    let (middle, end) = parted(rest, units(last[..found.0].clone()))
+    if middle.any({ r => r.is("link") || r.is("code") || !r.thing.is_empty() }) { return false }
+    for r in mut middle { r.marks = marked_with(r.marks, "link", link_to(found.1), true) }
+    w.lines[i].runs = joined(joined(a, middle), end)
+    true
 }
 
 // ── Marks ──
@@ -703,6 +818,49 @@ fn Writing.mark(mut w: Writing, name: str, value: str) {
         w.lines[i].runs = joined(joined(front, middle), end)
     }
 }
+/// Where the link is in which the caret stands, or that begins what is marked: from where to where, and where it leads.
+pub fn Writing.link(w: Writing) -> Option<(u64, u64, str)> {
+    let (i, at, _, _) = w.span()
+    let n: u64 = 0
+    for k in 0..w.lines[i].runs.len() {
+        let r = w.lines[i].runs[k]
+        let much = units(r.text)
+        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { return .Some((n, n + much, held_text(held(mark, "attrs"), "href"))) } } }
+        n += much
+    }
+    .None
+}
+/// What somebody types for where a link leads, as an address: `boats.example` is on the web, and `kim@boats.example` gets mail.
+pub fn led_to(typed: str) -> str {
+    let to = typed.trim()
+    if to.is_empty() || is_safe(to) { return to }
+    if is_mail(to) { "mailto:$to" } else if to.contains(".") && !to.contains(" ") && !to.contains(":") { "https://$to" } else { "" }
+}
+fn Writing.links(mut w: Writing, typed: str) {
+    let to = led_to(typed)
+    if to.is_empty() && !typed.trim().is_empty() { return }
+    let kept = w.marked
+    let (a, from, b, end) = w.span()
+    if a == b && from == end {
+        if w.link() is .Some(it) { w.marked = Marked { from: Place { line: w.lines[a].id, at: it.0 }, to: Place { line: w.lines[a].id, at: it.1 } } } else {
+            if to.is_empty() { return }
+            w.pen = .Some(marked_with(marks_at(w.lines[a].runs, from), "link", link_to(to), true))
+            w.adds_letters(typed.trim())
+            w.pen = .None
+            return
+        }
+    }
+    let (a, from, b, end) = w.span()
+    for i in a..=b {
+        if w.lines[i].is == "codeBlock" { continue }
+        let start = if i == a { from } else { 0 }
+        let (front, rest) = parted(w.lines[i].runs, start)
+        let (middle, tail) = parted(rest, if i == b { end - start } else { std.u64.MAX })
+        for r in mut middle { if r.thing.is_empty() { r.marks = marked_with(r.marks, "link", if to.is_empty() { "" } else { link_to(to) }, !to.is_empty()) } }
+        w.lines[i].runs = joined(joined(front, middle), tail)
+    }
+    w.marked = kept
+}
 fn marked_with(marks: Vec<str>, name: str, mark: str, on: bool) -> Vec<str> {
     let out: Vec<str> = [one.clone() for one in marks if !mark_is(one, name)]
     if on { out.push(mark.clone()) }
@@ -715,6 +873,12 @@ fn marked_with(marks: Vec<str>, name: str, mark: str, on: bool) -> Vec<str> {
 
 /// What the server's document asks of a text, whatever was done: a point begins with a paragraph, a quote holds nothing else, a part that folds begins with letters, and there is a line.
 fn Writing.mends(mut w: Writing) {
+    w.mends_lines()
+    // Nobody writes where nothing is seen.
+    let (i, _, _, _) = w.span()
+    for d in 0..w.lines[i].within.len() { let a = w.lines[i].within[d].clone(); if a.is == "toggle" && !(d + 1 == w.lines[i].within.len() && w.is_first(i, d)) && !w.open.contains(a.id) { w.open.push(a.id) } }
+}
+fn Writing.mends_lines(mut w: Writing) {
     if w.lines.is_empty() { let id = w.fresh(); w.lines.push(Line { id }); w.stands(0, 0) }
     let i: u64 = 0
     while i < w.lines.len() {

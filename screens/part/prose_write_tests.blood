@@ -32,10 +32,10 @@ fn Writing.types_at(mut w: Writing, letters: str, when: f64) {
         if one == "\n" { w.asks("insertParagraph"); continue }
         let (i, at, _, end) = w.span()
         let now = text_of(w.lines[i].runs)
-        w.does(.Letters { line: w.lines[i].id, text: "${now[..byte_at(now, at)]}$one${now[byte_at(now, end)..]}", at: at + units(one), composes: false, when })
+        w.does(.Letters { line: w.lines[i].id, text: "${now[..byte_at(now, at)]}$one${now[byte_at(now, end)..]}", at: at + units(one), was: w.places(), composes: false, when })
     }
 }
-fn Writing.asks(mut w: Writing, how: str, text: str = "") { w.does(.Input { how: how.clone(), text: text.clone(), own: "", from: w.marked.from, to: w.marked.to, when: 0.0 }) }
+fn Writing.asks(mut w: Writing, how: str, text: str = "") { w.does(.Input { how: how.clone(), text: text.clone(), own: "", was: "", from: w.marked.from, to: w.marked.to, when: 0.0 }) }
 
 /// What becomes of a text: before, what is done, and after.
 fn becomes(words: str, does: str, after: str) needs { std.test.Asserts } {
@@ -45,7 +45,8 @@ fn becomes(words: str, does: str, after: str) needs { std.test.Asserts } {
         match one {
             "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "redo" => w.does(.Redo),
             "tab" => w.does(.Deeper), "out" => w.does(.Out), "bold" | "italic" | "code" | "strike" | "underline" => w.does(.Mark { name: one.clone(), value: "" }),
-            _ => { if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else { w.types(one) } },
+            "rule" => w.does(.Rule),
+            _ => { if one.starts_with("link ") { w.does(.Link(one[5..].clone())) } else if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else { w.types(one) } },
         }
         holds("$words, $does", w.lines)
     }
@@ -160,23 +161,23 @@ test "letters that come soon after each other are one step, and others are not" 
 test "a line that a browser has changed by itself is understood" {
     // A word is mended in the middle, and keeps its mark.
     let w = text("ett **orrd** till|")
-    w.does(.Letters { line: w.lines[0].id, text: "ett ord till", at: 7, composes: false, when: 0.0 })
+    w.does(.Letters { line: w.lines[0].id, text: "ett ord till", at: 7, was: "", composes: false, when: 0.0 })
     assert w.shown() == "ett **ord**| till"
     // The same letter twice goes where the caret is.
     let b = text("a|a")
     b.lines[0].runs = [Run { text: "a" }, Run { text: "a", marks: ["bold"] }]
-    b.does(.Letters { line: b.lines[0].id, text: "aaa", at: 2, composes: false, when: 0.0 })
+    b.does(.Letters { line: b.lines[0].id, text: "aaa", at: 2, was: "", composes: false, when: 0.0 })
     assert b.lines[0].runs[0].text == "aa" && b.lines[0].runs[1].text == "a"
     // A word that is being put together makes nothing of the line yet.
     let c = text("|")
-    c.does(.Letters { line: c.lines[0].id, text: "- ", at: 2, composes: true, when: 0.0 })
+    c.does(.Letters { line: c.lines[0].id, text: "- ", at: 2, was: "", composes: true, when: 0.0 })
     assert c.lines[0].within.is_empty()
 }
 
 fn dice(seed: u64, of: u64) -> u64 { (seed / 65_536) % of }
 test "whatever is done to a text, it holds together and all of it can be taken back" {
     let (seed, starts) = (77u64, ["- a\n- b\n  - c\n    1. d\n- e\n\nx", "# H\n\n> q\n>\n> r\n\n- [ ] t\n\n  more\n- [x] u", "a\n\n---\n\n![x](/file/1)\n\nb **c** d", "| a | b |\n| --- | --- |\n| c | d |\n\ne", ""])
-    let steps = ["enter", "back", "delete", "tab", "out", "x", " ", "- ", "bold", "turn bulletList", "turn orderedList", "turn taskList", "turn heading 1", "turn blockquote", "turn codeBlock", "undo", "break", "paste a//b"]
+    let steps = ["enter", "back", "delete", "tab", "out", "x", " ", "- ", "bold", "turn bulletList", "turn orderedList", "turn taskList", "turn heading 1", "turn blockquote", "turn codeBlock", "undo", "break", "paste a//b", "turn toggle", "rule"]
     for round in 0..1_500 {
         let w = writing(lines_of(starts[round % starts.len()]))
         let (was, did): (str, str) = (document(w.lines), "")
@@ -192,7 +193,7 @@ test "whatever is done to a text, it holds together and all of it can be taken b
             did.push("$one at $a-$b.$at (${std.text.join(["${l.id}:${std.text.join(["${a.is[..2]}${a.id}" for a in l.within], ">")}" for l in w.lines], " ")}), ")
             match one {
                 "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "tab" => w.does(.Deeper), "out" => w.does(.Out),
-                "bold" => w.does(.Mark { name: "bold", value: "" }),
+                "bold" => w.does(.Mark { name: "bold", value: "" }), "rule" => w.does(.Rule),
                 _ => { if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else if a == b && has_letters(w.lines[a].is) { w.types(one) } },
             }
             holds("round $round: $did", w.lines)
@@ -209,11 +210,11 @@ test "what is copied comes in again as it was, and as words elsewhere" {
     let (words_, own) = w.copied() ?? ("", "")
     assert words_ == "a b\n\n[x] c\n[ ] d\n1. e\n  1. f\n2. g"
     let there = text("one|two")
-    there.does(.Input { how: "insertFromPaste", text: words_.clone(), own: own.clone(), from: there.marked.from, to: there.marked.to, when: 0.0 })
+    there.does(.Input { how: "insertFromPaste", text: words_.clone(), own: own.clone(), was: "", from: there.marked.from, to: there.marked.to, when: 0.0 })
     holds("pasted", there.lines)
     assert there.shown() == "onea **b**\n\n- [x] c\n- [ ] d\n\n1. e\n\n   1. f\n2. g|two"
     let list = text("- a\n- b|")
-    list.does(.Input { how: "insertFromPaste", text: words_.clone(), own: own.clone(), from: list.marked.from, to: list.marked.to, when: 0.0 })
+    list.does(.Input { how: "insertFromPaste", text: words_.clone(), own: own.clone(), was: "", from: list.marked.from, to: list.marked.to, when: 0.0 })
     holds("pasted in a list", list.lines)
     // A piece of a line is only its letters.
     let piece = text("# He|ade|r").copied() ?? ("", "")
@@ -225,4 +226,45 @@ test "a long text shows its first lines, and says that there is more" {
     assert first_of(all, 0).0.len() == 3 && !first_of(all, 4).1 && words(first_of(all, 3).0) == "one\n\ntwo\nthree" && first_of(all, 3).1
     let long = first_of(lines_of("word ".repeat(100)), 2)
     assert long.1 && size(long.0[0].runs) == 181 && text_of(long.0[0].runs).ends_with("…")
+}
+
+test "one step back leads to where the caret was before it, whatever the browser says meanwhile" {
+    let w = text("ab|cd")
+    let line = w.lines[0].id
+    // The browser has its caret after the letter by the time that anybody hears of it.
+    w.does(.Marks { at: "$line 1 $line 1" })
+    w.does(.Letters { line, text: "aXbcd", at: 2, was: "$line 1 $line 1", composes: false, when: 10.0 })
+    w.does(.Letters { line, text: "aXYbcd", at: 3, was: "$line 2 $line 2", composes: false, when: 20.0 })
+    assert w.shown() == "aXY|bcd"
+    w.does(.Undo)
+    assert w.shown() == "a|bcd" && !w.can_undo()
+}
+
+test "what a phone's own menu asks for sets a mark, and what nobody knows the name of does nothing" {
+    let w = text("a |ord| b")
+    w.asks("formatBold")
+    assert w.shown() == "a |**ord**| b"
+    for how in ["formatJustifyFull", "formatFontColor", "something new"] { w.asks(how) }
+    assert w.shown() == "a |**ord**| b"
+}
+
+test "links, folds, a line across, and signs that mark what stands between them" {
+    becomes("a |ord| b", "link boats.example", "a |[ord](https://boats.example)| b")
+    becomes("a |[ord](https://boats.example)| b", "link ", "a |ord| b")
+    becomes("a [o|rd](https://boats.example) b", "link kim@boats.example", "a [o](mailto:kim@boats.example)|[rd](mailto:kim@boats.example) b")
+    becomes("a |", "link boats.example", "a [boats.example](https://boats.example)|")
+    becomes("a|", "link not an address", "a|")
+    becomes("|", "se boats.example/x https://a.example ", "se boats.example/x [https://a.example](https://a.example) |")
+    becomes("|", "**fet** och *lutad* och `kod` 2 * 3 * 4", "**fet** och _lutad_ och `kod` 2 \\* 3 \\* 4|")
+    becomes("a|b", "rule", "a\n\n---\n\n|b")
+    becomes("a\n\n|", "rule", "a\n\n---\n\n|")
+    becomes("|", "--- x", "---\n\nx|")
+    becomes("Titel|", "turn toggle, enter, i, enter, j, enter, enter, efter", "Titel\n\ni\n\nj\n\nefter|")
+    let w = text("Titel|")
+    w.does(.Turn("toggle"))
+    w.types("\ni")
+    assert w.lines.len() == 2 && w.lines[1].within[0].is == "toggle" && w.open.contains(w.lines[1].within[0].id)
+    w.stands(0, 0)
+    w.asks("deleteContentBackward")
+    assert w.lines[0].within.is_empty() && w.lines[1].within.is_empty()
 }
