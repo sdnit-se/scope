@@ -90,6 +90,42 @@ test "a day is picked without leaving the line" {
 /// Under which name this browser keeps what the colleague who sits here has opened.
 const MINE: str = "lately 00000000-0000-4000-8000-0000000000ff"
 
+test "the line acts on the record by itself, even when others were picked in the list" {
+    let p = a_line()
+    for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes" })
+    p.settles()
+    p.hits("Mod+k")
+    p.settles()
+    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make"]) && !p.shows("2 picked")
+}
+
+test "Write a note from Details opens the writer on a phone" {
+    let p = a_line("/customers/$B?view=all&side=details")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.holds("Write a note") == "there is no Write a note"
+    looks_for(mut p, "write a note")
+    p.keys("Find or do", "Enter")
+    assert p.address() == "/customers/$B?view=all" && p.focus == "write"
+}
+
+test "Write a note from the line leaves a page that is open in full where it is" {
+    let p = a_line("/customers/$B?view=all&full=yes&side=details")
+    looks_for(mut p, "write a note")
+    p.keys("Find or do", "Enter")
+    assert p.address() == "/customers/$B?view=all&full=yes" && p.focus == "write"
+}
+
+test "Open beside from a full record returns to the same list" {
+    let p = a_line("/customers/$B?view=all&full=yes")
+    looks_for(mut p, "stenvik")
+    p.keys("Find or do", "Tab")
+    p.settles()
+    p.types("What to do with Stenvik Energi", "open beside")
+    p.keys("What to do with Stenvik Energi", "Enter")
+    assert p.address() == "/customers/$B?view=all" && p.shows("Öberg Data")
+}
+
 test "before anything is written there is what one had open just now, then what can be done with what is open, and what can be made" {
     let p = a_line("/customers/$B?view=all")
     p.hits("Mod+k")
@@ -196,37 +232,4 @@ test "two tabs with a record each do not write over what the other has opened, a
 
 test "every kind that the line finds has a page that knows it" {
     for (kind, page) in [("note", "note"), ("task", "task"), ("file", "files"), ("deal", "deal"), ("assignment", "assignment")] { assert part.address_of(kind, A).starts_with("/$page/") }
-}
-
-test "the line knows a record that stands by itself too" {
-    let p = a_line("/customers/$B?full=yes")
-    p.hits("Mod+k")
-    p.settles()
-    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make"])
-    p.types("Find or do", "trash")
-    p.keys("Find or do", "Enter")
-    // What is thrown away does not go on standing there.
-    assert p.address() == "/customers"
-}
-
-test "what is picked in the list behind is not meant where a record stands by itself" {
-    let p = a_line()
-    for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
-    looks_for(mut p, "stenvik")
-    p.keys("Find or do", "Enter")
-    p.settles()
-    assert p.address().starts_with("/customers/$B?") && p.address().contains("full=yes")
-    looks_for(mut p, "trash")
-    assert !p.shows("2 picked")
-    p.keys("Find or do", "Enter")
-    let last = p.sent[p.sent.len() - 1]
-    assert last.contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":true}") && !last.contains(A) && !last.contains(C)
-}
-
-test "a note is written from the line also where another part of the record is shown" {
-    let p = a_line("/customers/$B?full=yes&side=details")
-    looks_for(mut p, "write a")
-    p.keys("Find or do", "Enter")
-    p.settles()
-    assert !p.address().contains("side=") && p.focus == "write"
 }

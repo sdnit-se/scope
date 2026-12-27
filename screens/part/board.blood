@@ -1,0 +1,117 @@
+/// Cards in lanes, by a choice or by whose they are. A card goes to another lane by mouse, by finger, and with Alt and an arrow. What one does with a row of a list one does with a card: the same letters, the
+/// same menu, the same way to pick several. A lane that the list leaves out stands closed at the side, with how many there are, and takes a card as well.
+namespace part
+
+pub struct Lane {
+    /// The value that all in it have, as JSON. How many they are and what they come to is said of all of them, also of those that are not drawn.
+    pub key: str, pub count: u64 = 0, pub sum: str = "",
+    /// The cards that are drawn, by their keys, and how many come with a press.
+    pub cards: Vec<str> = [], pub more: u64 = 0,
+    pub shut: bool = false, pub opens: web.Act = web.Act {},
+    /// What makes a new one there.
+    pub new: Option<Item> = .None,
+}
+pub struct Board {
+    pub name: str, pub label: web.Words, pub by: scope.Field, pub lanes: Vec<Lane>,
+    /// Whether whoever sits here may move the cards.
+    pub moves: bool = true,
+    /// Where a card leads, with `TYPED` for its key, and the one that is open.
+    pub leads: str, pub open: str = "", pub shows_more: web.Act = web.Act {},
+    pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
+}
+
+const BOARD: web.Look = web.look("board", [.Grid(.None), .Across(.Stretch), .Grow, .Scrolls, .Holds, .Edge(.Top, .Line), .Narrow([.Apart(.Top, .S4)])])
+const LANE: web.Look = web.look("lane", [
+    .Stack(.None), .Shrink, .LowAtLeast(.Bar), .Holds, .Edge(.Right, .Line), .Is("shut", [.Pad(.S4, .None)]),
+])
+const LANE_HEAD: web.Look = web.look("lane-head", [.Stack(.None), .Pad(.S4, .S4), .Keep])
+const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S3), .Weight(.Strong), .High(.Button), .Shrink])
+const LANE_NEW: web.Look = web.look("lane-new", [.Away])
+const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
+const CARDS: web.Look = web.look("cards", [.Stack(.S3), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6)])
+const CARD: web.Look = web.look("card", [
+    .Stack(.S2), .Keep, .Holds, .Pad(.S4, .S5), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Hover([.Back(.Point), .Edge(.All, .Edge), .Lift]),
+    .Is("chosen", [.Back(.Chosen), .Edge(.All, .Edge)]), .Is("picked", [.Back(.Chosen), .Ring(.ActInk)]),
+])
+const SHUT: web.Look = web.look("lane-shut", [.Stack(.S3), .Across(.Middle), .Hand, .Wide(.Whole), .Type(.Small), .Round(.Corner), .Pad(.S2, .None), .Hover([.Back(.Point)])])
+const CARD_DOTS: web.Look = web.look("card-dots", [.Over(.Right), .Pad(.S2, .S2), .WhenNear, .Is("open", [])])
+
+/// What one reads of a lane.
+fn lane_called(v: web.View, of: Board, lane: Lane) -> str { let said = said(v.tongue, of.by, lane.key); if said.is_empty() { v.tongue.word("None") } else { said } }
+fn lane_named(mut v: web.View, of: Board, lane: Lane) { if said(v.tongue, of.by, lane.key).is_empty() { v.say(t"None") } else { shows(mut v, of.by, lane.key) } }
+
+/// `drops` is what becomes of a card with this key when it is let go, with `TYPED` for where (`web.Dropped`), `items` what can be done with one, and `card` draws what stands in it: `now` is the one that has the keyboard.
+@inline
+pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Vec<Item>, card: (mut web.View, str, bool) -> ()) {
+    let (at, near, menu) = (v.own("at", ""), v.own("near", ""), v.own("menu", ""))
+    let (now, x, y) = of.stands_at(if (try at.now.split_once(" ")).ok() is .Some(two) { two.after.clone() } else { "" })
+    let does: Vec<(str, Vec<Item>)> = []
+    for id in [now.clone(), near.now.clone(), menu.now.clone(), if v.open.contains(" does ") { v.open.split(" ")[0].clone() } else { "" }] { if !id.is_empty() && !does.any({ it => it.0 == id }) { does.push((id.clone(), items(id))) } }
+    let sets: Vec<web.Set> = [
+        .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(60) } else { .Least(if v.narrow { 264 } else { 176 }) } for one in of.lanes]),
+        .Press(if of.picked.is_empty() { web.go(of.leads) } else { of.picks.clone() }), .Pick(of.picks.clone()), .Reach(of.reaches.clone()),
+        .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)), .Keys("Enter", web.go(of.leads)),
+    ]
+    for (key, to) in of.goes(x, y) { if !to.is_empty() { sets.push(.Keys(key.clone(), at.set("0 $to").and(web.focus("card $to")))) } }
+    if v.has.starts_with("card ") && !does.is_empty() { for item in does[0].1 { if item.key.len() == 1 { sets.push(.Keys(item.key.lower(), item.does(does[0].0))) } } }
+    if !of.picked.is_empty() { sets.push(.Keys("Escape", of.lets_go.clone())) }
+    v.el("div", BOARD, sets) { v => for lane in of.lanes {
+        let called = lane_called(v, of, lane)
+        v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("shut", lane.shut), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
+            if lane.shut {
+                v.el("button", SHUT, [.Attr("type", "button"), .Press(lane.opens.clone())]) { v =>
+                    if stages(of.by) > 0 { shows(mut v, of.by, lane.key, true) }
+                    v.el("span", LANE_WORDS, []) { v => v.text(called) }
+                    v.el("span", FAINT, []) { v => v.say(t"${lane.count}") }
+                }
+            } else {
+                v.el("div", LANE_HEAD, []) { v =>
+                    v.el("div", LANE_NAME, []) { v =>
+                        v.el("h2", LANE_WORDS, []) { v => lane_named(mut v, of, lane) }
+                        v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") }
+                        if lane.new is .Some(new) { v.el("div", LANE_NEW, []) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
+                    }
+                    if of.lanes.any({ one => !one.sum.is_empty() }) { v.el("div", QUIET, []) { v => v.text(if lane.sum.is_empty() { "\u{a0}" } else { lane.sum }) } }
+                }
+                v.el("div", CARDS, []) { v =>
+                    // The Tab key goes from lane to lane: to the one that has the keyboard, or to the first.
+                    let stops = if lane.cards.contains(now) { now.clone() } else if lane.cards.is_empty() { "" } else { lane.cards[0].clone() }
+                    for id in lane.cards {
+                        let is_now = id == now
+                        v.el("article", CARD, [
+                            .Key(id.clone()), .Name("card $id"), .Attr("data-key", id.clone()), .Attr("data-at", "0"), .Attr("tabindex", if id == stops { "0" } else { "-1" }), .Rides { list: of.name.clone(), key: id.clone() },
+                            if of.moves { web.drags(list: of.name.clone(), key: id.clone(), drop: drops(id).and(web.focus("card $id"))) } else { .None }, .IsIf("chosen", id == of.open), .IsIf("picked", of.picked.contains(id)),
+                        ]) { v =>
+                            card(mut v, id, is_now)
+                            for one in does { if one.0 == id { v.el("div", CARD_DOTS, [.Key("dots"), .IsIf("open", menu.now == id || v.open.starts_with("$id does "))]) { v => dots(mut v, menu, id, one.1) } } }
+                        }
+                    }
+                    if lane.more > 0 { button(mut v, t"Show ${lane.more} more", of.shows_more, kind: .Bare, sign: .Down) }
+                }
+            }
+        }
+    } }
+}
+/// Which card has the keyboard: this one, or the first, and in which lane and how far down.
+fn Board.stands_at(b: Board, id: str) -> (str, u64, u64) {
+    for x in 0..b.lanes.len() { if b.lanes[x].cards.find_index({ one => one == id }) is .Some(y) { return (id.clone(), x, y) } }
+    for x in 0..b.lanes.len() { if !b.lanes[x].cards.is_empty() { return (b.lanes[x].cards[0].clone(), x, 0) } }
+    ("", 0, 0)
+}
+/// Where the arrows go from there. To the sides it is the next lane that has a card.
+fn Board.goes(b: Board, x: u64, y: u64) -> Vec<(str, str)> {
+    if b.lanes.is_empty() { return [] }
+    let (own, left, right): (Vec<str>, str, str) = (b.lanes[x].cards.clone(), "", "")
+    for i in 0..b.lanes.len() { let all = b.lanes[i].cards; if !all.is_empty() { let one = all[std.num.min(y, all.len() - 1)].clone(); if i < x { left = one } else if i > x && right.is_empty() { right = one } } }
+    [("ArrowUp", if y > 0 { own[y - 1].clone() } else { "" }), ("ArrowDown", if y + 1 < own.len() { own[y + 1].clone() } else { "" }), ("ArrowLeft", left), ("ArrowRight", right)]
+}
+
+fn board_shown(mut v: web.View) {
+    let stages: Vec<scope.Choice> = [scope.Choice.of(one) for one in ["qualification=Qualification", "meeting=Meeting", "won=Won", "lost=Lost"]]
+    let of = Board {
+        name: "shown-board", label: t"Deals", by: scope.Field { choices: .Some(stages), ..scope.Field.plain("stage", "Stage", .Choice) }, leads: "/parts", picked: ["b"],
+        lanes: [Lane { key: "\"qualification\"", count: 14, sum: "105,000 kr", cards: ["a", "b"], more: 12 }, Lane { key: "\"meeting\"" }, Lane { key: "\"won\"", count: 64, shut: true }, Lane { key: "\"lost\"", count: 61, shut: true }],
+    }
+    v.el("div", BOARD_SHOWN, []) { v => board(mut v, of, { _id => web.nothing() }, { _id => [] }) { v, id, _now => named(mut v, if id == "a" { "Cameras at the gate" } else { "On-call work" }) } }
+}
+const BOARD_SHOWN: web.Look = web.look("board-shown", [.Wide(.Dialog), .High(.Menu), .Row(.None), .Across(.Stretch), .Clips])
