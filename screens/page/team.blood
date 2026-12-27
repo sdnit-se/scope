@@ -1,0 +1,238 @@
+/// Shared conversations open from Mine as well as from Team.
+namespace page
+
+@derive(std.Json, web.Row)
+struct Conversation {
+    id: scope.Id, who: Option<str>, address: Option<str>, subject: Option<str>, words: Option<str>,
+    owner: Option<web.Link>, until: Option<str>,
+    mailbox: Option<web.Link>, person: Option<web.Link>, state: str, latest: Option<str>, done_at: Option<str>,
+}
+@derive(std.Json, web.Row)
+struct Message {
+    id: scope.Id, thread: web.Link, at: str, direction: str, sender: Option<str>, sender_name: Option<str>,
+    body: Option<str>, quoted: Option<str>, others: Option<Vec<scope.mail.Person>>, reply: Option<web.Link>,
+}
+@derive(std.Json, web.Row)
+struct Reply {
+    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>,
+}
+
+@derive(std.Json, web.Row)
+struct HeldReply { id: scope.Id, recipient: Option<str>, thread: Option<web.Link> }
+
+@derive(std.Json)
+struct Team {
+    waiting: web.Asked<Conversation> = web.Asked.none(),
+    opened: web.Asked<Conversation> = web.Asked.none(),
+    held: web.Asked<HeldReply> = web.Asked.none(),
+    archive: web.Asked<Conversation> = web.Asked.none(),
+    messages: web.Asked<Message> = web.Asked.none(),
+    replies: web.Asked<Reply> = web.Asked.none(),
+}
+
+@derive(std.Json)
+pub enum TeamSaid {
+    Close(scope.Id),
+    Later { id: scope.Id, until: Option<str> },
+}
+
+fn team_tray(at: TodayAt) -> bool { at.tray is "team" | "team-later" | "archive" }
+fn conversation_key(id: scope.Id) -> str { "thread:$id" }
+fn Team.rows(box: Team, at: TodayAt) -> view web.Asked<Conversation> from { box } {
+    if at.tray == "archive" { box.archive } else { box.waiting }
+}
+
+fn conversations(archive: bool) -> scope.Find {
+    let states: Vec<str> = if archive { ["done", "replied"] } else { ["needs_reply", "sending", "unsure"] }
+    scope.Find { kind: "thread", order: .Some(["-latest"]), limit: .Some(2000),
+        fits: .Some(scope.Where { field: .Some("state"), equals: .Some(scope.to("state", states).1) }) }
+}
+
+fn Team.thread(box: Team, at: TodayAt) -> Option<scope.Id> {
+    if at.open.starts_with("reply:") {
+        let reply = scope.Id.parse(at.open[6..]) ?? return .None
+        return .Some(box.held.by(reply)?.thread?.id)
+    }
+    (try scope.Id.parse(at.open.strip_prefix("thread:") ?? return .None)).ok()
+}
+
+fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
+    if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
+    if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
+    if !team_tray(at) && d.kind("reply").is_some() {
+        let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
+        if answer is .Some(tray) {
+            let ids = [i.id for i in tray.items if i.kind == "reply"]
+            if at.open.starts_with("reply:") && (try scope.Id.parse(at.open[6..])).ok() is .Some(id) && !ids.contains(id) { ids.push(id) }
+            if !ids.is_empty() {
+                let wanted = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+                d.find(mut box.held, scope.Find { kind: "reply", fits: .Some(wanted), limit: .Some(2000) })
+            }
+        }
+    }
+    let id = box.thread(at) ?? return
+    d.find(mut box.opened, scope.Find { kind: "thread", fits: .Some(web.is("id", id)) })
+    let fits = web.is("thread", id)
+    d.find(mut box.messages, scope.Find { kind: "message", fits: .Some(fits.clone()), order: .Some(["-at"]), limit: .Some(2000) })
+    d.find(mut box.replies, scope.Find { kind: "reply", fits: .Some(fits), order: .Some(["-made_at"]), limit: .Some(2000) })
+}
+
+fn Team.state(box: Team, at: TodayAt, v: web.View) -> web.State {
+    if v.kind("thread").is_none() { .Here } else { box.rows(at).state() }
+}
+
+fn Conversation.later(c: Conversation, now: i64) -> bool {
+    c.state == "needs_reply" && c.until is .Some(stamp) && web.moment(stamp) is .Some(when) && when.ms > now
+}
+
+fn Team.count(box: Team, now: i64) -> u64 {
+    let count = 0u64
+    for n in 0..box.waiting.len() {
+        let c = box.waiting.row(n)
+        if !(c.state is "done" | "replied") && !c.later(now) { count += 1 }
+    }
+    count
+}
+
+fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
+    let rows = box.rows(at)
+    let out: Vec<scope.inbox.Item> = []
+    for n in 0..rows.len() {
+        let c = rows.row(n)
+        if (c.state is "done" | "replied") != (at.tray == "archive") || c.later(now) != (at.tray == "team-later") { continue }
+        let subject = c.subject ?? ""
+        let who = c.who ?? c.address ?? ""
+        let words = c.words ?? subject
+        let text = "$who $subject $words ${c.address ?? ""} ${web.name_of(c.mailbox)}".lower()
+        if !at.words.lower().split(" ").all({ word => text.contains(word) }) { continue }
+        out.push(scope.inbox.Item {
+            what: conversation_key(c.id), kind: "thread", id: c.id, title: words.clone(), about: who.clone(),
+            person: .None, at: c.latest.clone(), due: .None, state: c.state.clone(), facts: "", late: false,
+            read: true, dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
+        })
+    }
+    out
+}
+
+fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
+    let thread = box.thread(at) ?? return
+    let .Some(c) = box.opened.by(thread) else { return }
+    let state = c.state.clone()
+    let latest = c.latest.clone()
+    let was = c.done_at.clone()
+    match said {
+        .Later { id, until } => {
+            if id != thread || state != "needs_reply" { return }
+            d.change([web.set("thread", id, [web.put("until", until.clone()).from(c.until)])], if until.is_some() { t"Reminder set." } else { t"Moved to inbox." })
+        },
+        .Close(id) => {
+            if id != thread || !(state is "done" | "needs_reply") { return }
+            let done: Option<str> = if state == "done" { .None } else { .Some(latest ?? return) }
+            let puts: Vec<web.Put> = [web.put("done_at", done).from(was)]
+            if c.until.is_some() { puts.push(web.put<Option<str>>("until", .None).from(c.until)) }
+            d.change([web.set("thread", id, puts)], if done.is_none() { t"Conversation reopened." } else { t"Marked done." })
+        },
+    }
+}
+
+fn team_action(what: TeamSaid) -> web.Act { web.say(TodaySaid.Team(what.clone())) }
+
+const MAIL_TEXT: web.Look = web.look("today-mail", [.Lines, .Shrink, .PadSide(.Left, .S7)])
+const MAIL_BLOCK: web.Look = web.look("today-message", [.Stack(.S3), .Keep])
+
+fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act) {
+    let .Some(c) = box.opened.by(id) else {
+        part.stands(mut v, box.opened.state(), 0, t"This record is no longer available.")
+        return
+    }
+    let name = c.who ?? c.address ?? ""
+    part.bar(mut v) { v =>
+        v.el("span", UPCOMING, []) { v =>
+            part.sign(mut v, .Mail)
+            part.named(mut v, web.name_of(c.mailbox))
+            if c.person is .Some(person) {
+                part.button(mut v, t"Open contact", web.go(web.to("people", ListAt { open: "${person.id}" })), kind: .Bare, sign: .People)
+            }
+        }
+        part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+    }
+    v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text((c.subject ?? name).clone()) }
+    part.stands(mut v, box.messages.state(), box.messages.len(), t"No messages here.")
+    if !(box.messages.state() is .Here) { return }
+    let lines: Vec<(str, bool, u64)> = []
+    for n in 0..box.messages.len() { lines.push((box.messages.row(n).at.clone(), true, n)) }
+    for n in 0..box.replies.len() { lines.push((box.replies.row(n).made_at.clone(), false, n)) }
+    lines.sort_by { a, b => a.0.cmp(b.0) }
+    for (_, incoming, n) in lines {
+        if incoming {
+            let m = box.messages.row(n)
+            if m.thread.id != id || m.reply.is_some() { continue }
+            let from = m.sender_name ?? m.sender ?? ""
+            v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
+                part.bar(mut v) { v =>
+                    part.contact(mut v, from)
+                    if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                }
+                v.el("p", MAIL_TEXT, []) { v => v.text(web.or_empty(m.body)) }
+                if m.quoted is .Some(quote) && !quote.is_empty() {
+                    let show = v.own("quoted", false)
+                    part.bar(mut v) { v => part.button(mut v, if show.now { t"Hide earlier text" } else { t"Show earlier text" }, show.set(!show.now), kind: .Bare) }
+                    if show.now { v.el("p", MAIL_TEXT, []) { v => v.text(quote.clone()) } }
+                }
+            }
+        } else {
+            let r = box.replies.row(n)
+            if r.thread.id != id { continue }
+            v.el("div", part.SAID, [.Key("${r.id}")]) { v =>
+                part.bar(mut v) { v =>
+                    let who = web.name_of(r.made_by)
+                    v.el("span", part.STRONG, []) { v => v.text(if who.is_empty() { web.or_empty(r.sender) } else { who.clone() }) }
+                    if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
+                }
+                v.el("p", part.PROSE, []) { v => v.text(r.body.clone()) }
+                if r.state is "held" | "stopped" {
+                    let why = v.tongue.word(web.or_empty(r.held))
+                    v.el("span", NOT_SENT, [.Role("alert")]) { v =>
+                        v.say(t"Not sent")
+                        if !why.is_empty() { v.text(" · $why") }
+                        else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
+                    }
+                }
+            }
+        }
+    }
+    if c.state == "sending" { part.empty(mut v, t"Sending…") }
+    if v.kind("thread") is .Some(k) && k.may.contains("change") {
+        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
+        let record = web.Record { id: "$id", raw: std.json.encode(c) }
+        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
+        v.el("div", ACTIONS, []) { v =>
+            if c.state == "needs_reply" && later_allowed {
+                if c.later(v.tongue.now) {
+                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Time, kind: .Bare)
+                } else {
+                    let later: Vec<part.Item> = []
+                    let today = v.tongue.today()
+                    for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
+                        let until = v.tongue.at(std.time.add_days(today, days), 540)
+                        later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
+                    }
+                    part.menu(mut v, "conversation later", t"Later", later, .Time)
+                }
+            }
+            if c.state is "needs_reply" | "unsure" {
+                if assign is .Some(action) {
+                    part.actions(mut v, "assign thread", [action.clone()], true)
+                    if c.owner is .Some(owner) { part.colleague(mut v, owner, named: !v.narrow) } else { part.nobody(mut v) }
+                }
+            }
+            if c.state is "needs_reply" | "done" {
+                v.el("span", RIGHT, []) { _v => }
+                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
+            }
+        }
+    }
+}
+
+const NOT_SENT: web.Look = web.look("today-not-sent", [.Ink(.Late), .Lines, .Keep])
+const RIGHT: web.Look = web.look("today-right", [.Grow])
