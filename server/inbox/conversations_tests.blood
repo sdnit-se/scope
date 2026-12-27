@@ -1,0 +1,73 @@
+namespace scope
+
+test "a shared conversation assigned to me waits in my inbox alone until done" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            assert whats(sven)? == ""
+            let _ = tried(tove, "change", these_changes([Change.to("thread", thread, [to("owner", sven.member)])]))?
+            let one = inbox_item(sven, "The boat")?
+            assert one.what == "thread:$thread" && one.about == "Kim Lund" && !one.read && whats(tove)? == ""
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("done_at", one.at)])]))?
+            assert whats(sven)? == ""
+        }
+    }
+}
+
+test "new mail brings the conversation back from Later to the same person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let until = hours(8)
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me"), to("until", until)])]))?
+            assert whats(sven)? == "" && inbox_of(sven)?.rests.contains("clock:$until") && inbox_of(sven)?.unread == 0
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: "thread:$thread", read: .Some(true) })?
+            let _ = Db.ask(sql"UPDATE mark_all SET read_at = ${hours(-24)}")?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "And the oars?", 1))?
+            let one = inbox_item(sven, "The boat")?
+            assert one.what == "thread:$thread" && one.until.is_none() && !one.read
+        }
+    }
+}
+
+test "when the person who had the conversation leaves, a colleague can take it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            let _ = tried(tove, "change", these_changes([Change.to("thread", thread, [to("owner", "me")])]))?
+            let _ = tried(olga()?, "change", these_changes([Change.to("member", tove.member ?? thread, [to("left_at", hours(0))])]))?
+            assert whats(sven)? == "The boat" && whats(olga()?)?.contains("The boat")
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me")])]))?
+            assert whats(sven)? == "The boat" && !whats(olga()?)?.contains("The boat")
+        }
+    }
+}
+
+test "the book before conversation assignment can open the same company and leaves both fields alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let until = hours(8)
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me"), to("until", until)])]))?
+            let previous = whole_book()?
+            previous.shape.fields.retain({ f => f.kind != "thread" || !(f.name is "owner" | "until") })
+            settled(previous)?
+            assert thread_state(thread)? == "needs_reply"
+            settled(whole_book()?)?
+            assert inbox_item(sven, "The boat")?.until == .Some(until)
+        }
+    }
+}
+
+test "when the shared reminder falls due, the owner sees it as unread" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("owner", "me"), to("until", hours(-1))])]))?
+            let _ = tried(sven, "inbox.mark", scope.inbox.Mark { what: "thread:$thread", read: .Some(true) })?
+            let _ = Db.ask(sql"UPDATE mark_all SET read_at = ${hours(-2)}")?
+            let one = inbox_item(sven, "The boat")?
+            assert !one.read && one.until.is_none()
+        }
+    }
+}

@@ -24,7 +24,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.index("measured", "trashed note", "the mails that somebody clicked in", only: CLICKED)
 
     b.reads("inbox", std.text.join([
-        "What waits for you: website forms, tasks, deals that should have closed, applications to look at,",
+        "What waits for you: website forms, tasks, conversations assigned to you, deals that should have closed, applications,",
         "somebody who clicked in a mail that you wrote, mail that is not sorted any more, and what you left to be done",
         "and could not be. What is late comes first, then what is due soonest.",
     ], " "), waiting)?
@@ -260,6 +260,7 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
         let state = a.worded("application", "stage", one.state)
         items.push(Item { about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
     }
+    items.append_move(conversations(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
     items.append_move(clicks(mut a)?)
@@ -284,10 +285,15 @@ priv fn Asked.is_over(a: Asked, when: Option<str>) -> bool { when is .Some(at) &
 
 /// Puts on an item what I have said of it.
 priv fn Asked.say(a: Asked, mut one: Item) {
+    let reminder = one.until.clone()
+    if reminder is .Some(until) && until <= a.now { one.until = .None }
     let .Some(at) = a.marks.find_index({ mark => mark.what == one.what }) else { return }
     let mark: view MarkRow = a.marks[at]
     // It is new again when its time has come, and what is put away is nothing that anybody has left unread.
     one.read = mark.read_at is .Some(read) && !(mark.until is .Some(until) && until <= a.now && read < until)
+    if one.kind == "thread" && mark.read_at is .Some(read) {
+        if one.at is .Some(latest) && read < latest || reminder is .Some(until) && read < until { one.read = false }
+    }
     one.dismissed = mark.dismissed_as == .Some(one.facts.clone())
     if !one.dismissed && mark.until is .Some(until) && until > a.now { one.until = .Some(until.clone()) }
     one.read = one.read || one.dismissed || one.until.is_some()
@@ -303,6 +309,40 @@ priv fn Asked.changes_at(a: Asked, items: Vec<Item>) -> Option<str> {
     }
     to_come.sort()
     to_come.get_cloned(0)
+}
+
+// ── Shared conversations ──
+
+@derive(std.Json, scope.Row)
+priv struct WaitingMail {
+    id: str, subject: Option<str>, who: Option<str>, state: str, latest: str, until: Option<str>,
+}
+
+/// An unassigned conversation waits in the shared mailbox. When its owner
+/// has left, bring it to everyone who can give it to somebody else.
+priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let .Some(kind) = a.shows("thread", "owner until state latest who subject") else { return [] }
+    a.rests_on("member message reply letter")
+    let mine = scope.it(a.by.member)
+    let orphan = if kind.may.contains("change") { sql.frag(nobodys("t")) } else { sql"0" }
+    let rows: Vec<WaitingMail> = scope.known_unseen(SEEN, sql"""
+        SELECT r.uid AS id, t.subject, t.until, ${kind.field("who")?.at()} AS who,
+          ${kind.field("state")?.at()} AS state, ${kind.field("latest")?.at()} AS latest
+        FROM ${kind.rows()}
+        WHERE t.owner IS NOT NULL AND (t.owner = $mine OR $orphan) AND NOT t.trashed AND ${kind.guard()}
+          AND state IN ('needs_reply', 'unsure')
+        ORDER BY coalesce(t.until > :now, 0), latest DESC LIMIT 500
+        """)?
+    let out: Vec<Item> = []
+    for one in rows {
+        let later: Option<str> = if one.state == "unsure" { .None } else { one.until.clone() }
+        out.push(Item {
+            about: said(one.who), state: one.state.clone(), at: .Some(one.latest.clone()),
+            until: later.clone(), read: later is .Some(until) && until > a.now, facts: "${one.state} ${one.latest}",
+            ..item("thread", one.id, one.subject)?
+        })
+    }
+    out
 }
 
 // ── Forms ──
