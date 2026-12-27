@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 
 const control = process.env.CONTROL
 assert(process.env.SCREENS_TRIAL === '1' && control?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
-ends_by(60)
+const timer = ends_by(60)
 const browser = await starts()
 try {
   for (const mine of [false, true]) {
@@ -67,4 +67,4 @@ try {
     await page.unrouteAll({ behavior: 'wait' })
     await context.close()
   }
-} finally { await browser.close() }
+} finally { await browser.close(); clearTimeout(timer) }
