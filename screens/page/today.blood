@@ -7,6 +7,7 @@ pub struct TodayAt { pub form: str = "", pub skip: str = "", pub open: str = "",
 
 @derive(std.Json)
 pub struct Today {
+    inbox: web.Learnt<scope.inbox.Contents> = web.Learnt.none(),
     team: Team = Team {},
     submissions: Submissions = Submissions {},
     older: part.Older = part.Older {},
@@ -47,13 +48,13 @@ impl web.Page<TodayAt, TodaySaid> for Today {
     fn asks(mut s: Self, at: TodayAt, mut d: web.Data) {
         s.team.asks(at, mut d)
         s.submissions.asks(at, mut d)
+        d.asks(mut s.inbox, "inbox", today_inbox())
         if team_tray(at) { return }
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
             d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
         }
-        if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() {
-            let (_, answer) = d.look<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
-            if answer is .Some(box) { s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at)) }
+        if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() && s.inbox.now is .Some(box) {
+            s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at))
         }
         let .Some(two) = (try at.open.split_once(":")).ok() else { return }
         let id = scope.Id.parse(two.after) ?? return
@@ -85,8 +86,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 if key != at.open { s.team.review = web.Review.none() }
                 at.open = key.clone()
                 d.focus("today heading")
-                let (_, answer) = d.look<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
-                if answer is .Some(box) && box.items.find({ i => i.what == key && !i.read }) is .Some(row) {
+                if s.inbox.now is .Some(box) && box.items.find({ i => i.what == key && !i.read }) is .Some(row) {
                     mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, row.along, true)
                 }
             },
@@ -135,11 +135,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
     }
 
     fn view(s: Self, at: TodayAt, mut v: web.View) {
-        let (_, answer) = v.looks<scope.inbox.Inbox, scope.inbox.Contents>("inbox", today_inbox())
-        let .Some(box) = answer else {
-            let ask = scope.Step { name: "inbox", input: std.json.encode(today_inbox()) }
-            if v.answers.get_view(std.json.encode(ask)) is .Some(a) && (!a.sorry.is_empty() || a.version > 0) {
-                part.sorry(mut v, a.sorry)
+        let .Some(box) = s.inbox.now else {
+            if !s.inbox.sorry.is_empty() || s.inbox.stamp() > 0 {
+                part.sorry(mut v, s.inbox.sorry)
                 part.button(mut v, t"Try again", web.say(TodaySaid.Refresh))
             } else { part.empty(mut v, t"Fetching ...") }
             return
@@ -182,8 +180,8 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     else if reviewing && s.older.waits() { part.empty(mut v, t"Fetching ...") }
                     else if rows.is_empty() && (old.is_empty() || reviewing) { part.empty(mut v, if at.words.is_empty() && at.only.is_empty() { t"Nothing waiting here." } else { t"Nothing here fits." }) }
                     let list: Vec<web.Set> = []
-                    list.push(.Scroll)
-                    list.push(.Key("${at.form} ${at.skip} ${at.tray} ${at.only} ${at.words} ${at.pile}"))
+                    list.push(.Scroll { list: "today", words: at.words.clone() })
+                    list.push(.Key("${at.form} ${at.skip} ${at.tray} ${at.only} ${at.pile}"))
                     let owners: Map<str, web.Link> = Map.new()
                     let threads = s.team.rows(at)
                     if team_tray(at) && threads.len() == 2000 { part.empty(mut v, t"Showing the latest 2,000 conversations.") }
@@ -282,7 +280,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) 
     if at.tray == "forms" { archive_filters(mut v, at); return }
     let team = team_tray(at)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"Mine", to: "/today", on: !team, count: .Some(box.unread) }]
-    if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Team", to: "/today?tray=team", on: team, count: .Some(count) }) }
+    if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Shared inbox", to: "/today?tray=team", on: team, count: .Some(count) }) }
     let items: Vec<part.Item> = []
     if team {
         items.push(part.Item { words: t"Waiting", act: web.go("/today?tray=team"), marks: .One, on: at.tray == "team" })
@@ -311,7 +309,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) 
         let name = match at.tray { "archive" => t"Answered and done", "team-later" | "later" => t"Later", _ => t"Dismissed" }
         part.button(mut v, name, web.go(if team { "/today?tray=team" } else { "/today" }), sign: .Close)
     }
-    part.field(mut v, t"Find", at.words, web.say(TodaySaid.Filter(web.TYPED)), sign: .Find)
+    part.field(mut v, t"Search", at.words, web.say(TodaySaid.Filter(web.TYPED)), sign: .Find)
     if !at.only.is_empty() { part.button(mut v, part.today_kind(at.only).0, web.go(web.to("today", all)), sign: .Close) }
 }
 

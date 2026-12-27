@@ -8,6 +8,7 @@ pub struct Trial {
     has: Map<str, str> = Map.new(),
     /// What the operations answer that only look.
     pub answers: Map<str, str> = Map.new(),
+    pub downloaded: str = "",
     pub copied: str = "", pub left: str = "",
     /// What a preview would change: `[{"kind":"company","id":".."}]`.
     pub would: str = "[]",
@@ -61,6 +62,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             },
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Copy { text } => t.copied = text.clone(), .Leave { to } => t.left = to.clone(),
+            .Download { body, .. } => t.downloaded = body.clone(),
             .Pour { id, .. } => t.pours.push(id.clone()),
             .Keep { name, value, .. } => t.kept.insert(name.clone(), value.clone()),
             .Go { push, .. } => { if push { t.pushed += 1 } },
@@ -239,6 +241,16 @@ priv fn Trial.tells(mut t: Trial, what: str, node: u32, text: str, key: str) { t
 pub fn Trial.press(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("press", name)
     if t.app.drawn.attr(node, "href") is .Some(to) { t.happens(Happened { what: "go", text: to }) } else { t.tells("press", node, "", "") }
+}
+/// Somebody scrolls what is called this so that `top` pixels of it are above.
+pub fn Trial.scrolls(mut t: Trial, name: str, top: f64) needs { std.test.Asserts } {
+    let node = t.the("scroll", name)
+    t.happens(Happened { what: "scroll", node: t.app.drawn.nodes[node].dom, top, high: 900.0 })
+}
+/// How much of what is called this is above.
+pub fn Trial.above(t: Trial, name: str) -> f64 needs { std.test.Asserts } {
+    let node = t.the("scroll", name)
+    if t.app.v.slots.get_view(scroll_slot(t.app.drawn.nodes[node].id)) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).top } else { 0.0 }
 }
 pub fn Trial.types(mut t: Trial, name: str, text: str) needs { std.test.Asserts } {
     let node = t.the("type", name)

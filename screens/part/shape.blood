@@ -4,10 +4,11 @@ namespace part
 @derive(std.Json)
 pub enum Shape {
     /// Whoever may see and change companies may do the same with it, so that it is there for everybody at once.
-    Kind { many: str, one: str, like: Vec<Alike> },
-    Field { kind: str, words: str, holds: str, links: str },
-    /// What a field may be. `was` is what stood there, so that nobody writes over a colleague.
-    Choices { field: str, now: Vec<scope.Choice>, was: Vec<scope.Choice> }, Add { field: str, words: str, was: Vec<scope.Choice> }, Move { field: str, value: str, to: str, was: Vec<scope.Choice> },
+    /// `taken` are the permanent names that are there already, also of what is off.
+    Kind { many: str, one: str, like: Vec<Alike>, taken: Vec<str> },
+    Field { kind: str, words: str, holds: str, links: str, taken: Vec<str> },
+    /// What a field may be. `was` is what stood there, letter by letter, so that nobody writes over a colleague.
+    Choices { field: str, now: Vec<scope.Choice>, was: std.json.Value }, Add { field: str, words: str, was: std.json.Value }, Move { field: str, value: str, to: str, was: std.json.Value },
     /// From the field, from every record that has it and from the lists and pages that go by it. They get the other one instead, or nothing.
     Drop { kind: str, field: str, value: str, becomes: str },
     /// What is off keeps all that is in it, and nobody sees it.
@@ -34,8 +35,8 @@ pub fn sort_of(holds: str, links: str, shown: std.json.Value) -> web.Words {
 
 pub fn does_shape(said: Shape, mut d: web.Data) {
     match said {
-        .Kind { many, one, like } => {
-            let (name, id) = ("c_${slug(many)}", d.fresh())
+        .Kind { many, one, like, taken } => {
+            let (name, id) = (permanent(many, taken), d.fresh())
             let all: Vec<web.Write> = [
                 web.make("kind", id, [web.put("name", name), web.put("words", many.trim()), web.put("single", one.trim()), web.put("label", "c_name")]),
                 web.make("field", d.fresh(), [web.put("kind", name), web.put("name", "c_name"), web.put("words", "Name"), web.put("type", "text"), web.put("closed", false), web.put("searched", true)]),
@@ -44,9 +45,9 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
             d.change(all, t"${many.trim()} are there now.")
             d.go("/kinds/$id")
         },
-        .Field { kind, words, holds, links } => {
+        .Field { kind, words, holds, links, taken } => {
             let (id, type): (scope.Id, str) = (d.fresh(), match holds { "percent" => "number", "file" => "link", _ => holds.clone() })
-            let puts: Vec<web.Put> = [web.put("kind", kind), web.put("name", "c_${slug(words)}"), web.put("words", words.trim()), web.put("type", type), web.put("closed", false), web.put("searched", type is "text" | "prose" | "email" | "emails")]
+            let puts: Vec<web.Put> = [web.put("kind", kind), web.put("name", permanent(words, taken)), web.put("words", words.trim()), web.put("type", type), web.put("closed", false), web.put("searched", type is "text" | "prose" | "email" | "emails")]
             if holds == "percent" { puts.push(web.put("shown", As { as: "percent" })) }
             if type == "link" { puts.push(web.put("links", if holds == "file" { "file" } else { links.clone() })) }
             if type is "choice" | "choices" { puts.push(web.put("choices", Vec.new<scope.Choice>())) }
@@ -55,7 +56,7 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
         },
         .Choices { field, now, was } => chooses(mut d, field, now, was),
         .Add { field, words, was } => {
-            let (now, value) = (was.clone(), slug(words))
+            let (now, value) = (choices_in(was), slug(words))
             if value.is_empty() { return }
             // Two may be called alike, and are known apart.
             let (first, n) = (value.clone(), 2u64)
@@ -65,10 +66,11 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
         },
         .Move { field, value, to, was } => {
             let before = if (try std.json.decode<web.Dropped>(to)).ok() is .Some(it) { it.before.clone() } else { to.clone() }
-            let .Some(at) = was.find_index({ one => one.value == value }) else { return }
+            let all = choices_in(was)
+            let .Some(at) = all.find_index({ one => one.value == value }) else { return }
             let now: Vec<scope.Choice> = []
-            for one in was { if one.value == before { now.push(was[at].clone()) }; if one.value != value { now.push(one.clone()) } }
-            if now.len() < was.len() { now.push(was[at].clone()) }
+            for one in all { if one.value == before { now.push(all[at].clone()) }; if one.value != value { now.push(one.clone()) } }
+            if now.len() < all.len() { now.push(all[at].clone()) }
             chooses(mut d, field, now, was)
         },
         .Drop { kind, field, value, becomes } => d.does("choice.drop", scope.shape.DropChoice { kind: kind.clone(), field: field.clone(), value: value.clone(), becomes: if becomes.is_empty() { .None } else { .Some(becomes.clone()) } }, t"The choice is taken away."),
@@ -79,7 +81,17 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
 }
 @derive(std.Json)
 struct As { as: str }
-fn chooses(mut d: web.Data, field: str, now: Vec<scope.Choice>, was: Vec<scope.Choice>) {
+fn chooses(mut d: web.Data, field: str, now: Vec<scope.Choice>, was: std.json.Value) {
     let id = scope.Id.parse(field) catch { std.Malformed { .. } => return }
     d.change([web.set("field", id, [web.put("choices", now).from(was)])], t"The choices are saved.")
+}
+pub fn choices_in(raw: std.json.Value) -> Vec<scope.Choice> { (try std.json.decode<Vec<scope.Choice>>(std.json.encode(raw))).ok() ?? [] }
+/// A permanent name made of the words, which no other has. The server takes fifty letters.
+fn permanent(words: str, taken: Vec<str>) -> str {
+    let plain = slug(words)
+    if plain.len() > 40 { plain = plain[..40].clone() }
+    let first = "c_${if plain.is_empty() { "x" } else { plain }}"
+    let (name, n) = (first.clone(), 2u64)
+    while taken.contains(name) { name = "${first}_$n"; n += 1 }
+    name
 }
