@@ -59,9 +59,8 @@ pub fn deeds() -> Vec<Deed> {
     ]
 }
 
-/// What leads out of Scope is a link, which only a press follows, so it promises no key.
 fn Deed.item(one: Deed, how: How) -> Item {
-    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: if how.out.is_empty() { one.key.clone() } else { "" }, quick: one.quick, apart: one.apart, bad: one.bad }
+    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
 /// What can be done with this now.
 pub fn can(k: scope.Kind, on: On) -> Vec<Item> {
@@ -77,7 +76,7 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str } }
+pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str } }
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
@@ -95,5 +94,31 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put("owner", me)) }
             d.change([web.make("task", task, puts), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
         },
+        .Make { kind, name } => {
+            if name.trim().is_empty() { return }
+            let (id, puts) = (d.fresh(), web.named(kind, if d.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, name))
+            if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
+            d.change([web.make(kind, id, puts)], t"${name.trim()} is there now.")
+            d.go(beside_of(kind, "$id"))
+        },
     }
+}
+
+/// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
+pub fn keys_everywhere() -> Vec<(str, web.Words)> {
+    [("Ctrl K", t"Find or do"), ("/", t"Filter the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Send what is written")]
+}
+/// The sign of what is not somebody and has no logo.
+pub fn sign_of(kind: str) -> Sign {
+    match kind { "company" => .Customers, "person" => .People, "deal" => .Deals, "task" => .Tasks, "note" => .Note, "file" => .Files, "mailing" | "letter" | "thread" | "message" => .Mail, "assignment" => .Consultants, "application" | "opening" => .Recruitment, _ => .Link }
+}
+
+/// What somebody has opened is what they look for first, so this browser remembers the last ones. It is said within the part that shows the record, once it is known what that is called.
+pub fn was_opened(mut v: web.View, to: web.Link) {
+    if !v.is_new("was opened") { return }
+    let was = v.kept<Vec<web.Link>>("lately", []).now
+    if !was.is_empty() && was[0] == to { return }
+    let all: Vec<web.Link> = [to.clone()]
+    for one in was { if one.id != to.id && all.len() < 20 { all.push(one.clone()) } }
+    v.keeps("lately", all)
 }
