@@ -178,6 +178,7 @@ const SHEET_GROUP: web.Look = web.look("sheet-group", [.Back(.Well), .Weight(.St
 const SHEET_WRONG: web.Look = web.look("sheet-wrong", [.Ink(.Late), .Type(.Small), .Lines, .Pad(.S2, .S3), .AtMost(.Menu)])
 const SHEET_END: web.Look = web.look("sheet-end", [.Row(.S4), .Wrap, .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S4)])
 fn sheet_drop() -> web.Set { .Files(importing(.File { picked: web.TYPED })) }
+fn sheet_pick(what: ImportSaid) -> web.Act { web.shuts().and(importing(what)) }
 fn pick_heading(mut v: web.View, key: str, words: web.Words, choices: Vec<part.Item>, quiet: bool = false) {
     part.actions(mut v, key, [part.Item { words: words.clone(), sign: .Down, act: web.nothing(), body: .Lines, lines: choices.clone() }], false, false, quiet)
 }
@@ -196,9 +197,9 @@ fn Import.heading_at(s: Import, mut v: web.View, row: part.SheetRow, col: u64) {
     for p in s.where_to {
         let label = p.label(v.tongue)
         if p.key == selected { name = label.clone() }
-        items.push(part.Item { words: t"$label", on: p.key == selected, act: importing(.MapTo { at: col, key: p.key.clone() }) })
+        items.push(part.Item { words: t"$label", on: p.key == selected, act: sheet_pick(.MapTo { at: col, key: p.key.clone() }) })
     }
-    items.push(part.Item { words: t"Leave out", on: selected.is_empty(), apart: true, act: importing(.MapTo { at: col, key: "" }) })
+    items.push(part.Item { words: t"Leave out", on: selected.is_empty(), apart: true, act: sheet_pick(.MapTo { at: col, key: "" }) })
     if !s.saving.whole.is_empty() { v.text(name) }
     else { pick_heading(mut v, key, t"$name", items, !selected.is_empty()) }
     if !word.is_empty() && heading(word) != heading(name) { v.el("span", part.QUIET, []) { v => v.say(t"From $word") } }
@@ -216,10 +217,10 @@ fn Import.cell(s: Import, mut v: web.View, k: scope.Kind, row: part.SheetRow, li
         let many = s.sheets[s.which].rows.fold(0u64, { total, other => total + if other.nr > s.sheets[s.which].rows[s.head].nr && other.at(col) == text { 1 } else { 0 } })
         for one in choices { if one.retired != .Some(true) {
             let word = v.tongue.word(one.words ?? one.value.clone())
-            options.push(part.Item { words: t"$word", act: importing(.Cell { row: line.row, at: col, text: one.value.clone() }) })
-            if many > 1 { options.push(part.Item { words: t"$word for all $many rows", act: importing(.Replace { at: col, old: text.clone(), now: one.value.clone() }) }) }
+            options.push(part.Item { words: t"$word", act: sheet_pick(.Cell { row: line.row, at: col, text: one.value.clone() }) })
+            if many > 1 { options.push(part.Item { words: t"$word for all $many rows", act: sheet_pick(.Replace { at: col, old: text.clone(), now: one.value.clone() }) }) }
         } }
-        options.push(part.Item { words: t"Leave out", apart: true, act: importing(.Cell { row: line.row, at: col, text: "" }) })
+        options.push(part.Item { words: t"Leave out", apart: true, act: sheet_pick(.Cell { row: line.row, at: col, text: "" }) })
         part.actions(mut v, edit, [part.Item { words: t"$text", bad: true, sign: .Warning, act: web.nothing(), body: .Lines, lines: options }])
         return
     }
@@ -267,14 +268,14 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if s.sheets.len() > 1 {
                 let name = sheet.name
                 let sheets: Vec<part.Item> = []
-                for i in 0..s.sheets.len() { let tab = s.sheets[i].name; sheets.push(part.Item { words: t"$tab", act: importing(.Sheet { which: "$i" }), on: i == s.which }) }
+                for i in 0..s.sheets.len() { let tab = s.sheets[i].name; sheets.push(part.Item { words: t"$tab", act: sheet_pick(.Sheet { which: "$i" }), on: i == s.which }) }
                 pick_heading(mut v, "sheet", t"$name", sheets)
             }
             let choices: Vec<part.Item> = []
             for i in 0..std.num.min(12, rows.len()) {
                 let row = rows[i].nr
                 let sample = std.text.join(rows[i].cells, " · ")
-                choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: importing(.Head { row: "$i" }) })
+                choices.push(part.Item { words: t"Row $row · $sample", on: i == s.head, act: sheet_pick(.Head { row: "$i" }) })
             }
             let nr = headings.nr
             pick_heading(mut v, "head", t"Headings: row $nr", choices)
