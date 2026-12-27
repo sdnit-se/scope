@@ -114,20 +114,10 @@ fn says_so(v: web.View, one: web.Words, sought: Vec<str>) -> bool { let said = "
 fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, lately: Vec<web.Link>) -> (bool, Vec<Offer>) {
     let sought = wanted(words)
     if of is .Some(to) { let name = web.or_empty(to.name); return (false, [one.clone() for one in offers_on(mut v, to, t"$name", true) if says_so(v, one.item.words, sought)]) }
-    let (out, waits): (Vec<Offer>, bool) = ([], false)
+    let (out, waits, held): (Vec<Offer>, bool, Vec<u64>) = ([], false, s.finds(words, lately))
     if sought.is_empty() { for to in lately { if out.len() < 5 && !v.about.contains("${to.id}") { out.push(thing_of(v, to, "", .None, if out.is_empty() { .Some(t"Recent") } else { .None })) } } }
     else {
-        let held = s.finds(words, lately)
         for i in held { let one = s.things[i]; out.push(thing_of(v, one.to, one.about, one.mark, .None)) }
-        // What the server finds besides stands below, so nothing moves under a finger when it comes. What it found for the letters before stays only if it still fits.
-        let (still, got) = v.looks<scope.Search, Hits_>("search", scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some([one.id for one in lately]) })
-        waits = still
-        let more: u64 = 0
-        if got is .Some(all) { for hit in all.hits {
-            if more >= 6 || out.any({ one => one.thing is .Some(to) && to.id == hit.id }) || still && !sought.all({ word => plainly(hit.name).contains(word) }) { continue }
-            more += 1
-            out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, .None))
-        } }
     }
     // What is open, or picked in the list.
     if v.about.len() == 2 && (try scope.Id.parse(v.about[1])).ok() is .Some(id) {
@@ -143,8 +133,21 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, lately: Ve
         let n = ids.len()
         for one in part.can(k.to_owned(), part.On { r: web.Record { id: ids[0].clone(), raw: "{}" }, ids, opens: "" }) { if says_so(v, one.words, sought) { out.push(Offer { item: one.clone(), head: .Some(t"$n picked") }) } }
     }
+    if sought.is_empty() { makes(v, mut out, words, sought, true); goes(v, mut out, sought); return (false, out) }
     // A place that is called so goes before anything new, or whoever writes "deals" would make a customer of that name.
-    if sought.is_empty() { makes(v, mut out, words, sought, true); goes(v, mut out, sought) } else { goes(v, mut out, sought); makes(v, mut out, words, sought, out.is_empty() && !waits) }
+    goes(v, mut out, sought)
+    makes(v, mut out, words, sought, false)
+    // What the server finds stands below all that is known here, since it also gives what is only nearly called that: whoever writes "deals" and presses Enter means the place, whether or not the
+    // answer has come, and nothing moves under a finger when it does. What it found for the letters before stays only if it still fits.
+    let (still, got) = v.looks<scope.Search, Hits_>("search", scope.Search { words: words.trim().clone(), kinds: if held.is_empty() { .None } else { .Some([one.name.clone() for one in v.kinds if BESIDES_THESE.contains(one.name) || one.name.starts_with("c_")]) }, limit: .Some(12), lately: .Some([one.id for one in lately]) })
+    waits = still
+    let (above, more): (u64, u64) = (out.len(), 0)
+    if got is .Some(all) { for hit in all.hits {
+        if more >= 6 || out.any({ one => one.thing is .Some(to) && to.id == hit.id }) || still && !sought.all({ word => plainly(hit.name).contains(word) }) { continue }
+        more += 1
+        out.push(thing_of(v, web.Link { id: hit.id, name: .Some(hit.name.clone()), kind: .Some(hit.kind.clone()) }, "", .None, if more == 1 && above > 0 { .Some(t"Also found") } else { .None }))
+    } }
+    if out.is_empty() && !waits { makes(v, mut out, words, sought, true) }
     (waits, out)
 }
 fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
