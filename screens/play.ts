@@ -231,16 +231,17 @@ const conversations = async () => {
   const mine = await colleague(browser, { width: 390, as: 'admin' }), page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
-  const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
+  const thread = { id, who: 'Kim', address: 'kim@example.test', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
   const letter = crypto.randomUUID(), tried: string[] = []
-  let loseAnswer = false
+  let loseAnswer = false, postpone: Promise<void> | undefined
   const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
   const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
     if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
       const call = route.request().postDataJSON()
-      if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? written : {}], seen: 'reviewed', at: thread.latest } })
+      if (call.preview && postpone) await postpone
+      if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? { ...written, text: call.steps[0].with.text } : {}], seen: 'reviewed', at: thread.latest } })
       tried.push(route.request().postData()!)
       if (loseAnswer) {
         if (call.until !== '1970-01-01T00:00:00Z') return route.abort()
@@ -304,13 +305,25 @@ const conversations = async () => {
   thread.state = 'needs_reply'
   await tells(page, 'a reply', async () => {
     await page.goto(at + '/today?tray=team')
-    await button('Kim, Weekends?').press('Enter')
-    await page.getByRole('textbox', { name: 'Write a reply' }).fill('Yes')
-    await twice('Review reply', 'Send reply')
+    await button('Kim, A quote').press('Enter')
+    const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    await draft.fill('Yes')
     const before = tried.length
-    await button('Send reply').dblclick()
+    await draft.evaluate((node) => {
+      // Android commits the word between the tap and the click.
+      const field = node as HTMLTextAreaElement
+      const send = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Send')!
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      field.value = 'Yes tomorrow'
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+      send.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+      send.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }))
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'tomorrow' }))
+      send.click()
+      send.click()
+    })
     await page.getByText('Only trying it.').first().waitFor()
-    is('a double click sends the reviewed reply once', tried.length === before + 1)
+    is('two presses include the word committed on the tap and send it once', tried.length === before + 1 && JSON.parse(tried[before]!).steps[0].with.text === 'Yes tomorrow')
   })
   await tells(page, 'a private draft and an interrupted send', async () => {
     const draft = page.getByRole('textbox', { name: 'Write a reply' })
@@ -325,9 +338,9 @@ const conversations = async () => {
     await draft.fill('Tuesday')
     await signIn('admin')
     is('the first draft is still there', await draft.inputValue() === 'Monday')
-    await button('Review reply').press('Enter')
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Send' && !b.hasAttribute('aria-disabled')))
     loseAnswer = true
-    await button('Send reply').press('Enter')
+    await button('Send').press('Enter')
     await button('Take it back').waitFor()
     const first = JSON.parse(tried.at(-1)!)
     await signIn('colleague')
@@ -336,6 +349,30 @@ const conversations = async () => {
     await signIn('admin')
     const check = JSON.parse(tried.at(-1)!)
     is('a reload asks once for the receipt without sending', tried.length === before + 1 && check.id === first.id && check.until === '1970-01-01T00:00:00Z' && await draft.inputValue() === '')
+  })
+  await tells(page, 'leaving while checking and reviewing a letter without a subject', async () => {
+    const before = tried.length
+    const wait = Promise.withResolvers<void>()
+    postpone = wait.promise
+    const draft = page.getByRole('textbox', { name: 'Write a reply' })
+    try {
+      await draft.fill('Monday at noon')
+      await page.keyboard.press('ControlOrMeta+Enter')
+      await button('Sending…').waitFor()
+      is('a pending Send leaves the keyboard in the locked reply', await draft.evaluate((node) => node === document.activeElement && (node as HTMLTextAreaElement).readOnly))
+      await page.locator('.panel').getByRole('button', { name: 'Close', exact: true }).click()
+      await page.getByText('Not sent. Your draft is still here.').waitFor()
+      await button('Back to draft').click()
+      is('leaving during the check offers a way back to the same words', await draft.inputValue() === 'Monday at noon')
+    } finally { wait.resolve(); postpone = undefined }
+    thread.subject = ''
+    await page.reload()
+    await draft.fill('Monday')
+    await button('Review reply').waitFor()
+    await page.keyboard.press('ControlOrMeta+Enter')
+    await button('Edit').waitFor()
+    await page.keyboard.type('jk')
+    is('review without a subject leaves the keyboard in the reply and nothing goes', await draft.inputValue() === 'Mondayjk' && tried.length === before)
   })
   await close(mine)
 }
