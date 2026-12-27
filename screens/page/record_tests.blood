@@ -557,3 +557,32 @@ test "what is typed where a day is asked goes along, whichever way the day is ta
     p.keys("A day, such as fri 8 or +2w", "Enter")
     assert p.holds("What is to be done") == "call Adam" && p.shows("Fri 8 Jan")
 }
+
+test "what somebody has said is to be done stays while the day is asked for, and half a day is nothing to do" {
+    for (answer, day) in [("on Tuesday", "Tue 29 Dec"), ("på tisdag", "Tue 29 Dec"), ("den 8", "Fri 8 Jan"), ("next Tuesday", "")] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", "call Adam")
+        p.keys("A day, such as fri 8 or +2w", "Enter")
+        p.types("A day, such as fri 8 or +2w", answer)
+        // One that is not understood is no day, and never what is to be done.
+        if day.is_empty() { p.press("Tomorrow") } else { p.keys("A day, such as fri 8 or +2w", "Enter"); assert p.shows(day) }
+        assert p.holds("What is to be done") == "call Adam"
+    }
+    for half in ["next week", "30 feb", "8 j", "nästa vecka"] {
+        let p = much("?full=yes&view=all")
+        p.becomes("task", "[]")
+        p.press("Set a date")
+        p.types("A day, such as fri 8 or +2w", half)
+        p.press("Tomorrow")
+        assert p.holds("What is to be done") == "Follow up"
+        // Whoever goes back for another day keeps what they have written since.
+        p.types("What is to be done", "Send the price")
+        p.press("Mon 28 Dec")
+        assert p.shows("Send the price: on which day?")
+        p.types("A day, such as fri 8 or +2w", "call Eve")
+        p.press("Next Monday")
+        assert p.holds("What is to be done") == "Send the price"
+    }
+}
