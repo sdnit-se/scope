@@ -148,11 +148,12 @@ const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine])
 fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
     if side.kind == "assignment" {
         let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""
-        let since = web.day((try std.json.decode<str>(r.field("since"))).ok() ?? "")
-        let ended = r.field("state") is "\"may_have_ended\"" | "\"ended\""
-        let last = web.day((try std.json.decode<str>(r.field("last"))).ok() ?? "")
+        // The books know months, and only somebody of ours knows the last day.
+        let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
         if !role.is_empty() { v.text(role) }
-        if ended && last is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $day") } } else if since is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"since $day") } }
+        if until is .Some(day) { v.el("span", web.PLAIN, []) { v => v.say(t"until $day") } } else if r.field("runs_on") == "true" { v.el("span", web.PLAIN, []) { v => v.say(t"runs on") } } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
+            if last is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"last invoiced $month") } }
+        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.el("span", web.PLAIN, []) { v => v.say(t"since $month") } }
         return
     }
     let n: u64 = 0
