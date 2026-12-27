@@ -409,9 +409,9 @@ describe('the keyboard on a cell', () => {
     } finally {
       jest.useRealTimers();
     }
-    await userEvent.keyboard(`${next}{Enter}more{Enter}`);
-    expect(screen.getByText(next)).toBeVisible();
-    expect(screen.getByText('more')).toBeVisible();
+    // Some press Enter before each value and after it. However many there are, one warning has them all.
+    await userEvent.keyboard(`{Enter}${next}{Enter}{Enter}more{Enter}three{Enter}four{Enter}five{Enter}`);
+    expect(screen.getByText(`${next} more three four five`)).toBeVisible();
     expect(changed().flat()).toMatchObject([{ id: 'id-deal 000', set: { [column]: saved } }]);
     expect(document.querySelector(`[data-cell="${column}"]`)).toHaveAttribute('data-spot');
   });
@@ -445,14 +445,17 @@ describe('the keyboard on a cell', () => {
     expect(cell(row, to)).toHaveAttribute('data-spot');
   });
 
-  it.each(['Enter', 'F2'])('keeps pasted text out of the last cell and lets %s reopen it on purpose', async (key) => {
+  it.each(['F2', 'a press'])('keeps pasted text out of the last cell and lets %s reopen it on purpose', async (way) => {
     const { changed } = serve(names(1));
     await start();
     fireEvent.click(document.querySelector('[data-row] [data-cell="name"]')!);
     await userEvent.keyboard('{Control>}a{/Control}one{Enter}');
     await userEvent.paste('two');
     expect(screen.getByText('two')).toBeVisible();
-    await userEvent.keyboard(key === 'Enter' ? '{Enter}{Enter}' : '{F2}');
+    await userEvent.keyboard('{Enter}{Enter}');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    if (way === 'F2') await userEvent.keyboard('{F2}');
+    else fireEvent.click(document.querySelector('[data-row] [data-cell="name"]')!);
     expect(await screen.findByRole('textbox')).toHaveValue('one');
     expect(changed().flat()).toHaveLength(1);
   });

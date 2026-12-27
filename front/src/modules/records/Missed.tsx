@@ -7,7 +7,7 @@ import { whenDropped } from '@/records/keepTyped';
 
 export type Unwritten = { readonly hasText: boolean; write: (letters: string) => void };
 
-/** One warning per text, also when the rest of it is still being typed. */
+/** One warning for all that somebody types, also when the rest of it is still to come. */
 export const useUnwritten = () => {
   const { enqueueToast, updateToast } = useToast();
 

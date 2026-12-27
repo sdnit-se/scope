@@ -455,21 +455,17 @@ export const Table = () => {
     const here = spot && lineOf(spot.id, spot.n);
     const column = columns.findIndex(({ field }) => field.name === spot?.column);
     const letter = letterOf(event);
-    const enters = (key === Key.Enter || (spot?.past && key === Key.F2)) && !isCommand && !shiftKey;
+    const isEnter = key === Key.Enter && !isCommand && !shiftKey;
+    const enters = isEnter || (spot?.past !== undefined && key === Key.F2);
     if (spot?.past) {
-      if (letter !== undefined || key === Key.Backspace || key === Key.Delete) {
+      // What is typed now is meant for rows that are not there, so nothing here opens or changes until somebody moves, presses a cell or F2.
+      if (letter !== undefined || isEnter || key === Key.Backspace || key === Key.Delete) {
         done();
         if (letter) spot.past.write(letter);
+        else if (isEnter && spot.past.hasText) spot.past.write('\n');
         return;
       }
-      // Enter ends this text too. A separate Enter or F2 opens the chosen cell again.
-      if (enters) {
-        if (key === Key.Enter && spot.past.hasText) {
-          done();
-          return setSpot({ ...spot, past: unwritten() });
-        }
-        setSpot({ ...spot, past: undefined });
-      }
+      if (enters) setSpot({ ...spot, past: undefined });
     }
     // Whoever has scrolled away from the cell sees it again first, and not that something they cannot see has changed.
     const isOpening = letter !== undefined || enters;
