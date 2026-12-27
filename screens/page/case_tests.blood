@@ -1,0 +1,86 @@
+/// A record when somebody recruits, and a customer in the books.
+namespace page
+
+const JOB: str = "00000000-0000-4000-8000-0000000000d1"
+const NOTE_ONE: str = "00000000-0000-4000-8000-0000000000d2"
+struct There { application: str = "", person: str = "", company: str = "", sealed: bool = true }
+fn a_case(address: str, there: There = There {}) -> web.Trial {
+    let may = "\"see\",\"make\",\"change\",\"trash\",\"erase\""
+    let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"open\",\"words\":\"Kept while it is open\"},{\"is\":\"check\",\"words\":\"Somebody has to look at it\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
+    let of_application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"hired\",\"words\":\"Hired\"}]"), field("keeping", "Retention", "choice", keeping), field("closed_on", "Case closed on (from source)", "date"), field("confirmed_at", "Confirmed", "time", ",\"sets\":false"), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("review", "Next review", "time")]
+    let of_person: Vec<str> = [field("name", "Name", "text"), field("candidate", "Candidate status", "choice", ",\"choices\":[{\"is\":\"warm_up\",\"words\":\"To warm up\"}]"), field("pool", "Talent pool", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"review\",\"words\":\"No reason to keep it: ask or erase\"}]"), field("pool_consent", "Talent pool consent given", "date"), field("pool_evidence", "Talent pool consent evidence", "text"), field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false")]
+    let of_company: Vec<str> = [field("name", "Name", "text")]
+    for (name, words, holds) in [("invoiced_this_year", "Invoiced this year", "money"), ("brokered_this_year", "Brokered this year", "money"), ("unpaid", "Unpaid, with VAT", "money"), ("overdue", "Overdue, with VAT", "money"), ("overdue_count", "Overdue invoices", "number"), ("overdue_since", "Overdue since", "date")] { of_company.push(field(name, words, holds, ",\"sets\":false")) }
+    let kinds: Vec<str> = []
+    let all: Vec<(str, Vec<str>)> = [("application", of_application), ("person", of_person), ("company", of_company), ("hold", [field("why", "Why", "text")])]
+    if there.sealed { all.push(("sealed", [field("written", "First written", "time")])) }
+    for (name, fields) in all { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"single\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let says: Vec<(str, str)> = [("sealed.read", "{\"notes\":[{\"id\":\"$NOTE_ONE\",\"text\":\"Asked for a quiet room\",\"made_at\":\"2026-12-24T10:00:00Z\",\"by\":\"Rut Ek\",\"written\":null}],\"rests\":[]}"), ("application.answers", "{\"answers\":{\"received\":\"2026-12-20T09:00:00Z\",\"form\":\"Apply\",\"page\":null,\"said\":{\"motivation\":\"I like networks\",\"phone\":\"\"},\"withheld\":[]},\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":1}],\"rests\":[]}")]
+    web.trial(site, address, [("application", "[${there.application}]"), ("person", "[${there.person}]"), ("company", "[${there.company}]"), ("hold", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: says)
+}
+fn applying(keeping: str, stage: str, person: str = "") -> str {
+    let who = if person.is_empty() { "{\"id\":\"$B\",\"name\":\"Nora Nykund\"}" } else { person.clone() }
+    "{\"id\":\"$A\",\"name\":\"Nora N <nora@example.test> · nobody has that address · Apply\",\"person\":$who,\"opening\":{\"id\":\"$JOB\",\"name\":\"Network engineer\"},\"stage\":\"$stage\",\"keeping\":\"$keeping\"}"
+}
+
+test "an application is called by who has applied, and says who it is asked of when nobody knows" {
+    let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+    assert p.shows("Nora Nykund") && p.shows("Network engineer") && !p.shows("example.test") && !p.shows("Who is it?")
+    let q = a_case("/application/$A?full=yes", application: applying("open", "application", "null"))
+    assert q.shows("Nora N") && q.shows("Who is it?") && !q.shows("example.test")
+}
+
+test "what somebody wrote on the website and confidential notes are for those who may read them" {
+    let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+    assert in_order(p, ["What they wrote", "Apply", "motivation", "I like networks", "Confidential notes", "Asked for a quiet room"]) && !p.shows("phone")
+    p.types("Write a confidential note", "Knows the trade")
+    p.press("Save")
+    let sent = p.sent[p.sent.len() - 1].clone()
+    assert sent.contains("\"kind\":\"sealed\"") && sent.contains("\"set\":{\"about\":\"$A\",\"text\":\"Knows the trade\"}")
+    // It is no other note when it is sent once more, and it lies in no browser.
+    p.refuses("Somebody was first.")
+    p.settles()
+    p.press("Save")
+    let note = sent.split("\"kind\":\"sealed\",\"id\":\"")[1][..36].clone()
+    assert p.sent[p.sent.len() - 1].contains(note)
+    for name in p.kept.keys() { assert !name.contains("seal") }
+    let q = a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false)
+    assert !q.shows("What they wrote") && !q.shows("onfidential") && !q.sent.any({ one => one.contains("sealed.read") || one.contains("application.answers") })
+}
+
+test "a case whose time is over is erased where it stands, after it has said what goes" {
+    let closed_ = a_case("/application/$A?full=yes", application: applying("over", "lost"))
+    assert closed_.shows("so nothing is added to it") && closed_.holds("Write a confidential note").starts_with("there is no")
+    let p = a_case("/application/$A?full=yes", application: applying("over", "lost"), sealed: false)
+    p.press("Erase")
+    assert p.shows("The application goes for good, with what was sent from the website. Nobody can bring it back.") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    p.press("Erase for good")
+    assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\"") })
+    // Or it is kept, because of something, and somebody looks at it again on a day.
+    let q = a_case("/application/$A?full=yes", application: applying("over", "lost").replace("\"keeping\"", "\"kept_until\":\"2026-12-03\",\"keeping\""), sealed: false)
+    assert q.shows("Its time is over since Thu 3 Dec") && !q.shows("Nothing is planned") && !q.shows("When: Today")
+    q.press("Keep it")
+    q.types("Because", "They asked us to")
+    q.types("Until, such as 30 jun", "30 jun")
+    q.hits_in("Until, such as 30 jun", "Enter")
+    assert q.sent.any({ one => one.contains("\"set\":{\"held\":\"$A\",\"why\":\"They asked us to\"}") && one.contains("\"set\":{\"review\":\"2027-06-30T09:00\"}") })
+    // One that is not over offers it nowhere, and one from before asks for its day.
+    assert !a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false).shows("Erase")
+    assert a_case("/application/$A?full=yes", application: applying("check", "lost")).shows("Nobody knows when it was closed Write the day")
+}
+
+test "a candidate says yes to the talent pool with one press, and somebody writes how that is known" {
+    let p = a_case("/people/$B?full=yes", person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"candidate\":\"warm_up\",\"pool\":\"review\"}")
+    assert in_order(p, ["Talent pool", "No reason to keep it: ask or erase"])
+    p.press("They said yes today")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"pool_consent\":\"2026-12-27\"}")
+    // Of a customer's people nothing is said of that.
+    assert !a_case("/people/$B?full=yes", person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"pool\":null}").shows("Talent pool")
+}
+
+test "a customer says what it owes first, and nothing of the books to whoever may not see them" {
+    let p = a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\",\"invoiced_this_year\":{\"amount\":210000,\"currency\":\"SEK\"},\"brokered_this_year\":{\"amount\":0,\"currency\":\"SEK\"},\"unpaid\":{\"amount\":50000,\"currency\":\"SEK\"},\"overdue\":{\"amount\":40000,\"currency\":\"SEK\"},\"overdue_count\":2,\"overdue_since\":\"2026-11-30\"}")
+    assert in_order(p, ["In the books", "40,000\u{a0}kr is overdue since Mon 30 Nov, on 2 invoices", "Invoiced this year", "210,000\u{a0}kr"]) && !p.shows("nothing is overdue")
+    assert !a_case("/customers/$C?full=yes", company: "{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}").shows("In the books")
+}
