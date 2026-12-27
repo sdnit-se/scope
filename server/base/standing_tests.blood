@@ -395,3 +395,20 @@ test "the new screens and every file of them are only for named colleagues in pe
         }
     }
 }
+
+test "only those whom a setting names may send from the new screens, and the server refuses nothing because of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Whole, Vault.Live(WORD) } {
+            let me = her_session()
+            assert has_done(me, "screens.sends", Nothing {}).1.contains("\"sends\":false")
+            let setting = id_of("setting:screens.sends")
+            for (who, may) in [("somebody@example.test", false), ("Olga@example.test", true)] {
+                let emails: Vec<str> = [who.clone()]
+                assert has_done(me, "change", these_changes([Change.to("setting", setting, [to("value", emails)])])).0 == 200
+                assert has_done(me, "screens.sends", Nothing {}).1.contains("\"sends\":$may")
+            }
+            assert has_done(me, "change", these_changes([Change.to("setting", setting, [to("value", std.json.Value.Null)])])).0 == 200
+            assert has_done(me, "screens.sends", Nothing {}).1.contains("\"sends\":false")
+        }
+    }
+}
