@@ -1,10 +1,10 @@
 namespace page
 
-fn alike_trial() -> web.Trial {
+fn alike_trial(address: str = "/doubles/company") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Doubles, DoublesAt, DoublesSaid>("doubles"), web.page<Customers, ListAt, ListSaid>("customers")] }
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("city", "City", "text")}]},{\"name\":\"unlike\",\"words\":\"Pairs\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"trash\"],\"fields\":[]}]"
     let pairs = "{\"pairs\":[{\"one\":\"$A\",\"other\":\"$B\",\"names\":[\"Öberg Data\",\"Stenvik Energi\"],\"why\":[\"name\"]}],\"rests\":[\"company\",\"unlike\"]}"
-    web.trial(site, "/doubles/company", [("company", companies())], kinds: kinds, says: [("alike", pairs)])
+    web.trial(site, address, [("company", companies())], kinds: kinds, says: [("alike", pairs)])
 }
 
 test "a suggested pair needs a new look when the keeper changes, and writes from just that look" {
@@ -42,4 +42,18 @@ test "merge is offered only for two to nine picked records with both rights" {
     picked.ids = [A, B]
     k.may = ["see", "change"]
     assert part.can_one("merge", k, picked).is_none()
+}
+
+test "the list offers likely doubles under Files and compares the two picked companies directly" {
+    let list = alike_trial("/customers?view=all")
+    list.press("Files")
+    list.press("Find doubles")
+    list.settles()
+    assert list.address() == "/doubles/company" && list.shows("Compare")
+    let picked = alike_trial("/customers?view=all")
+    for id in [A, B] { picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: id.clone() }) }
+    assert picked.shows("Move to trash") && picked.shows("Merge")
+    picked.press("Merge")
+    assert picked.address().starts_with("/doubles/company?ids=") && picked.address().contains(A) && picked.address().contains(B)
+    assert picked.app.d.flights.any({ call => call.preview && call.steps.contains("\"merge\"") })
 }
