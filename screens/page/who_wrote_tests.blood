@@ -1,0 +1,26 @@
+namespace page
+
+test "a website introduction uses the same fields as the automatic sorter, including split names" {
+    let r = web.Record { id: A, raw: r#"{"said":{"name":"Ignore this","firstname":"Eva Maria","lastname":"Berg","email":" eva@example.test ","phone":"+46 70 123 45 67","company":"Berg AB","jobtitle":"Buyer","question":"Can we meet?"}}"# }
+    let who = visitor(r)
+    assert who.name == "Eva Maria Berg" && who.email == "eva@example.test"
+    assert who.company == "Berg AB" && who.phone == "+46 70 123 45 67" && who.title == "Buyer"
+    let simple = visitor(web.Record { id: B, raw: r#"{"said":{"name":"Lena","title":"Owner"}}"# })
+    assert simple.name == "Lena" && simple.title == "Owner" && simple.email.is_empty()
+}
+
+test "only a plain signature offers details for an incoming message" {
+    let body = "Call my colleague instead.\nPhone: +46 70 123 45 67"
+    assert signed_by("Eva", "eva@example.test", body).phone.is_empty()
+    let who = signed_by("Eva", "eva@example.test", "$body\n\nEva\nBuyer | Lind AB\nMobil: +46 70 765 43 21")
+    assert who.title == "Buyer" && who.company == "Lind AB" && who.phone == "+46 70 765 43 21"
+    assert signed_by("Eva", "eva@example.test", "--\nRole: Buyer\nCompany: North").company == "North"
+}
+
+test "a secret that the server reports as false is empty" {
+    let p = things()
+    assert p.shows("Filled in")
+    p.becomes("thing", thing("\"word\":true|\"word\":false"))
+    p.settles()
+    assert !p.shows("Filled in")
+}

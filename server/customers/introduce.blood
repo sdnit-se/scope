@@ -1,0 +1,60 @@
+/// Somebody who has written to the company. Looking again in the same call as
+/// the write closes the gap between opening the form and pressing Save.
+namespace scope.customers
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Introduction {
+    pub email: str, pub given: str = "", pub family: str = "", pub phone: str = "", pub title: str = "",
+    pub company: Option<scope.Id> = .None, pub new_company: str = "",
+    pub submission: Option<scope.Id> = .None,
+}
+
+pub fn with_address(email: str) -> scope.Find {
+    let either = [scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: email.clone() }) } for field in ["email", "more_emails"]]
+    scope.Find { kind: "person", fields: .Some(["name"]), fits: .Some(scope.Where { any: .Some(either) }), limit: .Some(2000) }
+}
+
+@derive(std.Json)
+pub struct Employer { pub id: scope.Id, pub name: str, pub domain: Option<str> }
+
+pub fn employers(domain: str, name: str) -> scope.Find {
+    let matches: Vec<scope.Where> = []
+    if !domain.is_empty() { matches.push(scope.Where { field: .Some("domain"), equals: .Some(.Str { value: domain.clone() }) }) }
+    if !name.trim().is_empty() { matches.push(scope.Where { field: .Some("name"), has: .Some(name.trim()) }) }
+    scope.Find { kind: "company", fields: .Some(["name", "domain"]), fits: .Some(scope.Where { any: .Some(matches) }), limit: .Some(2000) }
+}
+
+pub fn same_name(a: str, b: str) -> bool { a.trim().lower() == b.trim().lower() }
+
+priv fn introduce(ask: Introduction) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
+    let .Some(email) = scope.mail_address(ask.email) else { fail scope.Refusal.on("email", "Give a working e-mail address.") }
+    if scope.Records.find(with_address(email))?.rows != "[]" {
+        fail scope.Refusal.on("email", "Somebody already has this address. Choose them instead.")
+    }
+    let changes: Vec<scope.Change> = []
+    let company = ask.company
+    let name = ask.new_company.trim()
+    if !name.is_empty() {
+        let domain = scope.web_address(email) ?? ""
+        let found: Vec<Employer> = scope.Records.find(employers(domain, name))?.each()?
+        if company.is_some() || found.len() == 2000 || found.any({ c => same_name(c.name, name) || !domain.is_empty() && c.domain == .Some(domain.clone()) }) {
+            fail scope.Refusal.on("company", "Choose the company that is here already.")
+        }
+        let id = scope.Records.fresh()?
+        changes.push(scope.Change.make("company", id, [scope.to("name", name)]))
+        company = .Some(id)
+    }
+    let fields: Vec<(str, std.json.Value)> = [scope.to("email", email)]
+    for (field, value) in [("given", ask.given.clone()), ("family", ask.family.clone()), ("phone", ask.phone.clone()), ("title", ask.title.clone())] {
+        if !value.trim().is_empty() { fields.push(scope.to(field, value.trim())) }
+    }
+    if company is .Some(id) { fields.push(scope.to("company", id)) }
+    let person = scope.Records.fresh()?
+    changes.push(scope.Change.make("person", person, fields))
+    if ask.submission is .Some(id) {
+        let link = scope.Change.to("submission", id, [scope.to("person", person)])
+        changes.push(scope.Change { from: scope.Change.to("submission", id, [("person", .Null)]).set, ..link })
+    }
+    scope.Touched { touched: scope.Records.put(changes)? }
+}

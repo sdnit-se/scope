@@ -1,0 +1,28 @@
+namespace scope
+
+test "introductions check shared addresses and companies again and leave no half-made contact" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let firm = new_id()
+            let emails: Vec<str> = ["team@frost.example"]
+            let _ = tried(seller, "change", these_changes([
+                Change.make("company", firm, [to("name", "Frost AB"), to("domain", "frost.example")]),
+                Change.make("person", new_id(), [to("given", "Kim"), to("more_emails", emails)]),
+            ]))?
+            let ask = customers.Introduction { given: "Ada", family: "Alm", email: "TEAM@frost.example", company: .Some(firm) }
+            assert refusal(seller, "person.introduce", ask).contains("already has")
+            for address in ["new@frost.example", "new@else.example"] {
+                assert refusal(seller, "person.introduce", customers.Introduction { email: address.clone(), new_company: "FROST AB" }).contains("already")
+            }
+            let make = customers.Introduction { email: "new@else.example", new_company: "Snow", title: "Buyer" }
+            assert refusal(seller, "person.introduce", customers.Introduction { submission: .Some(new_id()), ..make.clone() }) != "done"
+            let _ = tried(seller, "person.introduce", make)?
+            assert refusal(seller, "person.introduce", make).contains("already has")
+            let added = tried(seller, "find", customers.with_address(make.email))?
+            assert !at(added, "rows.0.id").is_empty()
+            let all = tried(seller, "find", asking("person", r#"{"fields":["company","title"],"where":{"field":"email","is":"new@else.example"}}"#))?
+            assert at(all, "rows.0.company.name") == "Snow" && at(all, "rows.0.title") == "Buyer"
+        }
+    }
+}
