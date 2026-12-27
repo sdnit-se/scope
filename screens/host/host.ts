@@ -1,5 +1,6 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
+import { href } from './link.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
@@ -72,7 +73,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     if (at !== null) node.setSelectionRange(at, at)
     return
   }
-  if (name === 'href' && value?.startsWith('/') && !value.startsWith('//')) value = mount + value
+  if (name === 'href' && value !== undefined) value = href(mount, value)
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 const does = (text: string) => {
@@ -170,7 +171,7 @@ addEventListener('pointerup', () => { down = false }, true); addEventListener('p
 addEventListener('pointermove', () => { moved = performance.now() }, { capture: true, passive: true })
 root.addEventListener('click', (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]'), press = near(event.target, 'press')
-  if (link && (event.metaKey || event.ctrlKey || event.shiftKey || link.origin !== location.origin)) return
+  if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
