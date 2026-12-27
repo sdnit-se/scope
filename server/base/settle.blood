@@ -14,14 +14,14 @@ priv fn settle(book: Book, it: Itself) needs { Db, Vault, std.Log } fails { Refu
     if !newer.is_empty() { fail Refusal.new(.Invalid, "This database has been taken over by a newer Scope, which has done \"$newer\".") }
     for one in book.onces {
         if !one.floor { continue }
-        once(one, it.laid) catch { e => {
+        let _ = once(one, it.laid) catch { e => {
             std.Log.error("The release was rolled back. The company is unchanged.", [.Str("step", one.name), .Str("why", e.sentence)])
             fail e.clone()
         } }
     }
     if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(shape_there()?.fields, book.shape.fields)? }
     tables_made(book.shape.kinds, book.shape.fields)?
-    for one in book.onces { if !one.floor { once(one)? } }
+    for one in book.onces { if !one.floor && !one.job { let _ = once(one)? } }
     // What describes kinds, fields and rights is itself of kinds that stand there, so to begin with the book's own word is taken for it.
     Db.keep({ mut k => k.goes_by(book.shape) })
     provide { Working.Live(Work { rule: .Some(RELEASED), acted: true, ..worked(book, Actor.scope(), .None) }) } {
@@ -48,6 +48,9 @@ priv fn settle(book: Book, it: Itself) needs { Db, Vault, std.Log } fails { Refu
         for kind in shape.kinds { can_be_read(kind.name)? }
         figures_say_what_they_read(whole_shape()?)?
         timers(book)?
+        for one in book.onces {
+            if one.job && once(one, false)? && it.laid { left(w, one.text, "{}", one.name, .None)? }
+        }
     }
     keep_of_itself("book", mark)?
 }
@@ -68,25 +71,27 @@ priv fn field_as_values(f: AFieldHere) -> Values {
 /// What a book brings, as a mark.
 priv fn brought_by(book: Book) -> u64 {
     let all = [kind_as_values(one).text() for one in book.shape.kinds]
+    for one in book.shape.kinds { if !one.found_when.is_empty() { all.push("search when ${one.name}.${one.found_when}") } }
     for one in book.shape.fields { all.push("${field_as_values(one).text()} ${one.beside} ${one.given}") }
     for one in book.shape.roles { all.push("${one.name} ${one.words} ${one.program}") }
     for one in book.shape.rights { all.push("${one.role} ${one.kind} ${std.text.join(one.may, " ")} ${std.text.join(one.opens, " ")}") }
     for one in book.brings { all.push("${one.kind} ${one.path} ${one.set.text()}") }
-    for one in book.onces { all.push(if one.floor { std.json.encode(one) } else { "${one.name} ${one.breaks} ${one.text}" }) }
+    for one in book.onces { all.push(if one.floor || one.job { std.json.encode(one) } else { "${one.name} ${one.breaks} ${one.text}" }) }
     for one in book.drawn { all.push("${one.name} ${one.text}") }
     for one in book.does { all.push("${one.name} ${one.every}") }
     all.push(FLOOR.clone())
     std.hash.fnv1a(std.text.join(all, "\n"))
 }
 
-priv fn once(one: Once, run: bool = true) needs { Db, std.Log } fails { Refusal } {
-    if !Db.ask(sql"SELECT 1 FROM once WHERE name = ${one.name}")?.is_empty() { return }
+priv fn once(one: Once, run: bool = true) -> bool needs { Db, std.Log } fails { Refusal } {
+    if !Db.ask(sql"SELECT 1 FROM once WHERE name = ${one.name}")?.is_empty() { return false }
     if run {
         std.Log.info("once", [.Str("name", one.name)])
         try { if one.floor { floor_brought(one)? } else { say(one.text)? } }
         catch { e => fail Refusal { sentence: "${one.name}: ${e.sentence}", ..e.clone() } }
     }
     let _ = Db.ask(sql"INSERT INTO once (name, breaks) VALUES (${one.name}, ${one.breaks})")?
+    true
 }
 
 /// DROP TABLE can take along rows in other tables without a word. Check each step before doing the next.
