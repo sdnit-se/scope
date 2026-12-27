@@ -10,6 +10,7 @@ struct Saving {
 struct SavedRows { call: str, rows: Vec<u64> }
 @derive(std.Json)
 struct RowChanges { changes: Vec<web.Record> = [] }
+fn Saving.busy(s: Saving) -> bool { !s.whole.is_empty() && (!s.done || s.undoing) }
 
 fn Import.send(mut s: Import, mut d: web.Data) {
     if s.saving.stopped || !s.saving.call.is_empty() { return }
@@ -67,6 +68,10 @@ fn Import.progress(mut s: Import, mut d: web.Data) {
         if !reply.refusal.is_empty() { s.error = reply.refusal.clone(); return }
         let .Some(batch) = s.saving.parts.try_remove(s.saving.parts.len() - 1) else { return }
         for i in batch.rows { s.plan[i].saved = false; s.plan[i].why = "Taken back" }
+        if s.saving.parts.is_empty() {
+            let sheet = "import ${s.saving.whole}"
+            d.past.retain({ one => one != sheet })
+        }
         s.back(mut d)
         return
     }

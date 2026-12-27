@@ -6,6 +6,8 @@ import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
+  | { do: 'Aside'; sheet: string }
+  | { do: 'OnClose'; name: string; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
@@ -46,7 +48,7 @@ const said = (it: Program, app: bigint, size: number) => {
 const where = (it: Program, node: number) => BigInt.asUintN(64, it.screens_where(app, node))
 const none = new Uint8Array()
 /** All that somebody would miss, as it was after the last thing that held, and what has the keyboard. */
-let spare = '', returns = 0n
+let spare = '', aside = '', returns = 0n
 export const tell = (what: Happened, body = none) => {
   // While it is begun anew nothing is heard. What comes from the server then is asked for again.
   if (!program) return
@@ -180,7 +182,8 @@ let under = 0
 const PART = 1_048_576
 const pours = async (id: string, file: File) => {
   let next = 0, status = 200, said = none
-  if (!under++) addEventListener('beforeunload', stays)
+  under++
+  warn()
   const part = async (n: number) => {
     for (const wait of [300, 1_500, 0]) {
       const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
@@ -190,12 +193,21 @@ const pours = async (id: string, file: File) => {
     }
   }
   await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
-  if (!--under) removeEventListener('beforeunload', stays)
+  under--
+  warn()
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
+let onClose: { name: string; value: string } | undefined
+const warn = () => {
+  if (under || onClose) addEventListener('beforeunload', stays)
+  else removeEventListener('beforeunload', stays)
+}
+addEventListener('pagehide', (event) => {
+  if (onClose && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
+})
 const taken = (node: Node | undefined, all: Iterable<File>) => {
   const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
@@ -237,6 +249,8 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
+  else if (one.do === 'Aside') aside = one.sheet
+  else if (one.do === 'OnClose') { onClose = one.value ? one : undefined; warn() }
   else if (one.do === 'Keep') {
     localStorage.setItem(kept + one.name, one.value)
     // Only the tab which handed this over may check it on reload. Another tab opening must not withdraw a send.
@@ -508,7 +522,9 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     // Letters may have come until now.
     const field = document.activeElement
     half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
-    begins(next, text, here(), spare, { fell: Math.max(1, falling.length), about: again ? about : 0n })
+    // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
+    const saved = aside && spare ? `${spare.slice(0, -1)},"sheet":${JSON.stringify(aside)}}` : spare
+    begins(next, text, here(), saved, { fell: Math.max(1, falling.length), about: again ? about : 0n })
     if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
   } catch (e) { void falls(e) }
 }

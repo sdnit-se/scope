@@ -17,10 +17,58 @@ fn column_at(cell: str, next: u64) -> Option<u64> {
 struct Book {
     paths: Map<str, str> = Map.new(), pages: Vec<(str, str)> = [], shared: Vec<str> = [],
     styles: Vec<u64> = [], dates: Vec<u64> = [14, 15, 16, 17, 22], later: bool = false,
+    numbers: Map<u64, NumberInBook> = Map.new(),
     sheets: Vec<Sheet> = [], cells: u64 = 0, letters: u64 = 0,
 }
+/// The few parts of an Excel format that say what the number means. Never round to the number of digits on display.
+struct NumberInBook { unit: str = "", before: str = "", pattern: str = "", percent: bool = false }
+fn number_in_book(code: str) -> NumberInBook {
+    let format = code.split(";")[0].clone()
+    if format.len() > 512 { return NumberInBook { unit: "?" } }
+    let how = NumberInBook {}
+    // [$-41D] is a language. [$€-1] and [$EUR] give a currency too.
+    if (try format.split_once("[$$")).ok() is .Some(pair) && (try pair.after.split_once("]")).ok() is .Some(mark) {
+        how.unit = mark.before.split("-")[0].clone()
+        format = "${pair.before}${mark.after}"
+    }
+    let parts = format.split("\"")
+    for i in 1..parts.len() {
+        if i % 2 == 0 { continue }
+        let word = parts[i].trim()
+        if i == 1 && parts[0].is_empty() && (word.starts_with("+") || word == "0") { how.before = parts[i].clone() }
+        else if !word.is_empty() && word != "-" { how.unit = word.clone() }
+    }
+    let bare = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0], "")
+    if bare.contains("\\%") { how.unit = "%" } else { how.percent = bare.contains("%") }
+    if bare.contains("€") { how.unit = "€" }
+    // A trailing comma leaves out thousands on display. The number in the file still has them.
+    if bare.contains("0,") || bare.contains("#, ") {
+        if how.unit.lower() is "tkr" | "mkr" | "mnkr" { how.unit = "kr" }
+        if how.unit.lower() is "t€" | "m€" { how.unit = "€" }
+    }
+    if bare.len() <= 64 && bare.replace(" ", "").replace("-", "").contains("00") && std.bytes.of_str(bare).all({ c => c is '0' | ' ' | '-' }) { how.pattern = bare }
+    how
+}
+fn NumberInBook.said(how: NumberInBook, text: str) -> str {
+    if how.percent && (try std.num.parse_f64(text)).ok() is .Some(n) { return "${std.json.encode(n * 100.0)}%" }
+    if !how.pattern.is_empty() && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) }) {
+        let digits = how.pattern.replace(" ", "").replace("-", "").len()
+        if digits >= text.len() {
+            let all = "${std.text.repeat("0", digits - text.len())}$text"
+            let (at, out) = (0u64, how.before.clone())
+            for c in how.pattern.chars() {
+                if c == '0' { out.push(all[at..at + 1]); at += 1 } else { out.push(std.text.from_scalar(c)) }
+            }
+            return out
+        }
+    }
+    // A number stored as 124.375 in Excel is unambiguous. In CSV it could also be 124375.
+    let number = text.clone()
+    if (try text.split_once(".")).ok() is .Some(both) && both.after.len() == 3 && std.bytes.of_str(both.after).all({ c => std.text.is_ascii_digit(c) }) && both.before.replace("-", "").len() <= 3 && both.before != "0" { number.push("0") }
+    if how.unit.is_empty() { "${how.before}$number" } else { "$number ${how.unit}" }
+}
 fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
-    if text.is_empty() { return .Some("") }
+    if text.is_empty() || what == "e" { return .Some("") }
     if what == "s" {
         let i = std.num.parse_u64(text) ?? return .None
         if i >= b.shared.len() { return .None }
@@ -38,6 +86,11 @@ fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
             return .Some("${day}T${time[11..19]}")
         }
         return .Some(day)
+    }
+    if what is "" | "n" {
+        let id = if style < b.styles.len() { b.styles[style] } else { 0 }
+        let how = b.numbers.lookup(id) ?? NumberInBook { percent: id == 9 || id == 10 }
+        return .Some(how.said(text))
     }
     .Some(unguard(text))
 }
@@ -70,8 +123,11 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
             "cellXfs" => formats = true,
             "xf" if formats => book.styles.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? 0),
             "numFmt" => {
-                let format = attribute(t, buf, "formatCode").lower()
-                if format.contains("y") && format.contains("d") { book.dates.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false) }
+                let id = std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false
+                let format = attribute(t, buf, "formatCode")
+                let low = format.lower()
+                if low.contains("d") && (low.contains("y") || low.contains("mmm")) { book.dates.push(id) }
+                else { book.numbers.insert(id, number_in_book(format)) }
             },
             "si" => { text = ""; shared = true },
             "row" => row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) },

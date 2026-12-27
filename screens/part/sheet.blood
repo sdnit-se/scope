@@ -25,7 +25,20 @@ fn delimiter(data: [u8]) -> u8 {
     best
 }
 pub fn text_sheet(name: str, bytes: [u8]) -> Option<Sheet> {
+    // Excel also writes tab-separated Unicode text and CSV in the old Windows alphabet.
+    // Pick the encoding once, even when some of the cells happen to be valid in both.
+    if bytes.len() >= 2 && bytes[0] == 255 && bytes[1] == 254 {
+        if bytes.len() % 2 != 0 { return .None }
+        let units = [std.bytes.load_u16_le(bytes, i * 2) for i in 1..bytes.len() / 2]
+        let text = (try std.utf16.utf16_to_utf8_strict(units)).ok() ?? return .None
+        return csv_sheet(name, std.bytes.of_str(text))
+    }
     let data = if bytes.len() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { bytes[3..] } else { bytes }
+    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data) }
+    let text = std.text.from_windows_1252(data)
+    csv_sheet(name, std.bytes.of_str(text))
+}
+fn csv_sheet(name: str, data: [u8]) -> Option<Sheet> {
     let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: 1024 }
     let sheet = Sheet { name: name.clone() }
     let rec = csv.OwnedRecord.new()
