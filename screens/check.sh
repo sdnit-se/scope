@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./try screens
-bun test screens/link.test.ts
+bun test screens/link.test.ts screens/picture.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
 screens/make quick
