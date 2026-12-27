@@ -603,7 +603,26 @@ test "Team starts Send again with the original address, copies and enclosures" {
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
 }
 
-test "a file can be removed and clearing a held answer resets the whole letter" {
+test "replacing a reply without leaving keeps the sender and Reply all" {
+    let p = team_trial()
+    p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    p.press("From")
+    p.press("info@example.test")
+    p.press("Reply all")
+    p.types("Write a reply", "Sunday")
+    p.types("Write a reply", "")
+    p.waits(500)
+    p.types("Write a reply", "Monday")
+    p.waits(450)
+    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
+    assert reply.text == "Monday" && reply.from == "info@example.test" && reply.also == ["dee@example.test"]
+}
+
+test "a held answer resets only on returning to an empty field and a file can be removed" {
     let p = team_trial()
     p.press("Team 2")
     p.press("Kim, Weekends?")
@@ -611,6 +630,9 @@ test "a file can be removed and clearing a held answer resets the whole letter" 
     p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"info@example.test\",\"copies\":[\"dee@example.test\"],\"state\":\"held\",\"body\":\"Sunday at noon\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
     p.becomes("file", "[{\"id\":\"$C\",\"name\":\"Estimate.pdf\",\"on\":{\"id\":\"$B\"},\"type\":\"application/pdf\"}]")
     p.press("Send again")
+    p.types("Write a reply", "")
+    p.types("Write a reply", "Sunday at noon")
+    assert p.shows("From info@example.test") && p.shows("Estimate.pdf")
     p.press("Remove Estimate.pdf")
     p.waits(450)
     let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?

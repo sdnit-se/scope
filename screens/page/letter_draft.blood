@@ -2,21 +2,21 @@
 /// withdrawal and a refusal all put exactly this value back in its slot.
 namespace page
 
-@derive(std.Json)
+@derive(std.Json, std.Eq)
 struct LetterDraft {
     text: str = "", from: Option<str> = .None, to: str = "", subject: str = "",
     began_on: Option<scope.Id> = .None,
     copies: Vec<str> = [], all: bool = false, files: Vec<scope.Id> = [], source: str = "",
 }
 
-impl web.On<LetterDraft> for LetterDraft {
-    fn on(mut d: Self, next: LetterDraft) {
-        d = if next.text.is_empty() { LetterDraft {} } else { next.clone() }
-    }
-}
-
 fn letter_draft(mut v: web.View, key: str) -> web.Own<LetterDraft> {
-    let draft = v.part<LetterDraft, LetterDraft>(key, true, LetterDraft {})
+    let returning = v.returning(key)
+    let draft = v.kept(key, LetterDraft {})
+    // Delete, replace and Undo in this field all keep the same envelope.
+    if returning && draft.now.text.trim().is_empty() && draft.now != (LetterDraft {}) {
+        draft.now = LetterDraft {}
+        v.becomes(draft, draft.now)
+    }
     // The first reader of the shared inbox kept plain words, by member.
     if draft.now.text.is_empty() {
         let old = v.kept(key, "")

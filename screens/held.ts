@@ -76,7 +76,15 @@ try {
           .replace('Weekend?', 'Are we still on for Sunday?').replace('10:00:00', '10:30:00')
         assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['ch_0123456789ab@in.example.test'] } })).ok())
         await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
-      } else if (!mine) await again.click()
+      } else if (!mine) {
+        await again.click()
+        const text = page.getByRole('textbox', { name: 'Write a reply' })
+        await text.press('ControlOrMeta+a')
+        await text.press('Backspace')
+        assert.equal(await text.inputValue(), '')
+        await text.press('ControlOrMeta+z')
+        assert.equal(await text.inputValue(), body)
+      }
       const send = page.getByRole('button', { name: 'Send', exact: true })
       await send.click()
       if (way === 'Withdraw' || way === 'Reload') {
