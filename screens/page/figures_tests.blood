@@ -242,3 +242,81 @@ test "a refused chart comes back with the original baseline until its author cho
     assert p.shows("Mine") && p.shows("A new goal") && !p.shows("Theirs")
     p.press("Settings for Mine")
 }
+
+test "a text block is written on the dashboard and may be changed there again" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Block title", "Goal")
+    p.types("Text", "Another meeting")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Goal") && p.shows("Another meeting")
+    p.press("Settings for Goal")
+    p.press("Edit block")
+    assert p.holds("Text") == "Another meeting"
+    p.types("Text", "Twelve meetings")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Twelve meetings") && !p.shows("Another meeting")
+}
+
+test "a web page keeps its sandbox and only an HTTPS address can be saved" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Web page")
+    p.types("Block title", "News")
+    p.types("HTTPS address", "http://example.org")
+    assert p.shows("Enter an HTTPS address.")
+    p.types("HTTPS address", "https://example.org")
+    p.press("Save")
+    p.settles()
+    assert p.has_attr("src", "https://example.org") && p.has_attr("sandbox", "allow-scripts")
+}
+
+test "the list editor takes a shared view and keeps the requested number of rows" {
+    let p = dashboard(["see", "change"])
+    p.becomes("view", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","kind":"deal","ask":{"kind":"deal","fields":["stage"]}}]"#)
+    p.press("Add block")
+    p.press("List")
+    p.settles()
+    p.press("Choose a view.")
+    p.press("Current · Deals")
+    p.settles()
+    p.types("Block title", "Open")
+    p.types("Rows at most", "175")
+    p.press("Save")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"limit\":175") && sent.contains("\"view\":\"00000000-0000-4000-8000-000000000058\"") })
+}
+
+test "the draft is there after a refused save and belongs only to its own dashboard and tab" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Block title", "Forecast")
+    p.types("Text", "January")
+    p.refuses("The dashboard has changed.")
+    p.press("Save")
+    p.settles()
+    p.press("Later")
+    p.press("Add block")
+    p.press("Text")
+    assert p.holds("Text") == ""
+    p.press("Cancel")
+    p.press("This week")
+    p.press("Add block")
+    p.press("Text")
+    assert p.holds("Block title") == "Forecast" && p.holds("Text") == "January"
+}
+
+test "the saved text stands beside a draft when a colleague changes the same block" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Target")
+    p.press("Edit block")
+    p.types("Text", "My goal")
+    p.becomes("dashboard", changed_chart())
+    assert p.holds("Text") == "My goal" && p.shows("A new goal") && p.shows("Write mine")
+    p.press("Keep theirs")
+    assert !p.shows("My goal") && p.shows("A new goal") && !p.sent.any({ sent => sent.contains("\"change\"") })
+}

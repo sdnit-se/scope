@@ -130,6 +130,7 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut
                 v.el("button", GRIP, [.Label(t"Move $title"), .Attr("type", "button"), web.drags(list: "blocks", key: id.clone(), drop: web.say(FiguresSaid.Move { id: id.clone(), drop: web.TYPED }))]) { v => part.sign(mut v, .Grip) }
                 part.menu(mut v, "block $id", t"Settings for $title", [
                     if what == "chart" { part.Item { words: t"Edit chart", act: edit.set("chart") } } else { part.Item { words: t"Rename block", act: edit.set("rename") } },
+                    if what != "chart" { part.Item { words: t"Edit block", act: edit.set("other") } } else { part.Item { words: t"Rename block", act: edit.set("rename") } },
                     part.Item { words: t"Duplicate block", act: web.say(FiguresSaid.Duplicate { id: id.clone() }) },
                     part.Item { words: t"Remove block", act: web.say(FiguresSaid.Remove { id: id.clone() }), bad: true, apart: true, sign: .Trash },
                 ]) }
@@ -138,6 +139,7 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut
                 v.el("div", WIDTH, [.IsIf("quiet", quiet), web.widens(list: "blocks", key: id.clone(), now: p.at.columns, least: 1, most: 12, called: v.tongue.says(t"Width of $title"), done: web.say(FiguresSaid.Widen { id: id.clone(), columns: web.TYPED }))]) { v => v.leaf("div", WIDTH_LINE, []) }
             }
         }
+        if changes && edit.now == "other" { other_form(mut v, "${at.open} ${at.tab}", p, edit.set("")); return }
         if what == "chart" && (try std.json.decode<part.Question>(std.json.encode(p.whole))).ok() is .Some(q) {
             if changes && (edit.now == "chart" || refused) {
                 chart_form(mut v, page, id, q, edit.set(""), saved: saved.clone(), sent: edit.set("sent"))
@@ -156,6 +158,18 @@ fn Piece.draw(p: Piece, changes: bool, at: FiguresAt, saved: std.json.Value, mut
 }
 
 fn add_block(mut v: web.View, page: str, tab: str, cancel: web.Act) {
+    let picked = v.own("type $page $tab", "chart")
+    v.el("div", DASH_HEAD, []) { v =>
+        for pair in [("chart", t"Chart"), ("table", t"List"), ("text", t"Text"), ("web", t"Web page")] {
+            part.button(mut v, pair.1, picked.set(pair.0), on: picked.now == pair.0, kind: .Bare)
+        }
+    }
+    if picked.now != "chart" {
+        let p = Piece { id: "", title: "", at: WhereOn {}, whole: Map.new() }
+        p.set("type", picked.now)
+        other_form(mut v, "$page $tab", p, cancel)
+        return
+    }
     let kind = if v.kind("company").is_some() { "company" } else if v.kinds.find_index({ k => k.may.contains("see") }) is .Some(i) { v.kinds[i].name.clone() } else { return }
     chart_form(mut v, "$page $tab", "", part.Question { looks: .Number, ask: scope.Total { kind } }, cancel)
 }

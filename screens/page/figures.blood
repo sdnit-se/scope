@@ -9,7 +9,7 @@ pub enum FiguresSaid {
     Make { name: str }, Trash { id: str }, Rename { id: str, name: str },
     AddTab { name: str }, TabTitle { name: str }, RemoveTab, MoveTab { id: str, before: str },
     Chart { id: str, question: part.Question, saw: std.json.Value },
-    Add { what: str, title: str, kind: str }, Duplicate { id: str }, Remove { id: str },
+    Block { id: str, settings: OtherBlock }, Duplicate { id: str }, Remove { id: str },
     Move { id: str, drop: str }, Widen { id: str, columns: str },
     Set { id: str, name: str, value: std.json.Value },
 }
@@ -115,18 +115,18 @@ fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> b
                 if value is .Null { let _ = blocks[at].whole.remove(name) } else { blocks[at].set(name, value) }
             } })
         },
-        .Add { what, title, kind } => {
-            if !(what is "chart" | "table" | "text" | "web") { return false }
-            let p = fresh_piece(d.fresh(), title)
-            p.set("type", what)
-            if what == "chart" {
-                p.set("ask", scope.Total { kind: kind.clone() })
-                p.set("looks", "number")
-                p.at.columns = 4
-                p.at.rows = 3
+        .Block { id, settings } => {
+            if !settings.valid() { return false }
+            if id.is_empty() {
+                let p = fresh_piece(d.fresh(), settings.title)
+                p.other_fields(settings)
+                if settings.what == "text" { p.at.columns = 12; p.at.rows = 2 }
+                blocks.push(p)
+            } else {
+                repack = false
+                let .Some(j) = blocks.find_index({ p => p.id == id && p.text("type") == settings.what }) else { return false }
+                blocks[j].other_fields(settings)
             }
-            if what == "table" { p.set("view", kind) }
-            blocks.push(p)
         },
         .Duplicate(id) => {
             let .Some(j) = blocks.find_index({ p => p.id == id }) else { return false }
