@@ -41,21 +41,30 @@ fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value
 pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: Valued = Valued {}) {
     // What a record is called by is never emptied, or it would be nameless wherever something leads to it.
     let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change")) } else { (false, true) }
-    let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
-    let (now, what, how) = (r.field(f.name), "${r.id} ${f.name}", way(f))
-    let wrong: Option<web.Wrong> = if v.why(r.id, f.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
+    // The same value may stand in a row and in the record beside it, and is written in one of them.
+    let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if more.place == .Cell { " cell" } else { "" }}", way(of))
+    let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
+    let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
     // On a phone a row opens its record, and what is in it is changed there.
-    let may = f.sets && changes && how != .Never && !(more.place == .Cell && v.narrow)
+    let may = of.sets && changes && how != .Never && !(more.place == .Cell && v.narrow)
+    let (open, has) = (may && v.open == what, more.place != .Cell || v.has == called)
+    // Of the hundreds in a list all but one only show, and what is needed to change them is not worked out.
+    if !open && !has && wrong.is_none() && how != .Turns {
+        let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
+        if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
+        if now == "null" { set.push(.Is("empty")) }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more.place, may) } else { shows(mut v, of, now, more.short) } }
+        return
+    }
+    let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
     let label = v.tongue.word(f.words)
-    let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus("value $what")) }
-    let open = may && v.open == what
+    let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus(called)) }
     if open && how == .Types { types(mut v, f, c, r.id, more.place); return }
     let text = if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { said(v.tongue, f, now) }
-    let has = more.place != .Cell || v.has == "value $what"
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name("value $what"), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty()), .IsIf("title", more.place == .Title), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
         .Attr("tabindex", if more.place == .Cell { "-1" } else { "0" }), .Press(if may || more.place != .Cell { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if text.is_empty() { label.clone() } else { "$label: $text" }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
@@ -72,6 +81,23 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         _ => lines(mut v, f, c, words, web.lets_be(r.id, f.name)),
     }
 }
+/// The value of a field that stands nowhere yet, such as one for several records at once or in a filter, over what opened it.
+pub fn changes(mut v: web.View, f: scope.Field, now: str, writes: web.Act, label: web.Words) {
+    let c = Change { what: v.open.clone(), now: now.clone(), writes: writes.clone(), done: web.shuts() }
+    match way(f) {
+        .Picks => picks(mut v, f, c, label), .Days => days(mut v, f, c, label), .Lines => lines(mut v, f, c, label, web.nothing()),
+        .Turns => popup(mut v, label, "menu", web.shuts()) { v => items_of(mut v, [for_flag(c, now, "true", t"Yes"), for_flag(c, now, "false", t"No")], web.nothing()) },
+        .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
+            let text = v.own("text", if v.open_text.is_empty() { written(v.tongue, f, now) } else { v.open_text.clone() })
+            let (sorry_, saves) = match read(f, text.now, now) { .Is(put) => ("", c.puts(put, put)), .Not(why) => (v.tongue.says(why), web.nothing()) }
+            v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
+            if !text.now.is_empty() { sorry(mut v, sorry_) }
+            v.el("div", BAR, []) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: !sorry_.is_empty()) }
+        } },
+    }
+}
+fn for_flag(c: Change, now: str, put: str, words: web.Words) -> Item { Item { words: words.clone(), act: c.puts(put, put), on: now == put, marks: .One } }
+
 /// Why something that was picked was not taken, what stands there now, and what is to become of it.
 fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.Words, let_be: web.Act) {
     let (mine, theirs) = (written(v.tongue, f, w.shown), said(v.tongue, f, c.now))
@@ -258,7 +284,7 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place) {
         v.el("div", web.PLAIN, [.Leave(leaves)]) { v =>
             v.leaf("input", TYPED_IN, [
                 .Name("types ${c.what}"), .Called(v.tongue.word(f.words)), .Value(text.now.clone()), .Type(text.set(web.TYPED).and(sorry.set(""))), .Keys("Enter", saves.clone()), .Keys("Escape", let_be.clone()),
-                if place == .Cell && !v.next.is_empty() { .Keys("Tab", saves.clone().and(web.focus(v.next))) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title),
+                if place == .Cell && !v.next.is_empty() { .Keys("Tab", if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title),
                 .Attr("type", if f.holds is .Secret { "password" } else { "text" }), .Attr("inputmode", match f.holds { .Number | .Money => "decimal", .Email => "email", .Phone => "tel", .Web => "url", _ => "text" }), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
                 if !sorry.now.is_empty() { .Aria("invalid", "true") } else { .None },
             ])
@@ -317,7 +343,7 @@ fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     } else { c.done.clone() }
     popup(mut v, label, "dialog", saves.clone()) { v =>
         calendar(mut v, web.day(day.now), day.set(web.TYPED), empties)
-        v.el("div", CLOCK, []) { v =>
+        v.el("div", CLOCK, [if minutes.is_some() { .Keys("Enter", saves.clone()) } else { .None }]) { v =>
             field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none())
             button(mut v, t"Save", saves.clone(), kind: .Main, off: minutes.is_none())
         }
@@ -389,7 +415,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         let name = web.or_empty(one.0.name)
         items.push(Item { words: t"$name", to: .Some(one.0.clone()), more: one.1.clone(), on: now is .Some(it) && it.id == one.0.id, marks: .One, act: c.puts(std.json.encode(one.0.id), std.json.encode(one.0)) })
     }
-    if words.is_empty() && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
+    if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     finds(mut v, label, typed, items, waits_, web.shuts())
 }
 

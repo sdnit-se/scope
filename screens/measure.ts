@@ -37,7 +37,7 @@ await crowd(first); await first.close()
 const people = async () => {
   const page = await (await colleague(browser)).newPage()
   await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); await slowed(page); await watches(page); await rests(page)
-  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByLabel('Filter')
+  const count = Number(await page.locator('[role=grid]').getAttribute('aria-rowcount')) - 1, field = page.getByRole('textbox', { name: 'Filter' })
   await field.click(); await rests(page)
   const typing: number[] = []
   for (const word of ['andersson', 'network', 'umea lind', 'berg']) {
@@ -66,9 +66,9 @@ const customers = async () => {
   await page.getByRole('textbox', { name: 'Write a note' }).click(); await rests(page)
   for (const letter of 'they want an offer before friday') { await page.keyboard.press(letter === ' ' ? 'Space' : letter); await page.waitForTimeout(50) }
   line('a letter in a note', await taken(page))
-  for (let i = 0; i < 10; i++) { await press(page, page.getByRole('button', { name: /^When/ })); await page.waitForTimeout(90); await page.keyboard.press('Escape'); await page.waitForTimeout(90) }
+  for (let i = 0; i < 10; i++) { await press(page, page.locator('aside').getByRole('button', { name: /^When/ })); await page.waitForTimeout(90); await page.keyboard.press('Escape'); await page.waitForTimeout(90) }
   line('a press that opens the calendar, and one that closes it', await taken(page))
-  const city = (await page.getByRole('button', { name: 'City', exact: true }).boundingBox())!
+  const city = (await page.locator('[role=columnheader] button').nth(2).boundingBox())!
   await page.mouse.move(city.x + 20, city.y + 10); await page.mouse.down(); await rests(page)
   for (let i = 0; i < 50; i++) { await page.mouse.move(city.x + 20 - i * 8, city.y + 10); await page.waitForTimeout(16) }
   line('a move of a column that is dragged', await taken(page))

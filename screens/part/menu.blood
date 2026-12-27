@@ -16,14 +16,66 @@ pub struct Item {
     pub marks: Marks = .None,
     /// A line stands before it, and it stands in the row of a list as well.
     pub apart: bool = false, pub quick: bool = false,
+    /// It leads out of Scope, such as to a call.
+    pub out: str = "",
+    /// It opens something further instead of doing it at once.
+    pub body: Body = .None,
+    /// More to pick from, which stay there meanwhile.
+    pub lines: Vec<Item> = [],
 }
 
 @derive(Copy, Eq)
 pub enum Marks { None, One, Any }
+/// A day to pick, which stands where the act has `TYPED`; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
+pub enum Body { None, Days(web.Act), Value { field: scope.Field, now: str, writes: web.Act }, Calls(str), Lines }
+/// What an action does when it is pressed: it, or it opens what it has to know first. `what` names it among all that can be open.
+pub fn Item.opens(one: Item) -> bool { !(one.body is .None) }
+pub fn is_open(v: web.View, what: str, words: web.Words) -> bool { v.open == "$what does ${words.key}" }
+fn Item.does(one: Item, what: str) -> web.Act { if !one.opens() { one.act.clone() } else { web.opens("$what does ${one.words.key}") } }
+fn bodied(mut v: web.View, what: str, one: Item) {
+    if !one.opens() || v.open != "$what does ${one.words.key}" { return }
+    if one.body is .Lines {
+        let typed = v.own("finds", "")
+        let words = sorts_as(typed.now.trim())
+        finds(mut v, one.words, typed, [it.clone() for it in one.lines if sorts_as(v.tongue.says(it.words)).contains(words)], false, web.shuts())
+        return
+    }
+    match one.body {
+        .None | .Lines => (),
+        .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, .None, web.shuts().and(act.clone())) },
+        .Value { field, now, writes } => changes(mut v, field, now, writes, one.words),
+        .Calls(company) => calls(mut v, company, one.words),
+    }
+}
+@derive(std.Json)
+struct Reached { rows: Vec<Called_> = [] }
+@derive(std.Json)
+struct Called_ { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
+/// Everybody at a company who has a number.
+fn calls(mut v: web.View, company: str, label: web.Words) {
+    let id = scope.Id.parse(company) catch { std.Malformed { .. } => return }
+    let ask = scope.Find { kind: "person", fields: .Some(["name", "phone", "title"]), order: .Some(["name"]), limit: .Some(20), fits: .Some(scope.Where { all: .Some([web.is("company", id), scope.Where { field: .Some("phone"), empty: .Some(false) }]) }) }
+    let (waits_, found) = v.looks<scope.Find, Reached>("find", ask)
+    let items: Vec<Item> = []
+    if found is .Some(all) { for one in all.rows {
+        let name = web.or_empty(one.name)
+        items.push(Item { words: t"$name", act: web.shuts(), to: .Some(web.Link { id: one.id, name: .Some(name), kind: .Some("person") }), more: phone_said(web.or_empty(one.phone), "SE"), out: "tel:${web.or_empty(one.phone)}" })
+    } }
+    popup(mut v, label, "menu", web.shuts()) { v => if items.is_empty() { if waits_ { waits(mut v) } else { empty(mut v, t"Nobody there has a phone number.") } } else { items_of(mut v, items, web.shuts()) } }
+}
+/// Actions beside each other, by their signs alone or with their words, each with what it opens.
+/// `main` is the one that a page is there for.
+pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false, main: bool = false) {
+    for one in items { v.el("div", AROUND, [.Key(one.words.key.clone())]) { v =>
+        let open = v.open == "$what does ${one.words.key}"
+        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone { .Bare } else { .Edged }, sign: one.sign, alone: alone, on: one.on, wrong: one.bad && !alone, opens: if one.opens() { .Some(open) } else { .None }) } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
+        bodied(mut v, what, one)
+    } }
+}
 
 const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2)])
 const ITEM: web.Look = web.look("item", [
-    .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Wide(.Whole), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Back(.Point), .Ring(.None)]), .Is("on", [.Back(.Chosen)]), .Is("bad", [.Ink(.Late)]), .Touch([.High(.Catch)]),
+    .Row(.S4), .High(.Field), .Keep, .Pad(.None, .S4), .Round(.Corner), .Wide(.Whole), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Back(.Point), .Ring(.None)]), .Is("on", [.Back(.Chosen)]), .Is("bad", [.Ink(.Late)]), .Touch([.High(.Catch)]),
 ])
 const APART: web.Look = web.look("apart", [.Pad(.S2, .S4)])
 const APART_LINE: web.Look = web.look("apart-line", [.Edge(.Top, .Line)])
@@ -48,28 +100,32 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act) {
     v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
-        v.el("button", ITEM, [
+        if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
             .Attr("type", "button"), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
             if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
-        ]) { v => inside(mut v, one) }
+        ]) { v => inside(mut v, one) } }
     } }
 }
 /// What a line has in it: whom it leads to or its sign, its words, and a key or a mark at the end.
 fn inside(mut v: web.View, one: Item) {
-    if one.to is .Some(to) { v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => face(mut v, to) } } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
+    if one.to is .Some(to) { face(mut v, web.or_empty(to.kind), to) } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
     v.el("span", NAMED, []) { v => v.say(one.words) }
     if !one.more.is_empty() { v.el("span", MORE, []) { v => v.text(one.more) } }
     if !one.key.is_empty() { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
     if one.on && one.marks != .None { v.el("span", KEY, []) { v => sign(mut v, .Done, same: true) } }
 }
 /// The picture of whom or what a link leads to, before its name.
-fn face(mut v: web.View, to: web.Link) {
-    match web.or_empty(to.kind) { "member" => colleague(mut v, to, named: false), "person" => contact(mut v, web.or_empty(to.name), named: false), "company" => logo(mut v, web.or_empty(to.name), .None), _ => () }
+pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None) {
+    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false), "person" => contact(mut v, web.or_empty(to.name), named: false), "company" => logo(mut v, web.or_empty(to.name), mark), _ => () } }
 }
-const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.Who)])
+/// Some things that are chosen, each with what takes it away, and what is done with rows that are picked.
+pub const CHIP: web.Look = web.look("chip", [.Row(.None), .Holds, .Round(.Corner), .Back(.Chosen), .Keep])
+pub const PICKED: web.Look = web.look("picked", [.Row(.S4), .Over(.Bottom), .Above, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Tail(.Right), .Back(.Near), .Float, .Wide(.Hug), .AtMost(.Whole), .Wrap])
+/// Room for a sign that is as large as a face.
+pub const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.Who)])
 const MORE: web.Look = web.look("more", [.Away, .Type(.Small), .Ink(.Faint), .OneLine])
 const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.S2, .S2)])
-const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Side)])
+const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
 /// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
 fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act) {
     popup(mut v, label, "dialog", shuts) { v => v.el("div", FINDER, []) { v =>

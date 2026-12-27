@@ -26,6 +26,8 @@ pub enum Set {
     Menu(Act),
     /// The pointer rests on a row of a list, which has its key for `TYPED`.
     Near(Act),
+    /// A press on a row with Ctrl or Command, which picks one more, and with Shift, which picks all as far as there.
+    Pick(Act), Reach(Act),
     /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them. `Letter` is any letter where nothing is written in, and what is pasted there: that is `TYPED`.
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
@@ -45,8 +47,10 @@ pub enum Set {
     /// The columns of a `.Grid`, and how wide all of them are at least.
     Tracks(Vec<Track>), Least(u64),
     /// The row with this number among `v.many`, and its key. Its look has `.Over(.Top)` and `.High(.Row)`. What the list around it hears of a press or a menu in it has the key for `TYPED`, and of
-    /// the keyboard coming to it the number.
+    /// the keyboard coming to it the number and the key.
     At(u64, str),
+    /// It stands so many pixels lower than its number says.
+    Lower(u64),
     /// The keyboard goes there when it comes, and all its text is marked, or with `Last` the caret stands after it.
     First, Last,
 }
@@ -63,7 +67,7 @@ pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near, Pick, Reach }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -110,8 +114,12 @@ pub struct View {
     pub me: scope.Me = nobody(),
     /// The `.Name` of what has the keyboard, and of what Tab goes to from what is being drawn, where that is not the next thing on the page.
     pub has: str = "", pub next: str = "",
+    /// What a value in a row is called for `focus`: `cell 12 owner`. The arrows go from there, and it is the same place when another record has come to stand there.
+    pub cell: str = "",
     /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
     pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
+    /// Somebody writes the screens here, and is shown what they are made of.
+    pub builds: bool = false,
     /// The looks that the browser has, and those that it has to get.
     pub known: Map<str, u64> = Map.new(),
     pub css: str = "",
@@ -120,6 +128,8 @@ pub struct View {
     pub changed: Vec<u64> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
     pub spare: u64 = SPARE,
+    /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
+    pub air: u64 = 0,
     /// In a test: whatever `.Is` says has to be in the look.
     pub strict: bool = false,
     /// While parts are shown and not used, none of them takes the keyboard.
@@ -307,6 +317,8 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
         .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
         .Near(act) => v.hears(node, .Near, act, mut hears, "near"),
+        .Pick(act) => v.hears(node, .Pick, act, mut hears, "pick"),
+        .Reach(act) => v.hears(node, .Reach, act, mut hears, "reach"),
         .Keys(keys, act) => {
             // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
             let writing: Vec<str> = []
@@ -352,9 +364,10 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
             }
             style.push(";")
         },
+        .Lower(px) => { if px > 0 { style.push("margin-top:${px}px;") } },
         .Least(px) => style.push("min-width:${px}px;"),
         .At(i, key) => {
-            style.push("top:${i * v.row}px;height:${v.row}px;contain:strict")
+            style.push("top:${i * v.row}px;height:${v.row}px;contain:strict;")
             v.attr("data-at", "$i")
             v.attr("data-key", key)
             v.tree.nodes[node].reuses = true
@@ -429,12 +442,14 @@ pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
 /// Many rows of one height in an element that has `.Scroll`. Only those that are seen are drawn, and `also`, such as where the keyboard is. Each sets `.At(i)` on itself.
 @inline
 pub fn View.many(mut v: View, count: u64, also: Option<u64>, row: (mut View, u64) -> ()) {
-    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare)
+    // With air between them, a row stands up to that much lower than its number says, so some more are drawn before the first.
+    let air = std.mem.take(mut v.air)
+    let (from, to) = seen_rows(v.scrolled(), count, v.row, v.spare + (air + v.row - 1) / v.row)
     let rows: Vec<u64> = []
     if also is .Some(i) && i < from { rows.push(i) }
     for i in from..to { rows.push(i) }
     if also is .Some(i) && i >= to && i < count { rows.push(i) }
-    v.el("div", MANY, [.Attr("style", "height:${count * v.row}px"), .Attr("data-window", "${from * v.row} ${to * v.row}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.el("div", MANY, [.Attr("style", "height:${count * v.row + air}px"), .Attr("data-window", "${if from == 0 { 0 } else { from * v.row + air }} ${to * v.row}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
 }
 const MANY: Look = look("many", [.Holds])
 
