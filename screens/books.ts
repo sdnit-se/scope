@@ -21,10 +21,13 @@ const SAID = ['Could you be there at weekends too?', 'New head of IT from Octobe
 /** How long since its last invoice each has: of every ten some go on, one may have ended, one has nobody there now, and some have never had anybody. */
 const silent = (i: number) => [0, 0, 2, 0, 7, 99, 0, 99, 0, 99][i % 10]!
 
-const invoices = companies.flatMap((_, i) => Array.from({ length: 12 }, (_, m) => m).filter((m) => m >= silent(i) && (m > 0 || today.getUTCDate() > 27) && !(m === 5 && i % 3 === 0)).flatMap((m) => Array.from({ length: 1 + (i % 4 === 0 ? 2 : i % 2) }, (_, who) => ({
-  'invoice-date': day(m), 'due-date': day(m - 1), amount: 90_000 + ((i * 37 + who * 53 + m * 11) % 60) * 1_000, remaining: 0, status: 'PAID', currency: 'SEK', 'currency-rate': 1, certified: true, disabled: false, 'client-ref': { id: 100 + i },
-  rows: { rows: [{ quantity: 100, price: 90_000 + ((i * 37 + who * 53 + m * 11) % 60) * 1_000, product: { id: 1 }, description: `Hours - ${NAMES[(i * 3 + who) % NAMES.length]}`, period: { 'start-date': day(m, 1), 'end-date': day(m) } }] },
-}))))
+const invoices = companies.flatMap((_, i) => Array.from({ length: 12 }, (_, m) => m).filter((m) => m >= silent(i) && (m > 0 || today.getUTCDate() > 27) && !(m === 5 && i % 3 === 0)).flatMap((m) => Array.from({ length: 1 + (i % 4 === 0 ? 2 : i % 2) }, (_, who) => {
+  const quantity = 100, price = 90_000 + ((i * 37 + who * 53 + m * 11) % 60) * 1_000
+  return {
+    'invoice-date': day(m), 'due-date': day(m - 1), amount: quantity * price, remaining: 0, status: 'PAID', currency: 'SEK', 'currency-rate': 1, certified: true, disabled: false, 'client-ref': { id: 100 + i },
+    rows: { rows: [{ quantity, price, product: { id: 1 }, description: `Hours - ${NAMES[(i * 3 + who) % NAMES.length]}`, period: { 'start-date': day(m, 1), 'end-date': day(m) } }] },
+  }
+})))
 await fetch(`${control}/kleer`, { method: 'POST', body: JSON.stringify({ company: '4711', key: 'kleer-key', clients: companies.map(({ name }, i) => ({ id: 100 + i, name, orgno: '' })), products: [{ id: 1, name: 'Hours' }], users: [], dimensions: [], entries: [], invoices }) })
 const names = (await does(admin, 'find', { kind: 'setting', fields: ['name'], where: { field: 'name', is: 'kleer.names' } })).rows[0]
 if (names) await does(admin, 'change', { changes: [{ kind: 'setting', id: names.id, set: { value: { products: { Hours: 'consulting' }, endings: ['ab', 'aktiebolag'] } } }] })
