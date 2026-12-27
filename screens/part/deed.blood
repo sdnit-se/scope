@@ -26,7 +26,10 @@ pub struct On {
     pub writes: str = "",
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
+    /// The kinds that whoever sits here may make something new of.
+    pub makes: Vec<str> = [],
 }
+pub fn may_make(kinds: Vec<scope.Kind>) -> Vec<str> { [k.name.clone() for k in kinds if k.may.contains("make")] }
 /// What is pressed, or what it has to know first. `words` when it is called something else just now.
 pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
@@ -46,6 +49,11 @@ pub fn deeds() -> Vec<Deed> {
         } },
         Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+        } },
+        Deed { name: "deal", words: t"New deal", says: t"Begins a deal with them, and opens it.", sign: .Deals, undo: .Back, how: { k, on =>
+            let field: str = match k.name { "person" => "contact", "company" => "company", _ => "" }
+            if on.many() || field.is_empty() || !on.makes.contains("deal") { return .None }
+            .Some(How { body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.does(Do.Deal { field, id: on.r.id.clone(), name: web.TYPED }) } })
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
@@ -81,7 +89,7 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str } }
+pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str }, Deal { field: str, id: str, name: str } }
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
@@ -100,6 +108,13 @@ pub fn does(what: str, mut d: web.Data) {
             if web.day(day) is .Some(on) { puts.push(web.put_shown("due", .Str { value: "${day}T09:00" }, .Str { value: web.Tongue { ahead: d.ahead }.at(on, 540) })) }
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+        },
+        // Whose it is, its stage, and the customer that a contact is at, the server knows.
+        .Deal { field, id, name } => {
+            let (deal, with) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
+            if name.trim().is_empty() { return }
+            d.change([web.make("deal", deal, [web.put("name", name.trim()), web.put_link(field, web.Link { id: with, name: .Some("") })])], t"${name.trim()} is there now.")
+            d.go(beside_of("deal", "$deal"))
         },
         .Make { kind, name } => {
             if name.trim().is_empty() { return }
