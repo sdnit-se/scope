@@ -94,7 +94,19 @@ priv layer Hands(front: str): http.WorkerHandler
         }
         // Nobody stands behind that address, so it is one of the screens.
         if looks && answer.status == 404 && answer.head.is_empty() { return .Reply(page(front, req)) }
+        if path == "/do" && answer.status == 200 { pack(mut answer, req.header("accept-encoding") ?? "") }
         .Reply(as_response(answer))
+    }
+}
+
+/// Cloudflare packs by itself what leaves it, so this is for a server of one's own alone. A short answer costs less as it is, and level one takes no time that can be measured.
+priv fn pack(mut answer: host.Answer, take: str) {
+    answer.head.push(("vary", "accept-encoding"))
+    if answer.body.len() < 1_024 || !take.split(",").any({ e => e.trim() == "gzip" }) { return }
+    let small = std.compress.gzip.compress_level(answer.body, 1)
+    if small.len() < answer.body.len() {
+        answer.body = move small
+        answer.head.push(("content-encoding", "gzip"))
     }
 }
 
