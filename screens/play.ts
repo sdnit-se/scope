@@ -731,8 +731,8 @@ const trash = async () => {
   await tells(page, 'the trash', async () => {
     await page.evaluate((name) => (globalThis as any).scope.does({ Make: { kind: 'company', name } }), name); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.getByText(`${name} is there now.`).or(page.getByText('is there now.')).first().waitFor()
     await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
-    await page.goto(`${at}/trash`); await page.getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
-    await page.getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
+    await page.goto(`${at}/trash`); await page.locator('main').getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
+    await page.locator('main').getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
     await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
     await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await row.waitFor(); is('and is back in its list once it is restored', true)
     await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes&words=${encodeURIComponent(name)}`); await does('Erase for good')
