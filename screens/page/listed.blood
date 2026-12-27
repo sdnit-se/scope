@@ -199,6 +199,8 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
     if !leads { part.value(mut v, kind, f, r, place: .Cell); return }
     let name = part.said(v.tongue, f, r.field(f.name))
     if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field("logo"))).ok()) }
+    // Who works at a customer is one of ours.
+    if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
     if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) }
 }
 
@@ -362,8 +364,8 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
         v.el("span", part.STRONG, [.Aria("live", "polite")]) { v => v.say(t"$n picked") }
         let items: Vec<part.Item> = []
-        if k.may.contains("change") { for f in k.fields { if f.sets && (f.name == "owner" || f.holds is .Choice) && items.len() < 3 {
-            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
+        if k.may.contains("change") { for f in k.fields { if f.sets && (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 {
+            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
         } } }
         // All that are picked go, and what is open with them when it is one of those.
         let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), opens: "", leaves: if s.picked.contains(at.open) { lay.to(ListAt { open: "", ..at.clone() }) } else { "" } }

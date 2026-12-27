@@ -196,6 +196,7 @@ CREATE TABLE "assignment_all" (
   "via" TEXT,   -- Via
   "since" TEXT,   -- Since
   "last" TEXT,   -- Last invoiced
+  "until" TEXT,   -- Until
   "state" TEXT,   -- Assignment state
   "key" TEXT   -- Kleer key
 ) STRICT;
