@@ -1062,10 +1062,13 @@ CREATE TABLE "thread_all" (
   trashed INTEGER NOT NULL DEFAULT 0,
   "mailbox" INTEGER REFERENCES "mailbox_all",   -- Shared mailbox
   "subject" TEXT,   -- Subject
+  "owner" INTEGER REFERENCES "member_all",   -- Assignee
+  "until" TEXT,   -- Set aside until
   "done_at" TEXT   -- Marked done
 ) STRICT;
 CREATE VIEW "thread" AS SELECT * FROM "thread_all" WHERE NOT trashed;
 CREATE INDEX "thread.mailbox" ON "thread_all" ("mailbox") WHERE "mailbox" IS NOT NULL;
+CREATE INDEX "thread.owner" ON "thread_all" ("owner") WHERE "owner" IS NOT NULL;
 
 -- Pairs that are not the same
 CREATE TABLE "unlike_all" (
