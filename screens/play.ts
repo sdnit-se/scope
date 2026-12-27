@@ -293,7 +293,7 @@ const values = async () => {
   const [page, other] = await Promise.all([opens('/customers?view=all&words=rimfrost'), opens('/customers?view=all&words=rimfrost', { as: 'colleague' })]), city = `Trialby ${Date.now() % 100_000}`
   const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
   await tells(page, 'a value', async () => {
-    for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article') }
+    for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article'); await one.locator('aside').getByRole('link', { name: 'Details' }).click() }
     const [was, below] = [(await value(page, 'City').boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
     await value(page, 'City').click()
     const [field, now] = [(await page.getByRole('textbox', { name: 'City' }).boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
@@ -312,8 +312,8 @@ const values = async () => {
     await page.getByRole('button', { name: 'Write mine' }).click(); await other.waitForFunction(() => document.querySelector('aside')!.textContent!.includes('Mine'), undefined, { timeout: 5_000 }); good++
   })
   await tells(page, 'a value by keyboard', async () => {
-    await value(page, 'City').focus(); await page.keyboard.press('Tab')
-    is(`Tab goes from one value to the next (${await active()})`, /^Account owner|^Domain/.test((await active())!))
+    await value(page, 'Type of customer').focus(); await page.keyboard.press('Tab')
+    is(`Tab goes from one value to the next (${await active()})`, /^City/.test((await active())!))
     await value(page, 'Account owner').focus(); await page.keyboard.type('ker'); await page.waitForSelector('[role=option]')
     is(`letters begin to look for a colleague (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'ker' && (await page.locator('[role=option]').allInnerTexts()).join().includes('Kerstin'))
     await reads(page, 'a picker')
@@ -378,6 +378,58 @@ const lists = async () => {
     is('a press in a field that is open in a row leaves it open', (await city.inputValue()) === 'Boden' && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
     await row(1).focus(); await page.keyboard.press('a'); const finds = page.getByRole('combobox'); await finds.click(); await page.waitForTimeout(80)
     is('and so it is in what a row has opened', await finds.isVisible() && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
+  })
+  await page.context().close()
+}
+
+/** A customer by itself: what is next, what has happened, what belongs to it, and files. */
+const whole = async () => {
+  const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 }), aside = page.getByRole('complementary')
+  await tells(page, 'the record by itself', async () => {
+    await page.locator('[role=row] a').first().tap(); await page.waitForSelector('aside'); await page.getByRole('link', { name: 'By itself' }).or(page.getByRole('button', { name: 'By itself' })).tap()
+    await page.waitForSelector('text=What belongs to it', { state: 'attached' }).catch(() => {}); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
+    const place = (await page.locator('text=/^\\d+ of \\d+$/').innerText()).split(' ')[0]
+    await page.getByRole('button', { name: 'The next one' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
+    await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
+    await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    await reads(page, 'a customer by itself')
+  })
+  await tells(page, 'the next step', async () => {
+    // One that an earlier round has left is done first.
+    while (await page.getByRole('button', { name: 'Done' }).count()) { const n = await page.locator('.next-step').first().innerText(); await page.getByRole('button', { name: 'Done' }).first().tap(); await page.waitForFunction((n) => document.querySelector<HTMLElement>('.next-step')?.innerText !== n, n); await page.waitForTimeout(300) }
+    await page.getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); await page.locator('.next-step').getByRole('button', { name: 'Done' }).waitFor()
+    is('a day that is picked is the next step at once', !(await page.innerText('.next-step')).includes('Nothing is planned'))
+    await page.waitForSelector('text=There is a task for that day.'); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForSelector('text=Nothing is planned'); good++
+  })
+  await tells(page, 'somebody new', async () => {
+    const name = `Trial Person${Date.now() % 100_000}`
+    await aside.getByRole('button', { name: 'Add to people' }).tap(); await page.getByRole('combobox').fill(name); await page.getByRole('option', { name: `New: ${name}` }).tap()
+    await page.waitForTimeout(60); is('somebody new stands there at once', (await aside.innerText()).includes(name))
+    await page.waitForSelector(`text=${name} is there now.`); await aside.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Take off here' }).tap()
+    await page.waitForFunction((name) => !document.querySelector<HTMLElement>('.aside')!.innerText.includes(name), name); good++
+  })
+  await tells(page, 'a file', async () => {
+    const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
+    await page.waitForSelector(`a.card:has-text("${name}")`); good++
+    await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+    is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
+    await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
+    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
+  })
+  await tells(page, 'cells out of a sheet', async () => {
+    // They come as words with a picture of them beside, and the words are what is meant.
+    const text = page.getByRole('textbox', { name: 'Write a note' }), sent: string[] = []
+    page.on('request', (one) => { if (one.postData()?.includes('"file"')) sent.push(one.postData()!) }); await text.focus()
+    const left = await text.evaluate((it) => { const data = new DataTransfer(); data.setData('text/plain', 'Umeå\t12'); data.items.add(new File(['x'], 'image.png', { type: 'image/png' })); return it.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })) })
+    await page.waitForTimeout(150); is('cells that are pasted in a text are its words, and no file', left && !sent.some((one) => one.includes('image.png')))
+  })
+  await tells(page, 'what has happened', async () => {
+    await page.getByRole('navigation', { name: 'Show' }).getByRole('link', { name: /^Changes/ }).tap(); is('one sort of thing has an address', page.url().includes('told=changes'))
+    const line = page.locator('.quiet-line[role=button]').first(); await line.focus(); await page.keyboard.press('Enter')
+    is('a line opens by keyboard, and says so', (await line.getAttribute('aria-expanded')) === 'true')
+    await reads(page, 'what has happened')
   })
   await page.context().close()
 }
@@ -741,13 +793,13 @@ const ids = async () => {
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
-      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1, 0, 0), seen = new Map<string, number>(), wrong: string[] = []
+      const app = it.screens_begin(...lent({ address: `/customers/${about}`, dice: { one: 1234567, two: 7654321 } }), 1, 0, 0), seen = new Map<string, number>(), wrong: string[] = []
       const tell = (what: object, body: object) => {
         const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
         it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
         return (JSON.parse(text) as { then: { do: string; id: string; body: string }[] }).then.filter((one) => one.do === 'Fetch' && one.body.includes('"change"'))
       }
-      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ Write: { about, text: `Note ${n}`, day: '' } }) }, {})) {
+      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ One: { said: { Write: { text: `Note ${n}`, day: '' } } } }) }, {})) {
         const [note, link] = (JSON.parse(one.body) as { steps: { with: { changes: { id: string; set: Record<string, string> }[] } }[] }).steps[0]!.with.changes
         if (link!.set.target !== about || link!.set.item !== note!.id || note!.set.body !== `Note ${n}`) wrong.push(one.body.slice(0, 400))
         for (const id of [one.id, note!.id, link!.id]) { seen.set(id, (seen.get(id) ?? 0) + 1); if (/0{8}$|^0{8}/.test(id)) wrong.push(id) }
@@ -989,6 +1041,7 @@ const named = Object.entries({
   lists,
   line,
   record,
+  whole,
   values,
   halves,
   rooms,
