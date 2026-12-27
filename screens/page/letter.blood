@@ -26,6 +26,8 @@ pub struct Writes {
     /// What was written here before and has never arrived, when somebody has saved it since.
     left: Option<Unsaved> = .None, asked: bool = false,
     on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
+    /// Pictures that the browser brings, each for something in the letter.
+    coming: Vec<Coming> = [],
     /// What could not be done, in words of ours, and with which part it was.
     no: str = "",
     sending: web.Asked<web.Record> = web.Asked.none(),
@@ -33,9 +35,10 @@ pub struct Writes {
     heard: u64 = 0, branded: u64 = 0, waits: bool = false,
 }
 
-/// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, or words with their marks, in lines or as one.
+/// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, words with their marks, in lines or as one, a picture
+/// that somebody has picked, or how one is cut (`web.Cut`).
 @derive(Copy, std.Json)
-pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, Words, Lines }
+pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, Words, Lines, File, Cut }
 
 /// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
 /// and what was left from before.
@@ -71,6 +74,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows_>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() { s.brand = all.rows[0].field("kit") }
         if s.what == "draft" { d.find(mut s.sending, scope.Find { kind: "draft", fields: .Some(["state"]), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }) }) }
         s.hears_saved(mut d)
+        for (one, what) in arrived(mut s.coming, mut d) { s.arrives(one, what, mut d) }
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
         // While something is on its way from here, what the server says is older than what stands here.
         if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
@@ -229,10 +233,57 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
         l.puts_section(letter.Section { set: one.set.with(name, value), ..one.clone() })
     } else if l.find(id) is .Some(f) {
         // A heading of another size begins with that size's letters.
-        let part = if name == "level" { f.part.with("size", "null") } else { f.part.clone() }
+        let part = match name { "level" => f.part.with("size", "null"), "src" => f.part.with("crop", "null"), _ => f.part.clone() }
         l.puts_part(part.with_deep(name, value))
     }
     s.becomes(l, "$id $name", mut d)
+}
+
+/// A picture on its way, and what it is for: `src` of a part, `img` of a section, the brand's `logo`, or a new part in the column with this id, when it has no name.
+@derive(std.Json)
+struct Coming { call: str, id: str, name: str }
+@derive(std.Json)
+struct Brought { src: str, crop: Option<std.json.Value> = .None }
+fn coming(l: letter.Letter, id: str, name: str, as_: As, text: str, mut d: web.Data) -> Option<Coming> {
+    let call: str = ""
+    if as_ is .Cut {
+        let .Some(f) = l.find(id) else { return .None }
+        let whole = if f.part.deep("crop.of") == "null" { f.part.text("src") } else { letter.Bag.read(f.part.at("crop")).text("of") }
+        call = d.brings("", whole, .Some(std.json.decode<web.Cut>(text) ?? return .None))
+    } else { call = d.brings(text) }
+    if call.is_empty() { .None } else { .Some(Coming { call, id: id.clone(), name: name.clone() }) }
+}
+/// Those that have come, with what they are. Of one that has not it is told why.
+fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
+    let (out, rest): (Vec<(Coming, Brought)>, Vec<Coming>) = ([], [])
+    for one in all {
+        match d.fate(one.call) {
+            .Goes | .Late => rest.push(one.clone()),
+            .No { why, .. } => d.tell(why, true),
+            .Done => { if (try std.json.decode<Brought>(d.brought(one.call))).ok() is .Some(what) { out.push((one.clone(), what)) } },
+        }
+    }
+    all = rest
+    out
+}
+fn Writes.arrives(mut s: Writes, one: Coming, what: Brought, mut d: web.Data) {
+    let l = s.letter()
+    let src = std.json.encode(what.src)
+    if one.name == "img" { s.puts(one.id, "img", src, mut d); return }
+    let id = one.id.clone()
+    if one.name.is_empty() {
+        let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
+        id = s.placed(mut l, "new image", "in ${one.id} ", mut ids)
+        s.on = id.clone()
+    }
+    let .Some(f) = l.find(id) else { return }
+    // Where it was cut is kept beside it, so that the whole can come back.
+    let crop = if what.crop is .Some(at) {
+        let whole = if f.part.at("crop") == "null" { f.part.at("src") } else { letter.Bag.read(f.part.at("crop")).at("of") }
+        letter.Bag.read(std.json.encode(at)).with("of", whole).raw()
+    } else { "null" }
+    l.puts_part(f.part.with("src", src).with("crop", crop))
+    s.becomes(l, "", mut d)
 }
 
 /// What it is as JSON, or nothing while what is typed is none yet, such as half an address.
@@ -245,6 +296,8 @@ fn read_as(as_: As, text: str) -> Option<str> {
         .Paint => if bare.is_empty() { .Some("null") } else if part.paint_said(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
         .Link => if bare.is_empty() { .Some("null") } else if letter.link_of(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
         .Words | .Lines => .Some(letter.from_words(text, as_ is .Lines)),
+        // Those come later, from the browser.
+        .File | .Cut => .None,
     }
 }
 
@@ -253,6 +306,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
     match what {
+        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.coming.push(one) }; return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { s.puts(id, name, json, mut d) }; return },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),
         .Share { id, shares } => {

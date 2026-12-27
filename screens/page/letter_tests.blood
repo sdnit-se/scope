@@ -122,3 +122,30 @@ test "what was saved after somebody had left is not offered again as something t
     p.settles()
     assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
 }
+
+test "a picture that is dropped in a column stands there once it has come, is cut out of the whole, and says why when it cannot be read" {
+    let p = designer()
+    let sha = "ab".repeat(32)
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    assert !last_save(p).contains("image") && p.app.d.pictures.len() == 1
+    let call = p.app.d.pictures[0].call.clone()
+    p.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"$sha\"}")
+    p.waits(500)
+    assert last_save(p).contains("\"type\":\"image\"") && last_save(p).contains("\"src\":\"$sha\"") && p.shows("Letter Section Picture")
+    p.settles()
+    p.press("Cut the picture")
+    p.press("1:1")
+    assert p.app.d.pictures.len() == 1 && p.app.d.pictures[0].of == sha
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\",\"crop\":{\"x\":219,\"y\":0,\"w\":563,\"h\":1000}}")
+    p.waits(500)
+    assert last_save(p).contains("\"of\":\"$sha\"") && last_save(p).contains("\"src\":\"${"cd".repeat(32)}\"")
+    p.settles()
+    // Another cut is out of the whole again, and the whole comes back.
+    p.press("4:3")
+    assert p.app.d.pictures[0].of == sha
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 }, "{\"sentence\":\"The file could not be read as a picture.\",\"code\":\"invalid\"}")
+    assert p.shows("The file could not be read as a picture.")
+    p.press("Show all of it")
+    p.waits(500)
+    assert last_save(p).contains("\"src\":\"$sha\"") && !last_save(p).contains("crop")
+}

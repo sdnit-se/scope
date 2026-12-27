@@ -2,9 +2,10 @@
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { pictured, type Cut } from './picture.ts'
 
 type Errand =
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -199,6 +200,10 @@ const errand = (one: Errand) => {
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
   } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
+  else if (one.do === 'Picture') {
+    const from = one.of ? fetch(`/platform/api/mail/assets/${one.of}`).then((it) => it.blob()) : Promise.resolve(picked.get(one.key) ?? new Blob())
+    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); tell({ what: 'pictured', text: one.call, status }, body) })
+  }
   else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     // Startup already asks for the version. Ask again only when a lost line comes back.
@@ -443,7 +448,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
 
 let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
 /** What comes by itself and will come again. All else is somebody's doing. */
-const BY_ITSELF = ['came', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
+const BY_ITSELF = ['came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {

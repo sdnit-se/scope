@@ -49,6 +49,7 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
             if l.is_fixed(f.section.id) { s.elsewhere(mut v); return }
             if l.misfits().any({ one => one.part == on }) { part.sorry(mut v, "There is no room for that. Make the column wider or the part smaller.") }
             if letter.leads_nowhere(f.part) && !l.is_design { part.sorry(mut v, "It leads nowhere yet. Write where under Link.") }
+            if s.coming.any({ one => one.id == on }) { part.waits(mut v) }
             for group in letter.words_dials(f.part, l) { s.group(mut v, group, on, f.part) }
             for group in letter.look_dials(f.part, l) { s.group(mut v, group, on, f.part) }
             if !letter.strays(f.part).is_empty() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Look like the rest of the letter", presses(.Unset, on), kind: .Bare, sign: .Reply) } }
@@ -195,7 +196,8 @@ fn change(mut v: web.View, d: letter.Dial, id: str, bag: letter.Bag, paints: Vec
         .Turn(usual) => part.turn(mut v, d.words, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
         .One { usual, all } => part.choice(mut v, d.words, if now == "null" { usual.clone() } else { now }, all, sets(says, id, d.name, .Json)),
         .Paint { usual, none } => part.paint(mut v, d.words, if now == "null" { usual.clone() } else { text }, paints, sets(says, id, d.name, .Paint), none),
-        .Picture => picture_of(mut v, d.words, text, sets(says, id, d.name, .Json)),
+        .Picture => picture_of(mut v, d.words, text, sets(says, id, d.name, .Json), sets(says, id, d.name, .File)),
+        .Cut => cut_of(mut v, now, sets(says, id, "src", .Json), sets(says, id, d.name, .Cut)),
         .Nets => {
             let has = std.json.decode<Vec<str>>(now) ?? []
             v.el("div", TILES, []) { v => for net in NETS { part.button(mut v, t"${scope.designer.net_name(net)}", sets(says, id, d.name, .Json).with(std.json.encode([it.clone() for it in NETS if (it == net) != has.contains(it)])), on: has.contains(net)) } }
@@ -238,8 +240,9 @@ fn link_of(mut v: web.View, label: web.Words, name: str, now: str, puts: web.Act
     }
 }
 
-fn picture_of(mut v: web.View, label: web.Words, now: str, act: web.Act) {
-    v.el("div", PICTURED, [.Key("picture")]) { v =>
+/// One that is there, or a new one: picked from this device, dropped here or pasted.
+fn picture_of(mut v: web.View, label: web.Words, now: str, act: web.Act, brings: web.Act) {
+    v.el("div", PICTURED, [.Key("picture"), .Files(brings.clone())]) { v =>
         if !now.is_empty() { v.leaf("img", PICTURE_THUMB, [.Attr("src", "${scope.designer.PICTURES}/$now"), .Attr("alt", "")]) }
         v.el("div", part.AROUND, []) { v =>
             let open = v.open == "pictures"
@@ -254,6 +257,20 @@ fn picture_of(mut v: web.View, label: web.Words, now: str, act: web.Act) {
                 } }
             } } }
         }
+        v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"A picture from this device", web.nothing(), sign: .Attach, alone: true) }
         if !now.is_empty() { part.button(mut v, t"Without a picture", act.with("null"), kind: .Bare, sign: .Close, alone: true) }
     }
 }
+
+/// Which of a picture stays. Each press cuts it anew out of the whole, which stays where it is and comes back with one press.
+fn cut_of(mut v: web.View, now: str, whole: web.Act, cuts: web.Act) {
+    let own = v.own("cut", web.Cut {})
+    let c = own.now
+    let shapes: Vec<(web.Words, web.Cut)> = [(t"As it is", web.Cut { wide: 0, high: 0, ..c }), (t"16:9", web.Cut { wide: 16, high: 9, ..c }), (t"4:3", web.Cut { wide: 4, high: 3, ..c }), (t"1:1", web.Cut { wide: 1, high: 1, ..c })]
+    part.dial(mut v, t"Shape") { v => part.either(mut v, t"Shape", [part.Item { words: one.0.clone(), on: one.1.wide == c.wide, act: cut_to(own, one.1, cuts) } for one in shapes]) }
+    part.dial(mut v, t"Across") { v => part.either(mut v, t"Across", [part.Item { words: one.0.clone(), on: one.1 == c.across, act: cut_to(own, web.Cut { across: one.1, ..c }, cuts) } for one in [(t"Left", 0u64), (t"Middle", 50), (t"Right", 100)]]) }
+    part.dial(mut v, t"Upright") { v => part.either(mut v, t"Upright", [part.Item { words: one.0.clone(), on: one.1 == c.down, act: cut_to(own, web.Cut { down: one.1, ..c }, cuts) } for one in [(t"Top", 0u64), (t"Middle", 50), (t"Bottom", 100)]]) }
+    part.dial(mut v, t"How close") { v => part.either(mut v, t"How close", [part.Item { words: t"${one}×", on: one * 100 == c.closer, act: cut_to(own, web.Cut { closer: one * 100, ..c }, cuts) } for one in [1u64, 2, 3, 4]]) }
+    if now != "null" { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show all of it", own.set(web.Cut {}).and(whole.with(letter.Bag.read(now).at("of"))), kind: .Bare, sign: .Undo) } }
+}
+fn cut_to(own: web.Own<web.Cut>, next: web.Cut, cuts: web.Act) -> web.Act { own.set(next).and(cuts.with(std.json.encode(next))) }

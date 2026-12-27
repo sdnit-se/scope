@@ -10,7 +10,7 @@ pub struct Designs {
     thrown: web.Asked<web.Record> = web.Asked.none(), letters: web.Asked<web.Record> = web.Asked.none(),
     /// The brand as it stands here, as it stood when it was saved last, and what of it is on its way.
     id: str = "", kit: str = "", seen: str = "", call: str = "", dirty: bool = false, sorry: str = "", moved: bool = false,
-    before: Vec<str> = [], key: str = "", when: i64 = 0,
+    coming: Vec<Coming> = [], before: Vec<str> = [], key: str = "", when: i64 = 0,
 }
 @derive(std.Json)
 pub enum DesignsSaid {
@@ -34,6 +34,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                 .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
             }
         }
+        for (one, what) in arrived(mut s.coming, mut d) { s.brand_puts(one.name, std.json.encode(what.src), mut d) }
         let (waits, brand) = d.look<scope.Find, part.Rows_>("find", BRAND)
         if brand is .Some(all) && !all.rows.is_empty() && !waits && !s.dirty {
             s.id = "${all.rows[0].id}"
@@ -69,16 +70,8 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
             .Undo => { let was = s.before.pop() catch { NotFound => return }; s.key = ""; s.kit = was; s.saves(mut d) },
             .Brand(said) => {
                 let .Set { name, as_, text, .. } = said else { return }
-                let .Some(json) = read_as(as_, text) else { return }
-                // It is what stands where there is no logo, and whom it is from.
-                if name == "name" && (std.json.decode<str>(json) ?? "").trim().is_empty() || s.kit.is_empty() { return }
-                let now = letter.Bag.read(s.kit).with_deep(name, json).raw()
-                if now == s.kit { return }
-                if s.key != name || d.now - s.when > 1_000 { s.before.push(s.kit.clone()); if s.before.len() > 30 { let _ = s.before.try_remove(0) } }
-                s.key = name.clone()
-                s.when = d.now
-                s.kit = now
-                s.saves(mut d)
+                if as_ is .File { let call = d.brings(text); if !call.is_empty() { s.coming.push(Coming { call, id: "brand", name: name.clone() }) }; return }
+                if read_as(as_, text) is .Some(json) { s.brand_puts(name, json, mut d) }
             },
         }
     }
@@ -100,6 +93,17 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
     }
 }
 
+fn Designs.brand_puts(mut s: Designs, name: str, json: str, mut d: web.Data) {
+    // It is what stands where there is no logo, and whom it is from.
+    if name == "name" && (std.json.decode<str>(json) ?? "").trim().is_empty() || s.kit.is_empty() { return }
+    let now = letter.Bag.read(s.kit).with_deep(name, json).raw()
+    if now == s.kit { return }
+    if s.key != name || d.now - s.when > 1_000 { s.before.push(s.kit.clone()); if s.before.len() > 30 { let _ = s.before.try_remove(0) } }
+    s.key = name.clone()
+    s.when = d.now
+    s.kit = now
+    s.saves(mut d)
+}
 /// Written over what was seen, so that nobody writes over a colleague's.
 fn Designs.saves(mut s: Designs, mut d: web.Data) {
     s.dirty = true
