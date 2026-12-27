@@ -76,6 +76,20 @@ const desk = async () => {
     const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
     is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
   })
+  await tells(page, 'the rows after quick turns of the wheel', async () => {
+    const covered = await page.locator('[role=grid]').evaluate(async (list) => {
+      for (const top of [400, 800, 1_200, 1_600, 4_800, 4_400, 4_000, 800, 0]) {
+        list.scrollTop = top
+        await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)))
+        const box = list.getBoundingClientRect()
+        for (const y of [box.top + 55, box.bottom - 20]) {
+          if (!document.elementFromPoint(box.left + 100, y)?.closest('[role=row][tabindex]')) return false
+        }
+      }
+      return true
+    })
+    is('a full window in each frame even when the direction changes', covered)
+  })
   await tells(page, 'the keyboard', async () => {
     await page.locator('[role=row][tabindex="0"]').focus()
     for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowDown')

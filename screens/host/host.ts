@@ -237,12 +237,23 @@ document.addEventListener('keydown', (event) => {
   // A letter on something that can be written in begins it, and so does what is pasted there.
   if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
-let scrolls = new Set<HTMLElement>()
+const waiting = new WeakSet<HTMLElement>()
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })
 root.addEventListener('scroll', (event) => {
   const node = event.target as HTMLElement
-  if (!hears.get(node)?.has('scroll') || scrolls.has(node)) return
-  scrolls.add(node); requestAnimationFrame(() => { scrolls.delete(node); if (node.isConnected) measured(node) })
+  if (!hears.get(node)?.has('scroll')) return
+  // If every visible row is already here, only the spare rows need refilling. Let the browser paint first.
+  // A larger jump always wins, even if an idle callback is still waiting.
+  const range = node.querySelector<HTMLElement>('[data-window]')?.dataset.window?.split(' ').map(Number)
+  if (range && node.scrollTop >= range[0]! && node.scrollTop + node.clientHeight <= range[1]!) {
+    if (waiting.has(node)) return
+    waiting.add(node)
+    const refill = () => { if (waiting.delete(node) && node.isConnected) measured(node) }
+    if ('requestIdleCallback' in window) requestIdleCallback(refill, { timeout: 32 }); else setTimeout(refill, 0)
+  } else {
+    waiting.delete(node)
+    requestAnimationFrame(() => { if (node.isConnected) measured(node) })
+  }
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
