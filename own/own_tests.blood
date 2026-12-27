@@ -194,3 +194,20 @@ test "a long answer uses gzip only when asked, and says the same thing" {
     pack(mut small, "gzip")
     assert line_in(small, "content-encoding").is_none()
 }
+
+test "another area stays for an open tab for a day from when its release goes away" {
+    provide { std.sys.Host } {
+        let next = std.r#test.TempDir.with_prefix("next")?
+        defer std.r#test.TempDir.close_quiet(move next)
+        let (dir, kept, file) = (next.path().clone(), "${next.path()}/old", "ff74017893b62243a803.parts.wasm")
+        std.sys.write_text("$dir/$file", "before")?
+        std.sys.write_text("$dir/index.html", "page")?
+        keep_screens(dir, kept, 0)?
+        std.sys.Fs.remove("$dir/$file")?
+        keep_screens(dir, kept, 500_000)?
+        keep_screens(dir, kept, 510_000)?
+        assert std.sys.Fs.read_text("$kept/$file")? == "before" && !std.sys.Fs.exists("$kept/index.html")?
+        keep_screens(dir, kept, 600_000)?
+        assert !std.sys.Fs.exists("$kept/$file")?
+    }
+}
