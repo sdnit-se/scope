@@ -8,7 +8,7 @@ pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none() }
 pub enum FiguresSaid {
     Make { name: str }, Trash { id: str }, Rename { id: str, name: str },
     AddTab { name: str }, TabTitle { name: str }, RemoveTab, MoveTab { id: str, before: str },
-    Chart { id: str, question: part.Question },
+    Chart { id: str, question: part.Question, saw: std.json.Value },
     Add { what: str, title: str, kind: str }, Duplicate { id: str }, Remove { id: str },
     Move { id: str, drop: str }, Widen { id: str, columns: str },
     Set { id: str, name: str, value: std.json.Value },
@@ -65,6 +65,7 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
             if !name.trim().is_empty() { d.change([web.set("dashboard", here.id, [web.put("name", name.trim()).from(here.name)])], t"Dashboard renamed.") }
             return
         }
+        let from = if what is .Chart { saw, id, .. } && !id.is_empty() { saw.clone() } else { here.layout.clone() }
         let .Some(l) = here.read() else { return }
         if what is .AddTab(name) {
             if name.trim().is_empty() { return }
@@ -87,7 +88,7 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
                 _ => if !l.edit(i, what, mut d) { return },
             }
         }
-        d.change([web.set("dashboard", here.id, [web.put("layout", l.layout()).from(here.layout)])], t"Dashboard updated.")
+        d.change([web.set("dashboard", here.id, [web.put("layout", l.layout()).from(from)])], t"Dashboard updated.")
     }
     fn view(s: Self, at: FiguresAt, mut v: web.View) { s.draw(at, mut v) }
 }
@@ -96,7 +97,7 @@ fn Layout.edit(mut l: Layout, i: u64, change: FiguresSaid, mut d: web.Data) -> b
     let .Some(blocks) = l.blocks(i) else { return false }
     let repack = true
     match change {
-        .Chart { id, question } => {
+        .Chart { id, question, .. } => {
             if question.title.trim().is_empty() || question.looks != .Number && question.ask.by.is_none() { return false }
             let at = if id.is_empty() {
                 let p = fresh_piece(d.fresh(), question.title)

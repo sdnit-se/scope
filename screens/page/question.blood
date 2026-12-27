@@ -1,21 +1,30 @@
 namespace page
 
-struct Editor { key: str, draft: web.Own<Option<part.Question>>, q: part.Question }
+struct Eyes { saved: std.json.Value = .Null, sent: web.Act = web.Act {} }
+struct Editor { key: str, start: web.Act, draft: web.Own<Option<part.Question>>, q: part.Question }
 
-fn Editor.change(e: Editor, q: part.Question) -> web.Act { e.draft.set(.Some(q.clone())) }
+fn Editor.change(e: Editor, q: part.Question) -> web.Act { e.start.clone().and(e.draft.set(.Some(q.clone()))) }
 fn Editor.ask(e: Editor, ask: scope.Total) -> web.Act { e.change(part.Question { ask: ask.clone(), ..e.q.clone() }) }
 
 fn choose(mut v: web.View, key: str, label: web.Words, options: Vec<part.Item>) {
     part.actions(mut v, key, [part.Item { words: label.clone(), sign: .Down, act: web.nothing(), body: .Lines, lines: options.clone() }])
 }
 
-fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, close: web.Act) {
+fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, close: web.Act, eyes: Eyes = Eyes {}) {
     let key = "chart $page $id"
     let draft = v.kept<Option<part.Question>>(key, .None)
     let q = draft.now.clone() ?? original.clone()
-    let e = Editor { q: q.clone(), key: key.clone(), draft: draft.clone() }
-    let cancel = draft.set(.None).and(close.clone())
-    let save = web.sends_along(draft, .None, web.say(FiguresSaid.Chart { id: id.clone(), question: q.clone() })).and(close.clone())
+    // Capture the layout once, on the first edit. An open draft can outlive a visit to this page.
+    let before = v.kept<std.json.Value>("before $key", .Null)
+    let editing = !id.is_empty()
+    let started = editing && draft.now.is_some()
+    let start = if editing && !started { before.set(eyes.saved) } else { web.nothing() }
+    let e = Editor { q: q.clone(), key: key.clone(), draft: draft.clone(), start }
+    let cancel = draft.set(.None).and(before.set(.Null)).and(close.clone())
+    let moved = started && before.now.encode() != eyes.saved.encode()
+    let saw = if started && !moved { before.now.clone() } else { eyes.saved.clone() }
+    let write = web.say(FiguresSaid.Chart { id: id.clone(), question: q.clone(), saw })
+    let save = web.sends_along(before, .Null, web.sends_along(draft, .None, write)).and(if editing { eyes.sent.clone() } else { close.clone() })
     let ready = q.looks == .Number || q.ask.by.is_some()
     v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", cancel.clone())]) { v =>
         part.field(mut v, t"Chart title", q.title, e.change(part.Question { title: web.TYPED, ..q.clone() }), first: true)
@@ -46,9 +55,14 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         if q.looks == .Number && q.ask.sum.is_none() && q.ask.figures.is_none() { e.filters(mut v, true) }
         if ready && q.looks != .Number { e.options(mut v) }
         if ready { part.question(mut v, q) }
+        if started { part.sorry(mut v, draft.sorry) }
+        if moved {
+            v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The dashboard changed while you were editing. The saved chart is below.") }
+            v.el("div", CONTENTS, [.Key("saved $key")]) { v => part.question(mut v, original) }
+        }
         part.bar(mut v) { v =>
-            part.button(mut v, t"Cancel", cancel)
-            part.button(mut v, t"Save", save, kind: .Main, off: !ready || q.title.trim().is_empty())
+            part.button(mut v, if moved { t"Keep theirs" } else { t"Cancel" }, cancel)
+            part.button(mut v, if moved { t"Write mine" } else { t"Save" }, save, kind: .Main, off: !ready || q.title.trim().is_empty())
         }
     }
 }

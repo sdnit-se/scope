@@ -197,3 +197,48 @@ test "the percentage question keeps its own tests as well as a saved group with 
     p.settles()
     assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"share\":{") && sent.split("\"empty\":false").len() >= 5 && sent.contains("\"is\":\"Won\"") })
 }
+
+test "the browser still sorts a field with several values even when the server cannot" {
+    for h in [scope.Holds.Choices, .Emails, .Phones] {
+        let f = scope.Field.plain("many", "Many", h)
+        assert column(f, false).sorts && !part.sortable(f)
+    }
+}
+
+fn changed_chart() -> str {
+    r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Theirs","looks":"bars","ask":{"kind":"deal","by":"stage","where":{"field":"stage","is":"Won"}}},{"type":"text","title":"Target","body":"A new goal"}]},{"title":"Later","blocks":[]}]}}]"#
+}
+
+test "a chart draft cannot overwrite a colleague's changes even after a change of tab" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.types("Chart title", "Mine")
+    p.press("Later")
+    p.becomes("dashboard", changed_chart())
+    p.press("This week")
+    p.press("Settings for Theirs")
+    p.press("Edit chart")
+    p.settles()
+    assert p.holds("Chart title") == "Mine" && p.shows("Theirs") && p.shows("Write mine")
+    p.press("Keep theirs")
+    assert !p.shows("Mine") && !p.sent.any({ sent => sent.contains("\"change\"") })
+}
+
+test "a refused chart comes back with the original baseline until its author chooses to replace the saved version" {
+    let p = dashboard(["see", "change"])
+    p.press("Settings for Pipeline")
+    p.press("Edit chart")
+    p.types("Chart title", "Mine")
+    p.refuses("The dashboard changed.", "moved")
+    p.press("Save")
+    assert p.sent.any({ sent => sent.contains("\"from\":{\"layout\":") && sent.contains("Pipeline") && sent.contains("Mine") })
+    p.settles()
+    p.becomes("dashboard", changed_chart())
+    assert p.shows("Theirs") && p.holds("Chart title") == "Mine"
+    p.press("Write mine")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"from\":{\"layout\":") && sent.contains("Theirs") && sent.contains("Mine") })
+    assert p.shows("Mine") && p.shows("A new goal") && !p.shows("Theirs")
+    p.press("Settings for Mine")
+}
