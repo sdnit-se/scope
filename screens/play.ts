@@ -451,6 +451,13 @@ const rollout = async () => {
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
     await page.locator('[role=row] a').first().click()
     const field = page.getByRole('textbox', { name: 'Write a note' })
+    const pending = `On the way ${Date.now()}`, reply = Promise.withResolvers<void>()
+    await page.route('**/do', async (route) => {
+      if (route.request().postData()?.includes(pending)) await reply.promise
+      await route.continue()
+    })
+    await field.fill(pending)
+    await page.getByRole('button', { name: 'Write', exact: true }).click()
     await field.fill('Keep this through the release')
     let pages = 0, gone = 0
     page.on('request', (r) => { if (r.isNavigationRequest() && r.url().endsWith('/today')) pages++ })
@@ -460,6 +467,9 @@ const rollout = async () => {
       return route.fulfill({ status: 404 })
     })
     await page.getByRole('link', { name: 'Today', exact: true }).click()
+    await page.getByText('A new version is ready.', { exact: false }).waitFor()
+    is('an expired file cannot take a write with it', pages === 0)
+    reply.resolve()
     await page.waitForSelector('.today-row')
     is('a missing program brings the requested page anew once', gone > 0 && pages === 1)
     await page.goBack()
@@ -468,22 +478,32 @@ const rollout = async () => {
   })
   await page.context().close()
 
-  const mine = await colleague(browser), next = await mine.newPage()
-  await tells(next, 'a page reaches a city ten seconds before its files', async () => {
-    let scripts = 0, programs = 0
-    const until = Date.now() + 10_000
-    await next.route(/\bhost\.js(\?|$)|\bscreens\.wasm$/, (route) => {
-      const script = route.request().url().includes('host.js')
-      if (script) scripts++
-      else programs++
-      return Date.now() < until || (!script && programs === 1) ? route.fulfill({ status: 404 }) : route.continue()
-    })
-    await next.goto(at + '/customers')
-    await next.getByText('Scope is trying again …').waitFor()
-    await next.waitForSelector('[role=row][tabindex]', { timeout: 36_000 })
-    is('both files were tried again and the page opened', scripts > 1 && programs > 1 && !await next.$('#waiting'))
+  const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
+  await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
+    let attempts = 0
+    await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
+    await retry.goto(at + '/customers')
+    await retry.waitForSelector('[role=row][tabindex]')
+    is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Kunder', exact: true }).isVisible())
   })
-  await mine.close()
+  await swedish.close()
+
+  await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
+    const mine = await colleague(browser), next = await mine.newPage()
+    await tells(next, `a page reaches a city ten seconds before ${name}`, async () => {
+      let attempts = 0
+      const until = Date.now() + 10_000
+      await next.route((url) => url.pathname.endsWith(name), (route) => {
+        attempts++
+        return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
+      })
+      await next.goto(at + '/customers')
+      await next.getByText('Scope is trying again …').waitFor()
+      await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
+      is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
+    })
+    await mine.close()
+  }))
 }
 
 const areas = async () => {
@@ -667,6 +687,14 @@ const interrupted = async () => {
     const twice = `In the other tab ${Date.now()}`; let out = true
     await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
     await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
+    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+      const here = page.url()
+      await page.route('**/*.today.wasm', (route) => route.fulfill({ status: 404 }))
+      const checked = page.waitForResponse((r) => r.status() === 401 && r.request().postData()?.includes('"do":"me"') === true)
+      await page.getByRole('link', { name: 'Today', exact: true }).click()
+      await checked
+      is('a missing file while signed out leaves the pending write in its tab', page.url() === here && await again.isVisible())
+    }
     const other = await page.context().newPage(); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
     is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
