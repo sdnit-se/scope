@@ -141,6 +141,8 @@ const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.
 const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
 /// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
 fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act) {
+    // While the answer to what is typed is on its way, what stands there answers something else, and Enter would take the first of that.
+    let is_old = waits_ && !typed.now.trim().is_empty()
     popup(mut v, label, "dialog", shuts) { v => v.el("div", FINDER, []) { v =>
         let n = found.len()
         let at = v.own("at", 0u64)
@@ -149,7 +151,7 @@ fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item
             sign(mut v, .Find)
             v.leaf("input", INNER, [
                 .Role("combobox"), .Label(label.clone()), .Hint(t"Search"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
-                if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter", found[now].act.clone()) } else { .None },
+                if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
                 // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
                 if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
             ])

@@ -5,7 +5,7 @@ namespace page
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str },
-    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, MakeIn { name: str, lane: str }, Land { id: str, drop: str }, More, Save { name: str, everybody: bool },
+    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, MakeOf { id: std.json.Value, shown: std.json.Value }, MakeIn { name: str, lane: str }, Land { id: str, drop: str }, More, Save { name: str, everybody: bool },
     One { said: OpenSaid },
 }
 fn import_to(lay: Lay, at: ListAt) -> web.Act {
@@ -21,7 +21,8 @@ fn editable_on(one: scope.Where, field: str) -> bool {
 /// Said with what is typed or picked for `value`.
 fn only(index: u64, field: str, how: str) -> web.Act { web.say(ListSaid.Only { index: .Some(index), field: field.clone(), how: how.clone(), value: .Str { value: web.TYPED } }) }
 
-pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web.Data) {
+pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d: web.Data) {
+    s.opens_up(mut at, mut lay)
     match what {
         .Filter(words) => at.words = words.clone(),
         .Only { field, how, value, index } => {
@@ -78,7 +79,12 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             let n = writes.len()
             d.change(writes, t"$n [record|records] changed.")
         },
-        .Make(name) => s.makes(mut at, lay, name, "", mut d),
+        .Make(name) => {
+            // Nobody was found who is called that, so they are new too.
+            let to: Option<str> = if lay.whose.is_empty() { .None } else if d.kind(lay.kind) is .Some(k) && named_in(k.fields, lay.whose) is .Some(f) { f.links.clone() } else { .None }
+            if to is .Some(kind) { let who = d.fresh(); s.makes(mut at, lay, name, "", mut d, [web.make(kind, who, web.named(kind, "name", name))], .Some(web.Link { id: who, name: .Some(name.trim().clone()) })) } else { s.makes(mut at, lay, name, "", mut d) }
+        },
+        .MakeOf { id: _, shown } => { if (try std.json.decode<web.Link>(std.json.encode(shown))).ok() is .Some(who) { s.makes(mut at, lay, web.or_empty(who.name), "", mut d, [], .Some(who)) } },
         .MakeIn { name, lane } => s.makes(mut at, lay, name, lane, mut d),
         .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
         .More => s.cards += 40,
@@ -104,8 +110,16 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
 }
+/// What a new one is asked for: what it is called, or whose it is, where that is what matters.
+fn begins_with(v: web.View, lay: Lay, k: scope.Kind) -> part.Body {
+    let makes = web.say(ListSaid.Make { name: web.TYPED })
+    if !lay.whose.is_empty() && named_in(k.fields, lay.whose) is .Some(f) && f.links is .Some(to) {
+        return .Value { field: scope.Field { needed: true, ..f.clone() }, now: "null", writes: web.say(ListSaid.MakeOf { id: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }), makes: if part.may(v, "$to make") { .Some(makes) } else { .None } }
+    }
+    .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: makes }
+}
 /// A new one, so that it stands in the list that somebody looks at, and in this lane when it is a board.
-fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d: web.Data) {
+fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d: web.Data, move first: Vec<web.Write> = [], who: Option<web.Link> = .None) {
     let (id, puts) = (d.fresh(), web.named(lay.kind, if d.kind(lay.kind) is .Some(k) { k.label.clone() } else { "name" }, name))
     // It is made so that it stands in the list that somebody looks at.
     let tests = tests_of(at)
@@ -126,7 +140,9 @@ fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d
         if !lane.is_empty() { puts.push(web.put_shown(f.name, value_of(bare(lane)), value_of(lane))) } else { for one in f.choices ?? [] { if one.is_given() { puts.push(web.shows_as(f.name, one.value)); break } } }
         puts.push(web.shows_as<f64>("place", -1_000_000.0))
     }
-    d.change([web.make(lay.kind, id, puts)], t"${name.trim()} is there now.")
+    if who is .Some(it) { puts.push(web.put_link(lay.whose, it)) }
+    first.push(web.make(lay.kind, id, puts))
+    d.change(first, t"${name.trim()} is there now.")
     at.open = "$id"
 }
 @derive(std.Json)
@@ -176,7 +192,11 @@ fn on(s: List, at: ListAt, lay: Lay, r: web.Record) -> part.On {
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
 @inline
-pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
+pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
+    let at = asked.clone()
+    s.opens_up(mut at, mut lay)
+    // Its kind is closed, or the list is made by something that is.
+    if v.bars(lay.kind) || lay.kind_of(s.tab(at, lay)) != lay.kind { part.shut(mut v, ""); return }
     let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
     // The line acts on what is open. A selection belongs to the list only while it is seen.
     let alone = !at.open.is_empty() && at.full == "yes"
@@ -184,7 +204,9 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
     v.about = web.About { kind: k.name.clone(), opens: to_another(lay, at, web.TYPED, ""), writes: to_another(lay, at, web.TYPED, at.full), leaves: if ids.contains(at.open) { closed(lay, at) } else { "" }, ids }
     if alone { opened(mut v, s, at, lay, k); return }
     let tab = s.tab(at, lay)
-    let columns = columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k)
+    // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
+    let by = if at.columns.is_empty() { grouped_by(at, tab) } else { "" }
+    let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
     let fields = k.fields.clone()
     part.beside(mut v) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), .Keys("/", web.focus("words")), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }]) { v =>
@@ -193,7 +215,7 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, k)
             let list = part.Table {
-                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: s.rows.state(), nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
+                name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
                 leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(part.list_wide(v, true) - (if lay.own { part.places_wide(v) } else { 0 })) }, columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
                 picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
@@ -328,7 +350,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         }
         // What somebody has made of a list can be kept, and is one of the lists from then on.
         if keeps && !lay.own { part.actions(mut v, "keep", [part.Item { words: t"Keep this list", act: web.nothing(), sign: .Favorite, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.say(ListSaid.Save { name: web.TYPED, everybody: false }) } }], true) }
-        if lay.makes is .Some(one) { part.actions(mut v, "new", [one.clone()], !room.has_words, true) } else if makes && !lay.own { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }
+        if lay.makes is .Some(one) { part.actions(mut v, "new", [one.clone()], !room.has_words, true) } else if makes && !lay.own { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: begins_with(v, lay, k) }], !room.has_words, true) }
     }
 }
 fn finds(mut v: web.View, at: ListAt, has_field: bool = true) { v.el("div", part.FINDS, [.IsIf("alone", !has_field), .IsIf("on", !has_field && !at.words.is_empty())]) { v => part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words") } }
