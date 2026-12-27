@@ -1,138 +1,150 @@
 /// A text that is there already and saves itself while somebody writes in it: also when the line is away, in several windows, with a colleague in the same one, and when somebody has left it.
 ///
-/// It goes by three texts: what the server had when this was begun from it, what stands here, and what is on its way. When the server has another one than was expected, both are brought
-/// together, and what stands here is saved again on top of that. Nothing is brought together while something is on its way, since nobody knows then which of the two the server's goes on from.
+/// One window at a time has it: the one where somebody wrote last. That one alone brings together what stands here and what a colleague has saved, sends it, and says in what the browser keeps how
+/// far it is. The others show what is kept there, and one of them takes over when somebody writes in it, or when the one that had it has said nothing for a while. Each time is a turn of its own,
+/// so what a window writes that does not know yet that its turn is over counts for nothing.
+///
+/// While something is on its way nothing is brought together, since nobody knows then which of the two the server's goes on from.
 namespace prose
 
 @derive(std.Json)
 pub struct Saving {
     pub w: Writing,
-    from: Kept,
-    /// What is on its way, as which call, and whether that has to be asked again before anything else goes, since another window or another day's page has sent it.
+    /// The server's text that this goes on from, and since when that is known, by the count of what has happened here. What was asked for before that may be older, so it is not listened to.
+    from: Kept, since: u64 = 0,
+    /// What is on its way, as which call, and whether that has to be asked again before anything else goes, since it was another window or another day's page that sent it.
     sent: Option<Kept> = .None, call: str = "", again: bool = false,
-    /// What the server said last, and what it had before each of these was saved. An answer that is on its way may still say one of those, and that is nobody's change.
-    heard: Option<Kept> = .None, before: Vec<Kept> = [],
     /// How much of it is saved or on its way, by the count of its edits.
     saved: u64 = 0,
     /// It is to be saved now, and it waits for what somebody else has written before it can be.
     wants: bool = false, waits: bool = false,
-    /// This window keeps what is not saved in the browser, what the browser had last, and when that became another.
-    holds: bool = false, seal: u64 = 0, when: i64 = 0,
-    /// What another window kept last, and whether this one has kept something since.
-    others: u64 = 0, wrote: bool = false,
+    /// This window has it, or it shows what another one has, in which turn, and what the browser keeps.
+    has: bool = false, shows: bool = false, turn: u64 = 0, seal: u64 = 0, when: i64 = 0,
+    /// When this window last heard of what the browser keeps. One that has slept hears all of it at once when it wakes, the oldest first, and must not take over with that.
+    heard: i64 = 0,
     pub sorry: str = "",
     /// Something has been saved since it was opened.
     pub has_saved: bool = false,
 }
-/// What the browser keeps of a text that is not saved: that, what it was begun from, what of it was on its way, and where whoever writes is in it, since they go on there in another window. It
-/// was written `on` what another window had kept until then.
+/// What the browser keeps of a text that is not saved: that, what it goes on from, what of it is on its way, and where whoever writes is in it, since they go on there in another window.
 @derive(std.Json)
-struct Unsaved { from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, on: u64 = 0, sent: Option<Kept> = .None, call: str = "", when: i64 = 0 }
+struct Unsaved { turn: u64, from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, sent: Option<Kept> = .None, call: str = "", when: i64 = 0 }
 
 impl web.On<Did> for Saving {
     fn on(mut s: Self, what: Did) {
         match what {
-            .Rests => { s.wants = true; s.waits = false },
+            .Rests => { s.wants = s.has; s.waits = false },
             .Saved { call, sorry, moved } => {
-                if s.sent.is_none() || call != s.call { return }
+                if !s.has || s.sent.is_none() || call != s.call { return }
                 s.sorry = if moved { "" } else { sorry.clone() }
                 if sorry.is_empty() { s.arrives(); return }
                 // It is not there, so it is still to be saved. When somebody else was first, that comes by itself, and then it goes again.
                 s.sent = .None
-                s.heard = .None
-                s.before = []
+                s.again = false
                 s.saved = std.u64.MAX
                 s.waits = true
                 s.wants = moved
             },
-            _ => s.w.does(what),
+            _ => {
+                let was = s.w.edits
+                s.w.does(what)
+                if s.w.edits != was && !s.has { s.takes_it() }
+            },
         }
     }
+}
+/// From now on this window has it.
+fn Saving.takes_it(mut s: Saving) {
+    if s.shows { s.saved = std.u64.MAX }
+    s.has = true
+    s.shows = false
+    s.turn += 1
 }
 /// The server has what was on its way.
 fn Saving.arrives(mut s: Saving) {
     let .Some(now) = s.sent.clone() else { return }
-    s.before.push(std.mem.replace(mut s.from, now))
-    if s.before.len() > 20 { let _ = s.before.try_remove(0) }
+    s.from = now
+    s.since = NOW
     s.sent = .None
     s.again = false
     s.has_saved = true
 }
 
-/// `there` is what the server has, and `kept` what this browser has kept, if something was not saved when it was closed.
+/// `there` is what the server has, and `kept` what this browser has kept, if something was not saved.
 pub fn saving(there: Kept, kept: str) -> Saving {
-    let .Some(it) = (try std.json.decode<Unsaved>(kept)).ok() else { return Saving { w: writing(read(there).lines), from: there.clone(), seal: seal_of("") } }
-    let w = writing(it.lines)
-    if it.marked.to.line != 0 { w.marked = it.marked }
-    let again = it.sent.is_some()
-    Saving { w, from: it.from, sent: it.sent, call: it.call, again, saved: std.u64.MAX, wants: true, holds: true, seal: seal_of(kept), others: seal_of(kept) }
+    let s = Saving { w: writing(read(there).lines), from: there.clone(), seal: seal_of("") }
+    s.sees(kept, if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when } else { 0 })
+    s
 }
-/// Whether nobody goes on with what was kept there. A window that is open writes it anew whenever something is done.
-pub fn is_left(kept: str, now: i64) -> bool { (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && now - it.when > 10_000 }
-pub fn Saving.is_unsaved(s: Saving) -> bool { s.w.edits != s.saved || s.sent.is_some() && !s.again }
-/// The window that had this to save is gone, or has not done anything with it for a while, so this one does.
-pub fn Saving.takes_over(mut s: Saving) {
-    if s.holds || s.waits { return }
-    s.saved = std.u64.MAX
-    s.wants = true
-}
+pub fn Saving.is_unsaved(s: Saving) -> bool { s.shows || s.is_ours() }
 /// Whether it is this window's to save.
-pub fn Saving.is_ours(s: Saving) -> bool { s.holds && s.is_unsaved() }
+pub fn Saving.is_ours(s: Saving) -> bool { s.has && (s.w.edits != s.saved || s.sent.is_some()) }
+/// Whether what stands here is more than what the server had. A blank at the end is not, since nobody keeps it.
+fn Saving.is_more(s: Saving) -> bool { kept(s.w.lines, s.from) != s.from }
 
-/// Another window of this browser has kept something else. What it has is seen here at once, and it is that one's to save.
-pub fn Saving.sees(mut s: Saving, kept: str) -> bool {
-    let was = s.seal
-    if seal_of(kept) == was || seal_of(kept) == s.others { return false }
-    s.seal = seal_of(kept)
-    // With nothing left in it, what the other window had on its way has arrived.
-    let .Some(it) = (try std.json.decode<Unsaved>(kept)).ok() else { if s.again { s.arrives() }; return false }
-    let (follows, mine) = (!s.wrote || it.on == was, s.w.lines.clone())
-    s.others = s.seal
-    s.wrote = false
-    if !follows {
-        // Both wrote before either had heard of the other. This window keeps what it has made of that once somebody writes more, or the two would answer each other for ever.
-        s.w.takes(merged(read(it.from).lines, mine, it.lines))
-        s.seal = seal_of(s.unsaved())
-        s.holds = true
-        return true
+/// So long a window that has a text may say nothing, in milliseconds, before another one takes it for gone.
+const SILENT: i64 = 10_000
+/// Whether what was kept there is from before that.
+pub fn is_left(kept: str, now: i64) -> bool { (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) && now - it.when > SILENT }
+/// When the window that had it is gone this one saves it.
+pub fn Saving.takes_over(mut s: Saving, now: i64) { if s.shows && now - s.heard > SILENT { s.takes_it(); s.wants = true } }
+
+/// Since the thing that happens now, whichever that is.
+const NOW: u64 = 0xffff_ffff_ffff_ffff
+/// What has just been heard is known since this one of all that has happened here.
+pub fn Saving.knows(mut s: Saving, turn: u64) { if s.since == NOW { s.since = turn } }
+
+/// The browser keeps this now.
+pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
+    if seal_of(kept_) == s.seal { return }
+    s.heard = now
+    s.seal = seal_of(kept_)
+    let .Some(it) = (try std.json.decode<Unsaved>(kept_)).ok() else {
+        // With nothing left there, all that the other window had is saved.
+        if s.shows { s.sent = .Some(kept(s.w.lines, s.from)); s.arrives(); s.saved = s.w.edits; s.shows = false }
+        return
+    }
+    // This window's turn came later, and it says so again.
+    if s.has && it.turn < s.turn { return }
+    if s.has && it.turn == s.turn {
+        // Somebody writes in both at once. Both windows do this, and come to the same.
+        let now = merged_alike(if s.from == it.from { read(s.from).lines } else { [] }, s.w.lines, it.lines)
+        if document(now) != document(it.lines) { s.w.takes(now); s.saved = std.u64.MAX; s.wants = true; return }
     }
     s.w.takes(it.lines)
-    s.w.marked = it.marked
-    s.from = it.from
+    if it.marked.to.line != 0 { s.w.marked = it.marked }
     s.again = it.sent.is_some()
+    s.from = it.from
+    s.since = NOW
     s.sent = it.sent
     s.call = it.call
+    s.turn = it.turn
     s.saved = s.w.edits
-    s.holds = false
-    true
+    s.has = false
+    s.shows = true
 }
-fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, on: s.others, sent: s.sent.clone(), call: s.call.clone(), when: s.when }) }
-/// The server has this now. Gives whether anything of this has become another by it.
-pub fn Saving.hears(mut s: Saving, there: Kept) -> bool {
-    if s.sent is .Some(mine) { if mine == there { s.arrives() } else { return false } }
-    if s.heard == .Some(there.clone()) { return false }
-    s.heard = .Some(there.clone())
-    // Once it has said this, nothing older is on its way.
-    if there == s.from { s.before = []; return false }
-    if s.before.contains(there) { return false }
-    s.before = []
+/// The server had this when it was asked in that turn.
+pub fn Saving.hears(mut s: Saving, there: Kept, asked: u64) {
+    if s.shows || asked < s.since { return }
+    if s.sent is .Some(mine) { if mine == there { s.arrives() } else { return } }
+    s.since = asked
+    if there == s.from { return }
     s.waits = false
     let (theirs, mine) = (read(there).lines, s.w.lines.clone())
-    // When all of this is saved, it is what they began from, but for what nobody keeps, such as a blank at the end.
-    let clean = s.w.edits == s.saved
-    let now = merged(if clean { mine.clone() } else { read(s.from).lines }, mine, theirs)
+    // Where nothing more stands here than what the server had, theirs is all of it.
+    let now = if s.is_more() { merged(read(s.from).lines, mine, theirs) } else { as_mine(theirs, mine) }
     s.from = there.clone()
     if now != mine { s.w.takes(now) }
     // What only stands here goes there now, and when nothing does all of it is saved.
-    if clean || document(without_ends(now)) == document(theirs) { s.saved = s.w.edits; s.wants = false } else { s.saved = std.u64.MAX; s.wants = true }
-    true
+    if document(without_ends(now)) == document(theirs) { s.saved = s.w.edits; s.wants = false } else { s.saved = std.u64.MAX; s.wants = true }
 }
 /// What is to be sent, what it goes on from, and as which call.
 pub struct Goes { pub now: Kept, pub from: Kept, pub call: str }
 /// What is to be sent now, as this call, if it is another one than what is there.
 pub fn Saving.goes(mut s: Saving, call: str) -> Option<Goes> {
-    if s.again && s.wants && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone() }) }
-    if !s.wants || s.waits || s.sent.is_some() { return .None }
+    if !s.has || !s.wants || s.waits { return .None }
+    if s.again && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone() }) }
+    if s.sent.is_some() { return .None }
     s.wants = false
     if s.w.edits == s.saved { return .None }
     let now = kept(s.w.lines, s.from)
@@ -143,14 +155,15 @@ pub fn Saving.goes(mut s: Saving, call: str) -> Option<Goes> {
     s.sorry = ""
     .Some(Goes { now, from: s.from.clone(), call: call.clone() })
 }
+fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { turn: s.turn, from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, sent: s.sent.clone(), call: s.call.clone(), when: s.when }) }
 /// What this browser is to keep from now on, when that is something else.
 pub fn Saving.keeps(mut s: Saving, now: i64) -> Option<str> {
-    if !s.is_unsaved() && !s.holds { return .None }
-    s.holds = s.is_unsaved()
-    if seal_of(if s.holds { s.unsaved() } else { "" }) == s.seal { return .None }
+    if !s.has { return .None }
+    let all = !s.is_ours()
+    if seal_of(if all { "" } else { s.unsaved() }) == s.seal { s.has = !all; return .None }
     s.when = now
-    let kept = if s.holds { s.unsaved() } else { "" }
+    let kept = if all { "" } else { s.unsaved() }
     s.seal = seal_of(kept)
-    s.wrote = true
+    s.has = !all
     .Some(kept)
 }

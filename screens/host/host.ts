@@ -439,7 +439,10 @@ addEventListener('popstate', () => { if (document.activeElement?.matches(writabl
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look') lights()
   if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
-document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
+// A page that has slept, or that one goes back to, may have been told nothing of that meanwhile.
+const wakes = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(kept + 'text ')) tell({ what: 'kept', key: key.slice(kept.length), text: localStorage.getItem(key)! }) }
+addEventListener('pageshow', (event) => { if (event.persisted) wakes() })
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakes(); tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }) })
 
 // ── Beginning, and beginning again with a new version ──
 

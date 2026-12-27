@@ -35,7 +35,7 @@ pub fn text_of(mut v: web.View, kind: str, r: web.Record, label: web.Words, clos
         let .Some(own) = saves_itself(mut v, kind, id, .Some(there.clone())) else { return }
         let s = own.now.clone()
         let says = if !s.is_unsaved() { if s.has_saved { t"Saved" } else { t"" } } else if v.offline { t"Kept in this browser until Scope can be reached." } else { t"Saving ..." }
-        written_in(mut v, label, web.Own { now: true, slot: own.slot }, s.w, web.nothing(), more, .Some(says), if s.is_unsaved() { s.w.edits } else { 0 })
+        written_in(mut v, label, web.Own { now: true, slot: own.slot }, s.w, web.nothing(), more, .Some(says), if s.is_ours() { s.w.edits } else { 0 })
         sorry(mut v, s.sorry)
     }
 }
@@ -48,13 +48,15 @@ struct TextThere { body: Option<str> = .None, blocks: Option<str> = .None }
 fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Kept>) -> Option<web.Own<prose.Saving>> {
     let name = "text $kind $id"
     let kept = v.kept(name, "")
-    let (_, found) = v.looks<scope.Find, TextsThere>("find", scope.Find { kind: kind.clone(), fields: .Some(["body", "blocks"]), limit: .Some(1), fits: .Some(web.is("id", id)) })
+    let asks = scope.Find { kind: kind.clone(), fields: .Some(["body", "blocks"]), limit: .Some(1), fits: .Some(web.is("id", id)) }
+    let (_, found) = v.looks<scope.Find, TextsThere>("find", asks)
     let there: Option<prose.Kept> = if found is .Some(it) && it.rows.len() == 1 { .Some(prose.Kept { body: web.or_empty(it.rows[0].body), blocks: web.or_empty(it.rows[0].blocks) }) } else { .None }
     let own = v.stays<prose.Saving, prose.Did>(name, prose.saving(if there is .Some(now) { now.clone() } else { first.clone()? }, kept.now))
     let s = own.now.clone()
-    let _ = s.sees(kept.now)
-    if prose.is_left(kept.now, v.tongue.now) { s.takes_over() }
-    if there is .Some(now) { let _ = s.hears(now) }
+    s.sees(kept.now, v.tongue.now)
+    s.takes_over(v.tongue.now)
+    s.knows(v.now_at())
+    if there is .Some(now) { s.hears(now, v.asked_at("find", asks)) }
     if s.goes(v.fresh()) is .Some(it) { v.then(web.saves(kind, "$id", fields_of(it.now), fields_of(it.from), own.slot, it.call)) }
     if s.keeps(v.tongue.now) is .Some(now) { v.becomes(kept, now) }
     v.becomes(own, s)

@@ -82,11 +82,15 @@ test "without a line it waits in this browser, and is saved when the page is ope
     assert p.holds("Text") == "ab" && p.shows("Saving ...")
     let kept = p.kept.lookup(KEPT) ?? ""
     let again = a_text("a", kept)
+    assert again.holds("Text") == "ab" && again.shows("Saving ...")
+    again.waits(20_000)
+    again.settles()
     assert again.holds("Text") == "ab" && saves(again) == 1 && last_saved(again).contains("\"body\":\"ab\"") && again.shows("Saved")
     // Somebody else has written in it since.
     let later = a_text("a\n\nmore", kept, "null", "closed")
     comes_back(mut later)
     later.refuses("Somebody has changed this.", "moved")
+    later.waits(20_000)
     later.settles()
     assert later.holds("Text") == "ab\nmore" && last_saved(later).contains("\"body\":\"ab\\n\\nmore\"")
 }
@@ -157,6 +161,9 @@ test "whoever closes the tab before the answer came asks once more as the same c
     let again = a_text("Called Kim. He wants three", kept, "null", "closed")
     again.had = [sent[7..43].clone()]
     comes_back(mut again)
+    // Another window might still have it, so that is given a moment.
+    assert saves(again) == 0
+    again.waits(20_000)
     assert saves(again) == 1
     std.test.assert_eq_str("the same call", last_saved(again), sent)
     again.settles()
@@ -264,7 +271,7 @@ test "a text that another day's page left is saved from wherever one is" {
 
 /// What one window has kept comes to another.
 fn hears_of(mut to: web.Trial, from: web.Trial) { to.happens(web.Happened { what: "kept", key: KEPT, text: from.kept.lookup(KEPT) ?? "" }) }
-test "two windows that write by turns follow each other at every letter, and when both wrote before they had heard, both stand there once" {
+test "two windows that write by turns follow each other at every letter" {
     let (a, b) = (a_text("one"), a_text("one"))
     a.writes("Text", "!")
     hears_of(mut b, a)
@@ -273,13 +280,6 @@ test "two windows that write by turns follow each other at every letter, and whe
     std.test.assert_eq_str("and that one has it", b.holds("Text"), "one!xy z")
     for letter in ["?", "2"] { a.writes("Text", letter); hears_of(mut b, a) }
     std.test.assert_eq_str("and the other way round", "${a.holds("Text")}|${b.holds("Text")}", "one!xy z?2|one!xy z?2")
-    // Neither has heard of the other yet.
-    a.writes("Text", "A")
-    b.writes("Text", "B")
-    hears_of(mut a, b)
-    hears_of(mut b, a)
-    for _n in 0..4 { hears_of(mut a, b); hears_of(mut b, a) }
-    for now in [a.holds("Text"), b.holds("Text")] { std.test.assert_msg(now.contains("A") && now.contains("B") && now.len() < 40, now) }
 }
 
 test "what the server refuses is said, stays in this browser and goes again with the next letter" {
