@@ -359,9 +359,9 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         if incoming {
             let m = box.messages.row(n)
             if m.thread.id != id || m.reply.is_some() { continue }
-            let from = if m.direction == "received" && m.answer_to.is_some() {
-                mail_address(m.answer_name, m.answer_to)
-            } else { mail_address(m.sender_name, m.sender) }
+            let answered = m.direction == "received" && m.answer_to.is_some()
+            let sender = if answered { m.answer_name.clone() } else { m.sender_name.clone() }
+            let from = mail_address(sender, if answered { m.answer_to.clone() } else { m.sender.clone() })
             v.el("div", MAIL_BLOCK, [.Key("${m.id}")]) { v =>
                 if m.automatic {
                     let open = v.own("automatic", false)
@@ -375,7 +375,10 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     if !subject.is_empty() { v.el("span", part.PROSE, []) { v => v.text(subject.clone()) } }
                 }
                 part.bar(mut v) { v =>
-                    part.contact(mut v, from)
+                    v.el("span", UPCOMING, []) { v =>
+                        v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.contact(mut v, sender ?? from, named: false) }
+                        v.el("span", part.PROSE, []) { v => v.text(from.clone()) }
+                    }
                     if web.moment(m.at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 }
                 if m.direction == "received" && m.others is .Some(others) && !others.is_empty() {
