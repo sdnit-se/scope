@@ -1,0 +1,124 @@
+/// Read the parts of an Excel workbook by their relationships. A shared string can have several styled runs. A sparse row names its cells by column, not by position.
+namespace part
+
+const BOOK_LIMITS: zip.Options = zip.Options { max_entries: 2_000, max_archive_bytes: 32_000_000, max_entry_bytes: 32_000_000, max_inflated_bytes: 64_000_000 }
+fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
+    if token.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
+}
+fn column_at(cell: str, next: u64) -> Option<u64> {
+    let n: u64 = 0
+    for ch in std.bytes.of_str(cell) {
+        if ch < 'A' || ch > 'Z' { break }
+        n = n * 26 + ch.to_u64() - 64
+        if n > 1024 { return .None }
+    }
+    .Some(if n == 0 { next } else { n - 1 })
+}
+struct Book {
+    paths: Map<str, str> = Map.new(), pages: Vec<(str, str)> = [], shared: Vec<str> = [],
+    styles: Vec<u64> = [], dates: Vec<u64> = [14, 15, 16, 17, 22], later: bool = false,
+    sheets: Vec<Sheet> = [], cells: u64 = 0, letters: u64 = 0,
+}
+fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
+    if text.is_empty() { return .Some("") }
+    if what == "s" {
+        let i = std.num.parse_u64(text) ?? return .None
+        if i >= b.shared.len() { return .None }
+        return .Some(b.shared[i].clone())
+    }
+    if what == "b" { return .Some(if text == "1" { "true" } else { "false" }) }
+    if (what is "" | "n") && style < b.styles.len() && b.dates.contains(b.styles[style]) {
+        let days = std.num.parse_f64(text) ?? return .None
+        if !(days >= 0.0 && days < 2_957_004.0) { return .None }
+        let epoch: i64 = if b.later { 24_107 } else if days < 60.0 { 25_568 } else { 25_569 }
+        let day = std.time.format_date(std.time.civil_from_days(days.to_i64() - epoch))
+        let seconds = ((days - days.to_i64().to_f64()) * 86400.0 + 0.5).to_i64()
+        if seconds > 0 {
+            let time = std.time.format_rfc3339(std.time.Timestamp { ns: seconds * 1_000_000_000 })
+            return .Some("${day}T${time[11..19]}")
+        }
+        return .Some(day)
+    }
+    .Some(unguard(text))
+}
+fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
+    let bytes = (try archive.bytes(path, BOOK_LIMITS)).ok() ?? return false
+    let scan = xml.Scanner.new()
+    scan.push(bytes)
+    scan.finish()
+    let sheet = Sheet { name: name.clone() }
+    let (row, column, style) = (SheetRow { nr: 0 }, 0u64, 0u64)
+    let (what, text, reading, formats, inside, shared) = ("", "", false, false, false, false)
+    loop {
+        let step = (try scan.next()).ok() ?? return false
+        if step is .Eof { break }
+        let .Token { token: t } = step else { return false }
+        let buf = scan.buffer()
+        if t.kind is .Text | .Cdata {
+            if reading { text.push(xml.decode(t.content(buf))) }
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
+        let tag = std.text.from_utf8_lossy(t.local(buf))
+        if !(t.kind is .EndTag) { match tag {
+            "Relationship" => {
+                let to = attribute(t, buf, "Target")
+                book.paths.insert(attribute(t, buf, "Id"), if to.starts_with("/") { to[1..].clone() } else { "xl/$to" })
+            },
+            "workbookPr" => book.later = attribute(t, buf, "date1904") is "1" | "true",
+            "sheet" => book.pages.push((attribute(t, buf, "name"), attribute(t, buf, "id"))),
+            "cellXfs" => formats = true,
+            "xf" if formats => book.styles.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? 0),
+            "numFmt" => {
+                let format = attribute(t, buf, "formatCode").lower()
+                if format.contains("y") && format.contains("d") { book.dates.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false) }
+            },
+            "si" => { text = ""; shared = true },
+            "row" => row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) },
+            "c" => {
+                inside = true
+                text = ""
+                what = attribute(t, buf, "t")
+                style = std.num.parse_u64(attribute(t, buf, "s")) ?? 0
+                column = column_at(attribute(t, buf, "r"), row.cells.len()) ?? return false
+            },
+            "v" | "t" => reading = inside || shared,
+            _ => (),
+        } }
+        if !(t.kind is .StartTag) { match tag {
+            "cellXfs" => formats = false,
+            "si" => { book.shared.push(unguard(text)); shared = false },
+            "v" | "t" => reading = false,
+            "c" => {
+                inside = false
+                if column < row.cells.len() || column >= 1024 { return false }
+                let value = book.value(what, style, text) ?? return false
+                book.cells += column + 1 - row.cells.len()
+                book.letters += value.len()
+                if book.cells > 500_000 || book.letters > 32_000_000 { return false }
+                while row.cells.len() < column { row.cells.push("") }
+                row.cells.push(value)
+            },
+            "row" => {
+                if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
+                if sheet.rows.len() > 10_012 { break }
+            },
+            _ => (),
+        } }
+    }
+    if !name.is_empty() && !sheet.rows.is_empty() { book.sheets.push(sheet) }
+    true
+}
+pub fn workbook(bytes: [u8]) -> Option<Vec<Sheet>> {
+    let archive = (try zip.Archive.from_bytes_with(bytes, BOOK_LIMITS)).ok() ?? return .None
+    let book = Book {}
+    for path in ["xl/_rels/workbook.xml.rels", "xl/workbook.xml", "xl/sharedStrings.xml", "xl/styles.xml"] {
+        if archive.find(path).is_some() && !book.read_part(archive, path) { return .None }
+    }
+    for pair in book.pages.clone() {
+        let path = book.paths.lookup(pair.1) ?? return .None
+        if !path.starts_with("xl/worksheets/") { continue }
+        if !book.read_part(archive, path, pair.0) { return .None }
+    }
+    if book.sheets.is_empty() { .None } else { .Some(book.sheets) }
+}

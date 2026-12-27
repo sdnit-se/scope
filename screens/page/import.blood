@@ -99,11 +99,9 @@ fn Import.receives(mut s: Import, mut d: web.Data) {
     s.reading = ""
     if file.status != 200 { s.error = "The file could not be read."; return }
     if s.name.lower().ends_with(".xlsx") || file.bytes.len() >= 2 && file.bytes[0] == 'P' && file.bytes[1] == 'K' {
-        s.error = "Save this spreadsheet as CSV first."
-        return
-    }
-    if part.text_sheet(s.name, file.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
-    if s.sheets.is_empty() { s.error = "Choose a CSV file with headings and at least one row."; return }
+        s.sheets = part.workbook(file.bytes) ?? []
+    } else if part.text_sheet(s.name, file.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    if s.sheets.is_empty() { s.error = "Choose an Excel (.xlsx) or CSV file with headings and at least one row."; return }
     s.match_columns(0)
 }
 fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
@@ -136,7 +134,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
             let all = (try std.json.decode<Vec<web.Picked>>(picked)).ok() ?? []
             if all.len() != 1 { s.error = "Choose one file at a time."; return }
             s.name = all[0].name.clone()
-            if s.name.lower().ends_with(".xls") { s.error = "Save this older Excel file as CSV first."; return }
+            if s.name.lower().ends_with(".xls") { s.error = "Save this older Excel file as .xlsx or CSV first."; return }
             if all[0].size > 32_000_000 { s.error = "The file is larger than 32 MB."; return }
             s.reading = all[0].key.clone()
             d.now_here.local_files.push(.Read { key: s.reading.clone() })
@@ -260,7 +258,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if ready && s.dirty { part.button(mut v, t"Try again", importing(.Retry)) }
         }
         if !s.reading.is_empty() { part.waits(mut v); return }
-        if s.which >= s.sheets.len() { part.empty(mut v, t"Drop a CSV file here or on the list. Up to 10,000 rows."); return }
+        if s.which >= s.sheets.len() { part.empty(mut v, t"Drop an Excel (.xlsx) or CSV file here or on the list. Up to 10,000 rows."); return }
         let sheet = s.sheets[s.which]
         let rows = sheet.rows
         let n = rows.len() - s.head - 1
