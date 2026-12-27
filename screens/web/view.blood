@@ -169,7 +169,7 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
-    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// See `Data.may_send`.
     pub mail_open: bool = false,
@@ -220,6 +220,8 @@ pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 6
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
+/// See `Data.bars`.
+pub fn View.bars(v: View, kind: str) -> bool { !kind.is_empty() && v.knows && v.kind(kind).is_none() }
 /// Why a value of a record was not taken, if one was not.
 pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
     for i in 0..v.wrong.len() { if v.wrong[i].id == id && v.wrong[i].field == field { return v.wrong.get_view(i) } }
@@ -331,9 +333,11 @@ pub fn View.goes_out(mut v: View, around: (u32, u64)) {
 
 /// The page goes here, after all else that stands in the same element.
 pub fn View.here(mut v: View) { v.hole = v.at }
-pub fn View.into_hole(mut v: View) {
-    if v.hole != NONE { v.at = v.hole }
+fn View.into_hole(mut v: View) -> bool {
+    if v.hole == NONE { return false }
+    v.at = v.hole
     v.counts.push((0, 0))
+    true
 }
 
 /// What lies over the page goes here, after all else that stands in the same element.

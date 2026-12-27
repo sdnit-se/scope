@@ -127,17 +127,23 @@ pub fn site(a: web.Around, mut v: web.View) {
         v.el("main", MAIN, [.IsIf("report", a.page == "figures")]) { v =>
             notices(mut v, a.notices)
             // Another page is another thing, with a place of its own that it was scrolled to.
-            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => v.here() }
+            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(if a.page == "*" { first_of(a) } else { kind_at(a.page) }) { shut(mut v, first_of(a)) } else { v.here() } }
         }
         left_texts(mut v)
         v.over()
     }
 }
-/// The places at the side, in their order. `first.ts` reads here which signs a page needs at first.
-pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> {
-    let places: Vec<(str, web.Words, Sign)> = [("today", t"Today", .Today), ("customers", t"Companies", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailings", t"Mailings", .Mailings)]
-    if v.kind("dashboard").is_some() { places.push(("figures", t"Figures", .Figures)) }
-    places
+fn first_of(a: web.Around) -> str { let parts = a.address.split("?")[0].split("/"); if a.page == "*" && parts.len() > 1 { parts[1].clone() } else { a.page.clone() } }
+/// What stands where a page would be of which whoever sits here may see nothing.
+pub fn shut(mut v: web.View, page: str) {
+    let what = ""
+    for one in all_places() { if one.0 == page { what = v.tongue.says(one.1).lower() } }
+    v.el("section", PANE, []) { v => empty(mut v, if what.is_empty() { t"You may not see this." } else { t"You may not see $what." }) }
+}
+/// The places at the side, in their order, without those where one may see nothing.
+pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> { [one.clone() for one in all_places() if !v.bars(kind_at(one.0))] }
+fn all_places() -> Vec<(str, web.Words, Sign)> {
+    [("today", t"Today", .Today), ("customers", t"Companies", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailings", t"Mailings", .Mailings), ("figures", t"Figures", .Figures)]
 }
 const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Broad([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
 fn finder(mut v: web.View) {
@@ -148,7 +154,7 @@ fn finder(mut v: web.View) {
     }
 }
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign) {
-    let here = a.page == page || page == "settings" && AMONG_SETTINGS.contains(a.page) || a.page == "*" && a.address.split("?")[0].split("/")[1] == page
+    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page)
     v.el("a", PLACE, [.To("/$page"), .IsIf("here", here), if here { .Aria("current", "page") } else { .None }]) { v =>
         sign(mut v, of, place: true, meets: here)
         v.say(words)
