@@ -320,9 +320,11 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if v.narrow && !lay.own && lay.elsewhere.is_none() && named_in(k.fields, "owner").is_some() && v.me.member.is_some() {
             let (key, only) = (if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }, kept_as([scope.Where { field: .Some("owner"), equals: .Some(.Str { value: "me" }) }]))
             let on = tab.key == key && at.only == only
-            let rest: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
-            rest.insert(1, part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }) catch { std.NotFound { .. } => () }
-            all = rest
+            let mine_ = part.Tab { words: t"Mine", to: lay.to(ListAt { kind: at.kind.clone(), view: key, only }), on, count: if on { .Some(s.order.len()) } else { .None } }
+            let others: Vec<part.Tab> = [part.Tab { on: one.on && !on, count: if on { .None } else { one.count }, ..one.clone() } for one in all]
+            // It stands after the first of them.
+            all = []
+            for one in others { all.push(one.clone()); if all.len() == 1 { all.push(mine_.clone()) } }
         }
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
