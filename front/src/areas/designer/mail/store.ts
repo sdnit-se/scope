@@ -338,7 +338,7 @@ export const sentCopy = (mailing: Id) => tried(scope.act('mailing.shown', { mail
 
 export const send = (draft: Id, from: string, seen: string, at?: string) => tried(scope.act('mailing.write', { draft, from, seen, ...(at !== undefined && { at }) }));
 
-export const move = (mailing: Id, at: string) => tried(scope.act('mailing.move', { mailing, at }));
+export const move = (mailing: Id, at: string, from: string) => tried(scope.act('mailing.move', { mailing, at, from }));
 
 export const stop = (mailing: Id) => tried(scope.act('mailing.stop', { mailing }));
 

@@ -252,14 +252,19 @@ priv fn decided(due: Vec<Waits>, waiting: str) -> bool fails { scope.Refusal } {
 
 @derive(std.Json, scope.Ts)
 @std.Json(deny_unknown_fields)
-pub struct MoveMailing { pub mailing: scope.Id, pub at: str }
+pub struct MoveMailing {
+    pub mailing: scope.Id,
+    /// The goes_at that was shown when the new time was chosen. Older pages are asked to reload.
+    @std.Json(omit_empty) pub from: Option<str> = .None,
+    pub at: str,
+}
 
-@derive(Copy, std.Json, scope.Row)
-priv struct Begun { ours: bool, stopped: bool, begun: bool }
+@derive(std.Json, scope.Row)
+priv struct Begun { ours: bool, stopped: bool, begun: bool, goes_at: str }
 
 priv fn standing(mailing: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
     let found: Option<Begun> = scope.known_one(sql"""
-        SELECT coalesce(m.ours, false) AS ours, m.stopped_at IS NOT NULL OR EXISTS
+        SELECT m.goes_at, coalesce(m.ours, false) AS ours, m.stopped_at IS NOT NULL OR EXISTS
             (SELECT 1 FROM mailing_result x WHERE x.id = m.id AND x.state IS NOT NULL) AS stopped,
           EXISTS (SELECT 1 FROM mailed_all c WHERE c.mailing = m.id) AS begun
         FROM mailing m WHERE m.id = $mailing
@@ -271,6 +276,13 @@ priv fn move_mailing(ask: MoveMailing) -> scope.Nothing needs { scope.Records } 
     let now = standing(ask.mailing)?
     if !now.ours && !scope.Records.may("mailing.customers") { fail scope.Refusal.new(.Forbidden, said_of("customers")) }
     if now.stopped { fail scope.Refusal.new(.Moved, "That mailing has been stopped, or went long ago.") }
+    let .Some(from) = ask.from else {
+        fail scope.Refusal.on("from", "Reload the page to see the current time before moving the mailing.")
+    }
+    if (scope.moment_of(from) ?? "") != now.goes_at {
+        let why = "The mailing has moved to ${now.goes_at}, so reload the page and choose a new time."
+        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("from", why) }
+    }
     let some = waits(sql"m.id = ${ask.mailing}")?
     if now.begun || some.is_empty() {
         let why = "The first copies have gone, so its time cannot be changed. It can still be stopped."

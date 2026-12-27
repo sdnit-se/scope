@@ -37,7 +37,7 @@
 
   let form = $state<{ from: string; when: 'now' | 'later'; day: string; hour: string }>({ from: '', when: 'now', day: DAYS.find((each) => each !== localDay(new Date())) ?? '', hour: '09:00' });
 
-  let now = $state.raw<{ open?: 'asking' | 'moving'; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
+  let now = $state.raw<{ open?: 'asking' | 'moving'; from?: string; busy?: boolean; tone?: 'danger' | 'success'; said?: string }>({});
 
   const times = $derived(opens(form.day));
 
@@ -204,13 +204,14 @@
 
     if (slot && DAYS.includes(slot.day)) form = { ...form, ...slot };
 
-    now = { open: 'moving' };
+    now = { open: 'moving', from: planned ?? '' };
   }
 
   async function change(mailing: string, to?: Date) {
+    const original = now.from ?? '';
     now = { busy: true };
 
-    const done = to ? await move(mailing, to.toISOString()) : await stop(mailing);
+    const done = to ? await move(mailing, to.toISOString(), original) : await stop(mailing);
 
     if (!now.said) now = done.ok ? {} : { tone: 'danger', said: done.message };
   }

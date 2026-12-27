@@ -101,3 +101,20 @@ test "a picture thrown away after pressing cannot leave as a broken link" {
         }
     }
 }
+
+test "a second move from the same time is refused and the first stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["one@acme.example"])?
+            let mailing = pressed(by, mail_to(by, list, "business")?, .Some("2127-02-01T10:00:00Z"))
+            let ask = "{\"mailing\":\"$mailing\",\"from\":\"2127-02-01T11:00:00+01:00\",\"at\":\"2127-02-02T10:00:00Z\"}"
+            assert refusal(by, "mailing.move", json_of(ask)) == "done"
+            assert refusal(by, "mailing.move", json_of(ask.replace("02-02", "02-03"))).starts_with("moved:")
+            let old = scope.mailings.MoveMailing { mailing: uuid(mailing)?, at: "2127-02-04T10:00:00Z" }
+            assert refusal(by, "mailing.move", old).contains("load")
+            assert fields_of(by, "mailing", uuid(mailing)?, "goes_at")?.starts_with("2127-02-02")
+        }
+    }
+}

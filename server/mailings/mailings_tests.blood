@@ -23,7 +23,8 @@ priv fn switched(by: Actor, mode: str, waiting: Option<str> = .None) -> str need
 
 /// Has a mailing go at another time.
 priv fn moved(by: Actor, mailing: Id, when: str) -> str needs { Db, Vault, Outside } {
-    refusal(by, "mailing.move", scope.mailings.MoveMailing { mailing, at: when.clone() })
+    let from: str = Db.ask(sql"SELECT goes_at FROM mailing WHERE id = $mailing") ?? ""
+    refusal(by, "mailing.move", scope.mailings.MoveMailing { mailing, from: .Some(from), at: when.clone() })
 }
 
 priv fn stopped(by: Actor, mailing: Id) needs { Db, Vault, Outside } fails { Refusal } {
@@ -179,7 +180,7 @@ test "a mail that is planned says the month in which it goes, and not the one in
             let shown = scope.mailings.Mailing { mailing }
             assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i januari"
             assert at(tried(olga, "mailing.shown", shown)?, "subject") == "Nytt i januari"
-            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, at: "2127-02-01T08:00:00Z" })?
+            let _ = tried(olga, "mailing.move", scope.mailings.MoveMailing { mailing, from: .Some("2126-12-31T23:30:00Z"), at: "2127-02-01T08:00:00Z" })?
             assert fields_of(olga, "mailing", mailing, "subject")? == "Nytt i februari"
             // Also when it leaves in another one.
             due_now()?
