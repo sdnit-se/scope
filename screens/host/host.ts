@@ -153,7 +153,10 @@ const shows = (it: HTMLElement) => {
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
-  const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
+  const { width, height } = it.getBoundingClientRect()
+  // One of the rail's stands beside it, as far down as it has room.
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; it.style.top = `${Math.max(8, Math.min(by.top, innerHeight - height - 8))}px`; return }
+  const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
 }

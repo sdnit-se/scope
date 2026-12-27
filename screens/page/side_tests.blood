@@ -1,0 +1,101 @@
+/// The menu at the side: the places in one's own order, and what is kept below them by oneself and for everybody.
+namespace page
+
+const STEN: str = "00000000-0000-4000-8000-000000000701"
+const FAV: str = "00000000-0000-4000-8000-000000000702"
+const A_FOLDER: str = "00000000-0000-4000-8000-000000000703"
+const FAV2: str = "00000000-0000-4000-8000-000000000704"
+const VIEW: str = "00000000-0000-4000-8000-000000000705"
+const SHARED: str = "00000000-0000-4000-8000-000000000706"
+const ALL_DEALS: str = "00000000-0000-4000-8000-000000000707"
+const SIDE_ME: str = "00000000-0000-4000-8000-0000000000ff"
+fn side_views() -> str { "[{\"id\":\"$VIEW\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"}}},{\"id\":\"$ALL_DEALS\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"}}]" }
+/// Of one's own a company, a list and a folder. For everybody a task, and all deals, which are a place already.
+fn side_entries() -> str {
+    let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"},$mine},{\"id\":\"$FAV2\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$mine},{\"id\":\"$A_FOLDER\",\"place\":2,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"member\":null},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$ALL_DEALS\",\"name\":\"Alla affärer\",\"kind\":\"view\"},\"member\":null}]"
+}
+fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${field("name", "Name", "text")}]}]"
+    web.trial(site, address, [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"), ("deal", "[]"), ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }), ("view", side_views()), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]")], kinds: kinds, begins: web.Begins { wide })
+}
+
+test "the places stand in one's own order, which the server has, and what is never used is hidden until it is wanted" {
+    let p = with_side("/people", 1_440, "", "\"see\"", "[\"deal\",\"-mailings\"]")
+    assert in_order(p, ["Deals", "Today", "Customers", "People"]) && !p.shows("Mailings")
+    p.drops("People", "{\"zone\":\"all\",\"before\":\"today\"}")
+    assert in_order(p, ["Deals", "People", "Today", "Customers"]) && last_sent(p).contains("\"do\":\"profile.change\",\"with\":{\"places\":[\"deal\",\"people\",\"today\",\"customers\"") && last_sent(p).contains("\"-mailings\"]")
+    p.settles()
+    p.menu("Customers")
+    p.press("Hide Customers")
+    assert !p.shows("Customers")
+    p.settles()
+    p.menu("Deals")
+    p.press("Show all places")
+    assert p.shows("Customers") && p.shows("Mailings")
+}
+
+test "what somebody keeps leads to where it is, and what is everybody's stands below, but for what is a place already" {
+    let p = with_side("/people")
+    assert p.has_attr("href", "/customers/$STEN?view=all") && p.has_attr("href", "/deal?view=$VIEW") && p.has_attr("href", "/task?view=all")
+    assert in_order(p, ["Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks"]) && !p.shows("Alla affärer")
+}
+
+test "a favorite is put in a folder by dragging, and before another one, and nobody else's menu changes" {
+    let p = with_side("/people")
+    p.drops("Stenvik Energi", "{\"zone\":\"$A_FOLDER\",\"before\":\"\"}")
+    assert last_sent(p).contains("\"id\":\"$FAV\"") && last_sent(p).contains("\"folder\":\"$A_FOLDER\"") && !last_sent(p).contains("\"member\"") && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
+    // A press on the folder shuts it, in this browser alone.
+    let count = p.sent.len()
+    p.press("This spring")
+    assert !p.shows("Stenvik Energi") && p.sent.len() == count
+}
+
+test "a record is a favorite by its key and by the star where it is open, and by the same no more" {
+    let p = with_side("/people")
+    p.hits("f")
+    assert last_sent(p).contains("\"target\":\"$A\"") && last_sent(p).contains("\"make\":true") && last_sent(p).contains("\"place\":3") && in_order(p, ["Won lately", "Kim Lind", "This spring"])
+    p.settles()
+    let q = with_side("/people/$STEN?view=all")
+    q.becomes("person", "[{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\"}]")
+    q.press("Favorite")
+    assert q.sent.any({ one => one.contains("\"id\":\"$FAV\",\"make\":false,\"trash\":true") }) && q.shows("Favorites Won lately")
+}
+
+test "whoever arranges it for all gives a favorite to everybody, and others hide for themselves what they do not use" {
+    let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"")
+    p.menu("Won lately")
+    p.press("Put it there for everybody")
+    assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null}") && in_order(p, ["For everybody", "Won lately"])
+    let q = with_side("/people")
+    q.menu("Tasks")
+    assert !q.shows("Take it away for everybody")
+    q.press("Hide it for me")
+    assert last_sent(q).contains("\"takes_away\":[\"$SHARED\"]") && last_sent(q).contains("\"member\":\"$SIDE_ME\"") && !q.shows("Tasks")
+}
+
+test "what one is at is chosen once: the list that is kept, and of the place only its sign" {
+    let p = with_side("/deal?view=$VIEW")
+    let now = [i for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "aria-current") ?? "") == "page" && p.app.drawn.nodes[i].tag == "a"]
+    assert now.len() == 1 && p.reads_in(now[0].to_u32()).contains("Won lately")
+}
+
+test "on the rail the first of one's own are signs, and all of it is a press away" {
+    let p = with_side("/people", 950)
+    assert in_order(p, ["Mailings", "Stenvik Energi", "Won lately", "All", "Settings"]) && !p.shows("This spring") && !p.shows("Tasks")
+    p.press("All")
+    assert p.shows("This spring") && p.shows("Tasks")
+    // Where nothing is kept there is nothing of it.
+    let bare = with_side("/people", 950, "[]")
+    assert !bare.shows("All that") && in_order(bare, ["Mailings", "Settings"]) && !bare.reads().split("Settings")[0].contains(" All ")
+}
+
+test "on a phone all of it is behind More" {
+    let p = with_side("/people", 390)
+    assert !p.shows("Stenvik Energi")
+    p.press("More")
+    assert in_order(p, ["Deals", "Settings", "Favorites", "Stenvik Energi", "For everybody", "Tasks"])
+    p.press("Won lately")
+    assert p.address() == "/deal?view=$VIEW" && !p.shows("For everybody")
+}
