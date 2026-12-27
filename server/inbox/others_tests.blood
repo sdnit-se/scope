@@ -353,3 +353,26 @@ test "the name given by the website can be read in both languages" {
         }
     }
 }
+
+test "Undo from a direct link restores two new marks and leaves a later reminder alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let _ = applied(rut, [to("name", "Kim"), to("owner", rut.member), to("stage", "application"), to("review", hours(1))])?
+            let rows = inbox_of(rut)?.items
+            let away = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), until: .Some(hours(8)),
+            }) for row in rows] })?
+            let call = uuid(at(away, "id"))?
+            assert folded_titles(rut)? == ""
+            let _ = calls(rut, Call { steps: [step("inbox.mark", scope.inbox.Mark {
+                what: row.what.clone(), read: .Some(false), back: true, call: .Some(call),
+            }) for row in rows] })?
+            assert folded_titles(rut)? == "Kim" && inbox_of(rut)?.unread == 2
+            let what = rows[0].what.clone()
+            let _ = tried(rut, "inbox.mark", scope.inbox.Mark { what: what.clone(), until: .Some(hours(4)) })?
+            assert refusal(rut, "inbox.mark", scope.inbox.Mark { what, back: true, call: .Some(call) }).starts_with("moved")
+            assert folded(rut)?.items.len() == 2
+        }
+    }
+}

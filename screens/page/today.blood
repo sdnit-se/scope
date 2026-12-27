@@ -182,13 +182,24 @@ fn today_fields(kind: str) -> Vec<str> {
 fn mark_inbox(mut d: web.Data, mark: scope.inbox.Mark, along: Option<scope.inbox.Along>, automatic: bool = false) {
     let words = if mark.back { t"Moved to inbox." } else if mark.dismissed_as.is_some() { t"Dismissed." }
         else if mark.until.is_some() { t"Reminder set." } else if mark.read == .Some(true) { t"Marked read." } else { t"Marked unread." }
+    let id = d.fresh()
     let steps: Vec<scope.Step> = [scope.Step { name: "inbox.mark", input: std.json.encode(mark) }]
     if along is .Some(task) {
         let dismiss: Option<str> = if mark.dismissed_as.is_some() { .Some(task.facts.clone()) } else { .None }
         let other = scope.inbox.Mark { what: task.what.clone(), dismissed_as: dismiss, ..mark.clone() }
         steps.push(scope.Step { name: "inbox.mark", input: std.json.encode(other) })
+        // A direct link need not have made either mark yet. Undo by restoring the row
+        // in place. Moving back from Later or Dismissed always has two marks to undo.
+        if !automatic && !mark.back {
+            let undo: Vec<scope.Step> = []
+            for (key, read) in [(mark.what.clone(), task.review_read), (task.what.clone(), task.task_read)] {
+                let prior = scope.inbox.Mark { what: key.clone(), read: .Some(read), back: mark.read.is_none(), call: .Some(id) }
+                undo.push(scope.Step { name: "inbox.mark", input: std.json.encode(prior) })
+            }
+            d.inverse.insert("$id", std.json.encode(undo))
+        }
     }
-    d.flights.push(web.Flight { id: "${d.fresh()}", steps: std.json.encode(steps), back: automatic, says: if automatic { "" } else { std.json.encode(words.key) }, turn: d.turn })
+    d.flights.push(web.Flight { id: "$id", steps: std.json.encode(steps), back: automatic, says: if automatic { "" } else { std.json.encode(words.key) }, turn: d.turn })
 }
 
 fn open_waiting(i: scope.inbox.Item) -> web.Act { web.say(TodaySaid.Open { what: i.what.clone() }) }

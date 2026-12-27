@@ -68,6 +68,8 @@ pub struct Data {
     pub notices: Vec<Notice> = [],
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
     pub past: Vec<str> = [],
+    /// Some actions have their own way back, such as restoring an inbox mark without trashing it.
+    @std.Json(omit_empty) pub inverse: Map<str, str> = Map.new(),
     @std.Json(omit_empty) pub ends: Vec<End> = [],
     pub wrong: Vec<Wrong> = [],
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
@@ -547,6 +549,7 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
         } }
         d.hides(f.id)
         // There is nothing to take back then.
+        let _ = d.inverse.remove(f.id)
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         d.tell(refusal, true)
     }
@@ -585,7 +588,8 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
     let id = "${d.fresh()}"
-    d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
+    let steps = d.inverse.remove(call) ?? "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]"
+    d.flights.push(Flight { id, steps, says: std.json.encode("Undone."), turn: d.turn, back: true })
 }
 
 pub fn Data.line_opened(mut d: Data) {
