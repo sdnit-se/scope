@@ -5,8 +5,9 @@ namespace part
 struct BarTrial { ask: scope.Total, groups: Groups, holds: scope.Holds, now: i64 }
 test "the address of each bar in the invented company" {
     provide { std.sys.Host } {
-        let .Some(input) = std.sys.Env.var_non_empty("SCOPE_BAR_TRIAL") else { return }
-        let rows: Vec<BarTrial> = std.json.decode(std.sys.Fs.read_text("$input.json")?)?
+        let input = std.sys.Env.var_non_empty("SCOPE_BAR_TRIAL") ?? ""
+        let sample = r#"[{"ask":{"kind":"company","by":"technologies","where":{"field":"technologies","is":"Cisco"}},"groups":{"groups":[{"key":"Juniper","count":1}]},"holds":"choices","now":0}]"#
+        let rows: Vec<BarTrial> = std.json.decode(if input.is_empty() { sample } else { std.sys.Fs.read_text("$input.json")? })?
         let out: Vec<str> = []
         for row in rows {
             let by = web.Tongue { now: row.now }
@@ -20,7 +21,10 @@ test "the address of each bar in the invented company" {
             }
         }
         assert !out.is_empty()
-        std.sys.Fs.write("$input.txt", std.bytes.of_str(std.text.join(out, "\n")))?
+        if input.is_empty() {
+            let both = web.encoded(r#"[{"field":"technologies","is":"Cisco"},{"field":"technologies","is":"Juniper"}]"#)
+            assert out == ["1 /customers?view=all&only=$both"]
+        } else { std.sys.Fs.write("$input.txt", std.bytes.of_str(std.text.join(out, "\n")))? }
     }
 }
 
