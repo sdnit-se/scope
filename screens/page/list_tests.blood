@@ -514,7 +514,28 @@ test "both conditions on the same collection can be read, changed and removed se
         p.press(who)
         p.press("Nokia")
         assert !p.address().contains(who) && !p.address().contains("Nokia") && p.address().contains(other)
+        // The popup is still empty. A new tick belongs to the chip that was just emptied.
+        p.press("Nokia")
+        assert p.shows("Skills: Nokia") && p.shows("Skills: $other") && !p.shows("Skills: $other, Nokia")
+        p.press("Nokia")
+        let popup = p.app.v.deeds.find_index({ one => one.on == .Shut }) ?? 0
+        p.happens(web.Happened { what: "shut", node: p.app.drawn.nodes[p.app.v.deeds[popup].node].dom })
+        assert p.shows("Skills: $other") && !p.shows("Skills: Nokia")
         p.press("Take away")
         assert !p.address().contains("only=")
     }
+}
+
+test "a link and a moment reached through a company keep their types when a chip changes" {
+    let tests = r#"[{"field":"company.owner","is":"00000000-0000-4000-8000-00000000000a"},{"field":"company.latest","before":"now"}]"#
+    let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
+    p.press("Account owner: ")
+    p.settles()
+    p.press("Nobody")
+    p.settles()
+    assert p.shows("Account owner: nothing") && p.sent.any({ sent => sent.contains(r#"{"field":"company.owner","empty":true}"#) })
+    p.press("Latest activity: before now")
+    p.leaves_("Until", "2026-12-29")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains(r#"{"field":"company.latest","before":"2026-12-30"}"#) })
 }

@@ -783,7 +783,7 @@ const board = async () => {
   const page = await opens('/customers'), lane = (n: number) => page.locator('section[data-zone]').nth(n), count = async (n: number) => Number(await lane(n).locator('[data-count]').getAttribute('data-count')), cards = (n: number) => lane(n).locator('article')
   await tells(page, 'a board', async () => {
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Board', exact: true }).click(); await page.waitForSelector('article')
-    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()) === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
+    is('a stage has a lane, and those that are over are closed', (await lane(0).locator('h2').innerText()).trim() === 'Qualification' && (await page.locator('section[data-zone] > button').count()) === 2)
     await reads(page, 'a board')
     const id = (await cards(0).first().getAttribute('data-key'))!, card = page.locator(`article[data-key="${id}"]`), before = [await count(0), await count(1)]
     const from = (await card.boundingBox())!, to = (await cards(1).nth(1).boundingBox())!

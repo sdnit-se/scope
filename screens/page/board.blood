@@ -120,7 +120,7 @@ fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str
     out
 }
 
-const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .OneLine])
+const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines])
 const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink])
 const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
 
@@ -142,6 +142,8 @@ fn first_of(k: scope.Kind, by: scope.Field, columns: Vec<str>, fits: fn(scope.Fi
 fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, columns: Vec<str>, new: web.Words, mut v: web.View) {
     let has = shows_on(k, by, columns)
     let lanes: Vec<part.Lane> = []
+    let hint: str = if v.touch { "" } else { "Alt ← →" }
+    let names = [part.said(v.tongue, by, one.key) for one in s.lanes]
     for one in s.lanes {
         let seen = std.num.min(one.came, s.cards)
         let name = part.said(v.tongue, by, one.key)
@@ -155,7 +157,7 @@ fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Fiel
         name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), lanes, moves: k.may.contains("change") && by.sets, leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), open: at.open.clone(), shows_more: web.say(ListSaid.More),
         picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
     }
-    part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { part.can(k, on(s, at, lay, r.to_owned())) } else { [] } }) { v, id, now =>
+    part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.can_with(at, lay, k, by, r.to_owned(), names, hint) } else { [] } }) { v, id, now =>
         if s.rows.at(id) is .Some(it) {
             let r = it.to_owned()
             v.el("a", CARD_NAME, [.To(lay.to(ListAt { open: id.clone(), ..at.clone() })), .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
@@ -167,6 +169,21 @@ fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Fiel
             }
         }
     }
+}
+/// What can be done with a card: all that a row has, and going to another lane, for whoever drags nothing. There it stands first.
+fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, r: web.Record, names: Vec<str>, hint: str) -> Vec<part.Item> {
+    let all = part.can(k, on(s, at, lay, r))
+    if !by.sets || !k.may.contains("change") { return all }
+    let lines: Vec<part.Item> = []
+    for n in 0..s.lanes.len() { let one = s.lanes[n].clone(); if bare(one.key) != bare(r.field(by.name)) {
+        let name = names[n].clone()
+        let before: str = if one.shut || one.came == 0 { "" } else { s.rows.key(s.order[one.at]) }
+        lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
+    } }
+    let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
+    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: "M", more: hint.clone(), body: .Lines, lines })
+    for one in all { if !one.quick { out.push(one.clone()) } }
+    out
 }
 /// The list of just those that a closed lane has counted: the tab that is made of them, or all with that test, and whatever else the board is filtered by.
 fn leads_to(s: List, at: ListAt, lay: Lay, by: scope.Field, key: str) -> ListAt {

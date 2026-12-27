@@ -77,16 +77,18 @@ pub const WAY_OUT: str = "https://unsubscribe.scope.invalid/"
 pub struct Drawn { pub subject: str, pub preheader: str, pub html: str, pub text: str }
 
 /// All that a part is drawn from.
-priv struct Sheet { page: Page, brand: Brand, values: Values, way: Way }
+priv struct Sheet { page: Page, brand: Brand, values: Values, way: Way, marks: bool = false }
 
-pub fn drawn(design: Design, mail: Mail, brand: Brand, values: Values, way: Way) -> Drawn {
+/// With `marks` each section, column and part says which it is, and a part that nobody would see yet has a place, so
+/// that somebody can press it in the designer. No mail leaves like that.
+pub fn drawn(design: Design, mail: Mail, brand: Brand, values: Values, way: Way, marks: bool = false) -> Drawn {
     let ours = brand.clone()
     // Nobody gets a mail in which the ways out have no words.
     if ours.unsub.trim().is_empty() { ours.unsub = UNSUB }
     if ours.prefs.trim().is_empty() { ours.prefs = "Ändra vad du får" }
     let s = Sheet {
         page: design.page.clone(), brand: ours, values: if way is .Sketch { Values.sample() } else { values.clone() },
-        way,
+        way, marks: marks && !(way is .Leaves),
     }
     let (subject, preheader) = (s.values.filled(mail.subject), s.values.filled(mail.preheader))
     let sections = if way is .Sketch { design.starter.clone() } else { mail.sections.clone() }
@@ -279,9 +281,12 @@ priv fn classes(s: Sheet, section: Section) -> str {
 
 priv fn outer_class(names: str) -> str { if names.is_empty() { "" } else { "$names-outlook" } }
 
+/// Which section, column or part something is, for the designer.
+priv fn Sheet.mark(s: Sheet, id: str) -> str { if s.marks { " data-id=\"${html(id)}\"" } else { "" } }
+
 /// One row across the page.
 priv struct Row {
-    width: u64, names: str = "", color: str = "",
+    width: u64, names: str = "", color: str = "", mark: str = "",
     /// The address of a picture that lies behind it.
     picture: str = "",
     padding: str = "0", border: str = "",
@@ -328,7 +333,7 @@ priv fn Row.around(r: Row, inner: str) -> str {
         """)
     unbroken("""
         ${outlook(begins)}
-        <div${classed(names)} style="${look}margin:0px auto;max-width:${width}px;">
+        <div${r.mark}${classed(names)} style="${look}margin:0px auto;max-width:${width}px;">
         $still$TABLE align="center"$behind style="${look}width:100%;"><tbody><tr>
         <td style="${border}direction:ltr;font-size:0px;padding:$padding;text-align:center;">$first$inner$last</td></tr>
         </tbody></table>$end_still</div>${outlook("$end_rect</td></tr></table>")}
@@ -336,7 +341,7 @@ priv fn Row.around(r: Row, inner: str) -> str {
 }
 
 /// A column. `room` is what Outlook gives it, and `wide` what it takes where columns are never put below each other.
-priv struct Lane { room: u64, names: str = "", wide: str = "100%", padding: str = "", share: str = "100" }
+priv struct Lane { room: u64, mark: str = "", names: str = "", wide: str = "100%", padding: str = "", share: str = "100" }
 
 priv fn Lane.around(l: Lane, rows: str) -> str {
     let (room, names, wide, padding, per) = (
@@ -352,7 +357,7 @@ priv fn Lane.around(l: Lane, rows: str) -> str {
     }
     unbroken("""
         ${outlook("<td${classed(outer_class(names))} style=\"vertical-align:top;width:${room}px;\">")}
-        <div class="mj-outlook-group-fix mj-column-per-$per${if names.is_empty() { "" } else { " $names" }}"
+        <div${l.mark} class="mj-outlook-group-fix mj-column-per-$per${if names.is_empty() { "" } else { " $names" }}"
          style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:$wide;">
         $inside</div>${outlook("</td>")}
         """)
@@ -379,7 +384,17 @@ priv fn Sheet.section(s: Sheet, section: Section, framed: bool, behind: str, wid
     let columns = std.bytes.Bytes.new()
     for i in 0..section.cols.len() {
         let rows = std.bytes.Bytes.new()
-        for part in section.cols[i].parts { rows.push_str(s.part(part, all[i].0, backdrop)) }
+        for part in section.cols[i].parts {
+            let row = s.part(part, all[i].0, backdrop)
+            if s.marks {
+                if row.is_empty() { row = "<tr><td style=\"font-size:0px;\">${gap(44)}</td></tr>" }
+                row = "<tr${s.mark(part.id)}${row[3..]}"
+            }
+            rows.push_str(row)
+        }
+        if s.marks && section.cols[i].parts.is_empty() {
+            rows.push_str("<tr><td style=\"font-size:0px;\">${gap(44)}</td></tr>")
+        }
         let share = percent(parts[i])
         widths.push(share.clone())
         let padding = unbroken("""
@@ -387,7 +402,7 @@ priv fn Sheet.section(s: Sheet, section: Section, framed: bool, behind: str, wid
             """)
         columns.push_str(
             Lane {
-                room: inner * parts[i] / 10_000, names: if kept { "" } else { "col" },
+                room: inner * parts[i] / 10_000, mark: s.mark(section.cols[i].id), names: if kept { "" } else { "col" },
                 wide: if kept { "$share%" } else { "100%" }, padding, share,
             }.around(rows.into_str_lossy())
         )
@@ -402,7 +417,7 @@ priv fn Sheet.section(s: Sheet, section: Section, framed: bool, behind: str, wid
             """)
     }
     Row {
-        width, names: classes(s, section), color, picture: if section.img is .Some(id) { s.picture(id) } else { "" },
+        width, mark: s.mark(section.id), names: classes(s, section), color, picture: if section.img is .Some(id) { s.picture(id) } else { "" },
         padding: "${above}px ${side}px ${below}px",
     }.around(side_by_side)
 }
