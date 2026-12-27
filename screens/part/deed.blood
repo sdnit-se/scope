@@ -130,11 +130,11 @@ pub fn does(what: str, mut d: web.Data) {
     }
 }
 
-/// The field in which something new leads to what one stood on: the contact of a deal, the company of a person. A task and a note are about anything. The customer that a contact is at, the server knows.
-pub fn leads_back(k: scope.Kind, of: str) -> Option<str> {
-    if k.name is "task" | "note" { return .Some("about") }
-    if k.name == of { return .None }
-    for f in k.fields { if f.holds is .Link && f.sets && !f.common && f.links is .Some(to) && to == of { return .Some(f.name.clone()) } }
+/// The field in which something new leads to what one stood on: the contact of a deal, the company of a person. A task and a note are about anything that whoever makes them may change. The customer that a contact is at, the server knows.
+pub fn leads_back(k: scope.Kind, of: scope.Kind) -> Option<str> {
+    if k.name is "task" | "note" { return if of.may.contains("change") { .Some("about") } else { .None } }
+    if k.name == of.name { return .None }
+    for f in k.fields { if f.holds is .Link && f.sets && !f.common && f.links is .Some(to) && to == of.name { return .Some(f.name.clone()) } }
     .None
 }
 fn makes(mut d: web.Data, kind: str, name: str, of: str, on: str, called: str) {
@@ -143,7 +143,7 @@ fn makes(mut d: web.Data, kind: str, name: str, of: str, on: str, called: str) {
     let (id, puts) = (d.fresh(), web.named(kind, if k is .Some(it) { it.label.clone() } else { "name" }, name))
     if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
     let with: Option<scope.Id> = (try scope.Id.parse(on)).ok()
-    let back: Option<str> = if k is .Some(it) { leads_back(it, of) } else { .None }
+    let back: Option<str> = if k is .Some(it) && d.kind(of) is .Some(stood) { leads_back(it, stood) } else { .None }
     let says = t"${name.trim()} is there now."
     if with is .Some(target) && back is .Some(field) {
         if field == "about" { d.change([web.make(kind, id, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", id), web.put("target", target)])], says) }

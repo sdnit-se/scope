@@ -1,9 +1,8 @@
 namespace page
 
 /// Customers, people and deals as the line holds them, and what the server finds besides.
-fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], more: str = "") -> web.Trial {
+fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], more: str = "", may: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
-    let may = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
     let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}$more]"
@@ -240,7 +239,8 @@ test "something new from a record is about that: a contact, a customer, or whom 
     let sten = "00000000-0000-4000-8000-0000000000a1"
     let p = a_line("/person/$sten?view=all", "[]", [], more)
     looks_for(mut p, "new deal")
-    assert p.shows("New deal with ")
+    // It is offered once, with whom it is about.
+    assert p.reads().split("New deal").len() == 2 && in_order(p, ["Sten Lager", "New deal"])
     p.keys("Find or do", "Enter")
     p.types("New deal", "Two sites")
     p.keys("New deal", "Enter")
@@ -257,8 +257,18 @@ test "something new from a record is about that: a contact, a customer, or whom 
     task.types("New task", "Ring them")
     task.keys("New task", "Enter")
     assert task.sent.any({ one => one.contains("\"title\":\"Ring them\"") && one.contains("\"kind\":\"about\"") && one.contains("\"target\":\"$B\"") })
+    // Whoever may only look at a customer makes a task of their own, which is about nothing.
+    let looks = a_line("/customers/$B?view=all", "[]", [], more, "\"label\":\"name\",\"may\":[\"see\"]")
+    looks_for(mut looks, "new task")
+    looks.keys("Find or do", "Enter")
+    looks.types("New task", "Read up")
+    looks.keys("New task", "Enter")
+    assert looks.sent.any({ one => one.contains("\"title\":\"Read up\"") }) && !looks.sent.any({ one => one.contains("\"kind\":\"about\"") })
     // In a list where nothing is open it is about nobody.
     let nobody = a_line("/customers?view=all", "[]", [], more)
     looks_for(mut nobody, "new deal")
-    assert !nobody.shows("New deal with ")
+    nobody.keys("Find or do", "Enter")
+    nobody.types("New deal", "Loose")
+    nobody.keys("New deal", "Enter")
+    assert nobody.sent.any({ one => one.contains("\"set\":{\"name\":\"Loose\"}") })
 }
