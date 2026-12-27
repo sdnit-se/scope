@@ -21,8 +21,6 @@ const opens = async (address: string, how: How = {}) => {
   await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : '[role=row][tabindex]')
   return page
 }
-/** Customers has headings too, so it is one that only the parts have. */
-const parts_stand = (page: Page) => page.locator('h2', { hasText: /^calendar$/ }).waitFor()
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
 const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')} at ${page.url()}`) } }
@@ -482,7 +480,7 @@ const narrow = async () => {
 }
 
 const looks = async (dark: boolean) => {
-  const [list, parts] = await Promise.all([opens('/customers', { dark }), opens('/parts', { dark })])
+  const list = await opens('/customers', { dark })
   await firstDrawings(list)
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
   is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
@@ -490,44 +488,35 @@ const looks = async (dark: boolean) => {
     await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
     await reads(list, `the calendar, ${dark ? 'dark' : 'light'}`)
   })
-  await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
-  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` }); await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
-  await Promise.all([list.context().close(), parts.context().close()])
+  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` })
+  const writes = await list.evaluate(() => !document.documentElement.dataset.files)
+  await list.context().close()
+  if (writes) {
+    const parts = await opens('/parts', { dark })
+    await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
+    await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
+    await parts.context().close()
+  }
 }
-
 const rollout = async () => {
   const page = await opens('/customers')
-  await tells(page, 'a tab older than the files kept for it', async () => {
-    if (!await page.evaluate(() => !!document.documentElement.dataset.files)) return
+  if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
-    await page.locator('[role=row] a').first().click()
-    const field = page.getByRole('textbox', { name: 'Write a note' })
-    const pending = `On the way ${Date.now()}`, reply = Promise.withResolvers<void>()
-    await page.route('**/do', async (route) => {
-      if (route.request().postData()?.includes(pending)) await reply.promise
-      await route.continue()
-    })
-    await field.fill(pending)
-    await page.getByRole('button', { name: 'Write', exact: true }).click()
-    await field.fill('Keep this through the release')
-    let pages = 0, gone = 0
-    page.on('request', (r) => { if (r.isNavigationRequest() && r.url().endsWith('/today')) pages++ })
-    await page.route('**/*.today.wasm', (route) => {
-      if (pages) return route.continue()
-      gone++
-      return route.fulfill({ status: 404 })
-    })
-    await page.getByRole('link', { name: 'Today', exact: true }).click()
-    await page.getByText('A new version is ready.', { exact: false }).waitFor()
-    is('an expired file cannot take a write with it', pages === 0)
-    reply.resolve()
-    await page.waitForSelector('.today-row')
-    is('a missing program brings the requested page anew once', gone > 0 && pages === 1)
-    await page.goBack()
-    await field.waitFor()
-    is('the unfinished note is still there', await field.inputValue() === 'Keep this through the release')
-  })
+    for (const width of [390, 950, 1440]) {
+      const mine = await colleague(browser, { width }), tab = await mine.newPage()
+      const release = Promise.withResolvers<void>()
+      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      await tab.goto(at + '/customers', { waitUntil: 'commit' })
+      try {
+        await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
+        is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
+      } finally { release.resolve() }
+      await tab.waitForSelector('[role=row][tabindex]')
+      is('the frame leaves when the page is ready', !await tab.$('#waiting'))
+      await mine.close()
+    }
+  }
   await page.context().close()
 
   const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
@@ -561,35 +550,30 @@ const rollout = async () => {
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
-    const parts = page.getByRole('link', { name: 'Parts', exact: true })
-    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('parts.wasm')).length)
-    is('a list does without the program of another area', await programs() === 0)
+    const today = page.getByRole('link', { name: 'Today', exact: true })
+    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.wasm')).length)
+    is('a list brings one program', await programs() === 1)
     await page.locator('[role=row] a').first().click()
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
     const here = page.url()
-    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
-      const asked = page.waitForResponse((r) => r.url().endsWith('.parts.wasm'))
-      await parts.focus()
-      is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
-    }
-    await parts.click()
-    await parts_stand(page)
+    await today.click()
+    await page.waitForSelector('.today-row')
     await page.goBack()
     await page.waitForSelector('aside textarea')
     is('back from another area keeps the note', (await field.inputValue()) === 'Half written' && page.url() === here)
     await page.goForward()
-    await parts_stand(page)
-    is('a second visit needs no second copy', await programs() <= 1)
+    await page.waitForSelector('.today-row')
+    is('a second visit needs no second copy', await programs() === 1)
     await drawings(page)
     is('the remaining drawings come just once', await moreDrawings(page) === 1)
-    // Somebody comes back to a list far down, and presses before its rows are there.
+    // Somebody comes back to a list far down while the line is slow.
     await page.getByRole('link', { name: 'People', exact: true }).click(); await page.waitForSelector('[role=row][tabindex]')
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
-    await parts.click(); await parts_stand(page)
+    await today.click(); await page.waitForSelector('.today-row')
     await page.route('**/do', async (route) => { await new Promise((go) => setTimeout(go, 600)); await route.continue().catch(() => {}) })
     await page.goBack(); await page.getByRole('textbox', { name: 'Filter' }).click()
-    is('the rows are not there yet', !(await page.$('[role=row][tabindex]')))
+    is('the rows are still there without a second answer', !!(await page.$('[role=row][tabindex]')))
     await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(100)
     is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
     await page.unroute('**/do')
@@ -646,20 +630,10 @@ const fallen = async () => {
   })
   /** The next time that it begins, or hears of a press or a letter. */
   const ruins = (what: 'begin' | 'press' | 'type', times = 1) => page.evaluate(([what, times]) => { (globalThis as any).ruin[what] = times }, [what, times] as const)
-  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true }), parts = page.getByRole('link', { name: 'Parts', exact: true })
+  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true })
   const caret = () => page.evaluate(() => { const at = document.activeElement as HTMLInputElement; return `${at.getAttribute('aria-label') ?? at.getAttribute('placeholder')} ${at.selectionStart}` })
   await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
-  await tells(page, 'a trap at a change of area', async () => {
-    await page.locator('[role=row] a').first().click(); await text.fill('Half written')
-    const here = page.url()
-    await ruins('begin'); await parts.click(); await parts_stand(page)
-    is('an area that falls as it begins is begun again', fell === 1 && page.url().endsWith('/parts'))
-    await page.goBack(); await text.waitFor()
-    is('and what was half written is there', (await text.inputValue()) === 'Half written' && page.url() === here)
-    await ruins('begin', 3); await parts.click(); await page.getByText('Scope cannot be reached.', { exact: false }).waitFor()
-    is('when it falls each time the old one goes on', page.url() === here && (await text.inputValue()) === 'Half written')
-    await text.fill('More'); is('and hears what is written', (await page.evaluate(() => JSON.stringify((globalThis as any).scope.state()))).includes('More')); await text.fill('')
-  })
+  await page.locator('[role=row] a').first().click(); await text.waitFor()
   await tells(page, 'a trap in a page that is open', async () => {
     const line = `Written once ${Date.now()}`, was = await holds(page, 'Name'), calls: string[] = []
     let lets = () => {}
@@ -739,14 +713,6 @@ const interrupted = async () => {
     const twice = `In the other tab ${Date.now()}`; let out = true
     await page.unroute('**/do'); await page.route('**/do', (route) => out ? route.fulfill({ status: 401, body: '' }) : route.continue())
     await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
-    if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
-      const here = page.url()
-      await page.route('**/*.today.wasm', (route) => route.fulfill({ status: 404 }))
-      const checked = page.waitForResponse((r) => r.status() === 401 && r.request().postData()?.includes('"do":"me"') === true)
-      await page.getByRole('link', { name: 'Today', exact: true }).click()
-      await checked
-      is('a missing file while signed out leaves the pending write in its tab', page.url() === here && await again.isVisible())
-    }
     const other = await page.context().newPage(); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
     is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)

@@ -5,7 +5,7 @@ import { href } from './link.ts'
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
-type Said = { page: (number | string)[]; css: string; then: Errand[]; holding: boolean; wake: number }
+type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
 interface Program {
@@ -95,7 +95,7 @@ let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { changing = false } }
 const changes = (text: string) => {
   if (!text) return
-  const { page, css, then, holding, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
+  const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -118,7 +118,6 @@ const changes = (text: string) => {
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // How high a new list is decides how many rows it needs, and that is known before anything is painted.
   for (const one of lists) queueMicrotask(() => { if (one.isConnected) measured(one) })
-  if (!holding && afterWrites) { const go = afterWrites; afterWrites = undefined; go() }
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
 }
@@ -161,7 +160,7 @@ const errand = (one: Errand) => {
     it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
   } else if (one.do === 'Ping') line?.send('ping')
   else if (one.do === 'Hang') line?.close()
-  else if (one.do === 'Go') void travel(one.to, one.push)
+  else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
@@ -315,7 +314,7 @@ root.addEventListener('scroll', (event) => {
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
-addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); void travel(here()) })
+addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
 addEventListener('storage', ({ key, newValue }) => { if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
@@ -334,59 +333,8 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
   if (!r.ok) throw Error(r.statusText)
   return r.text()
 }).catch((e) => { swedish = undefined; throw e }) : ''
-declare const AREAS: Record<string, string>
-const areaOf = (to: string) => AREAS['/' + to.split(/[/?]/)[1]] ?? 'screens'
-const ready = new Map<string, Promise<WebAssembly.Module>>()
-let active = areaOf(here()), turn = 0
-class MissingProgram extends Error {}
-const load = async (area: string) => {
-  const response = await fetch(file(area + '.wasm'))
-  if (response.status === 404) throw new MissingProgram()
-  return WebAssembly.compileStreaming(response)
-}
-const prepare = (area: string) => {
-  if (!ready.has(area)) ready.set(area, load(area).catch((e) => { ready.delete(area); throw e }))
-  return ready.get(area)!
-}
-for (const what of ['pointerover', 'pointerdown', 'focusin']) root.addEventListener(what, (event) => {
-  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
-  if (link?.origin === location.origin && link.pathname.startsWith(mount + '/')) void prepare(areaOf(link.pathname.slice(mount.length))).catch(() => {})
-})
-// Drafts are kept locally, but a write can be waiting in this tab alone.
-let afterWrites: (() => void) | undefined
-const reopen = (to: string, push?: boolean) => {
-  afterWrites = () => push ? location.assign(mount + to) : location.replace(mount + to)
-  tell({ what: 'newer' })
-}
-const travel = async (to: string, push?: boolean) => {
-  afterWrites = undefined
-  const area = areaOf(to), mine = ++turn
-  const go = () => history[push ? 'pushState' : 'replaceState'](null, '', mount + to)
-  if (area === active) { if (push === undefined) tell({ what: 'back', text: to }); else go(); return }
-  for (let tries = 1; ; tries++) try {
-    const next = await WebAssembly.instantiate(await prepare(area), {}), text = await words(document.documentElement.lang)
-    if (mine !== turn) return
-    begins(next, text, to, spare)
-    active = area
-    if (push !== undefined) go()
-    return
-  } catch (e) {
-    if (e instanceof WebAssembly.RuntimeError) { reportError(e); if (tries < 3) continue }
-    if (mine !== turn) return
-    // A missing file and a signed-out colleague get the same answer.
-    if (e instanceof MissingProgram) {
-      const { status } = await asks(JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }))
-      if (mine !== turn) return
-      if (push === undefined) history.replaceState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
-      if (status === 401) return tell({ what: 'signed_out' })
-      if (status === 200) return reopen(to, push)
-      return tell({ what: 'away' })
-    }
-    // The one that is there goes on, and the address is its own again.
-    if (push === undefined) history.pushState(null, '', mount + (JSON.parse(spare) as { address: string }).address)
-    return tell({ what: 'away' })
-  }
-}
+let compiled: Promise<WebAssembly.Module> | undefined
+const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
@@ -398,7 +346,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const mine = it.screens_begin(...head, Date.now())
   back(it, head)
   // A program from another release may not read this one's state.
-  if (!mine) { if (light) throw new MissingProgram(); return reopen(address) }
+  if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
   program = it; app = mine; spare = copy
   document.documentElement.lang = language
@@ -431,9 +379,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   // Letters stand in the field, and are heard from there.
   again = done && !what.again && what.what !== 'type' ? what : undefined
   try {
-    const next = await WebAssembly.instantiate(await prepare(active), {}), text = await words(document.documentElement.lang)
-    // Somebody may have gone to another area meanwhile, and that one stands.
-    if (program) { again = undefined; return }
+    const next = await WebAssembly.instantiate(await prepare(), {}), text = await words(document.documentElement.lang)
     // Letters may have come until now.
     const field = document.activeElement
     half = !what?.again && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ? { value: field.value, from: field.selectionStart, to: field.selectionEnd } : undefined
@@ -452,8 +398,11 @@ root.addEventListener('focusin', (event) => { try { if (program) returns = where
 
 /** A new version goes on with all of the state of the one before, and touches nothing on the page. */
 export const renew = async (address: string) => {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
-  if (program) begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
+  const { instance, module } = await WebAssembly.instantiateStreaming(fetch(address), {}), text = await words(document.documentElement.lang)
+  if (program) {
+    begins(instance, text, here(), said(program, app, program.screens_saves(app, 0)), { light: false })
+    compiled = Promise.resolve(module)
+  }
 }
 // Keep each drawing in the page once. External references cost some 50 ms per press at a quarter of the processor.
 declare const FIRST_SIGNS: string[]
@@ -469,7 +418,7 @@ const drawings = async (name: string) => {
 }
 export const start = async () => {
   void drawings('signs.svg')
-  const [module, text] = await Promise.all([prepare(active), words(spoken)])
+  const [module, text] = await Promise.all([prepare(), words(spoken)])
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */
