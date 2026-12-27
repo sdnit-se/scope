@@ -11,7 +11,7 @@ pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str
 struct Back_ { at: u64, was: str, now: str, key: str, when: i64, on: str }
 /// What this browser keeps of a letter until the server has it.
 @derive(std.Json)
-struct Unsaved { name: str, text: str, base: u64 }
+struct Unsaved { name: str, text: str, base: u64, call: str = "" }
 
 @derive(std.Json, web.Row)
 struct Sending_ { id: scope.Id, state: Option<str> }
@@ -36,6 +36,8 @@ pub struct Writes {
     /// What could not be done, in words of ours, and with which part it was.
     no: str = "",
     sending: web.Asked<Sending_> = web.Asked.none(),
+    /// Which answers of the server all this is from, so that each is read once, and whether the last one could not be taken yet.
+    heard: u64 = 0, branded: u64 = 0, waits: bool = false,
 }
 
 @derive(std.Json)
@@ -68,12 +70,14 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
     fn asks(mut s: Self, at: LetterAt, mut d: web.Data) {
         if s.id != at.open || s.what != at.what { s = Writes { id: at.open.clone(), what: at.what.clone(), editor: "${d.fresh()}" } }
         let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-        let (_, brand) = d.look<scope.Find, Brands>("find", BRAND)
-        if brand is .Some(all) && !all.rows.is_empty() { s.brand = std.json.encode(all.rows[0].kit) }
+        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, Brands>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() { s.brand = std.json.encode(all.rows[0].kit) }
         if s.what == "draft" { d.find(mut s.sending, scope.Find { kind: "draft", fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }) }) }
         s.hears_saved(mut d)
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
+        // While something is on its way from here, what the server says is older than what stands here.
+        if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
         let (waits, now) = d.look<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask)
+        s.waits = waits
         if now is .Some(it) && !waits { s.hears(it, mut d) }
     }
 
@@ -125,6 +129,8 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     if kept.is_empty() { return }
     let was = std.json.decode<Unsaved>(kept) catch { std.json.Bad { .. } => return }
     if plain_json(was.text) == plain_json(content) && was.name == it.name { d.keep("letter ${s.id}", ""); return }
+    if d.arrived(was.call) { d.keep("letter ${s.id}", ""); return }
+    d.lets_go(was.call)
     if was.base == it.revision { s.name = was.name.clone(); s.text = was.text.clone(); s.saves(0, mut d) } else { s.left = .Some(was) }
 }
 
@@ -135,22 +141,23 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     if !s.dirty { s.first = d.now }
     s.dirty = true
     s.sorry = ""
-    d.keep("letter ${s.id}", std.json.encode(Unsaved { name: s.name.clone(), text: s.text.clone(), base: s.base }))
-    if s.moved || s.rebases { return }
+    if s.moved || s.rebases { s.keeps(mut d); return }
     s.sequence += 1
     let ask = scope.designer.SaveMail {
         kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence,
         name: if s.name.trim().is_empty() { "–" } else { s.name.clone() }, content: std.json.decode<std.json.Value>(s.text) ?? .Null,
     }
     s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call)
+    s.keeps(mut d)
 }
+fn Writes.keeps(s: Writes, mut d: web.Data) { d.keep("letter ${s.id}", std.json.encode(Unsaved { name: s.name.clone(), text: s.text.clone(), base: s.base, call: s.call.clone() })) }
 fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
     if s.call.is_empty() { return }
     s.late = false
     match d.fate(s.call) {
         .Goes => (),
         .Late => s.late = true,
-        .Done => { s.call = ""; s.dirty = false; d.keep("letter ${s.id}", "") },
+        .Done => { s.call = ""; s.dirty = false; s.waits = true; d.keep("letter ${s.id}", "") },
         .No { why, code } => { s.call = ""; s.sorry = why.clone(); s.moved = code == "moved" },
     }
 }
@@ -160,7 +167,9 @@ fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
 /// It becomes this, unless the server would say no. `key` is what was changed: letters that follow each other in the same place are taken back as one.
 fn Writes.becomes(mut s: Writes, l: letter.Letter, key: str, mut d: web.Data) {
     let was = s.letter()
-    if l.refused(was) is .Some(no) {
+    // What only says something else takes no other room.
+    let no = if key.ends_with(" text") || key.ends_with(" label") || key.ends_with(" subject") || key.ends_with(" preheader") { l.strange() } else { l.refused(was) }
+    if no is .Some(no) {
         s.no = if !no.why.is_empty() { no.why.clone() } else if no.phone { "On a phone there is no room for that. Make the column wider or the part smaller." } else { "There is no room for that. Make the column wider or the part smaller." }
         d.tell(s.no, true)
         return

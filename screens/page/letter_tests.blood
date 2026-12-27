@@ -108,3 +108,17 @@ test "a letter that has gone is only read" {
     p.waits(500)
     assert last_save(p).is_empty()
 }
+
+test "what was saved after somebody had left is not offered again as something that was lost" {
+    let p = designer()
+    p.types("Subject", "On call at weekends")
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.waits(500)
+    assert last_save(p).contains("weekends")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
+    p.happens(web.Happened { what: "go", text: "/letter/$DRAFT" })
+    p.waits(10_000)
+    p.settles()
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
+}

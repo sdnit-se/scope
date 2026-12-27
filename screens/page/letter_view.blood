@@ -41,7 +41,7 @@ fn somebody(at: LetterAt) -> scope.designer.Values {
 
 fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
     let l = s.letter()
-    let locked = s.is_locked()
+    let locked = s.is_locked() || v.kind(s.what) is .Some(k) && !k.may.contains("change")
     let on = if !s.on.is_empty() && (s.on is "page" | "history" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
     let part_on = l.find(on).is_some()
     v.el("section", DESK, [
@@ -52,12 +52,18 @@ fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
         s.head(at, mut v, locked)
         s.told(mut v, locked)
         v.el("div", BENCH, []) { v =>
-            if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, []) { v => part.waits(mut v) } }
+            if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, [.Key("waits")]) { v => s.not_here(mut v) } }
             if s.here && !locked && at.preview.is_empty() && (!v.narrow || !on.is_empty()) { s.panel(mut v, l, on) }
         }
     }
 }
 
+/// While it is on its way, or why it does not come.
+fn Writes.not_here(s: Writes, mut v: web.View) {
+    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => { part.empty(mut v, t"This is not there any more, or closed to you."); return } }
+    let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
+    if v.answer<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask) is .Sorry(why) { part.empty(mut v, web.Words { key: why.clone() }) } else { part.waits(mut v) }
+}
 fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
     if locked { t"Locked" } else if !s.sorry.is_empty() || s.moved { t"Not saved" } else if s.late { t"Waiting for the line" } else if s.dirty { t"Saving ..." } else if s.here { t"Saved" } else { t"Fetching ..." }
 }
@@ -116,7 +122,7 @@ fn Writes.told(s: Writes, mut v: web.View, locked: bool) {
         }
     }
     if s.trashed { tells(mut v, t"This lies in the trash.") { v => part.button(mut v, t"Take it back", said(.Untrash), kind: .Main) } }
-    else if locked { tells(mut v, t"This letter waits to go or has gone, so its words stay as they are.") { v => part.button(mut v, t"Make a copy", said(.Copy), kind: .Main) } }
+    else if s.is_locked() { tells(mut v, t"This letter waits to go or has gone, so its words stay as they are.") { v => part.button(mut v, t"Make a copy", said(.Copy), kind: .Main) } }
 }
 @inline
 fn tells(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
