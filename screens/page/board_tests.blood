@@ -140,3 +140,26 @@ test "whoever drags nothing moves a card from its menu" {
     // It stands first there, and nothing is open any more.
     assert p.sent[p.sent.len() - 1].contains("\"set\":{\"stage\":\"qualification\"") && in_order(p, ["Qualification 2", "Network", "Phones", "Meeting 2"]) && p.focus == "card $A" && !p.shows("Move to")
 }
+
+test "the board can keep the count alone or add a chosen field" {
+    let p = a_board("/deal?looks=board")
+    p.press("Sum of Amount")
+    p.press("Count only")
+    p.settles()
+    assert p.shows("Meeting 3") && !p.shows("295,000\u{a0}kr")
+    p.press("Count only")
+    p.press("Sum of Amount")
+    p.settles()
+    assert p.shows("295,000\u{a0}kr")
+}
+
+test "each group ends with what its own rows come to" {
+    let p = a_board("/deal?by=stage&columns=name,amount")
+    assert in_order(p, ["Qualification", "Phones", "Count 1", "9,000\u{a0}kr", "Meeting", "Count 3", "295,000\u{a0}kr"])
+}
+
+test "a lane can show numbers and mixed currencies without rounding off the fractions" {
+    let t = web.Tongue {}
+    assert amount_said(t, by_currency("31.25")) == "31.25"
+    assert amount_said(t, by_currency(r#"{"SEK":10.25,"EUR":2}"#)) == "10.25\u{a0}kr + 2\u{a0}EUR"
+}
