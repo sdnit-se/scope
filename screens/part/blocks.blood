@@ -44,8 +44,9 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     let kind = ask.kind.clone()
     let .Some(k) = v.kind(kind) else { empty(mut v, absent); return }
     let label = k.label.clone()
-    let names = if list.columns is .Some(all) { [one.field.clone() for one in all] } else { ask.fields.clone() ?? [] }
-    names.insert(0, label.clone())
+    let saved_names = if list.columns is .Some(all) { [one.field.clone() for one in all] } else { ask.fields.clone() ?? [] }
+    let names: Vec<str> = [label.clone()]
+    for name in saved_names { if name != label { names.push(name.clone()) } }
     let fields: Vec<scope.Field> = []
     let columns: Vec<Column> = []
     for name in names {
@@ -69,7 +70,7 @@ pub fn block_list(mut v: web.View, id: str, title: str, view_id: str, limit: u64
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     let address = "?view=${web.encoded(view_id)}"
     let of = Table { name: "block-$id", label: t"$title", columns, room, count: found.rows.len(), state: .Here, nothing: t"No data", sort: order, sorts: sort.set(web.TYPED), leads: "/$page/${web.encoded(web.TYPED)}$address" }
-    let rows = std.num.min(found.rows.len(), if limit > 10 { 10u64 } else { 7u64 })
+    let rows = std.num.min(found.rows.len(), 10)
     v.el("div", LIST_WINDOW, [.Key(view_id.clone()), .IsIf("old", age.since > 0), if age.updating { .Aria("busy", "true") } else { .None }, .Attr("style", "height:calc(var(--field) + ${std.num.max(rows, 1)} * var(--row))")]) { v =>
         table(mut v, of, { i => found.rows[i].id.clone() }, { _ => (.None, "", []) }) { v, i, name =>
             if fields.find_index({ f => f.name == name }) is .Some(j) {
