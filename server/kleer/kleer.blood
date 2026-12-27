@@ -63,6 +63,11 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("via", "Via", .Text, program: true)
     b.field("since", "Since", .Date, program: true)
     b.field("last", "Last invoiced", .Date, program: true)
+    // The books say only what has been, so the last day ahead is what somebody writes here. No night touches it.
+    b.field("until", "Until", .Date)
+    // That there is none is an answer too, and another one than that nobody has asked.
+    b.field("runs_on", "Runs on", .Flag)
+    b.rule("until-or-runs-on", ["assignment"], ["until", "runs_on"], one_or_the_other)?
     b.field("state", "Assignment state", .Choice, program: true,
         choices: "ongoing=Ongoing, may_have_ended=May have ended, ended=Ended")
     b.field("key", "Kleer key", .Text, one: true, program: true)
@@ -83,6 +88,18 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
     b.field("held", "What it would have changed", .Data, closed: true, program: true)
     // Nobody erases one, since it tells what a night did.
     for role in ["owner", "admin"] { b.right(role, "night", "see trash", opens: "*") }
+}
+
+/// Whoever writes a last day says that it does not run on, and the other way round.
+priv fn one_or_the_other(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        let both = scope.known_one<scope.One>(sql"""
+            SELECT id FROM assignment_all WHERE id = ${line.record} AND until IS NOT NULL AND runs_on
+            """)?
+        if both.is_none() { continue }
+        let goes = if line.value("until").is_empty() { "until" } else { "runs_on" }
+        let _ = scope.Records.put([scope.Change.to("assignment", line.record, [(goes, .Null)])])?
+    }
 }
 
 /// This month and the eleven before it, where the company is.

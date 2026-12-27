@@ -79,6 +79,23 @@ test "whoever answered last themselves writes one more thing with no word about 
     }
 }
 
+test "two keys that are nobody's are not one person, so the one is told that the other has answered" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let thread = kim_writes()?
+            for name in ["Website", "Phone"] {
+                let _ = as_scope([Change.make("pass", new_id(), [to("hash", hashed("the key of $name")), to("name", name), to("role", "seller")])])?
+            }
+            let (one, other) = (admitted("the key of Website")?, admitted("the key of Phone")?)
+            let _ = tried(one, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1
+            for text in ["On Monday.", "On Friday."] {
+                assert refusal(other, "reply.write", reply_to(thread, "hello@boats.test", text)).starts_with("taken: Website answered this at ")
+            }
+        }
+    }
+}
+
 test "the very same text goes once in ten minutes, from whichever tab, unless somebody says that it is to go once more" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -133,6 +150,22 @@ test "a reply is sent again once for each time that somebody has looked, however
             let job = ThisJob { job: uuid(Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")?)? }
             assert refusal(olga()?, "job.again", job) == "done" && refusal(olga()?, "job.again", job) != "done"
             assert worked_off()? == 1 && letters_left() == 3 && thread_state(thread)? == "replied"
+        }
+    }
+}
+
+test "of two tries at one letter that nobody knows the end of, as the program of before could leave them, one press makes one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            Posted.next(.Unsure)
+            let first = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            let _ = worked_off()?
+            let _ = Db.ask(sql"INSERT INTO job (uid, does, input, record, act, role, due, tries, began, trouble) SELECT ${"${new_id()}"}, does, input, record, act, role, due, tries, began, trouble FROM job WHERE does = 'reply.send'")?
+            assert thread_state(thread)? == "unsure" && letters_left() == 1
+            assert refusal(sven, "reply.settle", scope.mailbox.SettleReply { reply: uuid(at(first, "reply"))?, arrived: false }) == "done"
+            assert worked_off()? == 1 && letters_left() == 2 && thread_state(thread)? == "replied"
+                && count(sql"SELECT 1 FROM job WHERE does = 'reply.send'")? == "0"
         }
     }
 }
@@ -226,7 +259,7 @@ test "one more thing to a customer who has an answer already waits in the inbox 
             let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
             let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
             assert worked_off()? == 1 && whats(sven)? == ""
-            for state in ["replied", "done"] {
+            for (state, count) in [("replied", 1u64), ("done", 2)] {
                 if state == "done" {
                     let latest = at(threads(sven, "[\"latest\"]")?, "rows.0.latest")
                     let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("done_at", latest)])]))?
@@ -237,11 +270,42 @@ test "one more thing to a customer who has an answer already waits in the inbox 
                 left_ago(61)?
                 due_now()?
                 let _ = worked_off()?
-                assert letters_left() == 1 && thread_state(thread)? == state && at(json_of(std.json.encode(inbox_item(sven, "The boat")?)), "text") == "Bring boots."
+                let held = inbox_of(sven)?.items.filter { one => one.kind == "reply" && one.text == .Some("Bring boots.") }
+                assert letters_left() == 1 && thread_state(thread)? == state && held.len() == count
             }
             // It is out of the way when somebody has written to the customer after it.
             let _ = tried(tove, "reply.write", once_more(reply_to(thread, "hello@boats.test", "And a coat.")))?
             assert worked_off()? == 1 && whats(sven)? == ""
+        }
+    }
+}
+
+test "an answer that did not leave waits for its writer until one has left, whatever else was begun, and also when the conversation was thrown away" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            Posted.next(.Refused)
+            let first = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            let _ = worked_off()?
+            left_ago(61)?
+            due_now()?
+            let _ = worked_off()?
+            assert inbox_item(sven, "The boat")?.about == "It could not leave within an hour."
+            // Tove's agent writes one, and she stops it. Nobody has answered the customer.
+            let claude = token_of(agent_in(tove)?)?
+            let begun = calls(claude, Call { steps: [step("reply.write", reply_to(thread, "hello@boats.test", "Soon."))] })?
+            let _ = tried(tove, "job.stop", ThisJob { job: uuid(at(begun, "later.0.id"))? })?
+            assert whats(sven)? == "The boat"
+            let _ = as_scope([binned("reply", uuid(at(first, "reply"))?)])?
+            assert whats(sven)? == ""
+            // Somebody throws the conversation away while his next one waits.
+            Posted.next(.Refused)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Monday."))?
+            let _ = worked_off()?
+            let _ = as_scope([binned("thread", thread)])?
+            due_now()?
+            let _ = worked_off()?
+            assert letters_left() == 0 && inbox_item(sven, "The boat")?.about == "The conversation was thrown away before it left." && whats(tove)? == ""
         }
     }
 }

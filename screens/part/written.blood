@@ -8,13 +8,14 @@ pub struct Text { pub title: str = "", pub lines: Vec<prose.Line> = [], pub is_c
 pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
     // Of a long one only as much is read as is shown. A document cannot be cut, and few notes have one.
     let some = if whole || k.body.len() <= 1_200 || !k.blocks.is_empty() { k.body.clone() } else { k.body[..k.body.floor_char_boundary(1_200)].clone() }
-    if some.len() < k.body.len() && (try some.rfind("\n")).ok() is .Some(at) && at > 600 { some = some[..at].clone() }
+    if some.len() < k.body.len() && prose.last_of(some, "\n") is .Some(at) && at > 600 { some = some[..at].clone() }
     let t = Text { title: plain(title), is_cut: some.len() < k.body.len() }
     let rows: u64 = 0
     for one in prose.read(prose.Kept { body: some, blocks: k.blocks.clone() }).lines {
         let line = one.clone()
         if prose.has_letters(line.is) {
-            line.runs = tidy(line.runs)
+            // The words alone have their addresses as links already.
+            line.runs = tidy(if k.blocks.is_empty() || line.is == "codeBlock" { line.runs.clone() } else { prose.linked(line.runs) })
             // A cell and a point are there also when nothing stands in them.
             if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) { continue }
         }
@@ -28,8 +29,8 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
     // The server cuts a long first line for a name, and here it has room.
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     if !first.is_empty() && (first == t.title || !short.is_empty() && first.starts_with(short)) {
-        t.title = first.clone()
-        without_first(mut t.lines)
+        // A name is letters alone, so a line with a link, somebody named or a mark says it itself. So does a point, or its list would begin with the next one.
+        if t.lines[0].within.is_empty() && t.lines[0].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) { t.title = first.clone(); without_first(mut t.lines) } else { t.title = "" }
     }
     t
 }

@@ -1,0 +1,51 @@
+/// `drawn.json` has the hash of what the server makes of each letter in `server/designer/room.json`, and of the one in `words.json`. Here the server is held to it, and `letter.test.ts` holds the
+/// program to it that people get.
+namespace draw
+
+@derive(std.Json)
+struct Roomy { design: std.json.Value, sections: std.json.Value }
+@derive(std.Json)
+struct Wordy { design: std.json.Value, mail: std.json.Value, brand: std.json.Value }
+
+/// What is asked for each of them, as the page of the tests in the browser asks it.
+fn cases() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let values = std.json.encode(scope.designer.Values.sample())
+    let out: Vec<str> = []
+    for one in std.json.decode<Vec<Roomy>>(std.sys.Fs.read_text("server/designer/room.json")?)? {
+        out.push("{\"design\":${std.json.encode(one.design)},\"mail\":{\"sections\":${std.json.encode(one.sections)}},\"brand\":${scope.designer.PLAIN_BRAND},\"values\":$values}")
+    }
+    let w: Wordy = std.json.decode(std.sys.Fs.read_text("screens/letter/words.json")?)?
+    let (design, mail, brand) = (std.json.encode(w.design), std.json.encode(w.mail), std.json.encode(w.brand))
+    out.push("{\"design\":$design,\"mail\":$mail,\"brand\":$brand,\"values\":$values}")
+    out.push("{\"design\":$design,\"brand\":$brand}")
+    out
+}
+fn hash(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+fn by_the_server(ask: str) -> str fails { std.json.Bad } {
+    let a: Ask = std.json.decode(ask)?
+    if a.mail is .Some(mail) { scope.designer.drawn(a.design, mail, a.brand, a.values, .Shown).html } else { scope.designer.drawn(a.design, scope.designer.Mail {}, a.brand, a.values, .Sketch).html }
+}
+
+test "the program draws what the server draws, letter for letter" {
+    provide { std.sys.Host } {
+        let hashes: Vec<str> = []
+        for ask in cases()? {
+            let server = by_the_server(ask)?
+            assert page(ask) == server && server.len() > 1_000
+            hashes.push(hash(server))
+        }
+        // When the server draws otherwise, this is what belongs in the file.
+        assert std.sys.Fs.read_text("screens/letter/drawn.json")?.trim() == std.json.encode(hashes)
+    }
+}
+
+test "marks and the dark add to a letter, and take nothing from it" {
+    provide { std.sys.Host } {
+        let ask = cases()?[30].clone()
+        let marked = page(ask.replace("\"values\":", "\"marks\":true,\"values\":"))
+        assert marked.contains(" data-id=\"press\"") && marked.contains(" data-id=\"words\"") && !page(ask).contains("data-id")
+        let dark = page(ask.replace("\"values\":", "\"dark\":true,\"values\":"))
+        assert dark.replace(DARK, "</head>") == page(ask)
+        assert page("{}") == "" && page("no letter") == ""
+    }
+}

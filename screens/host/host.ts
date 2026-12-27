@@ -1,11 +1,13 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
 import { hands } from './hands.ts'
+import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { writes } from './writes.ts'
+import { pictured, type Cut } from './picture.ts'
 
 type Errand =
-  | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
+  | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -81,6 +83,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
     hears.set(node, all); return
   }
+  if (name === 'letter' || name === 'letter-page') { letter(node as HTMLIFrameElement, name, value ?? ''); return }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
     if (node === composing?.node) composing.now = value ?? ''
@@ -106,6 +109,8 @@ const does = (text: string, anew?: () => void) => { changing = true; try { anew?
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
+  // What the arrows have come to in a list whose field keeps the keyboard.
+  let points = ''
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -117,6 +122,7 @@ const changes = (text: string) => {
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
       attribute(node, name, page[i + 3] as string); i += 4
+      if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
@@ -124,6 +130,8 @@ const changes = (text: string) => {
   }
   for (const one of opened) if (one.isConnected) shows(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
+  lays()
+  if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
   for (const one of then) errand(one)
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
@@ -146,6 +154,8 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 const shows = (it: HTMLElement) => {
   const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
+  // One that lies in the middle of the page has its place from its look.
+  if (it.dataset.middle !== undefined) return
   const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
@@ -166,13 +176,45 @@ const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
+/** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
+const picked = new Map<string, File>()
+let under = 0
+const PART = 1_048_576
+const pours = async (id: string, file: File) => {
+  let next = 0, status = 200, said = none
+  if (!under++) addEventListener('beforeunload', stays)
+  const part = async (n: number) => {
+    for (const wait of [300, 1_500, 0]) {
+      const answer = await fetch(`/file/${id}/${n}`, { method: 'POST', body: file.slice(n * PART, (n + 1) * PART) }).catch(() => undefined)
+      if (answer?.ok) return
+      if (!wait || (answer && answer.status < 500)) { status = answer?.status ?? 0; said = answer ? new Uint8Array(await answer.arrayBuffer()) : none; return }
+      await new Promise((go) => setTimeout(go, wait))
+    }
+  }
+  await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
+  if (!--under) removeEventListener('beforeunload', stays)
+  if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
+  tell({ what: 'poured', text: id, status }, said)
+}
+/** The browser asks whoever leaves while something is on its way that would be lost with the page. */
+const stays = (event: Event) => event.preventDefault()
+const taken = (node: Node | undefined, all: Iterable<File>) => {
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
+  if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
+}
+
 let disconnected = false
 const errand = (one: Errand) => {
   if (one.do === 'Fetch') {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
-  } else if (one.do === 'Line') {
+  } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
+  else if (one.do === 'Picture') {
+    const from = one.of ? fetch(`/platform/api/mail/assets/${one.of}`).then((it) => it.blob()) : Promise.resolve(picked.get(one.key) ?? new Blob())
+    void from.catch(() => new Blob()).then((it) => pictured(it, one.name, one.cut ?? undefined, asks)).then(({ status, body }) => { picked.delete(one.key); tell({ what: 'pictured', text: one.call, status }, body) })
+  }
+  else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     // Startup already asks for the version. Ask again only when a lost line comes back.
     it.onopen = () => { tell({ what: 'up' }); if (disconnected) document.dispatchEvent(new Event('line')) }
@@ -185,6 +227,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') { localStorage.setItem(kept + one.name, one.value); if (one.name === 'look') lights() }
+  else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
@@ -234,6 +277,13 @@ addEventListener('pointermove', (event) => {
   over = row; clearTimeout(rests)
   if (row) rests = setTimeout(() => { if (row.isConnected && !down) hears_it(event, 'near') }, 30)
 }, { capture: true, passive: true })
+root.addEventListener('dragover', (event) => {
+  const node = event.dataTransfer?.types.includes('Files') ? near(event.target, 'files') : undefined
+  for (const one of root.querySelectorAll('[data-drops]')) if (one !== node) one.removeAttribute('data-drops')
+  if (node) { event.preventDefault(); node.setAttribute('data-drops', '') }
+})
+for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
+root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
@@ -252,9 +302,11 @@ root.addEventListener('click', (event) => {
   }
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
+  const chooses = near(event.target, 'choose')
+  if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
   if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
-  if (link && (event.metaKey || event.ctrlKey || event.shiftKey || link.target || !link.getAttribute('href')?.startsWith(mount + '/'))) return
+  if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
 root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
@@ -275,7 +327,8 @@ const menu = (event: Event, x: number, y: number) => {
   // So is its menu, where one pastes.
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
-  const opens = () => { pointed = { x, y, at: performance.now() }; hears_it(event, 'menu') }
+  // What is pressed in it is meant, however near the last press it is.
+  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
@@ -292,12 +345,27 @@ root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { 
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
-document.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+document.addEventListener('paste', (event) => {
+  // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
+  if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
+  const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
+  // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
+  // by itself, and is left as it is, or nobody would find the way back to where they were in it.
+  const boxes = key === 'Mod+k' ? [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')] : []
+  if (key === 'Mod+k' && (boxes.length || (in_field(event) && near(event.target, 'leave'))) && !boxes.some((one) => one.dataset.middle !== undefined)) {
+    event.preventDefault()
+    const shut = boxes.map((one) => new Promise((go) => one.addEventListener('toggle', go, { once: true })))
+    for (const one of boxes.reverse()) if (one.matches(':popover-open')) one.hidePopover()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const site = root.firstElementChild!
+    void Promise.all(shut).then(() => tell({ what: 'keys', node: numbers.get(site)!, key }))
+    return
+  }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
@@ -364,6 +432,7 @@ const words = async (language: string) => language === 'sv' ? swedish ??= fetch(
   return r.text()
 }).catch((e) => { swedish = undefined; throw e }) : ''
 let compiled: Promise<WebAssembly.Module> | undefined
+draws(() => fetch(file('letter.wasm')), () => tell({ what: 'has', text: 'letter' }))
 const prepare = () => compiled ??= WebAssembly.compileStreaming(fetch(file('screens.wasm'))).catch((e) => { compiled = undefined; throw e })
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
@@ -372,7 +441,10 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   it.__wasm_call_ctors?.()
   const body = lent(it, was ? none : answered)
   if (body[1]) early = undefined
-  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  // What somebody opened in the screens before these, by its id alone.
+  const before = localStorage.getItem('scope-lately')
+  if (before) all['lately before'] = before
+  const first = JSON.stringify({ address, language, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
@@ -392,7 +464,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
 
 let falling: number[] = [], again: Happened | undefined, half: { value: string; from: number | null; to: number | null } | undefined
 /** What comes by itself and will come again. All else is somebody's doing. */
-const BY_ITSELF = ['came', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
+const BY_ITSELF = ['came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scroll', 'kept']
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {

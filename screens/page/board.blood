@@ -1,0 +1,197 @@
+/// A list as a board: the same rows under the same filters, as cards in lanes. It is by what the list is grouped by, or by the stage or the state that the kind has, so any kind with a choice has one.
+namespace page
+
+/// A lane: what all in it have, as the rows have it, where its cards begin among the rows, how many of them have come, how many there are, and what those come to in each currency.
+@derive(std.Json)
+pub struct Laned { pub key: str, pub at: u64 = 0, pub came: u64 = 0, pub count: u64 = 0, pub shut: bool = false, pub sums: Vec<web.Pair> = [] }
+@derive(std.Json)
+struct Tallied { groups: Vec<std.json.Value> = [] }
+
+fn has_lanes(f: scope.Field) -> bool { f.holds is .Choice | .Flag || f.holds is .Link && !f.common }
+/// What it is a board by, when it is one.
+fn as_board(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> { if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "board" && kind is .Some(k) { lanes_by(at, tab, k) } else { .None } }
+fn lanes_by(at: ListAt, tab: Tab, k: scope.Kind) -> Option<scope.Field> {
+    for name in [grouped_by(at, tab), "stage", "state"] { for f in k.fields { if f.name == name && has_lanes(f) { return .Some(f.clone()) } } }
+    .None
+}
+/// Whether cards have places of their own among each other. Then a new one stands first, and one that is dropped stays where it was put. A board that somebody has saved in another order keeps that.
+fn by_places(at: ListAt, tab: Tab, k: scope.Kind) -> bool { at.sort.is_empty() && (tab.looks != "board" || tab.order is "" | "place") && k.fields.any({ f => f.name == "place" && f.sets }) }
+
+/// A value by itself: a link by its id alone, as the tests have it.
+fn bare(key: str) -> str { if (try std.json.decode<web.Link>(key)).ok() is .Some(to) { std.json.encode(to.id) } else { key.clone() } }
+/// Whether these tests let something with this value through.
+fn lets(tests: Vec<scope.Where>, field: str, key: str) -> bool {
+    for one in part.each_of(tests) { if is_on(one, field) {
+        if one.equals is .Some(value) && !web.is_one_of(value, bare(key)) { return false }
+        if one.differs is .Some(value) && web.is_one_of(value, bare(key)) { return false }
+        if one.empty is .Some(yes) && yes != (key == "null") { return false }
+    } }
+    true
+}
+
+/// Asks what there is in each lane, and says which lanes there are. Those that the list leaves out are closed.
+fn List.lays_lanes(mut s: List, lay: Lay, f: scope.Field, money: Option<str>, tests: Vec<scope.Where>, mut d: web.Data) {
+    let others = [one.clone() for one in part.each_of(tests) if !is_on(one, f.name)]
+    let ask = scope.Total { kind: lay.kind.clone(), by: .Some(f.name.clone()), sum: if money is .Some(name) { .Some([name.clone()]) } else { .None }, fits: all_of(others) }
+    let told: Vec<str> = if d.look<scope.Total, Tallied>("total", ask).1 is .Some(all) { [std.json.encode(one) for one in all.groups] } else { [] }
+    let stamp = "${s.stamp} ${std.text.join(told, ",")} ${std.json.encode(tests)}"
+    if s.laned == stamp { return }
+    s.laned = stamp
+    let out: Vec<Laned> = []
+    if f.holds is .Flag { for key in ["true", "false"] { out.push(Laned { key: key.clone() }) } }
+    for one in f.choices ?? [] { if one.retired != .Some(true) { out.push(Laned { key: std.json.encode(one.value) }) } }
+    for g in s.groups { if !out.any({ one => one.key == g.key }) { out.push(Laned { key: g.key.clone() }) } }
+    for n in 0..out.len() {
+        let one = out[n].clone()
+        one.shut = !lets(tests, f.name, one.key)
+        if s.groups.find_index({ g => g.key == one.key }) is .Some(i) { one.at = s.groups[i].at; one.came = s.groups[i].count }
+        let there: Option<str> = .None
+        for text in told { if bare(prose.held(text, "key")) == bare(one.key) { there = .Some(text.clone()) } }
+        // What has come is counted here, so that a card counts where it was just put. The server knows of those that are not here.
+        one.count = one.came
+        if one.shut || s.count > MOST { one.count = if there is .Some(text) { prose.held_number(text, "count") } else { 0 } }
+        if money is .Some(name) {
+            if s.count > MOST { if there is .Some(text) { one.sums = by_currency(prose.held(text, name)) } }
+            else { for i in one.at..one.at + one.came { if (try std.json.decode<scope.Money>(s.row(i).field(name))).ok() is .Some(sum) { adds_sum(mut one.sums, sum.currency, std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) } } }
+        }
+        out[n] = one
+    }
+    s.lanes = out
+}
+fn adds_sum(mut sums: Vec<web.Pair>, currency: str, much: f64) {
+    if sums.find_index({ one => one.name == currency }) is .Some(i) { sums[i].value = std.text.fmt_f64_fixed((std.num.parse_f64(sums[i].value) ?? 0.0) + much, 0) } else { sums.push(web.Pair { name: currency.clone(), value: std.text.fmt_f64_fixed(much, 0) }) }
+}
+fn by_currency(sums: str) -> Vec<web.Pair> {
+    let (out, all): (Vec<web.Pair>, std.json.Value) = ([], (try std.json.decode<std.json.Value>(sums)).ok() ?? .Null)
+    if all is .Object { keys, values } { for i in 0..keys.len() { adds_sum(mut out, keys.get(i), std.num.parse_f64(std.json.encode(values.get(i))) ?? 0.0) } }
+    out
+}
+
+/// A card is let go in a lane, before another one or last. All that are picked go with one of them. What they are changes with the lane, and where they stand is kept when the board is by places.
+fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.Data) {
+    let put = (try std.json.decode<web.Dropped>(drop)).ok() ?? return
+    let k = if d.kind(lay.kind) is .Some(it) { it.to_owned() } else { return }
+    let .Some(f) = as_board(at, s.tab(at, lay), .Some(k.clone())) else { return }
+    let .Some(n) = s.lanes.find_index({ one => one.key == put.zone }) else { return }
+    let lane = s.lanes[n].clone()
+    let ids: Vec<str> = if s.picked.contains(id) { [s.row(i).id.clone() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)] } else { [id.clone()] }
+    let there = [s.row(i).id.clone() for i in lane.at..lane.at + lane.came]
+    let rest = [one.clone() for one in there if !ids.contains(one)]
+    // Last is after those that are seen, and before those that a press would still bring.
+    let place = std.num.min(rest.len(), [one.clone() for one in there[..std.num.min(there.len(), s.cards)] if !ids.contains(one)].len())
+    if !put.before.is_empty() { place = there.find_index({ one => one == put.before }) ?? place; place = [one.clone() for one in there[..std.num.min(place, there.len())] if !ids.contains(one)].len() }
+    let is_placed = by_places(at, s.tab(at, lay), k)
+    let stays = ids.all({ one => there.contains(one) })
+    let now = rest[..place].to_vec()
+    now.append_cloned(ids)
+    now.append_cloned(rest[place..].to_vec())
+    if stays && (!is_placed || now == there) { return }
+    let places: Vec<(str, f64)> = if is_placed && !lane.shut { places_for(ids, place, [(one.clone(), s.place_in(one)) for one in rest]) } else { [] }
+    let writes: Vec<web.Write> = []
+    for one in now {
+        let puts: Vec<web.Put> = []
+        let is_moved = ids.contains(one) && !there.contains(one)
+        if is_moved && s.rows.at(one) is .Some(r) { puts.push(web.put_shown(f.name, value_of(bare(lane.key)), value_of(lane.key)).from(value_of(r.field(f.name)))) }
+        if places.find_index({ it => it.0 == one }) is .Some(i) { puts.push(web.put("place", places[i].1)) }
+        if !puts.is_empty() && (try scope.Id.parse(one)).ok() is .Some(record) { writes.push(web.set(lay.kind, record, puts)) }
+    }
+    if writes.is_empty() { return }
+    let (name, many) = (part.said(web.Tongue {}, f, lane.key), ids.len())
+    let to = web.Words { key: name.clone() }
+    // One that only goes past another says nothing. It is seen, and Ctrl+Z takes it back all the same.
+    d.change(writes, if stays { web.Words { key: "" } } else if name.is_empty() { t"$many [card|cards] moved." } else { t"$many [card|cards] moved to $to." })
+}
+fn value_of(raw: str) -> std.json.Value { (try std.json.decode<std.json.Value>(raw)).ok() ?? .Null }
+fn List.place_in(s: List, id: str) -> Option<f64> { if s.rows.at(id) is .Some(r) { (try std.num.parse_f64(r.field("place"))).ok() } else { .None } }
+/// The places that these need to stand before the one at `at`, and those of others that have none yet or are in their way.
+fn places_for(ids: Vec<str>, at: u64, rows: Vec<(str, Option<f64>)>) -> Vec<(str, f64)> {
+    let (out, last): (Vec<(str, f64)>, Option<f64>) = ([], .None)
+    for i in 0..at { if rows[i].1 is .Some(it) { last = .Some(it) } else { let it = (last ?? 0.0) + 1.0; out.push((rows[i].0.clone(), it)); last = .Some(it) } }
+    let next: Option<f64> = if at < rows.len() { rows[at].1 } else { .None }
+    let from = last ?? ((next ?? 0.0) - ids.len().to_f64() - 1.0)
+    let step = if next is .Some(it) && it > from { (it - from) / (ids.len() + 1).to_f64() } else { 1.0 }
+    for one in ids { from += step; out.push((one.clone(), from)) }
+    for i in at..rows.len() {
+        if rows[i].1 is .Some(it) && it > from { break }
+        if rows[i].1.is_none() { break }
+        from += 1.0
+        out.push((rows[i].0.clone(), from))
+    }
+    out
+}
+
+const CARD_NAME: web.Look = web.look("card-name", [.Weight(.Strong), .TwoLines])
+const CARD_BELOW: web.Look = web.look("card-below", [.Type(.Small), .Ink(.Soft), .Shrink])
+const CARD_FOOT: web.Look = web.look("card-foot", [.Row(.S4), .LowAtLeast(.Who)])
+
+/// What stands on a card: what it is called, the first that says more, a sum or else a day, and whose it is.
+struct Shows { below: Option<scope.Field>, much: Option<scope.Field>, who: Option<scope.Field> }
+fn shows_on(k: scope.Kind, by: scope.Field, columns: Vec<str>) -> Shows {
+    let who: Option<scope.Field> = .None
+    for f in k.fields { if who.is_none() && f.name is "owner" | "picked" && f.name != by.name { who = .Some(f.clone()) } }
+    let much = first_of(k, by, columns, { f => f.holds is .Money })
+    Shows { below: first_of(k, by, columns, { f => f.holds is .Text | .Choice | .Email || f.holds is .Link && f.links != .Some("member") }), much: if much.is_some() { much } else { first_of(k, by, columns, { f => f.holds is .Date | .Time }) }, who }
+}
+
+/// The first of the columns that is no other thing on the card already.
+fn first_of(k: scope.Kind, by: scope.Field, columns: Vec<str>, fits: fn(scope.Field) -> bool) -> Option<scope.Field> {
+    for name in columns { for f in k.fields { if f.name == name && f.name != by.name && f.name != k.label && fits(f) { return .Some(f.clone()) } } }
+    .None
+}
+/// `new` is what the button in a lane says.
+fn List.draws_board(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, columns: Vec<str>, new: web.Words, mut v: web.View) {
+    let has = shows_on(k, by, columns)
+    let lanes: Vec<part.Lane> = []
+    let hint: str = if v.touch { "" } else { "Alt ← →" }
+    let names = [part.said(v.tongue, by, one.key) for one in s.lanes]
+    for one in s.lanes {
+        let seen = std.num.min(one.came, s.cards)
+        let name = part.said(v.tongue, by, one.key)
+        lanes.push(part.Lane {
+            key: one.key.clone(), count: one.count, sum: std.text.join([v.tongue.sum(it.value, it.name) for it in one.sums], " + "), shut: one.shut,
+            cards: if one.shut { [] } else { [s.rows.key(s.order[i]) for i in one.at..one.at + seen] }, more: one.came - seen, opens: if one.shut { web.go(lay.to(leads_to(s, at, lay, by, one.key))) } else { web.nothing() },
+            new: if !one.shut && k.may.contains("make") && k.name != "file" && by.sets { .Some(part.Item { words: if name.is_empty() { new.clone() } else { t"$new in $name" }, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.MakeIn { name: web.TYPED, lane: one.key.clone() }) } }) } else { .None },
+        })
+    }
+    let of = part.Board {
+        name: "${k.name}-board", label: web.Words { key: k.words.clone() }, by: by.clone(), lanes, moves: k.may.contains("change") && by.sets, leads: lay.to(ListAt { open: web.TYPED, ..at.clone() }), open: at.open.clone(), shows_more: web.say(ListSaid.More),
+        picked: s.picked.clone(), picks: web.say(ListSaid.Pick { id: web.TYPED }), reaches: web.say(ListSaid.Reach { id: web.TYPED }), lets_go: web.say(ListSaid.LetGo),
+    }
+    part.board(mut v, of, { id => web.say(ListSaid.Land { id: id.clone(), drop: web.TYPED }) }, { id => if s.rows.at(id) is .Some(r) { s.can_with(at, lay, k, by, r.to_owned(), names, hint) } else { [] } }) { v, id, now =>
+        if s.rows.at(id) is .Some(it) {
+            let r = it.to_owned()
+            v.el("a", CARD_NAME, [.To(lay.to(ListAt { open: id.clone(), ..at.clone() })), .Attr("tabindex", "-1"), .Attr("draggable", "false")]) { v => let name = called(r, .Some(k)); if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
+            if has.below is .Some(f) && r.field(f.name) != "null" { v.el("div", CARD_BELOW, []) { v => part.value(mut v, k.name, f, r, place: .Card, now: now) } }
+            v.el("div", CARD_FOOT, []) { v =>
+                if has.much is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, now: now) }
+                v.leaf("div", part.GAP, [])
+                if has.who is .Some(f) { part.value(mut v, k.name, f, r, place: .Card, short: true, now: now) }
+            }
+        }
+    }
+}
+/// What can be done with a card: all that a row has, and going to another lane, for whoever drags nothing. There it stands first.
+fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, r: web.Record, names: Vec<str>, hint: str) -> Vec<part.Item> {
+    let all = part.can(k, on(s, at, lay, r))
+    if !by.sets || !k.may.contains("change") { return all }
+    let lines: Vec<part.Item> = []
+    for n in 0..s.lanes.len() { let one = s.lanes[n].clone(); if bare(one.key) != bare(r.field(by.name)) {
+        let name = names[n].clone()
+        let before: str = if one.shut || one.came == 0 { "" } else { s.rows.key(s.order[one.at]) }
+        lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
+    } }
+    let out: Vec<part.Item> = [one.clone() for one in all if one.quick]
+    out.push(part.Item { words: t"Move to", says: .Some(t"Puts it in another lane. Alt and an arrow does the same."), act: web.nothing(), sign: .Board, key: "M", more: hint.clone(), body: .Lines, lines })
+    for one in all { if !one.quick { out.push(one.clone()) } }
+    out
+}
+/// The list of just those that a closed lane has counted: the tab that is made of them, or all with that test, and whatever else the board is filtered by.
+fn leads_to(s: List, at: ListAt, lay: Lay, by: scope.Field, key: str) -> ListAt {
+    let mine = [one.clone() for one in part.each_of(tests_of(at)) if !is_on(one, by.name)]
+    let of_tab: Vec<scope.Where> = if s.tab(at, lay).fits is .Some(fits) { [one.clone() for one in part.each_of([fits.clone()]) if !is_on(one, by.name)] } else { [] }
+    let words: str = if s.count > MOST { at.words.clone() } else { "" }
+    if of_tab.is_empty() { for one in lay.tabs { if one.fits is .Some(fits) && is_on(fits, by.name) && fits.equals is .Some(it) && std.json.encode(it) == "[${bare(key)}]" { return ListAt { kind: at.kind.clone(), view: one.key.clone(), only: kept_as(mine), words } } } }
+    mine.append_move(of_tab)
+    mine.push(if key == "null" { scope.Where { field: .Some(by.name.clone()), empty: .Some(true) } } else { scope.Where { field: .Some(by.name.clone()), equals: .Some(value_of(if by.holds is .Choice { "[$key]" } else { bare(key) })) } })
+    ListAt { kind: at.kind.clone(), view: "all", only: kept_as(mine), words }
+}

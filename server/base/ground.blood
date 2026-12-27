@@ -95,6 +95,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.setting("country", "Which country the company is in, as two letters such as SE. A phone number without a country is read as one of its own", .Text)
     b.setting("company", "What the company is called", .Text)
     b.setting("screens.for", "Colleagues who can open the new screens, by e-mail", .Emails)
+    b.setting("screens.sends", "Colleagues who can send mail from the new screens, by e-mail", .Emails)
 
     // What a note, a task or a file is about. A link is a record of its own, so nobody takes away one they cannot see. It can be
     // led elsewhere, as when two companies turn out to be one. Whoever may not see one end does not hear that there is a link.
@@ -116,6 +117,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.reads("changes", "What has changed since a line of history, the history of one record, or what you changed yourself lately.", changes)?
     b.reads("kinds", "The kinds of record and fields you may see.", kinds)?
     b.reads("me", "Who you are here.", me)?
+    b.reads("screens.sends", "Whether the new screens let you send mail.", screens_send)?
     b.writes("change", "Makes records, changes them, and moves them into the trash and back. Kinds, fields, roles, rights and settings are records too.", change)?
     // A role that is given `undo` by name also takes back what only Scope fills in, such as a night's figures.
     b.writes("undo", "Takes back what one call or one import changed and what followed from it, unless somebody has changed it again.", undo, untried: "It takes the id of a call.")?
@@ -257,6 +259,17 @@ priv fn me(_ask: Nothing) -> Me needs { Records } {
     Me { member: by.member, via: by.via.clone(), roles: by.roles.clone(), zone: by.zone.clone() }
 }
 
+/// Whether the new screens let whoever asks send from them. It is theirs to ask, and the server refuses nothing because of it.
+@derive(std.Json, Ts)
+pub struct ScreensSend { pub sends: bool, pub rests: Vec<str> }
+priv fn screens_send(_ask: Nothing) -> ScreensSend needs { Records } fails { Refusal } {
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", sql"""
+        SELECT m.id FROM member m, setting s, json_each(s.value) e
+        WHERE m.id = ${it(Records.by().member)} AND lower(s.name) = 'screens.sends' AND json_type(s.value) = 'array' AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
+        """)?
+    ScreensSend { sends: !named.is_empty(), rests: ["setting", "member"] }
+}
+
 /// Somebody must be able to change the rights and what they are about, or nobody ever can again. It is asked the way that every
 /// call is, by what each colleague sees and may do, and each key that was made on the server itself.
 priv fn still_run(_lines: Vec<Done>) needs { Records } fails { Refusal } {
@@ -367,10 +380,23 @@ priv fn jobs_listed(_ask: Nothing) -> Jobs needs { Records } fails { Refusal } {
 @std.Json(deny_unknown_fields)
 pub struct ThisJob { pub job: Id }
 
-priv fn job_again(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct TryAgain {
+    pub job: Id,
+    /// Whether it goes though some may have it already. Without this a part of a mailing that nobody knows the end of is refused as `taken`, with how many it
+    /// goes to.
+    pub once_more: bool = false,
+}
+
+priv fn job_again(ask: TryAgain) -> Nothing needs { Records } fails { Refusal } {
     // A letter goes again by its own door, so that whoever presses here and whoever presses there have it sent once.
     let letters: Vec<One> = known_unseen("Whoever has it tried again is told of the job.", sql"SELECT l.id FROM job j JOIN letter_all l ON l.id = j.record WHERE j.uid = ${"${ask.job}"} AND j.does = l.goes_by")?
     for one in letters { scope.letters.goes_again(one.id)?; return Nothing {} }
+    if !ask.once_more && scope.mailings.goes_twice(ask.job)? is .Some(why) {
+        let next = "Tell your person how many that is. Only when they want it all the same, send this with once_more true."
+        fail Refusal { code: .Taken, next: .Some(next), ..Refusal.on("once_more", why) }
+    }
     Records.job(ask.job, true)?
     Nothing {}
 }

@@ -633,15 +633,18 @@ pub fn settled(letter: scope.Id, is_there: bool, handed_at: Option<str>) needs {
 
 @derive(std.Json, scope.Row)
 priv struct Stands {
-    state: str, left: bool, known_as: Option<str>, goes_by: str, job: Option<str>, handed_at: Option<str>,
-    /// Whether its job waits for its turn and has never been tried.
+    state: str, left: bool, known_as: Option<str>, goes_by: str, handed_at: Option<str>,
+    /// One, or two that a program of before has left.
+    jobs: Vec<str>,
+    /// Whether it waits for its turn and has never been tried.
     untried: bool,
 }
 
 priv fn stands(letter: scope.Id) -> Stands needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<Stands> = scope.known_unseen("Whoever settles a letter sees it, or the reply that it is of.", sql"""
         SELECT ${sql.frag(ITS_STATE)} AS state, ${sql.frag(MAY_HAVE_LEFT)} AS left, t.known_as, t.goes_by, t.handed_at,
-          (SELECT j.uid FROM ${sql.frag(JOB)}) AS job, coalesce((SELECT j.tries = 0 AND j.began IS NULL FROM ${sql.frag(JOB)}), 0) AS untried
+          (SELECT json_group_array(j.uid) FROM ${sql.frag(JOB)}) AS jobs,
+          coalesce((SELECT min(j.tries = 0 AND j.began IS NULL) FROM ${sql.frag(JOB)}), 0) AS untried
         FROM letter_all t WHERE t.id = $letter
         """)?
     found.get_cloned(0) ?? fail scope.Refusal.new(.Unknown, "There is no such letter.")
@@ -654,7 +657,8 @@ pub fn goes_again(letter: scope.Id) needs { scope.Records } fails { scope.Refusa
     // One that waits for its turn and has not been tried did not fail to arrive, since it has not left. To send it again would take it from whoever wrote it.
     if now.untried { fail no("It waits for its time, and nothing has gone wrong with it.") }
     // It goes again as a job of this call, so an agent's waits its two minutes as it did the first time, is told of and can be stopped.
-    if now.job is .Some(job) { scope.Records.job(scope.uuid(job)?, false)? } else if now.goes_by == "mailing.send" {
+    for job in now.jobs { scope.Records.job(scope.uuid(job)?, false)? }
+    if now.jobs.is_empty() && now.goes_by == "mailing.send" {
         if now.state != "unsure" { fail scope.Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
         return scope.mailings.goes_again(letter)?
     }
@@ -670,7 +674,7 @@ pub fn arrived(letter: scope.Id, said: str, known: str = "") needs { scope.Recor
     // What has gone has gone, so to hear it once more only adds the id.
     if now.state == "sent" && (known.is_empty() || now.known_as != .Some("$letter")) { return }
     if !now.left { fail no("That letter has not left, so it cannot have arrived.") }
-    if known.is_empty() && now.job is .Some(job) { scope.Records.job(scope.uuid(job)?, false)? }
+    if known.is_empty() { for job in now.jobs { scope.Records.job(scope.uuid(job)?, false)? } }
     let set = if now.state == "sent" { heard(letter, said, known) } else { ended(letter, said, known) }
     if now.state == "held" { set.push(scope.to("held", std.json.Value.Null)) }
     scope.Records.acting("letter-settled")?

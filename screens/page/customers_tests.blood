@@ -8,10 +8,10 @@ fn companies() -> str { "[${company(A, "Öberg Data", "Umeå", "2026-12-26T09:00
 fn opens(address: str, kept: Vec<(str, str)> = []) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
     let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${field("title", "Title", "text")}]}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
-    web.trial(site, address, [("company", companies()), ("note", "[{\"id\":\"$C\",\"title\":\"Called them\",\"body\":\"Called them\",\"at\":\"2026-12-24T10:00:00.000000Z\"}]")], kinds: kinds, begins: web.Begins { kept: lies })
+    web.trial(site, address, [("company", companies()), ("note", "[{\"id\":\"$C\",\"title\":\"Called them\",\"body\":\"Called them\",\"at\":\"2026-12-24T10:00:00.000000Z\"}]")], kinds: kinds, begins: web.Begins { kept: lies }, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}")])
 }
 /// Whether these stand on the page in this order.
 fn in_order(p: web.Trial, names: Vec<str>) -> bool {
@@ -76,7 +76,7 @@ test "a note is there as soon as it is written, on the day that was picked, and 
     p.press("When: Today")
     p.press("Tue 22 Dec")
     p.press("Write")
-    assert in_order(p, ["They want an offer", "22 Dec", "Called them"]) && p.holds("Write a note") == ""
+    assert in_order(p, ["Called them", "Tue 22 Dec", "They want an offer"]) && p.holds("Write a note") == ""
     let sent = p.sent[p.sent.len() - 1]
     assert sent.contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && sent.contains("\"kind\":\"about\"") && sent.contains("\"target\":\"$B\"") && !sent.contains("\"title\"")
 }
@@ -93,7 +93,8 @@ test "what the pages ask for is there to be asked for" {
         customers.with_server()?
         people.with_server()?
     }
-    assert customers.sent.len() == 1 && people.sent.len() == 1
+    // What belongs to a record is asked for once it is known what can.
+    assert customers.sent.len() == 2 && people.sent.len() == 1
 }
 
 test "somebody opens beside the list" {
@@ -228,7 +229,7 @@ test "on a phone a list is sorted from a menu" {
 }
 
 test "what was seen in a link is said by its id" {
-    let p = opens("/customers/$B")
+    let p = opens("/customers/$B?side=details")
     p.press("Owner: Kim Lind")
     p.settles()
     p.press("Nobody")
