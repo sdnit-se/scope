@@ -432,3 +432,30 @@ test "an address from before leads to where it stands now, and Back does not lea
     let p = trial(Site { aliases: [("settings/shops", "shops")], ..shops() }, "/settings/shops?words=x", [("company", two_shops())])
     assert p.address() == "/shops?words=x" && p.shows("Alpha") && p.pushed == 0
 }
+
+@derive(std.Json)
+struct Drafts {}
+impl Page<PadAt, str> for Drafts {
+    fn asks(mut _s: Self, _at: PadAt, mut _d: Data) {}
+    fn on(mut _s: Self, mut _at: PadAt, _what: str, mut _d: Data) {}
+    fn view(_s: Self, _at: PadAt, mut v: View) {
+        let draft = v.kept("draft", "")
+        v.leaf("input", PLAIN, [.Label(t"Draft"), .Value(draft.now.clone()), .Type(draft.set(TYPED))])
+    }
+}
+fn drafts(kept: Map<str, str>) -> Trial { trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true) }
+
+test "what somebody writes before the server has said who they are is theirs, and takes nothing from what they wrote before" {
+    let whose = "draft 00000000-0000-4000-8000-0000000000ff"
+    let p = drafts(Map.new())
+    p.types("Draft", "Contracts")
+    assert !p.kept.contains("draft")
+    p.settles()
+    assert p.holds("Draft") == "Contracts" && (p.kept.lookup(whose) ?? "") == "\"Contracts\""
+    let before: Map<str, str> = Map.new()
+    before.insert(whose, "\"A long one from yesterday\"")
+    let q = drafts(before)
+    q.types("Draft", "C")
+    q.settles()
+    assert q.holds("Draft") == "A long one from yesterday"
+}

@@ -190,9 +190,9 @@ fn choices_of(mut v: web.View, s: Shapes, f: Shaped, id: str, kind: str, name: s
                 part.menu(mut v, "of ${one.value}", t"More for $words", [
                     part.Item { words: if one.usual == .Some(true) { t"Do not give it to new ones" } else { t"Give it to new ones" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { usual: if one.usual == .Some(true) { .None } else { .Some(true) }, retired: .None, ..one.clone() }, !several), was: was.clone() }), sign: .Favorite },
                     part.Item { words: if retired { t"Offer it again" } else { t"Do not offer it any more" }, act: shape(.Choices { field: id.clone(), now: with_choice(all, i, scope.Choice { retired: if retired { .None } else { .Some(true) }, usual: .None, ..one.clone() }, false), was: was.clone() }), sign: .Close },
-                    part.Item { words: t"Take it away", act: web.opens("drop ${one.value}"), sign: .Trash, bad: true, apart: true },
+                    part.Item { words: t"Take it away", act: shape(.Dropping { kind: kind.clone(), field: name.clone(), value: one.value.clone(), becomes: another(all, one) }).and(web.opens("drop ${one.value}")), sign: .Trash, bad: true, apart: true },
                 ])
-                if v.open == "drop ${one.value}" { drops(mut v, all, one, words, many, kind, name, f.needed == .Some(true)) }
+                if v.open == "drop ${one.value}" { drops(mut v, all, one, words, kind, name, f.needed == .Some(true)) }
             }
         } }
         part.actions(mut v, "choices", [part.Item { words: t"New choice", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("words", "Name", .Text) }, now: "null", writes: shape(.Add { field: id.clone(), words: web.TYPED, was: was.clone() }) } }])
@@ -204,15 +204,20 @@ fn with_choice(all: Vec<scope.Choice>, at: u64, move one: scope.Choice, alone: b
     out[at] = one
     out
 }
+/// Another one that can be given instead, since the server counts nothing for a field that would be left empty and must not be.
+fn another(all: Vec<scope.Choice>, one: scope.Choice) -> str { for it in all { if it.value != one.value && it.retired != .Some(true) { return it.value.clone() } }; "" }
 /// What becomes of the records that have it, before it is gone.
-fn drops(mut v: web.View, all: Vec<scope.Choice>, one: scope.Choice, words: str, many: u64, kind: str, field: str, needed: bool) {
+fn drops(mut v: web.View, all: Vec<scope.Choice>, one: scope.Choice, words: str, kind: str, field: str, needed: bool) {
+    // The server counts them at this moment, those in the trash too. Until it has, nothing is offered.
+    let counted = v.looks_before("choice.drop", part.dropped(kind, field, one.value, another(all, one)))
+    let many: u64 = if counted is .Some(it) { it.of.lookup(kind) ?? 0 } else { 0 }
     let items: Vec<part.Item> = []
-    if many == 0 { items.push(part.Item { words: t"Take $words away", act: shape(.Drop { kind: kind.clone(), field: field.clone(), value: one.value.clone(), becomes: "" }), sign: .Trash, bad: true }) } else {
+    if counted.is_none() {} else if many == 0 { items.push(part.Item { words: t"Take $words away", act: shape(.Drop { kind: kind.clone(), field: field.clone(), value: one.value.clone(), becomes: "" }), sign: .Trash, bad: true }) } else {
         if !needed { items.push(part.Item { words: t"Leave it empty on $many", act: shape(.Drop { kind: kind.clone(), field: field.clone(), value: one.value.clone(), becomes: "" }), bad: true }) }
         for other in all { if other.value != one.value && other.retired != .Some(true) { let name = v.tongue.word(part.choice_called(other)); items.push(part.Item { words: t"Make them $name", act: shape(.Drop { kind: kind.clone(), field: field.clone(), value: one.value.clone(), becomes: other.value.clone() }) }) } }
     }
     part.popup(mut v, t"Take $words away", "dialog", web.shuts()) { v => v.el("div", DROPS_IT, []) { v =>
-        v.el("p", web.PLAIN, []) { v => if many == 0 { v.say(t"No record has it. If one in the trash does, it is emptied there.") } else { v.say(t"$many [record has|records have] it. What are they to be instead?") } }
+        v.el("p", web.PLAIN, []) { v => if counted.is_none() { v.say(t"Counting those that have it ...") } else if many == 0 { v.say(t"No record has it, in the trash either.") } else { v.say(t"$many [record has|records have] it, with those in the trash. What are they to be instead?") } }
         for it in items { part.button(mut v, it.words, web.shuts().and(it.act.clone()), sign: it.sign, wrong: it.bad) }
     } }
 }
