@@ -6,7 +6,7 @@ fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str
     let may = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}]"
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
@@ -207,4 +207,26 @@ test "the line knows a record that stands by itself too" {
     p.keys("Find or do", "Enter")
     // What is thrown away does not go on standing there.
     assert p.address() == "/customers"
+}
+
+test "what is picked in the list behind is not meant where a record stands by itself" {
+    let p = a_line()
+    for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    looks_for(mut p, "stenvik")
+    p.keys("Find or do", "Enter")
+    p.settles()
+    assert p.address().starts_with("/customers/$B?") && p.address().contains("full=yes")
+    looks_for(mut p, "trash")
+    assert !p.shows("2 picked")
+    p.keys("Find or do", "Enter")
+    let last = p.sent[p.sent.len() - 1]
+    assert last.contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":true}") && !last.contains(A) && !last.contains(C)
+}
+
+test "a note is written from the line also where another part of the record is shown" {
+    let p = a_line("/customers/$B?full=yes&side=details")
+    looks_for(mut p, "write a")
+    p.keys("Find or do", "Enter")
+    p.settles()
+    assert !p.address().contains("side=") && p.focus == "write"
 }
