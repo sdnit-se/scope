@@ -1,6 +1,6 @@
 // What the scripts that look at the screens have in common: a browser, a colleague who is signed in, and as many people as the real company has.
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { chromium, type BrowserContext, type Page } from '../front/node_modules/playwright-core/index.mjs'
+import { chromium, type BrowserContext, type Locator, type Page } from '../front/node_modules/playwright-core/index.mjs'
 
 export type { Page }
 export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures = `${import.meta.dir}/../.look`
@@ -9,6 +9,9 @@ export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 /** `still` is without the beat of a display, for measuring. */
 export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
+
+/** What stands in a text that somebody writes in, line by line. */
+export const wrote = (text: Locator) => text.evaluate((here) => [...here.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n'))
 
 export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean; zone?: string }
 export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false, zone = 'Europe/Stockholm' }: How = {}): Promise<BrowserContext> => {
