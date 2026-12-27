@@ -536,6 +536,12 @@ const values = async () => {
   await tells(page, 'a value by keyboard', async () => {
     await value(page, 'Type of customer').focus(); await page.keyboard.press('Tab')
     is(`Tab goes from one value to the next (${await active()})`, /^City/.test((await active())!))
+    await page.keyboard.type('Nora')
+    await page.keyboard.press('Tab')
+    await value(page, 'Domain name').focus()
+    await page.keyboard.type('berg.test')
+    is('letters just after Tab go to the next value', await page.getByRole('textbox', { name: 'Domain name' }).inputValue() === 'berg.test')
+    await page.keyboard.press('Escape')
     await value(page, 'Account owner').focus(); await page.keyboard.type('ker'); await page.waitForSelector('[role=option]')
     is(`letters begin to look for a colleague (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'ker' && (await page.locator('[role=option]').allInnerTexts()).join().includes('Kerstin'))
     await reads(page, 'a picker')
