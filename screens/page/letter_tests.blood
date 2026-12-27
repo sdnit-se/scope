@@ -23,20 +23,33 @@ fn last_save(t: web.Trial) -> str {
     out
 }
 
-test "a letter opens as it will look, and saves what somebody writes when they stop" {
+test "a letter opens as it will look, and what is pressed in it is changed beside it" {
     let p = designer()
     assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
-    // The browser is given the letter to draw, and until it can the server's own.
-    assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("On site") }) && p.sent.any({ one => one.contains("\"do\":\"draft.draw\"") })
-    p.types("Subject", "On call at weekends")
+    p.press("Heading: On site")
+    assert p.holds("Heading") == "On site"
+    p.types("Heading", "On site within **two** hours")
     assert p.shows("Saving ...") && last_save(p).is_empty()
     p.waits(500)
-    assert last_save(p).contains("On call at weekends")
+    assert last_save(p).contains("within ") && last_save(p).contains("\\\"bold\\\":true") || last_save(p).contains("\"bold\":true")
     p.settles()
     assert p.shows("Saved") && !p.shows("Saving")
-    p.press("Undo")
+}
+
+test "parts are put in, moved, doubled, taken away and all of it taken back" {
+    let p = designer()
+    p.press("Text")
+    assert p.shows("Letter Section Text")
+    p.press("Button: Book a time")
+    p.hits("Mod+d")
+    p.drops("Heading: On site", "{\"zone\":\"c1\",\"before\":\"\"}")
+    p.hits("Delete")
     p.waits(500)
-    assert p.holds("Subject") == "On call" && last_save(p).contains("\"subject\":\"On call\"")
+    assert !last_save(p).contains("On site") && last_save(p).contains("Book a time")
+    p.settles()
+    for _ in 0..4 { p.hits("Mod+z") }
+    p.waits(3_000)
+    assert last_save(p).contains("\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\"") && !last_save(p).contains("\"type\":\"text\"")
 }
 
 test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
@@ -83,7 +96,7 @@ test "a colleague who was first is not written over without a word" {
 test "a letter that has gone is only read" {
     let p = designer()
     p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
-    assert p.shows("so its words stay as they are")
+    assert p.shows("so its words stay as they are") && !p.shows("Put in")
     p.types("Subject", "Other")
     p.waits(500)
     assert last_save(p).is_empty()
