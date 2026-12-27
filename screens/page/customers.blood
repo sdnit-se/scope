@@ -70,7 +70,8 @@ impl web.Page<ListAt, ListSaid> for Customers {
 
 const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])
 const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)])])
-const UNTIL: web.Look = web.look("until", [.OneLine, .Pad(.None, .S2)])
+const UNTIL: web.Look = web.look("until", [.Row(.S2), .Is("apart", [.PadSide(.Left, .S4)])])
+fn placed(mut v: web.View, one: Placed) { part.colleague(mut v, web.Link { id: one.id, name: .Some(one.name.clone()) }, named: false) }
 /// The first of some days, or nothing.
 fn first_of(days: Vec<str>) -> str { days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } }) }
 const WHOS: web.Look = web.look("whos", [.Row(.S1)])
@@ -89,18 +90,18 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(heard.line) }
         } } },
         "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>
-            // Under that heading whoever ends first stands first, and beside them which day.
+            // Under that heading whoever ends first stands alone at the end, with the day.
             let ends: str = if it.stands == "ending" { first_of([web.or_empty(one.until) for one in it.placed]) } else { "" }
-            let all = [one.clone() for one in it.placed if !ends.is_empty() && web.or_empty(one.until) == ends]
-            let day_at = all.len()
-            for one in it.placed { if ends.is_empty() || web.or_empty(one.until) != ends { all.push(one.clone()) } }
-            // Three have room, and of more it says how many.
-            let seen = if all.len() > 4 { 3 } else { all.len() }
-            for i in 0..seen {
-                part.colleague(mut v, web.Link { id: all[i].id, name: .Some(all[i].name.clone()) }, named: false)
-                if (i + 1 == day_at || i + 1 == seen && day_at > seen) && web.day(ends) is .Some(day) { v.el("span", UNTIL, []) { v => v.text(v.tongue.date(day)) } }
-            }
-            if all.len() > seen { v.el("span", part.QUIET, [.Attr("title", std.text.join([one.name.clone() for one in all], ", "))]) { v => v.text("+${all.len() - seen}") } }
+            let others = [one.clone() for one in it.placed if ends.is_empty() || web.or_empty(one.until) != ends]
+            // Three have room, and of more it says how many. Beside a day it is one less.
+            let room: u64 = if ends.is_empty() { 4 } else { 2 }
+            let seen = if others.len() > room { room - 1 } else { others.len() }
+            for i in 0..seen { placed(mut v, others[i]) }
+            if others.len() > seen { v.el("span", part.QUIET, [.Attr("title", std.text.join([one.name.clone() for one in others], ", "))]) { v => v.text("+${others.len() - seen}") } }
+            if web.day(ends) is .Some(day) { v.el("span", UNTIL, [.IsIf("apart", !others.is_empty())]) { v =>
+                for one in it.placed { if web.or_empty(one.until) == ends { placed(mut v, one) } }
+                v.text(v.tongue.date(day))
+            } }
         } } },
         "months" => { if one is .Some(it) && it.months is .Some(all) { part.months(mut v, t"Invoiced in twelve months", all) } },
         _ => (),

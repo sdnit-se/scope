@@ -1,50 +1,79 @@
-/// Who of ours works where, and until when. All of it comes from the books but the last day, which somebody has to say. So there is a list for that alone, where a day is one press.
+/// Who of ours works where, and until when. All of it comes from the books but the last day, which somebody has to say. So there is a list for that alone, where an answer is one press.
 namespace page
 
 @derive(std.Json)
-pub struct Consultants { list: List = List {} }
+pub struct Consultants {
+    list: List = List {},
+    /// Of whom it has been asked since that list was opened. They stay in their places when they have an answer, so nothing moves under a finger.
+    asked: Vec<str> = [],
+}
 
-fn consultants() -> Lay {
+const UNTIL_WHEN: str = "until"
+fn Consultants.lay(s: Consultants, at: ListAt) -> Lay {
     let now = one_of("state", ["ongoing", "may_have_ended"])
+    let here = at.view == UNTIL_WHEN
+    let left: u64 = 0
+    if here { for i in 0..s.list.order.len() { if !is_answered(s.list.row(i)) { left += 1 } } }
     Lay {
-        page: "assignment", kind: "assignment", with: ["since", "last"],
+        page: "assignment", kind: "assignment", with: ["since", "last", "until", "runs_on"], count: if here { .Some(left) } else { .None }, nothing: if here { .Some(t"Everybody here has a last day, or runs on.") } else { .None },
         extra: [
-            part.Column { key: "ends", words: t"Ends of months", px: 400, grows: true, sorts: false, still: true, spot: .Below },
+            part.Column { key: "answers", words: t"Last day", px: 440, grows: true, sorts: false, still: true, spot: .Below },
             // The books know months and no days.
-            part.Column { key: "since", words: t"Since", px: 90, still: true }, part.Column { key: "last", words: t"Last invoiced", px: 100, still: true },
+            part.Column { key: "since", words: t"Since", px: 90, still: true }, part.Column { key: "last", words: t"Last invoiced", px: 100, still: true }, part.Column { key: "until", words: t"Until", px: 100, spot: .Corner },
         ],
         tabs: [
             // Whoever ends first stands first, and those of whom nobody knows last.
             Tab { key: "ongoing", words: t"Ongoing", fits: now.clone(), order: "until", columns: ["name", "company", "role", "last", "until"] },
-            Tab { key: "until", words: t"Until when?", fits: now, columns: ["name", "until", "ends"], by: "company" },
+            Tab { key: UNTIL_WHEN, words: t"Until when?", fits: .Some(scope.Where { all: .Some([now ?? scope.Where {}, s.unanswered()]) }), columns: ["name", "until", "answers"], by: "company" },
             Tab { key: "ended", words: t"Ended", fits: one_of("state", ["ended"]), order: "-last", columns: ["name", "company", "role", "since", "last"] },
-            Tab { key: "all", words: t"All" },
+            Tab { key: "all", words: t"All", columns: ["name", "company", "role", "last", "until", "state"] },
         ],
     }
 }
+/// Those with neither a last day nor a word that they run on, and those who had neither when the list was opened.
+fn Consultants.unanswered(s: Consultants) -> scope.Where {
+    let neither = scope.Where { all: .Some([scope.Where { field: .Some("until"), empty: .Some(true) }]), none: .Some([scope.Where { field: .Some("runs_on"), equals: .Some(.Bool { value: true }) }]) }
+    if s.asked.is_empty() { neither } else { scope.Where { any: .Some([neither, one_of("id", s.asked) ?? scope.Where {}]) } }
+}
+fn is_answered(r: web.Record) -> bool { r.field("until") != "null" || r.field("runs_on") == "true" }
 
 impl web.Page<ListAt, ListSaid> for Consultants {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.list.asks(at, consultants(), mut d) }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, consultants(), what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, consultants(), mut v) { v, r, key => if key == "ends" { last_days(mut v, r) } else if web.day((try std.json.decode<str>(r.field(key))).ok() ?? "") is .Some(day) { v.text("${v.tongue.date(day).split(" ")[1]} ${day.year}") } } }
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
+        if at.view != UNTIL_WHEN { s.asked = [] }
+        s.list.asks(at, s.lay(at), mut d)
+        if at.view != UNTIL_WHEN { return }
+        let more = [s.list.rows.key(i) for i in 0..s.list.rows.len() if !is_answered(s.list.rows.row(i)) && !s.asked.contains(s.list.rows.key(i))]
+        if !more.is_empty() { s.asked.append_move(more); s.list.asks(at, s.lay(at), mut d) }
+    }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = s.lay(at); s.list.on(mut at, lay, what, mut d) }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, s.lay(at), mut v) { v, r, key => of_work(mut v, r, key) } }
 }
 
-const LAST_DAYS: web.Look = web.look("last-days", [.Row(.S2), .Clips, .Narrow([.Row(.None)])])
-/// The days on which most assignments end, each a press away. The keyboard has the field beside them, where a day is typed, so it does not stop at each of these.
-fn last_days(mut v: web.View, r: web.Record) {
-    let .Some(f) = part.field_of(v, "assignment", "until") else { return }
+fn of_work(mut v: web.View, r: web.Record, key: str) {
+    let day = web.day((try std.json.decode<str>(r.field(key))).ok() ?? "")
+    match key {
+        "answers" => answers(mut v, r),
+        "until" => { if part.field_of(v, "assignment", "until") is .Some(f) { part.value(mut v, "assignment", f, r, place: .Cell, instead: if r.field("runs_on") == "true" { .Some(t"Runs on") } else { .None }) } },
+        _ => { if day is .Some(it) { v.text(v.tongue.month_of(it)) } },
+    }
+}
+
+const ANSWERS: web.Look = web.look("answers", [.Row(.None), .Clips])
+/// That it runs on, or one of the days on which most assignments end. Any other is typed or picked in the field beside them. A second press takes the answer away again, and nothing is said in passing, which
+/// would lie over the rows.
+fn answers(mut v: web.View, r: web.Record) {
+    let .Some(f) = part.field_of(v, "assignment", "runs_on") else { return }
     let .Some(k) = v.kind("assignment") else { return }
     if !f.sets || !k.may.contains("change") { return }
-    let now = r.field("until")
     let who = (try std.json.decode<str>(r.field("name"))).ok() ?? ""
-    // Somebody goes down the list with one press for each. What is said in passing would lie over the rows, and the day stands there and goes by the same press.
-    let writes = web.writes("assignment", r.id, "until", now)
-    v.el("div", LAST_DAYS, [.Role("group"), .Label(t"Last day of $who")]) { v => for day in ends_ahead(v.tongue.today(), if v.narrow { 4 } else { 6 }) {
-        let put = std.json.encode(std.time.format_date(day))
-        // A second press takes it away again.
-        let short = v.tongue.date(day)
-        part.button(mut v, t"$short", if now == put { writes.with_value("null", "null") } else { writes.with_value(put, put) }, kind: if v.narrow { .Bare } else { .Edged }, on: now == put, passed: true)
-    } }
+    let (now, runs) = ((try std.json.decode<str>(r.field("until"))).ok() ?? "", r.field("runs_on") == "true")
+    v.el("div", ANSWERS, [.Role("group"), .Label(t"Last day of $who")]) { v =>
+        part.choice(mut v, t"Runs on", runs, web.does(part.Do.Ends { ids: [r.id.clone()], day: "", runs_on: !runs, quiet: true }))
+        for day in ends_ahead(v.tongue.today(), if v.narrow { 3 } else { 6 }) {
+            let (put, short) = (std.time.format_date(day), v.tongue.date(day))
+            part.choice(mut v, t"$short", now == put, web.does(part.Do.Ends { ids: [r.id.clone()], day: if now == put { "" } else { put }, runs_on: false, quiet: true }))
+        }
+    }
 }
 /// The ends of this month and the two after it, and then of quarters.
 fn ends_ahead(today: std.time.Date, many: u64) -> Vec<std.time.Date> {

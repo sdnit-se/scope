@@ -4,7 +4,7 @@ namespace page
 fn works(id: str, name: str, at: str, until: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"company\":{\"id\":\"$at\",\"name\":\"${if at == A { "Stenvik Energi" } else { "Alnö Bygg" }}\"},\"role\":\"Network engineer\",\"since\":\"2026-02-01\",\"last\":\"2026-11-01\",\"until\":$until,\"state\":\"ongoing\"}" }
 fn consultants_at(address: str, may: str = "\"see\",\"change\",\"trash\"") -> web.Trial {
     let states = ",\"sets\":false,\"choices\":[{\"is\":\"ongoing\",\"words\":\"Ongoing\"},{\"is\":\"ended\",\"words\":\"Ended\"}]"
-    let fields: Vec<str> = [field("name", "Consultant", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("company", "Company", "link", ",\"sets\":false,\"links\":\"company\""), field("since", "Since", "date", ",\"sets\":false"), field("last", "Last invoiced", "date", ",\"sets\":false"), field("until", "Until", "date"), field("state", "Assignment state", "choice", states)]
+    let fields: Vec<str> = [field("name", "Consultant", "text", ",\"sets\":false"), field("role", "Role", "text", ",\"sets\":false"), field("company", "Company", "link", ",\"sets\":false,\"links\":\"company\""), field("since", "Since", "date", ",\"sets\":false"), field("last", "Last invoiced", "date", ",\"sets\":false"), field("until", "Until", "date"), field("runs_on", "Runs on", "flag"), field("state", "Assignment state", "choice", states)]
     let kinds = "[{\"name\":\"assignment\",\"words\":\"Assignments\",\"single\":\"Assignment\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Consultants, ListAt, ListSaid>("assignment")] }
     web.trial(site, address, [("assignment", "[${works(A, "Elin Sand", A, "null")},${works(B, "Nils Falk", B, "\"2027-01-31\"")},${works(C, "Tove Ros", A, "null")}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
@@ -18,21 +18,36 @@ test "those who work now come first, whoever ends first at the top, and those of
     provide { std.sys.Host } { p.with_server()? }
 }
 
-test "the last day of each is one press, and the rows stay where they are" {
+test "until when is one press for each, the number falls, and the rows stay where they are" {
     let p = consultants_at("/assignment")
     p.press("Until when?")
     p.settles()
-    assert in_order(p, ["Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Tove Ros"])
-    // The first of these is Nils, who has one already: another day takes its place, and the same again none.
+    // Nils has a day already.
+    assert in_order(p, ["Until when? 2", "Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Tove Ros"])
+    assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"until\",\"empty\":true}],\"none\":[{\"field\":\"runs_on\",\"is\":true}]}") })
+    // Those of whom it was asked are asked for by their ids from then on, so that an answer does not take them away.
+    assert p.sent.any({ one => one.contains("\"field\":\"id\",\"is\":[\"$A\",\"$C\"]") })
     p.press("31 Mar")
-    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\"},\"from\":{\"until\":\"2027-01-31\"}")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$B\",\"make\":false,\"set\":{\"until\":\"2027-03-31\",\"runs_on\":null}")
     p.settles()
-    assert p.shows("Wed 31 Mar") && !p.shows("Undo") && in_order(p, ["Nils Falk", "Elin Sand", "Tove Ros"])
+    assert p.shows("Wed 31 Mar") && !p.shows("Undo") && in_order(p, ["Until when? 2", "Nils Falk", "Elin Sand", "Tove Ros"])
     p.press("31 Mar")
-    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"until\":null}")
+    assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":null}") }) && p.shows("Until when? 3")
+    p.settles()
+    p.press("Runs on")
+    assert p.sent.any({ one => one.contains("\"set\":{\"until\":null,\"runs_on\":true}") }) && in_order(p, ["Until when? 2", "Nils Falk", "Runs on", "Elin Sand"])
     p.settles()
     p.hits("Mod+z")
     assert p.sent[p.sent.len() - 1].contains("\"do\":\"undo\"")
+}
+
+test "whoever runs on says so where the day would stand, and a key says it too" {
+    let p = consultants_at("/assignment")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 $A" })
+    p.hits("r")
+    assert p.sent[p.sent.len() - 1].contains("\"id\":\"$A\",\"make\":false,\"set\":{\"until\":null,\"runs_on\":true}")
+    p.settles()
+    assert in_order(p, ["Elin Sand", "Runs on", "Tove Ros"]) && p.shows("Undo")
 }
 
 test "several who are picked get the same last day at once" {
