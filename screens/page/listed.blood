@@ -42,6 +42,8 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             if nobody { tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
                 // Where one end is a day that somebody has picked, the other is one as well, and does not go on by itself.
                 let was: scope.Where = if how is "from" | "to" { date_filter(tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? tests[i].clone() } else { tests[i].clone() }
+                // Until now is no day, and goes on.
+                if how == "from" && tests[i].before is .Some(end) && end.as_str() == .Some("now") { was.before = .Some(end.clone()) }
                 let one = scope.Where { empty: .None, ..was }
                 if how == "is" { one.has = .None }
                 match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => { one.to = .None; one.before = .Some(.Str { value: day_after(value, 1) }) }, _ => { one.before = .None; one.to = .Some(value.clone()) } }
@@ -308,8 +310,10 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let order = part.in_order_of(names, own.now.order)
         let moved = tab.saved && order != names
         other = other || !lay.own && moved && s.is_own(tab.key)
+        // What is saved for everybody leaves alone how somebody has the columns for themselves.
+        let kept = if s.is_own(tab.key) { order.clone() } else { names.clone() }
         let saves = other && s.saved_one(tab.key) is .Some(one) && may_change(v.kind("view"), one)
-        for i in 0..all.len() { if all[i].on && tab.saved { all[i].items = s.its_items(mut v, at, lay, tab, other || moved, order, own.set(part.Columns { order: [], ..own.now.clone() })); all[i].foot = s.last_said(tab) } }
+        for i in 0..all.len() { if all[i].on && tab.saved { all[i].items = s.its_items(mut v, at, lay, tab, other, moved, order, kept, own.set(part.Columns { order: [], ..own.now.clone() })); all[i].foot = s.last_said(tab) } }
         let keeps: i64 = if v.narrow || !other { 0 } else if saves { 36 + 24 + 8 * v.tongue.says(t"Save").len().to_i64() } else { 36 }
         // Whoever filters by whose they are has the way back where they pressed, though only one is left then.
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !s.owners.is_empty() && v.me.member == .Some(s.owners[0].id))
@@ -341,14 +345,14 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             for one in shapes { if !room.has_filter || one.words.key != t"Filter by".key { all.push(if one.opens() { one.clone() } else { part.Item { marks: .Any, ..one.clone() } }) } }
             all.push(part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } })
             if v.narrow && other {
-                if saves { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: order.clone() }), sign: .Done, apart: true }) }
+                if saves { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: kept.clone() }), sign: .Done, apart: true }) }
                 all.push(part.Item { apart: !saves, ..kept_anew(tab, order) })
             }
             part.menu(mut v, "list", t"How it is shown", all, .Columns)
             v.sheet = false
         }
         if keeps > 0 {
-            if saves { part.button(mut v, t"Save", saved(.Keep { columns: order.clone() })) }
+            if saves { part.button(mut v, t"Save", saved(.Keep { columns: kept.clone() })) }
             part.actions(mut v, "keep", [kept_anew(tab, order)], true)
         }
         if lay.makes is .Some(one) { part.actions(mut v, "new", [one.clone()], !room.has_words, true) } else if makes && !lay.own { part.actions(mut v, "new", [part.Item { words: new, act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", k.label, .Text) }, now: "null", writes: web.say(ListSaid.Make { name: web.TYPED }) } }], !room.has_words, true) }

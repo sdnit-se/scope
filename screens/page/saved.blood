@@ -20,6 +20,8 @@ fn read_as<T: std.Json>(raw: Option<std.json.Value>) -> Option<T> { if raw is .S
 pub enum SavedSaid {
     /// As it stands now, for all who see it, or as another one of their own, with the columns in the order that they have them in.
     Keep { columns: Vec<str> }, Another { name: str, columns: Vec<str> },
+    /// The columns in this order for all who see it, and nothing else.
+    Order { columns: Vec<str> },
     Call { name: str }, For { everybody: bool },
     /// `follows` are the mailing lists that go by it, as they are told of.
     Trash { follows: str },
@@ -126,6 +128,7 @@ fn List.on_saved(mut s: List, mut at: ListAt, lay: Lay, said: SavedSaid, mut d: 
             d.change([web.trash("view", one.id)], if follows.is_empty() { t"Moved to the trash." } else { t"Moved to the trash. These mailing lists go by it: $follows." })
             at = ListAt { kind: at.kind.clone(), open: at.open.clone() }
         },
+        .Order(columns) => d.change([web.set("view", one.id, [web.put("columns", s.its_columns(columns, tab, k)).from(one.columns)])], t"The list is saved for everybody."),
         .Another { .. } | .Place { .. } => (),
     }
 }
@@ -166,11 +169,12 @@ fn a_name() -> scope.Field { scope.Field { needed: true, ..scope.Field.plain("na
 /// Keeps what somebody has made of a list as another one, which is one of the lists from then on.
 fn kept_anew(tab: Tab, order: Vec<str>) -> part.Item { part.Item { words: if tab.saved { t"Save as another list" } else { t"Keep this list" }, act: web.nothing(), sign: .Favorite, body: .Value { field: a_name(), now: "null", writes: saved(.Another { name: web.TYPED, columns: order.clone() }) } } }
 /// What can be done with a saved list, under a press on its name while it is open.
-fn List.its_items(s: List, mut v: web.View, at: ListAt, lay: Lay, tab: Tab, other: bool, order: Vec<str>, as_saved: web.Act) -> Vec<part.Item> {
+fn List.its_items(s: List, mut v: web.View, at: ListAt, lay: Lay, tab: Tab, other: bool, moved: bool, order: Vec<str>, kept: Vec<str>, as_saved: web.Act) -> Vec<part.Item> {
     let .Some(one) = s.saved_one(tab.key) else { return [] }
     let (out, may): (Vec<part.Item>, bool) = ([], may_change(v.kind("view"), one))
-    if other && may { out.push(part.Item { words: if one.owner.is_some() { t"Save" } else { t"Save for everybody" }, act: saved(.Keep { columns: order.clone() }), sign: .Done }) }
-    if other { out.push(part.Item { words: t"As it was saved", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
+    if other && may { out.push(part.Item { words: if one.owner.is_some() { t"Save" } else { t"Save for everybody" }, act: saved(.Keep { columns: kept.clone() }), sign: .Done }) }
+    if moved && may && one.owner.is_none() { out.push(part.Item { words: t"The columns in this order for everybody", act: saved(.Order { columns: order.clone() }), sign: .Columns }) }
+    if other || moved { out.push(part.Item { words: t"As it was saved", act: as_saved.clone().and(web.go(lay.to(ListAt { kind: at.kind.clone(), view: at.view.clone(), open: at.open.clone(), words: at.words.clone() }))), sign: .Time }) }
     if may {
         out.push(part.Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: a_name(), now: std.json.encode(one.name), writes: saved(.Call { name: web.TYPED }) } })
         if v.kind("view") is .Some(k) && k.may.contains("do") {
