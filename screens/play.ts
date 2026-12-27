@@ -198,19 +198,26 @@ const conversations = async () => {
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const id = crypto.randomUUID(), reply = crypto.randomUUID(), atOnce = Promise.withResolvers<void>()
   const thread = { id, who: 'Kim', subject: 'A quote', words: 'Weekends?', state: 'unsure', latest: '2026-12-27T09:00:00Z' }
-  const tried: string[] = []
+  const letter = crypto.randomUUID(), tried: string[] = []
+  const from = { name: 'Sara', address: 'seller@example.test' }, to = { name: 'Kim', address: 'kim@example.test' }
+  const written = { reply, from, to, also: [], answers_go_to: '', subject: 'Re: A quote', text: 'Yes', html: '', files: [] }
   await page.route('**/do', async (route) => {
     const { steps } = route.request().postDataJSON() as { steps: { do: string; with: { kind?: string } }[] }
-    if (steps.some((one) => one.do === 'reply.settle')) {
+    if (steps.some((one) => ['reply.settle', 'letter.settle', 'reply.write'].includes(one.do))) {
+      const call = route.request().postDataJSON()
+      if (call.preview) return route.fulfill({ json: { id: call.id, answers: [steps[0]!.do === 'reply.write' ? written : {}], seen: 'reviewed', at: thread.latest } })
       tried.push(route.request().postData()!)
-      return route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } })
+      return route.fulfill({ status: 409, json: { code: 'moved', sentence: 'Only trying it.' } })
     }
     if (steps.some((one) => one.with.kind === 'message')) await atOnce.promise
     const answer = await route.fetch().catch(() => undefined); if (!answer) return
     const said = await answer.json()
     steps.forEach((one, i) => {
+      if (one.do === 'screens.sends') said.answers[i].sends = true
+      if (one.do === 'reply.senders') said.answers[i].senders = [{ ...from, own: true }]
       if (one.with.kind === 'thread') said.answers[i].rows = [thread]
-      if (one.with.kind === 'reply') said.answers[i].rows = [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
+      if (one.with.kind === 'letter') said.answers[i].rows = [{ id: letter, subject: 'Visit', recipient: to.address, goes_by: 'letter.send', state: 'unsure' }]
+      if (one.with.kind === 'reply') said.answers[i].rows = thread.state !== 'unsure' ? [] : [{ id: reply, thread: { id }, recipient: 'kim@example.test', state: 'unsure', body: 'Our answer', made_at: thread.latest, handed_at: thread.latest }]
     })
     await route.fulfill({ status: answer.status(), json: said }).catch(() => {})
   })
@@ -224,16 +231,39 @@ const conversations = async () => {
     await page.locator('.panel').waitFor({ state: 'hidden' })
   })
   atOnce.resolve()
-  await tells(page, 'a double click on It arrived', async () => {
-    if (!await page.locator('.panel').count()) await kim.press('Enter')
-    const arrived = page.getByRole('button', { name: 'It arrived', exact: true })
-    await arrived.dblclick()
-    is('a double click has settled nothing', tried.length === 0)
-    // Two presses on the same trigger may close the question again.
-    if (!await page.getByRole('button', { name: 'Confirm it arrived' }).count()) await arrived.press('Enter')
-    await page.getByRole('button', { name: 'Confirm it arrived' }).click()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  // Let the preview come between clicks. Even a very fast answer must not turn a double click into a send.
+  const twice = async (ask: string, confirm: string) => {
+    const before = tried.length
+    const first = button(ask)
+    await first.click()
+    const second = button(confirm)
+    await second.waitFor()
+    await second.dispatchEvent('click', { detail: 2 })
+    is(`a double click on ${ask} cannot press ${confirm}`, await second.isVisible() && tried.length === before)
+  }
+  for (const name of ['Kim, Check before replying', 'kim@example.test, Visit']) {
+    await tells(page, name, async () => {
+      await button(name).press('Enter')
+      await twice('It arrived', 'Confirm it arrived')
+      await twice('It didn’t arrive', 'Send again')
+      const before = tried.length
+      await button('Send again').press('Enter')
+      await page.getByText('Only trying it.').first().waitFor()
+      is('a separate confirmation settles it once', tried.length === before + 1)
+      await page.goto(at + '/today?tray=team')
+    })
+  }
+  thread.state = 'needs_reply'
+  await tells(page, 'a reply', async () => {
+    await page.goto(at + '/today?tray=team')
+    await button('Kim, Weekends?').press('Enter')
+    await page.getByRole('textbox', { name: 'Write a reply' }).fill('Yes')
+    await twice('Review reply', 'Send reply')
+    const before = tried.length
+    await button('Send reply').dblclick()
     await page.getByText('Only trying it.').first().waitFor()
-    is('a separate confirmation settles it once', tried.length === 1)
+    is('a double click sends the reviewed reply once', tried.length === before + 1)
   })
   await close(mine)
 }
