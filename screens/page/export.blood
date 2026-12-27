@@ -1,0 +1,128 @@
+/// Use the list as it stands, including local grouping, search and order. Only a list too large to fit here needs further pages from the server.
+namespace page
+
+@derive(std.Json)
+pub struct ExtraCells { heard: str = "", latest: str = "", placed: str = "", months: str = "" }
+@derive(std.Json)
+pub struct Export {
+    more: Map<str, ExtraCells> = Map.new(), own: Vec<str> = [],
+    columns: Vec<web.Pair> = [],
+    ask: Option<scope.Find> = .None, started: bool = false,
+    body: str = "", count: u64 = 0,
+}
+/// What a record that is open holds. When it was made and by whom does not come along with it, so that would be columns with nothing in them.
+fn own_columns(k: scope.Kind) -> Vec<part.Column> { [column(f, false) for f in k.fields if !f.common] }
+fn list_csv(mut v: web.View, lay: Lay, tab: Tab, columns: Vec<part.Column>, which: str) -> part.Item {
+    let own = v.kept("${lay.kind}-${tab.key}.columns", part.Columns {})
+    let fields = [web.Pair { name: c.key.clone(), value: v.tongue.says(c.words) } for c in part.arranged(columns, own.now)]
+    part.Item { words: match which { "one" => t"Export record as CSV", "picked" => t"Export picked rows as CSV", _ => t"Export list as CSV" }, sign: .Down,
+        act: web.say(ListSaid.Export { which: which.clone(), columns: fields, amount: v.tongue.says(t"Amount"), currency: v.tongue.says(t"Currency") }) }
+}
+fn csv_number(text: str) -> str {
+    let two = text.split(".")
+    if two.len() == 2 && two[1].len() == 3 && two[0].replace("-", "") != "0" && two[0].replace("-", "").len() <= 3 { "${text}0" } else { text.clone() }
+}
+@derive(std.Json)
+struct LinkedNames { count: u64 = 0, first: Vec<web.Link> = [] }
+fn csv_fields(mut values: Vec<str>, f: scope.Field, text: str) {
+    if f.holds is .Secret | .Id { return }
+    if f.holds is .Money {
+        if (try std.json.decode<scope.Money>(text)).ok() is .Some(sum) {
+            values.push(csv_number(std.json.encode(sum.amount)))
+            values.push(part.csv_cell(sum.currency))
+        } else { values.push(""); values.push("") }
+        return
+    }
+    if text == "null" || text.is_empty() { values.push(""); return }
+    if f.holds is .Number { values.push(csv_number(text)); return }
+    let raw = (try std.json.decode<str>(text)).ok() ?? text.clone()
+    // A phone number already normalized by Scope is data, including its international prefix.
+    if f.holds is .Phone && raw.starts_with("+") && raw.len() > 1 && std.bytes.of_str(raw[1..]).all({ c => c >= '0' && c <= '9' }) { values.push(raw); return }
+    let cell = match f.holds {
+        .Link | .Any => if (try std.json.decode<web.Link>(text)).ok() is .Some(to) { "${to.id}" } else { "" },
+        .Links => {
+            let links = (try std.json.decode<LinkedNames>(text)).ok() ?? LinkedNames {}
+            let names = std.text.join([web.or_empty(to.name) for to in links.first], ", ")
+            if links.count > links.first.len() { "$names … (${links.count})" } else { names }
+        },
+        .Time => if (try std.time.parse_rfc3339(raw)).ok() is .Some(at) { std.time.format_rfc3339(at) } else { raw.clone() },
+        _ => raw.clone(),
+    }
+    values.push(part.csv_cell(cell))
+}
+fn Export.add(mut e: Export, k: scope.Kind, r: web.Record) {
+    let cells: Vec<str> = [part.csv_cell(r.id)]
+    for column in e.columns {
+        if e.own.contains(column.name) {
+            let one = e.more.lookup(r.id) ?? ExtraCells {}
+            cells.push(match column.name {
+                "heard" => part.csv_cell(one.heard), "placed" => part.csv_cell(one.placed),
+                "months" => one.months.clone(), _ => part.csv_cell(one.latest),
+            })
+        } else if named_in(k.fields, column.name) is .Some(f) { csv_fields(mut cells, f, r.field(f.name)) }
+    }
+    e.body.push(std.text.join(cells, ","))
+    e.body.push("\r\n")
+    e.count += 1
+}
+fn Export.done(mut e: Export, kind: str, mut d: web.Data) {
+    if e.count == 0 { d.tell("There is nothing to export.") }
+    else { d.local_files.push(.Download { name: "$kind.csv", mime: "text/csv;charset=utf-8", body: std.mem.take(mut e.body) }) }
+    e = Export {}
+}
+fn List.export_csv(mut s: List, lay: Lay, at: ListAt, which: str, columns: Vec<web.Pair>, amount: str, currency: str, mut d: web.Data) {
+    let .Some(kind) = d.kind(lay.kind) else { return }
+    let k = kind.to_owned()
+    let headings: Vec<str> = ["Id"]
+    let e = Export { more: lay.for_file.clone() }
+    for c in columns {
+        if which != "one" && lay.page == "customers" && has_headings(at) && (c.name is "heard" | "latest" | "placed" | "months") {
+            e.own.push(c.name.clone())
+            e.columns.push(c.clone())
+            headings.push(part.csv_cell(c.value))
+            continue
+        }
+        // What a page adds to press, such as the ends of the months for an assignment, is nothing that a record holds.
+        let .Some(f) = named_in(k.fields, c.name) else { continue }
+        if f.holds is .Id | .Secret { continue }
+        e.columns.push(c.clone())
+        match f.holds {
+            .Money => { headings.push(part.csv_cell("${c.value} / $amount")); headings.push(part.csv_cell("${c.value} / $currency")) },
+            .Link | .Any => headings.push(part.csv_cell("${c.value} Id")),
+            _ => headings.push(part.csv_cell(c.value)),
+        }
+    }
+    e.body = "\u{feff}${std.text.join(headings, ",")}\r\n"
+    if which == "one" {
+        if s.one.whole.at(at.open) is .Some(r) { e.add(k, r) }
+    } else if which == "all" && s.count > MOST {
+        let tab = s.tab(at, lay)
+        let tests = all_tests(at, tab)
+        if !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
+        let sort = if !at.sort.is_empty() { at.sort.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { k.label.clone() }
+        e.ask = .Some(scope.Find { kind: lay.kind.clone(), fields: .Some([c.name.clone() for c in e.columns if !e.own.contains(c.name)]), order: .Some([sort]), limit: .Some(MOST), fits: all_of(tests) })
+        s.outgoing = e
+        return
+    } else {
+        for i in s.order { if which == "all" || s.picked.contains(s.rows.key(i)) { e.add(k, s.rows.row(i)) } }
+    }
+    e.done(lay.kind, mut d)
+}
+fn Export.next(mut e: Export, kind: str, mut d: web.Data) {
+    let .Some(ask) = e.ask.clone() else { return }
+    if ask.kind != kind { e = Export {}; return }
+    let rows = match move d.fresh_page(ask, !e.started) {
+        .Waits => { e.started = true; return },
+        .Sorry(why) => { d.tell(why, true); e = Export {}; return },
+        .Here(rows) => rows,
+    }
+    if rows.is_empty() { e.done(kind, mut d); return }
+    let .Some(k) = d.kind(kind) else { return }
+    for r in rows { e.add(k, r) }
+    // A short page can have a successor. Only an empty page ends a find.
+    let after = (try scope.Id.parse(rows[rows.len() - 1].id)).ok()
+    if after.is_none() || after == ask.after { d.tell("The list could not be exported.", true); e = Export {}; return }
+    let next = scope.Find { after, ..ask }
+    let _ = d.fresh_page(next, true)
+    e.ask = .Some(next)
+}
