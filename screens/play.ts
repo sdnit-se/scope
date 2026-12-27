@@ -133,6 +133,24 @@ const finding = async (page: Page, selector: string, name: string) => {
   is(`clearing ${name} gives the old place back`, before > 0 && await list.evaluate((node) => node.isConnected && node.scrollTop) === before)
 }
 
+/** Mail to many: the list, and one that was sent. The company has some after `letters.ts`, and there is nothing to try here before that. */
+const mailings = async () => {
+  const mine = await colleague(browser, { width: 950 }), page = await mine.newPage()
+  page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+  await tells(page, 'mail to many', async () => {
+    await page.goto(`${at}/mailings`); await page.getByRole('grid', { name: 'Mailings' }).waitFor(); await page.waitForTimeout(500)
+    const sent = page.getByRole('link', { name: 'October news' })
+    if (await sent.count()) {
+      await reads(page, 'the list of mailings')
+      await sent.click(); await page.getByText(/^Sent to \d+ on/).waitFor(); await page.getByTitle('The letter').or(page.locator('iframe')).first().waitFor()
+      await reads(page, 'a mailing that went')
+      is('and what became of it stands in one row', new Set(await page.locator('aside section > div > div').evaluateAll((all) => all.slice(0, 4).map((one) => one.getBoundingClientRect().top))).size === 1)
+      await page.keyboard.press('Escape'); await page.waitForURL(/mailings$/); good++
+    }
+  })
+  await mine.close()
+}
+
 const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
@@ -596,6 +614,11 @@ const line = async () => {
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await finds(first); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
     is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await value(page, 'City').waitFor()
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]').filter({ hasText: 'Move to trash' }).first().waitFor(); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    // Whoever writes a command of the screens before these and presses Enter, as they always have, makes nothing by it.
+    const new_ones: string[] = [], hears = (one: { url(): string; postData(): string | null }) => { if (one.url().endsWith('/do') && one.postData()?.includes('"make":true')) new_ones.push(one.postData()!) }
+    page.on('request', hears)
+    for (const words of [`Create person`, 'Shared inbox', `Nobody ${Date.now()}`]) { await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(words); await page.waitForTimeout(400); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); if (await page.$('#offers')) await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers') }
+    is(`Enter alone makes nothing, whatever is written (${new_ones.length})`, new_ones.length === 0); page.off('request', hears)
     // What one had open is first when one comes back, by its name, though this browser keeps only its id.
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
     is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
@@ -1204,6 +1227,7 @@ const light = () => looks(false), dark = () => looks(true)
 // Each on a line of its own, so that two who add one do not meet.
 const named = Object.entries({
   figures,
+  mailings,
   clocks,
   today,
   twice,
