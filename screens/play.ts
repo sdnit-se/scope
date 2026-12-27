@@ -130,7 +130,7 @@ const record = async () => {
     is(`and stands on the day that was picked (${day})`, (await page.locator('article', { hasText: `${line.slice(0, -3)}日本` }).innerText()).includes(day))
   })
   await tells(page, 'the menus', async () => {
-    await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' })
+    await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', (await page.locator('[role=menuitem]').allTextContents()).join() === 'Throw away' && page.url().includes('words=havsbris'))
     await page.keyboard.press('Escape'); await page.waitForTimeout(50)
     const more = page.locator('aside').getByRole('button', { name: 'More' })
