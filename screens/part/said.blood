@@ -6,17 +6,20 @@ fn iso(d: std.time.Date) -> str { std.time.format_date(d) }
 fn weekday(d: std.time.Date) -> i64 { std.i64.rem_floor(std.time.days_from_civil(d) + 3, 7) }
 fn after(d: std.time.Date, days: i64) -> std.time.Date { std.time.add_days(d, days) }
 
-const DAYS_SAID: [(str, i64); 14] = [("mon", 0), ("mån", 0), ("tue", 1), ("tis", 1), ("wed", 2), ("ons", 2), ("thu", 3), ("tor", 3), ("fri", 4), ("fre", 4), ("sat", 5), ("lör", 5), ("sun", 6), ("sön", 6)]
-const MONTHS_SAID: [(str, u64); 14] = [("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4), ("may", 5), ("maj", 5), ("jun", 6), ("jul", 7), ("aug", 8), ("sep", 9), ("oct", 10), ("okt", 10), ("nov", 11), ("dec", 12)]
+const DAYS_SAID: [(str, i64); 14] = [("monday", 0), ("måndag", 0), ("tuesday", 1), ("tisdag", 1), ("wednesday", 2), ("onsdag", 2), ("thursday", 3), ("torsdag", 3), ("friday", 4), ("fredag", 4), ("saturday", 5), ("lördag", 5), ("sunday", 6), ("söndag", 6)]
+const MONTHS_SAID: [(str, u64); 20] = [("january", 1), ("januari", 1), ("february", 2), ("februari", 2), ("march", 3), ("mars", 3), ("april", 4), ("may", 5), ("maj", 5), ("june", 6), ("juni", 6), ("july", 7), ("juli", 7), ("august", 8), ("augusti", 8), ("september", 9), ("october", 10), ("oktober", 10), ("november", 11), ("december", 12)]
 
 fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
-    for one in among { if word.starts_with(one.0) { return .Some(one.1) } }
+    let n = 0u64
+    for _ in word.chars() { n += 1 }
+    if n < 3 { return .None }
+    for one in among { if one.0.starts_with(word) { return .Some(one.1) } }
     .None
 }
 
 /// `2027-01-08`, `8 jan`, `8 jan 2027`, `8/1`, `fri`, `fri 8`, `8`, `today`, `tomorrow`, `+3`, `+2w` and `+1m`. A weekday and a number alone are the next one there is, and a day without a year is
-/// the one that is nearest.
-pub fn day_said(text: str, today: std.time.Date) -> Option<std.time.Date> {
+/// the one that is nearest, or with `ahead` the next one.
+pub fn day_said(text: str, today: std.time.Date, ahead: bool = false) -> Option<std.time.Date> {
     let low = text.trim().lower()
     if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
     match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
@@ -46,7 +49,7 @@ pub fn day_said(text: str, today: std.time.Date) -> Option<std.time.Date> {
     if numbers.len() > more { return dated((if numbers[more] < 100 { 2_000 + numbers[more] } else { numbers[more] }).to_i64(), m, day) }
     let nearest: Option<std.time.Date> = .None
     for year in [today.year.to_i64() - 1, today.year.to_i64(), today.year.to_i64() + 1] {
-        if dated(year, m, day) is .Some(one) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
+        if dated(year, m, day) is .Some(one) && !(ahead && apart_from(one, today) < 0) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
     }
     nearest
 }
@@ -54,6 +57,7 @@ fn dated(year: i64, month: u64, day: u64) -> Option<std.time.Date> {
     if month == 0 || month > 12 || year < 1_900 || year > 2_200 { return .None }
     (try std.time.parse_date("$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day")).ok()
 }
+fn apart_from(a: std.time.Date, b: std.time.Date) -> i64 { std.time.days_from_civil(a) - std.time.days_from_civil(b) }
 fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_from_civil(a) - std.time.days_from_civil(b); if days < 0 { 0 - days } else { days } }
 
 /// `8`, `8.30`, `08:30` and `830`, as minutes from midnight.
