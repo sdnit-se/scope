@@ -72,10 +72,10 @@ fn key_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
         if web.moment(text_in(r, "used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"It has never been used.") }
     }
     if over { return }
-    part_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, text_in(r, "role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
-    part_of(mut v, t"End it") { v =>
+    section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, text_in(r, "role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
+    section_of(mut v, t"End it") { v =>
         v.el("p", part.PROSE, []) { v => v.say(t"The program that has it is shut out at once.") }
-        part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"End the key", t"$name opens nothing from then on, and nobody can bring it back. The program needs a new key.", runs(.KeyEnd { key: r.id.clone() })) }
+        part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"End the key", t"$name opens nothing from then on, and nobody can bring it back. The program needs a new key.", runs(.KeyEnd { key: r.id.clone() }), yes: .Some(t"End it for good")) }
     }
 }
 
@@ -98,9 +98,9 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
             return
         }
         v.el("p", part.PROSE, []) { v => v.say(t"For a program of the company's own. What it does stands in the history under its name.") }
-        v.el("div", ASKS, []) { v => part.field(mut v, t"What it is for", name.now, name.set(web.TYPED), first: true) }
-        part_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, role.now, role.set(web.TYPED)) } }
-        part_of(mut v, t"Lasts") { v => part.either(mut v, t"Lasts", [part.Item { words: one.1.clone(), act: lasts.set(one.0), on: lasts.now == one.0 } for one in [(30i64, t"30 days"), (90i64, t"90 days"), (365i64, t"A year"), (0i64, t"Always")]]) }
+        v.el("div", ASKED, []) { v => part.field(mut v, t"What it is for", name.now, name.set(web.TYPED), first: true) }
+        section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, role.now, role.set(web.TYPED)) } }
+        section_of(mut v, t"Lasts") { v => part.either(mut v, t"Lasts", [part.Item { words: one.1.clone(), act: lasts.set(one.0), on: lasts.now == one.0 } for one in [(30i64, t"30 days"), (90i64, t"90 days"), (365i64, t"A year"), (0i64, t"Always")]]) }
         let ends = if lasts.now == 0 { "" } else { std.time.format_rfc3339(std.time.Timestamp { ns: (v.tongue.now + lasts.now * 86_400_000) * 1_000_000 }) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
@@ -115,8 +115,8 @@ fn agents(mut v: web.View, shuts: str) {
         v.el("p", part.PROSE, []) { v => v.say(t"An agent such as Claude or ChatGPT needs no key. Give it this address, and it asks you to let it in. It then does what you may do, or only looks, and history says that it was the agent.") }
         let at = "${v.home}/mcp"
         v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
-        part_of(mut v, t"For a program that is set up by a file") { v => to_copy(mut v, t"Copy it", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
-        part_of(mut v, t"For a program that calls Scope itself") { v =>
+        section_of(mut v, t"For a program that is set up by a file") { v => to_copy(mut v, t"Copy it", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
+        section_of(mut v, t"For a program that calls Scope itself") { v =>
             v.el("p", part.PROSE, []) { v => v.say(t"It sends its key to /do. All that can be done, with its types, is a file.") }
             part.bar(mut v) { v => v.el("a", part.BUTTON, [.Is("edged"), .To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.text("scope.ts") } }
         }
@@ -128,11 +128,11 @@ fn agents(mut v: web.View, shuts: str) {
 fn mailbox_open(mut v: web.View, r: web.Record, name: str) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "mailbox", "name", r) }
     let to = text_in(r, "forwards_to")
-    part_of(mut v, t"Forwarding") { v =>
+    section_of(mut v, t"Forwarding") { v =>
         v.el("p", part.PROSE, []) { v => v.say(t"Have all mail to $name forwarded to this address, where the mail of the company is set up. Then it comes to Today, for everybody who answers there.") }
         to_copy(mut v, t"Copy the address", to)
     }
-    if v.kind("mailbox") is .Some(k) && k.may.contains("trash") { part_of(mut v, t"Take it away") { v =>
+    if v.kind("mailbox") is .Some(k) && k.may.contains("trash") { section_of(mut v, t"Take it away") { v =>
         v.el("p", part.PROSE, []) { v => v.say(t"Mail to $name does not come here any more. The conversations that are here stay.") }
         part.bar(mut v) { v => part.button(mut v, t"Take the mailbox away", web.does(part.Do.Trash { kind: "mailbox", ids: [r.id.clone()] }).and(web.go("/mailboxes")), sign: .Trash, wrong: true) }
     } }
@@ -148,7 +148,7 @@ fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
             return
         }
         let address = v.own("address", "")
-        v.el("div", ASKS, []) { v => part.field(mut v, t"Address that customers write to", address.now, address.set(web.TYPED), first: true) }
+        v.el("div", ASKED, []) { v => part.field(mut v, t"Address that customers write to", address.now, address.set(web.TYPED), first: true) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Make it", web.chance(runs(.Mailbox { address: address.now.clone(), domain: domain.clone(), chance: web.TYPED })).and(address.set("")).and(web.go("/mailboxes")), kind: .Main, off: !address.now.contains("@"))

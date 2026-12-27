@@ -67,6 +67,11 @@ const NARROW = {
 const VIEWS: View[] = ['active', 'snoozed', 'dismissed'];
 const categories = () => ({
   thread: { label: t`Shared inbox`, Icon: IconMail, open: t`Open conversation` },
+  reply: {
+    label: t`Replies that did not leave`,
+    Icon: IconAlertTriangle,
+    open: t`Open conversation`,
+  },
   submission: { label: t`Forms`, Icon: IconForms, open: t`Open form` },
   task: { label: t`Tasks`, Icon: IconCheckbox, open: t`Open task` },
   deal: { label: t`Deals`, Icon: IconTargetArrow, open: t`Open deal` },
@@ -86,6 +91,7 @@ const categories = () => ({
 type Category = keyof ReturnType<typeof categories>;
 const CATEGORIES: Category[] = [
   'thread',
+  'reply',
   'submission',
   'task',
   'deal',
@@ -211,6 +217,7 @@ const RecordDetail = ({ item, change }: RecordDetailProps) => {
           </>
         )}
       </dl>
+      {item.text && <p>{item.text}</p>}
       {item.kind === 'click' && (
         <p>{t`It leaves the inbox by itself when you have written to them, or noted a call or a meeting.`}</p>
       )}

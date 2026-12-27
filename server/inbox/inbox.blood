@@ -25,7 +25,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
 
     b.reads("inbox", std.text.join([
         "What waits for you: website forms, tasks, conversations assigned to you, deals that should have closed, applications,",
-        "somebody who clicked in a mail that you wrote, mail that is not sorted any more, and what you left to be done",
+        "somebody who clicked in a mail that you wrote, answers of yours that did not leave, mail that is not sorted any more, and what you left to be done",
         "and could not be. What is late comes first, then what is due soonest.",
     ], " "), waiting)?
     b.writes("inbox.mark", std.text.join([
@@ -68,6 +68,8 @@ pub struct Item {
     pub read: bool,
     pub until: Option<str>,
     pub dismissed: bool,
+    /// What an answer said that did not leave, so that it can be sent now. Then `about` says why it did not.
+    @std.Json(omit_empty) pub text: Option<str> = .None,
 }
 
 priv fn item(kind: str, id: str, title: Option<str>) -> Item fails { scope.Refusal } {
@@ -261,6 +263,7 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
         items.push(Item { about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
     }
     items.append_move(conversations(mut a)?)
+    items.append_move(kept_back(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
     items.append_move(clicks(mut a)?)
@@ -344,6 +347,31 @@ priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails {
         })
     }
     out
+}
+
+@derive(std.Json, scope.Row)
+priv struct KeptRow { id: str, subject: Option<str>, held: str, body: str, at: str }
+
+/// An answer of mine that did not leave after all, until one that was written after it has. I have pressed, and would think that it has gone. It may be one
+/// thing more to a customer who has an answer already, so how it stands with the conversation says nothing of it. One that I have stopped myself is no news.
+priv fn kept_back(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let (reply, thread) = (a.sees("reply", "body held"), a.sees("thread", "subject"))
+    let .Some(kind) = thread else { return [] }
+    if reply.is_none() { return [] }
+    a.rests_on("letter message")
+    let since = sql"(${scope.acts_until(scope.moment_after(a.now, "-14 days"))} + 1) * ${scope.ROOM}"
+    let rows: Vec<KeptRow> = scope.known_unseen(MINE, sql"""
+        SELECT k.uid AS id, t.subject, l.held, v.body, c.at
+        FROM reply_all v CROSS JOIN record k CROSS JOIN act c CROSS JOIN letter_all l CROSS JOIN thread_now n CROSS JOIN ${kind.rows()}
+        WHERE v.id >= $since AND k.id = v.id AND c.id = k.made AND c.by = ${scope.it(a.by.member)} AND l.id = v.letter
+          AND l.held IS NOT NULL AND l.held <> ${scope.letters.THROWN} AND t.id = v.thread AND ${kind.guard()}
+          AND NOT v.trashed AND (NOT t.trashed OR l.held = ${scope.mailbox.THROWN_WITH_IT}) AND n.id = v.thread AND coalesce(n.ours, '') < c.at
+        ORDER BY v.id DESC LIMIT 500
+        """)?
+    [Item {
+        about: one.held.clone(), state: a.worded("reply", "state", .Some("held")), at: .Some(one.at.clone()), late: true, facts: one.held.clone(),
+        text: .Some(one.body.clone()), ..item("reply", one.id, one.subject)?
+    } for one in rows]
 }
 
 // ── Forms ──

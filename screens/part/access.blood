@@ -13,7 +13,11 @@ pub enum Access {
 }
 /// What a role may do with a kind of record, or `do` for an operation. `id` is its line, when it has one.
 @derive(std.Json)
-pub struct Right { pub id: str = "", pub kind: str, pub may: std.json.Value, pub was: Vec<str> = [], pub opens: std.json.Value = .Null }
+pub struct Right {
+    pub id: str = "", pub kind: str, pub may: std.json.Value, pub was: Vec<str> = [], pub opens: std.json.Value = .Null,
+    /// What it may besides that is not among these, such as having something done for everybody, and keeps.
+    pub also: Vec<str> = [],
+}
 
 pub fn does_access(said: Access, mut d: web.Data) {
     match said {
@@ -26,10 +30,10 @@ pub fn does_access(said: Access, mut d: web.Data) {
         .Invite { emails, role } => {
             let writes = [web.make("invitation", d.fresh(), [web.put("email", one), web.put("role", role)]) for one in addresses(emails)]
             let n = writes.len()
-            if n > 0 { d.change(writes, if n == 1 { t"The invitation is on its way." } else { t"$n invitations are on their way." }) }
+            if n > 0 { d.change(writes, if n == 1 { t"The invitation is on its way." } else { t"$n invitations are on their way." }); d.stays() }
         },
         // The server writes a new letter, and it lasts for another thirty days.
-        .Again(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("invitation", it, [web.put<Option<str>>("ends_at", .None)])], t"The invitation is on its way again.") } },
+        .Again(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("invitation", it, [web.put<Option<str>>("ends_at", .None)])], t"The invitation is on its way again."); d.stays() } },
         .Withdraw(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("invitation", it)], t"The invitation is withdrawn.") } },
         .Leave { member, to } => {
             let (who, next) = (scope.Id.parse(member) catch { std.Malformed { .. } => return }, (try std.json.decode<scope.Id>(std.json.encode(to))).ok() ?? return)
@@ -43,6 +47,7 @@ pub fn does_access(said: Access, mut d: web.Data) {
                 let (now, puts): (Vec<str>, Vec<web.Put>) = ((try std.json.decode<Vec<str>>(std.json.encode(one.may))).ok() ?? [], [])
                 // Nobody changes what they cannot see, so seeing comes and goes with the rest.
                 if !now.is_empty() && !now.contains("see") && now.any({ it => it != "do" }) { if one.was.contains("see") { now.retain({ it => it == "do" }) } else { now.push("see") } }
+                for it in one.also { if !now.contains(it) { now.push(it.clone()) } }
                 puts.push(web.put("may", now))
                 if !(one.opens is .Null) { puts.push(web.put_shown("opens", one.opens, one.opens)) }
                 if (try scope.Id.parse(one.id)).ok() is .Some(id) { writes.push(web.set("rights", id, puts)) } else { puts.push(web.put("role", role)); puts.push(web.put("kind", one.kind)); writes.push(web.make("rights", d.fresh(), puts)) }
