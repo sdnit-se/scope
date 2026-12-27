@@ -20,7 +20,7 @@ case ${1:-} in
   "") # Side by side, and all that does not hold is said, not only what is first.
     bun run packages; said=$(mktemp) bad=0
     ( others ) > "$said" 2>&1 & rest=$!
-    trap 'pkill -P $rest; kill $rest; rm -f "$said"; exit 1' INT TERM
+    trap 'pkill -P $rest || true; kill $rest 2> /dev/null || true; rm -f "$said"; exit 1' INT TERM
     bun run test || bad=1; wait $rest || bad=1
     cat "$said"; rm -f "$said"; exit $bad ;;
   *) echo "It is: front/check.sh [types | tests N/M | others]" >&2; exit 1 ;;
