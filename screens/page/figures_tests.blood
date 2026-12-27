@@ -1,0 +1,37 @@
+namespace page
+
+fn dashboard(may: Vec<str>, filter: str = "null") -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds: Vec<scope.Kind> = [
+        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: may.clone(), fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
+        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("stage", "Stage", .Choice)] },
+    ]
+    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Today","blocks":[{"type":"chart","title":"Pipeline","looks":"lines","ask":{"kind":"deal","by":"stage","where":FILTER}},{"type":"text","title":"Target","body":"More than ten"}]},{"title":"Later","blocks":[]}]}}]"#.replace("FILTER", filter)
+    web.trial(site, "/figures", [("dashboard", page)], kinds: std.json.encode(kinds), says: [("total", r#"{"groups":[{"key":"Won","count":20},{"key":"Lost","count":2}],"rests":["deal"]}"#)])
+}
+
+test "a read-only dashboard asks as the reader and opens just what a bar counts" {
+    let p = dashboard(["see"])
+    assert p.shows("Sales") && p.shows("Pipeline") && p.shows("More than ten")
+    assert !p.shows("Add block") && !p.shows("New dashboard")
+    p.press("Won 20")
+    assert p.address().starts_with("/deal?view=all&only=") && p.address().contains("stage") && p.address().contains("Won")
+}
+test "a hidden field in a nested test sends no question" {
+    let p = dashboard(["see"], r#"{"none":[{"field":"secret","empty":true}]}"#)
+    assert !p.sent.any({ sent => sent.contains("\"total\"") })
+    assert p.shows("This chart is not available.")
+}
+test "moving and widening on a dashboard go through change with the old layout" {
+    let p = dashboard(["see", "change"])
+    p.drops("Move Target", r#"{"zone":"tab-0","before":"block-0-0"}"#)
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"from\":{\"layout\"") && sent.contains("\"id\":\"block-0-1\"") })
+    p.widens("Width of Pipeline", 9)
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"columns\":9") })
+    p.press("Later")
+    assert p.shows("No blocks on this tab")
+    p.press("Today")
+    assert p.shows("Pipeline")
+}
