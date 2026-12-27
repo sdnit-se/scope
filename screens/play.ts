@@ -77,7 +77,7 @@ const aside_of = (page: Page) => page.locator('header').click({ position: { x: 3
 const middle = async (page: Page, on: string) => { const box = (await page.locator(on).first().boundingBox())!; return { left: box.x, x: box.x + box.width / 2, y: box.y + box.height / 2 } }
 
 /** A field of the company that is open: what stands there, and the same with something else written in it. */
-const value = (page: Page, name: string) => page.locator('aside').getByRole('button', { name: new RegExp(`^${name}(:|$)`) })
+const value = (page: Page, name: string) => page.locator('aside, .head-of').getByRole('button', { name: new RegExp(`^${name}(:|$)`) })
 const holds = async (page: Page, name: string) => (await value(page, name).getAttribute('aria-label'))!.replace(`${name}: `, '')
 const written = async (page: Page, name: string, text: string) => { await value(page, name).click(); await page.getByRole('textbox', { name, exact: true }).fill(text) }
 
@@ -102,6 +102,7 @@ const clocks = async () => {
     await tells(page, `a time in ${zone}`, async () => {
       await does('change', { changes: [{ kind: 'task', id, make: true, set: { title: `Clock ${zone}` } }] })
       await page.goto(`${at}/task/${id}?view=all`)
+      await page.locator('aside').getByRole('link', { name: 'Details' }).click()
       const due = value(page, 'Due date'), year = new Date().getUTCFullYear() + 1
       for (const [day, moment] of [[`${year}-04-08`, '07:00'], [`${year}-11-08`, '08:00'], [`${year}-01-18`, '08:00']]) {
         await due.click(); await page.getByRole('textbox', { name: /^A day/ }).fill(day!); await page.keyboard.press('Enter')
