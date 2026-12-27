@@ -68,7 +68,7 @@ pub enum OpenSaid {
     /// Files that a hand has picked or dropped, and one that goes.
     Files { picked: str }, Picture { picked: str }, Throw { file: scope.Id },
     /// Nothing of it can be erased while it is held, and what is erased never comes back.
-    Hold { why: str }, LetGo { hold: scope.Id }, Confirm, Erase, EraseNote { note: scope.Id }, Seal { text: str, day: str }, Keep { why: str, day: str },
+    Hold { why: str }, LetGo { hold: scope.Id }, Confirm, Erase, EraseNote { note: scope.Id }, Seal { text: str, day: str }, Keep { why: str, day: str }, IsNew { name: str, email: str },
     /// Asked for first, and done at once when it is about this record alone. `sure` is said when it is about more.
     TakeBack { calls: Vec<scope.Id>, sure: bool }, Restore, Older,
 }
@@ -157,8 +157,19 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         // It is held for the reason, and looked at again that day, which stands in Today then.
         .Keep { why, day } => {
             let writes: Vec<web.Write> = [web.make("hold", d.fresh(), [web.put("held", id), web.put("why", why.trim())]).beside("held", id)]
-            if !day.is_empty() { writes.push(web.set("application", id, [web.put("review", "${day}T09:00")])) }
+            if !day.is_empty() {
+                let puts: Vec<web.Put> = [web.put("review", "${day}T09:00")]
+                // The day stands in Today for its owner, so one that is nobody's becomes theirs who keeps it.
+                if s.whole.at(open) is .Some(r) && r.field("owner") == "null" && d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
+                writes.push(web.set("application", id, puts))
+            }
             d.change(writes, t"It is kept.")
+        },
+        // Somebody from the website whom nobody knew, with the address that they gave.
+        .IsNew { name, email } => {
+            let (who, puts) = (d.fresh(), web.named("person", "name", name))
+            puts.push(web.put("email", email))
+            d.change([web.make("person", who, puts), web.set("application", id, [web.put_link("person", web.Link { id: who, name: .Some(name.clone()) })])], t"${name.trim()} is there now.")
         },
         .LetGo(hold) => d.change([web.trash("hold", hold)], t"It is not held any more."),
         .Confirm => d.does("case.confirm", This { application: id }, t"It is confirmed."),
@@ -281,7 +292,8 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
         v.el("div", NAMES, []) { v =>
             v.el("h1", web.PLAIN, [.Name("record"), .Attr("tabindex", "-1")]) { v =>
                 // An application is called by who has applied, whatever the website wrote there.
-                if k.name == "application" { v.el("span", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
+                // One that somebody has made by hand without a person has a name that is written there.
+                if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("span", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
             if w.alone { under(mut v, w, k, r) }
         }
@@ -313,6 +325,12 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
+                // The address that they gave, and why nobody was chosen by it.
+                if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNDER, [.Key("unknown")]) { v =>
+                    v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }
+                    v.el("span", part.QUIET, []) { v => v.text(it.why) }
+                    if it.is_new && k.may.contains("change") && part.may(v, "person make") { part.button(mut v, t"Make them a person", one(.IsNew { name: part.applicant_name(r), email: it.email.clone() }), sign: .New) }
+                } }
     }
 }
 
