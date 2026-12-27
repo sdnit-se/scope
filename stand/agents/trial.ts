@@ -142,18 +142,19 @@ const SAYS = "You work for Alma Admin in her company's CRM, Scope, through the t
 const mcp = `${tmpdir()}/scope-trial-${process.pid}.json`
 writeFileSync(mcp, JSON.stringify({ mcpServers: { scope: { type: "http", url: `${server}/mcp`, headers: { Authorization: `Bearer ${agent}` } } } }))
 
-type Round = { task: string; sort: string; in: string; turn: number; right: boolean; why?: string; turns: number; dollars: number; tokens: number; seconds: number; asked: string; said: string }
+type Round = { task: string; sort: string; in: string; turn: number; right: boolean; why?: string; turns: number; dollars: number; tokens: number; seconds: number; asked: string; said: string; calls?: object[] }
 async function round(task: Task, turn: number): Promise<Round> {
   const mark = `T${randomBytes(3).toString("hex")}`, base = { task: task.name, sort: task.sort, in: task.in, turn }
   let begun: Begun
   try { begun = await task.begin(mark, turn) } catch (e) { return { ...base, right: false, why: `It could not be begun: ${(e as Error).message}`, turns: 0, dollars: 0, tokens: 0, seconds: 0, asked: "", said: "" } }
-  const it = Bun.spawn(["claude", "-p", begun.ask, "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp, "--setting-sources", "", "--allowedTools", "mcp__scope__scope_types,mcp__scope__scope_do", "--system-prompt", SAYS], { cwd: tmpdir(), stdout: "pipe", stderr: "pipe", timeout: 300_000 })
+  const it = Bun.spawn(["claude", "-p", begun.ask, "--model", model, "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp, "--setting-sources", "", "--allowedTools", "mcp__scope__scope_types,mcp__scope__scope_do", "--system-prompt", SAYS], { cwd: tmpdir(), stdout: "pipe", stderr: "pipe", timeout: 300_000 })
   const out = await new Response(it.stdout).text(); await it.exited
-  let got: any = {}
-  try { got = JSON.parse(out) } catch { got = { result: "", is_error: true, why: out.slice(0, 300) } }
+  // Every line is something that happened, and the last one says how it ended. Of a round that fails, what was called and what came back is kept.
+  const lines: any[] = out.split("\n").flatMap((line) => { try { return [JSON.parse(line)] } catch { return [] } }), got = lines.findLast((one) => one.type === "result") ?? { result: "", is_error: true, why: out.slice(0, 300) }
+  const calls = lines.flatMap((one) => (Array.isArray(one.message?.content) ? one.message.content : []).flatMap((part: any) => part.type === "tool_use" ? [{ asks: part.input }] : part.type === "tool_result" ? [{ got: JSON.stringify(part.content).slice(0, 1_500) }] : []))
   const said = `${got.result ?? ""}`, used = got.usage ?? {}
   const right = await begun.right(said).catch(() => false)
-  return { ...base, right, ...(got.is_error && { why: `${got.terminal_reason ?? got.why ?? "the agent ended with an error"}` }), turns: got.num_turns ?? 0, dollars: got.total_cost_usd ?? 0, tokens: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.output_tokens ?? 0), seconds: Math.round((got.duration_ms ?? 0) / 1000), asked: begun.ask, said: said.slice(0, 600) }
+  return { ...base, right, ...(got.is_error && { why: `${got.terminal_reason ?? got.why ?? "the agent ended with an error"}` }), turns: got.num_turns ?? 0, dollars: got.total_cost_usd ?? 0, tokens: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0) + (used.output_tokens ?? 0), seconds: Math.round((got.duration_ms ?? 0) / 1000), asked: begun.ask, said: said.slice(0, 600), ...(!right && { calls }) }
 }
 
 const tasks = TASKS.filter((task) => !only.length || only.some((word) => task.name.includes(word) || task.sort === word))
