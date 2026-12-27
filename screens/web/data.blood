@@ -261,6 +261,15 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
+/// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
+pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
+    let ask = step(name, input)
+    uses(mut d.known, ask, d.turn)
+    let now = answered(d.known, ask)
+    if now == seen { return false }
+    seen = now
+    true
+}
 /// Another number when there is another answer, for what is worked out from it. 0 is none.
 fn answered(known: Map<str, Known>, ask: str) -> u64 { if known.get_view(ask) is .Some(k) { k.version } else { 0 } }
 
@@ -398,8 +407,14 @@ pub fn Data.fate(d: Data, call: str) -> Fate {
     for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
     .Done
 }
-/// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
-pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Asks whether a call was done whose answer nobody here has heard, as when the tab was closed meanwhile. These are the steps that it had. It is not done by this if it was not, and never will
+/// be: `d.fate(call)` says `.Done`, or `.No` with the code `late`.
+pub fn Data.asks_whether(mut d: Data, call: str, steps: Vec<scope.Step>) {
+    if d.flights.any({ f => f.id == call }) || d.fates.any({ one => one.call == call }) { return }
+    let id = scope.Id.parse(call) catch { std.Malformed { .. } => return }
+    // What counted until a moment that is over is only the question whether it was done.
+    d.flights.push(Flight { own: true, ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until: .Some("2000-01-01T00:00:00Z") }, call, d.turn, "") })
+}
 /// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
 pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
     let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
