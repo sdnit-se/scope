@@ -84,6 +84,7 @@ pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
 @derive(std.Json)
 pub struct Data {
+    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     @std.Json(omit_empty) reviewed: Option<Review> = .None,
@@ -106,6 +107,8 @@ pub struct Data {
     pub wrong: Vec<Wrong> = [],
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
+    /// Whether they have come. There may be none for somebody who has no role yet.
+    pub knows: bool = false,
     pub turn: u64 = 0, pub now: i64 = 0, pub ahead: i64 = 0,
     /// When something was refused, so that what showed it goes back.
     pub refused: u64 = 0,
@@ -196,6 +199,21 @@ fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
 @inline(never)
 fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
 
+/// A download needs a fresh answer, even to a question that has just been answered for the list.
+/// When a previous question is still away, mark it old so that its return starts the new one.
+pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<Record>> {
+    let key = step("find", ask)
+    uses(mut d.known, key, d.turn)
+    if start {
+        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        return .Waits
+    }
+    let .Some(k) = d.known.get_view(key) else { return .Waits }
+    if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
+    if k.flies || k.old || k.version == 0 { return .Waits }
+    let rows = std.json.decode<Rows<Record>>(k.text) catch { bad => return .Sorry(bad.format()) }
+    .Here(rows.rows)
+}
 /// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
 pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) { looked(mut d.known, step(name, input), d.turn) }
 fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool, Option<T>) {
@@ -245,10 +263,21 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
 /// A list that groups or sorts by this answer has to do so again when the answer changes.
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
+/// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
+pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
+    let ask = step(name, input)
+    uses(mut d.known, ask, d.turn)
+    let now = answered(d.known, ask)
+    if now == seen { return false }
+    seen = now
+    true
+}
 /// Another number when there is another answer, for what is worked out from it. 0 is none.
 fn answered(known: Map<str, Known>, ask: str) -> u64 { if known.get_view(ask) is .Some(k) { k.version } else { 0 } }
 
 pub fn Data.kind(d: Data, name: str) -> Option<view scope.Kind> { kind_of(d.kinds, name) }
+/// Whether it is known that whoever sits here may see nothing of this kind. Until the kinds have come nothing is, and a page that is about no kind never is.
+pub fn Data.bars(d: Data, kind: str) -> bool { !kind.is_empty() && d.knows && d.kind(kind).is_none() }
 fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
     for i in 0..kinds.len() { if kinds[i].name == name { return kinds.get_view(i) } }
     .None
@@ -372,8 +401,14 @@ pub fn Data.fate(d: Data, call: str) -> Fate {
     for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
     .Done
 }
-/// Whether this call of a page's own is known to have done what it was to do, which is asked by whoever finds what was sent with it.
-pub fn Data.arrived(d: Data, call: str) -> bool { d.fates.any({ one => one.call == call && one.refusal.is_empty() }) }
+/// Asks whether a call was done whose answer nobody here has heard, as when the tab was closed meanwhile. These are the steps that it had. It is not done by this if it was not, and never will
+/// be: `d.fate(call)` says `.Done`, or `.No` with the code `late`.
+pub fn Data.asks_whether(mut d: Data, call: str, steps: Vec<scope.Step>) {
+    if d.flights.any({ f => f.id == call }) || d.fates.any({ one => one.call == call }) { return }
+    let id = scope.Id.parse(call) catch { std.Malformed { .. } => return }
+    // What counted until a moment that is over is only the question whether it was done.
+    d.flights.push(Flight { own: true, ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until: .Some("2000-01-01T00:00:00Z") }, call, d.turn, "") })
+}
 /// Has the browser bring a picture that was picked, of those that `.Files` gives, or cut one anew. `d.fate` says how it goes, and `d.brought` what it is then: its hash, and where it was cut.
 pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
     let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
@@ -572,6 +607,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
@@ -586,6 +622,7 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    out.append_move(std.mem.take(mut d.local_files))
     d.reviewed = .None
     if d.signed_out {
         if !d.hidden && d.now >= d.again {

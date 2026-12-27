@@ -17,23 +17,24 @@ fn side_entries() -> str {
 }
 fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null") -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${field("name", "Name", "text")}]}]"
+    let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard", "view"]], "")
+    let kinds = "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${field("name", "Name", "text")}]}]"
     web.trial(site, address, [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"), ("deal", "[]"), ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }), ("view", side_views()), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]")], kinds: kinds, begins: web.Begins { wide })
 }
 
 test "the places stand in one's own order, which the server has, and what is never used is hidden until it is wanted" {
     let p = with_side("/people", 1_440, "", "\"see\"", "[\"deal\",\"-mailings\"]")
-    assert in_order(p, ["Deals", "Today", "Customers", "People"]) && !p.shows("Mailings")
+    assert in_order(p, ["Deals", "Today", "Companies", "People"]) && !p.shows("Mailings")
     p.drops("People", "{\"zone\":\"all\",\"before\":\"today\"}")
-    assert in_order(p, ["Deals", "People", "Today", "Customers"]) && last_sent(p).contains("\"do\":\"profile.change\",\"with\":{\"places\":[\"deal\",\"people\",\"today\",\"customers\"") && last_sent(p).contains("\"-mailings\"]")
+    assert in_order(p, ["Deals", "People", "Today", "Companies"]) && last_sent(p).contains("\"do\":\"profile.change\",\"with\":{\"places\":[\"deal\",\"people\",\"today\",\"customers\"") && last_sent(p).contains("\"-mailings\"]")
     p.settles()
-    p.menu("Customers")
-    p.press("Hide Customers")
-    assert !p.shows("Customers")
+    p.menu("Companies")
+    p.press("Hide Companies")
+    assert !p.shows("Companies")
     p.settles()
     p.menu("Deals")
     p.press("Show all places")
-    assert p.shows("Customers") && p.shows("Mailings")
+    assert p.shows("Companies") && p.shows("Mailings")
 }
 
 test "what somebody keeps leads to where it is, and what is everybody's stands below, but for what is a place already" {
@@ -78,6 +79,7 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
 test "what one is at is chosen once: the list that is kept, and of the place only its sign" {
     let p = with_side("/deal?view=$VIEW")
     let now = [i for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "aria-current") ?? "") == "page" && p.app.drawn.nodes[i].tag == "a"]
+    std.test.assert_msg(now.len() == 1, std.text.join([p.reads_in(i.to_u32()) for i in now], " | "))
     assert now.len() == 1 && p.reads_in(now[0].to_u32()).contains("Won lately")
 }
 

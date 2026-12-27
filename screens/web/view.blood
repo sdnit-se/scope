@@ -121,11 +121,11 @@ fn Slot.read(name: str, value: str) -> Slot {
     Slot { kept: name.clone(), value: value.clone() }
 }
 
-pub fn View.sending(v: View, draft: Own<str>) -> bool {
+pub fn View.sending<T>(v: View, draft: Own<T>) -> bool {
     v.slots.get_view(draft.slot) is .Some(s) && (s.elsewhere.is_some() || s.sent.any({ sent => sent.checked.is_some() }))
 }
 
-pub fn View.elsewhere(v: View, draft: Own<str>) -> Option<InTransit> {
+pub fn View.elsewhere<T>(v: View, draft: Own<T>) -> Option<InTransit> {
     let .Some(s) = v.slots.get_view(draft.slot) else { return .None }
     s.elsewhere.clone()
 }
@@ -136,10 +136,23 @@ pub fn Slot.all(s: Slot) -> str {
     if s.sent.is_empty() { return s.value.clone() }
     let last = s.sent[s.sent.len() - 1]
     if last.along { return if s.value == last.empty { last.value.clone() } else { s.value.clone() } }
+    if last.value.starts_with("{") {
+        // A draft sent as a note may have another answer started in its
+        // place. Keep both texts, using the envelope of the new one.
+        if s.value == last.empty && s.sent.len() == 1 { return last.value.clone() }
+        let texts = [(std.json.decode<NoteText>(one.value) ?? NoteText {}).text.clone() for one in s.sent]
+        let current = std.json.decode<NoteText>(s.value) ?? NoteText {}
+        texts.push(current.text.clone())
+        let text = std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n")
+        return merged(std.json.encode(NoteText { text }), if s.value == last.empty { last.value } else { s.value })
+    }
     let texts = [std.json.decode<str>(one.value) ?? "" for one in s.sent]
     texts.push(std.json.decode<str>(s.value) ?? "")
     std.json.encode(std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n"))
 }
+
+@derive(std.Json)
+struct NoteText { text: str = "" }
 
 /// How far something has been scrolled and how high it is.
 @derive(std.Json)
@@ -154,7 +167,7 @@ pub struct View {
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
-    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// See `Data.may_send`.
     pub mail_open: bool = false,
@@ -204,6 +217,8 @@ pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 6
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
 pub fn View.may_send(v: View) -> bool { v.mail_open }
 pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
+/// See `Data.bars`.
+pub fn View.bars(v: View, kind: str) -> bool { !kind.is_empty() && v.knows && v.kind(kind).is_none() }
 /// Why a value of a record was not taken, if one was not.
 pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
     for i in 0..v.wrong.len() { if v.wrong[i].id == id && v.wrong[i].field == field { return v.wrong.get_view(i) } }
@@ -327,9 +342,11 @@ pub fn View.goes_out(mut v: View, around: (u32, u64)) {
 
 /// The page goes here, after all else that stands in the same element.
 pub fn View.here(mut v: View) { v.hole = v.at }
-pub fn View.into_hole(mut v: View) {
-    if v.hole != NONE { v.at = v.hole }
+fn View.into_hole(mut v: View) -> bool {
+    if v.hole == NONE { return false }
+    v.at = v.hole
     v.counts.push((0, 0))
+    true
 }
 
 /// What lies over the page goes here, after all else that stands in the same element.
@@ -537,6 +554,13 @@ priv fn View.storage(v: View, name: str) -> str {
     if name == "look" || name.ends_with(".columns") || name == "lately" || name.starts_with("lately ") { return name.clone() }
     let .Some(me) = v.me.member else { return "" }
     "$name $me"
+}
+
+/// Check before reading the slot, since reading marks it drawn this turn.
+pub fn View.returning(v: View, name: str) -> bool {
+    let slot = mixed(7, v.storage(name))
+    let .Some(was) = v.slots.get_view(slot) else { return true }
+    was.turn == 0 || was.turn + 1 < v.turn
 }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
