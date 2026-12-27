@@ -1,0 +1,90 @@
+/// Days, weeks and months in a list, and the calendar. It is Sunday 27 December 2026 in Stockholm.
+namespace page
+
+fn closes(id: str, name: str, day: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"closes\":$day,\"amount\":null}" }
+fn work(address: str, views: str = "[]") -> web.Trial {
+    let deal: Vec<str> = [field("name", "Name", "text"), field("closes", "Closes", "date"), field("amount", "Amount", "money")]
+    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time")]
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
+    let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
+    // The second is half past midnight in Stockholm, and still the day before in Greenwich.
+    let tasks = "[{\"id\":\"$A\",\"title\":\"Call them\",\"due\":\"2026-12-28T08:30:00Z\"},{\"id\":\"$B\",\"title\":\"Late one\",\"due\":\"2026-12-28T23:30:00Z\"}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, address, [("deal", deals), ("task", tasks), ("view", views.clone())], kinds: kinds)
+}
+
+test "a list stands under days, weeks, months, quarters or years, as somebody likes" {
+    let p = work("/deal?view=all&by=closes")
+    assert in_order(p, ["December 2026 2", "Network", "Switches", "February 2027 1", "Cameras", "None 1", "Phones"])
+    p.press("Group by")
+    p.press("By week")
+    assert p.address() == "/deal?view=all&by=closes&per=week" && in_order(p, ["Mon 28 Dec – Sun 3 Jan 2", "Network", "Switches", "Cameras"])
+    assert in_order(work("/deal?view=all&by=closes&per=quarter"), ["Q4 2026 2", "Q1 2027 1"]) && in_order(work("/deal?view=all&by=closes&per=year"), ["2026 2", "2027 1"])
+    // The latest first turns the headings around as well, and what has no day is last all the same.
+    assert in_order(work("/deal?view=all&by=closes&sort=-closes"), ["February 2027 1", "December 2026 2", "None 1"])
+    // A time is on the day that it is where somebody sits.
+    assert in_order(work("/task?by=due&per=day"), ["Mon 28 Dec 1", "Call them", "Tue 29 Dec 1", "Late one"])
+}
+
+test "a list is a calendar, a month or a week of it" {
+    let p = work("/deal?view=all")
+    p.press("Calendar")
+    p.settles()
+    assert p.address() == "/deal?view=all&looks=calendar" && in_order(p, ["December 2026", "Network", "Switches"]) && !p.shows("Cameras")
+    for _ in 0..2 { p.press("Month after") }
+    assert p.address().ends_with("&day=2027-02-01") && p.shows("February 2027") && p.shows("Cameras")
+    p.press("This month")
+    p.press("Week")
+    assert p.address().contains("per=week") && !p.shows("Network")
+    p.press("Week after")
+    assert in_order(p, ["Week 53, December 2026", "Mon 28 1", "Network", "Wed 30 1", "Switches"])
+    assert work("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]").shows("December 2026")
+}
+
+test "what is let go on another day gets that day, and keeps its time" {
+    let p = work("/deal?view=all&looks=calendar")
+    p.happens(put_in(p, "Network", "\"2026-12-31\""))
+    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"closes\":\"2026-12-31\"},\"from\":{\"closes\":\"2026-12-28\"}")
+    p.settles()
+    assert p.shows("1 card moved to Thu 31 Dec. Undo")
+    let t = work("/task?looks=calendar")
+    assert t.shows("09:30") && t.shows("00:30")
+    t.happens(put_in(t, "Call them", "\"2026-12-30\""))
+    assert t.sent[t.sent.len() - 1].contains("\"set\":{\"due\":\"2026-12-30T09:30\"}")
+    t.settles()
+    // From its menu it goes to any day, also to one that does not show.
+    t.happens(web.Happened { what: "menu", node: t.node_of("group"), text: B })
+    t.press("Move to Alt ← →")
+    t.types("A day, such as fri 8 or +2w", "2027-03-01")
+    t.keys("A day, such as fri 8 or +2w", "Enter")
+    assert t.sent[t.sent.len() - 1].contains("\"set\":{\"due\":\"2027-03-01T00:30\"}") && !t.shows("Late one")
+}
+
+test "a new one is made on the day that it is asked for on" {
+    let p = work("/deal?view=all&looks=calendar")
+    p.press("New deal in Thu 31 Dec")
+    p.types("New deal in Thu 31 Dec", "Lifts")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+}
+
+test "a card that is moved to a full day is seen there, and keeps the keyboard" {
+    let p = work("/deal?view=all&looks=calendar")
+    let ids = ["00000000-0000-4000-8000-0000000002${10 + i}" for i in 0..5u64]
+    p.becomes("deal", "[${closes(A, "Alone", "\"2026-12-28\"")},${std.text.join([closes(ids[i], "Full $i", "\"2026-12-29\"") for i in 0..5u64], ",")}]")
+    assert p.shows("2 more") && !p.shows("Full 3")
+    p.happens(put_in(p, "Alone", "\"2026-12-29\""))
+    assert p.shows("Alone") && p.shows("3 more") && p.focus == "card $A"
+}
+
+test "a phone says the days by their names, and a stretch of time can be kept" {
+    let t = work("/task?looks=calendar")
+    t.happens(web.Happened { what: "wide", text: "350" })
+    assert in_order(t, ["Today", "Mon 28 Dec 1", "Call them", "Tue 29 Dec 1"]) && !t.shows("2026-12-28")
+    let p = work("/deal?view=$K&per=week", "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]")
+    p.press("Keep this list")
+    p.types("Keep this list", "Weeks")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"looks\":\"calendar\"") && one.contains("\"groups\":{\"by\":\"closes\",\"per\":\"week\"}") })
+}
