@@ -82,6 +82,7 @@ pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
 @derive(std.Json)
 pub struct Data {
+    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     @std.Json(omit_empty) reviewed: Option<Review> = .None,
@@ -194,6 +195,21 @@ fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
 @inline(never)
 fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
 
+/// A download needs a fresh answer, even to a question that has just been answered for the list.
+/// When a previous question is still away, mark it old so that its return starts the new one.
+pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<Record>> {
+    let key = step("find", ask)
+    uses(mut d.known, key, d.turn)
+    if start {
+        let _ = d.known.modify(key, { mut k => { k.old = true; k.paid = 0; k.sorry = "" } })
+        return .Waits
+    }
+    let .Some(k) = d.known.get_view(key) else { return .Waits }
+    if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
+    if k.flies || k.old || k.version == 0 { return .Waits }
+    let rows = std.json.decode<Rows<Record>>(k.text) catch { bad => return .Sorry(bad.format()) }
+    .Here(rows.rows)
+}
 /// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
 pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) { looked(mut d.known, step(name, input), d.turn) }
 fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool, Option<T>) {
@@ -570,6 +586,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
     Line { to: str }, Ping, Hang,
@@ -584,6 +601,7 @@ pub enum Errand {
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
+    out.append_move(std.mem.take(mut d.local_files))
     d.reviewed = .None
     if d.signed_out {
         if !d.hidden && d.now >= d.again {
