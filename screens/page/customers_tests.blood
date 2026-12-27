@@ -1,0 +1,84 @@
+namespace page
+
+const A: str = "00000000-0000-4000-8000-00000000000a"
+const B: str = "00000000-0000-4000-8000-00000000000b"
+const C: str = "00000000-0000-4000-8000-00000000000c"
+fn company(id: str, name: str, city: str, latest: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"customer\":\"current\",\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"city\":\"$city\",\"domain\":null,\"latest\":\"$latest\"}" }
+fn companies() -> str { "[${company(A, "Öberg Data", "Umeå", "2026-12-26T09:00:00.000000Z")},${company(B, "Stenvik Energi", "Luleå", "2026-12-27T08:15:00.000000Z")},${company(C, "Alnö Bygg", "Sundsvall", "2026-11-02T09:00:00.000000Z")}]" }
+fn opens(address: str) -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Customers, CustomersAt, CustomersSaid>("customers"), web.page<People, PeopleAt, PeopleSaid>("people")] }
+    web.trial(site, address, [("company", companies()), ("note", "[{\"id\":\"$C\",\"title\":\"Called them\",\"body\":\"Called them\",\"at\":\"2026-12-24T10:00:00.000000Z\"}]")])
+}
+/// Whether these stand on the page in this order.
+fn in_order(p: web.Trial, names: Vec<str>) -> bool {
+    let (text, at): (str, u64) = (p.reads(), 0)
+    for name in names { at = (try text.find_from(name, at)).ok() ?? return false }
+    true
+}
+
+test "the list is filtered at every letter, and sorted by a press on a heading" {
+    let p = opens("/customers")
+    assert in_order(p, ["Alnö Bygg", "Stenvik Energi", "Öberg Data"]) && p.shows("3 rows")
+    p.types("Filter", "ENER lul")
+    assert p.shows("Stenvik Energi") && !p.shows("Alnö") && p.shows("1 row") && p.address() == "/customers?words=ENER%20lul"
+    p.types("Filter", "")
+    p.press("Latest activity")
+    assert p.address() == "/customers?sort=latest" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
+    p.press("Latest activity")
+    assert p.address() == "/customers?sort=-latest" && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "columns are moved and widened where they stand, that is kept, and one step takes it back" {
+    let p = opens("/customers")
+    assert in_order(p, ["Name", "Relation", "Owner", "City"])
+    p.drops("City", "customer")
+    assert in_order(p, ["Name", "City", "Relation", "Owner"]) && (p.kept.lookup("customers.columns") ?? "").contains("\"name\",\"city\",\"customer\"")
+    p.widens("Width of Name", 320)
+    assert (p.kept.lookup("customers.columns") ?? "").contains("\"name\":320")
+    p.hits("Mod+z")
+    p.hits("Mod+z")
+    assert in_order(p, ["Name", "Relation", "Owner", "City"])
+}
+
+test "a company opens beside the list, with its notes, and has an address" {
+    let p = opens("/customers?words=e")
+    p.press("Stenvik Energi")
+    p.settles()
+    assert p.address() == "/customers/$B?words=e" && p.shows("Called them") && p.sent[p.sent.len() - 1].contains("\"where\":{\"field\":\"about\",\"is\":\"$B\"}")
+    p.press("Close")
+    assert p.address() == "/customers?words=e" && !p.shows("Called them")
+}
+
+test "a name is changed where it stands, and goes back when a colleague was first" {
+    let p = opens("/customers/$B")
+    p.types("Name of the company", "Stenvik Kraft")
+    p.keys("Name of the company", "Enter")
+    assert p.shows("Stenvik Kraft") && !p.shows("Stenvik Energi")
+    assert p.sent[p.sent.len() - 1].contains("\"set\":{\"name\":\"Stenvik Kraft\"},\"from\":{\"name\":\"Stenvik Energi\"}")
+    p.refuses("Somebody has changed this meanwhile.")
+    p.settles()
+    assert p.shows("Stenvik Energi") && p.shows("Somebody has changed this meanwhile.")
+    let sent = p.sent.len()
+    p.types("Name of the company", "x")
+    p.keys("Name of the company", "Escape")
+
+    assert p.sent.len() == sent && p.shows("Stenvik Energi")
+}
+
+test "a note is there as soon as it is written, on the day that was picked, and a half written one is kept" {
+    let p = opens("/customers/$B")
+    p.types("Write a note", "They want an offer\nbefore Friday")
+    assert p.kept.lookup("note $B") == .Some("\"They want an offer\\nbefore Friday\"")
+    p.press("When: Today")
+    p.press("22 Dec")
+    p.press("Write")
+    assert in_order(p, ["They want an offer", "22 Dec", "Called them"]) && p.kept.lookup("note $B") == .Some("\"\"")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && sent.contains("\"kind\":\"about\"") && sent.contains("\"target\":\"$B\"") && !sent.contains("\"title\"")
+}
+
+test "a colleague's change comes in by itself" {
+    let p = opens("/customers")
+    p.becomes("company", companies().replace("Alnö Bygg", "Alnö Bygg & Son"))
+    assert p.shows("Alnö Bygg & Son") && p.shows("3 rows")
+}

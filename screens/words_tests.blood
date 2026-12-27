@@ -1,0 +1,54 @@
+/// Every word that a person reads is `t"..."` in the source, and `sv.txt` has each of them in Swedish.
+namespace screens
+
+/// The words in a file, with `{}` where something is put into them.
+fn words_in(source: str) -> Vec<str> {
+    let (out, at): (Vec<str>, u64) = ([], 0)
+    while (try source.find_from("t\"", at)).ok() is .Some(start) {
+        at = start + 2
+        if start > 0 && (std.text.is_ascii_alnum(source.byte(start - 1)) || source.byte(start - 1) == '_' || source.byte(start - 1) == '`') { continue }
+        let key: str = ""
+        while at < source.len() && source.byte(at) != '"' {
+            if source.byte(at) == '$' {
+                key.push("{}")
+                at += 1
+                if source.byte(at) == '{' { at = ((try source.find_from("}", at)).ok() ?? at) + 1 } else { while std.text.is_ascii_alnum(source.byte(at)) || source.byte(at) == '_' { at += 1 } }
+            } else {
+                let size = std.text.decode_char(source, at).len
+                key.push(source[at..at + size])
+                at += size
+            }
+        }
+        // One that is only a day or a name has no words of its own.
+        if std.bytes.of_str(key.replace("{}", "")).any({ c => std.text.is_ascii_alnum(c) }) { out.push(key) }
+    }
+    out
+}
+
+fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for one in std.sys.Fs.list(folder)? { if one.name.ends_with(".blood") && !one.name.ends_with("_tests.blood") { out.push(std.sys.Fs.read_text("$folder/${one.name}")?) } }
+    out
+}
+
+/// Those that are said in Blood without a `t` before them.
+const BESIDES: [str; 9] = ["Today", "Tomorrow", "Yesterday", "Scope cannot be reached. Try again.", "Undone.", "can be moved with Alt and an arrow", "Mon", "Jan", "January"]
+
+test "nothing that a person reads lacks a word in Swedish" {
+    provide { std.sys.Host } {
+        let known = web.lines_of(std.sys.Fs.read_text("screens/sv.txt")?)
+        let used: Set<str> = Set.new()
+        for folder in ["screens/part", "screens/page"] { for source in sources(folder)? { for one in words_in(source) { let _ = used.insert(one.clone()) } } }
+        for one in BESIDES { let _ = used.insert(one.clone()) }
+        let lacking: Vec<str> = []
+        for one in used.items() { if !known.contains(one) { lacking.push(one.clone()) } }
+        assert std.text.join(lacking, " | ") == ""
+        assert used.len() > 40
+    }
+}
+
+test "words are found in a source with their holes" {
+    let q = "\""
+    let source = "a t${q}One $$n [a|b]$q `t${q}no$q` set${q}x$q t${q}Two $${x.y} it$q t${q}$$day$q"
+    assert words_in(source) == ["One {} [a|b]", "Two {} it"]
+}

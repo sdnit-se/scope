@@ -77,7 +77,7 @@ const does = (text: string) => {
       attribute(node, name, page[i + 3] as string); i += 4
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
-    else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, nodes.get(page[i + 3] as number) ?? null); i += 4 }
+    else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)

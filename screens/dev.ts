@@ -21,8 +21,9 @@ const file = async (name: string, take: string) => {
   if (!(await it.exists())) return new Response('', { status: 404 })
   if (name.endsWith('html') && !still) return new Response((await it.text()).replace('<html', '<html data-writes'), { headers: { 'content-type': type } })
   if (!still || name.endsWith('woff2') || !take.includes('br')) return new Response(it, { headers: { 'content-type': type } })
-  if (!packed.has(name)) packed.set(name, new Uint8Array(brotliCompressSync(await it.bytes())))
-  return new Response(packed.get(name)!, { headers: { 'content-type': type, 'content-encoding': 'br' } })
+  const key = `${name} ${it.lastModified}`
+  if (!packed.has(key)) packed.set(key, new Uint8Array(brotliCompressSync(await it.bytes())))
+  return new Response(packed.get(key)!, { headers: { 'content-type': type, 'content-encoding': 'br' } })
 }
 
 type Line = { to: WebSocket; waits: string[] }
