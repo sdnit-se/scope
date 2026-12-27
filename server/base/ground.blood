@@ -380,10 +380,23 @@ priv fn jobs_listed(_ask: Nothing) -> Jobs needs { Records } fails { Refusal } {
 @std.Json(deny_unknown_fields)
 pub struct ThisJob { pub job: Id }
 
-priv fn job_again(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct TryAgain {
+    pub job: Id,
+    /// Whether it goes though some may have it already. Without this a part of a mailing that nobody knows the end of is refused as `taken`, with how many it
+    /// goes to.
+    pub once_more: bool = false,
+}
+
+priv fn job_again(ask: TryAgain) -> Nothing needs { Records } fails { Refusal } {
     // A letter goes again by its own door, so that whoever presses here and whoever presses there have it sent once.
     let letters: Vec<One> = known_unseen("Whoever has it tried again is told of the job.", sql"SELECT l.id FROM job j JOIN letter_all l ON l.id = j.record WHERE j.uid = ${"${ask.job}"} AND j.does = l.goes_by")?
     for one in letters { scope.letters.goes_again(one.id)?; return Nothing {} }
+    if !ask.once_more && scope.mailings.goes_twice(ask.job)? is .Some(why) {
+        let next = "Tell your person how many that is. Only when they want it all the same, send this with once_more true."
+        fail Refusal { code: .Taken, next: .Some(next), ..Refusal.on("once_more", why) }
+    }
     Records.job(ask.job, true)?
     Nothing {}
 }
