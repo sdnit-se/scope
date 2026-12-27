@@ -138,17 +138,21 @@ fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind) -> Vec<part.Column> {
 
 /// What a row is to the things that can be done with it. It opens where one writes, whatever part of another was open. When it is thrown away while it is open, that closes.
 fn on(s: List, at: ListAt, lay: Lay, r: web.Record) -> part.On {
-    part.On { r: r.clone(), opens: lay.to(ListAt { open: r.id.clone(), side: "", ..at.clone() }), leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id) }
+    part.On { r: r.clone(), opens: to_another(lay, at, r.id, ""), leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id) }
 }
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
 @inline
 pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
     let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
+    // The line acts on what is open. A selection belongs to the list only while it is seen.
+    let alone = !at.open.is_empty() && at.full == "yes"
+    let ids: Vec<str> = if !alone && !s.picked.is_empty() { s.picked.clone() } else if !at.open.is_empty() { [at.open.clone()] } else { [] }
+    v.about = web.About { kind: k.name.clone(), opens: to_another(lay, at, web.TYPED, ""), leaves: if ids.contains(at.open) { closed(lay, at) } else { "" }, ids }
+    if alone { opened(mut v, s, at, lay, k); return }
     let tab = s.tab(at, lay)
     let columns = columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k)
     let fields = k.fields.clone()
-    if !at.open.is_empty() && at.full == "yes" { opened(mut v, s, at, lay, k); return }
     part.beside(mut v) { v =>
         v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), .Keys("/", web.focus("words"))]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
@@ -171,9 +175,6 @@ pub fn List.draws(s: List, at: ListAt, lay: Lay, mut v: web.View, cell: (mut web
             chosen(mut v, s, at, lay, k)
         }
         if !at.open.is_empty() { opened(mut v, s, at, lay, k) }
-        // What the line means by what is open, or picked.
-        let ids: Vec<str> = if !s.picked.is_empty() { s.picked.clone() } else if !at.open.is_empty() { [at.open.clone()] } else { [] }
-        v.about = web.About { kind: k.name.clone(), opens: lay.to(ListAt { open: web.TYPED, ..at.clone() }), leaves: if ids.contains(at.open) { lay.to(ListAt { open: "", ..at.clone() }) } else { "" }, ids }
     }
 }
 /// The record that is open, with the ones before and after it in this list.

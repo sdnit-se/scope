@@ -6,7 +6,7 @@ fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str
     let may = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}]"
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
@@ -85,6 +85,35 @@ test "a day is picked without leaving the line" {
     p.press("Set a date Makes a task of your own for that day.")
     p.press("Tomorrow")
     assert p.sent.any({ one => one.contains("\"title\":\"Stenvik Energi\"") && one.contains("\"due\":\"2026-12-28T09:00\"") }) && !p.shows("Set a date")
+}
+
+test "the line acts on the record by itself, even when others were picked in the list" {
+    let p = a_line()
+    for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes" })
+    p.settles()
+    p.hits("Mod+k")
+    p.settles()
+    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make"]) && !p.shows("2 picked")
+}
+
+test "Write a note from Details opens the writer on a phone" {
+    let p = a_line("/customers/$B?view=all&side=details")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.holds("Write a note") == "there is no Write a note"
+    looks_for(mut p, "write a note")
+    p.keys("Find or do", "Enter")
+    assert p.address() == "/customers/$B?view=all" && p.focus == "write"
+}
+
+test "Open beside from a full record returns to the same list" {
+    let p = a_line("/customers/$B?view=all&full=yes")
+    looks_for(mut p, "stenvik")
+    p.keys("Find or do", "Tab")
+    p.settles()
+    p.types("What to do with Stenvik Energi", "open beside")
+    p.keys("What to do with Stenvik Energi", "Enter")
+    assert p.address() == "/customers/$B?view=all" && p.shows("Öberg Data")
 }
 
 test "what is open or picked stands first before anything is written, and what was opened lately" {
