@@ -1,7 +1,7 @@
 import { useLingui } from '@lingui/react/macro';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { type Operations, scope, useFind } from 'scope';
+import { type Operations, Refused, scope, useFind } from 'scope';
 
 import { addressesIn } from '@/records/addresses';
 import { useSidePanelMenu } from '@/side-panel/hooks/useSidePanelMenu';
@@ -101,35 +101,43 @@ export default function WriteMail() {
     // oxlint-disable-next-line react/exhaustive-deps
   }, [asked]);
 
-  const look = (asking = asks) =>
-    run(async () => {
-      const { answer } = await scope.act('mail.review', {
-        about: id,
-        from: from || null,
-        to: addresses(to),
-        cc: addresses(cc),
-        subject,
-        text,
-        answers: answers || null,
-        asks: asking,
-      });
-
-      setReview(answer);
-      setAsks(asking);
+  const look = (asking = asks) => run(() => reviewed(asking));
+  const reviewed = async (asking: boolean) => {
+    const { answer } = await scope.act('mail.review', {
+      about: id,
+      from: from || null,
+      to: addresses(to),
+      cc: addresses(cc),
+      subject,
+      text,
+      answers: answers || null,
+      asks: asking,
     });
 
-  const send = async (reviewed: Review) => {
-    const call = { mail: reviewed.mail, seal: reviewed.seal, links };
-    write({ note: reviewed.mail.note, sent: now });
+    setReview(answer);
+    setAsks(asking);
+  };
+
+  const send = async (one: Review) => {
+    const call = { mail: one.mail, seal: one.seal, links };
+    write({ note: one.mail.note, sent: now });
+    let isTold = false;
     // The same id again is the same mail, so asking once more after a broken line sends nothing twice.
     const done = await run(() =>
-      scope.act('mail.write', call, { id: reviewed.mail.note }),
+      scope
+        .act('mail.write', call, { id: one.mail.note })
+        .catch(async (e) => {
+          // A colleague has answered the same mail meanwhile. The review says so from now on, and it goes all the same for whoever presses again.
+          if (!(e instanceof Refused && e.refusal.field === 'answers')) throw e;
+          isTold = true;
+          await reviewed(asks);
+        }),
     );
 
-    if (done) {
+    if (done && !isTold) {
       // Without the note of an earlier try, or Edit would find that one taken and show once more how it went.
       const { note: _, sent: __, ...written } = draft;
-      setHanded({ note: reviewed.mail.note, draft: written });
+      setHanded({ note: one.mail.note, draft: written });
       letGo();
       setReview(undefined);
     }
@@ -480,6 +488,9 @@ export default function WriteMail() {
                 </small>
               </span>
             </label>
+          )}
+          {review.mail.answered && (
+            <p role="alert">{word(review.mail.answered)}</p>
           )}
           {review.no_mailings.length > 0 && (
             <p role="alert">{t`No mailings go to ${review.no_mailings.join(', ')}. A personal mail can still be sent, but keep in mind that they do not want any.`}</p>
