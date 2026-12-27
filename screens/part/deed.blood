@@ -71,7 +71,7 @@ pub fn deeds() -> Vec<Deed> {
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
             .None
         } },
-        Deed { name: "stage", words: t"Move to", says: t"Says how far it has come.", sign: .Right, key: "S", undo: .Back, how: { k, on =>
+        Deed { name: "stage", words: t"Change stage", says: t"Says how far it has come.", sign: .Right, key: "S", undo: .Back, how: { k, on =>
             if on.many() || !(k.name is "application" | "deal") || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name == "stage" && f.sets { return .Some(How { body: .Value { field: scope.Field { needed: true, ..f.clone() }, now: on.r.field("stage"), writes: web.writes(k.name, on.r.id, "stage", on.r.field("stage"), "Saved.") } }) } }
             .None
@@ -89,6 +89,10 @@ pub fn deeds() -> Vec<Deed> {
             .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
+        Deed { name: "list", words: t"Open the list", says: t"Shows what is in it.", sign: .List, quick: true, how: { k, on =>
+            let kind = text_in(on.r, "kind")
+            if on.many() || k.name != "view" || kind.is_empty() { .None } else { .Some(How { act: web.go(list_of(kind).replace("view=all", "view=${on.r.id}")) }) }
+        } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { k, on =>
             if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
         } },
@@ -149,13 +153,13 @@ pub fn does(what: str, mut d: web.Data) {
         },
         .Review { id, day } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("application", it, [web.put("review", "${day}T09:00")])], t"It is looked at again that day.") } },
         .Erase(ids) => {
-            // A hundred at a time, and all of those or none, as when one is on hold.
+            // A hundred at a time, and all of those or none, as when one is on hold. So each says how many it was.
             let all: Vec<scope.Id> = []
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { all.push(id) } }
             let (n, from): (u64, u64) = (all.len(), 0)
             while from < n {
                 let to = std.num.min(n, from + 100)
-                d.does("erase", scope.Erase { id: all[from], also: [all[i] for i in from + 1..to] }, if to == n { t"$n [application is|applications are] erased." } else { t"" }, true)
+                d.does("erase", scope.Erase { id: all[from], also: [all[i] for i in from + 1..to] }, t"${to - from} [application is|applications are] erased.", true)
                 from = to
             }
         },
@@ -167,7 +171,11 @@ pub fn does(what: str, mut d: web.Data) {
         },
         .Ends { ids, day, runs_on, quiet } => {
             let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
-            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("assignment", id, [web.put("until", until), web.put("runs_on", runs)])) } }
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) {
+                // Another answer takes the place of one that was refused.
+                for field in ["until", "runs_on"] { d.stands_wrong(one, field, "", "") }
+                writes.push(web.set("assignment", id, [web.put("until", until), web.put("runs_on", runs)]))
+            } }
             let n = writes.len()
             if n > 0 { d.change(writes, if quiet { t"" } else { t"$n [record|records] changed." }) }
         },
@@ -192,6 +200,10 @@ pub fn does(what: str, mut d: web.Data) {
 /// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
 pub fn keys_everywhere() -> Vec<(str, web.Words)> {
     [("Ctrl K", t"Search"), ("/", t"Search the list"), ("Ctrl Z", t"Undo"), ("?", t"Keys"), ("Esc", t"Close what is open"), ("Ctrl Enter", t"Save a note")]
+}
+/// What a list hears besides, and Today.
+pub fn keys_in_lists() -> Vec<(str, web.Words)> {
+    [("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {
