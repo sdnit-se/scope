@@ -18,7 +18,7 @@ const opens = async (address: string, how: How = {}) => {
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
-  await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
+  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : '[role=row][tabindex]')
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
@@ -44,6 +44,58 @@ const reads = async (page: Page, where: string) => {
   if (!found.length) good++
 }
 
+const today = async () => {
+  const page = await opens('/today')
+  await tells(page, 'J when nothing has the keyboard', async () => {
+    await page.keyboard.press('j')
+    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    await next.waitFor()
+    const first = page.url()
+    await next.click()
+    await page.keyboard.press('j')
+    await page.waitForURL((at) => at.href !== first)
+    is('a click in plain text leaves J with the page', new URL(page.url()).pathname.startsWith('/today/'))
+  })
+  await tells(page, 'the first letter in a value', async () => {
+    await page.goto(at + '/today')
+    await page.getByText('Look first', { exact: true }).first().click()
+    const task = value(page, 'Assignee')
+    await task.waitFor()
+    const here = page.url()
+    for (const key of ['j', 'k']) {
+      await task.focus()
+      await page.keyboard.type(key)
+      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
+      await page.keyboard.press('Escape')
+    }
+  })
+  await page.context().close()
+}
+
+const twice = async () => {
+  for (const touch of engine === 'chromium' ? [false, true] : [false]) {
+    const page = await opens('/today', { touch })
+    await tells(page, touch ? 'two taps on Done' : 'a double click on Done', async () => {
+      await page.getByText('Look first', { exact: true }).first().click()
+      const done = page.getByRole('button', { name: 'Done', exact: true })
+      await done.waitFor()
+      // Warm the next record so the second Done stands where the first was.
+      await page.keyboard.press('j')
+      await done.waitFor()
+      const next = page.url()
+      await page.keyboard.press('k')
+      await done.waitFor()
+      // Leave both tasks as they were, also if this check fails.
+      await page.route('**/do', (route) => route.request().postData()?.includes('"do":"change"') ? route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } }) : route.continue())
+      const box = (await done.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
+      if (touch) { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y) }
+      else await page.mouse.dblclick(x, y)
+      is('only the first task was finished', page.url() === next)
+    })
+    await page.context().close()
+  }
+}
+
 const desk = async () => {
   const page = await opens('/customers?view=all')
   await tells(page, 'an agent', async () => {
@@ -52,6 +104,11 @@ const desk = async () => {
     await page.goBack()
   })
   await tells(page, 'the filter', async () => {
+    await page.locator('[role=row][tabindex]').first().focus()
+    for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[aria-label^="City:"]:focus')
+    await page.keyboard.press('/')
+    is('slash on a value gives the keyboard to the filter', await page.getByRole('textbox', { name: 'Filter' }).evaluate((field) => field === document.activeElement))
     const all = await page.locator('[role=grid]').first().getAttribute('aria-rowcount')
     await page.getByRole('textbox', { name: 'Filter' }).pressSequentially('energi ume')
     is('the filter leaves those that have both words', (await rows(page)).every((one) => /Energi/.test(one!)) && (await page.locator('[role=grid]').first().getAttribute('aria-rowcount')) !== all)
@@ -566,13 +623,56 @@ const interrupted = async () => {
   await page.context().close()
 }
 
+// The same handles on a grid that wraps and a board with an empty lane. Listen to what the page will hear.
+const places = async () => {
+  const page = await browser.newPage({ hasTouch: engine === 'chromium' })
+  const bundle = await Bun.build({ entrypoints: [`${import.meta.dir}/host/hands.ts`], format: 'esm', target: 'browser' })
+  const zone = (key: string, columns = 0) => `data-zone='${JSON.stringify({ list: 'a', key, columns })}'`
+  const card = (key: string) => `<div data-rides="a ${key}"><button data-drag="a ${key}">${key}</button></div>`
+  await page.setContent(`<style>section{display:grid;width:400px;grid-template-columns:repeat(2,200px)}div,article{height:60px}button{touch-action:none;width:80px;height:40px}</style>
+    <section data-list="a" ${zone('grid', 2)}>${card('one')}${card('two')}${card('three')}</section>
+    <section data-list="a"><article ${zone('left')}>${card('four')}</article><article ${zone('right')}></article></section>`)
+  await page.addScriptTag({ type: 'module', content: `${await bundle.outputs[0]!.text()}
+    document.querySelector('div').insertAdjacentHTML('beforeend', '<button id="edge" data-widen="a one" aria-valuenow="1" aria-valuemin="1" aria-valuemax="2">edge</button>')
+    hands(document.body, () => 1, what => document.title = what.text)` })
+  await page.waitForSelector('#edge')
+  await page.getByText('one', { exact: true }).press('Alt+ArrowDown')
+  is('a card moves down a whole row', await page.title() === '{"zone":"grid","before":""}')
+  await page.getByText('four').press('Alt+ArrowRight')
+  is('a card can move to an empty lane', await page.title() === '{"zone":"right","before":""}')
+  await page.locator('#edge').press('ArrowRight')
+  is('an edge moves by one column', await page.title() === '2')
+  const last = await middle(page, 'button:has-text("three")'), first = await middle(page, 'button:has-text("one")')
+  const mouse = page.mouse, edge = await middle(page, '#edge')
+  await page.evaluate(() => document.title = '')
+  await mouse.move(edge.x, edge.y); await mouse.down(); await mouse.move(edge.x + 150, edge.y)
+  is('widening previews whole columns', (await page.locator('div').first().boundingBox())!.width === 400)
+  await mouse.up()
+  is('a pointer widens by one column and leaves the grid to the page', await page.title() === '2' && (await page.locator('div').first().boundingBox())!.width === 200)
+  await mouse.move(last.x, last.y); await mouse.down(); await mouse.move(first.x, first.y)
+  await page.keyboard.press('Escape'); await mouse.up()
+  is('escape leaves everything where it was', await page.title() === '2' && !await page.$('[data-lifted],[data-insert]'))
+  await mouse.move(last.x, last.y); await mouse.down(); await mouse.move(first.x, first.y); await mouse.up()
+  is('a card is dropped before the first on the previous row', await page.title() === '{"zone":"grid","before":"one"}')
+  if (engine === 'chromium') {
+    const cdp = await page.context().newCDPSession(page), from = await middle(page, 'button:has-text("four")')
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] })
+    await page.waitForTimeout(420)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x + 200, y: from.y }] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    is('a finger puts a card in the empty lane', await page.title() === '{"zone":"right","before":""}')
+  }
+  await page.close()
+}
+
+
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, twice, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

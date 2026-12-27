@@ -1,0 +1,99 @@
+/// Everything that can be done with a record, each thing once: its name, its key, what becomes of it, when it can be done, how, and whether it can be taken back. A row, a menu, a key, the line,
+/// the page of keys and an agent all take it from here, so what is added here is everywhere. What it writes is heard by `does` below and not by a page, and so it works wherever somebody is.
+namespace part
+
+pub struct Deed {
+    /// What an agent, a test and a page call it by.
+    pub name: str, pub words: web.Words,
+    /// What becomes of it, for whoever has not done it before.
+    pub says: web.Words,
+    pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
+    /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
+    pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
+    /// How it is done with this one, or nothing when it cannot be done now.
+    pub how: fn(scope.Kind, On) -> Option<How>,
+}
+/// Whether it can be taken back: nothing is saved by it, Ctrl+Z does that, or nobody can.
+@derive(Copy, Eq)
+pub enum Undo { Nothing, Back, Never }
+
+/// What something is done with: a record, or all that are picked.
+pub struct On {
+    pub r: web.Record, pub ids: Vec<str> = [],
+    /// Where it opens, and where one goes when it is thrown away while it is open.
+    pub opens: str, pub leaves: str = "",
+    /// In a list it can be picked, or is.
+    pub picks: web.Act = web.Act {}, pub picked: bool = false,
+}
+/// What is pressed, or what it has to know first. `words` when it is called something else just now.
+pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
+
+fn On.many(on: On) -> bool { on.ids.len() > 1 }
+fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
+
+/// In the order in which they stand in a menu.
+pub fn deeds() -> Vec<Deed> {
+    [
+        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) } } },
+        Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
+            let phone = text_in(on.r, "phone")
+            if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }
+        } },
+        Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
+            if on.many() || !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+        } },
+        Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
+            if on.many() || !k.may.contains("change") { return .None }
+            for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
+            .None
+        } },
+        Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
+        Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
+            if on.many() || on.picks.is_nothing() { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
+        } },
+        Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
+            if !k.may.contains("trash") { return .None }
+            let act = web.does(Do.Trash { kind: k.name.clone(), ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } })
+            .Some(How { act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } })
+        } },
+    ]
+}
+
+/// What leads out of Scope is a link, which only a press follows, so it promises no key.
+fn Deed.item(one: Deed, how: How) -> Item {
+    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: if how.out.is_empty() { one.key.clone() } else { "" }, quick: one.quick, apart: one.apart, bad: one.bad }
+}
+/// What can be done with this now.
+pub fn can(k: scope.Kind, on: On) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for one in deeds() { let how = one.how; if how(k, on) is .Some(it) { out.push(one.item(it)) } }
+    out
+}
+/// One of them, by its name.
+pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
+    for one in deeds() { if one.name == name { let how = one.how; if how(k, on) is .Some(it) { return .Some(one.item(it)) } } }
+    .None
+}
+
+/// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
+@derive(std.Json)
+pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str } }
+
+/// All of it can be taken back, since each is one change.
+pub fn does(what: str, mut d: web.Data) {
+    let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
+    match said {
+        .Trash { kind, ids } => {
+            let writes: Vec<web.Write> = []
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
+        },
+        .Plan { id, name, day } => {
+            let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
+            let puts: Vec<web.Put> = [web.put("title", name), web.put("due", "${day}T09:00")]
+            if d.member is .Some(me) { puts.push(web.put("owner", me)) }
+            d.change([web.make("task", task, puts), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+        },
+    }
+}

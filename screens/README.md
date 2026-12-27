@@ -67,7 +67,13 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
 - **a state**, and an enum of **what is said** in it, whose fields have names, since an agent says the same;
 - **`asks`, `on` and `view`.** `d.find(mut s.rows, scope.Find { .. })` in `asks` is all it takes: what comes is kept true. `part.each` and `part.table` draw it, and ask what to say while there is none. Rows go at once when the question is about another record. `d.change([..], t"Note written.")` in `on` shows at once, says so with a way back, and goes back with the server's sentence when it is refused.
 
-What an action needs to know first, it opens: `part.Item { words: t"Set a date", sign: .Date, key: "D", quick: true, body: .Days(act) }` is a sign in the row, a line in its menu, a letter on the keyboard, and a calendar. The act has `web.TYPED` where the day goes.
+**What can be done with a record is said once**, in `part/deed.blood`: its name, its key, a sentence, whether it can be taken back, and `how`, which gives nothing when it cannot be done now. A row, a menu, a key, the line, the page of keys and an agent take it from there.
+
+    Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. ..", sign: .Trash, undo: .Back, how: { k, on => .. } }
+
+`part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
+
+What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
 **What is slow in a browser:** a style that asks what an element holds (`:has(..)`), since every cell is asked again at each change, and a drawing from another file (`<use href="/signs.svg#..">`), which is read again whenever new ones are drawn. Both doubled the time of a press. What only shows works out nothing for changing it, since there are hundreds of them.
 
