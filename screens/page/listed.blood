@@ -3,20 +3,16 @@ namespace page
 
 @derive(std.Json)
 pub enum ListSaid {
-    Filter { words: str }, Only { field: str, how: str, value: std.json.Value }, Unonly { field: str },
+    Filter { words: str }, Only { field: str, how: str, value: std.json.Value }, Unonly { field: str }, DropTest { index: u64 },
     Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Make { name: str }, Save { name: str, everybody: bool },
     Write { about: scope.Id, text: str, day: str }, Earlier,
 }
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
 /// The day so many after one that stands as JSON.
 fn day_after(day: std.json.Value, many: i64) -> str { if web.day((try std.json.decode<str>(std.json.encode(day))).ok() ?? "") is .Some(d) { std.time.format_date(std.time.add_days(d, many)) } else { "" } }
-/// The tests that all have to fit, one by one.
-fn each_of(tests: Vec<scope.Where>) -> Vec<scope.Where> {
-    let out: Vec<scope.Where> = []
-    for one in tests { if one.all is .Some(inner) { out.append_move(each_of(inner)) } else { out.push(one.clone()) } }
-    out
+fn is_on(one: scope.Where, field: str) -> bool {
+    one.field == .Some(field.clone()) && one.all.is_none() && one.any.is_none() && one.none.is_none() && one.words.is_none() && one.differs.is_none()
 }
-fn is_on(one: scope.Where, field: str) -> bool { if one.field is .Some(it) { it == field } else { false } }
 /// Said with what is typed or picked for `value`.
 fn only(field: str, how: str) -> web.Act { web.say(ListSaid.Only { field: field.clone(), how: how.clone(), value: .Str { value: web.TYPED } }) }
 
@@ -38,10 +34,14 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             // One that is empty is no other thing at the same time.
             if nobody { tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
                 let one = scope.Where { empty: .None, ..tests[i].clone() }
-                match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => one.before = .Some(.Str { value: day_after(value, 1) }), _ => one.to = .Some(value.clone()) }
+                match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => { one.to = .None; one.before = .Some(.Str { value: day_after(value, 1) }) }, _ => { one.before = .None; one.to = .Some(value.clone()) } }
                 tests[i] = one
             }
             at.only = kept_as(tests)
+        },
+        .DropTest(index) => {
+            let tests = tests_of(at)
+            at.only = kept_as([tests[i].clone() for i in 0..tests.len() if i != index])
         },
         .Unonly(field) => {
             at.only = kept_as([one.clone() for one in tests_of(at) if !is_on(one, field)])
@@ -74,7 +74,7 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             let tests = tests_of(at)
             if s.tab(at, lay).fits is .Some(fits) { tests.push(fits.clone()) }
             let fields: Vec<scope.Field> = if d.kind(lay.kind) is .Some(k) { k.fields.clone() } else { [] }
-            for one in each_of(tests) { if one.field is .Some(field) && one.equals is .Some(value) && named_in(fields, field) is .Some(f) && f.sets && !(f.holds is .Date | .Time | .Money) {
+            for one in part.each_of(tests) { if one.field is .Some(field) && one.equals is .Some(value) && named_in(fields, field) is .Some(f) && f.sets && !(f.holds is .Date | .Time | .Money) {
                 let now = std.json.encode(value)
                 let all: Vec<std.json.Value> = if now.starts_with("[") { (try std.json.decode<Vec<std.json.Value>>(now)).ok() ?? [] } else { [value.clone()] }
                 // Several do not say which of them a new one should have.
@@ -305,19 +305,26 @@ const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line),
 fn tests_shown(mut v: web.View, s: List, at: ListAt, k: scope.Kind) {
     let tests = tests_of(at)
     let new: str = if v.open.starts_with("only ") { v.open[5..].clone() } else { "" }
-    let names = [web.or_empty(one.field) for one in tests]
-    if !new.is_empty() && !names.contains(new) { names.push(new.clone()) }
-    if names.is_empty() { return }
-    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for name in names { for f in k.fields { if f.name == name {
-        let i = tests.find_index({ one => is_on(one, name) })
-        let asked = if i is .Some(n) { tests[n].clone() } else { scope.Where {} }
+    if !new.is_empty() && !tests.any({ one => is_on(one, new) }) { tests.push(scope.Where { field: .Some(new.clone()) }) }
+    if tests.is_empty() { return }
+    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for i in 0..tests.len() {
+        let asked = tests[i]
+        let name = web.or_empty(asked.field)
+        let field = named_in(k.fields, name)
+        if field.is_none() || !is_on(asked, name) || tests.find_index({ one => is_on(one, name) }) != .Some(i) {
+            v.el("div", part.CHIP, [.Key("other $i")]) { v =>
+                part.button(mut v, t"More conditions", web.say(ListSaid.DropTest { index: i }).and(web.shuts()), kind: .Bare, sign: .Close)
+            }
+            continue
+        }
+        let .Some(f) = field else { continue }
         v.el("div", part.CHIP, [.Key(name.clone())]) { v =>
             let (what, open) = ("only $name", v.open == "only $name")
             part.button(mut v, said_test(v, s, f, asked), if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
             if open { tested(mut v, f, asked) }
             part.button(mut v, t"Take away", web.say(ListSaid.Unonly { field: name.clone() }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
         }
-    } } } }
+    } }
 }
 fn said_test(v: web.View, s: List, f: scope.Field, asked: scope.Where) -> web.Words {
     let words = v.tongue.word(f.words)

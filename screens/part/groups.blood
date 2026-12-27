@@ -88,12 +88,53 @@ pub fn behind(kind: str, tests: Vec<scope.Where>) -> web.Act {
     let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
     web.go("/$page?view=all&only=${web.encoded(std.json.encode(tests))}")
 }
-fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str) -> web.Act {
+/// Only a plain conjunction can be taken apart without losing a sibling condition.
+pub fn each_of(tests: Vec<scope.Where>) -> Vec<scope.Where> {
+    let out: Vec<scope.Where> = []
+    for one in tests {
+        if one.all is .Some(inner) && std.json.encode(scope.Where { all: one.all.clone() }) == std.json.encode(one) { out.append_move(each_of(inner)) }
+        else { out.push(one.clone()) }
+    }
+    out
+}
+
+/// The calendar periods offered in the editor. Keep other expressions intact for the server.
+fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
+    let month = std.time.Date { day: std.time.Day(1), ..today }
+    let quarter = std.time.add_months(month, -((today.month.to_i64() - 1) % 3))
+    let year = std.time.add_months(month, 1 - today.month.to_i64())
+    .Some(match text {
+        "today" => today, "today+1d" => after(today, 1), "today-29d" => after(today, -29),
+        "week" => after(today, -weekday(today)), "week-1w" => after(today, -7 - weekday(today)), "week+1w" => after(today, 7 - weekday(today)),
+        "month" => month, "month+1m" => std.time.add_months(month, 1),
+        "quarter" => quarter, "quarter+3m" => std.time.add_months(quarter, 3),
+        "year" => year, "year+1y" => std.time.add_months(year, 12),
+        _ => return web.day(text),
+    })
+}
+
+/// One chip for the intersection, including a partial first or last month.
+fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, by: web.Tongue) {
+    if group.from is .Some(start) && group.before is .Some(end) {
+        let low = web.day(start.as_str() ?? "") ?? return
+        let high = web.day(end.as_str() ?? "") ?? return
+        tests.retain({ one => {
+            if one.field != group.field || std.json.encode(one) != std.json.encode(scope.Where { field: one.field.clone(), from: one.from.clone(), before: one.before.clone(), to: one.to.clone() }) { return true }
+            let a = if one.from is .Some(val) { boundary(val.as_str() ?? "", by.today()) ?? return true } else { low }
+            let b = if one.before is .Some(val) { boundary(val.as_str() ?? "", by.today()) ?? return true } else if one.to is .Some(val) { after(web.day(val.as_str() ?? "") ?? return true, 1) } else { high }
+            if std.time.days_from_civil(a) > std.time.days_from_civil(low) { low = a }
+            if std.time.days_from_civil(b) < std.time.days_from_civil(high) { high = b }
+            false
+        } })
+        tests.push(scope.Where { field: group.field.clone(), from: .Some(.Str { value: iso(low) }), before: .Some(.Str { value: iso(high) }) })
+    } else { tests.push(group.clone()) }
+}
+
+fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str, by: web.Tongue = web.Tongue {}) -> web.Act {
     if ask.trashed { return web.Act {} }
-    let tests: Vec<scope.Where> = []
-    if ask.fits is .Some(original) { tests.push(original.clone()) }
-    if ask.by is .Some(by) { tests.push(group_test(by, ask.per, key) ?? return web.Act {}) }
-    if ask.then is .Some(field) { tests.push(group_test(field, ask.then_per, then) ?? return web.Act {}) }
+    let tests = if ask.fits is .Some(original) { each_of([original.clone()]) } else { [] }
+    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}, by) }
+    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}, by) }
     if (ask.sum is .None || ask.sum == .Some([])) && ask.figures is .Some(all) && !all.is_empty() {
         let one = all[0]
         // A distinct value may belong to many records. No list represents that number.
@@ -192,14 +233,15 @@ fn one_series(by: web.Tongue, q: Question, series: Series, field: Option<scope.F
     for cell in cells {
         let n = cell.amount.as_f64() ?? 0.0
         running += n
-        let number = if q.running { std.json.Value.from_f64(std.f64.round(running * 100.0) / 100.0).encode() } else { cell.amount.encode() }
+        let value = if q.running { running } else { n }
+        let number = if q.running || cell.amount.encode().contains(".") { std.json.Value.from_f64(std.f64.round(value * 100.0) / 100.0).encode() } else { cell.amount.encode() }
         let shown = if cell.amount is .Null { "–" }
             else if cell.amount is .Str { value } { if web.day(value) is .Some(d) { by.day(d) } else { value.clone() } }
             else if series.currency.is_empty() { by.number(number) } else { by.sum(number, series.currency) }
         let short = if cell.amount.as_f64().is_some() { short_sum(by, if q.running { running } else { n }) } else { "" }
         let tick = if ask.per == .Some(.Week) { cell.label.split(" – ")[0].clone() } else { "" }
-        let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency) }
-        out.push(Point { missing: cell.key is .Null, key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value: if q.running { running } else { n }, shown: "${q.before}$shown${q.after}", short, tick, press })
+        let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency, by) }
+        out.push(Point { missing: cell.key is .Null, key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value, shown: "${q.before}$shown${q.after}", short, tick, press })
     }
     out
 }
