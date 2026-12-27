@@ -2,6 +2,7 @@ import { t } from '@lingui/core/macro';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import {
   type Id,
+  type Operations,
   Refused,
   scope,
   sentence,
@@ -94,6 +95,7 @@ export const Composer = ({
     id: Id;
     seen: string;
     shown: WrittenReply;
+    ask: Operations['reply.write']['with'];
   }>();
   const [working, setWorking] = useState(false);
   const [sorry, setSorry] = useState<string>();
@@ -153,12 +155,13 @@ export const Composer = ({
   const review = (isOnceMore = false) =>
     attempt(async () => {
       const id = crypto.randomUUID();
-      const { answer, seen } = await scope.act(
-        'reply.write',
-        isOnceMore ? { ...ask, once_more: true } : ask,
-        { id, preview: true },
-      );
-      setLook({ id, seen: seen ?? '', shown: answer });
+      // What was looked at is what is sent, so whoever answers in between is still heard of.
+      const looked = isOnceMore ? { ...ask, once_more: true } : ask;
+      const { answer, seen } = await scope.act('reply.write', looked, {
+        id,
+        preview: true,
+      });
+      setLook({ id, seen: seen ?? '', shown: answer, ask: looked });
     });
   const send = () =>
     attempt(async () => {
@@ -168,12 +171,10 @@ export const Composer = ({
         sent: now,
         files: ask.files.join(' '),
       });
-      await scope.act(
-        'reply.write',
-        // Whoever has seen that somebody answered already sends it all the same.
-        look.shown.answered ? { ...ask, once_more: true } : ask,
-        { id: look.id, expect: look.seen },
-      );
+      await scope.act('reply.write', look.ask, {
+        id: look.id,
+        expect: look.seen,
+      });
       setLook(undefined);
       letGo();
       setIsAnother(false);
