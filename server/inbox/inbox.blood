@@ -24,13 +24,13 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.index("measured", "trashed note", "the mails that somebody clicked in", only: CLICKED)
 
     b.reads("inbox", std.text.join([
-        "What waits for you: website forms, tasks, deals that should have closed, applications to look at,",
+        "What waits for you: website forms, tasks, conversations assigned to you, deals that should have closed, applications,",
         "somebody who clicked in a mail that you wrote, mail that is not sorted any more, and what you left to be done",
         "and could not be. What is late comes first, then what is due soonest.",
     ], " "), waiting)?
     b.writes("inbox.mark", std.text.join([
         "Marks something in your inbox as read, sets it aside until a time, dismisses it as it stands now,",
-        "or takes it back.",
+        "or takes it back. A conversation is set aside for the team until then or until another letter comes.",
     ], " "), marked, untried: "It takes the name of an item and one of several things to do with it.")?
 }
 
@@ -260,6 +260,7 @@ priv fn waiting(_ask: scope.Nothing) -> Contents needs { scope.Records } fails {
         let state = a.worded("application", "stage", one.state)
         items.push(Item { about: named(one.about), state, late: a.is_over(one.due), ..of("application", one)? })
     }
+    items.append_move(conversations(mut a)?)
     items.append_move(undone(a)?)
     items.append_move(unsorted(mut a)?)
     items.append_move(clicks(mut a)?)
@@ -284,12 +285,18 @@ priv fn Asked.is_over(a: Asked, when: Option<str>) -> bool { when is .Some(at) &
 
 /// Puts on an item what I have said of it.
 priv fn Asked.say(a: Asked, mut one: Item) {
+    let reminder = one.until.clone()
+    if reminder is .Some(until) && until <= a.now { one.until = .None }
     let .Some(at) = a.marks.find_index({ mark => mark.what == one.what }) else { return }
     let mark: view MarkRow = a.marks[at]
     // It is new again when its time has come, and what is put away is nothing that anybody has left unread.
-    one.read = mark.read_at is .Some(read) && !(mark.until is .Some(until) && until <= a.now && read < until)
+    let personal: Option<str> = if one.kind == "thread" { .None } else { mark.until.clone() }
+    one.read = mark.read_at is .Some(read) && !(personal is .Some(until) && until <= a.now && read < until)
+    if one.kind == "thread" && mark.read_at is .Some(read) {
+        if one.at is .Some(latest) && read < latest || reminder is .Some(until) && read < until { one.read = false }
+    }
     one.dismissed = mark.dismissed_as == .Some(one.facts.clone())
-    if !one.dismissed && mark.until is .Some(until) && until > a.now { one.until = .Some(until.clone()) }
+    if !one.dismissed && personal is .Some(until) && until > a.now { one.until = .Some(until.clone()) }
     one.read = one.read || one.dismissed || one.until.is_some()
 }
 
@@ -303,6 +310,40 @@ priv fn Asked.changes_at(a: Asked, items: Vec<Item>) -> Option<str> {
     }
     to_come.sort()
     to_come.get_cloned(0)
+}
+
+// ── Shared conversations ──
+
+@derive(std.Json, scope.Row)
+priv struct WaitingMail {
+    id: str, subject: Option<str>, who: Option<str>, state: str, latest: str, until: Option<str>,
+}
+
+/// An unassigned conversation waits in the shared mailbox. When its owner
+/// has left, bring it to everyone who can give it to somebody else.
+priv fn conversations(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { scope.Refusal } {
+    let .Some(kind) = a.shows("thread", "owner until state latest who subject") else { return [] }
+    a.rests_on("member message reply letter")
+    let mine = scope.it(a.by.member)
+    let orphan = if kind.may.contains("change") { sql.frag(nobodys("t")) } else { sql"0" }
+    let rows: Vec<WaitingMail> = scope.known_unseen(SEEN, sql"""
+        SELECT r.uid AS id, t.subject, t.until, ${kind.field("who")?.at()} AS who,
+          ${kind.field("state")?.at()} AS state, ${kind.field("latest")?.at()} AS latest
+        FROM ${kind.rows()}
+        WHERE t.owner IS NOT NULL AND (t.owner = $mine OR $orphan) AND NOT t.trashed AND ${kind.guard()}
+          AND state IN ('needs_reply', 'unsure')
+        ORDER BY coalesce(t.until > :now, 0), latest DESC LIMIT 500
+        """)?
+    let out: Vec<Item> = []
+    for one in rows {
+        let later: Option<str> = if one.state == "unsure" { .None } else { one.until.clone() }
+        out.push(Item {
+            about: said(one.who), state: one.state.clone(), at: .Some(one.latest.clone()),
+            until: later.clone(), read: later is .Some(until) && until > a.now, facts: "${one.state} ${one.latest}",
+            ..item("thread", one.id, one.subject)?
+        })
+    }
+    out
 }
 
 // ── Forms ──
@@ -513,20 +554,30 @@ priv fn marked(ask: Mark) -> scope.Nothing needs { scope.Records } fails { scope
     if ask.dismissed_as is .Some(facts) {
         set.append_move([scope.to("dismissed_as", facts), scope.to("until", nothing), scope.to("read_at", nothing)])
     }
-    if ask.until is .Some(until) { set.append_move([scope.to("dismissed_as", nothing), scope.to("until", until)]) }
-    // Set aside until now, so that it is there also when nothing else would put it there. Whoever does so has it before
-    // them.
-    if ask.back {
-        set.append_move([scope.to("dismissed_as", nothing), scope.to("until", now), scope.to("read_at", now)])
-    }
-    if set.is_empty() { fail scope.Refusal.new(.Invalid, "Say `read`, `until`, `dismissed_as` or `back`.") }
+    // A conversation has one reminder, wherever somebody put it away. A new
+    // letter clears it there. Read and dismissed belong to the colleague.
     let there: Vec<scope.One> = scope.known_unseen(
         MINE, sql"SELECT id FROM mark WHERE member = $me AND what = ${ask.what}"
     )?
-    let change = if !there.is_empty() { scope.Change.to("mark", there[0].id, set) } else {
-        set.append_move([scope.to("member", me), scope.to("what", ask.what)])
-        scope.Change.make("mark", scope.Records.fresh()?, set)
+    let changes: Vec<scope.Change> = []
+    if (try ask.what.strip_prefix("thread:")).ok() is .Some(id) && (ask.until.is_some() || ask.back) {
+        let until: Option<str> = if ask.back { .None } else { ask.until.clone() }
+        changes.push(scope.Change.to("thread", scope.uuid(id)?, [scope.to("until", until)]))
+        // Do not create a mark for the reminder. Undo would need to trash it.
+        if !there.is_empty() { set.push(scope.to("dismissed_as", nothing)) }
+    } else {
+        if ask.until is .Some(until) { set.append_move([scope.to("dismissed_as", nothing), scope.to("until", until)]) }
+        // Set aside until now, so that it is there also when nothing else would put it there.
+        if ask.back { set.append_move([scope.to("dismissed_as", nothing), scope.to("until", now), scope.to("read_at", now)]) }
     }
-    let _ = scope.Records.put([change])?
+    if !set.is_empty() {
+        if !there.is_empty() { changes.push(scope.Change.to("mark", there[0].id, set)) }
+        else {
+            set.append_move([scope.to("member", me), scope.to("what", ask.what)])
+            changes.push(scope.Change.make("mark", scope.Records.fresh()?, set))
+        }
+    }
+    if changes.is_empty() { fail scope.Refusal.new(.Invalid, "Say `read`, `until`, `dismissed_as` or `back`.") }
+    let _ = scope.Records.put(changes)?
     scope.Nothing {}
 }

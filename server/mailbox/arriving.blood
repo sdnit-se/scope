@@ -433,7 +433,7 @@ priv fn Putting.ends(mut p: Putting, name: str, type: str, mut files: Vec<Put>)
 // ── It is kept ──
 
 @derive(Copy, std.Json, scope.Row)
-priv struct Home { thread: scope.Id, trashed: bool }
+priv struct Home { thread: scope.Id, trashed: bool, later: bool }
 
 @derive(std.Json, scope.Row)
 priv struct Before { id: str, at: str }
@@ -465,6 +465,9 @@ priv fn keep_mail(ask: Asked, found: Option<Fetched>) -> scope.Touched needs { s
     }
     // Somebody who writes again is heard, though the conversation was thrown away.
     if home is .Some(there) && there.trashed && !mail.spam { changes.push(binned("thread", thread, false)) }
+    if home is .Some(there) && there.later && !mail.spam && !who.sent {
+        changes.push(scope.Change.to("thread", thread, [scope.to("until", std.json.Value.Null)]))
+    }
     // What a reply of ours had with it stands on the reply.
     let (files, left_out): (Vec<Put>, Vec<str>) = ([], [])
     if who.reply.is_none() { files = came.files.clone(); left_out = came.left_out.clone() }
@@ -555,7 +558,7 @@ priv fn home_of(mail: Read, id: str, who: Parties, mailbox: scope.Id) -> Option<
     let heads = scope.listed([one.split("@")[0].clone() for one in mail.refers])
     let reply: Vec<scope.Id> = if who.reply is .Some(own) { [own.reply] } else { [] }
     scope.known_one(sql"""
-        SELECT x.thread, t.trashed <> 0 AS trashed FROM (
+        SELECT x.thread, t.trashed <> 0 AS trashed, t.until IS NOT NULL AS later FROM (
           SELECT m.thread, m.id AS n FROM message_all m WHERE lower(m.message_id) IN ${scope.listed(refers)}
           UNION ALL SELECT m.thread, m.id FROM mail_mark k JOIN message_all m ON m.id = k.id
             WHERE k.mark = ${"<${id.lower()}>"}
