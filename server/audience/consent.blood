@@ -167,6 +167,11 @@ pub fn keys_for(emails: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault
 /// The records of these addresses, which are made where there are none. Only Scope writes them, so whoever calls this
 /// is acting.
 pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    addresses_with_keys(emails)?.1.clone()
+}
+
+/// The key that belongs to each record, also when a job was queued with the other spelling.
+pub fn addresses_with_keys(emails: Vec<str>) -> (Vec<str>, Vec<scope.Id>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let keys = keys_for(emails)?
     let ids: Map<str, scope.Id> = Map.new()
     let there: Vec<Known> = scope.known(sql"""
@@ -181,7 +186,8 @@ pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records, scop
         ids.insert(key.clone(), id)
     }
     let _ = scope.Records.put(made)?
-    [ids.lookup(key) ?? fail scope.Refusal.broken() for key in keys]
+    let all = [ids.lookup(key) ?? fail scope.Refusal.broken() for key in keys]
+    (keys, all)
 }
 
 @derive(std.Json, scope.Ts)
