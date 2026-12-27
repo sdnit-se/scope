@@ -107,7 +107,7 @@ const Sorry = styled.div`
 type Placed = Part & { part: string; from: number; count: number; isOpen: boolean; foot: boolean };
 
 /** Where the keyboard is: on a row, or on one of its cells, and whether it came there from a box, as it does down a column. */
-type Spot = { id: string; n: number; column: string | null; isOn?: boolean; past?: Unwritten };
+type Spot = { id: string; n: number; column: string | null; isOn?: boolean; past?: Unwritten; isBelow?: boolean };
 
 /** Where somebody was in a list before they opened something in it. */
 const left = new Map<string, number>();
@@ -394,7 +394,7 @@ export const Table = () => {
     const line = way === 'down' ? (here === undefined ? spot.n : here + 1) : here;
     if (line !== undefined && next && go(line, next.field.name, true)) return;
     // Keep the cell for the arrows, but what is typed next is for a cell that does not exist.
-    setSpot({ ...spot, isOn: true, past: unwritten() });
+    setSpot({ ...spot, isOn: true, past: unwritten(), isBelow: way === 'down' });
   });
 
   const pick = async (id: string, line: number, isRange: boolean) => {
@@ -459,10 +459,12 @@ export const Table = () => {
     const enters = isEnter || (spot?.past !== undefined && key === Key.F2);
     if (spot?.past) {
       // What is typed now is meant for rows that are not there, so nothing here opens or changes until somebody moves, presses a cell or F2.
-      if (letter !== undefined || isEnter || key === Key.Backspace || key === Key.Delete) {
+      // Below the last row Tab goes on to the next value too, as for whoever writes one row after another.
+      const isTab = key === Key.Tab && spot.isBelow;
+      if (letter !== undefined || isEnter || isTab || key === Key.Backspace || key === Key.Delete) {
         done();
         if (letter) spot.past.write(letter);
-        else if (isEnter && spot.past.hasText) spot.past.write('\n');
+        else if ((isEnter || isTab) && spot.past.hasText) spot.past.write(isEnter ? '\n' : '\t');
         return;
       }
       if (enters) setSpot({ ...spot, past: undefined });

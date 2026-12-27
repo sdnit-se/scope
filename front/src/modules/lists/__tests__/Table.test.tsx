@@ -420,8 +420,8 @@ describe('the keyboard on a cell', () => {
     ['Enter', 'stage', 'ArrowLeft', 'phone', 2],
     ['Enter', 'stage', 'ArrowRight', 'tags', 2],
     ['Enter', 'stage', 'ArrowUp', 'stage', 1],
-    ['Enter', 'stage', 'Tab', 'tags', 2],
-    ['Enter', 'stage', 'Shift+Tab', 'phone', 2],
+    ['Enter', 'stage', 'Tab', 'stage', 2],
+    ['Enter', 'stage', 'Shift+Tab', 'stage', 2],
     ['Tab', 'stage', 'ArrowLeft', 'phone', 1],
     ['Tab', 'stage', 'ArrowRight', 'stage', 1],
     ['Tab', 'stage', 'ArrowUp', 'stage', 0],
@@ -432,7 +432,7 @@ describe('the keyboard on a cell', () => {
     ['Shift+Tab', 'name', 'ArrowUp', 'name', 0],
     ['Shift+Tab', 'name', 'Shift+Tab', 'name', 1],
     ['Shift+Tab', 'name', 'Tab', 'phone', 1],
-  ] as const)('after %s past the edge from %s, %s still moves from that cell', async (leave, column, move, to, row) => {
+  ] as const)('after %s past the edge from %s, %s goes on from that cell, and Tab opens nothing below the last row', async (leave, column, move, to, row) => {
     serve(names(3));
     await start(leave === 'Enter' ? some : viewOf({ ...some, columns: some.columns.slice(0, 3) }), kind('deal', FIELDS));
     const key = (name: string) => name === 'Shift+Tab' ? '{Shift>}{Tab}{/Shift}' : `{${name}}`;
@@ -458,6 +458,15 @@ describe('the keyboard on a cell', () => {
     else fireEvent.click(document.querySelector('[data-row] [data-cell="name"]')!);
     expect(await screen.findByRole('textbox')).toHaveValue('one');
     expect(changed().flat()).toHaveLength(1);
+  });
+
+  it('leaves the last row as it was saved for whoever goes on row by row', async () => {
+    const { changed } = serve(names(1));
+    await start(viewOf({ ...some, columns: [{ field: 'name' }, { field: 'amount' }] }), kind('deal', [...FIELDS, field('amount', { type: 'money' })]));
+    fireEvent.click(document.querySelector('[data-row] [data-cell="name"]')!);
+    await userEvent.keyboard('{Control>}a{/Control}one{Tab}123{Enter}{Shift>}{Tab}{/Shift}two{Tab}456{Enter}');
+    expect(screen.getByText('two 456')).toBeVisible();
+    expect(changed().flat()).toMatchObject([{ set: { name: 'one' } }, { set: { amount: { amount: 123, currency: 'SEK' } } }]);
   });
 
   it('writes in the cell reached with the arrows after going past the end', async () => {
