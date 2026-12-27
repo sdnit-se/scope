@@ -1,0 +1,100 @@
+/// The designer without a browser: what is pressed, dropped and typed, what is sent, and what becomes of it when the server says no.
+namespace page
+
+const DRAFT: str = "11111111-1111-4111-8111-111111111111"
+const PAGE_OF_IT: str = r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]}}"#
+fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}" }
+fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}" }
+fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
+fn designer(kept: str = "", revision: u64 = 5) -> web.Trial {
+    let keeps: Map<str, str> = Map.new()
+    if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT", kept.clone()) }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("letter"), web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, "/letter/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps })
+}
+/// The last save that was sent.
+fn last_save(t: web.Trial) -> str {
+    let out: str = ""
+    for one in t.sent { if one.contains("\"do\":\"draft.save\"") { out = one.clone() } }
+    out
+}
+
+test "a letter opens as it will look, and saves what somebody writes when they stop" {
+    let p = designer()
+    assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
+    // The browser is given the letter to draw, and until it can the server's own.
+    assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("On site") }) && p.sent.any({ one => one.contains("\"do\":\"draft.draw\"") })
+    p.types("Subject", "On call at weekends")
+    assert p.shows("Saving ...") && last_save(p).is_empty()
+    p.waits(500)
+    assert last_save(p).contains("On call at weekends")
+    p.settles()
+    assert p.shows("Saved") && !p.shows("Saving")
+    p.press("Undo")
+    p.waits(500)
+    assert p.holds("Subject") == "On call" && last_save(p).contains("\"subject\":\"On call\"")
+}
+
+test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
+    let p = designer()
+    p.types("Subject", "On call at")
+    p.waits(100)
+    p.types("Subject", "On call at weekends")
+    assert (p.kept.lookup("unsaved letter $DRAFT") ?? "").contains("weekends")
+    p.waits(500)
+    p.loses()
+    p.waits(400)
+    p.loses()
+    assert p.shows("Waiting for the line")
+    p.waits(2_000)
+    p.settles()
+    assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT") ?? "").is_empty()
+    // The next time it is opened, what never arrived is there and goes by itself.
+    let kept = std.json.encode(Unsaved { name: "January", text: body_of().replace("On call", "Written on the train"), base: 5 })
+    let again = designer(kept)
+    assert again.holds("Subject") == "Written on the train" && last_save(again).contains("on the train")
+    // Somebody has saved it since, so whoever wrote says what becomes of it.
+    let late = designer(kept, 9)
+    assert late.holds("Subject") == "On call" && late.shows("never reached Scope")
+    late.press("Use it")
+    assert late.holds("Subject") == "Written on the train"
+}
+
+test "a colleague who was first is not written over without a word" {
+    let p = designer()
+    p.types("Subject", "Mine")
+    p.answers.insert("draft.open", opened_as(8, body_of().replace("On call", "Theirs")))
+    p.waits(500)
+    p.refuses("Somebody has saved it since you opened it.", "moved")
+    p.settles()
+    assert p.shows("Somebody has saved this since you opened it") && p.holds("Subject") == "Mine"
+    p.press("Save mine")
+    p.settles()
+    p.waits(100)
+    assert last_save(p).contains("\"revision\":8") && last_save(p).contains("Mine")
+    p.settles()
+    assert p.shows("Saved")
+}
+
+test "a letter that has gone is only read" {
+    let p = designer()
+    p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
+    assert p.shows("so its words stay as they are")
+    p.types("Subject", "Other")
+    p.waits(500)
+    assert last_save(p).is_empty()
+}
+
+test "what was saved after somebody had left is not offered again as something that was lost" {
+    let p = designer()
+    p.types("Subject", "On call at weekends")
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.waits(500)
+    assert last_save(p).contains("weekends")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
+    p.happens(web.Happened { what: "go", text: "/letter/$DRAFT" })
+    p.waits(10_000)
+    p.settles()
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
+}
