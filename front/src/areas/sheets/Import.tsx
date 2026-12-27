@@ -239,6 +239,7 @@ const Steps = ({ kind, onClose }: ImportProps) => {
   const [kept, setKept] = useState<Kept>({
     saved: 0,
     refused: [],
+    unsure: [],
     parts: [],
   });
   const [total, setTotal] = useState(0);
@@ -391,7 +392,7 @@ const Steps = ({ kind, onClose }: ImportProps) => {
       stopped.current = false;
       setTotal(changes.length);
       setUndone(false);
-      setKept({ saved: 0, refused: [], parts: [] });
+      setKept({ saved: 0, refused: [], unsure: [], parts: [] });
       setStep('saving');
       try {
         // Whoever leaves in the middle has half of it.
@@ -417,6 +418,10 @@ const Steps = ({ kind, onClose }: ImportProps) => {
         t`Cannot be read: ${[...line.wrong].map((column) => data.headings[column]).join(', ')}`,
     })),
     ...kept.refused,
+    ...kept.unsure.map((nr) => ({
+      nr,
+      why: t`Scope could not be reached, so nobody knows whether this row is saved. Look for it before you bring it in again.`,
+    })),
   ];
 
   const later = (
