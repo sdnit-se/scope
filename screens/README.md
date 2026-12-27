@@ -35,6 +35,7 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.value` want its id. In a field Ctrl+Z is the field's.
 - **A page that saves by itself**, such as one with a letter, sends with `s.call = d.sends_own(steps, 400, s.call)`: letters that follow each other go as one, and `d.fate(s.call)` says in `asks` what became of it. `d.keep(name, text)` has the browser keep something until it is kept as `""`, also when the tab is closed, and `d.kept(name)` reads it.
 - **Files** are dropped or pasted in an element that has `.Files(web.say(Msg.Files { picked: web.TYPED }))`, or picked by a press on something in it that `.Chooses`. `d.sends_files(picked, record)` in `on` does the rest, and `v.files` are those on their way.
+- **A picture for a letter** comes in the same way, and `d.brings(picked)` has the browser make one of it that all mail programs show, or cut one that is there anew (`host/picture.ts`). `d.fate(call)` says how it goes, and `d.brought(call)` what it has become.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
@@ -52,6 +53,12 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 ## A text
 
 `part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
+
+## A letter to many
+
+`part/letter.blood` is a letter, or the design that letters follow, as data: sections, their columns and the parts in those. All that is done to one (`places`, `doubles`, `in_columns`) is a function there, and what stands in a part is kept as the server has it. `part/letter_dials.blood` says what one can change of each thing in it.
+
+Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whose whole work is the server's `scope.designer.drawn`. The browser fetches it when somebody opens the first letter, and `host/letter.ts` puts what it draws into a page of its own, so that a phone's width holds in it. A view gives it with `.Attr("letter", l.asked(brand, values, marks, dark))` on an `iframe`, and what the server has drawn with `.Attr("letter-page", html)`, which stands there until `v.has("letter")`. `letter/drawn.json` has the hash of 32 letters: `letter/draw_tests.blood` holds the server to it, and `letter/letter.test.ts` the program that has been built. When the server is to draw otherwise, the failing test says what belongs there.
 
 ## A page
 
