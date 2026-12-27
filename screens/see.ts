@@ -4,18 +4,18 @@
 //     ./start company -- screens/see.ts /customers                               as a seller sees it on a desk
 //     ./start company -- screens/see.ts /customers 390 dark 'await page.click("text=Stenvik")'
 //
-// Numbers are widths, `dark` and `sv` are what they say, and any other text is done to the page (Playwright's `page`) before the picture.
+// Numbers are widths, `dark` and `sv` are what they say, `as-admin` is another colleague, and any other text is done to the page (Playwright's `page`) before the picture.
 import { mkdirSync } from 'node:fs'
 import { at, colleague, ends_by, pictures as to, starts } from './stage.ts'
 
 const args = process.argv.slice(2), address = args[0] ?? '/', widths = args.filter((one) => /^\d+$/.test(one)).map(Number)
-const steps = args.slice(1).filter((one) => !/^(\d+|dark|sv)$/.test(one))
+const steps = args.slice(1).filter((one) => !/^(\d+|dark|sv|as-\w+)$/.test(one))
 mkdirSync(to, { recursive: true })
 ends_by(40)
 
 const browser = await starts()
 await Promise.all((widths.length ? widths : [1440]).map(async (width) => {
-  const mine = await colleague(browser, { width, dark: args.includes('dark'), sv: args.includes('sv') })
+  const mine = await colleague(browser, { width, dark: args.includes('dark'), sv: args.includes('sv'), as: args.find((one) => /^as-\w+$/.test(one))?.slice(3) })
   const page = await mine.newPage(), wrong: string[] = []
   page.on('pageerror', (one) => wrong.push(`error: ${one.message}\n${one.stack?.slice(0, 400)}`))
   page.on('console', (one) => { if (one.type() !== 'debug') wrong.push(`${one.type()}: ${one.text().slice(0, 300)}`) })
