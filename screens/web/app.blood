@@ -230,7 +230,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.past.len() > 0 { let last = a.d.past[a.d.past.len() - 1].clone(); a.d.takes_back(last) } },
             .TakeBack(call) => a.d.takes_back(call),
-            .Sends { slot } => a.lends_text(slot),
+            .Sends { slot, empty } => a.lends_out(slot, empty),
         }
     }
     let more = std.mem.take(mut a.d.steps)
@@ -248,14 +248,15 @@ priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
     if !s.kept.is_empty() { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) }
     a.v.slots.insert(slot, s)
 }
-/// The text goes with the call that has just been made. When none was, it stays.
-priv fn App.lends_text(mut a: App, slot: u64) {
+/// What stands there goes with the call that has just been made. When none was, it stays.
+priv fn App.lends_out(mut a: App, slot: u64, empty: str) {
     let call: str = ""
     for f in a.d.flights { if f.turn == a.d.turn && f.asks.is_empty() { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     if call.is_empty() { return }
-    s.sent.push(Sent { call, text: std.json.decode<str>(s.value) ?? "" })
-    s.value = "\"\""
+    s.sent.push(Sent { call, value: s.value.clone(), empty: empty.clone() })
+    s.value = empty.clone()
+    s.sorry = ""
     a.keeps(slot, s)
 }
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.

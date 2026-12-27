@@ -68,18 +68,21 @@ pub struct Slot {
     pub value: str, pub kept: str = "", pub turn: u64 = 0, pub stays: bool = false,
     /// What a part has been told since it was drawn.
     @std.Json(omit_empty) pub heard: Vec<str> = [],
-    /// Texts that have been sent from it and are not known to have arrived, and why the last one came back.
+    /// What has been sent from it and are not known to have arrived, and why the last one came back.
     @std.Json(omit_empty) pub sent: Vec<Sent> = [], @std.Json(omit_empty) pub sorry: str = "",
 }
 
 pub const SPARE: u64 = 2
 pub const SCROLLS: u64 = 12
 @derive(std.Json)
-pub struct Sent { pub call: str, pub text: str }
-/// All that lies in it, as it is kept in the browser: what was sent and may not have arrived comes before what is written now.
+pub struct Sent { pub call: str, pub value: str, pub empty: str }
+/// All that lies in it, as it is kept in the browser: what was sent and may not have arrived comes before what is written now. Two texts stand under each other. Of anything else, such as a
+/// day, there is one, and what somebody has picked since goes first.
 pub fn Slot.all(s: Slot) -> str {
     if s.sent.is_empty() { return s.value.clone() }
-    let texts = [one.text.clone() for one in s.sent]
+    let last = s.sent[s.sent.len() - 1]
+    if s.kept.is_empty() { return if s.value == last.empty { last.value.clone() } else { s.value.clone() } }
+    let texts = [std.json.decode<str>(one.value) ?? "" for one in s.sent]
     texts.push(std.json.decode<str>(s.value) ?? "")
     std.json.encode(std.text.join([one.clone() for one in texts if !one.is_empty()], "\n\n"))
 }

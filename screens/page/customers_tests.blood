@@ -133,6 +133,25 @@ test "what was written is kept until the server has it, and stands there again w
     assert p.holds("Write a note") == "The first\n\nThe second"
 }
 
+test "all that was written comes back together, and why it did is gone once it is sent again" {
+    let p = opens("/customers/$B")
+    p.types("Write a note", "They called")
+    p.press("When: Today")
+    p.press("22 Dec")
+    p.refuses("Not now.")
+    p.press("Write")
+    // The day is today's again for the next one, and that of this one stands on the note itself.
+    p.press("When: Today")
+    p.happens(web.Happened { what: "tick" })
+    p.settles()
+    assert p.holds("Write a note") == "They called" && p.shows("Not now.") && p.shows("22 Dec")
+    p.waits(20_000)
+    p.press("Write")
+    assert p.sent[p.sent.len() - 1].contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"") && !p.shows("Not now.")
+    p.settles()
+    assert !p.shows("Not now.")
+}
+
 test "a key that takes back letters is the field's" {
     let p = opens("/customers/$B")
     p.press("More")
