@@ -84,6 +84,8 @@ pub struct Happened {
 pub struct Begins {
     pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
+    /// The call already answered by the time the program arrived.
+    pub first: str = "", pub high: f64 = 900.0,
     /// Somebody writes the screens here.
     pub builds: bool = false,
     /// The state of the program before, when there was one, and what had the keyboard there.
@@ -124,10 +126,11 @@ pub struct App {
     out: Vec<Errand> = [],
 }
 
-pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
+pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = []) -> str {
     a.d.now = now.to_i64()
     a.v.touch = b.touch
     a.v.wide = b.wide
+    a.v.high = b.high
     a.v.builds = b.builds
     a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
@@ -158,6 +161,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     } else { a.opens(site, b.address, "{}") }
     a.d.ahead = b.ahead
     a.address = b.address.clone()
+    if !b.first.is_empty() { a.d.before(b.first, body) }
     a.draws(site)
 }
 
@@ -261,7 +265,7 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
     for node in a.drawn.nodes {
         if node.dom != w.node { continue }
         let slot = scroll_slot(node.id)
-        let was = Scrolled { top: a.top_of(node.id), high: if a.v.slots.get_view(slot) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).high } else { 900.0 } }
+        let was = Scrolled { top: a.top_of(node.id), high: if a.v.slots.get_view(slot) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).high } else { a.v.high } }
         let now = Scrolled { top: w.top, high: w.high }
         a.v.slots.insert(slot, Slot { value: std.json.encode(now), turn: a.v.turn, stays: true })
         let spare = std.mem.replace(mut a.v.spare, SCROLLS)
@@ -380,7 +384,7 @@ priv fn App.knows(mut a: App) {
     let now = answered(a.d.known, kinds) + answered(a.d.known, me)
     if now == a.kinds_of { return }
     a.kinds_of = now
-    if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = all.kinds.clone() }
+    if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone() }
 }
 /// What is known stands with the data, and with the view while that is drawn.

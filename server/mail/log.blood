@@ -452,7 +452,8 @@ pub fn HasAnswer.said(b: HasAnswer) -> str needs { scope.Records } {
 priv fn answered_by(note: scope.Id) -> str needs { scope.Records } fails { scope.Refusal } {
     let found: Vec<HasAnswer> = scope.known_unseen("Whoever would answer a mail hears that it has an answer, and nothing of what that says.", sql"""
         SELECT x.id, iif(x.went IS NULL, x.sender, coalesce((SELECT name FROM record WHERE id = m.by), m.via, '')) AS who,
-          x.went IS NOT NULL AND m.by IS ${me()} AS mine, coalesce(x.mailed_at, m.at) AS at
+          iif(x.went IS NULL, EXISTS (SELECT 1 FROM member_all e WHERE e.id = ${me()} AND lower(e.email) = lower(x.sender)), m.by IS ${me()}) AS mine,
+          coalesce(x.mailed_at, m.at) AS at
         ${sql.frag(SENT)} JOIN note_mail y ON y.id = $note AND y.direction = 'received' AND x.id <> y.id
         WHERE x.thread_id = coalesce(y.thread_id, y.message_id) AND x.direction = 'sent' AND x.went IS NOT 'not_sent' AND n.trashed = 0
           AND coalesce(x.mailed_at, m.at) > y.mailed_at

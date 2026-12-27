@@ -30,10 +30,10 @@ const hears = async (mine: BrowserContext) => {
   await mine.addInitScript(() => {
     const { instantiate } = WebAssembly, decoder = new TextDecoder()
     WebAssembly.instantiate = (async (module: WebAssembly.Module, imports: WebAssembly.Imports) => {
-      const its = (await instantiate(module, imports)).exports as any, told: { what: string; body: string; now: number }[] = []
+      const its = (await instantiate(module, imports)).exports as any, told: { what: string; body: string; now: number; first?: string }[] = []
       const text = (at: number, size: number) => decoder.decode(new Uint8Array(its.memory.buffer).slice(at, at + size))
       const exports = { ...its,
-        screens_begin(at: number, size: number, now: number) { told.push({ what: '', body: text(at, size), now }); return its.screens_begin(at, size, now) },
+        screens_begin(at: number, size: number, now: number, body: number, long: number) { told.push({ what: '', body: text(at, size), now, first: text(body, long) }); return its.screens_begin(at, size, now, body, long) },
         screens_happened(app: bigint, at: number, size: number, body: number, long: number) {
           told.push({ what: text(at, size), body: text(body, long), now: 0 })
           try { return its.screens_happened(app, at, size, body, long) } catch (e) { void (globalThis as any).fell(JSON.stringify(told)); throw e }
