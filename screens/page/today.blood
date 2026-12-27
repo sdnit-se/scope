@@ -88,12 +88,12 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         }
         let here = rows.find_index({ i => i.what == at.open })
         let next = if here is .Some(n) { n + 1 } else { 0u64 }
-        let keys: Vec<web.Set> = []
+        let keys: Vec<web.Set> = [.Label(t"Today")]
         if v.open.is_empty() && (!overview || preview) {
             if next < rows.len() { keys.push(.Keys("j", open_waiting(rows[next]))) }
             if here is .Some(n) && n > 0 { keys.push(.Keys("k", open_waiting(rows[n - 1]))) }
         }
-        v.el("section", TODAY, [.Label(t"Today")]) { v =>
+        v.el("section", TODAY, keys) { v =>
             if !v.narrow || here.is_none() && !overview {
                 v.el("div", QUEUE, [.IsIf("alone", here.is_none() && !overview)]) { v =>
                     if reviewing {
@@ -107,7 +107,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                     if !box.missing.is_empty() { part.empty(mut v, t"Your role hides some items.") }
                     if reviewing && s.older.waits() { part.empty(mut v, t"Fetching ...") }
                     else if rows.is_empty() && (old.is_empty() || reviewing) { part.empty(mut v, if at.words.is_empty() && at.only.is_empty() { t"Nothing waiting here." } else { t"Nothing here fits." }) }
-                    let list = keys.clone()
+                    let list: Vec<web.Set> = []
                     list.push(.Scroll)
                     list.push(.Key("${at.tray} ${at.only} ${at.words} ${at.pile}"))
                     v.el("div", WAITING, list) { v =>
@@ -120,7 +120,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             }
             if overview { s.older.show(mut v, old, mine, preview, { move pile, move what => web.say(TodaySaid.Review(pile)).and(web.say(TodaySaid.Open(what))) }) }
             else if here is .Some(n) {
-                read_waiting(mut v, s, at, rows, n, keys)
+                read_waiting(mut v, s, at, rows, n)
             }
         }
     }
@@ -192,11 +192,11 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents) {
     if !at.only.is_empty() { part.button(mut v, part.today_kind(at.only).0, web.go(web.to("today", all)), sign: .Close) }
 }
 
-fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.Item>, n: u64, keys: Vec<web.Set>) {
+fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.Item>, n: u64) {
     let (i, shuts) = (rows[n].clone(), web.to("today", TodayAt { open: "", ..at.clone() }))
     let label = part.today_kind(i.kind).0
     let title = if i.title.is_empty() { v.tongue.says(label) } else { i.title.clone() }
-    part.reading(mut v, i.what, title, shuts, keys) { v =>
+    part.reading(mut v, i.what, title, shuts) { v =>
         part.bar(mut v) { v =>
             v.el("div", UPCOMING, []) { v =>
                 if !i.about.is_empty() {

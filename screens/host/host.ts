@@ -182,7 +182,8 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   // A key that is hit while nothing has the keyboard is for the page as a whole.
-  const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
+  const from = event.target === document.body ? root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild : event.target
+  const node = near(from, what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
@@ -259,12 +260,13 @@ document.addEventListener('keydown', (event) => {
   // Enter on a button in a row is the button's.
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
   // A letter belongs to the field that somebody writes in, whatever it does in the list around that.
-  const letter = in_field(event) && [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && near(event.target, 'keys', key) !== event.target
-  if (!letter && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  const character = [...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey
+  const letter = character && near(event.target, 'keys', key) !== event.target
+  // A value that can be written in takes the first letter before a shortcut around it.
+  if (letter && key !== 'Space' && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) { event.preventDefault(); return }
+  if (!(letter && in_field(event)) && hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
   // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
   if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
-  // A letter on something that can be written in begins it, and so does what is pasted there.
-  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 const waiting = new WeakSet<HTMLElement>()
 /** Where a list is to stand as soon as its rows are there, unless somebody has gone elsewhere meanwhile. */

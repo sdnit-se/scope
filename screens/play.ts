@@ -18,7 +18,7 @@ const opens = async (address: string, how: How = {}) => {
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404) bad.push(`404 for ${one.request().postData()?.slice(0, 300)}`) })
   await page.goto(at + address)
-  await page.waitForSelector(address === '/parts' ? 'h2' : '[role=row][tabindex]')
+  await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : '[role=row][tabindex]')
   return page
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
@@ -42,6 +42,34 @@ const reads = async (page: Page, where: string) => {
   const found = await page.evaluate(async () => ((await (globalThis as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })).violations as { id: string; nodes: { html: string; failureSummary: string }[] }[]).map((one) => `${one.id} ×${one.nodes.length}: ${one.nodes[0]!.html.slice(0, 140)} ${one.nodes[0]!.failureSummary.split('\n')[1] ?? ''}`))
   for (const one of found) bad.push(`axe, ${where}: ${one}`)
   if (!found.length) good++
+}
+
+const today = async () => {
+  const page = await opens('/today')
+  await tells(page, 'J when nothing has the keyboard', async () => {
+    await page.keyboard.press('j')
+    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    await next.waitFor()
+    const first = page.url()
+    await next.click()
+    await page.keyboard.press('j')
+    await page.waitForURL((at) => at.href !== first)
+    is('a click in plain text leaves J with the page', new URL(page.url()).pathname.startsWith('/today/'))
+  })
+  await tells(page, 'the first letter in a value', async () => {
+    await page.goto(at + '/today')
+    await page.getByText('Look first', { exact: true }).first().click()
+    const task = value(page, 'Assignee')
+    await task.waitFor()
+    const here = page.url()
+    for (const key of ['j', 'k']) {
+      await task.focus()
+      await page.keyboard.type(key)
+      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
+      await page.keyboard.press('Escape')
+    }
+  })
+  await page.context().close()
 }
 
 const desk = async () => {
@@ -571,7 +599,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, finger }), only = process.argv.slice(2)
+const named = Object.entries({ today, desk, lists, record, values, halves, narrow, areas, ids, fallen, interrupted, light, dark, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
