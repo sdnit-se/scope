@@ -49,7 +49,7 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     let subject = if i.kind == "deal" {
         v.tongue.says(t"Still in $state")
     } else if i.kind is "submission" | "application" && !i.about.is_empty() { i.about.clone() }
-    else if i.title.is_empty() { state } else { i.title.clone() }
+    else if i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
         .Called("$name, $subject"), if chosen { .Aria("current", "true") } else { .None }]) { v =>
         if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, .None) }
@@ -71,6 +71,14 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     }
 }
 
+fn task_title(title: str, name: str) -> str {
+    let short = name.strip_suffix(" AB") ?? name.clone()
+    for company in [name.clone(), short] {
+        if (try title.strip_suffix(" $company")).ok() is .Some(before) && !before.trim().is_empty() { return before.trim() }
+    }
+    title.clone()
+}
+
 /// Activity since the due date is a reason to look at tasks together,
 /// never a reason to tick them for somebody.
 @derive(std.Json)
@@ -79,15 +87,21 @@ struct AboutTask { first: Vec<web.Link> }
 struct TaskWith { id: scope.Id, about: Option<AboutTask> }
 @derive(std.Json, web.Row)
 struct Since { id: scope.Id, customer: Option<str>, latest: Option<str> }
+@derive(std.Json, web.Row)
+struct Reminder { id: scope.Id, what: str, until: Option<str> }
 @derive(std.Json)
 pub struct Older {
+    reminders: web.Asked<Reminder> = web.Asked.none(),
+    needs_reminders: bool = false,
+    reviewing: str = "",
+    order: Vec<str> = [],
     tasks: web.Asked<TaskWith> = web.Asked.none(),
     companies: web.Asked<Since> = web.Asked.none(),
     needs_tasks: bool = false,
     needs_companies: bool = false,
 }
 
-pub fn older_task(i: scope.inbox.Item, now: i64) -> bool {
+fn old_due(i: scope.inbox.Item, now: i64) -> bool {
     if i.kind != "task" || i.dismissed || i.until.is_some() { return false }
     web.moment(i.due ?? "") is .Some(due) && due.ms < now - 7 * 86_400_000
 }
@@ -97,9 +111,53 @@ fn these_ids(kind: str, ids: Vec<scope.Id>) -> scope.Find {
     scope.Find { kind: kind.clone(), fits: .Some(fits), limit: .Some(ids.len()) }
 }
 
-/// Ask only while somebody is looking at the piles. Two customers can have the same name.
-pub fn Older.asks(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
-    let ids = [i.id for i in items if older_task(i, d.now)]
+/// The inbox drops until when a task returns. Its mark keeps the date,
+/// including for “Move to inbox”. Never put a reminder back in an old pile.
+pub fn Older.includes(o: Older, i: scope.inbox.Item, now: i64) -> bool {
+    if !old_due(i, now) { return false }
+    if o.needs_reminders {
+        if !(o.reminders.state() is .Here) { return false }
+        for n in 0..o.reminders.len() {
+            let mark = o.reminders.row(n)
+            if mark.what == i.what && mark.until.is_some() { return false }
+        }
+    }
+    true
+}
+
+pub fn Older.asks(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>, pile: str, overview: bool) {
+    if !pile.is_empty() && o.reviewing == pile { return }
+    o.reviewing = ""
+    o.order = []
+    let names = [i.what.clone() for i in items if old_due(i, d.now)]
+    o.needs_reminders = false
+    if !names.is_empty() && d.member is .Some(id) && d.kind("mark").is_some() {
+        o.needs_reminders = true
+        let fits = scope.Where { all: .Some([web.is("member", id), scope.Where { field: .Some("what"), equals: .Some(scope.to("what", names).1) }]) }
+        d.find(mut o.reminders, scope.Find { kind: "mark", fits: .Some(fits), limit: .Some(names.len()) })
+    }
+    if !overview && pile.is_empty() { return }
+    let old = [i.clone() for i in items if o.includes(i, d.now)]
+    o.related(mut d, old)
+    // Keep the order we started with. Finishing a task changes latest
+    // activity at its company, but must not move the next task away.
+    if !pile.is_empty() && !o.waits() {
+        o.order = [i.what.clone() for i in old if o.which(i) == pile]
+        o.reviewing = pile.clone()
+    }
+}
+
+pub fn Older.remaining(o: Older, items: Vec<scope.inbox.Item>) -> Vec<scope.inbox.Item> {
+    let out: Vec<scope.inbox.Item> = []
+    for key in o.order {
+        if items.find_index({ i => i.what == key && !i.dismissed && i.until.is_none() }) is .Some(n) { out.push(items[n].clone()) }
+    }
+    out
+}
+
+/// Two customers can have the same name.
+fn Older.related(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
+    let ids = [i.id for i in items]
     o.needs_tasks = !ids.is_empty() && d.kind("task") is .Some(task) && task.fields.any({ f => f.name == "about" })
     o.needs_companies = false
     if !o.needs_tasks { return }
@@ -117,7 +175,7 @@ pub fn Older.asks(mut o: Older, mut d: web.Data, items: Vec<scope.inbox.Item>) {
 }
 
 pub fn Older.waits(o: Older) -> bool {
-    o.needs_tasks && o.tasks.state() is .Waits || o.needs_companies && o.companies.state() is .Waits
+    o.needs_reminders && o.reminders.state() is .Waits || o.needs_tasks && o.tasks.state() is .Waits || o.needs_companies && o.companies.state() is .Waits
 }
 
 fn Older.which(o: Older, i: scope.inbox.Item) -> str {

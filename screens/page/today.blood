@@ -27,9 +27,9 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         if d.member is .Some(id) && d.kind("member") is .Some(k) && k.fields.any({ f => f.name == "name" }) {
             d.find(mut s.mine, scope.Find { kind: "member", fields: .Some(["name"]), fits: .Some(web.is("id", id)) })
         }
-        if at.open == "older" || !at.pile.is_empty() || home(at) {
+        if at.tray.is_empty() && at.only.is_empty() && at.words.is_empty() {
             let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
-            if answer is .Some(box) { s.older.asks(mut d, box.items) }
+            if answer is .Some(box) { s.older.asks(mut d, box.items, at.pile, at.open == "older" || home(at)) }
         }
         let .Some(two) = (try at.open.split_once(":")).ok() else { return }
         let id = scope.Id.parse(two.after) ?? return
@@ -49,7 +49,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                 d.focus("today heading")
                 let (_, answer) = d.look<scope.Nothing, scope.inbox.Contents>("inbox", scope.Nothing {})
                 if answer is .Some(box) && box.items.any({ i => i.what == key && !i.read }) {
-                    mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) })
+                    mark_inbox(mut d, scope.inbox.Mark { what: key.clone(), read: .Some(true) }, true)
                 }
             },
             .Mark(mark) => { if at.open == mark.what { mark_inbox(mut d, mark) } },
@@ -79,12 +79,12 @@ impl web.Page<TodayAt, TodaySaid> for Today {
             .Some(web.Link { id, name: (try std.json.decode<str>(person.field("name"))).ok() })
         } else { .None }
         let ordinary = at.tray.is_empty() && at.words.is_empty() && at.only.is_empty()
-        let old = [i.clone() for i in box.items if ordinary && part.older_task(i, v.tongue.now)]
+        let old = [i.clone() for i in box.items if ordinary && s.older.includes(i, v.tongue.now)]
         let reviewing = !at.pile.is_empty()
         let preview = !v.narrow && home(at) && !old.is_empty()
         let overview = at.open == "older" || preview
-        let rows = if reviewing { s.older.pile(old, at.pile) } else {
-            [i.clone() for i in box.items if fits_today(i, at) && !(ordinary && part.older_task(i, v.tongue.now))]
+        let rows = if reviewing { s.older.remaining(box.items) } else {
+            [i.clone() for i in box.items if fits_today(i, at) && !(ordinary && s.older.includes(i, v.tongue.now))]
         }
         let here = rows.find_index({ i => i.what == at.open })
         let next = if here is .Some(n) { n + 1 } else { 0u64 }
@@ -146,10 +146,12 @@ fn today_fields(kind: str) -> Vec<str> {
     }
 }
 
-/// A personal mark is never the change that Ctrl Z should take back.
-fn mark_inbox(mut d: web.Data, mark: scope.inbox.Mark) {
+/// Opening a row must not steal Undo from the last deliberate action.
+fn mark_inbox(mut d: web.Data, mark: scope.inbox.Mark, automatic: bool = false) {
+    let words = if mark.back { t"Moved to inbox." } else if mark.dismissed_as.is_some() { t"Dismissed." }
+        else if mark.until.is_some() { t"Reminder set." } else if mark.read == .Some(true) { t"Marked read." } else { t"Marked unread." }
     let steps: Vec<scope.Step> = [scope.Step { name: "inbox.mark", input: std.json.encode(mark) }]
-    d.flights.push(web.Flight { id: "${d.fresh()}", steps: std.json.encode(steps), back: true, turn: d.turn })
+    d.flights.push(web.Flight { id: "${d.fresh()}", steps: std.json.encode(steps), back: automatic, says: if automatic { "" } else { std.json.encode(words.key) }, turn: d.turn })
 }
 
 fn open_waiting(i: scope.inbox.Item) -> web.Act { web.say(TodaySaid.Open { what: i.what.clone() }) }
