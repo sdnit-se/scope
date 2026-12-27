@@ -96,3 +96,31 @@ priv fn kept_anew(book: Book, name: str) needs { Db, Working, Records, Outside, 
         }
     }
 }
+
+/// Deleting a row also changes the word lists SQLite keeps for its prefixes.
+priv const SEARCH_BATCH: u64 = 40
+
+@derive(std.Json, Ts)
+priv struct SearchFrom { kind: str, after: u64 }
+
+/// The next job and the words this one takes away stand or fall together.
+priv fn search_tidied(ask: SearchFrom) -> Nothing needs { Records } fails { Refusal } {
+    if Records.tidy_search(ask.kind, ask.after)? is .Some(after) {
+        later("search.tidy", SearchFrom { kind: ask.kind.clone(), after }, "search.tidy ${Records.fresh()?}")?
+    }
+    Nothing {}
+}
+
+@derive(std.Json)
+priv struct LookedAt { last: Option<u64>, gone: Vec<i64> }
+
+/// Limit the rows read, even when all of them stay. Nothing that stays needs its text read or its words written again.
+priv fn words_tidied(kind: str, after: u64) -> Option<u64> needs { Db } fails { Refusal } {
+    let keep = on_shape({ s => found_when(s, kind) })?
+    let some: LookedAt = decoded(Db.ask(sql"""
+        SELECT json_object('last', CASE WHEN count(*) = $SEARCH_BATCH THEN max(id) END, 'gone', json_group_array(id) FILTER (WHERE keep IS NOT TRUE))
+        FROM (SELECT t.id, ($keep) AS keep FROM ${sql.ident("${kind}_all")} t WHERE t.id > $after ORDER BY t.id LIMIT $SEARCH_BATCH)
+        """)?)?
+    if !some.gone.is_empty() { words_gone(some.gone, false)? }
+    some.last
+}

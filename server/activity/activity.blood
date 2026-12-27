@@ -22,7 +22,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("origin", "HubSpot ID", .Text, program: true)
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
 
-    b.kind("note", "Notes", single: "Note", label: "title", whose: "about")
+    b.kind("note", "Notes", single: "Note", label: "title", whose: "about", found_when: "said")
     b.field("heading", "Title somebody wrote", .Text, searched: true)
     b.field("body", "Body", .Prose, searched: true, beside: "text")
     b.field("blocks", "Text as the editor keeps it", .Prose, beside: "text")
@@ -44,6 +44,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.rule("recruitment-stays-off-accounts", ["about", "person", "deal", "application"], ["item", "target", "trashed_at", "candidate", "known_as", "sort", "person"], off_the_accounts)?
     b.rule("done-when-it-is-ticked", ["task"], ["state"], ticked)?
     b.rule("a-note-is-called-by-its-title-or-its-first-line", ["note"], ["heading", "body"], titled, checks: true, keeps: true)?
+    b.rule("a-log-somebody-writes-in-becomes-a-note", ["note"], ["heading", "body"], written_in)?
     b.rule("the-editor-starts-from-the-text", ["note", "task"], ["body"], written_as_text)?
 }
 
@@ -222,6 +223,14 @@ priv fn ticked(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
         if done != (task.before("state") == "done") { changes.push(scope.Change.to("task", task.record, [scope.to("finished_at", if done { now } else { "" })])) }
     }
     let _ = scope.Records.put(changes)?
+}
+
+/// Keep the old id for the import. Giving it a sort lets the timeline and the search agree, also after undo.
+priv fn written_in(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let edits = lines.filter { line => !line.is_new() && line.rule.is_none() }
+    if edits.is_empty() || scope.Records.by().member.is_none() { return }
+    let logs = scope.known<scope.One>(sql"SELECT id FROM note_all t WHERE id IN ${ids(edits)} AND NOT ${sql.frag(by_somebody("t"))}")?
+    let _ = scope.Records.put([scope.Change.to("note", one.id, [scope.to("sort", "note")]) for one in logs])?
 }
 
 /// Whoever writes only the text, such as an agent, replaces what the editor kept.

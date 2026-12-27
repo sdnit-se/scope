@@ -241,3 +241,77 @@ test "what the old system logged as notes is told of as its changes, and stays w
         }
     }
 }
+
+test "the same words find only what somebody wrote, until a log is given a sort or written in" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Reader", ["seller", "recruiter"])?
+            let allowed = Actor { narrow: .Some("seller"), via: .Some("Assistant"), ..seller.clone() }
+            let limited = Actor { narrow: .Some("recruiter"), ..allowed.clone() }
+            let (log, note, company) = (new_id(), new_id(), new_id())
+            let body = "Riverside ${"harbour ".repeat(45)}"
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Riverside")]),
+                Change.make("note", note, [to("heading", "Quayside"), to("body", body)]),
+                Change.make("note", log, [to("heading", "Quayside"), to("body", body), to("origin", "71")]),
+                about_it(log, company)?,
+            ])?
+            let ask = asking("note", "{\"fields\":[\"title\",\"said\"],\"where\":{\"field\":\"id\",\"is\":\"$log\"}}")
+            assert at(tried(seller, "find", ask)?, "rows.0.title") == "Quayside"
+            assert finds_words(seller, "Riverside")?.contains("$company") && !finds_words(seller, "Riverside")?.contains("$log")
+            for words in ["Quayside", "harbour"] {
+                for by in [seller.clone(), allowed.clone()] { assert at(tried(by, "search", Search { words: words.clone() })?, "hits.*.id") == "$note" }
+                assert found_by(limited, words)? == ""
+            }
+            wrote(seller, [Change.to("note", log, [to("sort", "call")])])?
+            for words in ["Quayside", "harbour"] { assert finds_words(seller, words)?.contains("$log") && found_by(limited, words)? == "" }
+            wrote(seller, [Change.to("note", log, [to("sort", "")])])?
+            for words in ["Quayside", "harbour"] { assert !finds_words(seller, words)?.contains("$log") }
+            for field in ["body", "heading"] {
+                let edit = called(seller, "change", these_changes([Change.to("note", log, [to(field, "Breakwater")])]))?
+                assert finds_words(seller, "Breakwater")?.contains("$log") && at(tried(seller, "find", ask)?, "rows.0.said") == "true"
+                let _ = tried(seller, "undo", Undo { call: uuid(at(edit, "id"))? })?
+                assert at(tried(seller, "find", ask)?, "rows.0.said") == "false" && !finds_words(seller, "Quayside")?.contains("$log")
+            }
+            let _ = as_scope([Change.to("note", log, [to("origin", "")])])?
+            assert finds_words(seller, "Quayside")?.contains("$log")
+        }
+    }
+}
+
+test "a release clears both indexes in steps and goes on where it stopped" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, seller) = (whole_book()?, hired("Reader", ["seller"])?)
+            let before = book.clone()
+            for kind in mut before.shape.kinds { if kind.name == "note" { kind.found_when = "" } }
+            settled(before)?
+            let (first, last, kept) = (new_id(), new_id(), new_id())
+            let text = "Anchorage ".repeat(45)
+            let changes: Vec<Change> = [Change.make("note", first, [to("heading", "Quayside"), to("body", text), to("origin", "1")])]
+            for i in 1..SEARCH_BATCH { changes.push(Change.make("note", new_id(), [to("heading", "Log $i"), to("origin", "${i + 1}")])) }
+            changes.push(Change.make("note", last, [to("heading", "Quayside"), to("body", text), to("origin", "last")]))
+            changes.push(Change.make("note", kept, [to("heading", "Quayside"), to("body", text)]))
+            let _ = as_scope(changes)?
+            for words in ["Quayside", "Anchorage"] {
+                let hits = finds_words(seller, words)?
+                assert hits.contains("$first") && hits.contains("$last") && hits.contains("$kept")
+            }
+            settled(book)?
+            assert refusal(seller, "search.tidy", SearchFrom { kind: "note", after: 0 }) == "forbidden: Only Scope itself does search.tidy."
+            assert due_one(book)
+            for table in ["search", "search_long"] {
+                assert Db.ask(sql"SELECT count(*) FROM ${sql.ident(table)} WHERE rowid IN ${these([first, last, kept])}")? == "2"
+            }
+            assert as_a_call({ => try due_taken(book) })? is .Some(job) && job.does == "search.tidy"
+            wakes()
+            settled(book)?
+            assert as_a_call({ => try nothing_in_hand() })?
+            assert worked_off()? == 1 && states()? == ""
+            for words in ["Quayside", "Anchorage"] {
+                assert at(tried(seller, "search", Search { words: words.clone() })?, "hits.*.id") == "$kept"
+            }
+            assert Db.ask(sql"SELECT count(*) FROM note_all")? == "${SEARCH_BATCH + 2}"
+        }
+    }
+}
