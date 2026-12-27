@@ -372,10 +372,10 @@ const desk = async () => {
     const cell = await page.$eval('[data-rides="company-all city"][role=gridcell]', (one) => getComputedStyle(one).translate)
     is(`the whole column goes along while it is dragged (${cell})`, parseFloat(cell) < -100)
     await page.mouse.up()
-    is(`a column is dropped where it is let go (${await heads(page)})`, (await heads(page)).join() === 'Name,City,Type of customer,Latest activity,Owner')
+    is(`a column is dropped where it is let go (${await heads(page)})`, (await heads(page)).join() === 'Name,City,Type of customer,Last in touch,Owner')
     is('letting go does not sort', new URL(page.url()).searchParams.get('sort') === 'city')
     await page.getByRole('button', { name: 'City' }).focus(); await page.keyboard.press('Alt+ArrowRight')
-    is('Alt and an arrow moves it by one', (await heads(page)).join() === 'Name,Type of customer,City,Latest activity,Owner')
+    is('Alt and an arrow moves it by one', (await heads(page)).join() === 'Name,Type of customer,City,Last in touch,Owner')
     is('and it keeps the keyboard', (await page.evaluate(() => document.activeElement?.textContent)) === 'City')
     const edge = await middle(page, '[role=separator][aria-label="Width of Name"]'), wide = async () => (await page.locator('[role=gridcell]').first().boundingBox())!.width, was = await wide()
     await page.mouse.move(edge.x, edge.y); await page.mouse.down(); await page.mouse.move(edge.x - 80, edge.y, { steps: 4 }); await page.mouse.up()
@@ -383,7 +383,7 @@ const desk = async () => {
     await page.getByRole('separator', { name: 'Width of Name' }).focus(); await page.keyboard.press('ArrowLeft')
     is('and so does an arrow', Math.abs((await wide()) - was + 96) < 2)
     await page.reload(); await page.waitForSelector('[role=row][tabindex]')
-    is('the columns are as they were left', (await heads(page)).join() === 'Name,Type of customer,City,Latest activity,Owner' && Math.abs((await wide()) - was + 96) < 2)
+    is('the columns are as they were left', (await heads(page)).join() === 'Name,Type of customer,City,Last in touch,Owner' && Math.abs((await wide()) - was + 96) < 2)
     const mine = page.locator('[role=separator][aria-label="Width of Name"]'); await mine.dblclick(); await painted(page)
     const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
     is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
@@ -691,11 +691,6 @@ const line = async () => {
     // A deal from here is offered once, and its box stays open.
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('new deal'); await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.waitForTimeout(400)
     is('a deal is begun with whom one stands on', await page.getByRole('textbox', { name: 'New deal' }).isVisible()); await page.keyboard.press('Escape'); await page.waitForTimeout(80); if (await page.$('#offers')) await page.keyboard.press('Escape'); await gone(page, '#offers')
-    // Whoever writes a command of the screens before these and presses Enter, as they always have, makes nothing by it.
-    const new_ones: string[] = [], hears = (one: { url(): string; postData(): string | null }) => { if (one.url().endsWith('/do') && one.postData()?.includes('"make":true')) new_ones.push(one.postData()!) }
-    page.on('request', hears)
-    for (const words of [`Create person`, 'Shared inbox', `Nobody ${Date.now()}`]) { await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(words); await page.waitForTimeout(400); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); if (await page.$('#offers')) await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers') }
-    is(`Enter alone makes nothing, whatever is written (${new_ones.length})`, new_ones.length === 0); page.off('request', hears)
     // What one had open is first when one comes back, by its name, though this browser keeps only its id.
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
     is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
@@ -709,6 +704,11 @@ const line = async () => {
     const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
     await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
     is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
+    // Whoever writes a command of the screens before these and presses Enter, as they always have, makes nothing by it.
+    const new_ones: string[] = [], hears = (one: { url(): string; postData(): string | null }) => { if (one.url().endsWith('/do') && one.postData()?.includes('"make":true')) new_ones.push(one.postData()!) }
+    page.on('request', hears)
+    for (const words of [`Create person`, 'Shared inbox', `Nobody ${Date.now()}`]) { await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(words); await page.waitForTimeout(400); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); if (await page.$('#offers')) await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers') }
+    is(`Enter alone makes nothing, whatever is written (${new_ones.length})`, new_ones.length === 0); page.off('request', hears)
     await page.locator('body').click({ position: { x: 2, y: 2 } }); await page.keyboard.press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); await reads(page, 'the page of keys')
   })
   await close(page.context())
