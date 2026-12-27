@@ -397,7 +397,8 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
         let draft = part.draft(mut v, "note $id")
         let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
-        // One that comes back is what it was. Else the address says what it is.
+        // The address says what it is until something is written. From then on that stays with the text, wherever somebody looks meanwhile, and when the server did not take it.
+        if !w.writing.is_empty() && !draft.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
         let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else { w.writing.clone() }, web.encoded(web.TYPED))
         let (sort, whom): (str, str) = if (try writing.split_once(".")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (if SORTS.any({ one => one.0 == writing }) { writing.clone() } else { "note" }, "") }
         let goes_on = if whom.is_empty() { "" } else { ".$whom" }
@@ -411,7 +412,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
         let (likely, all) = whom_with(s, w, r, whom)
         let with: Vec<web.Link> = if sort == "note" { [] } else if likely is .Some(it) { [it.clone()] } else { [] }
         let sends = if draft.is_empty() { web.nothing() } else {
-            how.set(How_ { sort: if sort == "note" { "" } else { writing.clone() }, ..how.now.clone() }).and(web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() })))))
+            web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
                 .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
         }
         part.writer(mut v, t"Write a note", draft, sends, name: "write")
