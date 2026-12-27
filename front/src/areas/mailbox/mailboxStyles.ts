@@ -102,7 +102,7 @@ export const mailbox = css`
       margin: 0;
       padding: 0;
     }
-    & li > button {
+    & :is(li, li > details) > button {
       background: none;
       border: 0;
       border-bottom: 1px solid ${hairline};
@@ -224,13 +224,13 @@ export const mailbox = css`
       box-shadow: inset 2px 0 0 ${line};
       padding-left: 16px;
     }
-    & li > header {
+    & li header {
       display: flex;
       flex-wrap: wrap;
       gap: 0 12px;
       justify-content: space-between;
     }
-    & li > header > span {
+    & li header > span {
       align-items: center;
       display: flex;
       font-size: ${small};
@@ -243,13 +243,13 @@ export const mailbox = css`
     & li small {
       display: block;
     }
-    & li > a {
+    & :is(li, li > details) > a {
       align-items: center;
       display: flex;
       gap: 6px;
       margin-top: 6px;
     }
-    & li > button {
+    & :is(li, li > details) > button {
       background: ${theme.background.tertiary};
       border: 0;
       border-radius: ${radius};
