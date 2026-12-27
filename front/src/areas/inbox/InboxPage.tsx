@@ -48,6 +48,7 @@ import {
   reading,
   split,
 } from '@/website-forms/websiteFormsStyles';
+import { State } from '~/areas/mailbox/State';
 import { where } from '~/areas/measuring/where';
 import { word } from '~/areas/word';
 import { mark, type Mark, useInbox, type View, viewOf } from './useInbox';
@@ -65,6 +66,7 @@ const NARROW = {
 };
 const VIEWS: View[] = ['active', 'snoozed', 'dismissed'];
 const categories = () => ({
+  thread: { label: t`Shared inbox`, Icon: IconMail, open: t`Open conversation` },
   submission: { label: t`Forms`, Icon: IconForms, open: t`Open form` },
   task: { label: t`Tasks`, Icon: IconCheckbox, open: t`Open task` },
   deal: { label: t`Deals`, Icon: IconTargetArrow, open: t`Open deal` },
@@ -83,6 +85,7 @@ const categories = () => ({
 });
 type Category = keyof ReturnType<typeof categories>;
 const CATEGORIES: Category[] = [
+  'thread',
   'submission',
   'task',
   'deal',
@@ -107,8 +110,10 @@ const titleOf = (item: Item) =>
   categoryOf(item).label;
 
 const addressOf = ({ kind, id }: Item) =>
-  kind === 'submission'
-    ? getAppPath(AppPath.FormSubmission, { submissionId: id })
+  kind === 'thread'
+    ? `/mailbox/${id}`
+    : kind === 'submission'
+      ? getAppPath(AppPath.FormSubmission, { submissionId: id })
     : kind === 'connection'
       ? getSettingsPath(SettingsPath.MailSorting)
       : kind === 'job'
@@ -135,10 +140,12 @@ export const snoozeUntil = (preset: string, now = new Date()) => {
 };
 
 const stateOf = ({ kind, state }: Item) =>
-  kind === 'click'
-    ? state
-      ? where(state)
-      : t`A link in the mail`
+  kind === 'thread'
+    ? <State of={state} />
+    : kind === 'click'
+      ? state
+        ? where(state)
+        : t`A link in the mail`
     : kind !== 'job'
       ? word(state)
     : state === 'unsure'
