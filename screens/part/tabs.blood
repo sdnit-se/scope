@@ -7,6 +7,8 @@ pub struct Tab {
     pub items: Vec<Item> = [], pub foot: Option<web.Words> = .None,
     /// What it is called among those that are put in order by dragging, and what comes of that.
     pub key: str = "", pub drop: web.Act = web.Act {},
+    /// What a press on it does besides going there.
+    pub does: web.Act = web.Act {},
 }
 
 pub const TABS: web.Look = web.look("tabs", [.Row(.None), .Pad(.S1, .S1), .Round(.Corner), .Back(.Well), .Shrink, .Is("slides", [.Keep, .Wide(.Fit), .AtMost(.Whole), .Slides]), .Is("quiet", [.Back(.None), .Pad(.None, .None), .Row(.S5)])])
@@ -21,10 +23,11 @@ pub const TAB: web.Look = web.look("tab", [
 /// alone, for what narrows a thing down and is no part of it. Those that have a `key` can be dragged within `list`.
 pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, slides: bool = false, quiet: bool = false, list: str = "") {
     v.el("nav", TABS, [.Label(label.clone()), .IsIf("slides", slides), .IsIf("quiet", quiet), if list.is_empty() { .None } else { web.zone(list, "tabs", 1) }]) { v => for one in all {
-        let does = one.on && !one.items.is_empty()
+        let has_menu = one.on && !one.items.is_empty()
         let set: Vec<web.Set> = [.IsIf("on", one.on && !quiet), .IsIf("slides", slides), .IsIf("quiet", quiet), .IsIf("quiet-on", one.on && quiet), if one.on { .Aria("current", "page") } else { .None }]
         if !one.drop.is_nothing() { set.append_move([.Attr("draggable", "false"), .Rides { list: list.clone(), key: one.key.clone() }, web.drags(list: list.clone(), key: one.key.clone(), called: v.tongue.says(one.words), drop: one.drop.clone())]) }
-        if !does { set.push(.To(one.to.clone())); v.el("a", TAB, set) { v => tab_said(mut v, one, false) }; continue }
+        if !one.does.is_nothing() { set.append_move([.Attr("type", "button"), .Press(one.does.clone().and(web.go(one.to)))]); v.el("button", TAB, set) { v => tab_said(mut v, one, false) }; continue }
+        if !has_menu { set.push(.To(one.to.clone())); v.el("a", TAB, set) { v => tab_said(mut v, one, false) }; continue }
         let open = v.open == "tab"
         set.append_move([.Attr("type", "button"), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens("tab") }), .Menu(web.opens("tab"))])
         v.el("div", TAB_AROUND, []) { v =>
