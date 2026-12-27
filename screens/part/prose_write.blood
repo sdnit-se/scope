@@ -17,6 +17,8 @@ pub struct Writing {
     pub edits: u64 = 0,
     /// The parts that are unfolded here.
     @std.Json(omit_empty) pub open: Vec<u64> = [],
+    /// The last thing that was done was to write, and here nobody looks for anything though there is a sign.
+    writes: bool = false, shut: Option<Place> = .None,
     /// How many of them are in the draft, and what that was then. When it is another one, somebody else has written it: it was sent, came back, or was changed in another tab.
     kept: u64 = 0, seal: u64 = 0,
     next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
@@ -49,6 +51,8 @@ pub enum Did {
     Rule,
     /// What is marked as a whole, such as a picture, goes. And the line before it or after it is where one goes on.
     Remove, Before, After,
+    /// `@` or `/` comes in where the caret is, what was looked for after one goes, and one looks no further. And what was found after `@` takes its place.
+    Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
     /// Whoever wrote has not for a moment. And how it went with what was saved.
     Rests, Saved { sorry: str, moved: bool },
     /// What the browser has marked: `line at line at`.
@@ -131,7 +135,7 @@ priv fn Writing.marks_as(mut w: Writing, places: str) {
     let n = [std.num.parse_u64(one) ?? 0 for one in places.split(" ")]
     if n.len() != 4 { return }
     let now = Marked { from: Place { line: n[0], at: n[1] }, to: Place { line: n[2], at: n[3] } }
-    if now != w.marked { w.marked = now; w.pen = .None }
+    if now != w.marked { w.marked = now; w.pen = .None; w.writes = false }
 }
 /// The line that is marked as a whole, since it has no letters to stand among, or 0.
 pub fn Writing.marked_whole(w: Writing) -> u64 {
@@ -175,7 +179,9 @@ pub fn Writing.marks(w: Writing) -> Vec<str> {
 // ── What is done ──
 
 pub fn Writing.does(mut w: Writing, what: Did) {
+    if !(what is .Marks { .. }) { w.writes = what is .Letters { .. } | .Seeks { .. } }
     match what {
+        .NotNow => { if w.seeks() is .Some(it) { w.shut = .Some(Place { line: w.marked.to.line, at: it.from }) }; return },
         .Undo => { w.goes_back(); return },
         .Redo => { w.goes_on(); return },
         .Marks(at) => { w.marks_as(at); return },
@@ -216,6 +222,20 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Out => w.out(),
         .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
         .Link(to) => w.links(to),
+        .Seeks(sign) => {
+            let (i, at, _, _) = w.span()
+            let before = text_of(parted(w.lines[i].runs, at).0)
+            w.adds_letters(if before.is_empty() || before.ends_with(" ") || before.ends_with("\n") { sign.clone() } else { " $sign" })
+        },
+        .Sought => { let _ = w.gives_up() },
+        .Names { kind, id, name } => {
+            let i = w.gives_up()
+            let at = w.marked.to.at
+            let (front, rest) = parted(w.lines[i].runs, at)
+            let named: Vec<Run> = [Run { text: THING, thing: mention(kind, id, name) }, Run { text: " " }]
+            w.lines[i].runs = joined(joined(front, named), rest)
+            w.stands(i, at + 2)
+        },
         .Rule => {
             w.splits()
             let (i, _, _, _) = w.span()
@@ -862,6 +882,32 @@ fn Writing.links(mut w: Writing, typed: str) {
         w.lines[i].runs = joined(joined(front, middle), tail)
     }
     w.marked = kept
+}
+/// What somebody looks for right where they write: a sign, and the words after it.
+pub struct Seek { pub sign: str, pub words: str, from: u64 }
+pub fn Writing.seeks(w: Writing) -> Option<Seek> {
+    let (i, at, b, to) = w.span()
+    if !w.writes || i != b || at != to || !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return .None }
+    let text = text_of(parted(w.lines[i].runs, at).0)
+    for sign in ["@", "/"] {
+        let .Some(from) = (try text.rfind(sign)).ok() else { continue }
+        let (before, words) = (text[..from].clone(), text[from + 1..].clone())
+        // It stands in front of a word, and names have two of those, but what a line can become has one.
+        if !(before.is_empty() || before.ends_with(" ") || before.ends_with("\n") || before.ends_with("(")) || words.contains("\n") || words.starts_with(" ") || words.len() > 40 || words.split(" ").len() > (if sign == "@" { 3 } else { 1 }) { continue }
+        let place = units(before)
+        if w.shut is .Some(here) && here.line == w.lines[i].id && here.at == place { continue }
+        return .Some(Seek { sign: sign.clone(), words, from: place })
+    }
+    .None
+}
+/// The sign and what was looked for after it go, and the caret stands there. Gives which line that is.
+fn Writing.gives_up(mut w: Writing) -> u64 {
+    let (i, at, _, _) = w.span()
+    let kept = w.writes
+    w.writes = true
+    if w.seeks() is .Some(it) { w.lines[i].runs = joined(parted(w.lines[i].runs, it.from).0, parted(w.lines[i].runs, at).1); w.stands(i, it.from) }
+    w.writes = kept
+    i
 }
 fn marked_with(marks: Vec<str>, name: str, mark: str, on: bool) -> Vec<str> {
     let out: Vec<str> = [one.clone() for one in marks if !mark_is(one, name)]

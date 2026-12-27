@@ -114,3 +114,31 @@ test "what the server refuses is said, stays in this browser and goes again with
     p.settles()
     assert last_saved(p).contains("\"body\":\"abc\"") && !p.shows("Your role may not") && p.shows("Saved")
 }
+
+test "whom or what one names after @ is found and stands there, and what a line can be comes after /" {
+    let site = web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }
+    let p = web.trial(site, "/text", [("note", in_note("Ask")), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]", says: [("search", "{\"hits\":[{\"id\":\"$C\",\"kind\":\"person\",\"name\":\"Kimberly Ek\"}]}")])
+    p.writes("Text", " @")
+    p.settles()
+    assert p.shows("Kim Lind") && p.shows("Åsa Ek")
+    p.writes("Text", "kim")
+    p.settles()
+    assert p.shows("Kim Lind") && p.shows("Kimberly Ek") && !p.shows("Åsa Ek")
+    p.keys("Text", "ArrowDown")
+    p.keys("Text", "Enter")
+    assert p.holds("Text") == "Ask Kimberly Ek " && !p.shows("Kim Lind")
+    p.rests("Text")
+    assert last_saved(p).contains("[[record:person:$C:Kimberly Ek]]") && last_saved(p).contains("mentionTag")
+    // An address is no name, and what one has shut stays shut.
+    p.writes("Text", "kim@x")
+    p.settles()
+    assert !p.shows("Kim Lind")
+    p.writes("Text", " /he")
+    assert p.shows("Heading 1") && p.shows("Heading 2")
+    p.keys("Text", "Enter")
+    assert p.holds("Text") == "Ask Kimberly Ek kim@x " && !p.shows("Heading 2")
+    p.rests("Text")
+    p.settles()
+    p.rests("Text")
+    assert last_saved(p).contains("\\\"type\\\":\\\"heading\\\"")
+}
