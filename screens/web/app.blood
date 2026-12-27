@@ -57,8 +57,12 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 }
 
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
-/// `does` hears what is said with `web.does`, whichever page is open.
-pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None }
+/// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
+/// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
+pub struct Site { pub pages: Vec<PageOf>, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+/// What the page that lies over the others knows of the rest: what is open, and where somebody is.
+@derive(std.Json)
+pub struct Over { pub open: str = "", pub address: str = "" }
 /// What stands around a page can show of the whole.
 pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub is_up: bool }
 
@@ -110,7 +114,7 @@ pub struct App {
     pub drawn: Tree = Tree {},
     made: u32 = 0,
     /// Which page is open, where its state lies, and the rest of its address.
-    page: u64 = 0, state: u64 = 0, at: str = "{}",
+    page: u64 = 0, state: u64 = 0, at: str = "{}", over: u64 = 0,
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
@@ -148,6 +152,7 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
         // The answer may have come just as it fell. What is written goes again with the id that it had, and so it is done once.
         if b.fell > 0 {
             for f in mut a.d.flights { f.out = false }
+            for one in mut a.d.files { if one.pours { one.out = false } }
             a.d.line = Wire { heard: a.d.line.heard, day: a.d.line.day }
         }
         if b.address == was.address && b.fell < 3 {
@@ -216,8 +221,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "back" => { a.opens(site, w.text, "{}"); a.address = w.text.clone() },
         // An agent, a test or the tools of a browser say what they want without a button.
         "say" => a.steps(site, Act { steps: [.Say(w.text.clone())] }),
+        "came" => a.d.came(w.text, w.status, body), "poured" => a.d.poured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
         "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
-        "came" => a.d.came(w.text, w.status, body),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
         "hidden" => a.d.hidden = true,
@@ -293,6 +298,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = name.clone(),
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
+            .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
@@ -300,6 +306,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
             },
+            .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
@@ -381,6 +388,7 @@ priv fn App.lends(mut a: App) {
     std.mem.swap(mut a.d.known, mut a.v.answers)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     std.mem.swap(mut a.d.wrong, mut a.v.wrong)
+    std.mem.swap(mut a.d.files, mut a.v.files)
     a.v.hears_turn = a.d.turn
 }
 
@@ -395,6 +403,12 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     // Complete the current address in place. Back should not reopen its incomplete form.
     let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
     if !a.d.resolved.is_empty() { a.at = std.mem.take(mut a.d.resolved) }
+    let lies = std.json.encode(Over { open: a.v.open.clone(), address: a.address.clone() })
+    if site.over is .Some(over) {
+        let (open, wants) = (over.open, over.asks)
+        if a.over == 0 { a.over = open("{}") }
+        wants(a.over, lies, mut a.d)
+    }
     a.lends()
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
@@ -408,6 +422,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
+    if site.over is .Some(over) && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)

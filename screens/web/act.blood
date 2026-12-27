@@ -21,12 +21,16 @@ pub enum Step {
     Focus(str),
     /// Written to a field of a record, wherever that is shown: the value and how it shows until the server has it, both as JSON, and what was seen there before. `says` is told once it is saved.
     Write { kind: str, id: str, field: str, value: str, shown: str, from: str, says: str },
+    /// A new record of the kind `to`, called `name`, which this field leads to from then on.
+    Make { kind: str, id: str, field: str, from: str, to: str, name: str },
     /// What somebody wrote and what cannot be taken as it is stands beside that field, with why. Without a sentence it is forgotten.
     Wrong { id: str, field: str, shown: str, sentence: str },
     /// Told in passing.
     Tells(str),
     /// What is open on the page: a field that is written in, a menu, a calendar. There is one at a time, and nothing shuts it. `text` is what it begins with.
     Open { what: str, text: str },
+    /// Out of Scope, such as to a call.
+    Leave(str),
     /// Into the clipboard.
     Copy(str),
     /// Takes back what was saved last, or what this call saved.
@@ -44,6 +48,7 @@ pub fn say<M: std.Json>(what: M) -> Act { Act { steps: [.Say(std.json.encode(wha
 /// The same wherever somebody is, such as moving a record to the trash.
 pub fn does<M: std.Json>(what: M) -> Act { Act { steps: [.Do(std.json.encode(what))] } }
 pub fn go(to: str) -> Act { Act { steps: [.Go(to.clone())] } }
+pub fn leaves(to: str) -> Act { Act { steps: [.Leave(to.clone())] } }
 pub fn focus(name: str) -> Act { Act { steps: [.Focus(name.clone())] } }
 pub fn opens(what: str, text: str = "") -> Act { Act { steps: [.Open { what: what.clone(), text: text.clone() }] } }
 pub fn shuts() -> Act { opens("") }
@@ -51,6 +56,8 @@ pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
 /// The value is `TYPED` until `with_value` says which. `from` is what was seen there, as JSON, or nothing for what nobody can see, such as a secret.
 pub fn writes(kind: str, id: str, field: str, from: str, says: str = "") -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone(), says: says.clone() }] } }
 pub fn stands_wrong(id: str, field: str, shown: str, sentence: str) -> Act { Act { steps: [.Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone() }] } }
+/// Makes what a link is to lead to: `TYPED` is what it is called.
+pub fn makes(kind: str, id: str, field: str, from: str, to: str) -> Act { Act { steps: [.Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: TYPED }] } }
 /// What was refused there is forgotten.
 pub fn lets_be(id: str, field: str) -> Act { stands_wrong(id, field, "", "") }
 pub fn tells(said: str) -> Act { Act { steps: [.Tells(said.clone())] } }
@@ -80,6 +87,7 @@ pub fn Act.with_value(a: Act, put: str, shown: str) -> Act {
             .Tell { slot, what } => .Tell { slot, what: what.replace(hole, put) },
             .Own { slot, value } => .Own { slot, value: value.replace(hole, put) },
             .Write { kind, id, field, value, shown: seen, from, says } => .Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: value.replace(hole, put), shown: seen.replace(hole, shown), from: from.clone(), says: says.clone() },
+            .Make { kind, id, field, from, to, name } => .Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: name.replace(TYPED, text) },
             .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(TYPED, text) },
             .Go(to) => .Go(to.replace(encoded(TYPED), encoded(text))),
             other => other.clone(),
