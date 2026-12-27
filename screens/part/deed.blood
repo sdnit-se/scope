@@ -138,6 +138,8 @@ pub enum Do {
     /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
     Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
     Access { said: Access },
+    /// The picture of a person, a colleague or a company, or our own logo: another, none, or not the one that is on its way.
+    Picture { of: scope.Id, picked: str }, Unpicture { of: scope.Id }, StopFile { id: scope.Id },
 }
 
 /// All of it can be taken back, since each is one change.
@@ -145,6 +147,9 @@ pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
         .Access(it) => does_access(it, mut d),
+        .Picture { of, picked } => d.sends_files(picked, of, true),
+        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is taken away.", true),
+        .StopFile(id) => d.stops_file(id),
         .Trash { kind, ids } => {
             let writes: Vec<web.Write> = []
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }

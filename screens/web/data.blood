@@ -445,9 +445,12 @@ const UNSAVED: str = "unsaved "
 /// Files that somebody has picked or dropped, as `.Files` gives them, on a record, or as its picture. Nobody else sees one before all of it is there.
 pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = false) {
     for one in (try std.json.decode<Vec<Picked>>(picked)).ok() ?? [] {
+        // It has one picture: the first that was picked, in the place of one that is still on its way.
+        if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, call: call.clone() })
         d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+        if picture { return }
     }
 }
 /// What a hand has picked: the browser knows it by its `key`.
@@ -455,6 +458,13 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
 struct Picked { key: str, name: str, size: u64 }
 @derive(std.Json)
 struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool }
+/// Somebody has thought better of it. What has come of it is seen by nobody, and the server erases it by itself. One that all of has come is being put there already.
+pub fn Data.stops_file(mut d: Data, id: scope.Id) {
+    let .Some(at) = d.files.find_index({ one => one.id == id }) else { return }
+    if d.files[at].out && !d.files[at].pours { return }
+    let one = d.files.remove(at)
+    d.local_files.push(.StopPour { id: "${one.id}", key: one.key.clone() })
+}
 /// What the browser says of one when all of it is sent, or why it was not.
 pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
@@ -605,7 +615,7 @@ pub fn is_one_of(all: std.json.Value, one: str) -> bool {
 pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
-    Pour { id: str, key: str },
+    Pour { id: str, key: str }, StopPour { id: str, key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },

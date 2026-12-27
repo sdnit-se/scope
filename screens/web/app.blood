@@ -472,11 +472,12 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
 priv fn App.knows(mut a: App) {
-    let (kinds, me, sends) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
+    let (kinds, me, sends, house) = (step("kinds", scope.Nothing {}), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}), step("house", scope.Nothing {}))
     uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
     uses(mut a.d.known, sends, a.d.turn)
-    let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends)
+    uses(mut a.d.known, house, a.d.turn)
+    let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends) + answered(a.d.known, house)
     a.d.knows = answered(a.d.known, kinds) > 0
     a.v.knows = a.d.knows
     if now == a.kinds_of { return }
@@ -485,6 +486,10 @@ priv fn App.knows(mut a: App) {
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     a.d.mail_open = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1 is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
+    if looked<scope.files.House>(mut a.d.known, house, a.d.turn).1 is .Some(it) {
+        a.v.house = House { name: or_empty(it.name), logo: if it.logo is .Some(file) { "$file" } else { "" } }
+        for one in it.faces { a.v.house.faces.insert("${one.of}", one.file) }
+    }
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {
