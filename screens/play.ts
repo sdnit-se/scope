@@ -1216,7 +1216,7 @@ const letter = async () => {
   const paper = () => page.frames().find((one) => one !== page.mainFrame())!, order = async () => (await paper().evaluate(() => [...document.querySelectorAll<HTMLElement>('tr[data-id]')].map((one) => one.dataset.id))).join(' ')
   const until = async (test: () => Promise<unknown>) => { for (let i = 0; i < 80; i++) { if (await test().catch(() => false)) return true; await page.waitForTimeout(50) } return false }
   const box = async (name: RegExp) => (await page.getByRole('button', { name }).first().boundingBox())!
-  await page.goto(`${at}/letter/${own}`); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
+  await page.goto(`${at}/designer/${own}`); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   is('a letter stands as it will look, with its design', await until(async () => (await order()) === 'title body press left right out'))
   const first = await order()
   await tells(page, 'words', async () => {

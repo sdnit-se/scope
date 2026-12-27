@@ -9,8 +9,8 @@ fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":
 fn designer(kept: str = "", revision: u64 = 5) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT", kept.clone()) }
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("letter"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, "/letter/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps })
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")] }
+    web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps })
 }
 /// The last save that was sent.
 fn last_save(t: web.Trial) -> str {
@@ -117,7 +117,7 @@ test "what was saved after somebody had left is not offered again as something t
     assert last_save(p).contains("weekends")
     p.settles()
     p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
-    p.happens(web.Happened { what: "go", text: "/letter/$DRAFT" })
+    p.happens(web.Happened { what: "go", text: "/designer/$DRAFT" })
     p.waits(10_000)
     p.settles()
     assert p.holds("Subject") == "Changed by somebody since" && !p.shows("never reached Scope")
@@ -148,4 +148,43 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     p.press("Show all of it")
     p.waits(500)
     assert last_save(p).contains("\"src\":\"$sha\"") && !last_save(p).contains("crop")
+}
+
+test "whoever is in the middle of the name is left alone, and an empty field saves the name that there was" {
+    let p = designer()
+    p.types("Name", "January ")
+    p.answers.insert("draft.open", opened_as(6, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name") == "January " && last_save(p).contains("\"name\":\"January\"")
+    p.types("Name", "")
+    p.answers.insert("draft.open", opened_as(7, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name").is_empty() && last_save(p).contains("\"name\":\"January\"")
+}
+
+test "what was left from before is there until somebody has said what becomes of it, also when only the name was another" {
+    let kept = std.json.encode(Unsaved { name: "February", text: body_of(), base: 5 })
+    let p = designer(kept, 9)
+    assert p.shows("never reached Scope")
+    p.types("Subject", "Something else")
+    p.waits(500)
+    p.settles()
+    assert (p.kept.lookup("unsaved letters left $DRAFT") ?? "").contains("February")
+    // Somebody comes back another day, with what this browser kept.
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Writes, LetterAt, LetterSaid>("designer")] }
+    let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
+    q.press("Use it")
+    q.waits(100)
+    assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT") ?? "").is_empty()
+}
+
+test "a letter to business contacts says in its foot why they get it, as the one that leaves" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "draft" })
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
 }

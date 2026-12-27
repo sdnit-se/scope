@@ -2,7 +2,7 @@
 /// server's own lines of code, and all that is done to it is said to `Letter`, which is data. It saves by itself.
 namespace page
 
-/// `/letter/UUID` is a letter, and `?what=design` a design.
+/// `/designer/UUID` is a letter to many, and `?what=design` a design.
 @derive(std.Json)
 pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str = "", pub dark: str = "", pub by: str = "", pub preview: str = "" }
 
@@ -16,15 +16,18 @@ struct Unsaved { name: str, text: str, base: u64, call: str = "" }
 @derive(std.Json)
 pub struct Writes {
     id: str = "", what: str = "", here: bool = false, trashed: bool = false,
-    name: str = "", text: str = "", look: str = "{}", design: str = "", design_name: str = "", used_by: u64 = 0, brand: str = "",
+    /// As it stands in the field, and what the server has it called, which it stays while the field is empty.
+    name: str = "", known_as: str = "", text: str = "", look: str = "{}", design: str = "", design_name: str = "", used_by: u64 = 0, brand: str = "",
+    /// It goes to business contacts, who are told in its foot why they get it.
+    business: bool = false,
     /// The version of the server that this builds on, and whether it is about to be another because of what was done here.
     base: u64 = 0, rebases: bool = false,
     /// This window, how many times it has saved, the call of the last one, and whether something is not in any.
     editor: str = "", sequence: u64 = 0, call: str = "", dirty: bool = false, first: i64 = 0,
     /// Why it was not saved, and what a colleague has saved instead.
     sorry: str = "", moved: bool = false, late: bool = false,
-    /// What was written here before and has never arrived, when somebody has saved it since.
-    left: Option<Unsaved> = .None, asked: bool = false,
+    /// What was written here before and has never arrived, while somebody has saved it since. It lies in this browser under a name of its own until somebody has said what becomes of it.
+    left: Vec<Unsaved> = [], asked: bool = false,
     on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
     /// Pictures that the browser brings, each for something in the letter.
     coming: Vec<Coming> = [],
@@ -89,8 +92,8 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         if what is .Do { what: press, id } {
             match press {
                 .On => { s.on = id.clone(); return },
-                .Theirs => { s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
-                .Drop => { s.left = .None; d.keep("letter ${s.id}", ""); return },
+                .Theirs => { s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, left: s.left.clone(), sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
+                .Drop => { let _ = try s.left.pop(); s.keeps_left(mut d); return },
                 .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.rebases = true; d.change([web.restore(s.what, it)], t"It is back.") }; return },
                 .Copy => { if s.here { s.copies(mut d) }; return },
                 _ => (),
@@ -113,28 +116,39 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     s.trashed = it.trashed
     s.design = if it.design is .Some(id) { "$id" } else { "" }
     s.design_name = web.or_empty(it.design_name)
+    s.business = it.ground == .Some("business")
     s.used_by = if s.what == "design" { it.followers.len() } else { it.used_by }
     if it.look is .Some(look) { s.look = std.json.encode(look) }
     if s.rebases && it.revision > s.base { s.rebases = false; s.base = it.revision; if s.dirty { s.saves(0, mut d) } }
     if !s.here || !s.dirty && !s.moved && it.revision > s.base {
         if s.here && plain_json(content) != plain_json(s.text) { s.done = []; s.undone = [] }
         if !s.here || plain_json(content) != plain_json(s.text) { s.text = content.clone() }
-        s.name = it.name.clone()
+        // Whoever is in the middle of the name keeps the blank after a word, and an empty field.
+        if !s.here || it.name != s.called() { s.name = it.name.clone() }
+        s.known_as = it.name.clone()
         s.base = it.revision
         s.here = true
     }
     if s.asked { return }
     s.asked = true
+    s.left = (try std.json.decode<Vec<Unsaved>>(d.kept("letters left ${s.id}"))).ok() ?? []
     // What was never saved is saved now when nobody has been there since, and otherwise somebody says what becomes of it.
-    let kept = d.kept("letter ${s.id}")
-    if kept.is_empty() { return }
-    let was = std.json.decode<Unsaved>(kept) catch { std.json.Bad { .. } => return }
-    if plain_json(was.text) == plain_json(content) && was.name == it.name { d.keep("letter ${s.id}", ""); return }
-    if d.arrived(was.call) { d.keep("letter ${s.id}", ""); return }
+    let was = std.json.decode<Unsaved>(d.kept("letter ${s.id}")) catch { std.json.Bad { .. } => return }
+    d.keep("letter ${s.id}", "")
+    if d.arrived(was.call) || plain_json(was.text) == plain_json(content) && was.name.trim() == it.name { return }
     d.lets_go(was.call)
-    if was.base == it.revision { s.name = was.name.clone(); s.text = was.text.clone(); s.saves(0, mut d) } else { s.left = .Some(was) }
+    if was.base == it.revision { s.name = was.name.clone(); s.text = was.text.clone(); s.saves(0, mut d) } else { s.left.push(was); s.keeps_left(mut d) }
 }
+/// Also when only the name is another.
+fn Writes.uses(mut s: Writes, was: Unsaved, mut d: web.Data) {
+    s.keeps_left(mut d)
+    s.name = was.name.clone()
+    if was.text == s.text { s.saves(0, mut d) } else { s.stands(was.text, "", mut d) }
+}
+fn Writes.keeps_left(s: Writes, mut d: web.Data) { d.keep("letters left ${s.id}", if s.left.is_empty() { "" } else { std.json.encode(s.left) }) }
 
+/// What it is saved as: without the blanks around it, which the server takes away too.
+fn Writes.called(s: Writes) -> str { let bare = s.name.trim().clone(); if bare.is_empty() { s.known_as.clone() } else { bare } }
 /// Saves it when nobody has touched it for a moment, and at the latest after two seconds.
 fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
@@ -146,7 +160,7 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     s.sequence += 1
     let ask = scope.designer.SaveMail {
         kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence,
-        name: if s.name.trim().is_empty() { "–" } else { s.name.clone() }, content: as_json(s.text),
+        name: s.called(), content: as_json(s.text),
     }
     s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call)
     s.keeps(mut d)
@@ -338,9 +352,8 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             },
             .Mine => { s.moved = false; s.rebases = true; s.sorry = ""; d.touched([s.what.clone()]); return },
             .Use => {
-                let .Some(was) = std.mem.replace(mut s.left, .None) else { return }
-                s.name = was.name.clone()
-                s.stands(was.text, "", mut d)
+                let was = s.left.pop() catch { NotFound => return }
+                s.uses(was, mut d)
                 return
             },
             .Unset => { if l.find(id) is .Some(f) { let part = f.part.clone(); for name in letter.strays(part) { part = part.with(name, "null") }; l.puts_part(part) } },
@@ -386,7 +399,7 @@ fn Writes.copies(mut s: Writes, mut d: web.Data) {
     if s.what == "draft" && (try scope.Id.parse(s.design)).ok() is .Some(design) { puts.push(web.put("design", design)) }
     d.change([web.make(s.what, new, puts)], t"This is a copy of ${s.name}.")
     d.keep("letter ${s.id}", "")
-    d.go(web.to("letter", LetterAt { open: "$new", what: s.what.clone() }))
+    d.go(web.to("designer", LetterAt { open: "$new", what: s.what.clone() }))
 }
 
 /// What a section says first, to know it by.
