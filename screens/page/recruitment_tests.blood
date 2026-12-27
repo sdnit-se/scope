@@ -14,7 +14,7 @@ fn recruits(address: str) -> web.Trial {
     let kim = applied_for(A, "Kim Ek <kim@example.test> · nobody has that address · Apply", "application", ",\"person\":null,\"keeping\":\"kept\",\"kept_until\":\"2027-03-01\"")
     let nora = applied_for(B, "Nora N · Apply", "interview", ",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"},\"keeping\":\"over\"")
     let people = "[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"pool\":\"in\",\"pool_consent\":\"2026-12-01\",\"pool_until\":\"2027-12-01\"},{\"id\":\"$C\",\"name\":\"Bo Alm\",\"pool\":\"expired\",\"pool_consent\":\"2025-11-01\",\"pool_until\":\"2026-11-01\"}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Recruitment, ListAt, ListSaid>("application"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("application", "[$kim,$nora]"), ("person", people), ("opening", "[{\"id\":\"$B\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
 }
 
@@ -65,10 +65,30 @@ test "several whose time is over are erased at once, and it says how many go bef
     // Under the heading are those that it counts, and here that is one.
     p.press("Erase")
     assert p.shows("1 application goes for good") && !p.shows("2 applications")
-    p = recruits("/application?view=all")
-    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
-    p.press("Erase")
-    assert p.shows("2 applications go for good, with what was sent from the website. Nobody can bring them back.")
     p.press("Erase for good")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\",\"also\":[\"$B\"]}}")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\",\"also\":[]}}")
+    // One of these is kept as evidence still, so with both picked nothing is erased, nor where it is not known.
+    for address in ["/application?view=closed", "/application?view=all"] {
+        let q = recruits(address)
+        for id in [A, B] { q.happens(web.Happened { what: "pick", node: q.node_of("grid"), text: id.clone() }) }
+        assert q.shows("2 picked") && q.reads().split("Erase").len() == (if address.contains("closed") { 2 } else { 1 })
+    }
+}
+
+test "a list of jobs that is kept stands with the lists of jobs, and what is open closes among those of another kind" {
+    let p = recruits("/application/$A?view=closed")
+    assert p.shows("Kim Ek")
+    p.press("Jobs")
+    p.settles()
+    assert p.address() == "/application?view=jobs" && !p.shows("This is not there any more")
+    p.press("Name")
+    p.press("Keep this list")
+    p.types("Keep this list", "Jobs by name")
+    p.press("Save")
+    assert p.address().starts_with("/opening?view=")
+}
+
+test "the stage is asked for also where it is no column, so that a key can change it" {
+    let p = recruits("/application?view=all&columns=name,opening")
+    assert p.sent.any({ one => one.contains("\"stage\"") && one.contains("\"kind\":\"application\"") && one.contains("\"fields\"") })
 }
