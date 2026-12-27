@@ -94,6 +94,7 @@ const plain = async () => {
     }
     await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
     await keys.press('Shift+Tab'); await page.waitForTimeout(60); await text(page).evaluate((it) => (it as HTMLElement).focus()); await keys.type('and '); await reads(page, 'and when the keyboard comes back to it', ['before and |after'])
+    await keys.press('Shift+Tab'); await text(page).fill('all of it'); await reads(page, 'but what is marked at once when it gets the keyboard is written over', ['all of it|'])
   })
   await tells('keeping and sending', async () => {
     await empties(page); await keys.type('first'); await keys.press('Enter'); await keys.type('second'); await page.reload(); await text(page).waitFor(); await page.waitForTimeout(150)

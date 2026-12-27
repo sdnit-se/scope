@@ -90,12 +90,17 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
 
   const page = () => { const now = document.activeElement; return now instanceof HTMLElement && now.contentEditable === 'true' ? now : undefined }
   // A text that gets the keyboard back without being pressed, when what was open over it closes or by Tab, goes on where one was. A browser puts the caret first in it, and says so only later.
+  // What is marked there in any other way is what somebody has marked meanwhile, as an aid does that gives the keyboard to it and marks all.
   let pressed = false, returns = false
   root.addEventListener('pointerdown', () => { pressed = true }, true)
   for (const one of ['click', 'keydown', 'pointercancel', 'contextmenu']) root.addEventListener(one, () => { pressed = false }, true)
   root.addEventListener('focusin', (event) => { returns = !pressed && !!text_of(event.target as Node) })
+  const is_first = (here?: HTMLElement, it = getSelection()) => {
+    const at = it?.isCollapsed && it.anchorNode ? place(it.anchorNode, it.anchorOffset) : undefined
+    return !!it?.isCollapsed && (!at || at.at === 0 && String(at.line) === here?.querySelector<HTMLElement>('[data-line]')?.dataset.line)
+  }
   const ends = () => {
-    if (returns) { returns = false; settles() }
+    if (returns) { returns = false; if (is_first(page())) settles() }
     const it = getSelection(), here = page()
     if (!here || !it?.anchorNode || !it.focusNode || !here.contains(it.anchorNode) || !here.contains(it.focusNode)) return undefined
     const from = place(it.anchorNode, it.anchorOffset), to = it.isCollapsed ? from : place(it.focusNode, it.focusOffset)
