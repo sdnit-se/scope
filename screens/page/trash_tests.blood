@@ -8,11 +8,12 @@ fn trash_at(address: str) -> web.Trial {
 }
 
 /// The one that has just opened is the last of those that are called so.
-fn press_last(mut p: web.Trial, name: str) {
+fn last_called(p: web.Trial, name: str) -> u32 {
     let last: u32 = 0
     for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { last = p.app.drawn.nodes[i].dom } }
-    p.happens(web.Happened { what: "press", node: last })
+    last
 }
+fn press_last(mut p: web.Trial, name: str) { let node = last_called(p, name); p.happens(web.Happened { what: "press", node }) }
 
 test "the trash says what lies there, and leads to a list of it" {
     let p = trash_at("/trash")
@@ -61,4 +62,34 @@ test "what is not in the trash is never offered to be erased" {
     let p = trash_at("/customers?view=all")
     p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
     assert p.shows("Move to trash") && !p.shows("Erase for good") && !p.shows("Restore")
+}
+
+// ── What a second reader found before this was given out ──
+
+test "Ctrl+Z after something is erased takes back nothing that was done before it" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    p.happens(web.Happened { what: "do", text: "{\"Restore\":{\"kind\":\"company\",\"ids\":[\"$C\"]}}" })
+    p.settles()
+    p.happens(web.Happened { what: "do", text: "{\"Erase\":{\"kind\":\"company\",\"ids\":[\"$B\"]}}" })
+    p.settles()
+    p.hits("Mod+z")
+    p.settles()
+    assert !p.sent.any({ one => one.contains("\"do\":\"undo\"") }) && !p.shows("Undone.")
+}
+
+test "a list of what lies in the trash cannot be kept, since a kept list has what does not" {
+    let p = trash_at("/customers?view=all&trashed=yes&sort=name")
+    let kept = trash_at("/customers?view=all&sort=name")
+    assert kept.has_attr("aria-label", "Keep this list") && !p.has_attr("aria-label", "Keep this list")
+}
+
+test "what the menu of an open record promises it does, also when it has to ask first" {
+    let p = trash_at("/customers/$B?view=all&trashed=yes")
+    p.settles()
+    // The menu of the record, and not of its row.
+    press_last(mut p, "More")
+    press_last(mut p, "Erase for good")
+    assert p.shows("Stenvik Energi will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    press_last(mut p, "Erase for good")
+    assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\"") }) && p.address() == "/customers?view=all&trashed=yes"
 }
