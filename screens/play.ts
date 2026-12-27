@@ -2,7 +2,7 @@
 // Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, about a minute.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
-import { at, colleague, crowd, ends_by, engine, pictures, starts, type How, type Page } from './stage.ts'
+import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Page } from './stage.ts'
 
 const bad: string[] = []
 // A part can have two colleagues looking at different pages. Keep their evidence together, also when a wait to open one of them fails.
@@ -411,9 +411,9 @@ const record = async () => {
     const theirs = `Havsbris Later ${Date.now() % 100_000}`
     await written(other, 'Name', theirs); await other.keyboard.press('Enter')
     await page.waitForFunction((name) => document.body.innerText.includes(name), theirs, { timeout: 5_000 })
-    is('what comes in leaves a word alone that is being composed', (await text.inputValue()) === `${line.slice(0, -3)}にほ${line.slice(-3)}` && (await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).selectionStart)) === line.length - 1)
+    is('what comes in leaves a word alone that is being composed', (await wrote(text)) === `${line.slice(0, -3)}にほ${line.slice(-3)}` && (await page.evaluate(() => getSelection()!.focusOffset)) === line.length - 1)
     if (cdp) await cdp.send('Input.insertText', { text: '日本' }); else { await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.insertText('日本') }
-    is(`and what it became is what is saved (${await text.inputValue()})`, (await text.inputValue()) === `${line.slice(0, -3)}日本${line.slice(-3)}`)
+    is(`and what it became is what is saved (${await wrote(text)})`, (await wrote(text)) === `${line.slice(0, -3)}日本${line.slice(-3)}`)
     await page.locator('aside').getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[role=grid][aria-label=Days]')
     is('the calendar begins in its field', (await page.evaluate(() => document.activeElement?.getAttribute('aria-label')))!.startsWith('A day'))
     await page.keyboard.press('ArrowDown')
@@ -422,7 +422,7 @@ const record = async () => {
     await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Enter')
     is('a day that is picked closes it, and the keyboard is back where it was', !(await page.$('[popover]')) && /^When/.test((await page.evaluate(() => document.activeElement?.textContent)) ?? ''))
     await page.getByRole('button', { name: 'Write', exact: true }).click()
-    is('a note stands there at once, and the field is empty', (await page.innerText('aside')).includes(`${line.slice(0, -3)}日本`) && (await text.inputValue()) === '')
+    is('a note stands there at once, and the field is empty', (await page.innerText('aside')).includes(`${line.slice(0, -3)}日本`) && (await wrote(text)) === '')
     await page.waitForSelector('text=Note written.')
     const day = new Date(Date.now() - 8 * 86_400_000).toLocaleDateString('en-GB', { timeZone: 'Europe/Stockholm', day: 'numeric', month: 'short' })
     await page.locator('article', { hasText: `${line.slice(0, -3)}日本` }).filter({ hasText: day }).waitFor()
@@ -441,7 +441,7 @@ const record = async () => {
       writing.resolve(); await refused; await page.locator('aside').getByText(sentence, { exact: true }).waitFor()
       if (cdp) await cdp.send('Input.insertText', { text: 'second' }); else await page.keyboard.type('ond')
       await painted(page)
-      is(`stands before that one, and the caret stays${composes ? ', also while a word is composed' : ''}`, (await text.inputValue()) === 'The first\n\nThe second')
+      is(`stands before that one, and the caret stays${composes ? ', also while a word is composed' : ''}`, (await wrote(text)) === 'The first\nThe second')
       await page.unroute('**/do'); await text.fill('')
     }
   })
@@ -455,7 +455,7 @@ const record = async () => {
     for (const word of ['Pick', 'Let go']) { await page.mouse.click(x, y, { button: 'right' }); await page.getByRole('menuitem', { name: word }).waitFor(); await page.mouse.click(pick.x + 20, pick.y + 9) }
     await gone(page, '[role=menu]')
     is('and a press in it counts, also right after another where that one was', !(await page.$('[role=toolbar][aria-label=Picked]')) && !(await page.$('[role=menu]')))
-    const more = page.locator('aside').getByRole('button', { name: 'More' })
+    const more = page.locator('aside').getByRole('button', { name: 'More', exact: true })
     await more.click(); const open = !!(await page.$('[role=menu]')); await more.click(); await gone(page, '[role=menu]')
     is('the button that opens a menu closes it', open && !(await page.$('[role=menu]')))
     await more.click(); await aside_of(page); await gone(page, '[role=menu]')
@@ -656,7 +656,7 @@ const line = async () => {
     // Whoever looks something up in the middle of a note goes on where they were in it.
     const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
     await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape'); await gone(page, '#offers'); await page.keyboard.type('and ')
-    is(`after the line one writes on where one was (${await note.inputValue()})`, (await note.inputValue()) === 'before and after'); await note.fill('')
+    is(`after the line one writes on where one was (${await wrote(note)})`, (await wrote(note)) === 'before and after'); await note.fill('')
     const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
     await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
     is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
@@ -702,9 +702,9 @@ const halves = async () => {
     // The line is cut while a note is on its way.
     const text = page.getByRole('textbox', { name: 'Write a note' })
     await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write', exact: true }).click()
-    is('a note that is sent leaves room for the next', (await text.inputValue()) === '')
+    is('a note that is sent leaves room for the next', (await wrote(text)) === '')
     await page.reload().catch(() => {}); await page.unroute('**/do'); await page.reload(); await page.waitForSelector('aside')
-    is('and is there again when the page was closed before the server had it', (await text.inputValue()) === 'A long note')
+    is('and is there again when the page was closed before the server had it', (await wrote(text)) === 'A long note')
     await text.fill('')
   })
   await close(page.context())
@@ -1001,8 +1001,8 @@ const areas = async () => {
     await today.click()
     await page.waitForSelector('.today-row')
     await page.goBack()
-    await page.waitForSelector('aside textarea')
-    is('back from another area keeps the note', (await field.inputValue()) === 'Half written' && page.url() === here)
+    await page.waitForSelector('aside [contenteditable]')
+    is('back from another area keeps the note', (await wrote(field)) === 'Half written' && page.url() === here)
     await page.goForward()
     await page.waitForSelector('.today-row')
     is('a second visit needs no second copy', await programs() === 1)
@@ -1088,7 +1088,7 @@ const fallen = async () => {
     const before = fell; await ruins('type'); await page.keyboard.type('a'); await page.locator('input[aria-label=Name]:focus').waitFor()
     is(`what is being written stands there, with the caret where it was (${await name.inputValue()}, ${await caret()})`, fell === before + 1 && (await name.inputValue()) === `Old a${was}` && (await caret()).endsWith(' 5'))
     await page.keyboard.type('nd '); is('and one goes on writing', (await name.inputValue()) === `Old and ${was}`)
-    is('and so does what stood in another field', (await text.inputValue()) === 'The next one')
+    is('and so does what stood in another field', (await wrote(text)) === 'The next one')
     lets(); await page.getByText('Note written.', { exact: true }).waitFor()
     is(`what was on its way is written once (${calls.length})`, new Set(calls).size === 1 && (await page.locator('article', { hasText: line }).count()) === 1)
     const undone = async (words: string) => { await page.getByText('Note written.', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().click(); await page.locator('article', { hasText: words }).waitFor({ state: 'hidden' }) }
@@ -1098,12 +1098,12 @@ const fallen = async () => {
     const second = `Pressed once ${Date.now()}`
     await text.fill(second); await ruins('press'); await page.getByRole('button', { name: 'Write', exact: true }).click()
     await page.locator('article', { hasText: second }).waitFor()
-    is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await text.inputValue()) === '')
+    is('a press that it falls on is done, once', (await page.locator('article', { hasText: second }).count()) === 1 && (await wrote(text)) === '')
     await undone(second)
     // A mistake of ours comes again each time that this is pressed.
     await text.fill('Kept'); await ruins('press', 2); await page.getByRole('button', { name: 'Write', exact: true }).click()
     await page.waitForFunction(() => (globalThis as any).ruin.press === 0); await painted(page)
-    is('a press that it falls on each time is left out, and the page goes on', (await text.inputValue()) === 'Kept' && !(await page.getByText('This page has stopped').count()))
+    is('a press that it falls on each time is left out, and the page goes on', (await wrote(text)) === 'Kept' && !(await page.getByText('This page has stopped').count()))
     await text.fill('')
     const top = () => page.evaluate(() => document.querySelector('[role=grid]')!.scrollTop)
     await page.keyboard.press('Escape'); await page.locator('aside').waitFor({ state: 'detached' })
@@ -1150,7 +1150,7 @@ const interrupted = async () => {
     await page.getByText('A new version is ready.', { exact: false }).waitFor()
     is('the release is announced just once', (await page.getByText('A new version is ready.', { exact: false }).count()) === 1)
     is('a lost answer and a sign-in keep the call id', calls.length === 3 && new Set(calls).size === 1)
-    is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await text.inputValue() === 'Next draft')
+    is('one note was made and the next draft is still here', (await page.locator('article', { hasText: note }).count()) === 1 && await wrote(text) === 'Next draft')
     await page.getByRole('button', { name: 'Undo' }).click()
     await page.locator('article', { hasText: note }).waitFor({ state: 'hidden' })
     // Signed out again. This time the note is written in the tab that one signs in with.
@@ -1159,7 +1159,7 @@ const interrupted = async () => {
     await text.fill(twice); await page.getByRole('button', { name: 'Write', exact: true }).click(); await again.waitFor()
     const other = seen(await page.context().newPage()); await other.goto(page.url())
     const there = other.getByRole('textbox', { name: 'Write a note' }); await there.waitFor()
-    is('what waits in one tab stands in the next one', (await there.inputValue()) === twice)
+    is('what waits in one tab stands in the next one', (await wrote(there)) === twice)
     await other.getByRole('button', { name: 'Write', exact: true }).click(); await other.getByText('Note written.', { exact: true }).waitFor()
     out = false; await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await again.waitFor({ state: 'hidden' }); await page.locator('article', { hasText: twice }).waitFor()
     is('and is written once, though both had it', (await page.locator('article', { hasText: twice }).count()) === 1 && (await other.locator('article', { hasText: twice }).count()) === 1)

@@ -66,10 +66,13 @@ test "a name is changed where it stands, in the list too" {
     assert p.shows("Stenvik Energi") && p.shows("Somebody has changed this meanwhile.") && p.shows("Stenvik Kraft")
 }
 
+/// The words of a draft that this browser keeps.
+fn keeps(p: web.Trial, name: str) -> str { prose.words(prose.drafted(std.json.decode<str>(p.kept.lookup(name) ?? "") ?? "nothing is kept")) }
+
 test "a note is there as soon as it is written, on the day that was picked, and a half written one is kept" {
     let p = opens("/customers/$B")
-    p.types("Write a note", "They want an offer\nbefore Friday")
-    assert p.kept.lookup("note $B $ME") == .Some("\"They want an offer\\nbefore Friday\"")
+    p.writes("Write a note", "They want an offer\nbefore Friday")
+    assert keeps(p, "note $B $ME") == "They want an offer\n\nbefore Friday"
     p.press("When: Today")
     p.press("Tue 22 Dec")
     p.press("Write")
@@ -116,7 +119,7 @@ test "what is half typed on one company is not there on another" {
 
 test "what was written is kept until the server has it, and stands there again when it has not" {
     let p = opens("/customers/$B")
-    p.types("Write a note", "A long note")
+    p.writes("Write a note", "A long note")
     p.press("Write")
     // The field is free for the next one, and this browser still has the words.
     assert p.holds("Write a note") == "" && (p.kept.lookup("note $B $ME") ?? "").contains("A long note")
@@ -127,17 +130,17 @@ test "what was written is kept until the server has it, and stands there again w
     p.settles()
     assert p.holds("Write a note") == "" && p.kept.lookup("note $B $ME") == .Some("\"\"")
     // What was begun meanwhile is not written over by what comes back.
-    p.types("Write a note", "The first")
+    p.writes("Write a note", "The first")
     p.press("Write")
-    p.types("Write a note", "The second")
+    p.writes("Write a note", "The second")
     p.refuses("Not now.")
     p.settles()
-    assert p.holds("Write a note") == "The first\n\nThe second"
+    assert p.holds("Write a note") == "The first\nThe second"
 }
 
 test "all that was written comes back together, and why it did is gone once it is sent again" {
     let p = opens("/customers/$B")
-    p.types("Write a note", "They called")
+    p.writes("Write a note", "They called")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     p.refuses("Not now.")
@@ -156,7 +159,7 @@ test "all that was written comes back together, and why it did is gone once it i
 
 test "what was written comes back together also when it was left meanwhile, and in another window" {
     let p = opens("/customers/$B")
-    p.types("Write a note", "They called")
+    p.writes("Write a note", "They called")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     // Half written and left, it is all there again.
@@ -167,13 +170,13 @@ test "what was written comes back together also when it was left meanwhile, and 
     p.refuses("Not now.")
     p.press("Write")
     p.press("Close")
-    assert p.kept.lookup("note $B $ME") == .Some("\"They called\"") && p.kept.lookup("day $B $ME") == .Some("\"2026-12-22\"")
+    assert keeps(p, "note $B $ME") == "They called" && p.kept.lookup("day $B $ME") == .Some("\"2026-12-22\"")
     for _ in 0..3 { p.happens(web.Happened { what: "tick" }) }
     p.settles()
     p.press("Stenvik Energi")
     assert p.holds("Write a note") == "They called" && p.shows("22 Dec") && p.shows("Not now.")
     // Whoever writes on still sees why it came back.
-    p.types("Write a note", "They called again")
+    p.writes("Write a note", "They called again")
     assert p.shows("Not now.")
 }
 
@@ -182,13 +185,13 @@ test "a day that was picked without a text is not there for the next one" {
     p.press("When: Today")
     p.press("Tue 22 Dec")
     // It can be picked before the text is written.
-    p.types("Write a note", "They called")
+    p.writes("Write a note", "They called")
     assert p.shows("22 Dec")
-    p.types("Write a note", "")
+    p.empties("Write a note")
     p.press("Close")
     p.waits(1_000)
     p.press("Stenvik Energi")
-    p.types("Write a note", "They wrote")
+    p.writes("Write a note", "They wrote")
     p.press("Write")
     assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B $ME") == .Some("\"\"")
 }
@@ -253,7 +256,7 @@ test "a notice takes back what it speaks of, once" {
     p.settles()
     let call: str = ""
     for one in p.sent { if one.contains("\"set\":{\"name\":\"Stenvik Kraft\"}") { call = one[7..43].clone() } }
-    p.types("Write a note", "x")
+    p.writes("Write a note", "x")
     p.press("Close")
     p.press("Undo")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && !p.shows("Name is saved.")
@@ -280,7 +283,7 @@ test "what is being written is there when the program has fallen and begins anew
     let p = opens("/customers/$B")
     p.press("Name: Stenvik Energi")
     p.types("Name", "Stenv half")
-    p.types("Write a note", "They want")
+    p.writes("Write a note", "They want")
     p.falls(1, "Name")?
     // The field waits for the company that it belongs to.
     assert p.holds("Name") == "there is no Name"
@@ -294,7 +297,7 @@ test "what is being written is there when the program has fallen and begins anew
 
 test "a note that waits is let go of when it is written in another tab" {
     let p = opens("/customers/$B")
-    p.types("Write a note", "They want")
+    p.writes("Write a note", "They want")
     p.press("Write")
     p.loses(401)
     assert p.shows("Sign in") && p.shows("They want") && p.holds("Write a note") == ""
@@ -319,11 +322,11 @@ test "a day that is picked before the first letter stays, though another tab ope
     // The other tab begins with today, and says nothing of it before something is written there.
     let other = opens("/customers/$B", [("day $B $ME", picked)])
     assert other.shows("When: Today") && !other.kept.contains("day $B $ME")
-    other.types("Write a note", "T")
+    other.writes("Write a note", "T")
     assert other.kept.lookup("day $B $ME") == .Some("\"\"")
     p.falls(1, "Write a note")?
     p.settles()
-    p.types("Write a note", "They want")
+    p.writes("Write a note", "They want")
     p.press("Write")
     assert p.sent[p.sent.len() - 1].contains("\"happened\":\"2026-12-22T12:00:00.000000Z\"")
 }
