@@ -1,0 +1,20 @@
+namespace part
+
+test "a day is understood as people type it, in both languages" {
+    // A Sunday.
+    let today = web.day("2026-12-27") ?? return
+    let cases = [
+        ("2027-01-08", "2027-01-08"), ("8 jan", "2027-01-08"), ("8 Jan 2028", "2028-01-08"), ("8/1", "2027-01-08"), ("jan 8", "2027-01-08"), ("fri", "2027-01-01"), ("fredag", "2027-01-01"), ("sun", "2027-01-03"), ("fri 8", "2027-01-08"), ("28", "2026-12-28"), ("1", "2027-01-01"),
+        ("today", "2026-12-27"), ("i morgon", "2026-12-28"), ("+3", "2026-12-30"), ("+2w", "2027-01-10"), ("+1m", "2027-01-27"), ("20 nov", "2026-11-20"), ("3 maj", "2027-05-03"), ("29 feb 2028", "2028-02-29"), ("15 mar 25", "2025-03-15"), ("15/3/25", "2025-03-15"), ("8 jan 28", "2028-01-08"), ("8/1 2028", "2028-01-08"),
+    ]
+    for (said, is) in cases { assert "$said ${if day_said(said, today) is .Some(d) { iso(d) } else { "nothing" }}" == "$said $is" }
+    for said in ["", "30 feb", "hello", "32", "8 hello", "+", "0", "8 jan 2028 3", "+2 hello", "8 9 10 11"] { assert day_said(said, today) is .None }
+}
+
+test "a time, a number and a sum are understood, and what could be two things is not" {
+    assert time_said("8") == .Some(480) && time_said("8.30") == .Some(510) && time_said("0830") == .Some(510) && time_said("24") is .None && time_said("8.75") is .None
+    let cases = [("12 500", "12500"), ("12\u{a0}500,50", "12500.50"), ("1,250,000", "1250000"), ("1,250.5", "1250.5"), ("1.250,5", "1250.5"), ("35 %", "35"), ("-3", "-3"), ("0,125", "0.125")]
+    for (said, is) in cases { assert "$said ${number_said(said) ?? "nothing"}" == "$said $is" }
+    for said in ["1.250", "1,250", "", "x", "1..2", "12 kr"] { assert number_said(said) is .None }
+    assert sum_said("12 500 kr", "EUR") == .Some(("12500", "SEK")) && sum_said("€40", "SEK") == .Some(("40", "EUR")) && sum_said("40", "NOK") == .Some(("40", "NOK")) && sum_said("40 kronor", "SEK") is .None
+}

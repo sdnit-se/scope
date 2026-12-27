@@ -79,7 +79,7 @@ pub struct Happened {
 /// What it says once, when it begins.
 @derive(std.Json)
 pub struct Begins {
-    pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub row: u64 = 36,
+    pub address: str = "/", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub touch: bool = false, pub narrow: bool = false,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     /// The state of the version before, when there was one.
     pub was: Option<Saved> = .None,
@@ -103,6 +103,8 @@ pub struct App {
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
+    /// When something was opened, and the path that was drawn last, which is where that belongs.
+    opened: u64 = 0, path: str = "",
     focus: str = "", has_focus: u32 = 0,
     /// Which answer the kinds are from.
     kinds_of: u64 = 0,
@@ -111,7 +113,9 @@ pub struct App {
 
 pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64) -> str {
     a.d.now = now.to_i64()
-    a.v.row = b.row
+    a.v.touch = b.touch
+    a.v.narrow = b.narrow
+    a.v.fits()
     a.v.tongue = Tongue { language: b.language, ahead: b.ahead, other: lines_of(b.words) }
     a.d.dice = b.dice
     for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot { value: b.kept.lookup(name) ?? "", kept: name.clone() }) }
@@ -159,7 +163,7 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     a.has_focus = w.focus
     if w.what is "press" | "type" | "go" | "back" { a.v.spare = SPARE }
     match w.what {
-        "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "keys" => a.meets(site, w, .Keys),
+        "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "keys" => a.meets(site, w, .Keys),
         "shut" => a.meets(site, w, .Shut), "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened),
         "scroll" => { if !a.scrolled(w) { return "" } },
         "go" => a.steps(site, go(w.text)),
@@ -169,6 +173,10 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "came" => a.d.came(w.text, w.status, body),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
+        "narrow" => {
+            a.v.narrow = !w.text.is_empty()
+            a.v.fits()
+        },
         "hidden" => a.d.hidden = true, "seen" => a.d.hidden = false,
         "words" => {
             a.v.tongue.other = lines_of(std.text.from_utf8_lossy(body))
@@ -224,6 +232,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Write { kind, id, field, value, shown, from } => a.d.writes(kind, id, field, value, shown, from),
             .Open { what, text } => {
                 a.v.open = what.clone()
+                a.opened = a.d.turn
                 a.v.open_text = text.clone()
             },
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
@@ -309,6 +318,10 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.lends()
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
+    // What was open on one record is not open on the next, unless it was opened on the way there.
+    let path = now.split("?")[0].clone()
+    if path != a.path && a.opened != a.d.turn { a.v.open = "" }
+    a.path = path
     let around = site.around
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices: a.d.notices.clone(), is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()

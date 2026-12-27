@@ -18,13 +18,13 @@ fn in_order(p: web.Trial, names: Vec<str>) -> bool {
 
 test "the list is filtered at every letter, and sorted by a press on a heading" {
     let p = opens("/customers")
-    assert in_order(p, ["Alnö Bygg", "Stenvik Energi", "Öberg Data"]) && p.shows("3 rows")
+    assert in_order(p, ["Alnö Bygg", "Stenvik Energi", "Öberg Data"]) && p.shows("Customers 3")
     p.types("Filter", "ENER lul")
-    assert p.shows("Stenvik Energi") && !p.shows("Alnö") && p.shows("1 row") && p.address() == "/customers?words=ENER%20lul"
+    assert p.shows("Stenvik Energi") && !p.shows("Alnö") && p.shows("Customers 1") && p.address() == "/customers?words=ENER%20lul"
     p.types("Filter", "")
-    p.press("Latest activity")
+    p.press("Latest update")
     assert p.address() == "/customers?sort=latest" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
-    p.press("Latest activity")
+    p.press("Latest update")
     assert p.address() == "/customers?sort=-latest" && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
 }
 
@@ -71,7 +71,7 @@ test "a note is there as soon as it is written, on the day that was picked, and 
     p.types("Write a note", "They want an offer\nbefore Friday")
     assert p.kept.lookup("note $B") == .Some("\"They want an offer\\nbefore Friday\"")
     p.press("When: Today")
-    p.press("22 Dec")
+    p.press("Tue 22 Dec")
     p.press("Write")
     assert in_order(p, ["They want an offer", "22 Dec", "Called them"]) && p.holds("Write a note") == ""
     let sent = p.sent[p.sent.len() - 1]
@@ -81,7 +81,7 @@ test "a note is there as soon as it is written, on the day that was picked, and 
 test "a colleague's change comes in by itself" {
     let p = opens("/customers")
     p.becomes("company", companies().replace("Alnö Bygg", "Alnö Bygg & Son"))
-    assert p.shows("Alnö Bygg & Son") && p.shows("3 rows")
+    assert p.shows("Alnö Bygg & Son") && p.shows("Customers 3")
 }
 
 test "what the pages ask for is there to be asked for" {
@@ -137,7 +137,7 @@ test "all that was written comes back together, and why it did is gone once it i
     let p = opens("/customers/$B")
     p.types("Write a note", "They called")
     p.press("When: Today")
-    p.press("22 Dec")
+    p.press("Tue 22 Dec")
     p.refuses("Not now.")
     p.press("Write")
     // The day is today's again for the next one, and that of this one stands on the note itself.
@@ -156,7 +156,7 @@ test "what was written comes back together also when it was left meanwhile, and 
     let p = opens("/customers/$B")
     p.types("Write a note", "They called")
     p.press("When: Today")
-    p.press("22 Dec")
+    p.press("Tue 22 Dec")
     // Half written and left, it is all there again.
     p.press("Close")
     p.waits(1_000)
@@ -178,7 +178,7 @@ test "what was written comes back together also when it was left meanwhile, and 
 test "a day that was picked without a text is not there for the next one" {
     let p = opens("/customers/$B")
     p.press("When: Today")
-    p.press("22 Dec")
+    p.press("Tue 22 Dec")
     // It can be picked before the text is written.
     p.types("Write a note", "They called")
     assert p.shows("22 Dec")
@@ -191,10 +191,42 @@ test "a day that was picked without a text is not there for the next one" {
     assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B") == .Some("\"\"")
 }
 
+test "what is open on one company is not open on the next" {
+    let p = opens("/customers/$B")
+    p.press("When: Today")
+    assert p.shows("Next Monday")
+    p.press("Öberg Data")
+    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Next Monday")
+    // What only sorts or filters behind it lets it stand.
+    p.press("When: Today")
+    p.types("Filter", "ö")
+    assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Next Monday")
+    // Nor is it when the browser goes back or forward.
+    p.happens(web.Happened { what: "back", text: "/customers/$B" })
+    assert p.shows("When: Today") && !p.shows("Next Monday")
+}
+
+test "the arrows go on from a day that was typed" {
+    let p = opens("/customers/$B")
+    p.press("When: Today")
+    p.types("A day, such as fri 8 or +2w", "8 jan")
+    assert p.shows("January 2027")
+    for key in ["ArrowRight", "ArrowRight", "PageDown"] { p.keys("Days", key) }
+    assert p.holds("A day, such as fri 8 or +2w") == "" && p.shows("February 2027") && p.has("day 2027-02-10")
+}
+
+test "on a phone a list is sorted from a menu" {
+    let p = opens("/customers")
+    p.happens(web.Happened { what: "narrow", text: "yes" })
+    p.press("Sort")
+    p.press("Latest update")
+    assert p.address() == "/customers?sort=latest" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
+}
+
 test "a key that takes back letters is the field's" {
     let p = opens("/customers/$B")
     p.press("More")
-    p.press("Throw away")
+    p.press("Move to trash")
     p.settles()
     let sent = p.sent.len()
     p.hits_in("Filter", "Mod+z")

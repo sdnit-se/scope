@@ -6,6 +6,9 @@ type Held = { node: HTMLElement; list: HTMLElement; name: string; key: string; a
 
 const MOVED = 4, LIFTED = 350
 const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
+/** As wide as it is now, which may be more than was asked for, when it takes what the others leave. */
+const wide = (edge: HTMLElement) => Math.round(edge.closest('[data-rides]')!.getBoundingClientRect().width)
+const within = (edge: HTMLElement, px: number) => `${Math.min(Number(edge.getAttribute('aria-valuemax')), Math.max(Number(edge.getAttribute('aria-valuemin')), Math.round(px)))}`
 const riders = (list: HTMLElement, name: string, key: string) => list.querySelectorAll<HTMLElement>(`[data-rides="${CSS.escape(`${name} ${key}`)}"]`)
 
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
@@ -62,8 +65,8 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.button || held || widens) return
     const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
     if (edge) {
-      const { name, list } = named(edge, 'widen'), from = Number(edge.getAttribute('aria-valuenow')), row = edge.closest('[role=row]')!
-      widens = { node: edge, list, name, tracks: getComputedStyle(row).gridTemplateColumns.split(' '), at: [...row.children].indexOf(edge.closest('[data-rides]')!), x: event.clientX, from, now: from }
+      const { name, list } = named(edge, 'widen'), from = wide(edge), row = edge.closest('[role=row]')!
+      widens = { node: edge, list, name, tracks: getComputedStyle(row).getPropertyValue('--tracks').trim().split(' '), at: [...row.children].indexOf(edge.closest('[data-rides]')!), x: event.clientX, from, now: from }
       return
     }
     const node = target.closest<HTMLElement>('[data-drag]')
@@ -73,9 +76,8 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   })
   addEventListener('pointermove', (event) => {
     if (widens) {
-      const least = Number(widens.node.getAttribute('aria-valuemin')), most = Number(widens.node.getAttribute('aria-valuemax'))
-      widens.now = Math.round(Math.min(most, Math.max(least, widens.from + event.clientX - widens.x)))
-      const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : i === widens!.tracks.length - 1 ? 'minmax(0,1fr)' : one))
+      widens.now = Number(within(widens.node, widens.from + event.clientX - widens.x))
+      const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : one))
       sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
     } else if (held) follows(event.clientX, event.clientY)
     else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 2 * MOVED : MOVED)) {
@@ -99,10 +101,12 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   root.addEventListener('dblclick', (event) => {
     const edge = (event.target as Element).closest<HTMLElement>('[data-widen]')
     if (!edge) return
-    const { name, key, list } = named(edge, 'widen'), range = document.createRange()
-    let wide = 0
-    for (const one of riders(list, name, key)) { range.selectNodeContents(one.getAttribute('role') === 'columnheader' ? one.firstElementChild! : one); wide = Math.max(wide, range.getBoundingClientRect().width) }
-    tell({ what: 'widened', node: number(edge), text: `${Math.min(640, Math.max(60, Math.ceil(wide) + 24))}` })
+    const { name, key, list } = named(edge, 'widen'), all = [...riders(list, name, key)]
+    // For a moment each is as wide as what it holds.
+    sheet.textContent = `[data-rides="${CSS.escape(`${name} ${key}`)}"]{width:max-content!important}`
+    const most = Math.max(...all.map((one) => one.getBoundingClientRect().width))
+    sheet.textContent = ''
+    tell({ what: 'widened', node: number(edge), text: within(edge, Math.ceil(most)) })
   })
 
   root.addEventListener('keydown', (event) => {
@@ -110,8 +114,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
     if (!way) return
     if (target.dataset.widen !== undefined) {
-      const now = Number(target.getAttribute('aria-valuenow')) + way * (event.shiftKey ? 64 : 16)
-      tell({ what: 'widened', node: number(target), text: `${Math.min(Number(target.getAttribute('aria-valuemax')), Math.max(Number(target.getAttribute('aria-valuemin')), now))}` })
+      tell({ what: 'widened', node: number(target), text: within(target, wide(target) + way * (event.shiftKey ? 64 : 16)) })
     } else if (event.altKey && target.dataset.drag !== undefined) {
       const { name, key, list } = named(target, 'drag'), { all } = placed(list, name), at = all.findIndex((one) => one.key === key), to = at + way
       if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(target), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })

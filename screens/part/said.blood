@@ -1,0 +1,94 @@
+/// What somebody types for a day, a time, a sum or a number, in either language. Nothing is guessed that could be something else.
+namespace part
+
+fn iso(d: std.time.Date) -> str { std.time.format_date(d) }
+/// Monday is 0.
+fn weekday(d: std.time.Date) -> i64 { std.i64.rem_floor(std.time.days_from_civil(d) + 3, 7) }
+fn after(d: std.time.Date, days: i64) -> std.time.Date { std.time.add_days(d, days) }
+
+const DAYS_SAID: [(str, i64); 14] = [("mon", 0), ("mån", 0), ("tue", 1), ("tis", 1), ("wed", 2), ("ons", 2), ("thu", 3), ("tor", 3), ("fri", 4), ("fre", 4), ("sat", 5), ("lör", 5), ("sun", 6), ("sön", 6)]
+const MONTHS_SAID: [(str, u64); 14] = [("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4), ("may", 5), ("maj", 5), ("jun", 6), ("jul", 7), ("aug", 8), ("sep", 9), ("oct", 10), ("okt", 10), ("nov", 11), ("dec", 12)]
+
+fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
+    for one in among { if word.starts_with(one.0) { return .Some(one.1) } }
+    .None
+}
+
+/// `2027-01-08`, `8 jan`, `8 jan 2027`, `8/1`, `fri`, `fri 8`, `8`, `today`, `tomorrow`, `+3`, `+2w` and `+1m`. A weekday and a number alone are the next one there is, and a day without a year is
+/// the one that is nearest.
+pub fn day_said(text: str, today: std.time.Date) -> Option<std.time.Date> {
+    let low = text.trim().lower()
+    if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
+    match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
+    if low.starts_with("+") {
+        let digits: str = std.text.from_utf8_lossy([c for c in std.bytes.of_str(low) if std.text.is_ascii_digit(c)])
+        let .Some(many) = (try std.num.parse_i64(digits)).ok() else { return .None }
+        if !(low.replace(digits, "").replace(" ", "") is "+" | "+d" | "+w" | "+v" | "+m") { return .None }
+        if many > 5_000 { return .None }
+        return .Some(if low.contains("m") { std.time.add_months(today, many) } else if low.contains("w") || low.contains("v") { after(today, many * 7) } else { after(today, many) })
+    }
+    let (on, month, numbers): (Option<i64>, Option<u64>, Vec<u64>) = (.None, .None, [])
+    for word in low.replace("/", " ").replace(".", " ").replace(",", " ").split(" ") {
+        if word.is_empty() { continue }
+        if (try std.num.parse_u64(word)).ok() is .Some(n) { numbers.push(n) } else if one_of(word, DAYS_SAID) is .Some(d) { on = .Some(d) } else if one_of(word, MONTHS_SAID) is .Some(m) { month = .Some(m) } else { return .None }
+    }
+    if numbers.is_empty() { return if on is .Some(d) && month.is_none() { .Some(after(today, 1 + std.i64.rem_floor(d - weekday(today) - 1, 7))) } else { .None } }
+    let day = numbers[0]
+    // What is left over after the day and the month is the year, however it is written: `15 mar 25`, `15/3/2025`.
+    let more: u64 = if month.is_none() && numbers.len() > 1 { month = .Some(numbers[1]); 2 } else { 1 }
+    if numbers.len() > more + 1 { return .None }
+    if day == 0 || day > 31 { return .None }
+    let .Some(m) = month else {
+        // The next day with that number, and with that name when one was said.
+        for i in 0..800i64 { let one = after(today, i); if one.day.to_u64() == day && (on.is_none() || on == .Some(weekday(one))) { return .Some(one) } }
+        return .None
+    }
+    if numbers.len() > more { return dated((if numbers[more] < 100 { 2_000 + numbers[more] } else { numbers[more] }).to_i64(), m, day) }
+    let nearest: Option<std.time.Date> = .None
+    for year in [today.year.to_i64() - 1, today.year.to_i64(), today.year.to_i64() + 1] {
+        if dated(year, m, day) is .Some(one) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
+    }
+    nearest
+}
+fn dated(year: i64, month: u64, day: u64) -> Option<std.time.Date> {
+    if month == 0 || month > 12 || year < 1_900 || year > 2_200 { return .None }
+    (try std.time.parse_date("$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day")).ok()
+}
+fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_from_civil(a) - std.time.days_from_civil(b); if days < 0 { 0 - days } else { days } }
+
+/// `8`, `8.30`, `08:30` and `830`, as minutes from midnight.
+pub fn time_said(text: str) -> Option<i64> {
+    let digits = text.trim().replace(":", "").replace(".", "")
+    if digits.is_empty() || digits.len() > 4 { return .None }
+    let .Some(n) = (try std.num.parse_i64(digits)).ok() else { return .None }
+    let (hour, minute): (i64, i64) = if digits.len() <= 2 { (n, 0) } else { (n / 100, n % 100) }
+    if hour < 0 || hour > 23 || minute > 59 { .None } else { .Some(hour * 60 + minute) }
+}
+
+/// A number with spaces between the thousands, and a comma or a point before what is less than one: `12 500,50`. One like `1.250` could be either, and is none.
+pub fn number_said(text: str) -> Option<str> {
+    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "")
+    let (points, commas) = (bare.split(".").len() - 1, bare.split(",").len() - 1)
+    if points + commas > 1 && (points == 0 || commas == 0) {
+        // `1,250,000`: the same sign more than once stands between thousands.
+        let parts = bare.split(if points > 0 { "." } else { "," })
+        for i in 1..parts.len() { if parts[i].len() != 3 { return .None } }
+        bare = std.text.join(parts, "")
+    } else if points > 0 && commas > 0 {
+        let (thousands, last) = if (bare.find(",") ?? 0) < (bare.find(".") ?? 0) { (",", ".") } else { (".", ",") }
+        bare = bare.replace(thousands, "").replace(last, ".")
+    } else {
+        let parts = bare.replace(",", ".").split(".")
+        if parts.len() == 2 && parts[1].len() == 3 && parts[0].replace("-", "").len() > 0 && parts[0].replace("-", "") != "0" { return .None }
+        bare = bare.replace(",", ".")
+    }
+    if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
+}
+
+/// A sum and its currency: `12 500`, `12 500 kr`, `EUR 40`, `€40`. Without one it has the currency that was there before.
+pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
+    let (number, letters): (str, str) = ("", "")
+    for c in text.trim().chars() { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == 0x20ac || c == 0xa3 || c == '$' { letters.push(std.text.from_scalar(c)) } else { number.push(std.text.from_scalar(c)) } }
+    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other.len() == 3 => other.clone(), _ => return .None }
+    .Some((number_said(number) ?? return .None, currency))
+}

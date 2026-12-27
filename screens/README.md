@@ -8,25 +8,34 @@ The state is data, what happens is data, and a page is a function of the state:
 
 ## A part
 
-A function that takes the view first, what it needs, and then what can be left out, by name. Its look stands beside it and touches nothing else. This is `tag` in `part/person.blood`, with one tone of its four.
+A function that takes the view first, what it needs, and then what can be left out, by name. Its look stands beside it and touches nothing else. This is `sorry` in `part/field.blood`.
 
 ```blood
-const TAG: web.Look = web.look("tag", [.Pad(.Hair, .Tight), .Round(.Small), .Back(.Hover), .Is("bad", [.Back(.Bad), .Ink(.Bad)])])
+const SORRY: web.Look = web.look("sorry", [.Row(.S3), .Ink(.Late), .Type(.Small)])
 
-/// A word for what state something is in. The colour only repeats what the word says.
-pub fn tag(mut v: web.View, words: web.Words, tone: Tone = .Plain) {
-    v.el("span", TAG, [.IsIf("bad", tone == .Bad)]) { v => v.say(words) }
+/// Why something was not taken, under what it is about.
+pub fn sorry(mut v: web.View, english: str) {
+    if english.is_empty() { return }
+    v.el("p", SORRY, [.Role("alert")]) { v =>
+        sign(mut v, .Warning, same: true)
+        v.text(v.tongue.word(english))
+    }
 }
-fn tag_shown(mut v: web.View) { tag(mut v, t"Late", .Bad) }
+fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such as .se") }
 ```
+
+- **A look says only what is in `web/css.blood`**: its colours, sizes, spaces and corners have names, and another one does not compile. The signs are drawn in `part/signs.svg` and named in `part/sign.blood`.
+- **Theirs hangs to the left, ours to the right**: `part.contact` is somebody at a customer, `part.colleague` one of us, and you are solid. A main button has our corner too, since it is you who does it.
+- **A day is written in one way**, `Mon 28 Dec`, and what people type for one, for a time or for a sum is understood in `part/said.blood`.
+- **Below 600 pixels** `v.narrow` holds. A look has `.Narrow` and `.Broad`, and a column of a table says with `spot` where it stands in a row of two lines.
 
 - **`t"..."` is words of ours**, and `v.say` says them. A name from the database is a `str`, for `v.text`. One does not pass for the other. `t"$n [note|notes] by $day"` knows numbers, days, moments and sums. The Swedish stands in `sv.txt`, and a test says what lacks it.
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
-- **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What is typed belongs to a record, so `part.panel` and `part.renamed` want its id. In a field Ctrl+Z is the field's.
+- **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.renamed` want its id. In a field Ctrl+Z is the field's.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
-- `tag_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
+- `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
 
 ## A page
 

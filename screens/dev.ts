@@ -4,7 +4,7 @@
 import { watch } from 'node:fs'
 
 const here = import.meta.dir, server = process.env.SCOPE_SERVER!, still = process.argv.includes('still'), listeners = new Set<(what: string) => void>()
-const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2' }
+const kinds: Record<string, string> = { js: 'text/javascript', wasm: 'application/wasm', html: 'text/html; charset=utf-8', txt: 'text/plain; charset=utf-8', woff2: 'font/woff2', svg: 'image/svg+xml' }
 
 const makes = async () => {
   const began = performance.now(), it = Bun.spawn([`${here}/make`, 'quick'], { stdout: 'pipe', stderr: 'pipe' })
@@ -49,7 +49,7 @@ if (!still) {
   if (!(await makes())) process.exit(1)
   let waits: ReturnType<typeof setTimeout> | undefined, busy = Promise.resolve()
   watch(here, { recursive: true }, (_, name) => {
-    if (!name || /^(dist|page\/every|\.every)/.test(name) || !/\.(blood|ts|txt|html)$/.test(name)) return
+    if (!name || /^(dist|page\/every|\.every)/.test(name) || !/\.(blood|ts|txt|html|svg)$/.test(name)) return
     clearTimeout(waits)
     waits = setTimeout(() => { busy = busy.then(async () => { if (await makes()) for (const tell of listeners) tell(/\.(blood|txt)$/.test(name) ? 'program' : 'page') }) }, 30)
   })

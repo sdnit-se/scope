@@ -1,34 +1,57 @@
 namespace part
 
 @derive(Copy, Eq)
-pub enum Kind { Quiet, Main, Edged }
-@derive(Copy)
-pub struct Button { pub kind: Kind = .Quiet, pub icon: Icon = .None, pub off: bool = false, pub bare: bool = false }
+pub enum Kind { Edged, Main, Bare }
+pub struct Button {
+    pub kind: Kind = .Edged, pub sign: Sign = .None,
+    /// The sign stands alone, and the words are said to whoever does not see it.
+    pub alone: bool = false,
+    pub off: bool = false, pub on: bool = false, pub wrong: bool = false, pub waits: bool = false,
+    /// The key that does the same, and how many there are of what it is about.
+    pub key: str = "", pub count: Option<u64> = .None,
+    /// It opens something, which is open now or not.
+    pub opens: Option<bool> = .None, pub name: str = "",
+}
 
 const BUTTON: web.Look = web.look("button", [
-    .Row(.Tight), .High(.Control), .Pad(.None, .Small), .Round(.Medium), .Hand, .NoMarking, .OneLine, .Keep, .Weight(.Medium), .Ink(.Muted),
-    .Hover([.Back(.Hover), .Ink(.Text)]), .Pressed([.Back(.Pressed)]),
-    .Is("main", [.Back(.Key), .Ink(.OnKey), .Hover([.Back(.KeyHover), .Ink(.OnKey)]), .Pressed([.Back(.KeyHover)])]),
-    .Is("edged", [.Edge(.All, .Faint), .Ink(.Text)]), .Is("bare", [.Pad(.None, .Tight)]), .Is("off", [.Faded]),
+    .Row(.S3), .High(.Button), .Pad(.None, .S4), .Round(.Corner), .Hand, .NoMarking, .Keep, .Weight(.Firm), .Along(.Middle), .Catch, .OneLine,
+    .Is("edged", [.Back(.Near), .Edge(.All, .Edge), .Lift, .Hover([.Back(.Point)]), .Pressed([.Back(.Press), .Edge(.All, .Edge)])]),
+    .Is("main", [.Back(.Act), .Ink(.OnAct), .Tail(.Right), .Lift, .Hover([.Back(.ActPoint)]), .Pressed([.Back(.ActPress), .Flat])]),
+    .Is("bare", [.Hover([.Back(.Point)]), .Pressed([.Back(.Press)])]),
+    .Is("alone", [.Wide(.Button), .Pad(.None, .None)]),
+    .Is("on", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen)])]),
+    .Is("off", [.Back(.Well), .Ink(.Faint), .Flat, .Hover([.Back(.Well), .Flat]), .Pressed([.Back(.Well), .Flat])]),
+    .Is("wrong", [.Ink(.Late), .Edge(.All, .Late)]),
 ])
+const HINT: web.Look = web.look("hint", [.Type(.Small), .Weight(.Plain), .Ink(.Faint), .Is("same", [.Ink(.Same)])])
 
-/// Does something, and says what with its words. `bare` shows the icon alone, and the words are said to whoever does not see it.
+/// Does something, and says what with its words.
 pub fn button(mut v: web.View, words: web.Words, press: web.Act, more: Button = Button {}) {
-    let act = if more.off { web.nothing() } else { press.clone() }
+    let act = if more.off || more.waits { web.nothing() } else { press.clone() }
+    let kind = match more.kind { .Edged => "edged", .Main => "main", .Bare => "bare" }
     v.el("button", BUTTON, [
-        .Attr("type", "button"), .Press(act), .Flag("disabled", more.off), .IsIf("off", more.off), .IsIf("bare", more.bare), .IsIf("main", more.kind == .Main), .IsIf("edged", more.kind == .Edged),
-        if more.bare { .Label(words.clone()) } else { .None },
+        .Attr("type", "button"), .Press(act), .Is(kind), .IsIf("alone", more.alone), .IsIf("on", more.on), .IsIf("off", more.off || more.waits), .IsIf("wrong", more.wrong), .Name(more.name.clone()),
+        if more.off || more.waits { .Aria("disabled", "true") } else { .None }, if more.alone { .Label(words.clone()) } else { .None }, if more.alone { .Attr("title", v.tongue.says(words)) } else { .None },
+        if more.opens is .Some(is) { .Aria("expanded", "$is") } else { .None }, if more.opens.is_some() { .Aria("haspopup", "true") } else { .None }, if more.on { .Aria("pressed", "true") } else { .None },
     ]) { v =>
-        icon(mut v, more.icon)
-        if !more.bare { v.say(words) }
+        if more.waits { waits(mut v) } else { sign(mut v, more.sign, same: more.kind == .Main || more.off || more.on || more.wrong, meets: more.on) }
+        if !more.alone { v.say(words) }
+        if more.count is .Some(n) { v.el("span", HINT, []) { v => v.say(t"$n") } }
+        if !more.key.is_empty() { v.el("kbd", HINT, [.Is("same")]) { v => v.text(more.key) } }
     }
 }
 
 fn button_shown(mut v: web.View) {
     let act = web.say("pressed")
     button(mut v, t"Save", act, kind: .Main)
-    button(mut v, t"New note", act, kind: .Edged, icon: .Plus)
-    button(mut v, t"Cancel", act)
-    button(mut v, t"More", act, icon: .Dots, bare: true)
+    button(mut v, t"New note", act, kind: .Main, sign: .New)
+    button(mut v, t"Assign", act, sign: .Assign)
+    button(mut v, t"Assign", act, sign: .Assign, on: true)
+    button(mut v, t"Cancel", act, kind: .Bare)
+    button(mut v, t"More", act, kind: .Bare, sign: .More, alone: true)
+    button(mut v, t"Undo", act, key: "Ctrl Z")
+    button(mut v, t"People", act, count: .Some(12))
     button(mut v, t"Save", act, kind: .Main, off: true)
+    button(mut v, t"Save", act, waits: true)
+    button(mut v, t"Try again", act, sign: .Warning, wrong: true)
 }
