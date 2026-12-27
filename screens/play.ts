@@ -159,8 +159,8 @@ const halves = async () => {
     is(`the field takes back its own letters (${await field.inputValue()})`, (await field.inputValue()) !== `${second} X` && !said.some((one) => one.includes('"undo"')))
     await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
     is('a name that is half typed does not come along to another company', (await field.inputValue()) === first)
-    is('and is saved where it was typed', said.at(-1)!.includes(`"set":{"name":"${second} Y"}`) && said.at(-1)!.includes(`"from":{"name":"${second}"}`))
-    await page.locator('h1').click(); await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(300)
+    is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
+    await page.locator('h1').click(); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForTimeout(400)
     is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
     // The line is cut while a note is on its way.
     const text = page.getByRole('textbox', { name: 'Write a note' })

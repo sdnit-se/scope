@@ -155,7 +155,8 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
-  const node = near(event.target, what, key)
+  // A key that is hit while nothing has the keyboard is for the page as a whole.
+  const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
   if (node && (what === 'press' || what === 'menu' || what === 'enter')) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
@@ -202,8 +203,8 @@ root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { 
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
-root.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
-root.addEventListener('keydown', (event) => {
+document.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
