@@ -88,10 +88,15 @@ impl web.Page<BooksAt, BooksSaid> for Bookkeeping {
                 names_there(mut v, s, night.unknown.clone() ?? [])
                 held_back(mut v, s, night)
             }
-            if part.may(v, "setting change") { set_filled(mut v, s.set, SettingsAt { open: "connections", at: at.at.clone() }, t"The connection", .None, of_kleer()) }
+            if part.may(v, "setting change") { v.el("div", web.PLAIN, [.Key("connection")]) { v => set_filled(mut v, s.set, SettingsAt { open: "connections", at: at.at.clone() }, t"The connection", .None, of_kleer()) } }
             each_night(mut v, s)
         }
     }
+}
+/// A part of the page by a name of its own. What a night brings puts others before it, and what somebody writes in this one stays, with the keyboard.
+@inline
+fn section(mut v: web.View, key: str, name: web.Words, why: Option<web.Words>, body: (mut web.View) -> ()) {
+    v.el("div", web.PLAIN, [.Key(key.clone())]) { v => part.settings_group(mut v, name, why) { v => body(mut v) } }
 }
 /// The companies that have this number. One is who it is, and with two of them no night can tell.
 fn Bookkeeping.with_number(s: Bookkeeping, number: u64) -> Vec<u64> { [i for i in 0..s.companies.len() if s.companies.row(i).kleer_numbers is .Some(all) && all.contains("$number")] }
@@ -136,7 +141,7 @@ fn pairs(mut v: web.View, s: Bookkeeping, all: Vec<Unpaired>) {
     let .Some(f) = part.field_of(v, "company", "kleer_numbers") else { return }
     if !f.sets { return }
     let left = [one.clone() for one in all if s.with_number(one.number).len() != 1].len()
-    part.settings_group(mut v, if left == 0 { t"All customers in Kleer are a company here" } else { t"$left [customer|customers] in Kleer [is|are] no company here" }, .Some(t"Say which company it is, and the next night fills in what it has been invoiced")) { v =>
+    section(mut v, "pairs", if left == 0 { t"All customers in Kleer are a company here" } else { t"$left [customer|customers] in Kleer [is|are] no company here" }, .Some(t"Say which company it is, and the next night fills in what it has been invoiced")) { v =>
         for one in all {
             let (name, number) = (one.name.clone(), one.number)
             let day = web.day(one.last)
@@ -183,12 +188,12 @@ fn names_there(mut v: web.View, s: Bookkeeping, unknown: Vec<str>) {
     let now = r.field("value")
     // What cannot be read here is not written over.
     let .Some(meant) = (if now == "null" { Option.Some(Meant {}) } else { (try std.json.decode<Meant>(now)).ok() }) else {
-        part.settings_group(mut v, t"What the products are", .None) { v => part.sorry(mut v, "What the names in Kleer mean cannot be read, so it is not changed here.") }
+        section(mut v, "products", t"What the products are", .None) { v => part.sorry(mut v, "What the names in Kleer mean cannot be read, so it is not changed here.") }
         return
     }
     let writes = web.writes("setting", r.id, "value", now, v.tongue.says(t"The next night reads it so."))
     let left = [one.clone() for one in unknown if !meant.products.contains(one)]
-    part.settings_group(mut v, if left.is_empty() { t"What the products are" } else { t"${left.len()} [product means|products mean] nothing here yet" }, .Some(t"Only hours and software count as what a customer buys")) { v =>
+    section(mut v, "products", if left.is_empty() { t"What the products are" } else { t"${left.len()} [product means|products mean] nothing here yet" }, .Some(t"Only hours and software count as what a customer buys")) { v =>
         // One that has just been named stays where it is.
         let all = unknown.clone()
         for one in meant.products.keys() { if !all.contains(one) { all.push(one.clone()) } }
@@ -209,9 +214,9 @@ fn names_there(mut v: web.View, s: Bookkeeping, unknown: Vec<str>) {
     }
     let areas = if part.field_of(v, "company", "buys") is .Some(f) { f.choices ?? [] } else { [] }
     let tags = v.own("tags", false)
-    v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Tags and names in Kleer", tags.set(!tags.now), kind: .Bare, sign: if tags.now { .Up } else { .Down }, opens: .Some(tags.now)) }
+    v.el("div", web.PLAIN, [.Key("tags opens")]) { v => part.button(mut v, t"Tags and names in Kleer", tags.set(!tags.now), kind: .Bare, sign: if tags.now { .Up } else { .Down }, opens: .Some(tags.now)) }
     if !tags.now { return }
-    part.settings_group(mut v, t"Tags that stand for a business area", .None) { v =>
+    section(mut v, "tags", t"Tags that stand for a business area", .None) { v =>
         for name in meant.areas.keys() { part.setting(mut v, "tag $name", t"$name", .None, false) { v => v.el("div", NIGHT_LINE, []) { v =>
             let next = Meant { ..meant.clone() }
             next.areas.insert(name.clone(), web.TYPED.clone())
@@ -236,7 +241,7 @@ fn names_there(mut v: web.View, s: Bookkeeping, unknown: Vec<str>) {
             part.actions(mut v, "tag name", [part.Item { words: t"Tag that stands for $called", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("tag", "Tag", .Text) }, now: "null", writes: writes.with_value(put, put).and(area.set("")) } }])
         } } }
     }
-    part.settings_group(mut v, t"What things are called there", .None) { v =>
+    section(mut v, "names", t"What things are called there", .None) { v =>
         for (key, words, why, is) in [("resold", t"Tag for what is resold", t"It makes a row software whatever its product is", meant.resold.clone()), ("user", t"Dimension with colleagues", t"Its tags are the consultants", meant.user.clone()), ("project", t"Dimension with projects", t"Its tags are the projects", meant.project.clone())] {
             let next = Meant { ..meant.clone() }
             if key == "resold" { next.resold = web.TYPED } else if key == "user" { next.user = web.TYPED } else { next.project = web.TYPED }
@@ -266,10 +271,10 @@ const HELD_FIRST: u64 = 8
 /// What a trial would change, or what a switch that is off holds back, as somebody would tell it: what is invoiced first, then who works where, then the rest. Each opens to every record with its values.
 fn held_back(mut v: web.View, s: Bookkeeping, night: Night) {
     let all = night.held.clone() ?? []
-    if all.is_empty() { if night.trial == .Some(true) { part.settings_group(mut v, t"It would change nothing", .Some(t"All that the books say stands here already")) { _v => () } }; return }
+    if all.is_empty() { if night.trial == .Some(true) { section(mut v, "held", t"It would change nothing", .Some(t"All that the books say stands here already")) { _v => () } }; return }
     let n = all.len()
     let (sorts, called) = ([sort_of(one) for one in all], s.called_there())
-    part.settings_group(mut v, if night.trial == .Some(true) { t"It would change $n [record|records]" } else { t"$n [change was|changes were] held back" }, if night.trial == .Some(true) { .None } else { .Some(t"By a switch below that is off") }) { v =>
+    section(mut v, "held", if night.trial == .Some(true) { t"It would change $n [record|records]" } else { t"$n [change was|changes were] held back" }, if night.trial == .Some(true) { .None } else { .Some(t"By a switch below that is off") }) { v =>
         for sort in ["month new", "month other", "month gone", "month back", "company figures", "company current", "company former", "company numbers", "company said", "assignment new", "assignment may", "assignment ended", "assignment on", "deal", "person", "task"] {
             let these = [all[i].clone() for i in 0..n if sorts[i] == sort]
             if these.is_empty() { continue }
@@ -365,7 +370,7 @@ fn each_night(mut v: web.View, s: Bookkeeping) {
     if s.nights.len() == 0 { return }
     let n = s.nights.len()
     let all = v.own("nights", false)
-    part.settings_group(mut v, if n < NIGHTS { t"Each time" } else { t"The last $n times" }, .None) { v => for i in 0..n { if all.now || i < 5 {
+    section(mut v, "nights", if n < NIGHTS { t"Each time" } else { t"The last $n times" }, .None) { v => for i in 0..n { if all.now || i < 5 {
         let one = s.nights.row(i).to_owned()
         v.el("div", HELD_ROW, [.Key("${one.id}")]) { v =>
             if web.moment(web.or_empty(one.made_at)) is .Some(at) { let (day, clock) = v.tongue.clock(at); v.el("span", HELD_NAME, []) { v => v.say(t"$day $clock") } }

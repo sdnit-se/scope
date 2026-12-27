@@ -12,7 +12,7 @@ fn books_trial(nights: str, more: BooksTried = BooksTried {}) -> web.Trial {
     let kinds: Vec<str> = []
     for (name, fields) in [("company", company), ("night", night), ("setting", setting)] { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
     let companies = "[{\"id\":\"$A\",\"name\":\"Stenvik Energi\",\"kleer_numbers\":[\"7\"]},{\"id\":\"$B\",\"name\":\"Kvast Sverige\",\"kleer_numbers\":${more.numbers}}]"
-    let settings = "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
+    let settings = "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$NIGHT_TWO\",\"name\":\"kleer\",\"words\":\"Number\",\"type\":\"text\",\"value\":\"4711\",\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Bookkeeping, BooksAt, BooksSaid>("bookkeeping")] }
     web.trial(site, "/bookkeeping", [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]")
 }
@@ -104,4 +104,15 @@ test "the arrows go among the answers of one product, and what was filled in can
     p.settles()
     p.press("Take ab away")
     assert p.sent.any({ one => one.contains("\"endings\":[]") })
+}
+
+test "what somebody writes stays when a night comes in above it, and so does the keyboard" {
+    let p = books_trial("[]")
+    p.press("Company number in Kleer: 4711")
+    p.types("Company number in Kleer", "4712 and more")
+    p.becomes("night", "[${a_night(NIGHT_ONE, false)}]")
+    assert p.shows("1 customer in Kleer is no company here") && p.holds("Company number in Kleer") == "4712 and more"
+    // Opening the tags puts others before it too.
+    p.press("Tags and names in Kleer")
+    assert p.shows("What things are called there")
 }
