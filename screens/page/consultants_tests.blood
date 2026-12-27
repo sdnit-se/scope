@@ -32,7 +32,7 @@ test "until when is one press for each, the number falls, and the rows stay wher
     p.settles()
     // Nils has a day already.
     assert in_order(p, ["Until when? 2", "Alnö Bygg", "Nils Falk", "Stenvik Energi", "Elin Sand", "Runs on", "31 Dec", "31 Jan", "28 Feb", "31 Mar", "30 Jun", "30 Sep", "Tove Ros"])
-    assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"until\",\"empty\":true}],\"none\":[{\"field\":\"runs_on\",\"is\":true}]}") })
+    assert p.sent.any({ one => one.contains("{\"field\":\"until\",\"empty\":true},{\"field\":\"runs_on\",\"not\":true}") })
     // Those of whom it was asked are asked for by their ids from then on, so that an answer does not take them away.
     assert p.sent.any({ one => one.contains("\"field\":\"id\",\"is\":[\"$A\",\"$C\"]") })
     p.press("31 Mar")
@@ -85,4 +85,27 @@ test "filtered by how it stands it is all of them, and the number is how many th
 test "whoever may only see gets no days to press" {
     let p = consultants_at("/assignment?view=until", "\"see\"")
     assert p.shows("Elin Sand") && !p.shows("31 Mar")
+}
+
+test "an answer takes the place of one that was refused" {
+    let p = consultants_at("/assignment")
+    p.press("Until when?")
+    p.settles()
+    p.refuses("That day has been.")
+    p.press("31 Mar")
+    p.settles()
+    assert p.shows("That day has been.")
+    p.press("Runs on")
+    p.settles()
+    assert !p.reads().split("Undo")[0].contains("Wed 31 Mar")
+}
+
+test "filtered by the last day it is all of them, also once it has been asked of some" {
+    let p = consultants_at("/assignment")
+    p.press("Until when?")
+    p.settles()
+    let q = consultants_at("/assignment?view=until&only=${web.encoded("[{\"field\":\"until\",\"is\":\"2027-01-31\"}]")}")
+    assert q.shows("All 3") && !q.shows("Until when? 3")
+    let s = Consultants { asked: [A] }
+    assert !s.is_asking(ListAt { view: "until", only: "[{\"field\":\"until\",\"is\":\"2027-01-31\"}]" }) && s.is_asking(ListAt { view: "until" })
 }

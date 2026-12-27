@@ -126,6 +126,12 @@ fn order_of(k: scope.Kind, sort: str) -> Option<Vec<str>> {
     for one in [sort.clone(), k.label.clone()] { if named_in(k.fields, ordered_by(one)).is_some() { return .Some([one.clone()]) } }
     .None
 }
+/// By who it is called after, where that is somebody else than the record itself, and by its own name where nobody is.
+fn whose_order(lay: Lay, k: scope.Kind, sort: str) -> Option<Vec<str>> {
+    if lay.whose.is_empty() || ordered_by(sort) != k.label || named_in(k.fields, lay.whose).is_none() { return order_of(k, sort) }
+    let down = if sort.starts_with("-") { "-" } else { "" }
+    .Some(["$down${lay.whose}", sort.clone()])
+}
 /// Every field that a test asks about.
 fn named_by(one: scope.Where) -> Vec<str> {
     let out: Vec<str> = if one.field is .Some(name) { [name.clone()] } else { [] }
@@ -258,13 +264,13 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     if counted is .Some(all) && !all.groups.is_empty() { s.count = all.groups[0].count }
     let is_large = s.count > MOST
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
-    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) { order_of(k, sort) } else { .None } })
+    d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(fields.clone()), fits: all_of(tests), limit: .Some(MOST), order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
     // It is sorted by what one reads in it.
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
-        if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
+        if is_large { "" } else if sorted == "last_said" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else if !lay.whose.is_empty() && sorted == label { part.applicant_name(r) } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
     s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known)
     if board is .Some(f) {
