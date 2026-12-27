@@ -363,6 +363,18 @@ pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
 /// One that stays in this browser, and is the same wherever it is asked for by this name.
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> { v.slot(mixed(7, name), name, first) }
 
+/// One that goes along with a text that somebody writes, such as the day of a note: `v.along("day ..", draft, "")`. It stays for as long as there is a text, and begins anew when somebody comes to
+/// where none is.
+pub fn View.along<T: std.Json>(mut v: View, name: str, draft: Own<str>, move first: T) -> Own<T> {
+    let slot = mixed(7, name)
+    if draft.now.trim().is_empty() && v.slots.lookup(slot) is .Some(was) && (was.turn == 0 || was.turn + 1 < v.turn) {
+        was.value = std.json.encode(first)
+        v.slots.insert(slot, was)
+        v.changed.push(slot)
+    }
+    v.kept(name, first)
+}
+
 /// The state of a part that has an `on`. What it was told since it was drawn last happens now.
 pub fn View.part<T: On<M> + std.Json, M: std.Json>(mut v: View, name: str, kept: bool, move first: T) -> Own<T> {
     let own = if kept { v.kept(name, first) } else { v.own(name, first) }
