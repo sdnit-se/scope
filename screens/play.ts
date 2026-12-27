@@ -123,19 +123,32 @@ const twice = async () => {
       await page.getByText('Look first', { exact: true }).first().click()
       const done = page.getByRole('button', { name: 'Done', exact: true })
       await done.waitFor()
-      // Warm the next record so the second Done stands where the first was.
+      // The DOM can already show the next task while Playwright still reports the old URL.
+      const first = await page.evaluate(() => location.href)
+      const id = decodeURIComponent(new URL(first).pathname).split('task:')[1]
       await page.keyboard.press('j')
+      await page.waitForURL((at) => at.href !== first)
       await done.waitFor()
-      const next = await page.evaluate(() => location.href)
+      const next = page.url()
       await page.keyboard.press('k')
+      await page.waitForURL(first)
       await done.waitFor()
-      // Leave both tasks as they were, also if this check fails.
-      await page.route('**/do', (route) => route.request().postData()?.includes('"do":"change"') ? route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } }) : route.continue())
+      // Count the writes too. Leave both tasks as they were, even on failure.
+      const tried: string[] = []
+      await page.route('**/do', (route) => {
+        const { steps } = route.request().postDataJSON()
+        for (const step of steps) if (step.do === 'change') {
+          for (const change of step.with.changes) tried.push(change.id)
+          return route.fulfill({ status: 409, json: { sentence: 'Only trying it.' } })
+        }
+        return route.continue()
+      })
       const box = (await done.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2
       if (touch) { await page.touchscreen.tap(x, y); await page.touchscreen.tap(x, y) }
       else await page.mouse.dblclick(x, y)
-      // Both clicks have run in the page before Playwright has always heard of the new address.
-      is('only the first task was finished', await page.evaluate(() => location.href) === next)
+      await page.waitForURL(next)
+      await page.getByText('Only trying it.', { exact: true }).first().waitFor()
+      is('only the first task was finished', tried.length === 1 && tried[0] === id && await page.evaluate(() => location.href) === next)
     })
     await page.context().close()
   }
@@ -266,15 +279,16 @@ const record = async () => {
   await tells(page, 'a note that is refused while the next one is written', async () => {
     const text = page.getByRole('textbox', { name: 'Write a note' })
     for (const composes of engine === 'chromium' ? [false, true] : [false]) {
-      const writing = Promise.withResolvers<void>()
-      await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await writing.promise; await route.fulfill({ status: 400, json: { sentence: 'Not now.' } }) })
+      const writing = Promise.withResolvers<void>(), sentence = composes ? 'Not while composing.' : 'Not now.'
+      await page.route('**/do', async (route) => { if (!route.request().postData()!.includes('"The first"')) return route.fallback(); await writing.promise; await route.fulfill({ status: 400, json: { sentence } }) })
       const refused = page.waitForResponse((answer) => answer.status() === 400)
       await text.fill('The first'); await page.getByRole('button', { name: 'Write', exact: true }).click()
       await text.click(); await page.keyboard.type('The ')
       const cdp = composes ? await page.context().newCDPSession(page) : undefined
       if (cdp) await cdp.send('Input.imeSetComposition', { text: 'sec', selectionStart: 3, selectionEnd: 3 }); else await page.keyboard.type('sec')
-      writing.resolve(); await refused; await page.getByText('Not now.', { exact: true }).last().waitFor()
+      writing.resolve(); await refused; await page.locator('aside').getByText(sentence, { exact: true }).waitFor()
       if (cdp) await cdp.send('Input.insertText', { text: 'second' }); else await page.keyboard.type('ond')
+      await painted(page)
       is(`stands before that one, and the caret stays${composes ? ', also while a word is composed' : ''}`, (await text.inputValue()) === 'The first\n\nThe second')
       await page.unroute('**/do'); await text.fill('')
     }
