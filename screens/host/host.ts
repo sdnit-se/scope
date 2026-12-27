@@ -145,7 +145,7 @@ const opening = FIRST[`/${location.pathname.slice(mount.length).split('/')[1]}`]
 let early = opening && asks(`{"id":"${crypto.randomUUID()}"${opening}`)
 
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
-const files = new Map<string, File>()
+const picked = new Map<string, File>()
 let under = 0
 const PART = 1_048_576
 const pours = async (id: string, file: File) => {
@@ -161,13 +161,13 @@ const pours = async (id: string, file: File) => {
   }
   await Promise.all([0, 1, 2].map(async () => { while (status === 200 && next * PART < file.size) await part(next++) }))
   if (!--under) removeEventListener('beforeunload', stays)
-  if (status === 200) for (const [key, one] of files) if (one === file) files.delete(key)
+  if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
 const taken = (node: Node | undefined, all: Iterable<File>) => {
-  const some = [...all].map((file) => { const key = crypto.randomUUID(); files.set(key, file); return { key, name: file.name, size: file.size } })
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
 }
 
@@ -176,7 +176,7 @@ const errand = (one: Errand) => {
     const mine = early && one.body.endsWith(opening!) ? early : asks(one.body)
     early = undefined
     mine.then(({ status, body }) => free(() => tell({ what: 'came', text: one.id, status }, body)))
-  } else if (one.do === 'Pour') void pours(one.id, files.get(one.key)!)
+  } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
   else if (one.do === 'Line') {
     const it = (line = new WebSocket(new URL(one.to, location.href).href.replace(/^http/, 'ws')))
     it.onopen = () => { tell({ what: 'up' }); document.dispatchEvent(new Event('line')) }; it.onclose = () => { if (line === it) line = undefined; tell({ what: 'down' }) }; it.onmessage = ({ data }) => tell({ what: 'said', text: String(data) })
