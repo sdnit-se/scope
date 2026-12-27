@@ -45,8 +45,9 @@ pub struct Reviewed {
     /// `asks` when the recipient is asked about opens and clicks, `counts` when they have agreed and theirs are
     /// counted, and otherwise nothing.
     pub measuring: str = "",
-    /// Who has answered the same mail already and when, in a sentence. It goes all the same when it is sent back with this in it.
+    /// Who has answered the same mail already and when, in a sentence, and which answer that is. It goes all the same when it is sent back with these in it.
     @std.Json(omit_empty) pub answered: str = "",
+    @std.Json(omit_empty) pub after: Option<scope.Id> = .None,
 }
 
 @derive(std.Json, scope.Ts)
@@ -237,13 +238,15 @@ priv fn plan(ask: Draft) -> Plan needs { scope.Records, scope.Vault } fails { sc
         .Some("ask") if draft.asks => "asks",
         _ => "",
     }
+    let before = if draft.answers is .Some(mail) { answered_by(mail)? } else { Option<HasAnswer>.None }
     let called = sql"SELECT coalesce(name, '') AS name FROM record WHERE id = ${me()}"
     let own: Vec<Named> = scope.known_unseen("It is one's own name.", called)?
     let (_, _, read) = way_or_why("read")
     Plan {
         mail: Reviewed {
             note, from: "", from_name: "", reply_to: "", said: "", signature: "", measuring: measuring.clone(),
-            draft: draft.clone(), answered: if draft.answers is .Some(before) { answered_by(before)? } else { "" },
+            draft: draft.clone(), answered: if before is .Some(one) { one.said() } else { "" },
+            after: if before is .Some(one) { .Some(one.id) } else { .None },
         },
         stands, adds: added(note, draft, measuring)?, send: scope.gmail.way("send")?, read,
         answers: if draft.answers is .Some(before) { .Some(answered(before)?) } else { .None },
@@ -389,8 +392,10 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
         let why = "The mail is not as it was when you looked it over. Look at it once more before it goes."
         fail scope.Refusal.new(.Moved, why)
     }
-    let since = if ask.mail.draft.answers is .Some(before) { answered_by(before)? } else { "" }
-    if !since.is_empty() && since != ask.mail.answered { fail scope.Refusal { code: .Taken, ..scope.Refusal.on("answers", since) } }
+    // Another answer than the one that they were told of has come since, from a colleague or from another tab of their own.
+    if ask.mail.draft.answers is .Some(before) && answered_by(before)? is .Some(last) && ask.mail.after != .Some(last.id) {
+        fail scope.Refusal { code: .Taken, ..scope.Refusal.on("answers", last.said()) }
+    }
     if ask.links.is_empty() { fail scope.Refusal.on("links", "Choose at least one record that the mail is kept on.") }
     let (mail, draft, now) = (ask.mail.clone(), ask.mail.draft.clone(), scope.moment())
     let one = Message {
@@ -413,7 +418,8 @@ priv fn write(ask: Write) -> About needs { scope.Records, scope.Vault } fails { 
         // When it is due to leave, which for an agent's is two minutes from now. The five minutes that it has for leaving count from then.
         scope.to("mailed_at", leaves ?? now), scope.to("went", "sending"),
     ])])?
-    scope.later("mail.send", mail, job_of(mail.note), leaves, .Some(mail.note))?
+    // What they were told in the review is nothing that leaves.
+    scope.later("mail.send", Reviewed { answered: "", after: .None, ..mail.clone() }, job_of(mail.note), leaves, .Some(mail.note))?
     About { id: mail.note }
 }
 
