@@ -347,10 +347,54 @@ test "the end of a word is no match and explicit parts still take precedence" {
     assert sent.contains("\"given\":\"Kim\"") && sent.contains("\"family\":\"Forsberg\"")
 }
 
-test "removing a family name from a full name clears just that part" {
+test "no omitted name part, blank cell or empty collection clears a value on import" {
+    for name in ["Anna Karin", "Berg", ""] {
+        let p = exported_people()
+        take_people_back(mut p, "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n$A,$name,,,Editor,,[],[],[],,,,,")
+        p.press("Import 1 person")
+        let sent = p.sent[p.sent.len() - 1]
+        assert sent.contains("\"set\":{\"title\":\"Editor\"}")
+    }
+}
+
+test "a second import asks before giving up corrections to the first, even on a drop" {
+    let p = dropped_sheet("Name\nBoden")
+    p.press("Row 2, Name")
+    p.types("Row 2, Name", "Sund")
+    p.leaves("Row 2, Name", "Sund")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.press("Files")
+    p.press("Import a spreadsheet")
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Keep preview")
+    p.settles()
+    assert p.shows("Sund") && p.shows("Import 1 deal")
+    p.happens(web.Happened { what: "go", text: "/customers" })
+    p.settles()
+    p.drops_files(r#"[{"key":"file-2","name":"companies.csv","size":100}]"#)
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Discard preview")
+    p.happens(web.Happened { what: "read", text: "file-2", status: 200 }, "Name\nKiruna AB")
+    p.settles()
+    assert p.shows("Kiruna AB") && p.shows("Import 1 company") && !p.shows("Sund")
+}
+
+test "on return the import checks links again and protects the new values it has read" {
     let p = exported_people()
-    take_people_back(mut p, "Id,Name\n$A,Anna Karin\n$B,Ek")
-    p.press("Import 2 people")
+    take_people_back(mut p, "Id,Name,Company Id,Others\n$A,Anna Karin Berg,$K,new@example.test")
+    assert p.shows("No record matches.")
+    let to = p.app.address.clone()
+    p.happens(web.Happened { what: "go", text: "/people/$A" })
+    p.settles()
+    p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Kiruna\"}]")
+    p.becomes("person", "[{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"}}]")
+    let before = p.sent.len()
+    p.happens(web.Happened { what: "back", text: to })
+    p.settles()
+    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row changed while you were away.")
+    p.press("Import 1 person")
     let sent = p.sent[p.sent.len() - 1]
-    assert sent.contains("\"set\":{\"family\":null}") && sent.contains("\"set\":{\"family\":\"Ek\"}")
+    assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"$K\"")
+    assert sent.contains("\"from\":{") && sent.contains("\"company\":\"$C\"") && sent.contains("\"others\":[\"via@example.test\"]")
 }

@@ -4,13 +4,11 @@ namespace page
 @derive(std.Json)
 struct Planned {
     row: u64, change: Option<web.Record> = .None, why: str = "", field: str = "",
-    existing: str = "", trashed: bool = false, saved: bool = false, unsure: bool = false,
+    existing: str = "", trashed: bool = false, saved: bool = false, unsure: bool = false, revised: bool = false,
 }
 fn Planned.unchanged(line: Planned) -> bool { line.why.is_empty() && line.change.is_none() }
 fn Import.total(s: Import) -> u64 { s.plan.fold(0u64, { n, line => n + if line.unchanged() { 0 } else { 1 } }) }
 struct MatchRow { record: web.Record, trashed: bool, several: bool = false, further: bool = false }
-@derive(std.Json)
-struct MatchedRows { rows: Vec<web.Record> }
 struct Mapped { key: str, column: u64, field: scope.Field, by: Option<scope.Field> = .None }
 
 fn Import.columns(s: Import, k: scope.Kind, kinds: Vec<scope.Kind>) -> Vec<Mapped> {
@@ -132,8 +130,9 @@ fn sheet_value(f: scope.Field, text: str, before: str, currency: str) -> Option<
             _ => .None,
         },
         .Choices | .Emails | .Phones => {
-            let values: Vec<str> = if f.holds is .Choices { [] } else { (try std.json.decode<Vec<str>>(before)).ok() ?? [] }
             let many = (try std.json.decode<Vec<str>>(text)).ok() ?? text.replace(";", ",").replace("\n", ",").split(",")
+            let values: Vec<str> = []
+            if !(f.holds is .Choices) && many.any({ one => !one.trim().is_empty() }) { values = (try std.json.decode<Vec<str>>(before)).ok() ?? [] }
             for one in many { if !one.trim().is_empty() {
                 let value = sheet_text(f, one.trim()) ?? return .None
                 if !values.contains(value) { values.push(value) }
@@ -145,6 +144,7 @@ fn sheet_value(f: scope.Field, text: str, before: str, currency: str) -> Option<
 }
 fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.Data) -> Option<Map<str, MatchRow>> {
     let matches: Map<str, MatchRow> = Map.new()
+    let fresh = d.now_here.returned
     let waiting = false
     for p in places {
         let f = p.by ?? p.field.clone()
@@ -172,10 +172,12 @@ fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.D
                 let ask_for = fields.clone()
                 if !ask_for.contains(field) { ask_for.push(field.clone()) }
                 let ask = scope.Find { kind: kind.clone(), fields: .Some(ask_for), fits: .Some(scope.Where { field: .Some(field.clone()), equals: .Some(as_value(some)) }), trashed, limit: .Some(2_000) }
-                let (wait, answer) = d.look<scope.Find, MatchedRows>("find", ask)
-                if wait { waiting = true; continue }
-                if answer.is_none() { s.error = "The existing records could not be checked. Try again."; return .None }
-                if answer is .Some(found) { for record in found.rows {
+                let found = match move d.fresh_page(ask, fresh) {
+                    .Waits => { waiting = true; continue },
+                    .Sorry(_) => { s.error = "The existing records could not be checked. Try again."; return .None },
+                    .Here(records) => records,
+                }
+                for record in found {
                     let raw = record.field(field)
                     let names: Vec<str> = if field == "id" { [record.id.clone()] } else if field == f.name { [(try std.json.decode<str>(raw)).ok() ?? ""] } else { (try std.json.decode<Vec<str>>(raw)).ok() ?? [] }
                     for value in names {
@@ -185,7 +187,7 @@ fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.D
                         let several = was is .Some(other) && other.trashed == trashed && (other.several || other.record.id != record.id)
                         matches.insert(key, MatchRow { record: record.clone(), trashed, several, further: field != f.name })
                     }
-                } }
+                }
             } }
         }
     }
@@ -211,7 +213,7 @@ fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, ro
     } else { web.parts_of_name(full) }
     for (key, old, value) in [("given", given, first), ("family", family, last)] {
         if old == value || places.any({ p => p.field.name == key && !row.at(p.column).trim().is_empty() }) { continue }
-        if value.is_empty() { puts.push((key.clone(), .Null)) } else { puts.push(scope.to(key, value)) }
+        if !value.is_empty() { puts.push(scope.to(key, value)) }
     }
 }
 fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, beside: Vec<u64>, found: Map<str, MatchRow>, mut seen: Map<str, u64>, restore: bool, mut d: web.Data) -> Planned {
@@ -269,7 +271,12 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
         }
         if previous.is_some() && as_exported(f, before, row.at(p.column), currency) { continue }
         let value: Option<std.json.Value> = if links.lookup(f.name) is .Some(id) { .Some(.Str { value: id.clone() }) } else { sheet_value(f, text, before, currency) }
-        if value is .Some(v) { puts.push((f.name.clone(), v.clone())) }
+        if value is .Some(v) {
+            // A sheet has no instruction to clear a field. In a list even a nonempty cell can mean no values.
+            if v is .Null || v is .Str { value: word } && word.trim().is_empty() { continue }
+            if f.holds is .Choices | .Emails | .Phones && (v.encode() == "[]" || v.encode() == before) { continue }
+            puts.push((f.name.clone(), v.clone()))
+        }
         else {
             line.why = match f.holds { .Choice => "Unknown choice", .Date | .Time => "Give the day, month and four-digit year.", _ => "Check this value." }
             line.field = p.key.clone()
@@ -296,9 +303,19 @@ fn plan_row(k: scope.Kind, i: u64, row: part.SheetRow, places: Vec<Mapped>, besi
     // Keep exactly what is sent. Neither a retry nor recovery parses and rewrites the values of a row.
     let id = if previous.is_some() { scope.Id.parse(line.existing) ?? return line } else { d.fresh() }
     let change = if previous.is_some() { scope.Change.to(k.name, id, puts) } else { scope.Change.make(k.name, id, puts) }
+    if previous is .Some(one) && !puts.is_empty() {
+        let from = [(p.0.clone(), web.was_seen(one.field(p.0))) for p in puts]
+        change.from = scope.Change.to(k.name, id, from).set
+    }
     if line.trashed { change.trash = .Some(false) }
     line.change = .Some(web.Record { id: "$id", raw: std.json.encode(change) })
     line
+}
+fn Planned.differs(line: Planned, was: Planned) -> bool {
+    if line.existing != was.existing || line.why != was.why || line.field != was.field || line.trashed != was.trashed { return true }
+    // A row still new gets a fresh id. Compare what it will write, not the id.
+    if line.change is .Some(now) && was.change is .Some(old) { return now.field("set") != old.field("set") || now.field("from") != old.field("from") }
+    line.change.is_some() != was.change.is_some()
 }
 fn Import.prepare(mut s: Import, mut d: web.Data) {
     if !s.error.is_empty() || !s.dirty || s.which >= s.sheets.len() { return }
@@ -324,9 +341,14 @@ fn Import.prepare(mut s: Import, mut d: web.Data) {
     let plan: Vec<Planned> = []
     for i in s.head + 1..rows.len() {
         if s.out.contains(i) { plan.push(Planned { row: i, why: "Left out" }) }
-        else { plan.push(plan_row(k, i, rows[i], places, beside, found, mut seen, s.restore, mut d)) }
+        else {
+            let line = plan_row(k, i, rows[i], places, beside, found, mut seen, s.restore, mut d)
+            if s.checking && plan.len() < s.plan.len() { line.revised = line.differs(s.plan[plan.len()]) }
+            plan.push(line)
+        }
     }
     if !plan.any({ row => !row.why.is_empty() && row.why != "Left out" }) { s.errors = false }
     s.plan = plan
     s.dirty = false
+    s.checking = false
 }
