@@ -237,7 +237,7 @@ const record = async () => {
     await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' }); await page.waitForSelector('[role=menuitem]')
     is('a right click opens what can be done with a row, and nothing else', /^Write a note.*Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && page.url().includes('words=havsbris'))
     await page.keyboard.press('Escape'); await page.waitForTimeout(50)
-    const more = page.locator('aside').getByRole('button', { name: 'More' })
+    const more = page.locator('aside').getByRole('button', { name: 'More', exact: true })
     await more.click(); const open = !!(await page.$('[role=menu]')); await more.click(); await page.waitForTimeout(50)
     is('the button that opens a menu closes it', open && !(await page.$('[role=menu]')))
     await more.click(); await aside_of(page); await page.waitForTimeout(50)
