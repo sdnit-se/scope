@@ -131,3 +131,40 @@ test "the page of keys has every key that a deed has" {
     assert p.shows("Keys")
     for one in part.deeds() { if !one.key.is_empty() { assert p.shows(one.words.key) && p.shows(one.says.key) } }
 }
+
+// ── What a second reader found before this was given out ──
+
+test "the list stays as somebody has it when something is done from the line with what is open or picked" {
+    let p = a_line("/customers/$B?view=all&words=sten&sort=-name")
+    looks_for(mut p, "write a")
+    p.keys("Find or do", "Enter")
+    assert p.address() == "/customers/$B?view=all&words=sten&sort=-name"
+    looks_for(mut p, "trash")
+    p.keys("Find or do", "Enter")
+    assert p.address() == "/customers?view=all&words=sten&sort=-name"
+    // With one that is picked and none that is open nobody goes anywhere.
+    let picked = a_line("/customers?view=all&sort=-name")
+    picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: B })
+    looks_for(mut picked, "trash")
+    picked.keys("Find or do", "Enter")
+    assert picked.address() == "/customers?view=all&sort=-name" && picked.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
+}
+
+test "two tabs with a record each do not write over what the other has opened, again and again" {
+    let p = a_line("/customers/$B?view=all")
+    p.settles()
+    assert (p.kept.lookup("lately") ?? "").contains("Stenvik Energi")
+    p.kept.insert("lately", "nothing since")
+    p.happens(web.Happened { what: "kept", key: "lately", text: "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"kind\":\"company\"}]" })
+    p.waits(1_000)
+    assert p.kept.lookup("lately") == .Some("nothing since")
+    // Another one that is opened here is told.
+    p.press("Alnö Bygg")
+    p.settles()
+    let now = p.kept.lookup("lately") ?? ""
+    assert now.contains("Alnö Bygg") && now.contains("Öberg Data")
+}
+
+test "every kind that the line finds has a page that knows it" {
+    for kind in ["note", "task", "file", "deal", "assignment"] { assert part.address_of(kind, A).starts_with("/$kind/") }
+}
