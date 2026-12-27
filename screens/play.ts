@@ -693,6 +693,10 @@ const line = async () => {
     page.on('request', hears)
     for (const words of [`Create person`, 'Shared inbox', `Nobody ${Date.now()}`]) { await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(words); await page.waitForTimeout(400); await page.keyboard.press('Enter'); await page.waitForTimeout(300); await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); if (await page.$('#offers')) await page.keyboard.press('ControlOrMeta+k'); await gone(page, '#offers') }
     is(`Enter alone makes nothing, whatever is written (${new_ones.length})`, new_ones.length === 0); page.off('request', hears)
+    // They lead where they did.
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('Create person'); await page.locator('#offers [aria-selected=true]', { hasText: 'New person' }).waitFor(); await page.keyboard.press('Enter')
+    is('Create person opens the form for one, and nothing stands in it', (await page.getByRole('textbox', { name: 'New person' }).inputValue()) === ''); await page.keyboard.press('Escape'); await gone(page, '#offers')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('Shared inbox'); await page.locator('#offers [aria-selected=true]', { hasText: 'Shared inbox' }).waitFor(); await page.keyboard.press('Enter'); await page.waitForURL(/today\?tray=team/); is('and Shared inbox goes to the conversations', true)
     // What one had open is first when one comes back, by its name, though this browser keeps only its id.
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.locator('#offers [role=row][id]', { hasText: first }).waitFor()
     is(`what one had open just now stands first (${(await names())[0]})`, (await names())[0]!.includes(first) && !(await page.evaluate(() => JSON.stringify(localStorage))).includes(first)); await page.keyboard.press('ControlOrMeta+Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/); await page.locator('aside').waitFor()
