@@ -249,12 +249,21 @@ const company = it, at_home = () => company.here ?? company.address, versions = 
 /** Gives everybody a version at once. The object begins anew with it, and who asks just then is asked for again by `door.js`. */
 const live = (version: string) => cf("workers", "deployments", "create", "--worker", name, "--strategy", "percentage", "--versions", JSON.stringify([{ version_id: version, percentage: 100 }]), "--durable-objects-code-update-mode", "immediate")
 
-/** Whether the Worker and the object are both of this version, and the program answers. */
+/** What `answers` met last, for whoever has to find out why it did not hold. */
+let met = "nobody"
+/** Whether the Worker and the object are both of this version, and the program answers. On a day when Cloudflare is slow some are met by the version before for minutes, which is
+ *  nothing wrong: as long as that one answers, it waits four times as long. */
 const answers = async (revision: string, seconds: number) => {
-  for (const end = Date.now() + seconds * 1000; Date.now() < end; await Bun.sleep(500)) {
-    const said: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)
+  for (let began = Date.now(), slow = false; Date.now() < began + seconds * (slow ? 4_000 : 1_000); await Bun.sleep(500)) {
+    const said: any = await fetch(`${at_home()}/version`, { headers: { "x-gate": company.secrets.GATE ?? "" }, signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : { trouble: r.status }), (e) => ({ trouble: e.name })).catch(() => ({ trouble: "no version" }))
+    met = said.trouble ? `an answer that is none (${said.trouble})` : `the door of ${said.revision} and the company of ${said.object || "none"}`
     // Any address does that is the program's own: whether there is something at it or not, somebody has to stand up and say so.
-    if (said?.revision === revision && said.object === revision) return !!company.held || (await fetch(`${at_home()}/readyz`, { headers: { "x-gate": company.secrets.GATE ?? "" } }).then((r) => r.status, () => 500)) < 500
+    if (said.revision === revision && said.object === revision) {
+      const ready = company.held ? 200 : await fetch(`${at_home()}/readyz`, { headers: { "x-gate": company.secrets.GATE ?? "" } }).then((r) => r.status, () => 500)
+      if (ready >= 500) met += `, whose program says ${ready}`
+      return ready < 500
+    }
+    slow = !!said.revision && !!said.object
   }
   return false
 }
@@ -544,8 +553,9 @@ if (!company.object) {
 }
 keep(company)
 if (!(await answers(revision, 30))) {
+  const last = met
   if (before) await live(before)
-  stop(`${revision} does not answer at ${at_home()}.${before ? " The version before is back." : ""}`)
+  stop(`${revision} does not answer at ${at_home()}: ${last}.${before ? " The version before is back." : ""}`)
 }
 if (company.files) say(`R2 has ${megabytes(await listed("FILES"))} of files and ${megabytes(await listed("COPIES"))} of copies. 10 GB cost nothing, for the whole account.`)
 say(`${name} is ${revision}, made by ${made_by()}, after ${Math.round((performance.now() - start) / 1000)} s, with the files of ${older} earlier versions beside its own.`)
