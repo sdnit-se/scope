@@ -191,6 +191,35 @@ test "a day that was picked without a text is not there for the next one" {
     assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B") == .Some("\"\"")
 }
 
+test "what is open on one company is not open on the next" {
+    let p = opens("/customers/$B")
+    p.press("When: Today")
+    assert p.shows("Next Monday")
+    p.press("Öberg Data")
+    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Next Monday")
+    // What only sorts or filters behind it lets it stand.
+    p.press("When: Today")
+    p.types("Filter", "ö")
+    assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Next Monday")
+}
+
+test "the arrows go on from a day that was typed" {
+    let p = opens("/customers/$B")
+    p.press("When: Today")
+    p.types("A day, such as fri 8 or +2w", "8 jan")
+    assert p.shows("January 2027")
+    for key in ["ArrowRight", "ArrowRight", "PageDown"] { p.keys("Days", key) }
+    assert p.holds("A day, such as fri 8 or +2w") == "" && p.shows("February 2027") && p.has("day 2027-02-10")
+}
+
+test "on a phone a list is sorted from a menu" {
+    let p = opens("/customers")
+    p.happens(web.Happened { what: "narrow", text: "yes" })
+    p.press("Sort")
+    p.press("Latest update")
+    assert p.address() == "/customers?sort=latest" && in_order(p, ["Alnö Bygg", "Öberg Data", "Stenvik Energi"])
+}
+
 test "a key that takes back letters is the field's" {
     let p = opens("/customers/$B")
     p.press("More")

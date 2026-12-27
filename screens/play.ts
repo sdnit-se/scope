@@ -72,6 +72,9 @@ const desk = async () => {
     is('and so does an arrow', Math.abs((await wide()) - was + 96) < 2)
     await page.reload(); await page.waitForSelector('[role=row][tabindex]')
     is('the columns are as they were left', (await heads(page)).join() === 'Name,Relation,City,Owner,Latest update' && Math.abs((await wide()) - was + 96) < 2)
+    const mine = page.locator('[role=separator][aria-label="Width of Name"]'); await mine.dblclick(); await page.waitForTimeout(60)
+    const [snug, cut] = [await wide(), await page.$$eval('[role=row] a', (all) => all.some((one) => one.lastElementChild!.scrollWidth > one.lastElementChild!.clientWidth))]
+    is(`two presses make a column as wide as what it holds (${snug}, ${cut})`, snug > 100 && snug < 300 && !cut)
   })
   await tells(page, 'the keyboard', async () => {
     await page.locator('[role=row][tabindex="0"]').focus()

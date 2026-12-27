@@ -101,10 +101,12 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   root.addEventListener('dblclick', (event) => {
     const edge = (event.target as Element).closest<HTMLElement>('[data-widen]')
     if (!edge) return
-    const { name, key, list } = named(edge, 'widen'), range = document.createRange()
-    let most = 0
-    for (const one of riders(list, name, key)) { range.selectNodeContents(one.getAttribute('role') === 'columnheader' ? one.firstElementChild! : one); most = Math.max(most, range.getBoundingClientRect().width) }
-    tell({ what: 'widened', node: number(edge), text: within(edge, Math.ceil(most) + 4) })
+    const { name, key, list } = named(edge, 'widen'), all = [...riders(list, name, key)]
+    // For a moment each is as wide as what it holds.
+    sheet.textContent = `[data-rides="${CSS.escape(`${name} ${key}`)}"]{width:max-content!important}`
+    const most = Math.max(...all.map((one) => one.getBoundingClientRect().width))
+    sheet.textContent = ''
+    tell({ what: 'widened', node: number(edge), text: within(edge, Math.ceil(most)) })
   })
 
   root.addEventListener('keydown', (event) => {
