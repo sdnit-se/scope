@@ -296,6 +296,7 @@ fn may_said(by: web.Tongue, may: Vec<str>) -> web.Words {
     if may.len() == 1 { return t"Only see" }
     if may.len() == 5 { return t"Everything" }
     if may.len() == 4 && !may.contains("erase") { return t"All but erase" }
+    if may.len() == 4 && !may.contains("make") { return t"All but make" }
     let said = part.said(by, scope.Field { choices: .Some(may_words()), ..scope.Field.plain("may", "May", .Choices) }, std.json.encode(may))
     t"$said"
 }
@@ -335,7 +336,8 @@ fn role_open(mut v: web.View, s: Staff, r: web.Record, k: scope.Kind) {
                         let opens: Vec<str> = if row is .Some(it) { it.opens.clone() ?? [] } else { [] }
                         let choices = [scope.Choice { value: web.or_empty(it.name), words: .Some(web.or_empty(it.words)) } for it in shut]
                         let many = [it.clone() for it in opens if shut.any({ one => web.or_empty(one.name) == it })].len()
-                        part.actions(mut v, "opens $name", [part.Item { words: t"$many of ${shut.len()} closed", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { choices: .Some(choices), ..scope.Field.plain("opens", words, .Choices) }, now: std.json.encode(opens), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: as_json(web_list(row)), was: web_list(row), opens: .Str { value: web.TYPED } }] }) } }])
+                        let can = v.tongue.says(if many == 0 { t"${shut.len()} closed" } else { t"$many of ${shut.len()} opened" })
+                        part.actions(mut v, "opens $name", [part.Item { words: t"$can", act: web.nothing(), sign: .Lock, body: .Value { field: scope.Field { choices: .Some(choices), ..scope.Field.plain("opens", words, .Choices) }, now: std.json.encode(opens), writes: access(.Rights { role: role.clone(), to: [part.Right { id: id.clone(), kind: name.clone(), may: as_json(web_list(row)), was: web_list(row), opens: .Str { value: web.TYPED } }] }) } }])
                     }
                 }
             }
