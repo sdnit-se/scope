@@ -2,16 +2,20 @@
 namespace part
 
 /// A text that somebody writes and has not sent. `text` is what this browser keeps of it and `web.sends` sends, and `prose.drafted` reads it.
-pub struct Draft { pub text: web.Own<str>, own: web.Own<prose.Writing> }
+pub struct Draft {
+    pub text: web.Own<str>, own: web.Own<prose.Writing>,
+    /// Something has just been written here, and not in another tab.
+    pub is_new: bool = false,
+}
 /// It is asked for before anything goes by it, such as what a button sends, since what has just been written comes in here.
 pub fn draft(mut v: web.View, name: str) -> Draft {
-    let text = v.kept(name, "")
+    let (text, is_new) = (v.kept(name, ""), false)
     let own = v.part<prose.Writing, prose.Did>("writing", false, prose.begun(text.now))
     if own.now.meets(text.now) is .Some(now) {
-        if now != text.now { v.becomes(text, now); text.now = now }
+        if now != text.now { v.becomes(text, now); text.now = now; is_new = true }
         v.becomes(own, own.now)
     }
-    Draft { text, own }
+    Draft { text, own, is_new }
 }
 pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is_empty() }
 
