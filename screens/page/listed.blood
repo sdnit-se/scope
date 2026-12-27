@@ -93,7 +93,8 @@ pub fn List.on(mut s: List, mut at: ListAt, lay: Lay, what: ListSaid, mut d: web
             ]
             if !everybody && d.member is .Some(me) { puts.push(web.put("owner", me)) }
             d.change([web.make("view", id, puts)], t"The list is saved.")
-            at = ListAt { kind: at.kind.clone(), view: "$id" }
+            // One of another kind than the page's stands where all of that kind do.
+            if lay.elsewhere is .Some(there) { d.go(web.to(there.0, ListAt { kind: there.1.clone(), view: "$id" })) } else { at = ListAt { kind: at.kind.clone(), view: "$id" } }
         },
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
@@ -112,7 +113,10 @@ fn List.makes(mut s: List, mut at: ListAt, lay: Lay, name: str, lane: str, mut d
         if all.len() != 1 { continue }
         if f.holds is .Choices { puts.push(web.put(field, all)) } else if f.holds is .Link && std.json.encode(all[0]) == "\"me\"" { if d.member is .Some(me) { puts.push(web.put(field, me)) } } else { puts.push(web.put(field, all[0])) }
     } }
-    if as_board(at, s.tab(at, lay), if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }) is .Some(f) {
+    let board = as_board(at, s.tab(at, lay), if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None })
+    // What the page gives a new one, unless it is made in a lane that says otherwise.
+    for (field, value) in lay.gives { if lane.is_empty() || !(board is .Some(f) && f.name == field) { puts.push(web.put(field, value)) } }
+    if board is .Some(f) {
         // Without a word it is what the server gives a new one. It stands first there, which the server sees to.
         if !lane.is_empty() { puts.push(web.put_shown(f.name, value_of(bare(lane)), value_of(lane))) } else { for one in f.choices ?? [] { if one.is_given() { puts.push(web.shows_as(f.name, one.value)); break } } }
         puts.push(web.shows_as<f64>("place", -1_000_000.0))
@@ -128,7 +132,8 @@ pub fn List.place_of(s: List, id: str) -> Option<u64> {
     for i in 0..s.order.len() { if s.rows.key(s.order[i]) == id { return .Some(i) } }
     .None
 }
-fn called(r: web.Record, kind: Option<view scope.Kind>) -> str { (try std.json.decode<str>(r.field(if kind is .Some(k) { k.label.clone() } else { "name" }))).ok() ?? "" }
+/// An application is called by who has applied.
+fn called(r: web.Record, kind: Option<view scope.Kind>) -> str { if kind is .Some(k) && k.name == "application" { return part.applicant_name(r) }; (try std.json.decode<str>(r.field(if kind is .Some(k) { k.label.clone() } else { "name" }))).ok() ?? "" }
 
 // ── Drawn ──
 
@@ -243,7 +248,14 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
     let by = grouped_by(at, tab)
     let out: Vec<part.Group> = []
     for g in s.groups {
-        if by.is_empty() { for h in lay.heads { if h.key == g.key { out.push(part.Group { at: g.at, words: h.words.clone(), count: g.count, why: h.why.clone() }) } } } else { for f in k.fields { if f.name == by {
+        if by.is_empty() { for h in lay.heads { if h.key == g.key {
+            let does: Option<part.Item> = .None
+            if !h.deed.is_empty() && g.count > 0 {
+                let (ids, n) = ([s.row(i).id.clone() for i in g.at..g.at + g.count], g.count)
+                if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "" }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
+            }
+            out.push(part.Group { at: g.at, words: h.words.clone(), count: g.count, why: h.why.clone(), does })
+        } } } else { for f in k.fields { if f.name == by {
             let name = part.said(v.tongue, f, g.key)
             out.push(part.Group { at: g.at, words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count })
         } } }
@@ -279,7 +291,7 @@ fn room_of(wide: i64, is_phone: bool, is_beside: bool, lists: Vec<(u64, bool)>, 
 fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words { if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" } }
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>) {
     v.el("header", part.TOP, []) { v =>
-        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: at.open.clone(), looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None } } for one in s.tabs(lay)]
+        let all: Vec<part.Tab> = [part.Tab { words: one.words.clone(), to: lay.to(ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }), on: one.key == tab.key, count: if one.key == tab.key { .Some(lay.count ?? s.order.len()) } else { .None } } for one in s.tabs(lay)]
         v.el("h1", HIDDEN, []) { v => v.text(v.tongue.word(k.words)) }
         let new = new_said(v, lay, k)
         // A file is made of what is in it, and dropped on what it belongs to.
@@ -480,8 +492,8 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
             items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: f.clone(), now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
         } } }
         // All that are picked go, and what is open with them when it is one of those.
-        let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" } }
-        if part.can_one("trash", k, all) is .Some(it) { items.push(it) }
+        let all = part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" } }
+        for name in ["turn_down", "erase", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
