@@ -47,6 +47,42 @@ test "nothing that a person reads lacks a word in Swedish" {
     }
 }
 
+/// What the areas call their kinds, their fields and what these may be, as they say it: `b.field("sort", "Type", .Choice, choices: "*a=One, b=Two")`.
+fn server_words(source: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for how in ["b.kind(", "b.field("] {
+        let all = source.split(how)
+        for i in 1..all.len() {
+            let parts = all[i].split("\"")
+            // A few areas say several at once, with names for what they are called.
+            if !all[i].trim().starts_with("\"") { continue }
+            if parts.len() > 3 && !parts[3].contains("$") { out.push(parts[3].clone()) }
+            let whole = all[i].split("\n    b.")[0].clone()
+            for (name, among) in [("choices: \"", true), ("single: \"", false)] {
+                let two = whole.split(name)
+                if two.len() < 2 { continue }
+                let said = two[1].split("\"")[0].clone()
+                if among { for one in said.split(",") { let pair = one.split("="); if pair.len() == 2 { out.push(pair[1].trim().clone()) } } } else { out.push(said) }
+            }
+        }
+    }
+    out
+}
+
+test "nothing that the server calls something lacks a word in Swedish" {
+    provide { std.sys.Host } {
+        let known = web.lines_of(std.sys.Fs.read_text("screens/sv.txt")?)
+        let (lacking, many): (Vec<str>, u64) = ([], 0)
+        for area in std.sys.Fs.list("server")? { if area.kind == .Dir { for source in sources("server/${area.name}")? { for one in server_words(source) {
+            many += 1
+            // Numbers are written as they are.
+            if !known.contains(one) && !lacking.contains(one) && !"1234567890".contains(one[..1]) { lacking.push(one.clone()) }
+        } } } }
+        assert std.text.join(lacking, " | ") == ""
+        assert many > 300
+    }
+}
+
 test "words are found in a source with their holes" {
     let q = "\""
     let source = "a t${q}One $$n [a|b]$q `t${q}no$q` set${q}x$q t${q}Two $${x.y} it$q t${q}$$day$q"

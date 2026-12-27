@@ -86,9 +86,9 @@ test "a letter begins to write, one key empties and another copies" {
     p.keys("City", "Escape")
     p.keys("City: Umeå", "Mod+c")
     assert p.copied == "Umeå"
-    p.keys("City: Umeå", "Delete")
+    p.keys("Closes: Fri 8 Jan", "Delete")
     said = wrote(mut p)
-    assert said.contains("\"set\":{\"city\":null}") && p.has("value $K city")
+    assert said.contains("\"set\":{\"closes\":null}") && p.has("value $K closes")
     // What a record cannot be without is not emptied.
     p.press("Code: X1")
     p.types("Code", " ")
@@ -156,6 +156,45 @@ test "nobody writes over what a colleague has written meanwhile without having s
     p.press("Write mine")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"city\":\"Boden\"},\"from\":{\"city\":\"Kalix\"}")
+}
+
+test "a pick that is refused says why, and is written again or let be" {
+    let (p, said) = (things(), "")
+    p.press("Owner: Kim Lind")
+    p.settles()
+    p.refuses("Somebody has changed Owner since you opened it.", "moved")
+    p.press("Åsa Ek")
+    p.becomes("thing", thing("\"$A\",\"name\":\"Kim Lind\"|\"$ME\",\"name\":\"Sara Berg\""))
+    p.press("Owner: Åsa Ek")
+    assert p.shows("Somebody has changed Owner since you opened it.") && p.shows("Now it says Sara Berg")
+    p.press("Write Åsa Ek")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"owner\":\"$B\"},\"from\":{\"owner\":\"$ME\"}")
+    // One that was empty is empty again.
+    p.press("Company")
+    p.settles()
+    p.refuses("Scope cannot be reached. Try again.")
+    p.press("Stenvik Energi")
+    p.settles()
+    p.press("Company: Stenvik Energi")
+    p.press("Let it be")
+    assert !p.shows("Company: ") && !p.shows("Stenvik Energi") && p.has("value $K firm")
+}
+
+test "what a record is called is not emptied, and who may only look is told so" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    p.types("City", "  ")
+    p.keys("City", "Enter")
+    assert p.shows("This cannot be empty.")
+    p.leaves_("City", "")
+    assert p.sent.len() == 1
+    let site = web.Site { around: part.site, pages: [web.page<Thing, ThingAt, str>("*")] }
+    let looks = web.trial(site, "/thing", [("thing", thing())], kinds: kinds().replace("\"see\",\"change\"", "\"see\""))
+    looks.press("City: Umeå")
+    assert looks.shows("You can see this, and not change it.") && looks.sent.len() == 1
+    said = wrote(mut p)
+    assert said.is_empty()
 }
 
 test "one of some, and some of many, are picked" {

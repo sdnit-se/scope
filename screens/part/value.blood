@@ -38,11 +38,14 @@ fn way(f: scope.Field) -> Way {
 struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> = .None, done: web.Act }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
-pub fn value(mut v: web.View, kind: str, f: scope.Field, r: web.Record, more: Valued = Valued {}) {
+pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: Valued = Valued {}) {
+    // What a record is called by is never emptied, or it would be nameless wherever something leads to it.
+    let (names, changes) = if v.kind(kind) is .Some(k) { (k.label == of.name, k.may.contains("change")) } else { (false, true) }
+    let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
     let (now, what, how) = (r.field(f.name), "${r.id} ${f.name}", way(f))
     let wrong: Option<web.Wrong> = if v.why(r.id, f.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
     // On a phone a row opens its record, and what is in it is changed there.
-    let may = f.sets && how != .Never && !(more.place == .Cell && v.narrow)
+    let may = f.sets && changes && how != .Never && !(more.place == .Cell && v.narrow)
     let label = v.tongue.word(f.words)
     let c = Change { what: what.clone(), now: now.clone(), writes: web.writes(kind, r.id, f.name, if f.holds is .Secret { "" } else { now.clone() }, v.tongue.says(t"$label is saved.")), wrong, done: web.shuts().and(web.focus("value $what")) }
     let open = may && v.open == what
@@ -57,15 +60,31 @@ pub fn value(mut v: web.View, kind: str, f: scope.Field, r: web.Record, more: Va
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if text.is_empty() { label.clone() } else { "$label: $text" }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has { .Keys("Mod+c", web.copies(text)) } else { .None },
-        if has && may && !f.needed && now != "null" { .Keys("Delete Backspace", c.writes.with_value("null", "null").and(web.lets_be(r.id, f.name))) } else { .None },
+        // One that was refused is let be by the same key.
+        if !has || !may { .None } else if c.wrong.is_some() { .Keys("Delete Backspace Escape", web.lets_be(r.id, f.name)) } else if !f.needed && now != "null" { .Keys("Delete Backspace", c.writes.with_value("null", "null")) } else { .None },
     ]) { v => if c.wrong.is_some() { v.text(text) } else if text.is_empty() { nothing(mut v, f, more.place, may) } else { shows(mut v, f, now, more.short) } }
     if !open { return }
     let words = web.Words { key: f.words.clone() }
+    if c.wrong is .Some(w) && how != .Lines { refused(mut v, f, c, w, words, web.lets_be(r.id, f.name)); return }
     match how {
         .Picks => picks(mut v, f, c, words),
         .Days => days(mut v, f, c, words),
-        _ => lines(mut v, f, c, words),
+        _ => lines(mut v, f, c, words, web.lets_be(r.id, f.name)),
     }
+}
+/// Why something that was picked was not taken, what stands there now, and what is to become of it.
+fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.Words, let_be: web.Act) {
+    let (mine, theirs) = (written(v.tongue, f, w.shown), said(v.tongue, f, c.now))
+    // A link is written by its id.
+    let put = if (try std.json.decode<web.Link>(w.shown)).ok() is .Some(to) { std.json.encode(to.id) } else { w.shown.clone() }
+    popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
+        sorry(mut v, w.sentence)
+        v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Nothing stands there now.") } else { v.say(t"Now it says $theirs") } }
+        v.el("div", BAR, []) { v =>
+            button(mut v, t"Let it be", let_be.clone().and(c.done.clone()))
+            button(mut v, t"Write $mine", c.writes.with_value(put, w.shown).and(c.done.clone()), kind: .Main)
+        }
+    } }
 }
 /// Nothing stands in a row where nothing is known, and on a record a word that leads to it. Only whom something belongs to is asked for everywhere.
 fn nothing(mut v: web.View, f: scope.Field, place: Place, may: bool) {
@@ -263,15 +282,20 @@ fn Change.from(c: Change, from: str) -> web.Act { web.Act { steps: [match one { 
 
 const PAGE_OF: web.Look = web.look("page-of", [.Stack(.S4), .Pad(.S5, .S5), .Wide(.Beside)])
 /// Several lines: a longer text, or one address on each. Closing it saves it.
-fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
+fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: web.Act) {
     let first = if c.wrong is .Some(w) { written(v.tongue, f, w.shown) } else { written(v.tongue, f, c.now) }
     let text = v.own("lines", if v.open_text.is_empty() { first.clone() } else if first.is_empty() { v.open_text.clone() } else { "$first\n${v.open_text}" })
     let saves = if read(f, text.now, c.now) is .Is(put) && put != c.now { c.puts(put, put) } else { c.done.clone() }
-    popup(mut v, label, "dialog", saves.clone()) { v => v.el("div", PAGE_OF, []) { v =>
+    // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
+    popup(mut v, label, "dialog", if c.wrong.is_some() && text.now == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
         v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.now.clone()), .Type(text.set(web.TYPED)), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
-        if c.wrong is .Some(w) { sorry(mut v, w.sentence) }
+        if c.wrong is .Some(w) {
+            sorry(mut v, w.sentence)
+            let theirs = said(v.tongue, f, c.now)
+            if w.moved { v.el("p", PROSE, []) { v => v.say(t"Now it says $theirs") } }
+        }
         v.el("div", BAR, []) { v =>
-            v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } }
+            if c.wrong.is_some() { button(mut v, t"Let it be", let_be.clone().and(c.done.clone())) } else { v.el("span", QUIET, []) { v => if !(f.holds is .Prose) { v.say(t"One on each line") } } }
             button(mut v, t"Save", saves, kind: .Main)
         }
     } }
