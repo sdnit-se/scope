@@ -359,7 +359,7 @@ fn with_note(title: str, body: str) -> web.Trial {
 
 test "an old letter is read without the signs that it is kept with" {
     let p = with_note("Sv: Two more sites", "**From:** Kim Lind \\\n<kim@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\nHej!\n\n\u{a0}\n\n\\[a picture\\] [Our page](https://example.test) and [another](javascript:x)\n\n- one\n- two")
-    assert in_order(p, ["Sv: Two more sites", "From Kim Lind", "Hej!", "[a picture]", "Our page", "another", "one", "two"])
+    assert in_order(p, ["Sv: Two more sites", "From:", "Kim Lind", "kim@example.test", "Subject:", "Hej!", "[a picture]", "Our page", "another", "one", "two"])
     for sign in ["**", "---", "\\", "](", "- one"] { assert !p.shows(sign) }
     assert p.has_attr("href", "https://example.test") && !p.has_attr("href", "javascript:x")
     // The name of a note has no marks, so what looks like some is a part of it.
@@ -538,4 +538,12 @@ test "a link and a moment reached through a company keep their types when a chip
     p.leaves_("Until", "2026-12-29")
     p.settles()
     assert p.sent.any({ sent => sent.contains(r#"{"field":"company.last_said","before":"2026-12-30"}"#) })
+}
+
+test "a list that was kept before has the day that somebody said something, and whoever picks the other day has both" {
+    let k = scope.Kind { name: "company", words: "Companies", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("latest", "Latest activity", .Time), scope.Field.plain("last_said", "Last in touch", .Time)] }
+    let lay = Lay { page: "*", kind: "company" }
+    let kept = Tab { key: "x", words: t"Mine", columns: ["name", "latest", "last_said"] }
+    assert columns_of(ListAt {}, kept, lay, .Some(k.clone())) == ["name", "last_said"]
+    assert columns_of(ListAt { columns: "name,last_said,latest" }, kept, lay, .Some(k)) == ["name", "last_said", "latest"]
 }

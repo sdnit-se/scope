@@ -24,7 +24,6 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
         if !whole && rows > 24 && !t.lines.is_empty() { t.is_cut = true; break }
         t.lines.push(line)
     }
-    letter_head(mut t)
     if t.lines.is_empty() || t.lines[0].is == "codeBlock" { return t }
     let first = said_in(t.lines[0]).split("\n")[0].trim().clone()
     // The server cuts a long first line for a name, and here it has room.
@@ -68,28 +67,30 @@ fn tidy(runs: Vec<prose.Run>) -> Vec<prose.Run> {
     }
     out
 }
-/// Letters that came along from the system before this one begin with what they are about, from whom and to whom, as rows of text. What it is about is its name already, and who is said on one line.
-fn letter_head(mut t: Text) {
-    let (lines, from, to, rows, last): (Vec<prose.Line>, str, str, u64, str) = (t.lines.clone(), "", "", 0, "")
+/// The same of a letter. Those that came along from the system before this one begin with what they are about, from whom and to whom, as rows of text. What it is about is its name already, and who
+/// is said on one line. Any other row, such as the day or who had a copy, stands where it stood, with all that follows.
+pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
+    let t = read_text(title, k, whole)
+    let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
+    let (lines, rows, last): (Vec<prose.Line>, u64, str) = (t.lines.clone(), 0, "")
+    let (from, to): (str, str) = ("", "")
     while !lines.is_empty() && lines[0].within.is_empty() && prose.has_letters(lines[0].is) {
         let row = said_in(lines[0]).split("\n")[0].trim().clone()
         let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) { (two.before.trim().lower(), two.after.trim().clone()) } else { ("", "") }
         match key {
-            "from" | "från" => { from = who_of(rest); last = "from" },
-            "to" | "till" => { to = who_of(rest); last = "to" },
-            "subject" | "ämne" | "cc" | "bcc" | "kopia" | "date" | "datum" | "sent" | "skickat" => last = "other",
-            // An address can stand on the row below its name.
-            _ => if rows == 0 || !(row.contains("@") && !row.contains(" ")) { break } else if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) },
+            "from" | "från" if from.is_empty() => { from = who_of(rest); last = "from" },
+            "to" | "till" if to.is_empty() => { to = who_of(rest); last = "to" },
+            "subject" | "ämne" if rest.is_empty() || t.title.contains(rest) || !short.is_empty() && rest.starts_with(short) => last = "",
+            // The address stands on the row below its name.
+            _ => if last.is_empty() || !row.contains("@") || row.contains(" ") { break } else { if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }; last = "" },
         }
         rows += 1
         without_first(mut lines)
     }
     // One row alone can be the beginning of what somebody wrote.
-    if rows < 2 || from.is_empty() && to.is_empty() { return }
+    if rows < 2 || from.is_empty() && to.is_empty() { return t }
     if !lines.is_empty() && lines[0].is == "divider" { let _ = lines.try_remove(0) }
-    t.lines = lines
-    t.from = from
-    t.to = to
+    Text { lines, from, to, ..t }
 }
 /// By name, and by the address only where no name is given.
 fn who_of(text: str) -> str {

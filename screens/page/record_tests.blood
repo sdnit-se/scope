@@ -366,14 +366,21 @@ test "what the old system logged stands among the changes, and is no note and no
 }
 
 test "a letter from the old system says once what it is about, and on one line from whom to whom" {
-    let read = part.read_text("Two more sites", prose.Kept { body: "Subject: Two more sites\nFrom: Nora Nykund <nora@example.test>\nTo: kim@example.test; Sara Lind <sara@example.test>\n\nCould you be there in January?" })
+    let read = part.read_letter("Two more sites", prose.Kept { body: "Subject: Two more sites\nFrom: Nora Nykund <nora@example.test>\nTo: kim@example.test; Sara Lind <sara@example.test>\n\nCould you be there in January?" })
     assert read.title == "Two more sites" && read.lines.len() == 1
     assert read.from == "Nora Nykund"
     assert read.to == "kim@example.test, Sara Lind"
-    let marked = part.read_text("Two more sites", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\nHello" })
+    let marked = part.read_letter("Two more sites", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\nHello" })
     assert marked.from == "Kim Lind" && marked.to == "" && marked.lines.len() == 1
+    // What the line does not say stands where it stood: a day, a copy, and another subject.
+    for row in ["Skickat: 3 december", "Cc: bo@example.test", "Subject: New prices"] {
+        let more = part.read_letter("Two more sites", prose.Kept { body: "Från: Nora\nTill: Kim\n$row\nHello" })
+        assert more.from == "Nora" && std.text.join([std.text.join([run.text.clone() for run in line.runs], "") for line in more.lines], "\n") == "$row\nHello"
+    }
+    // Only a letter is read so. What is pasted in a note is all there.
+    assert part.read_text("From: Nora", prose.Kept { body: "Hi\nFrom: Nora\nTo: Kim" }).from.is_empty()
     // What somebody wrote can begin with such a word.
-    let note = part.read_text("To: do on Monday", prose.Kept { body: "To: do on Monday\nCall Nora" })
+    let note = part.read_letter("To: do on Monday", prose.Kept { body: "To: do on Monday\nCall Nora" })
     assert note.from == "" && note.to == "" && note.title == "To: do on Monday"
 }
 
