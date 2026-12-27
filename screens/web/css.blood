@@ -61,11 +61,11 @@ pub enum Rule {
     /// Each child has a point or its number before it, and words that lead somewhere.
     Points, Linked,
     /// Text in a cell that is as high as its row, in the middle of it. It is quicker to draw than a row of things.
-    Cell, AtEnd,
+    Cell, AtStart, AtEnd,
     /// What it holds stands in the middle of its height.
     Middle,
     /// It scrolls in itself, clips what is too much, or stays at the top or the bottom of what scrolls.
-    Scrolls, Clips, Sticks(Side),
+    Scrolls, Clips, Flow, Sticks(Side),
     /// A child can stand over it, and it stands over its parent: at a side of it, or all of it. `Above` is over its neighbours too.
     Holds, Over(Side), Above,
     /// What a hand does: a cursor, and that a finger moves this and not the page. `Catch` can be hit within forty pixels by a finger.
@@ -88,7 +88,7 @@ pub enum Rule {
     /// While the element is given `.Is` with this word.
     Is(str, Vec<Rule>),
     /// When the page is narrower than 600 pixels, when it is 1,200 or more, and where a finger is what points.
-    Narrow(Vec<Rule>), Broad(Vec<Rule>), Touch(Vec<Rule>),
+    Narrow(Vec<Rule>), Broad(Vec<Rule>), Touch(Vec<Rule>), Print(Vec<Rule>),
     /// Only seen when a pointer or the keyboard is in the row that has it. By finger it is not, but for a menu that opens from it.
     WhenNear,
 }
@@ -141,6 +141,7 @@ priv fn nested(mut out: str, whose: str, rule: Rule) {
         .Is(word, rules) => written(mut out, "$whose[data-is~=$word]", rules),
         .Narrow(rules) => when(mut out, "max-width:599px", whose, rules),
         .Broad(rules) => when(mut out, "min-width:1200px", whose, rules),
+        .Print(rules) => { out.push("@media print{"); written(mut out, whose, rules); out.push("}\n") },
         .Touch(rules) => when(mut out, "any-pointer:coarse", whose, rules),
         // What is written in there needs its room, and lies over what is beside it. (No `:has(input)`: a browser would ask that of each cell at every change.)
         .Cell => out.push("$whose[data-is~=writes]{overflow:visible;z-index:1}\n"),
@@ -198,7 +199,9 @@ priv fn said(rule: Rule) -> str {
         // What sticks in it is above what else is in it, and above nothing outside.
         .Scrolls => "overflow:auto;overscroll-behavior:contain;min-height:0;isolation:isolate;",
         .Middle => "align-content:center;",
+        .AtStart => "text-align:start;",
         .AtEnd => "text-align:end;justify-items:end;",
+        .Flow => "overflow:visible;height:auto;max-height:none;min-height:0;",
         .Clips => "overflow:clip;",
         .Sticks(side) => "position:sticky;${if side == .Bottom { "bottom" } else { "top" }}:0;z-index:2;",
         .Holds => "position:relative;",
@@ -271,5 +274,6 @@ pub const GROUND: str = """
     [data-insert=top]{outline:0;box-shadow:0 -3px var(--act-ink)!important}[data-insert=bottom]{outline:0;box-shadow:0 3px var(--act-ink)!important}
     [data-insert=left]{outline:0;box-shadow:-3px 0 var(--act-ink)!important}[data-insert=right]{outline:0;box-shadow:3px 0 var(--act-ink)!important}
     [data-lifted]{z-index:3;opacity:.92}.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    @media print{:root,:root[data-theme]{color-scheme:light;background:white}dialog,[popover],[data-screen]{display:none!important}}
     @media(prefers-reduced-motion:no-preference){[data-parting] [data-rides]:not([data-lifted]){transition:translate .12s ease-out}.wait{animation:turns .8s linear infinite}@keyframes turns{to{rotate:1turn}}}
     """

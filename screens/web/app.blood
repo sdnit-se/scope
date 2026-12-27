@@ -381,12 +381,16 @@ priv fn App.lends(mut a: App) {
 }
 
 priv fn App.draws(mut a: App, site: Site) -> str {
+    a.v.offline = a.d.away
     a.v.tongue.now = a.d.now
     if !a.focus.is_empty() { a.v.has = a.focus.clone() }
     a.knows()
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     asks(a.state, a.at, mut a.d)
+    // Complete the current address in place. Back should not reopen its incomplete form.
+    let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
+    if !a.d.resolved.is_empty() { a.at = std.mem.take(mut a.d.resolved) }
     a.lends()
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
@@ -429,7 +433,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many })
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
-        a.out.push(.Go { to: now.clone(), push: !a.typed })
+        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace })
         a.address = now
     }
     a.d.sends(mut a.out)
