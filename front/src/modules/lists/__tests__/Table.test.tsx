@@ -394,6 +394,19 @@ describe('the keyboard on a cell', () => {
     expect(document.querySelector('[data-cell][data-spot]')!.closest('[data-row]')).toHaveAttribute('data-row', 'id-deal 002');
   });
 
+  it.each([
+    ['name', 'one', 'two', 'one'],
+    ['amount', '123', '456', { amount: 123, currency: 'SEK' }],
+    ['stage', 'För', 'Vun', 'lost'],
+  ] as const)('leaves the last %s as it was saved when somebody types on after Enter', async (column, first, next, saved) => {
+    const { changed } = serve(names(1));
+    await start(viewOf({ ...some, columns: [{ field: 'name' }, { field: 'amount' }, { field: 'stage' }] }), kind('deal', [...FIELDS, field('amount', { type: 'money' })]));
+    fireEvent.click(document.querySelector(`[data-row] [data-cell="${column}"]`)!);
+    await userEvent.keyboard(`{Control>}a{/Control}${first}{Enter}${next}{Enter}`);
+    expect(changed().flat()).toMatchObject([{ id: 'id-deal 000', set: { [column]: saved } }]);
+    expect(document.querySelector('[data-cell][data-spot]')).toBeNull();
+  });
+
   it('goes on below the row that was written in, wherever that stands by then', async () => {
     const { change } = await begin('name');
     await userEvent.keyboard('New');

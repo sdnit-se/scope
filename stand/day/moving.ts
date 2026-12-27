@@ -27,7 +27,7 @@ type Saw = { aims: (string | undefined)[]; presses: { stood?: string; isSettled:
 /** Runs in the page before anything else, and hears every key and press first. */
 const SEES = () => {
   const saw: Saw = ((window as any).saw = { aims: [], presses: [], drags: [] })
-  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-row]")].map((one) => ({ id: one.dataset.row!, box: one.getBoundingClientRect() })).filter(({ box }) => box.height > 0).sort((a, b) => a.box.top - b.box.top)
+  const rows = (selector = "[data-row]") => [...document.querySelectorAll<HTMLElement>(selector)].map((one) => ({ id: one.dataset.row!, box: one.getBoundingClientRect() })).filter(({ box }) => box.height > 0).sort((a, b) => a.box.top - b.box.top)
   const under = (all: ReturnType<typeof rows>, { clientX: x, clientY: y }: MouseEvent) => all.findLast(({ box }) => box.left <= x && x < box.right && box.top <= y && y < box.bottom)?.id
   const frames: { at: number; all: ReturnType<typeof rows> }[] = []
   const look = () => { frames.push({ at: performance.now(), all: rows() }); while (frames[0].at < performance.now() - 1_000) frames.shift(); requestAnimationFrame(look) }
@@ -35,8 +35,13 @@ const SEES = () => {
   let aim: string | undefined, isNew = true
   addEventListener("keydown", (event) => {
     if (!event.isTrusted || event.ctrlKey || (event.key !== "Enter" && event.key.length > 1)) return
-    const all = rows()
-    if (event.key === "Enter") { const at = all.findIndex(({ id }) => id === aim); aim = at < 0 ? undefined : all[at + 1]?.id; isNew = true; return }
+    if (event.key === "Enter") {
+      // The options of a company picker have data-row too. Only table rows have cells.
+      const all = rows("[data-row]:has(> [data-cell])"), at = all.findIndex(({ id }) => id === aim)
+      aim = at < 0 ? undefined : all[at + 1]?.id
+      isNew = true
+      return
+    }
     if (isNew && saw.aims.length === 0) aim = document.querySelector("[data-cell][data-spot]")?.closest<HTMLElement>("[data-row]")?.dataset.row
     if (isNew) saw.aims.push(aim)
     isNew = false
@@ -80,7 +85,6 @@ async function met(answer: number, contexts: BrowserContext[], ends: (() => unkn
   contexts.push(context, others)
   await settle(context)
   const page = await context.newPage(), { id: seller, given, family } = await own("profile", {}), called = [given, family].filter(Boolean).join(" "), run = Array.from({ length: 6 }, letter).join("")
-  page.setDefaultTimeout(8_000)
   await page.addInitScript(SEES)
   if (answer > 0) await page.route("**/do", async (one) => { await wait(answer); await one.continue().catch(() => {}) })
   // Whoever writes in a record that is gone, or after somebody else has written there, is told that it was not saved.
@@ -162,7 +166,11 @@ const down = (way: string, list: string, answer: number) => meet(answer, async (
   await page.keyboard.press("Control+a")
   for (let n = 0; n < 5; n++) { await type(text(run, n)); await keys("Enter") }
   const { aims, refused, has } = await after()
-  aims.forEach((aim, n) => { if (aim) judge(way, text(run, n), aim, has((now) => column === "company" ? now.company === companies[n] : column === "amount" ? Number(now.amount?.amount) === Number(text(run, n)) : now.name === text(run, n)), refused) })
+  aims.forEach((aim, n) => {
+    const words = text(run, n)
+    const wrote = has((now) => column === "company" ? now.company === companies[n] : column === "amount" ? Number(now.amount?.amount) === Number(words) : now.name === words)
+    if (aim || wrote.length) judge(way, words, aim, wrote, refused)
+  })
 })
 
 /** Brings the mouse to a place as a hand does, or finds it there already, and presses a moment later. */
