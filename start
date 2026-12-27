@@ -20,14 +20,18 @@
 // of its own for.
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { at_hands, past_the_door } from "./stand/day/scope.ts"
 
 const root = import.meta.dir, cut = process.argv.indexOf("--"), command = cut < 0 ? [] : process.argv.slice(cut + 1)
 const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), [anew, watch, object] = ["anew", "watch", "object"].map((one) => hows.includes(one))
 if (!["nobody", "company"].includes(what) || hows.length !== [anew, watch, object].filter(Boolean).length) { console.error("It is: ./start [nobody | company] [anew | watch] [object] [-- COMMAND]"); process.exit(1) }
-const place = `${root}/.blood/start`, at = `${place}/${what}${object ? "-object" : ""}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
+// A screen trial has a company and clock of its own. Leave an open company, including its half-written work, alone.
+const trial = process.env.SCREENS_TRIAL === "1"
+if (trial) { mkdirSync(`${root}/.blood`, { recursive: true }); delete process.env.COMPANY }
+const place = trial ? mkdtempSync(`${root}/.blood/play-`) : `${root}/.blood/start`, at = `${place}/${what}${object ? "-object" : ""}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
+if (trial) process.on("exit", () => rmSync(place, { recursive: true, force: true }))
 const cache = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-screens`
 mkdirSync(at, { recursive: true }); mkdirSync(cache, { recursive: true })
 if (!existsSync(clock)) writeFileSync(clock, "0")
@@ -100,6 +104,8 @@ const module = async () => {
 const built = () => (object ? module() : program("own", `${place}/scope`))
 /** The front end as it is now, as a folder for the server to give out. What one worktree has built another takes. */
 const screens = async (): Promise<string> => {
+  // The screens in a trial stand on their own port. The other front end need not be built.
+  if (trial) { mkdirSync(`${place}/front`, { recursive: true }); return `${place}/front` }
   // An object that stands says itself what the screens are written against, so nothing else has to be built for that.
   if (object) {
     const file = `${root}/server/client/scope.ts`, types = `${await scope("types")}\n`
