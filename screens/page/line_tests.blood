@@ -1,39 +1,73 @@
 namespace page
 
 /// Customers, people and deals as the line holds them, and what the server finds besides.
-fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], more: str = "", may: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
+fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data", more: str = "", may: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]") -> web.Trial {
+    let site = web.Site { around: part.site, aliases: [("companies", "customers")], does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
-    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}$more]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[]}$more,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]"
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
-    web.trial(site, address, [("company", companies()), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies })
+    web.trial(site, address, [("company", companies().replace("Öberg Data", company_name)), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies })
 }
-fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Find or do", words); p.settles() }
+fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Search Scope", words); p.settles() }
+
+test "Companies keeps the view and the company in the old address" {
+    let p = a_line("/companies/$A?view=all&words=sten")
+    assert p.address().starts_with("/customers/$A?") && p.address().contains("view=all") && p.holds("Search") == "sten" && p.pushed == 0
+}
+
+test "Inbox and Tasks go to Today from Search" {
+    for (words, to) in [("Inbox", "/today"), ("Tasks", "/today?only=task"), ("Companies", "/customers")] {
+        let p = a_line("/people")
+        looks_for(mut p, words)
+        p.keys("Search Scope", "Enter")
+        assert p.address() == to
+    }
+}
+
+test "an exact place comes before a company of the same name, and both can be opened" {
+    for record in [false, true] {
+        let p = a_line("/customers?view=all", "[]", [], "Shared inbox")
+        looks_for(mut p, "shared inbox")
+        if record { p.keys("Search Scope", "ArrowDown") }
+        p.keys("Search Scope", "Enter")
+        if record { assert p.address().starts_with("/customers/$A") } else { assert p.address() == "/today?tray=team" }
+    }
+}
+
+test "a word that begins like the name of a place still means the place when it is all of the name, and task is a new one" {
+    let p = a_line("/customers?view=all", "[]", [], "Companies United")
+    looks_for(mut p, "companies")
+    p.keys("Search Scope", "Enter")
+    assert p.address().starts_with("/customers") && !p.address().contains(A)
+    let p = a_line()
+    looks_for(mut p, "task")
+    assert p.shows("New task") && !p.shows("Tasks")
+}
 
 test "half a word finds a customer, somebody by their name and somebody by where they work, the best first" {
     let p = a_line()
     looks_for(mut p, "sten")
     assert in_order(p, ["Sten vik Energi", "Company", "Sten  Lager", "Öberg Data", "Person", "Nora Nykund", "Sten vik Energi"])
     // No accent is needed, and each word may stand in either.
-    p.types("Find or do", "umea")
+    p.types("Search Scope", "umea")
     assert p.shows("Öberg Data") && !p.shows("Nora Nykund")
-    p.types("Find or do", "nora sten")
+    p.types("Search Scope", "nora sten")
     assert p.shows("Nora  Nykund") && !p.shows("Lager")
 }
 
 test "Enter opens the first, and the arrows go to another" {
     let p = a_line()
     looks_for(mut p, "sten")
-    p.keys("Find or do", "ArrowDown")
-    p.keys("Find or do", "Enter")
-    assert p.address().starts_with("/people/00000000-0000-4000-8000-0000000000a1") && !p.shows("Find or do Sten")
+    p.keys("Search Scope", "ArrowDown")
+    p.keys("Search Scope", "Enter")
+    assert p.address().starts_with("/people/00000000-0000-4000-8000-0000000000a1") && !p.shows("Search Sten")
     // The address of the page that it was opened from has nothing of it.
     let beside = a_line()
     looks_for(mut beside, "stenvik")
-    beside.keys("Find or do", "Mod+Enter")
+    beside.keys("Search Scope", "Mod+Enter")
     assert beside.address() == "/customers/$B?view=all"
 }
 
@@ -41,13 +75,13 @@ test "each letter is answered before the server is, and what that finds stands b
     let p = a_line("/customers?view=all", "[{\"id\":\"$C\",\"kind\":\"note\",\"name\":\"Stenvik wants an offer\"},{\"id\":\"$A\",\"kind\":\"note\",\"name\":\"Stenvik wants an offer\"},{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Stenvik Energi\"}]")
     p.hits("Mod+k")
     p.settles()
-    p.types("Find or do", "sten")
+    p.types("Search Scope", "sten")
     assert p.shows("Sten  Lager") && !p.shows("wants an offer")
     p.settles()
     assert in_order(p, ["Sten  Lager", "Nora Nykund", "wants an offer"])
     assert p.reads().split("wants an offer").len() == 2
     // What was found for other letters is not shown as if it were for these.
-    p.types("Find or do", "stenx")
+    p.types("Search Scope", "stenx")
     assert !p.shows("wants an offer")
 }
 
@@ -58,9 +92,9 @@ test "Enter means the same whether or not the server has answered" {
         let p = a_line("/customers?view=all", near)
         p.hits("Mod+k")
         p.settles()
-        p.types("Find or do", "deals")
+        p.types("Search Scope", "deals")
         if answered { p.settles(); assert in_order(p, ["Deals", "Also found", "Dea Larsson"]) }
-        p.keys("Find or do", "Enter")
+        p.keys("Search Scope", "Enter")
         assert p.address() == "/deal"
     }
 }
@@ -68,7 +102,7 @@ test "Enter means the same whether or not the server has answered" {
 test "what can be done with one that was found is a key away, and it is done from here" {
     let p = a_line("/note")
     looks_for(mut p, "stenvik")
-    p.keys("Find or do", "Tab")
+    p.keys("Search Scope", "Tab")
     p.settles()
     assert in_order(p, ["Stenvik Energi", "Write a note", "Set a date", "Move to trash"]) && !p.shows("Nora")
     p.types("What to do with Stenvik Energi", "tras")
@@ -79,7 +113,7 @@ test "what can be done with one that was found is a key away, and it is done fro
 test "a day is picked without leaving the line" {
     let p = a_line("/note")
     looks_for(mut p, "stenvik")
-    p.keys("Find or do", "Tab")
+    p.keys("Search Scope", "Tab")
     p.settles()
     p.press("Set a date Makes a task of your own for that day.")
     p.press("Tomorrow")
@@ -104,21 +138,21 @@ test "Write a note from Details opens the writer on a phone" {
     p.happens(web.Happened { what: "wide", text: "390" })
     assert p.holds("Write a note") == "there is no Write a note"
     looks_for(mut p, "write a note")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address() == "/customers/$B?view=all" && p.focus == "write"
 }
 
 test "Write a note from the line leaves a page that is open in full where it is" {
     let p = a_line("/customers/$B?view=all&full=yes&side=details")
     looks_for(mut p, "write a note")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address() == "/customers/$B?view=all&full=yes" && p.focus == "write"
 }
 
 test "Open beside from a full record returns to the same list" {
     let p = a_line("/customers/$B?view=all&full=yes")
     looks_for(mut p, "stenvik")
-    p.keys("Find or do", "Tab")
+    p.keys("Search Scope", "Tab")
     p.settles()
     p.types("What to do with Stenvik Energi", "open beside")
     p.keys("What to do with Stenvik Energi", "Enter")
@@ -130,7 +164,7 @@ test "before anything is written there is what one had open just now, then what 
     p.hits("Mod+k")
     p.settles()
     // The places stand at the side already.
-    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make", "New customer"]) && !p.shows("Recent") && !p.shows("Go to")
+    assert in_order(p, ["Stenvik Energi", "Write a note", "Move to trash", "Make", "New company"]) && !p.shows("Recent") && !p.shows("Go to")
     p.press("Öberg Data")
     p.settles()
     p.hits("Mod+k")
@@ -141,7 +175,7 @@ test "before anything is written there is what one had open just now, then what 
     for id in [A, B] { picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: id.clone() }) }
     looks_for(mut picked, "trash")
     assert picked.shows("2 picked")
-    picked.keys("Find or do", "Enter")
+    picked.keys("Search Scope", "Enter")
     assert picked.sent.any({ one => one.contains("\"id\":\"$A\",\"make\":false,\"trash\":true") && one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
 }
 
@@ -155,7 +189,7 @@ test "what one had open is kept by its id and for oneself, and is called what th
     assert p.shows("Recent Fetching ...")
     p.settles()
     assert p.shows("Recent Stenvik Energi") && !p.shows("Fetching") && !p.shows("Erased") && !p.shows("Alnö") && p.kept.lookup("lately") == .Some("[]")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address().starts_with("/customers/$B")
     p.settles()
     let now = p.kept.lookup(MINE) ?? ""
@@ -174,7 +208,7 @@ test "nothing is ever made by Enter alone, whatever is written" {
     for words in ["Create person", "Shared inbox", "Kustfrys", "Skapa person", "x"] {
         let p = a_line()
         looks_for(mut p, words)
-        for _ in 0..3 { p.keys_if("Find or do", "Enter") }
+        for _ in 0..3 { p.keys_if("Search Scope", "Enter") }
         p.settles()
         assert !p.sent.any({ one => one.contains("\"make\":true") })
     }
@@ -184,11 +218,11 @@ test "of a name that nobody has the form opens with the name in it, once somebod
     let p = a_line()
     looks_for(mut p, "Kustfrys")
     assert p.shows("Nothing is called that. You can make it:") && !p.has_attr("aria-activedescendant", "offer-0")
-    p.keys("Find or do", "ArrowDown")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "ArrowDown")
+    p.keys("Search Scope", "Enter")
     // Enter has opened it, and nothing is written.
-    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
-    p.keys("New customer", "Enter")
+    assert p.holds("New company") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+    p.keys("New company", "Enter")
     assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\"}") }) && p.address().starts_with("/customers/")
     p.settles()
     assert p.shows("Kustfrys is there now. Undo")
@@ -197,21 +231,21 @@ test "of a name that nobody has the form opens with the name in it, once somebod
 test "a press makes nothing by itself either" {
     let p = a_line()
     looks_for(mut p, "Kustfrys")
-    p.press("New customer Kustfrys")
-    assert p.holds("New customer") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
+    p.press("New company Kustfrys")
+    assert p.holds("New company") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
 }
 
 test "a place is gone to by its name" {
     let p = a_line()
     looks_for(mut p, "deals")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address() == "/deal"
 }
 
 test "somebody is called with a key, in the line and on their row" {
     let p = a_line()
     looks_for(mut p, "sten lager")
-    p.keys("Find or do", "Tab")
+    p.keys("Search Scope", "Tab")
     p.settles()
     p.types("What to do with Sten Lager", "call")
     p.keys("What to do with Sten Lager", "Enter")
@@ -230,16 +264,16 @@ test "the page of keys has every key that a deed has" {
 test "the list stays as somebody has it when something is done from the line with what is open or picked" {
     let p = a_line("/customers/$B?view=all&words=sten&sort=-name")
     looks_for(mut p, "write a")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address() == "/customers/$B?view=all&words=sten&sort=-name"
     looks_for(mut p, "trash")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.address() == "/customers?view=all&words=sten&sort=-name"
     // With one that is picked and none that is open nobody goes anywhere.
     let picked = a_line("/customers?view=all&sort=-name")
     picked.happens(web.Happened { what: "pick", node: picked.node_of("grid"), text: B })
     looks_for(mut picked, "trash")
-    picked.keys("Find or do", "Enter")
+    picked.keys("Search Scope", "Enter")
     assert picked.address() == "/customers?view=all&sort=-name" && picked.sent.any({ one => one.contains("\"id\":\"$B\",\"make\":false,\"trash\":true") })
 }
 
