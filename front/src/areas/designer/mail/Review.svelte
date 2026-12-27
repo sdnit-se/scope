@@ -49,10 +49,24 @@
 
   let requested = 0;
 
+  let checking = $state(false);
+
   async function count() {
     const mine = ++requested;
+    checking = true;
     const result = await look(id, undefined, form.from || undefined, at?.toISOString());
-    if (mine === requested) found = result;
+    if (mine !== requested || send) return;
+
+    // Leave the controls and the previous preview in place until both parts of the new one are ready.
+    if (result.ok) {
+      const { first } = result.body;
+      const seen = await drawn('email', id, { ...first?.values });
+      if (mine !== requested || send) return;
+      if (seen.ok) copy = { name: first?.name ?? '', email: first?.email ?? '', subject: seen.body.subject, html: seen.body.html };
+      else return void ([found, checking] = [seen, false]);
+    }
+
+    [found, checking] = [result, false];
   }
 
   function chooseSender(address: string) {
@@ -62,24 +76,8 @@
 
   function refresh() {
     if (send) return;
-    found = undefined;
-    copy = undefined;
     void count();
   }
-
-  // The month in which it goes may stand in it, so another day can give another email.
-  $effect(() => {
-    if (!found?.ok || send) return;
-
-    const { first } = found.body;
-    let old = false;
-
-    void drawn('email', id, { ...first?.values }).then((seen) => {
-      if (seen.ok && !old) copy = { name: first?.name ?? '', email: first?.email ?? '', subject: seen.body.subject, html: seen.body.html };
-    });
-
-    return () => (old = true);
-  });
 
   onDestroy(
     watchSent(initial(() => id), (answer) => {
@@ -181,6 +179,7 @@
   });
 
   async function press() {
+    if (checking) return;
     if (!at && now.open !== 'asking') return void (now = { open: 'asking' });
 
     if (!who?.seen || !from) return;
@@ -319,7 +318,7 @@
         {#if at}{@render pick()}{/if}
       </div>
       {#if hinder !== undefined}<Notice>{hinder}</Notice>{/if}
-      <div class="wide"><Button variant="primary" size="large" icon={at ? 'clock' : 'send'} disabled={now.busy === true || hinder !== undefined} onclick={() => void press()}>{label}</Button></div>
+      <div class="wide"><Button variant="primary" size="large" icon={at ? 'clock' : 'send'} disabled={checking || now.busy === true || hinder !== undefined} onclick={() => void press()}>{label}</Button></div>
       <p class="hint">{at ? t('Until then you can change the time or stop the send.') : t('An email that has gone cannot be taken back. Send a test first if you are unsure.')}</p>
     {:else}
       <Skeleton width="lg" /><Skeleton /><Skeleton width="sm" />
