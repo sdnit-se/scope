@@ -206,7 +206,10 @@ pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     out
 }
 /// What a line of a text says.
-priv fn Trial.letters_in(t: Trial, node: u32) -> str { std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "") }
+priv fn Trial.letters_in(t: Trial, node: u32, counted: bool = false) -> str {
+    // What counts as one letter, such as a name after `@`, is one sign to whoever writes in the line.
+    std.text.join([if counted && !one[3].is_empty() { "\u{fffc}" } else { one[0].clone() } for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "")
+}
 /// The lines of the text that this is.
 priv fn Trial.lines_of(t: Trial, text: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -268,7 +271,7 @@ pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = fals
         if c == 10 { t.asks(name, "insertParagraph"); continue }
         let line = NONE
         for i in t.lines_of(node) { if t.app.drawn.attr(i, "data-line") == .Some("${at[2]}") { line = i } }
-        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line), std.text.from_scalar(c), 0, "")
+        let (now, one, n, out): (str, str, u64, str) = (t.letters_in(line, true), std.text.from_scalar(c), 0, "")
         // A browser counts a picture sign as two.
         for d in now.chars() { if n == at[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
         if at[3] >= n { out.push(one) }
