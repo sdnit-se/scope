@@ -28,15 +28,22 @@ jobs:
     uses: ./.github/workflows/scope-rules.yaml
 
   check:
-    name: check (${{ matrix.part }})
+    name: check (${{ matrix.part }}${{ matrix.of && format(' {0}', matrix.of) }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       # The first that fails in the queue ends the others, since all that stands behind it waits to start over.
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        # Each is a folder with a check.sh of its own.
-        part: [server, front, cloud, own]
+        # Each is a folder with a check.sh of its own. The slow ones are cut into parts that need nothing of each other.
+        include:
+          - { part: server, of: closed }
+          - { part: server, of: others, keeps: true }
+          - { part: front, of: tests 1/2 }
+          - { part: front, of: tests 2/2 }
+          - { part: front, of: others, keeps: true }
+          - { part: cloud, keeps: true }
+          - { part: own, keeps: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,10 +52,9 @@ jobs:
         with:
           version: 2026.12.14
           install_args: bun node
-      # Blood with our patches, from blood.yaml: it says in a minute what it refuses, and goes back to a folder in seconds. blood/compiler/build says
-      # which, and the builders' machine takes the same.
+      # The Blood that package.lock names.
       - run: |
-          sum=$(blood/compiler/take "$RUNNER_TEMP/blood")
+          sum=$(scripts/blood "$RUNNER_TEMP/blood")
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
           printf '%s\n' "KEPT=${{ matrix.part }}-$sum-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
       - if: matrix.part == 'cloud'
@@ -66,7 +72,7 @@ jobs:
             ~/.cache/blood
           key: ${{ env.KEPT }}${{ env.TURN }}
           restore-keys: ${{ env.KEPT }}
-      - run: ${{ matrix.part }}/check.sh
+      - run: ${{ matrix.part }}/check.sh ${{ matrix.of }}
       - if: matrix.part == 'cloud'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -78,7 +84,7 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 14
-      - if: github.ref == 'refs/heads/main' && !cancelled()
+      - if: matrix.keeps && github.ref == 'refs/heads/main' && !cancelled()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *kept

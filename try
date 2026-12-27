@@ -3,6 +3,7 @@
 #
 #     ./try                                   lint and tests of every program that is not as it was when it last held, here or in another worktree
 #     ./try server                            of this one
+#     ./try server -- FILE...                 of this one, with the tests in these files alone
 #     ./try server/forms                      the tests that stand in this folder, for a quick answer. It says so, since a change can break others
 #     ./try server/forms/forms.blood -k late  any targets and flags of `blood test`
 #     ./try blood build own.main -o scope     whatever else Blood does
@@ -49,19 +50,22 @@ once() {
 
 # A program with its own files and those of what it is tried against: the server stands in the world of the stand.
 tried() {
-  if [ -n "${TRIED_AT:-}" ]; then program "$1"; return; fi # What held today says nothing of then.
+  if [ -n "${TRIED_AT:-}" ]; then program "$@"; return; fi # What held today says nothing of then.
   case $1 in
-    server) once server 'stand/*.blood' stand/world.json ':!stand/*_tests.blood' -- program server ;;
-    *) once "$1" -- program "$1" ;;
+    server) once server 'stand/*.blood' stand/world.json ':!stand/*_tests.blood' -- program "$@" ;;
+    *) once "$1" -- program "$@" ;;
   esac
 }
 
 program() {
-  local bad=0
-  if [ -n "${TRIED_AT:-}" ]; then tests --slowest 6 "$1"; return; fi
-  ( store builds; blood lint "$1" ) & # That also checks what no test reaches, such as `main`.
-  tests --slowest 6 "$1" || bad=1
-  wait $! || bad=1
+  local name=$1 lint tests bad=0; shift; [ "${1:-}" != -- ] || shift; [ $# != 0 ] || set -- "$name"
+  if [ -n "${TRIED_AT:-}" ]; then tests --slowest 6 "$@"; return; fi
+  # What Blood refuses stands in seconds, while `blood test` would lay it to each test by itself for a quarter of an hour. So the tests end with that.
+  # That also checks what no test reaches, such as `main`.
+  ( store builds; exec blood lint "$name" ) & lint=$!
+  ( tests --slowest 6 "$@" ) & tests=$!
+  wait $lint || { pkill -P $tests 2> /dev/null || true; kill $tests 2> /dev/null || true; bad=1; }
+  wait $tests 2> /dev/null || bad=1
   return $bad
 }
 
@@ -149,7 +153,7 @@ case "${1:-}" in
   blood) store builds; exec "$@" ;;
   *)
     if [[ $1 = */* ]] && [ ! -e "$1" ]; then echo "There is no $1." >&2; exit 1; fi
-    if [ $# = 1 ] && [ -e "$1/package.blood" ]; then tried "$1"; exit; fi
+    if [ -e "$1/package.blood" ] && { [ $# = 1 ] || [ "$2" = -- ]; }; then tried "$@"; exit; fi
     if [ $# = 1 ] && [ -d "$1" ]; then
       # Each area says in this one what the roles may do.
       rights=server/base/rights_tests.blood; if [[ $1 != server/* || $1 = server/base* ]] || grep -q "\"$rights\"" server/package.blood; then rights=; fi

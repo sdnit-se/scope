@@ -4,10 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bun cloud/floor.ts
-cloud/try
+npm install --silent --no-audit --no-fund --prefix cloud
+# What can go side by side does, since most of it is waiting. Each says what it found when it is done, and one that does not hold ends this.
+said=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null || true; cat "$said"/* 2> /dev/null; rm -rf "$said"' EXIT
+beside() { local name=$1; shift; "$@" > "$said/$name" 2>&1 & }
+beside trial cloud/try; trial=$!
 ./deploy build
 # Whether it sleeps when nobody asks, and a day of nine people, whose rows may not become more than budget.json says without somebody meaning it.
 export PROGRAM=$PWD/cloud/build/scope.wasm; counted=$PWD/cloud/build/counted.json
-bun cloud/bill/quiet.ts "$PROGRAM" & quiet=$!
-bun cloud/bill/office.ts "$PROGRAM" "$counted"; bun cloud/bill/bill.ts "$counted" --holds; wait $quiet
-exec node --test --test-reporter spec cloud/scope/scope.test.mjs
+beside quiet bun cloud/bill/quiet.ts "$PROGRAM"; quiet=$!
+beside scope node --test --test-reporter spec cloud/scope/scope.test.mjs; scope=$!
+bun cloud/bill/office.ts "$PROGRAM" "$counted"; bun cloud/bill/bill.ts "$counted" --holds
+for one in $trial $quiet $scope; do wait "$one"; done
