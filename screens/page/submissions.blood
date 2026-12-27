@@ -4,7 +4,7 @@ namespace page
 
 @derive(std.Json, web.Row)
 struct Submission {
-    id: scope.Id, sender: Option<str>, source: str, received: str, form: Option<web.Link>, state: str,
+    id: scope.Id, sender: Option<str>, source: str, message: Option<str>, received: str, form: Option<web.Link>, state: str,
 }
 
 @derive(std.Json, web.Row)
@@ -127,12 +127,11 @@ fn Submissions.queue(s: Submissions, at: TodayAt) -> Vec<scope.inbox.Item> {
     for n in 0..std.num.min(s.answers.len(), FORM_PAGE) {
         let one = s.answers.row(n)
         if !at.only.is_empty() && one.state != at.only { continue }
-        let title = one.sender ?? one.source
-        let name = web.name_of(one.form)
+        let (title, about) = scope.inbox.form_words(one.sender, web.name_of(one.form), one.source, one.message)
         if at.only.is_empty() && one.state == "spam" { continue }
         let state = if choices.find_index({ c => c.0 == one.state }) is .Some(i) { choices[i].1.key.clone() } else { one.state.clone() }
         out.push(scope.inbox.Item {
-            what: "submission:${one.id}", kind: "submission", id: one.id, title: title.clone(), about: if name.is_empty() { one.source.clone() } else { name },
+            what: "submission:${one.id}", kind: "submission", id: one.id, title, about,
             person: .None, at: .Some(one.received.clone()), due: .None, state, facts: "", late: false,
             read: true, dismissed: false, until: .None,
         })

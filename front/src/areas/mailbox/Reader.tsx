@@ -89,6 +89,7 @@ const Contact = ({ thread }: { thread: Thread }) => {
 
 type Mail = Row<
   'message',
+  | 'subject'
   | 'message_id'
   | 'direction'
   | 'at'
@@ -101,6 +102,7 @@ type Mail = Row<
   | 'body'
   | 'quoted'
   | 'left_out'
+  | 'automatic'
   | 'reply'
 >;
 type Reply = Row<
@@ -136,9 +138,8 @@ const Message = ({ one, files }: { one: Mail; files: Kept }) => {
   const ours = one.direction === 'sent' || !!one.reply;
   const gmail = me && inGmail(one.message_id ?? '', me);
   const others = othersIn(one);
-
-  return (
-    <li data-ours={ours}>
+  const mail = (
+    <>
       <header>
         <strong>
           {ours
@@ -195,6 +196,21 @@ const Message = ({ one, files }: { one: Mail; files: Kept }) => {
       <Files files={files} />
       {!!one.left_out?.length && (
         <small>{t`Too large to be kept here: ${one.left_out.join(', ')}. The original in Gmail has all of it.`}</small>
+      )}
+    </>
+  );
+
+  return (
+    <li data-ours={ours}>
+      {one.automatic ? (
+        <details>
+          <summary>
+            {t`Automatic answer`}: {one.subject}
+          </summary>
+          {mail}
+        </details>
+      ) : (
+        mail
       )}
     </li>
   );
@@ -303,6 +319,7 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
   const thread = answer?.rows[0];
   const messages = useFind('message', {
     fields: [
+      'subject',
       'message_id',
       'direction',
       'at',
@@ -315,6 +332,7 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
       'body',
       'quoted',
       'left_out',
+      'automatic',
       'reply',
     ],
     where: { field: 'thread', is: id },
@@ -380,8 +398,8 @@ export const Reader = ({ id, onBack }: { id: Id; onBack: () => void }) => {
     })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const answered = messages.findLast(
-    ({ direction, reply, answer_to }) =>
-      direction === 'received' && !reply && answer_to,
+    ({ direction, reply, answer_to, automatic }) =>
+      direction === 'received' && !reply && answer_to && !automatic,
   );
 
   // What stands here is what is done. By the clock, a mail that nobody has seen yet could be done too.
