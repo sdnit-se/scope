@@ -53,6 +53,12 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 
 `part/prose.blood` is a text as data: lines, and what each stands in. `prose.read(prose.Kept { body, blocks })` reads what the server has of a note or a task, and `prose.kept(lines, was)` gives what it is to have, with every block that nobody touched byte for byte as it was. `part/prose_words.blood` is the same in words with Markdown's marks. `part/written.json` is what the old editor makes of each block and mark, written by its own test, and the tests here hold all of that there and back.
 
+## A letter to many
+
+`part/letter.blood` is a letter, or the design that letters follow, as data: sections, their columns and the parts in those. All that is done to one (`places`, `doubles`, `in_columns`) is a function there, and what stands in a part is kept as the server has it. `part/letter_dials.blood` says what one can change of each thing in it.
+
+Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whose whole work is the server's `scope.designer.drawn`. The browser fetches it when somebody opens the first letter, and `host/letter.ts` puts what it draws into a page of its own, so that a phone's width holds in it. A view gives it with `.Attr("letter", l.asked(brand, values, marks, dark))` on an `iframe`, and what the server has drawn with `.Attr("letter-page", html)`, which stands there until `v.has("letter")`. `letter/drawn.json` has the hash of 32 letters: `letter/draw_tests.blood` holds the server to it, and `letter/letter.test.ts` the program that has been built. When the server is to draw otherwise, the failing test says what belongs there.
+
 ## A page
 
 Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters, sums, picking several, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
