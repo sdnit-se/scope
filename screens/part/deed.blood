@@ -91,9 +91,11 @@ pub fn does(what: str, mut d: web.Data) {
         },
         .Plan { id, name, day } => {
             let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
-            let puts: Vec<web.Put> = [web.put("title", name), web.put("due", "${day}T09:00")]
-            if d.member is .Some(me) { puts.push(web.put("owner", me)) }
-            d.change([web.make("task", task, puts), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
+            let puts: Vec<web.Put> = [web.put("title", name)]
+            // Nine in the morning where somebody sits, which the server is told as it is said there. It shows at once wherever the tasks of this record stand.
+            if web.day(day) is .Some(on) { puts.push(web.put_shown("due", .Str { value: "${day}T09:00" }, .Str { value: web.Tongue { ahead: d.ahead }.at(on, 540) })) }
+            if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
+            d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
         },
     }
 }
