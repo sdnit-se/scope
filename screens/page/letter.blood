@@ -90,6 +90,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         s.hears_saved(mut d)
         s.hears_of_it(mut d)
         s.hears_copy(mut d)
+        s.looks_back(mut d)
         for (one, what) in arrived(mut s.coming, mut d) { s.arrives(one, what, mut d) }
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
         // While something is on its way from here, what the server says is older than what stands here.
@@ -97,6 +98,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         let (waits, now) = d.look<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask)
         s.waits = waits
         if now is .Some(it) && !waits { s.hears(it, mut d) }
+        s.looks_back(mut d)
     }
 
     fn on(mut s: Self, mut at: LetterAt, what: LetterSaid, mut d: web.Data) {
@@ -142,7 +144,10 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
         s.base = it.revision
         s.here = true
     }
-    if s.asked { return }
+}
+/// What was written here before and may never have arrived. It is kept by whom it is from, so this waits until that is known.
+fn Writes.looks_back(mut s: Writes, mut d: web.Data) {
+    if !s.here || s.asked || d.member.is_none() { return }
     s.asked = true
     s.left = (try std.json.decode<Vec<Unsaved>>(d.kept("letters left ${s.id}"))).ok() ?? []
     let was = std.json.decode<Unsaved>(d.kept("letter ${s.id}")) catch { std.json.Bad { .. } => return }
@@ -199,7 +204,7 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
 }
 fn Writes.saving(s: Writes) -> Option<scope.designer.SaveMail> {
     let (id, editor) = (scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None }, scope.Id.parse(s.editor) catch { std.Malformed { .. } => return .None })
-    .Some(scope.designer.SaveMail { kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence, name: s.called(), content: as_json(s.text) })
+    .Some(scope.designer.SaveMail { kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence, name: s.called(), content: content_of(s.text) })
 }
 fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
     if s.call.is_empty() { return }
@@ -382,7 +387,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             .Follow | .AsDesign => { s.follows(press, id, l, mut ids, mut d); return },
             .Keep => {
                 let .Some(one) = l.section(id) else { return }
-                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", as_json(letter.fresh(one, mut ids).raw()))])], t"The section is kept, to put into any letter.")
+                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", content_of(letter.fresh(one, mut ids).raw()))])], t"The section is kept, to put into any letter.")
                 return
             },
             .Mine => { s.moved = false; s.rebases = true; s.sorry = ""; d.touched([s.what.clone()]); return },
@@ -402,7 +407,6 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     s.becomes(l, "", mut d)
     if s.text != before { s.on = on.clone(); d.focus("box $on") }
 }
-fn as_json(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text) ?? .Null }
 /// The letter follows another design, none, or one that is made of itself.
 fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mut ids: letter.Ids, mut d: web.Data) {
     let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
@@ -410,7 +414,7 @@ fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mu
     s.rebases = true
     if press is .AsDesign {
         let (new, made) = (d.fresh(), l.as_design(mut ids))
-        d.change([web.make("design", new, [web.put("name", s.name), web.put("content", as_json(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"${s.name} is a design now, and this letter follows it.")
+        d.change([web.make("design", new, [web.put("name", s.name), web.put("content", content_of(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"${s.name} is a design now, and this letter follows it.")
         return
     }
     d.change([web.set("draft", id, [web.put("design", (try scope.Id.parse(design)).ok())])], t"The letter has another design. Its words are the same.")
@@ -427,11 +431,12 @@ fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, to: str, mut ids: l
     part.id()
 }
 
+fn content_of(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text) ?? .Null }
 /// Another letter with all of this in it, to send again or when a colleague was first. One goes there once the server has it.
 fn Writes.copies(mut s: Writes, mut d: web.Data) {
     if s.copy.is_some() { return }
     let new = d.fresh()
-    let puts: Vec<web.Put> = [web.put("name", "Copy of ${s.called()}"), web.put("content", as_json(s.text))]
+    let puts: Vec<web.Put> = [web.put("name", "Copy of ${s.called()}"), web.put("content", content_of(s.text))]
     if (try scope.Id.parse(s.design)).ok() is .Some(design) { puts.push(web.put("design", design)) }
     if !s.ground.is_empty() { puts.push(web.put("ground", s.ground)) }
     let change = web.make(s.what, new, puts).change
