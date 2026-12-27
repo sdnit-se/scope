@@ -8,7 +8,7 @@ test "a website form and its task are one thing, and one that nobody answers for
             let _ = visit_with(submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa"}"#))?
             let _ = visit_with(submission("visit-0002", "site:unknown", "{}"))?
             let _ = worked_off()?
-            assert whats(sven)? == "Åsa" && whats(olga)? == "site:unknown"
+            assert whats(sven)? == "Åsa" && inbox_item(olga, "")?.kind == "submission"
                 && inbox_item(sven, "Åsa")?.about == "Kontakt" && inbox_item(sven, "Åsa")?.due.is_some()
             // Here the form is known, and nobody answers for it.
             let _ = tried(
@@ -51,7 +51,7 @@ test "what is held comes to whoever answers for the form, and what nobody has ma
             assert at(tried(sven, "inbox", Nothing {})?, "items.*.kind") == "submission"
             let _ = visit_with(submission("visit-doris", "site:contact", r#"{"email":"doris@example.test"}"#))?
             let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-6 minutes")} WHERE outside_id = 'visit-doris'")?
-            assert at(tried(olga, "inbox", Nothing {})?, "items.*.title").contains("site:contact")
+            assert inbox_item(olga, "")?.kind == "submission"
         }
     }
 }
@@ -137,6 +137,82 @@ test "whoever clicks in a mail of mine waits for me until I have written somethi
             // A week later nobody has to be reminded any more.
             let _ = Db.ask(sql"UPDATE measured_all SET clicks = replace(clicks, ${Db.now()[..8]}, '2020-01-')")?
             assert whats(sven)? == ""
+        }
+    }
+}
+
+test "the website application and its review task wait once under the applicant's name" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = website()?
+            let rut = hired("Rut", ["recruiter"])?
+            let job = new_id()
+            wrote(olga()?, [
+                Change.make("opening", job, [to("name", "Network engineer")]),
+                Change.make("form", new_id(), [
+                    to("name", "Rekrytering · ansökan 8f417994-1b53-4d4e-941f-1c0c18600000"),
+                    to("source", "site:jobs"), to("sort", "application"), to("state", "active"),
+                    to("owner", rut.member), to("days", 1u64), to("opening", job),
+                ]),
+            ])?
+            let _ = visit_with(submission("visit-job", "site:jobs", r#"{"email":"sofia@example.test","name":"Sofia Lund"}"#))?
+            let _ = worked_off()?
+            let box = inbox_of(rut)?
+            assert box.items.len() == 1 && box.unread == 1
+            let one = inbox_item(rut, "Sofia Lund")?
+            assert one.kind == "application" && one.about == "Network engineer" && one.due.is_some()
+            wrote(rut, [Change.to("application", one.id, [to("review", Option<str>.None)])])?
+            assert inbox_of(rut)?.items.is_empty() && Db.ask(sql"SELECT state FROM task")? == "done"
+        }
+    }
+}
+
+test "the person names the application and its own task still waits when given to somebody else" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, eva, kim) = (hired("Rut", ["recruiter"])?, hired("Eva", ["recruiter"])?, new_id())
+            wrote(rut, [Change.make("person", kim, [to("given", "Kim")])])?
+            let _ = applied(rut, [
+                to("name", "Old name <old@example.test> · Rekrytering"), to("person", kim),
+                to("stage", "application"), to("owner", rut.member), to("review", hours(1)),
+            ])?
+            assert whats(rut)? == "Kim"
+            let task = uuid(Db.ask(sql"SELECT r.uid FROM application a JOIN record r ON a.review_task = r.id")?)?
+            wrote(rut, [Change.to("task", task, [to("owner", eva.member)])])?
+            assert whats(rut)? == "Kim" && inbox_of(eva)?.items[0].about == "Kim"
+            wrote(eva, [Change.to("task", task, [to("state", "done")])])?
+            assert inbox_of(rut)?.items.is_empty() && inbox_of(eva)?.items.is_empty()
+        }
+    }
+}
+
+test "the public message takes the place of a website identifier" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = website()?
+            wrote(olga()?, [Change.make("form", new_id(), [
+                to("name", "letters-with-lines-20261027"), to("source", "site:letters-with-lines-20261027"),
+                to("sort", "contact"), to("state", "active"), to("owner", sven.member), to("days", 1u64),
+            ])])?
+            let _ = visit_with(submission("visit-lines", "site:letters-with-lines-20261027",
+                r#"{"email":"sara@example.test","name":"Sara","message":"Do you cover Stockholm?\nThanks!"}"#))?
+            let _ = worked_off()?
+            assert whats(sven)? == "Sara" && inbox_item(sven, "Sara")?.about == "Do you cover Stockholm?"
+        }
+    }
+}
+
+test "a task by itself identifies the applicant even when the form could not find a person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (rut, eva) = (hired("Rut", ["recruiter"])?, hired("Eva", ["recruiter"])?)
+            let _ = applied(rut, [
+                to("name", "Kim <kim@example.test> · Rekrytering"), to("owner", rut.member), to("review", hours(1)),
+            ])?
+            let task = uuid(Db.ask(sql"SELECT r.uid FROM application a JOIN record r ON a.review_task = r.id")?)?
+            wrote(rut, [Change.to("task", task, [to("owner", eva.member)])])?
+            let box = inbox_of(eva)?
+            assert box.items.len() == 1 && box.items[0].kind == "task" && box.items[0].about == "Kim"
         }
     }
 }

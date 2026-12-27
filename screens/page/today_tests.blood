@@ -11,7 +11,7 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let form: Vec<str> = [field("said", "What the visitor said", "data"), field("state", "Status", "choice")]
     let kinds: Vec<str> = []
     let reminders: Vec<str> = [field("what", "Item", "text"), field("until", "Set aside until", "time")]
-    for (name, fields) in [("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
+    for (name, fields) in [("application", field("review", "Next review", "time")), ("mark", std.text.join(reminders, ",")), ("task", std.text.join(task, ",")), ("company", std.text.join(company, ",")), ("submission", std.text.join(form, ","))] {
         kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[$fields]}")
     }
     let tasks: Vec<str> = [
@@ -22,7 +22,7 @@ fn today_trial(items: Vec<str>, address: str = "/today") -> web.Trial {
     let companies = "[{\"id\":\"$A\",\"customer\":\"former\"},{\"id\":\"$B\",\"customer\":\"current\",\"latest\":\"2026-12-10T00:00:00Z\"}]"
     let submissions = "[{\"id\":\"$C\",\"state\":\"open\",\"said\":{\"Question\":\"What time?\"},\"body\":\"Private receipt\"}]"
     let box = "{\"items\":[${std.text.join(items, ",")}],\"missing\":[],\"rests\":[\"mark\",\"task\"],\"unread\":1}"
-    web.trial(site, address, [("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
+    web.trial(site, address, [("application", "[{\"id\":\"$A\",\"review\":\"2026-12-27T09:00:00Z\"}]"), ("task", "[${std.text.join(tasks, ",")}]"), ("company", companies), ("submission", submissions)], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box)])
 }
 
 test "from a task to the website answer and back, without closing either first" {
@@ -157,4 +157,17 @@ test "Undo after dismissing or setting aside takes back that mark, not an earlie
         p.hits("Mod+z")
         assert p.sent.any({ s => s.contains("\"do\":\"undo\"") && s.contains("\"call\":\"$id\"") })
     }
+}
+
+test "the job follows the applicant and Done completes only the review that was open" {
+    let sofia = waiting("application", A, "Sofia Lund").replace("\"Ida\"", "\"\"")
+    let emil = waiting("application", B, "Emil Berg").replace("\"Ida\"", "\"Network engineer\"")
+    let p = today_trial([sofia, emil])
+    p.press("Sofia Lund, Open application")
+    p.settles()
+    assert p.shows("Up next") && p.shows("Emil Berg") && p.shows("Network engineer")
+    p.press("Done")
+    assert p.address().contains(B)
+    assert p.sent.any({ q => q.contains("\"set\":{\"review\":null}") && q.contains("2026-12-27T09:00:00Z") && !q.contains("\"stage\"") })
+    provide { std.sys.Host } { p.with_server()? }
 }
