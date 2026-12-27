@@ -11,14 +11,20 @@ mkdirSync(pictures, { recursive: true })
 ends_by(55, () => bad.join('\n'))
 const browser = await starts()
 
-/** A company with nothing written, and what to write in there. */
-const opens = async (how: How = {}) => {
+/** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
+const opens = async (nth: number, how: How = {}) => {
   const mine = await colleague(browser, how), page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 15_000)
   page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) bad.push(`error: ${one.message} ${one.stack?.split('\n').slice(1, 8).join(' < ') ?? ''}`) })
-  await page.goto(`${at}/customers`); await page.locator('[role=row] a').nth(2).click()
+  await page.goto(`${at}/customers?view=all`); await page.locator('[role=row] a').nth(['chromium', 'webkit', 'firefox'].indexOf(engine) * 3 + nth).click()
   await page.getByRole('textbox', { name: 'Write a note' }).waitFor()
   return page
+}
+/** A colleague writes another city, and that has come here. */
+const changed = async (page: Page, nth: number) => {
+  const other = await opens(nth, { as: 'colleague' }), name = `Trial ${Date.now() % 100_000}`
+  await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
+  await page.waitForFunction((name) => document.body.innerText.includes(name), name); await other.context().close()
 }
 const text = (page: Page) => page.getByRole('textbox', { name: 'Write a note' })
 /** The lines as they stand there, and `|` where the caret is, or where what is marked begins and ends. */
@@ -37,7 +43,7 @@ const tells = async (what: string, does: () => Promise<unknown>) => { try { awai
 const empties = async (page: Page) => { await text(page).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace') }
 
 const plain = async () => {
-  const page = await opens(), keys = page.keyboard
+  const page = await opens(0), keys = page.keyboard
   await tells('plain writing', async () => {
     await text(page).click(); await reads(page, 'a press gives the keyboard to it', ['|'])
     await keys.type('Called Åsa'); await reads(page, 'letters', ['Called Åsa|'])
@@ -61,9 +67,7 @@ const plain = async () => {
     // As quick as a machine can, with answers from the server among them.
     for (const one of 'UVWXYZ') await keys.press(one)
     await reads(page, 'in the middle of a word, quickly', ['abcdUVWXYZ|efgh'])
-    const other = await opens({ as: 'colleague' }), name = `Trial ${Date.now() % 100_000}`
-    await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
-    await page.waitForFunction((name) => document.body.innerText.includes(name), name); await other.context().close()
+    await changed(page, 0)
     await reads(page, 'when a colleague changes the company', ['abcdUVWXYZ|efgh'])
     await keys.type('1'); await reads(page, 'and on it goes', ['abcdUVWXYZ1|efgh'])
     await text(page).locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await keys.type('2'); await reads(page, 'where one presses', ['2|abcdUVWXYZ1efgh'])
@@ -74,13 +78,14 @@ const plain = async () => {
     await text(page).click(); await keys.press('ControlOrMeta+End'); await keys.type('!'); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note written.')
     is('it is empty once it is sent', (await now(page)).map((one) => one.replace('|', '')), [''])
     is('and stands below', (await page.locator('aside article').first().innerText()).includes('second!'))
+    await page.getByRole('button', { name: 'Undo' }).last().click(); await page.waitForFunction(() => !document.querySelector('aside article')?.textContent?.includes('second!')); good++
   })
   await page.context().close()
 }
 
 /** A word that is put together: には for Japanese, or any word on a phone. Only Chromium lets a script do that as an IME does. In the others the browser's own steps are done by hand. */
 const composed = async () => {
-  const page = await opens(), keys = page.keyboard
+  const page = await opens(1), keys = page.keyboard
   const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : undefined
   const puts = async (word: string) => {
     if (cdp) { await cdp.send('Input.imeSetComposition', { text: word, selectionStart: word.length, selectionEnd: word.length }); return }
@@ -119,9 +124,7 @@ const composed = async () => {
   await tells('a colleague while a word is composed', async () => {
     await empties(page); await keys.type('ab'); await keys.press('ArrowLeft'); await puts('に')
     await page.evaluate(() => { (globalThis as any).mine = document.querySelector('[contenteditable=true] [data-line]')!.firstChild })
-    const other = await opens({ as: 'colleague' }), name = `Trial ${Date.now() % 100_000}`
-    await other.locator('aside').getByRole('button', { name: /^City(:|$)/ }).click(); await other.getByRole('textbox', { name: 'City', exact: true }).fill(name); await other.keyboard.press('Enter')
-    await page.waitForFunction((name) => document.body.innerText.includes(name), name); await other.context().close()
+    await changed(page, 1)
     is('nothing of the line is touched', await page.evaluate(() => (globalThis as any).mine.isConnected && document.querySelector('[contenteditable=true] [data-line]')!.firstChild === (globalThis as any).mine))
     await ends('日'); await reads(page, 'and it ends where it was', ['a日|b'])
   })
@@ -130,7 +133,7 @@ const composed = async () => {
 
 /** Pasting, and what a spelling checker or a phone puts in the place of a word. */
 const others = async () => {
-  const page = await opens({ width: 950, touch: true }), keys = page.keyboard
+  const page = await opens(2, { width: 950, touch: true }), keys = page.keyboard
   await tells('a finger', async () => {
     await text(page).tap(); await keys.type('Ring Kim'); await reads(page, 'a tap and letters', ['Ring Kim|'])
     await page.evaluate(() => { const line = document.querySelector('[contenteditable=true] [data-line]')!, it = getSelection()!; it.setBaseAndExtent(line.firstChild!, 5, line.firstChild!, 8) }); await page.waitForTimeout(40)
