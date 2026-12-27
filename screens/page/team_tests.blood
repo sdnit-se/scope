@@ -6,7 +6,7 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today")] }
     let owner = field("owner", "Assignee", "link", ",\"links\":\"member\"")
     let later = field("until", "Set aside until", "time")
-    let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
+    let kinds = "[{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"reply\",\"words\":\"Replies\",\"label\":\"recipient\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"subject\",\"may\":[\"see\",\"change\"],\"fields\":[$owner,$later]}]"
     let one = "{\"id\":\"$A\",\"who\":\"Kim\",\"address\":\"kim@example.test\",\"state\":\"$state\",\"subject\":\"A quote\",\"words\":\"Weekends?\",\"latest\":\"2026-12-27T09:00:00Z\"}"
     let two = "{\"id\":\"$B\",\"who\":\"Bo\",\"state\":\"needs_reply\",\"subject\":\"Meeting\",\"words\":\"Friday?\",\"latest\":\"2026-12-26T09:00:00Z\"}"
     let message = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\",\"quoted\":\"Older words\"}"
@@ -34,6 +34,25 @@ fn quick_answer() -> web.Trial needs { std.test.Asserts } {
     p.settles()
     p.types("Write a reply", "Yes")
     p
+}
+
+test "a dropped file holds Send, belongs to one draft and can be removed while it travels" {
+    let p = quick_answer()
+    p.drops_files("[{\"key\":\"local\",\"name\":\"Estimate.txt\",\"size\":12}]")
+    assert p.shows("Uploading Estimate.txt")
+    let draft = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert draft.files.len() == 1 && draft.text == "Yes"
+    p.hits_in("Write a reply", "Mod+Enter")
+    p.waits(450)
+    assert !p.sent.any({ q => q.contains("reply.write") })
+    p.press("Remove Estimate.txt")
+    assert !p.shows("Uploading Estimate.txt") && p.holds("Write a reply") == "Yes"
+    let without = std.json.decode<LetterDraft>(p.kept.lookup("reply $A $ME") ?? "")?
+    assert without.files.is_empty()
+    p.waits(450)
+    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
+    assert preview.preview && answer.thread == scope.Id.parse(A)? && answer.files.is_empty()
 }
 
 test "Send before the pause or during a slow preview sends once when the exact answer comes" {

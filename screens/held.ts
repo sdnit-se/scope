@@ -9,8 +9,8 @@ assert(process.env.SCREENS_TRIAL === '1' && control?.startsWith('http://localhos
 const timer = ends_by(160)
 const browser = await starts()
 try {
-  for (const way of ['Newer', 'Team', 'Mine', 'Withdraw', 'Reload']) {
-    const mine = way === 'Mine', newer = way === 'Newer', eva = 'eva@kund.example.test'
+  for (const way of ['Attach', 'Newer', 'Team', 'Mine', 'Withdraw', 'Reload']) {
+    const attach = way === 'Attach', mine = way === 'Mine', newer = way === 'Newer', eva = 'eva@kund.example.test'
     const context = await colleague(browser), page = await context.newPage()
     page.setDefaultTimeout(7500)
     const act = async (name: string, input = {}) => {
@@ -20,7 +20,7 @@ try {
     }
     const { senders } = await act('reply.senders')
     assert(senders[0].own && !senders[1].own)
-    const sender = senders[newer ? 0 : 1].address, subject = `Weekend ${way}`, body = 'Ready at noon'
+    const sender = senders[newer || attach ? 0 : 1].address, subject = `Weekend ${way}`, body = 'Ready at noon'
     const kim = 'kim@kund.example.test', bo = 'bo@kund.example.test', id = crypto.randomUUID()
     const raw = `From: Kim Lund <${kim}>\r\nTo: info@scope.example.test\r\nCc: Bo <${bo}>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@kund.example.test>\r\nDate: Thu, 24 Dec 2026 10:00:00 +0100\r\n\r\nWeekend?\r\n`
     assert((await page.request.post(control + '/resend/arrive', { data: { raw, to: ['ch_0123456789ab@in.example.test'] } })).ok())
@@ -32,7 +32,7 @@ try {
     }
     assert(thread)
     const file = crypto.randomUUID(), name = 'Estimate.txt', bytes = Buffer.from('Meet me by the lake on ' + way)
-    if (!newer) {
+    if (!newer && !attach) {
       await act('change', { changes: [{ kind: 'file', id: file, make: true, set: { name } }] })
       assert((await page.request.post(at + '/file/' + file + '/0', { data: bytes })).ok())
       await act('file.done', { id: file, on: thread, size: bytes.length, picture: false })
@@ -71,14 +71,39 @@ try {
         if (!newer && one.with?.kind === 'file') said.answers[i].rows.unshift({ id: file, name, on: { id }, type: 'text/plain' })
         if (one.do === 'screens.sends') said.answers[i].sends = true
         if (one.do === 'inbox' && mine) said.answers[i].items.unshift({ what: 'reply:' + id, kind: 'reply', id, title: 'Held', about: 'Kim', state: 'Open', late: false, facts: '', read: false, dismissed: false })
-        if (!newer && one.with?.kind === 'reply') said.answers[i].rows.unshift({ id, thread: { id: thread }, recipient: kim, state: 'held', body, sender, copies: [bo], made_at: '2026-12-27T09:00:00Z' })
+        if (!attach && !newer && one.with?.kind === 'reply') said.answers[i].rows.unshift({ id, thread: { id: thread }, recipient: kim, state: 'held', body, sender, copies: [bo], made_at: '2026-12-27T09:00:00Z' })
       })
       await route.fulfill({ json: said }).catch(() => {})
     })
     await page.goto(at + '/today/' + (mine ? 'reply%3A' + id : 'thread%3A' + thread + '?tray=team'))
     const again = page.getByRole('button', { name: 'Send again', exact: true })
     try {
-      if (newer) {
+      if (attach) {
+        const field = page.getByRole('textbox', { name: 'Write a reply' })
+        const chooser = page.waitForEvent('filechooser')
+        await page.getByRole('button', { name: 'Attach a file' }).click()
+        await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: bytes })
+        await page.getByText(name, { exact: true }).waitFor()
+        await field.evaluate((node) => {
+          const dataTransfer = new DataTransfer()
+          dataTransfer.items.add(new File(['Remove this'], 'Other.txt', { type: 'text/plain' }))
+          node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }))
+        })
+        await page.getByText('Other.txt', { exact: true }).waitFor()
+        await page.getByRole('button', { name: 'Remove Other.txt' }).click()
+        await field.evaluate((node) => {
+          const clipboardData = new DataTransfer()
+          const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c => c.charCodeAt(0))
+          clipboardData.items.add(new File([bytes], 'Map.png', { type: 'image/png' }))
+          node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+        })
+        await page.getByText('Map.png', { exact: true }).waitFor()
+        await page.reload()
+        await page.getByText('Map.png', { exact: true }).waitFor()
+        await page.getByText(name, { exact: true }).waitFor()
+        assert(!await page.getByText('Other.txt', { exact: true }).count())
+        await field.fill(body)
+      } else if (newer) {
         await page.getByRole('button', { name: 'Reply all', exact: true }).click()
         const field = page.getByRole('textbox', { name: 'Write a reply' })
         const action = page.getByRole('button', { name: 'Send', exact: true })
@@ -139,10 +164,17 @@ try {
       if (newer) {
         assert(letter.to.includes(eva) && letter.to.includes(kim) && !letter.to.includes(bo))
         await page.unrouteAll({ behavior: 'wait' })
-    await context.close()
+        await context.close()
         continue
       }
       assert(letter.raw.includes(name) && letter.raw.replaceAll(/\s/g, '').includes(bytes.toString('base64')))
+      if (attach) {
+        assert(letter.raw.includes('Map.png') && !letter.raw.includes('Other.txt'))
+        assert.equal(attempts, 1)
+        await page.unrouteAll({ behavior: 'wait' })
+        await context.close()
+        continue
+      }
       assert(from?.includes(sender) && !from.includes(senders[0].address))
       assert(letter.to.includes(bo) && letter.to.includes(kim))
     } catch (e) { release.resolve(); console.log((await page.innerText('body')).slice(-700)); throw e }
