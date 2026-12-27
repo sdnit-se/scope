@@ -196,6 +196,8 @@ CREATE TABLE "assignment_all" (
   "via" TEXT,   -- Via
   "since" TEXT,   -- Since
   "last" TEXT,   -- Last invoiced
+  "until" TEXT,   -- Until
+  "runs_on" INTEGER CHECK ("runs_on" IN (0, 1)),   -- Runs on
   "state" TEXT,   -- Assignment state
   "key" TEXT   -- Kleer key
 ) STRICT;

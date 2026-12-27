@@ -443,10 +443,20 @@ priv fn Office.opens(mut o: Office) needs { Db, Vault, Outside } fails { Refusal
     o.shown.push(OnScreen { who, step, answer })
 }
 
+@derive(std.Json, Row)
+priv struct AWritten { kind: str, was: Option<std.json.Value> }
+
 /// Every answer that is another one now rests on something that has changed since line `after`, so its screen has heard of it.
 priv fn Office.screens_hold(mut o: Office, after: i64, act: i64) needs { Db, Vault, Outside } fails { Refusal } {
     let kinds = decoded<Vec<str>>(Db.ask(sql"SELECT json_group_array(DISTINCT kind) FROM (SELECT r.kind FROM (${written_in(Stretch { after: after.to_u64() })}) c JOIN record r ON r.id = c.record UNION SELECT kind FROM erased WHERE act > $act)")?)?
     if kinds.contains("field") { o.shown = []; return }
+    // A window is told of `KIND.brief` as well, unless only long text was touched, and an inbox goes by that alone.
+    for one in rows<AWritten>(sql"SELECT r.kind, c.was FROM (${written_in(Stretch { after: after.to_u64() })}) c JOIN record r ON r.id = c.record")? {
+        // Which record it was does not matter for that.
+        let line = Done { n: 0, kind: one.kind.clone(), record: uuid("00000000-0000-4000-8000-000000000000")?, was: one.was.clone(), now: one.was.clone(), rule: .None }
+        if !on_shape({ s => only_long(s, line) })? { kinds.push("${one.kind}.brief") }
+    }
+    for kind in decoded<Vec<str>>(Db.ask(sql"SELECT json_group_array(DISTINCT kind) FROM erased WHERE act > $act")?)? { kinds.push("${kind}.brief") }
     for i in 0..o.shown.len() {
         let now = value_at(decoded(as_a_call({ => try done(o.book, Call { steps: [o.shown[i].step.clone()] }, o.people[o.shown[i].who]) })?)?, "answers.0")
         let rests = at(o.shown[i].answer, "rests.*").split("|")
