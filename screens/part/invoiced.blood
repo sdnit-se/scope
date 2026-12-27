@@ -10,9 +10,11 @@ pub fn invoiced(mut v: web.View, company: str, open: web.Act = web.Act {}) {
     let ask = scope.Total { kind: "month", sum: .Some(["amount"]), fits: .Some(invoice_filter(id, first, 12)) }
     // A previous company's answer must never be shown in place of one still on its way.
     v.el("div", web.PLAIN, [.Key("invoiced $company ${iso(first)}")]) { v =>
-        let (_, by_month) = v.looks<scope.Total, Invoices>("total", scope.Total { by: .Some("month"), per: .Some(.Month), ..ask.clone() })
-        let (_, year) = v.looks<scope.Total, Invoices>("total", ask)
-        if by_month is .Some(months) && year is .Some(total) {
+        let by_month = v.answer<scope.Total, Invoices>("total", scope.Total { by: .Some("month"), per: .Some(.Month), ..ask.clone() })
+        let year = v.answer<scope.Total, Invoices>("total", ask)
+        if by_month is .Sorry(why) { sorry(mut v, why) }
+        else if year is .Sorry(why) { sorry(mut v, why) }
+        else if by_month is .Here(months) && year is .Here(total) {
             if !months.groups.is_empty() {
                 let points = twelve_months(v.tongue, months.groups, first, id, open)
                 let summary = if total.groups.get_view(0) is .Some(one) { one.shown(v.tongue) } else { "" }
