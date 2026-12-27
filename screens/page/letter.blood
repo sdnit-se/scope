@@ -27,8 +27,8 @@ pub struct Writes {
     name: str = "", known_as: str = "", text: str = "", look: str = "{}", design: str = "", design_name: str = "", used_by: u64 = 0, brand: str = "",
     /// Which kind of mailing it is. Business contacts are told in its foot why they get it.
     ground: str = "",
-    /// The version of the server that this builds on, and whether it is about to be another because of what was done here.
-    base: u64 = 0, rebases: bool = false,
+    /// The version of the server that this builds on, whether it is about to be another because of what was done here, and the call that does that.
+    base: u64 = 0, rebases: bool = false, turns: str = "",
     /// This window, how many times it has saved, the call of the last one, and whether something is not in any.
     editor: str = "", sequence: u64 = 0, call: str = "", dirty: bool = false, first: i64 = 0,
     /// Why it was not saved, and what a colleague has saved instead.
@@ -91,7 +91,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         s.hears_of_it(mut d)
         s.hears_copy(mut d)
         s.looks_back(mut d)
-        for (one, what) in arrived(mut s.coming, mut d) { s.arrives(one, what, mut d) }
+        for (one, what) in arrived(mut s.coming, mut d) { if !s.is_locked() { s.arrives(one, what, mut d) } }
         let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
         // While something is on its way from here, what the server says is older than what stands here.
         if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
@@ -110,7 +110,7 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
                 // What was written may be nowhere else until the copy is there.
                 .Theirs => { if s.copy.is_some() { return }; s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, left: s.left.clone(), sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
                 .Drop => { let _ = try s.left.pop(); s.keeps_left(mut d); return },
-                .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.rebases = true; d.change([web.restore(s.what, it)], t"It is back.") }; return },
+                .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.turned(mut d, [web.restore(s.what, it)], t"It is back.") }; return },
                 .Copy => { if s.here { s.copies(mut d) }; return },
                 _ => (),
             }
@@ -135,7 +135,8 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     s.ground = web.or_empty(it.ground)
     s.used_by = if s.what == "design" { it.followers.len() } else { it.used_by }
     if it.look is .Some(look) { s.look = std.json.encode(look) }
-    if s.rebases && it.revision > s.base { s.rebases = false; s.base = it.revision; if s.dirty { s.saves(0, mut d) } }
+    // When that call has ended, also with a no, this is the version to go on from.
+    if s.rebases && !(d.fate(s.turns) is .Goes | .Late) { s.rebases = false; s.base = it.revision; if s.dirty { s.saves(0, mut d) } }
     if !s.here || !s.dirty && !s.moved && it.revision > s.base {
         if s.here && plain_json(content) != plain_json(s.text) { s.done = []; s.undone = [] }
         if !s.here || plain_json(content) != plain_json(s.text) { s.text = content.clone() }
@@ -200,8 +201,14 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     s.sorry = ""
     if !s.moved && !s.rebases { s.sequence += 1 }
     let ask = s.saving() ?? return
-    if !s.moved && !s.rebases { s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call) }
+    if !s.moved && !s.rebases { s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call) } else { s.call = "" }
     d.keep("letter ${s.id}", std.json.encode(Unsaved { name: s.name.clone(), ask, call: s.call.clone() }))
+}
+/// Does something to the letter that is no save. The server has another version after it, so what is written meanwhile waits for that.
+fn Writes.turned(mut s: Writes, mut d: web.Data, move writes: Vec<web.Write>, says: web.Words) {
+    d.change(move writes, says)
+    s.rebases = true
+    s.turns = d.latest() ?? ""
 }
 fn Writes.saving(s: Writes) -> Option<scope.designer.SaveMail> {
     let (id, editor) = (scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None }, scope.Id.parse(s.editor) catch { std.Malformed { .. } => return .None })
@@ -391,7 +398,7 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
                 d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", content_of(letter.fresh(one, mut ids).raw()))])], t"The section is kept, to put into any letter.")
                 return
             },
-            .Mine => { s.moved = false; s.rebases = true; s.sorry = ""; d.touched([s.what.clone()]); return },
+            .Mine => { s.moved = false; s.rebases = true; s.turns = ""; s.sorry = ""; d.touched([s.what.clone()]); return },
             .Use => {
                 let was = s.left.pop() catch { NotFound => return }
                 s.uses(was, mut d)
@@ -412,13 +419,12 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
 fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mut ids: letter.Ids, mut d: web.Data) {
     let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
     if s.dirty { s.saves(0, mut d) }
-    s.rebases = true
     if press is .AsDesign {
         let (new, made) = (d.fresh(), l.as_design(mut ids))
-        d.change([web.make("design", new, [web.put("name", s.name), web.put("content", content_of(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"${s.name} is a design now, and this letter follows it.")
+        s.turned(mut d, [web.make("design", new, [web.put("name", s.name), web.put("content", content_of(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"${s.name} is a design now, and this letter follows it.")
         return
     }
-    d.change([web.set("draft", id, [web.put("design", (try scope.Id.parse(design)).ok())])], t"The letter has another design. Its words are the same.")
+    s.turned(mut d, [web.set("draft", id, [web.put("design", (try scope.Id.parse(design)).ok())])], t"The letter has another design. Its words are the same.")
 }
 const NETS: Vec<str> = ["linkedin", "youtube", "instagram", "facebook", "web"]
 fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, to: str, mut ids: letter.Ids) -> str {
