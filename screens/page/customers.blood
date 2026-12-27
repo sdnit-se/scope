@@ -1,120 +1,88 @@
-/// The companies, and the one that is open beside them.
+/// The customers: a list of companies whose headings say what is known of where we stand with each. The server says which one it is (`customers.standing`), and nothing here is a guess.
 namespace page
 
-@derive(std.Json, web.Row)
-pub struct Company { pub id: scope.Id, pub name: Option<str>, pub customer: Option<str>, pub owner: Option<web.Link>, pub city: Option<str>, pub domain: Option<str>, pub latest: Option<str> }
-@derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub at: Option<str> }
-
 @derive(std.Json)
-pub struct CustomersAt { pub open: str = "", pub words: str = "", pub sort: str = "name" }
+pub struct Customers { list: List = List {}, stands: Vec<Stood> = [], version: u64 = 0 }
+/// What the server knows of one, as `customers.standing` gives it.
 @derive(std.Json)
-pub struct Customers { companies: web.Asked<Company> = web.Asked.none(), shown: part.Shown = part.Shown.none(), notes: web.Asked<Note> = web.Asked.none() }
+pub struct Stood { id: str, stands: str, heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None }
 @derive(std.Json)
-pub enum CustomersSaid { Filter { words: str }, Write { about: scope.Id, text: str, day: str }, Trash { id: scope.Id } }
+pub struct Heard { at: str, line: str, sort: Option<str> = .None, who: Option<web.Link> = .None }
+@derive(std.Json)
+pub struct Placed { id: scope.Id, name: str, may_have_ended: bool }
+@derive(std.Json)
+struct Standing_ { customers: Vec<Stood> = [] }
 
-impl web.Page<CustomersAt, CustomersSaid> for Customers {
-    fn asks(mut s: Self, at: CustomersAt, mut d: web.Data) {
-        d.find(mut s.companies, scope.Find { kind: "company", limit: .Some(2_000) })
-        s.shown.picks(s.companies, at.sort, at.words, value_of, { c => "${c.name ?? ""} ${c.city ?? ""} ${c.domain ?? ""} ${web.name_of(c.owner)}" })
-        if s.companies.at(at.open) is .Some(c) { d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", c.id)) }) }
-    }
-
-    fn on(mut _s: Self, mut at: CustomersAt, what: CustomersSaid, mut d: web.Data) {
-        match what {
-            .Filter(words) => at.words = words.clone(),
-            .Write { about, text, day } => {
-                let note = d.fresh()
-                let when = if day.is_empty() { d.moment() } else { "${day}T12:00:00.000000Z" }
-                let puts: Vec<web.Put> = [web.put("body", text), web.shows_as("title", text.split("\n")[0]), web.shows_as("at", when)]
-                if !day.is_empty() { puts.push(web.put("happened", when)) }
-                d.change([web.make("note", note, puts).beside("about", about), web.make("about", d.fresh(), [web.put("item", note), web.put("target", about)])], t"Note written.")
-            },
-            .Trash(id) => {
-                d.change([web.trash("company", id)], t"Moved to the trash.")
-                at.open = ""
-            },
-        }
-    }
-
-    fn view(s: Self, at: CustomersAt, mut v: web.View) {
-        part.beside(mut v) { v =>
-            part.pane(mut v, t"Customers", s.shown.rows.len(), at.words, web.say(CustomersSaid.Filter(web.TYPED))) { v =>
-                part.table(mut v, s.list(at), { i => "${s.company(i).id}" }, { i => does(s.company(i)) }) { v, i, key => cell(mut v, s.company(i), key) }
-            }
-            if s.companies.at(at.open) is .Some(c) { opened(mut v, s, at, c) }
-        }
-    }
+/// Each heading with what puts somebody there.
+fn headings() -> Vec<Head> {
+    [
+        Head { key: "our_turn", words: t"Our turn", why: .Some(t"They wrote last") }, Head { key: "may_have_ended", words: t"May have ended", why: .Some(t"An assignment there has not been invoiced lately") },
+        Head { key: "their_turn", words: t"Their turn", why: .Some(t"We wrote last") }, Head { key: "out_of_touch", words: t"Out of touch", why: .Some(t"Consultants there, and nothing noted for two months") },
+        Head { key: "in_touch", words: t"In touch", why: .Some(t"Something noted within two months") }, Head { key: "nobody_there", words: t"Nobody there now", why: .Some(t"Invoiced this year") },
+        Head { key: "not_invoiced", words: t"Not invoiced this year", why: .Some(t"And nothing noted for two months") }, Head { key: "quiet", words: t"Quiet", why: .Some(t"Nothing noted for two months") },
+    ]
 }
 
-fn Customers.company(s: Customers, i: u64) -> view Company { s.companies.row(s.shown.rows[i]) }
-fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
-    part.Table {
-        name: "customers", label: t"Customers", count: s.shown.rows.len(), state: s.companies.state(), nothing: t"Nothing here fits.", chosen: s.shown.place_of(s.companies, at.open), sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
-        leads: web.to("customers", CustomersAt { open: web.TYPED, ..at.clone() }), menu: true,
-        columns: [
-            part.Column { key: "name", words: t"Name", px: 220, leads: true, grows: true, spot: .Name }, part.Column { key: "customer", words: t"Relation", px: 90 }, part.Column { key: "owner", words: t"Owner", px: 160 },
-            part.Column { key: "city", words: t"City", px: 110, spot: .Below }, part.Column { key: "latest", words: t"Latest update", px: 110, spot: .Corner },
+/// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
+fn has_headings(at: ListAt) -> bool { at.view is "" | "active" }
+fn customers(s: Customers, at: ListAt) -> Lay {
+    let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if has_headings(at) { headings() } else { [] }, Map.new())
+    if has_headings(at) { for one in s.stands { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.stands }) ?? heads.len(), latest: if one.heard is .Some(heard) { heard.at.clone() } else { "" } }) } }
+    let extra: Vec<part.Column> = [
+        part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sorts: false, still: true, spot: .Below }, part.Column { key: "latest", words: if has_headings(at) { t"When" } else { t"Latest activity" }, px: if has_headings(at) { 90 } else { 110 }, still: true, spot: .Corner }, part.Column { key: "placed", words: t"Consultants", px: 90, sorts: false, still: true },
+        part.Column { key: "owner", words: t"Owner", px: 40, spot: .Foot },
+    ]
+    let first: Vec<str> = ["name", "heard", "latest", "placed"]
+    if s.stands.any({ one => one.months.is_some() }) {
+        extra.push(part.Column { key: "months", words: t"Invoiced", px: 60, sorts: false, still: true })
+        first.push("months")
+    }
+    first.push("owner")
+    let others: Vec<str> = ["name", "city", "domain", "latest", "owner"]
+    Lay {
+        page: "customers", kind: "company", usual: others, extra, with: ["latest", "owner", "city", "domain", "logo"], heads, stands, new: .Some(t"New customer"), stamp: "${s.version}",
+        tabs: [
+            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: "-latest", columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-latest" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
+            Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "latest", "owner"] },
         ],
     }
 }
+fn customer_is(sort: str) -> Option<scope.Where> { .Some(scope.Where { field: .Some("customer"), equals: .Some(.Str { value: sort.clone() }) }) }
 
-/// What can be done with a company, wherever it stands.
-fn does(c: Company) -> Vec<part.Item> { [part.Item { words: t"Move to trash", sign: .Trash, bad: true, act: web.say(CustomersSaid.Trash(c.id)) }] }
-
-fn value_of(c: Company, field: str) -> str {
-    match field { "customer" => web.or_empty(c.customer), "owner" => web.name_of(c.owner), "city" => web.or_empty(c.city), "latest" => web.or_empty(c.latest), _ => web.or_empty(c.name) }
+fn Customers.of(s: Customers, at: ListAt, id: str) -> Option<view Stood> {
+    if !has_headings(at) { return .None }
+    for i in 0..s.stands.len() { if s.stands[i].id == id { return s.stands.get_view(i) } }
+    .None
 }
-fn cell(mut v: web.View, c: Company, key: str) {
+
+impl web.Page<ListAt, ListSaid> for Customers {
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
+        if has_headings(at) && d.is_new("customers.standing", scope.Nothing {}, mut s.version) && d.look<scope.Nothing, Standing_>("customers.standing", scope.Nothing {}).1 is .Some(all) { s.stands = all.customers.clone() }
+        s.list.asks(at, customers(s, at), mut d)
+    }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = customers(s, at); s.list.on(mut at, lay, what, mut d) }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, customers(s, at), mut v) { v, r, key => cell_of(mut v, s.of(at, r.id), r, key) } }
+}
+
+const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])
+const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs", [.Ink(.Ink)])])
+const WHOS: web.Look = web.look("whos", [.Row(.S1)])
+
+fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
+    if key == "owner" { if part.field_of(v, "company", "owner") is .Some(f) { part.value(mut v, "company", f, r, place: .Cell, short: true) }; return }
     match key {
-        "name" => {
-            part.logo(mut v, web.or_empty(c.name), .None)
-            part.named(mut v, web.or_empty(c.name))
+        "latest" => {
+            // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
+            let when: str = if one is .Some(it) { if it.heard is .Some(heard) { heard.at.clone() } else { "" } } else { (try std.json.decode<str>(r.field("latest"))).ok() ?? "" }
+            if web.moment(when) is .Some(moment) { v.el("span", OLD, []) { v => v.say(t"$moment") } }
         },
-        "customer" => relation(mut v, c.customer), "owner" => { if c.owner is .Some(o) { part.colleague(mut v, o) } else { part.nobody(mut v) } },
-        "latest" => { if web.moment(c.latest ?? "") is .Some(when) { v.say(t"$when") } },
-        _ => v.text(value_of(c, key)),
-    }
-}
-fn relation(mut v: web.View, is: Option<str>) {
-    match is ?? "" { "current" => v.say(t"Active"), "desired" => v.say(t"Prospect"), "former" => v.say(t"Former"), _ => () }
-}
-
-fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
-    let (shuts, r) = (web.to("customers", CustomersAt { open: "", ..at.clone() }), web.record_of(c))
-    part.panel(mut v, "${c.id}", c.name ?? "", shuts) { v =>
-        part.bar(mut v) { v =>
-            part.logo(mut v, c.name ?? "", .None)
-            part.title(mut v, "company", "name", r)
-            part.menu(mut v, "company", t"More", does(c))
-            part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
-        }
-        v.el("div", web.PLAIN, []) { v => for name in ["customer", "owner", "city", "domain"] { part.told(mut v, "company", name, r) } }
-        composer(mut v, c)
-        part.each(mut v, s.notes, t"Nothing has been written here yet.") { v, one => note(mut v, one) }
-    }
-}
-
-const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
-fn composer(mut v: web.View, c: Company) {
-    v.el("section", WRITES, [.Key("write ${c.id}"), .Label(t"Write a note")]) { v =>
-        let draft = v.kept("note ${c.id}", "")
-        let day = v.along("day ${c.id}", draft, "")
-        let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", web.sends_along(day, "", web.say(CustomersSaid.Write { about: c.id, text: draft.now.trim(), day: day.now.clone() }))) }
-        part.text(mut v, t"Write a note", draft, sends)
-        part.bar(mut v) { v =>
-            part.date(mut v, "when", t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))
-            part.button(mut v, t"Write", sends, kind: .Main, off: draft.now.trim().is_empty())
-        }
-    }
-}
-
-fn note(mut v: web.View, n: Note) {
-    v.el("article", part.SAID, [.Key("${n.id}")]) { v =>
-        part.bar(mut v) { v =>
-            v.el("h3", part.STRONG, []) { v => v.text(n.title ?? "") }
-            if web.moment(n.at ?? "") is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
-        }
-        if n.body is .Some(body) && body != (n.title ?? "") { v.el("p", part.PROSE, []) { v => v.text(body) } }
+        "heard" => { if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
+            // A bubble says that somebody is known to have said it. An old letter of which nobody knows has an envelope.
+            if heard.who is .Some(who) { if web.or_empty(who.kind) == "person" { part.contact(mut v, web.or_empty(who.name), named: false) } else { part.colleague(mut v, who, named: false) } } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) } }
+            v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(heard.line) }
+        } } },
+        "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v => for who in it.placed { part.colleague(mut v, web.Link { id: who.id, name: .Some(who.name.clone()) }, named: false) } } } },
+        "months" => { if one is .Some(it) && it.months is .Some(all) { part.months(mut v, t"Invoiced in twelve months", all) } },
+        _ => (),
     }
 }
