@@ -69,7 +69,7 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
     let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"")
     p.menu("Won lately")
     p.press("Put it there for everybody")
-    assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null}") && in_order(p, ["For everybody", "Won lately"])
+    assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
     assert !q.shows("Take it away for everybody")
@@ -101,4 +101,42 @@ test "on a phone all of it is behind More" {
     assert in_order(p, ["Deals", "Settings", "Favorites", "Stenvik Energi", "For everybody", "Tasks"])
     p.press("Won lately")
     assert p.address() == "/deal?view=$VIEW" && !p.shows("For everybody")
+}
+
+test "a dashboard that is kept leads to its charts, and what is in a folder that somebody has hidden goes with it" {
+    let of_mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"The week\",\"kind\":\"dashboard\"},$of_mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Hiring\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"kind\",\"kind\":\"dashboard\",\"member\":null}]")
+    assert p.has_attr("href", "/figures/$STEN?view=all") && in_order(p, ["For everybody", "Hiring", "Tasks"]) && !p.shows("dashboard")
+    p.menu("Hiring")
+    p.press("Hide it for me")
+    assert !p.shows("Hiring") && !p.shows("Tasks")
+}
+
+test "a star that is pressed twice before the server has answered keeps nothing twice" {
+    let p = with_side("/people")
+    p.hits("f")
+    p.hits("f")
+    p.settles()
+    let made = [one.clone() for one in p.sent if one.contains("\"kind\":\"entry\"") && one.contains("\"make\":true")]
+    assert made.len() == 1 && p.sent.any({ one => one.contains("\"kind\":\"entry\"") && one.contains("\"trash\":true") })
+}
+
+test "what is moved among everybody's is counted with those that are not shown here, which today's menu shows" {
+    // All deals are a place here, and stand in today's menu between the two.
+    let shared = "\"member\":null"
+    let entries = "[{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",$shared},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"kind\",\"kind\":\"deal\",$shared},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$shared}]"
+    let p = with_side("/people", 1_440, entries, "\"see\",\"make\",\"change\",\"trash\",\"do\"")
+    p.drops("Won lately", "{\"zone\":\"all\",\"before\":\"$SHARED\"}")
+    let sent = last_sent(p)
+    assert sent.contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"place\":0}") && sent.contains("\"id\":\"$SHARED\",\"make\":false,\"set\":{\"place\":1}") && sent.contains("\"id\":\"$ALL_DEALS\",\"make\":false,\"set\":{\"place\":2}")
+}
+
+test "two tabs of which one is behind do not write over each other for ever" {
+    let p = with_side("/people", 1_440, "", "\"see\"", "[\"deal\"]")
+    let (key, others) = ("places $SIDE_ME", "[\"people\"]")
+    assert p.kept.lookup(key) == .Some("[\"deal\"]")
+    // The other tab has put them in another order, and this one has not asked the server since.
+    p.kept.insert(key, others)
+    p.happens(web.Happened { what: "kept", key, text: others })
+    assert p.kept.lookup(key) == .Some(others) && in_order(p, ["Deals", "Today"])
 }
