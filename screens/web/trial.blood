@@ -6,6 +6,9 @@ pub struct Trial {
     pub app: App = App {},
     /// What a list of each kind holds.
     has: Map<str, str> = Map.new(),
+    /// What the operations answer that only look.
+    pub answers: Map<str, str> = Map.new(),
+    pub copied: str = "",
     fetches: Vec<(str, str)> = [],
     /// Every call that was sent, the last one last.
     pub sent: Vec<str> = [],
@@ -20,12 +23,18 @@ pub struct Trial {
 @derive(std.Json)
 struct ToDo { then: Vec<Errand> }
 
+/// What a server has besides rows: its kinds, who asks, and what other operations answer, by their names.
+pub struct Tried { pub kinds: str = "[]", pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}", pub says: Vec<(str, str)> = [], pub begins: Begins = Begins {} }
+
 /// Opens a page at an address. `has` is what the server has: `[("company", "[{...}]")]`.
-pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, begins: Begins = Begins {}) -> Trial {
-    let t = Trial { site }
+pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = Tried {}) -> Trial {
+    let t = Trial { site, answers: Map.new() }
+    t.answers.insert("kinds", "{\"kinds\":${more.kinds},\"rests\":[\"kind\"]}")
+    t.answers.insert("me", more.me.clone())
+    for one in more.says { t.answers.insert(one.0.clone(), one.1.clone()) }
     t.app.v.strict = true
     for one in has { t.has.insert(one.0.clone(), one.1.clone()) }
-    let first = t.app.begin(t.site, Begins { address: address.clone(), ..begins.clone() }, t.now)
+    let first = t.app.begin(t.site, Begins { address: address.clone(), ..more.begins.clone() }, t.now)
     t.takes(first)
     t.settles()
     t
@@ -40,6 +49,7 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
                 t.fetches.push((id.clone(), body.clone()))
                 t.sent.push(body.clone())
             },
+            .Copy { text } => t.copied = text.clone(),
             .Keep { name, value } => t.kept.insert(name.clone(), value.clone()),
             .Go { push, .. } => { if push { t.pushed += 1 } },
             _ => (),
@@ -107,7 +117,7 @@ pub fn Trial.settles(mut t: Trial) {
                 t.happens(Happened { what: "came", text: id.clone(), status: 409 }, no)
                 continue
             }
-            let answers = [if one.name == "find" { "{\"rows\":${t.has.lookup(one.input.kind) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
+            let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(one.input.kind) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
             t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[],\"later\":[]}")
         }
     }
@@ -153,7 +163,7 @@ priv fn Trial.the(t: Trial, how: str, name: str) -> u32 needs { std.test.Asserts
     for i in 0..t.app.drawn.nodes.len() {
         let node = i.to_u32()
         let hears = t.app.drawn.attr(node, "on") ?? ""
-        if !hears.contains(how) && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_)) { continue }
+        if !hears.contains(how) && !(how == "keys" && hears.contains("writing:")) && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_)) { continue }
         let called = t.called(node)
         if called == name { return node }
         there.push(called)
@@ -178,6 +188,24 @@ pub fn Trial.leaves(mut t: Trial, name: str, text: str) needs { std.test.Asserts
 pub fn Trial.keys(mut t: Trial, name: str, key: str, text: str = "") needs { std.test.Asserts } {
     let node = t.the("keys", name)
     t.tells("keys", node, text, key)
+}
+/// What stands in a field.
+pub fn Trial.holds(t: Trial, name: str) -> str {
+    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" } }
+    "there is no $name"
+}
+/// A key that is hit while somebody writes in a field. The first around it that listens hears it, if the field leaves it to others.
+pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
+    let at = NONE
+    for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(i.to_u32()) == name { at = i.to_u32() } }
+    while at != NONE {
+        let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.app.drawn.nodes[at].tag is "input" | "textarea")
+        for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys") {
+            t.tells("keys", at, "", key)
+            return
+        } }
+        at = t.app.drawn.nodes[at].parent
+    }
 }
 /// A key that is hit wherever the keyboard is, for whatever on the page hears it.
 pub fn Trial.hits(mut t: Trial, key: str) {

@@ -39,13 +39,19 @@ pub struct Wire { pub begun: bool = false, pub up: bool = false, pub asked: bool
 
 /// What somebody is told in passing.
 @derive(std.Json)
-pub struct Notice { pub id: u64, pub text: str, pub bad: bool = false, pub undo: bool = false, pub until: i64 = 0 }
+pub struct Notice {
+    pub id: u64, pub text: str, pub bad: bool = false, pub until: i64 = 0,
+    /// The call that it speaks of, when that can be taken back.
+    pub undo: str = "",
+}
 
-@derive(Copy, Eq)
-pub enum Telling { Said, Done, Wrong }
-
+/// What became of a call that wrote something: why it was refused, or nothing.
 @derive(std.Json)
-pub enum Past { Call(str), Kept { slot: u64, value: str } }
+pub struct End { pub call: str, pub refusal: str }
+
+/// A value that was not taken, and why. It stands beside what the field holds until somebody has said what is to become of it.
+@derive(std.Json)
+pub struct Wrong { pub id: str, pub field: str, pub shown: str, pub sentence: str, pub moved: bool }
 
 /// What new ids are made of. The browser gives the first two numbers.
 @derive(Copy, std.Json)
@@ -58,7 +64,12 @@ pub struct Data {
     pub pending: Vec<Pending> = [],
     pub line: Wire = Wire {},
     pub notices: Vec<Notice> = [],
-    pub past: Vec<Past> = [],
+    /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
+    pub past: Vec<str> = [],
+    @std.Json(omit_empty) pub ends: Vec<End> = [],
+    pub wrong: Vec<Wrong> = [],
+    /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
+    @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     pub turn: u64 = 0, pub now: i64 = 0, pub ahead: i64 = 0,
     /// When something was refused, so that what showed it goes back.
     pub refused: u64 = 0,
@@ -80,19 +91,26 @@ const AWAY: str = "Scope cannot be reached. Try again."
 
 /// Asks for rows, and puts them there when they come. They stand until others do, also when the question has become another one.
 pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find) {
-    ask.fields = .Some(Row.names<T>())
+    // A `Record` has the fields that the page itself names.
+    if !Row.names<T>().is_empty() { ask.fields = .Some(Row.names<T>()) }
     let text = "{\"do\":\"find\",\"with\":${std.json.encode(ask)}}"
     if into.ask != text {
+        let about = things(ask.fits)
+        if into.about != about { into.rows = [] }
+        into.about = about
         into.ask = text.clone()
         into.version = 0
         into.waits = true
     }
-    let _ = d.known.update_or_insert(text.clone(), { => Known {} }, { mut _k => {} })
     let turn = d.turn
-    let _ = d.known.modify(text, { mut k => k.used = turn })
+    uses(mut d.known, text, turn)
     let .Some(k) = d.known.get_view(text) else { return }
     into.sorry = k.sorry.clone()
-    if k.version == 0 { return }
+    if k.version == 0 {
+        // Nothing stands there that does not answer this.
+        if !k.sorry.is_empty() { into.rows = [] }
+        return
+    }
     let since = into.turn
     if k.version != into.version || d.refused > since {
         let found = std.json.decode<Rows<T>>(k.text) catch { bad => {
@@ -113,6 +131,41 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
 }
 @derive(std.Json)
 struct Rows<T> { rows: Vec<T> }
+
+/// The records that a question is about, by the ids in it. Another order or another word is still about the same.
+fn things(asked: Option<scope.Where>) -> str {
+    let out: str = ""
+    let .Some(w) = asked else { return out }
+    if w.equals is .Some(value) {
+        let text = std.json.encode(value)
+        if (try scope.Id.parse(text.replace("\"", ""))).is_ok() { out.push(text) }
+    }
+    for one in [w.all.clone(), w.any.clone(), w.none.clone()] { for inner in one ?? [] { out.push(things(.Some(inner.clone()))) } }
+    out
+}
+
+/// Has a question stay open for as long as somebody asks it.
+fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
+    if !known.contains(ask) { known.insert(ask.clone(), Known {}) }
+    let _ = known.modify(ask, { mut k => k.used = turn })
+}
+fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
+
+/// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
+pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) { looked(mut d.known, step(name, input), d.turn) }
+fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool, Option<T>) {
+    uses(mut known, ask, turn)
+    let .Some(k) = known.get_view(ask) else { return (true, .None) }
+    (k.old || k.flies, if k.version == 0 { .None } else { (try std.json.decode<T>(k.text)).ok() })
+}
+/// Another number when there is another answer, for what is worked out from it. 0 is none.
+fn answered(known: Map<str, Known>, ask: str) -> u64 { if known.get_view(ask) is .Some(k) { k.version } else { 0 } }
+
+pub fn Data.kind(d: Data, name: str) -> Option<view scope.Kind> { kind_of(d.kinds, name) }
+fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
+    for i in 0..kinds.len() { if kinds[i].name == name { return kinds.get_view(i) } }
+    .None
+}
 
 /// The rows whose field leads to this record.
 pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
@@ -156,6 +209,15 @@ pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w
 }
 
+/// One value of one record, from wherever it is shown. What was wrong with the one before is forgotten.
+pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, shown: str, from: str) {
+    d.wrong.retain({ one => one.id != id || one.field != field })
+    if value == from { return }
+    let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
+    let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: .Some(std.json.decode<std.json.Value>(from) ?? .Null) }
+    d.change([write(kind, at, [put], false)], Words { key: "" })
+}
+
 /// All of it or none. What it says stands there for a while with a way back, once it is done.
 pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     let call = "${d.fresh()}"
@@ -174,11 +236,10 @@ struct Changes_ { changes: Vec<scope.Change> }
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
 pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
-/// `how` is whether it is about something that went wrong, or can be taken back.
-pub fn Data.tell(mut d: Data, english: str, how: Telling = .Said) {
-    let (bad, undo) = (how == .Wrong, how == .Done)
+/// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), bad, undo, until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), bad, undo: undo.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -264,7 +325,7 @@ pub enum Errand {
     Go { to: str, push: bool },
     Focus { node: u32 }, Scroll { node: u32, top: f64 },
     Keep { name: str, value: str },
-    Language { is: str },
+    Language { is: str }, Copy { text: str },
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
@@ -353,7 +414,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let _ = d.flights.try_remove(at)
     let refusal = if whole { "" } else { (std.json.decode<Sentence>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Sentence { sentence: AWAY } }).sentence }
     if f.asks.is_empty() {
-        d.written(f, refusal)
+        d.written(f, refusal, status == 409)
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -364,7 +425,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     for i in 0..f.asks.len() {
         d.versions += 1
         let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
-        let rests = (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests
+        // Who somebody is says nothing of what it rests on, and is asked for by every page.
+        let rests: Vec<str> = if f.asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
         let _ = d.known.modify(f.asks[i], { mut k =>
             k.flies = false
             k.sorry = refusal.clone()
@@ -393,18 +455,26 @@ priv fn read_answers(body: [u8], mut out: Vec<str>) -> bool {
     } catch { std.json.Bad { .. } => false }
 }
 
-priv fn Data.written(mut d: Data, f: Flight, refusal: str) {
+priv fn Data.written(mut d: Data, f: Flight, refusal: str, moved: bool) {
     let turn = d.turn
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
-        if !f.back { d.past.push(.Call(f.id.clone())) }
+        if !f.back { d.past.push(f.id.clone()) }
         let says = std.json.decode<str>(f.says) ?? ""
-        if !says.is_empty() { d.tell(says, if f.back { .Said } else { .Done }) }
+        if !says.is_empty() { d.tell(says, false, if f.back { "" } else { f.id }) }
     } else {
+        for p in d.pending { if p.call == f.id && !p.make && !p.trash {
+            let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
+            while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(one) {
+                let field = one.key_str() catch { std.json.Bad { .. } => continue }
+                d.wrong.push(Wrong { id: p.id.clone(), field, shown: std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }), sentence: refusal.clone(), moved })
+            }
+        } }
         d.pending.retain({ p => p.call != f.id })
         d.refused = turn
-        d.tell(refusal, .Wrong)
+        d.tell(refusal, true)
     }
+    d.ends.push(End { call: f.id.clone(), refusal: refusal.clone() })
     // Whoever does something sees at once what came of it.
     d.known.for_each_mut({ _ask, mut k =>
         k.old = true
@@ -412,8 +482,11 @@ priv fn Data.written(mut d: Data, f: Flight, refusal: str) {
     })
 }
 
-/// Takes back what was done last with the server.
+/// Takes back what one call saved, once.
 pub fn Data.takes_back(mut d: Data, call: str) {
+    if !d.past.contains(call) { return }
+    d.past.retain({ one => one != call })
+    d.notices.retain({ one => one.undo != call })
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }

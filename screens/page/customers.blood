@@ -41,17 +41,17 @@ impl web.Page<CustomersAt, CustomersSaid> for Customers {
     fn view(s: Self, at: CustomersAt, mut v: web.View) {
         part.beside(mut v) { v =>
             part.pane(mut v, t"Customers", s.shown.rows.len(), at.words, web.say(CustomersSaid.Filter(web.TYPED))) { v =>
-                if s.companies.waits { part.empty(mut v, if s.companies.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.companies.sorry.clone() } }) }
-                part.table(mut v, s.list(at), { i => "${s.companies.rows[s.shown.rows[i]].id}" }, { i => does(s.companies.rows[s.shown.rows[i]]) }) { v, i, key => cell(mut v, s.companies.rows[s.shown.rows[i]], key) }
+                part.table(mut v, s.list(at), { i => "${s.company(i).id}" }, { i => does(s.company(i)) }) { v, i, key => cell(mut v, s.company(i), key) }
             }
             if s.companies.at(at.open) is .Some(c) { opened(mut v, s, at, c) }
         }
     }
 }
 
+fn Customers.company(s: Customers, i: u64) -> view Company { s.companies.row(s.shown.rows[i]) }
 fn Customers.list(s: Customers, at: CustomersAt) -> part.Table {
     part.Table {
-        name: "customers", label: t"Customers", count: s.shown.rows.len(), chosen: s.shown.place_of(s.companies, at.open), sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
+        name: "customers", label: t"Customers", count: s.shown.rows.len(), state: s.companies.state(), nothing: t"Nothing here fits.", chosen: s.shown.place_of(s.companies, at.open), sort: at.sort.clone(), sorts: web.go(web.to("customers", CustomersAt { sort: web.TYPED, ..at.clone() })),
         leads: web.to("customers", CustomersAt { open: web.TYPED, ..at.clone() }), menu: true,
         columns: [
             part.Column { key: "name", words: t"Name", px: 240, leads: true }, part.Column { key: "customer", words: t"Relation", px: 150 }, part.Column { key: "owner", words: t"Owner", px: 170 },
@@ -79,9 +79,9 @@ fn relation(mut v: web.View, is: Option<str>) {
 
 fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
     let shuts = web.to("customers", CustomersAt { open: "", ..at.clone() })
-    part.panel(mut v, c.name ?? "", shuts) { v =>
+    part.panel(mut v, "${c.id}", c.name ?? "", shuts) { v =>
         part.bar(mut v) { v =>
-            part.renamed(mut v, t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
+            part.renamed(mut v, "${c.id}", t"Name of the company", c.name ?? "", web.say(CustomersSaid.Rename { id: c.id, name: web.TYPED }))
             part.menu(mut v, t"More", does(c))
             part.button(mut v, t"Close", web.go(shuts), icon: .Cross, bare: true)
         }
@@ -91,15 +91,15 @@ fn opened(mut v: web.View, s: Customers, at: CustomersAt, c: Company) {
             if c.city is .Some(city) { v.el("span", web.PLAIN, []) { v => v.text(city) } }
         }
         composer(mut v, c)
-        for one in s.notes.rows { note(mut v, one) }
-        if s.notes.rows.is_empty() && !s.notes.waits { part.empty(mut v, t"Nothing has been written here yet.") }
+        part.each(mut v, s.notes, t"Nothing has been written here yet.") { v, one => note(mut v, one) }
     }
 }
 
 fn composer(mut v: web.View, c: Company) {
     v.el("section", part.CARD, [.Key("write ${c.id}"), .Label(t"Write a note")]) { v =>
-        let (draft, day) = (v.kept("note ${c.id}", ""), v.own("day", ""))
-        let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.say(CustomersSaid.Write { about: c.id, text: draft.now.trim(), day: day.now.clone() }).and(draft.set("")).and(day.set("")) }
+        let draft = v.kept("note ${c.id}", "")
+        let day = v.along("day ${c.id}", draft, "")
+        let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", web.sends_along(day, "", web.say(CustomersSaid.Write { about: c.id, text: draft.now.trim(), day: day.now.clone() }))) }
         part.text(mut v, t"Write a note", draft, sends)
         part.bar(mut v) { v =>
             part.date(mut v, t"When", .Some(web.day(day.now) ?? v.tongue.today()), day.set(web.TYPED))

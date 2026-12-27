@@ -8,15 +8,20 @@ pub fn to<A: std.Json>(page: str, at: A) -> str { address_of(page, std.json.enco
 fn text_of(c: std.json.Cursor) -> str { (try c.as_str()).ok() ?? "" }
 
 fn address_of(page: str, at: str, usual: str) -> str {
-    let (out, query): (str, str) = ("/$page", "")
+    let first = page.clone()
+    let (out, query): (str, str) = ("", "")
     let (c, u) = (std.json.Cursor.new(std.bytes.of_str(at).view_of()), std.json.Cursor.new(std.bytes.of_str(usual).view_of()))
     while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
         let name = f.key_str() catch { std.json.Bad { .. } => continue }
         let value = text_of(f.value)
+        if name == "kind" && page == "*" {
+            first = value
+            continue
+        }
         if value.is_empty() || value == text_of(u.field(name) catch { std.json.Bad { .. } => f.value }) { continue }
         if name == "open" { out.push("/${encoded(value)}") } else { query.push("${if query.is_empty() { "?" } else { "&" }}$name=${encoded(value)}") }
     }
-    "$out$query"
+    "/$first$out$query"
 }
 
 /// The page that an address leads to, and the rest of it as JSON.
@@ -31,6 +36,8 @@ fn read_address(address: str) -> (str, str) {
         out.push("\"open\":${std.json.encode(open)}")
     }
     let at: u64 = 0
-    while (try std.url.next_param(query, mut at)).ok() is .Some(one) { if one.key != "open" { out.push("${std.json.encode(one.key)}:${std.json.encode(one.value)}") } }
+    while (try std.url.next_param(query, mut at)).ok() is .Some(one) { if !(one.key is "open" | "kind") { out.push("${std.json.encode(one.key)}:${std.json.encode(one.value)}") } }
+    // The page that is there for every kind is told which.
+    if !parts.is_empty() { out.push("\"kind\":${std.json.encode(parts[0])}") }
     (if parts.is_empty() { "" } else { parts[0].clone() }, "{${std.text.join(out, ",")}}")
 }

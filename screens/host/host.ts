@@ -4,7 +4,7 @@ import { href } from './link.ts'
 
 type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string }
+  | { do: 'Focus'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number }
 interface Program {
@@ -18,7 +18,7 @@ const here = () => location.pathname.slice(mount.length) + location.search
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
-let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: Node | undefined
+let program: Program, app = 0n, line: WebSocket | undefined, clock: ReturnType<typeof setTimeout> | undefined, composing: { node: Node; was: string; now?: string } | undefined
 
 // ── Between the two ──
 
@@ -59,6 +59,12 @@ const put = (node: Node, parent: Node, before: Node | null) => {
   parent.insertBefore(node, before)
   active?.focus({ preventScroll: true })
 }
+/** What comes to stand before what somebody writes, such as a note that was refused, leaves that as it is, and the caret where it was in it. */
+const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now: string) => {
+  const { value, selectionStart } = node, before = now.endsWith(was) ? now.slice(0, now.length - was.length) + (!was && now && value ? '\n\n' : '') : undefined
+  node.value = before === undefined ? now : before + value
+  if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
+}
 const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'on') {
     const all = new Map<string, string[]>()
@@ -67,16 +73,16 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
   }
   // What stands in a field is left alone while somebody writes in it, unless the page has made it something else.
   if (name === 'value' && (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
-    if (node.value === (value ?? '') || node === composing) return
-    const at = document.activeElement === node ? node.selectionStart : null
-    node.value = value ?? ''
-    if (at !== null) node.setSelectionRange(at, at)
+    if (node === composing?.node) composing.now = value ?? ''
+    else if (node.value !== (value ?? '')) becomes(node, node.value, value ?? '')
     return
   }
   if (name === 'href' && value !== undefined) value = href(mount, value)
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
-const does = (text: string) => {
+let changing = false
+const does = (text: string) => { changing = true; try { changes(text) } finally { changing = false } }
+const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = []
   if (css) sheet.append(css)
@@ -96,7 +102,7 @@ const does = (text: string) => {
     else { away(nodes.get(dom)!); i += 2 }
   }
   for (const one of opened) if (one.isConnected) shows(one)
-  for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement) one.select() }
+  for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   for (const one of then) errand(one)
   clearTimeout(clock)
   if (wake >= 0) clock = setTimeout(() => tell({ what: 'tick' }), Math.min(wake, 2_000_000_000))
@@ -140,6 +146,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Focus') (nodes.get(one.node) as HTMLElement | undefined)?.focus()
   else if (one.do === 'Scroll') (nodes.get(one.node) as HTMLElement).scrollTop = one.top
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
+  else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
   else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))) }
 }
 
@@ -154,14 +161,17 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
-  const node = near(event.target, what, key)
+  // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
+  if (changing) return false
+  // A key that is hit while nothing has the keyboard is for the page as a whole.
+  const node = near(event.target === document.body ? root.firstElementChild : event.target, what, key)
   if (node && (what === 'press' || what === 'menu' || what === 'enter')) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
     if (row && node.contains(row) && row !== node) more = { text: (what === 'enter' ? row.dataset.at : row.dataset.key)! }
     else if (node.dataset.list !== undefined) return false
   }
-  if (node) tell({ what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
+  if (node) tell({ what: what === 'writing' ? 'keys' : what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
   return !!node
 }
 /** What stands in a field, or which row it is. */
@@ -174,8 +184,13 @@ root.addEventListener('click', (event) => {
   if (link && (event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/'))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
-root.addEventListener('compositionstart', (event) => { composing = event.target as Node })
-root.addEventListener('compositionend', (event) => { composing = undefined; hears_it(event, 'type', { text: typed(event) }) })
+root.addEventListener('compositionstart', (event) => { composing = { node: event.target as Node, was: typed(event) } })
+root.addEventListener('compositionend', (event) => {
+  const { was = '', now } = composing ?? {}
+  composing = undefined
+  if (now?.endsWith(was)) becomes(event.target as HTMLInputElement, was, now)
+  hears_it(event, 'type', { text: typed(event) })
+})
 root.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) hears_it(event, 'type', { text: typed(event) }) })
 // A press gives the keyboard to what is pressed, and then does something. What it does comes first, so that nothing is drawn between the press and that.
 root.addEventListener('focusin', (event) => { if (down) addEventListener('pointerup', () => setTimeout(() => { if ((event.target as Node).isConnected) hears_it(event, 'enter') }, 60), { once: true }); else hears_it(event, 'enter') })
@@ -200,14 +215,19 @@ root.addEventListener('touchstart', (event) => {
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
 root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
-root.addEventListener('keydown', (event) => {
+const in_field = (event: Event) => (event.target as Element).matches('input,textarea,select')
+document.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
+document.addEventListener('keydown', (event) => {
   if (event.isComposing) return
   const key = `${event.ctrlKey || event.metaKey ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && event.key.length > 1 ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`
   // Escape closes what lies on top first, which the browser does, and Enter on a button in a row is the button's.
   if (key === 'Escape' && document.querySelector(':popover-open')) return
-  if (near(event.target, 'keys', key)?.dataset.list !== undefined && (event.target as Element).matches('input,textarea,select')) return
   if ((key === 'Enter' || key === 'Space') && (event.target as Element).matches('button,a[href]') && near(event.target, 'keys', key) !== event.target) return
-  if (hears_it(event, 'keys', { text: typed(event) }, key)) event.preventDefault()
+  if (hears_it(event, 'keys', { text: typed(event) }, key)) { event.preventDefault(); return }
+  // Taking back a letter, going along the words and the like is the field's own, unless it is the field itself that asks to hear of it.
+  if ((!in_field(event) || near(event.target, 'writing', key) === event.target) && hears_it(event, 'writing', { text: typed(event) }, key)) { event.preventDefault(); return }
+  // A letter on something that can be written in begins it, and so does what is pasted there.
+  if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !in_field(event) && hears_it(event, 'writing', { text: event.key }, 'Letter')) event.preventDefault()
 })
 let scrolls = new Set<HTMLElement>()
 const measured = (node: HTMLElement) => tell({ what: 'scroll', node: numbers.get(node)!, top: node.scrollTop, high: node.clientHeight })
@@ -217,7 +237,8 @@ root.addEventListener('scroll', (event) => {
   scrolls.add(node); requestAnimationFrame(() => { scrolls.delete(node); if (node.isConnected) measured(node) })
 }, { capture: true, passive: true })
 addEventListener('resize', () => { for (const node of nodes.values()) if (hears.get(node)?.has('scroll')) measured(node as HTMLElement) })
-addEventListener('popstate', () => tell({ what: 'back', text: here() }))
+// Whoever goes back leaves the field first, and what stands in it is saved where it was written.
+addEventListener('popstate', () => { if (document.activeElement?.matches('input,textarea')) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 document.addEventListener('visibilitychange', () => tell({ what: document.visibilityState === 'hidden' ? 'hidden' : 'seen' }))
 
 // ── Beginning, and beginning again with a new version ──

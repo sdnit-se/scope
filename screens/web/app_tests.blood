@@ -24,7 +24,7 @@ impl Page<At, Said_> for Shops {
     }
     fn view(s: Self, at: At, mut v: View) {
         v.leaf("input", PLAIN, [.Label(t"Filter"), .Value(at.words.clone()), .Type(say(Said_.Words(TYPED)))])
-        if s.shops.waits { v.el("p", PLAIN, []) { v => v.say(t"Waits") } }
+        if s.shops.state() is .Waits { v.el("p", PLAIN, []) { v => v.say(t"Waits") } }
         for one in s.shops.rows { v.el("li", PLAIN, [.Key("${one.id}")]) { v =>
             v.el("a", PLAIN, [.To(to("shops", At { open: "${one.id}", ..at.clone() }))]) { v => v.text(one.name) }
             v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
@@ -123,4 +123,63 @@ test "one step takes back what was done last" {
 test "a link is sent by its id and shown by its name" {
     let p = put_link("owner", Link { id: scope.Id.parse(A)?, name: .Some("Kim") })
     assert std.json.encode(p.value) == "\"$A\"" && p.shown.contains("\"name\":\"Kim\"")
+}
+
+@derive(std.Json)
+struct AnyAt { kind: str = "", open: str = "", sort: str = "name" }
+@derive(std.Json)
+struct AnyList { all: Asked<Record> = Asked.none() }
+@derive(std.Json)
+struct Words_ { words: str }
+@derive(std.Json)
+struct Hits_ { hits: Vec<str> }
+
+impl Page<AnyAt, str> for AnyList {
+    fn asks(mut s: Self, at: AnyAt, mut d: Data) { d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["name", "city"]) }) }
+    fn on(mut _s: Self, mut _at: AnyAt, _what: str, mut _d: Data) {}
+    fn view(s: Self, at: AnyAt, mut v: View) {
+        for one in s.all.rows { v.el("li", PLAIN, [.Key(one.id.clone())]) { v =>
+            let (now, key) = (one.field("city"), "${one.id} city")
+            v.text("${one.field("name")} in $now")
+            if v.open == key { v.leaf("input", PLAIN, [.Called("City of ${one.id}"), .Value(v.open_text.clone()), .Leave(writes(at.kind, one.id, "city", now).and(shuts()))]) } else { v.leaf("button", PLAIN, [.Called("Change ${one.id}"), .Press(opens(key, "first"))]) }
+            if v.why(one.id, "city") is .Some(w) { v.text("not ${w.shown}: ${w.sentence}") }
+        } }
+        v.el("div", PLAIN, []) { v =>
+            let (waits, found) = v.looks<Words_, Hits_>("search", Words_ { words: at.sort.clone() })
+            v.text("${if waits { "looks" } else { "found" }} ${if found is .Some(h) { std.text.join(h.hits, " ") } else { "" }}")
+        }
+        if v.kind("company") is .Some(kind) { v.text("knows ${kind.words}") }
+        v.leaf("a", PLAIN, [.Called("Another order"), .To(to("*", AnyAt { sort: "city", ..at.clone() }))])
+    }
+}
+fn anything() -> Trial {
+    let site = Site { pages: [page<Shops, At, Said_>("shops"), page<AnyList, AnyAt, str>("*")], around }
+    trial(site, "/company", [("company", two_shops())], kinds: "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]", says: [("search", "{\"hits\":[\"one\",\"two\"]}")])
+}
+
+test "one page is there for every kind, and what a part asks for itself comes to it" {
+    let p = anything()
+    assert p.shows("\"Alpha\" in \"Umeå\"") && p.shows("null") && p.shows("found one two") && p.shows("knows Companies")
+    // All of it went as one question, with what the part asks.
+    assert p.sent.len() == 1 && p.sent[0].contains("\"do\":\"kinds\"") && p.sent[0].contains("\"do\":\"me\"") && p.sent[0].contains("\"do\":\"find\"") && p.sent[0].contains("search")
+    p.press("Another order")
+    assert p.address() == "/company?sort=city" && p.shows("looks one two")
+    p.settles()
+    assert p.shows("found one two")
+}
+
+test "a value is written from where it stands, shows at once, and what was not taken stays beside it" {
+    let p = anything()
+    p.press("Change $A")
+    // One thing is open at a time.
+    p.press("Change $B")
+    assert p.sent.len() == 1
+    p.leaves("City of $B", "Luleå")
+    assert p.shows("\"Beta\" in \"Luleå\"") && p.sent[p.sent.len() - 1].contains("\"set\":{\"city\":\"Luleå\"},\"from\":{\"city\":null}")
+    p.refuses("Somebody was first.")
+    p.settles()
+    assert p.shows("\"Beta\" in null") && p.shows("not \"Luleå\": Somebody was first.")
+    p.press("Change $B")
+    p.leaves("City of $B", "Kiruna")
+    assert p.shows("\"Beta\" in \"Kiruna\"") && !p.shows("not \"Luleå\"")
 }

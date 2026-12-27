@@ -31,9 +31,9 @@ pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web
     }
 }
 
-/// What is open. Escape closes it.
+/// What is open: the record with this id, called this. It is another panel for another record, so nothing that is typed or unfolded in one is there in the next. Escape closes it.
 @inline
-pub fn panel(mut v: web.View, name: str, shuts: str, body: (mut web.View) -> ()) { v.el("aside", PANEL, [.Called(name.clone()), .Keys("Escape", web.go(shuts))], body) }
+pub fn panel(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) { v.el("aside", PANEL, [.Key(id.clone()), .Called(name.clone()), .Keys("Escape", web.go(shuts))], body) }
 @inline
 pub fn bar(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BAR, [], body) }
 @inline
@@ -47,6 +47,20 @@ pub fn fact(mut v: web.View, label: web.Words, value: str) {
     }
 }
 const FACT: web.Look = web.look("fact", [.Stack(.Hair), .Keep])
+/// The rows of an answer, each drawn by `row`. While there are none it says so, or why, or `nothing` when there really is nothing.
+@inline
+pub fn each<T>(mut v: web.View, a: web.Asked<T>, nothing: web.Words, row: (mut web.View, T) -> ()) {
+    stands(mut v, a.state(), a.len(), nothing)
+    for i in 0..a.len() { row(mut v, a.row(i)) }
+}
+/// What stands where rows would be, when there are none.
+pub fn stands(mut v: web.View, state: web.State, count: u64, nothing: web.Words) {
+    match state {
+        .Waits => empty(mut v, t"Fetching ..."),
+        .Sorry(why) => empty(mut v, web.Words { key: why.clone() }),
+        .Here => { if count == 0 { empty(mut v, nothing) } },
+    }
+}
 pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("status")]) { v => v.say(words) } }
 
 const SITE: web.Look = web.look("site", [.Row(.None), .Across(.Stretch), .Holds, .Narrow([.Stack(.None)])])
