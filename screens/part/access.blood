@@ -1,0 +1,103 @@
+/// Who works here and what they may do, as things that are done: a role that is given, somebody who is asked in or leaves, a right that a role gets. The server says no to whatever would let
+/// somebody in further than whoever does it, and to an agent.
+namespace part
+
+@derive(std.Json)
+pub enum Access {
+    /// In place of what they had, by the ids of that. When somebody else was faster the server says so.
+    Give { member: str, role: str, instead: Vec<str> },
+    /// One letter goes to each address, which stand on a line each or with commas between them.
+    Invite { emails: str, role: str }, Again { invitation: str }, Withdraw { invitation: str },
+    Leave { member: str, to: std.json.Value }, Return { member: str },
+    Role { name: str }, Rights { role: str, to: Vec<Right> },
+}
+/// What a role may do with a kind of record, or `do` for an operation. `id` is its line, when it has one.
+@derive(std.Json)
+pub struct Right { pub id: str = "", pub kind: str, pub may: std.json.Value, pub was: Vec<str> = [], pub opens: std.json.Value = .Null }
+
+pub fn does_access(said: Access, mut d: web.Data) {
+    match said {
+        .Give { member, role, instead } => {
+            let writes = [web.trash("holds", id).only_if("trashed_at", .Null) for id in ids_of(instead)]
+            let who = scope.Id.parse(member) catch { std.Malformed { .. } => return }
+            if !role.is_empty() { writes.push(web.make("holds", d.fresh(), [web.put("member", who), web.put("role", role)])) }
+            d.change(writes, if role.is_empty() { t"The role is taken away." } else { t"The role is given." })
+        },
+        .Invite { emails, role } => {
+            let writes = [web.make("invitation", d.fresh(), [web.put("email", one), web.put("role", role)]) for one in addresses(emails)]
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"The invitation is on its way." } else { t"$n invitations are on their way." }) }
+        },
+        // The server writes a new letter, and it lasts for another thirty days.
+        .Again(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("invitation", it, [web.put<Option<str>>("ends_at", .None)])], t"The invitation is on its way again.") } },
+        .Withdraw(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("invitation", it)], t"The invitation is withdrawn.") } },
+        .Leave { member, to } => {
+            let (who, next) = (scope.Id.parse(member) catch { std.Malformed { .. } => return }, (try std.json.decode<scope.Id>(std.json.encode(to))).ok() ?? return)
+            d.does("member.leave", scope.colleagues.Leave { member: who, to: next }, t"They have left, and their work is handed over.")
+        },
+        .Return(member) => { if (try scope.Id.parse(member)).ok() is .Some(it) { d.change([web.set("member", it, [web.put<Option<str>>("left_at", .None)])], t"They can sign in again.") } },
+        .Role(name) => d.change([web.make("role", d.fresh(), [web.put("name", "c_${slug(name)}"), web.put("words", name.trim())])], t"${name.trim()} is there now."),
+        .Rights { role, to } => {
+            let writes: Vec<web.Write> = []
+            for one in to {
+                let (now, puts): (Vec<str>, Vec<web.Put>) = ((try std.json.decode<Vec<str>>(std.json.encode(one.may))).ok() ?? [], [])
+                // Nobody changes what they cannot see, so seeing comes and goes with the rest.
+                if !now.is_empty() && !now.contains("see") && now.any({ it => it != "do" }) { if one.was.contains("see") { now.retain({ it => it == "do" }) } else { now.push("see") } }
+                puts.push(web.put("may", now))
+                if !(one.opens is .Null) { puts.push(web.put_shown("opens", one.opens, one.opens)) }
+                if (try scope.Id.parse(one.id)).ok() is .Some(id) { writes.push(web.set("rights", id, puts)) } else { puts.push(web.put("role", role)); puts.push(web.put("kind", one.kind)); writes.push(web.make("rights", d.fresh(), puts)) }
+            }
+            d.change(writes, t"The role is changed.")
+        },
+    }
+}
+fn ids_of(all: Vec<str>) -> Vec<scope.Id> {
+    let out: Vec<scope.Id> = []
+    for one in all { if (try scope.Id.parse(one)).ok() is .Some(id) { out.push(id) } }
+    out
+}
+/// The addresses in what somebody has pasted, each once.
+pub fn addresses(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in text.replace(",", "\n").replace(";", "\n").replace(" ", "\n").replace("<", "\n").replace(">", "\n").split("\n") { let bare = one.trim().lower(); if bare.contains("@") && !out.contains(bare) { out.push(bare) } }
+    out
+}
+/// A permanent name for something of the company's own: small letters, digits and `_`.
+pub fn slug(name: str) -> str {
+    let out: str = ""
+    for c in name.trim().lower().replace("å", "a").replace("ä", "a").replace("ö", "o").replace("é", "e").chars() { if c >= 97 && c <= 122 || c >= 48 && c <= 57 { out.push(std.text.from_scalar(c)) } else if !out.is_empty() && !out.ends_with("_") { out.push("_") } }
+    std.text.trim_matches(out, "_")
+}
+
+// ── What a role comes to ──
+
+/// The few lines that somebody goes by who gives a role, each with whether it holds. They are read from what the server itself goes by.
+pub fn comes_to(role: scope.colleagues.RoleSums) -> Vec<(web.Words, bool)> {
+    [
+        (t"See customers and contacts", role_may(role, "company", "see") && role_may(role, "person", "see")), (t"See deals", role_may(role, "deal", "see")), (t"Work with openings and applications", role_may(role, "opening", "change") && role_may(role, "application", "change")),
+        (t"See what has been invoiced", role.kinds.any({ one => one.kind == "company" && !one.hidden.contains("invoiced_this_year") })), (t"Send mail to many customers", role.all || role.does.contains("mailing.customers")), (t"Give others access and change settings", role_may(role, "holds", "make")),
+    ]
+}
+fn role_may(role: scope.colleagues.RoleSums, kind: str, what: str) -> bool { role.kinds.any({ one => one.kind == kind && one.may.contains(what) }) }
+
+/// What roles are given by name, as somebody says it who decides who may do it, with the names of the operations.
+pub fn works() -> Vec<(web.Words, str)> {
+    [
+        (t"Connect their own Gmail", "gmail.connect gmail.check gmail.disconnect"), (t"Have the mail in their own inbox sorted", "sort.list sort.preview sort.decide sort.on sort.off sort.now sort.mail sort.undo sort.settle"), (t"Write mail, and keep mail on a customer", "mail.write mail.settle mail.log mail.search mail.open"),
+        (t"Answer from the shared addresses", "reply.write reply.settle"), (t"Take care of what comes in through the forms", "form.assign form.deal"), (t"Write mailings", "mailing.write mailing.move"), (t"Test and stop mailings", "mailing.test mailing.stop mailings.turn"),
+        (t"Send mail to many customers", "mailing.customers"), (t"Write down a yes or a no to mailings", "consent.record"), (t"Save mail designs and their pictures", "draft.save picture.add"), (t"Upload files and pictures", "file.done picture.drop"), (t"Change the views that everybody sees", "view"),
+        (t"Merge records that are the same", "merge"), (t"See everything that is kept about a person", "person.all"), (t"Erase a person for good", "person.erase"), (t"Read and erase what is confidential about candidates", "sealed.read sealed.erase case.confirm application.answers"),
+    ]
+}
+
+const SWITCH: web.Look = web.look("switch", [.Row(.None), .Holds, .Wide(.MonthSide), .High(.SignPlace), .Keep, .Round(.Full), .Back(.EdgeSeen), .Hand, .Catch, .Pad(.S1, .S1), .Is("on", [.Back(.Act), .Along(.End)]), .Is("off", [.Faded])])
+const KNOB: web.Look = web.look("knob", [.Square(.Sign), .Round(.Full), .Back(.White), .Lift])
+/// Something that is so or not, and becomes the other at a press.
+pub fn switch(mut v: web.View, words: web.Words, on: bool, act: web.Act, off: bool = false) {
+    v.el("button", SWITCH, [.Attr("type", "button"), .Role("switch"), .Label(words.clone()), .Aria("checked", "$on"), .IsIf("on", on), .IsIf("off", off), if off { .Aria("disabled", "true") } else { .None }, .Press(if off { web.nothing() } else { act.clone() })]) { v => v.leaf("span", KNOB, [.Aria("hidden", "true")]) }
+}
+fn switch_shown(mut v: web.View) {
+    switch(mut v, t"Upload files and pictures", true, web.nothing())
+    switch(mut v, t"Upload files and pictures", false, web.nothing())
+    switch(mut v, t"Upload files and pictures", true, web.nothing(), true)
+}

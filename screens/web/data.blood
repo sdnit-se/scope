@@ -164,6 +164,43 @@ fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool
     let .Some(k) = known.get_view(ask) else { return (true, .None) }
     (k.old || k.flies, if k.version == 0 { .None } else { (try std.json.decode<T>(k.text)).ok() })
 }
+/// What an operation that only looks has answered, as a page keeps it in its state: read once for each answer, standing while a newer one is on its way, and gone at once when the question is
+/// another. A figure that would be wrong meanwhile asks with `v.answer`.
+pub struct Learnt<T> {
+    pub now: Option<T>,
+    /// Why there is none, once that is known.
+    pub sorry: str,
+    priv ask: str, priv version: u64,
+}
+pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
+/// It is not kept with the state, since the answers themselves are.
+impl<T> std.Json for Learnt<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let _ = x
+        std.Json.to_json(false, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Learnt.none()
+    }
+    fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
+}
+const WOULD: str = "would "
+/// Asks what an operation would do, which does nothing.
+pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
+/// Asks an operation, and puts what it answers there when it comes.
+pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
+priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
+    if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
+    uses(mut d.known, ask, d.turn)
+    let .Some(k) = d.known.get_view(ask) else { return }
+    into.sorry = k.sorry.clone()
+    if k.version == 0 || k.version == into.version { return }
+    into.version = k.version
+    into.now = (try std.json.decode<T>(k.text)).ok()
+}
+
 /// Whether there is another answer than the one that a page has worked something out from, whose number is `seen`.
 pub fn Data.is_new<I: std.Json>(mut d: Data, name: str, input: I, mut seen: u64) -> bool {
     let ask = step(name, input)
@@ -224,6 +261,8 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
+/// Refused when this is not so any more.
+pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
 /// A new record shows at once in a list that is asked for by this too, though it stands in another record that is made with it.
 pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
@@ -270,10 +309,18 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
         changes.push(w.change.clone())
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
-    d.flights.push(Flight { id: call, steps, says: std.json.encode(says.key), turn: d.turn })
+    d.flights.push(Flight { id: call, steps, says: std.json.encode(says.kept()), turn: d.turn })
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+
+/// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
+pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+    // Whoever wants this one back is not given the one before it.
+    if for_good { d.past.push("") }
+    let id = "${d.fresh()}"
+    d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says.kept()), turn: d.turn, back: for_good })
+}
 
 /// This moment as the server writes one.
 pub fn Data.moment(d: Data) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: d.now * 1_000_000 }) }
