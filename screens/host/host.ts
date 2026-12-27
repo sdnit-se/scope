@@ -166,7 +166,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Keep') localStorage.setItem(kept + one.name, one.value)
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
-  else { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; void words(one.is).then((text) => tell({ what: 'words', key: one.is }, encoder.encode(text))).catch(() => tell({ what: 'away' })) }
+  else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 
 // ── Hands ──
