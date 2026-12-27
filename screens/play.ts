@@ -833,13 +833,39 @@ const places = async () => {
 }
 
 
+/** A time that is set on another day is the one that the clock shows then, wherever the browser stands. The server says which moment it became. */
+const clocks = async () => {
+  await Promise.all(['Europe/Stockholm', 'America/New_York'].map(async (zone) => {
+    const mine = await colleague(browser, { zone }), page = await mine.newPage()
+    page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const does = async (name: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+    const id = crypto.randomUUID()
+    await tells(page, `a time in ${zone}`, async () => {
+      await does('change', { changes: [{ kind: 'task', id, make: true, set: { title: `Clock ${zone}` } }] })
+      await page.goto(`${at}/task/${id}?view=all`)
+      const due = value(page, 'Due date'), year = new Date().getUTCFullYear() + 1
+      for (const [day, moment] of [[`${year}-04-08`, '07:00'], [`${year}-11-08`, '08:00'], [`${year}-01-18`, '08:00']]) {
+        await due.click(); await page.getByRole('textbox', { name: /^A day/ }).fill(day!); await page.keyboard.press('Enter')
+        await page.getByRole('textbox', { name: /^Time/ }).fill('09:00'); await page.getByRole('button', { name: 'Save', exact: true }).click()
+        await page.waitForTimeout(500)
+        const { rows } = await does('find', { kind: 'task', fields: ['due'], where: { field: 'id', is: id } })
+        is(`nine on ${day} is nine there (${rows[0].due}, seen from ${zone})`, rows[0].due?.startsWith(`${day}T${moment}`))
+        await due.click(); const shows = await page.getByRole('textbox', { name: /^Time/ }).inputValue(); await page.keyboard.press('Escape')
+        is(`and is shown as that (${shows}, seen from ${zone})`, shows === '09:00')
+      }
+    })
+    await does('change', { changes: [{ kind: 'task', id, trash: true }] })
+    await mine.close()
+  }))
+}
+
 const first = await colleague(browser)
 await crowd(first)
 await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ figures, today, twice, desk, lists, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, finger }), only = process.argv.slice(2)
+const named = Object.entries({ figures, today, twice, desk, lists, record, values, halves, rooms, narrow, rollout, areas, ids, fallen, interrupted, light, dark, places, clocks, finger }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))
