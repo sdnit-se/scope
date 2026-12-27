@@ -8,22 +8,23 @@ const bad: string[] = []
 // A part can have two colleagues looking at different pages. Keep their evidence together, also when a wait to open one of them fails.
 type Trial = { name: string; pages: Set<Page>; saving?: Promise<void> }
 const current = new AsyncLocalStorage<Trial>()
-const calls = new WeakMap<Page, string[]>()
+type Call = { asked: string; answer?: string }
+const calls = new WeakMap<Page, Call[]>()
 const seen = (page: Page) => {
   const part = current.getStore()!
   part.pages.add(page)
-  const last: string[] = []
+  const last: Call[] = []
   calls.set(page, last)
   page.on('close', () => part.pages.delete(page))
-  page.on('request', (r) => {
-    if (!r.url().endsWith('/do')) return
-    const asked = r.postData()?.slice(0, 230) ?? '/do'
-    last.push(asked)
+  page.on('request', (request) => {
+    if (!request.url().endsWith('/do')) return
+    const call: Call = { asked: request.postData()?.slice(0, 230) ?? '/do' }
+    last.push(call)
     if (last.length > 6) last.shift()
-    void r.response().then(async (reply) => {
-      const answer = reply ? `${reply.status()} ${(await reply.text()).slice(0, 180)}` : r.failure()?.errorText ?? 'cut off'
-      const index = last.indexOf(asked)
-      if (index >= 0) last[index] += ` → ${answer}`
+    void request.response().then(async (reply) => {
+      if (!reply) { call.answer = request.failure()?.errorText ?? 'cut off'; return }
+      call.answer = String(reply.status())
+      call.answer += ' ' + (await reply.text()).slice(0, 180)
     }).catch(() => {})
   })
   return page
@@ -35,8 +36,12 @@ const failed = (what: string, part = current.getStore()!) => {
   part.saving = Promise.all([...part.pages].map(async (page, i) => {
     const file = `play-${stamp}-${i + 1}.png`, address = page.url()
     const picture = await page.screenshot({ path: `${pictures}/${file}`, timeout: 5000 }).then(() => `.look/${file}`, (e) => e.message.split('\n')[0])
-    console.error(`${part.name} — ${what}\n${address}  ${picture}\n${calls.get(page)!.join('\n')}`)
-  })).then(() => {})
+    console.error(`${part.name} — ${what}\n${address}  ${picture}\n${calls.get(page)!.map((one) => `${one.asked} → ${one.answer ?? 'waiting'}`).join('\n')}`)
+  })).then(() => { part.saving = undefined })
+}
+const close = async (mine: ReturnType<Page['context']>) => {
+  await current.getStore()!.saving
+  await mine.close()
 }
 let good = 0
 const is = (what: string, holds: unknown) => { if (holds) good++; else failed(what) }
@@ -59,7 +64,11 @@ const opens = async (address: string, how: How = {}) => {
 }
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
-const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { failed(`${what} — ${(e as Error).message.split('\n').slice(0, 5).join(' ')} at ${page.url()}`) } finally { await current.getStore()!.saving } }
+const tells = async (page: Page, what: string, does: () => Promise<unknown>) => {
+  try { await does() }
+  catch (e) { failed(`${what} — ${(e as Error).message.split('\n').slice(0, 5).join(' ')} at ${page.url()}`) }
+  finally { await current.getStore()!.saving }
+}
 // Resize, scroll and popover events can be delivered in the next frame.
 const painted = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
 const gone = (page: Page, selector: string) => page.locator(selector).first().waitFor({ state: 'detached' })
@@ -113,7 +122,7 @@ const today = async () => {
     is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
     await page.keyboard.press('Escape')
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 const twice = async () => {
@@ -150,7 +159,7 @@ const twice = async () => {
       await page.getByText('Only trying it.', { exact: true }).first().waitFor()
       is('only the first task was finished', tried.length === 1 && tried[0] === id && await page.evaluate(() => location.href) === next)
     })
-    await page.context().close()
+    await close(page.context())
   }
 }
 
@@ -227,7 +236,7 @@ const desk = async () => {
     is('Enter opens the row', /\/customers\/[0-9a-f-]{36}\?view=all&sort=city$/.test(page.url()))
     await page.keyboard.press('Escape')
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 const record = async () => {
@@ -314,7 +323,7 @@ const record = async () => {
     is('all of it is in Swedish after that, and whoever goes back finds it as it was', (await page.innerText('aside')).includes('Sigge') !== undefined && /^Namn,/.test((await heads(page)).join()) && !/City|Domain/.test((await heads(page)).join()) && page.url().includes('words=havsbris'))
     await reads(page, 'a company in Swedish')
   })
-  await Promise.all([page.context().close(), other.context().close()])
+  await Promise.all([close(page.context()), close(other.context())])
 }
 
 /** One value after the other, by mouse, by keyboard and by finger, and with a colleague in the same one. */
@@ -359,7 +368,7 @@ const values = async () => {
     await value(page, 'Domain name').click(); await page.waitForSelector('[role=alert]'); await page.keyboard.press('Escape'); await gone(page, 'aside [data-is~=wrong], [role=alert]')
     is('until it is let be', !(await page.$('aside [data-is~=wrong]')) && !(await page.$('[role=alert]')))
   })
-  await Promise.all([page.context().close(), other.context().close()])
+  await Promise.all([close(page.context()), close(other.context())])
 }
 
 /** The list with a hand on it: the row that one points at, rows that are picked, letters for what one does, and what it is filtered by. */
@@ -409,7 +418,7 @@ const lists = async () => {
     await row(1).focus(); await page.keyboard.press('a'); const finds = page.getByRole('combobox'); await finds.click(); await painted(page)
     is('and so it is in what a row has opened', await finds.isVisible() && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 /** What is half written stays with what it was written on, and nothing of it is lost. */
@@ -445,7 +454,7 @@ const halves = async () => {
     is('and is there again when the page was closed before the server had it', (await text.inputValue()) === 'A long note')
     await text.fill('')
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 /** A finger on an unfolded phone. */
@@ -482,7 +491,7 @@ const finger = async () => {
     await page.locator('[role=menuitem]').first().waitFor()
     is('a row that is held opens its menu, and that is seen', /Move to trash$/.test((await page.locator('[role=menuitem]').allTextContents()).join()) && (await page.locator('[role=menuitem]').first().isVisible()))
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 const drawings = (page: Page) => page.waitForFunction(() => [...document.querySelectorAll('use')].every((one) => document.getElementById(one.getAttribute('href')!.slice(1))))
@@ -507,7 +516,7 @@ const firsts = async () => {
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 /** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
@@ -554,7 +563,7 @@ const rooms = async () => {
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
-    await mine.close()
+    await close(mine)
   }))
 }
 
@@ -569,7 +578,7 @@ const narrow = async () => {
     is('nothing of the list is seen through it', await page.evaluate(() => { const box = document.querySelector('aside')!.getBoundingClientRect(); return [10, 60, 100, 300].every((y) => !!document.elementFromPoint(200, box.top + y)?.closest('aside')) }))
     await page.screenshot({ path: `${pictures}/open-390.png` })
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 const looks = async (dark: boolean) => {
@@ -583,12 +592,12 @@ const looks = async (dark: boolean) => {
   })
   await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` })
   const writes = await list.evaluate(() => !document.documentElement.dataset.files)
-  await list.context().close()
+  await close(list.context())
   if (writes) {
     const parts = await opens('/parts', { dark })
     await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
     await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
-    await parts.context().close()
+    await close(parts.context())
   }
 }
 
@@ -631,7 +640,7 @@ const figures = async () => {
     })
   } finally {
     await change({ trash: true })
-    await page.context().close()
+    await close(page.context())
   }
 }
 
@@ -651,10 +660,10 @@ const rollout = async () => {
       } finally { release.resolve() }
       await tab.waitForSelector('[role=row][tabindex]')
       is('the frame leaves when the page is ready', !await tab.$('#waiting'))
-      await mine.close()
+      await close(mine)
     }
   }
-  await page.context().close()
+  await close(page.context())
 
   const swedish = await colleague(browser, { sv: true }), retry = seen(await swedish.newPage())
   await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
@@ -664,7 +673,7 @@ const rollout = async () => {
     await retry.waitForSelector('[role=row][tabindex]')
     is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Kunder', exact: true }).isVisible())
   })
-  await swedish.close()
+  await close(swedish)
 
   await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
     const mine = await colleague(browser), next = seen(await mine.newPage())
@@ -680,7 +689,7 @@ const rollout = async () => {
       await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
       is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
     })
-    await mine.close()
+    await close(mine)
   }))
 }
 
@@ -716,7 +725,7 @@ const areas = async () => {
     is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
     slow.resolve(); await page.unroute('**/do')
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 /** A browser can compute wrongly once a program has run for a while, and say nothing (see the README). So some thousand notes are written in one start, to a server that says yes to everything, and each
@@ -745,7 +754,7 @@ const ids = async () => {
     })
     is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 /** The program's memory is ruined under it, so that it ends as it would by a mistake of ours or of the browser. Nobody is to notice. */
@@ -812,7 +821,7 @@ const fallen = async () => {
     await page.getByRole('alert').filter({ hasText: 'This page has stopped' }).waitFor()
     is('says so, and is left as it stands', await page.getByRole('textbox', { name: 'Filter' }).inputValue() === 'ab')
   })
-  await mine.close()
+  await close(mine)
 }
 
 const interrupted = async () => {
@@ -862,7 +871,7 @@ const interrupted = async () => {
     // It leaves the company as it was: whose turn it is there hangs on what was noted last.
     await other.getByRole('button', { name: 'Undo' }).click(); await other.locator('article', { hasText: twice }).waitFor({ state: 'hidden' })
   })
-  await page.context().close()
+  await close(page.context())
 }
 
 // The same handles on a grid that wraps and a board with an empty lane. Listen to what the page will hear.
@@ -904,7 +913,7 @@ const places = async () => {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     is('a finger puts a card in the empty lane', await page.title() === '{"zone":"right","before":""}')
   }
-  await page.close()
+  await close(page.context())
 }
 
 
@@ -939,7 +948,7 @@ const settings = async () => {
     is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await admin.getByRole('group', { name: 'Mail server' }).innerText()).includes('Filled in'))
     await reads(admin, 'the connections')
   })
-  await Promise.all([seller.context().close(), admin.context().close()])
+  await Promise.all([close(seller.context()), close(admin.context())])
 }
 
 const first = await colleague(browser)
@@ -973,7 +982,6 @@ const named = Object.entries({
   finger,
 }), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
-// The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }
@@ -986,9 +994,10 @@ const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ n
 // Give the parts that can move a customer in the list their turns. Others can go beside them.
 // On a busy machine, twenty pages compiling the program together use up the time meant for the first row.
 if (engine === 'chromium' && !only.length) {
-  const together = ['desk', 'lists', 'finger', 'record', 'values', 'halves', 'fallen', 'interrupted']
-  const changes = all.filter(([name]) => together.includes(name))
-  const rest = all.filter(([name]) => !together.includes(name)).sort(([a], [b]) => Number(b === 'rollout') - Number(a === 'rollout'))
+  const customers = ['desk', 'lists', 'finger', 'record', 'values', 'halves', 'fallen', 'interrupted']
+  const changes = all.filter(([name]) => customers.includes(name))
+  // The rollout waits ten seconds for files to arrive, so give it a head start.
+  const rest = all.filter(([name]) => !customers.includes(name)).sort(([a], [b]) => Number(b === 'rollout') - Number(a === 'rollout'))
   const next = async (group: typeof all) => { for (let one = group.shift(); one; one = group.shift()) await plays(one) }
   await Promise.all([next(changes), next(rest), next(rest), next(rest)])
 } else for (const one of all) await plays(one)

@@ -131,9 +131,13 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
+| `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
+| `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
 | `./start company -- screens/measure.ts visits` | cold and warm visits through the server itself, after `screens/make` and with the invented seller named in `screens.for` |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 
-For `see`, `play` and `measure`, `SCREENS_PORT=18777 screens/dev.ts still` stands in another window with what `make` has made.
+`screens/play` needs no other window. Use it through `heph screens/play` from the clone. The browser part takes about a minute on a busy machine. A failure says where the page stood and what the last calls and answers were, and gives the path to a picture of each open tab of that part in `.look/`.
+
+For `see.ts`, `play.ts` and `measure.ts` against a company that is already there, `SCREENS_PORT=18777 screens/dev.ts still` stands in another window with what `make` has made.
