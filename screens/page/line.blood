@@ -155,7 +155,7 @@ fn offers(mut v: web.View, s: Line, words: str, of: Option<web.Link>, lately: Ve
 }
 fn goes(v: web.View, mut out: Vec<Offer>, sought: Vec<str>) {
     let first = out.len()
-    for (page, name, sign) in part.places() { if says_so(v, name, sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go("/$page") } }) } }
+    for (page, name, sign) in part.places(v) { if says_so(v, name, sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: name.clone(), sign, act: web.go("/$page") } }) } }
     if says_so(v, t"Trash", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Trash", sign: .Trash, act: web.go("/trash") } }) }
     if says_so(v, t"Keys", sought) { out.push(Offer { head: if out.len() == first { .Some(t"Go to") } else { .None }, item: part.Item { words: t"Keys", sign: .Key, key: "?", act: web.opens("keys").and(web.focus("shuts keys")) } }) }
 }
@@ -216,7 +216,7 @@ fn drawn(mut v: web.View, s: Line) {
             let one = all[i]
             if one.head is .Some(head) { v.el("div", OVER_SOME, [.Key("head $i"), .Role("row")]) { v => v.el("span", web.PLAIN, [.Role("gridcell")]) { v => v.say(head) } } }
             v.el("div", OFFER, [.Key("offer $i"), .Role("row"), .Attr("id", "offer-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now)]) { v =>
-                v.el("div", DOES, [.Role("gridcell"), .Press(does(one))]) { v => offered(mut v, one, if of.now.is_some() { [] } else { wanted(typed.now) }) }
+                v.el("div", DOES, [.Role("gridcell"), .Press(does(one))]) { v => offer_drawn(mut v, one, if of.now.is_some() { [] } else { wanted(typed.now) }) }
                 if one.thing is .Some(to) && (v.touch || i == now) { let name = web.or_empty(to.name); v.el("div", web.PLAIN, [.Role("gridcell")]) { v => part.button(mut v, t"What to do with $name", to_one(of, .Some(to.clone()), typed, chosen), kind: .Bare, sign: .More, alone: true) } }
                 part.bodied(mut v, "line", one.item)
             }
@@ -233,7 +233,7 @@ fn to_one(of: web.Own<Option<web.Link>>, to: Option<web.Link>, typed: web.Own<st
 fn does(one: Offer) -> web.Act { if one.item.opens() { one.item.does("line") } else { web.shuts().and(one.item.does("line")) } }
 fn hint(mut v: web.View, key: str, words: web.Words) { v.el("span", HINT, []) { v => v.el("kbd", CAP, []) { v => v.text(key) }; v.say(words) } }
 
-fn offered(mut v: web.View, one: Offer, sought: Vec<str>) {
+fn offer_drawn(mut v: web.View, one: Offer, sought: Vec<str>) {
     let kind = if one.item.to is .Some(to) { web.or_empty(to.kind) } else { "" }
     if one.item.to is .Some(to) && kind is "company" | "person" | "member" { part.face(mut v, kind, to, one.mark) } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, one.item.sign, same: one.item.bad) } }
     v.el("span", NAME, []) { v => marked(mut v, v.tongue.says(one.item.words), if one.item.to.is_some() { sought } else { [] }) }

@@ -1,0 +1,78 @@
+/// Layouts belong to the dashboard. Keep all fields, including those this screen does
+/// not change, and give older tabs and blocks the same missing ids as the first editor.
+namespace page
+
+@derive(std.Json, web.Row)
+struct Dashboard { id: scope.Id, name: Option<str> = .None, layout: std.json.Value = .Null }
+@derive(Copy, std.Json)
+struct WhereOn { row: u64 = 0, column: u64 = 0, rows: u64 = 5, columns: u64 = 6 }
+struct Piece { id: str, title: str, at: WhereOn, whole: Map<str, std.json.Value> }
+struct Layout { whole: Map<str, std.json.Value>, tabs: Vec<Piece> }
+
+fn as_value<T: std.Json>(it: T) -> std.json.Value { std.json.decode<std.json.Value>(std.json.encode(it)) ?? .Null }
+fn Piece.value(p: Piece, name: str) -> std.json.Value { p.whole.lookup(name) ?? .Null }
+fn Piece.text(p: Piece, name: str) -> str { p.value(name).as_str() ?? "" }
+fn Piece.set<T: std.Json>(mut p: Piece, name: str, it: T) { p.whole.insert(name.clone(), as_value(it)) }
+fn read_pieces(all: std.json.Value, prefix: str) -> Option<Vec<Piece>> {
+    if all is .Null { return .Some([]) }
+    let .Some(rows) = (try std.json.decode<Vec<Map<str, std.json.Value>>>(all.encode())).ok() else { return .None }
+    let out: Vec<Piece> = []
+    for i in 0..rows.len() {
+        let p = Piece { id: "", title: "", at: WhereOn {}, whole: rows[i].clone() }
+        p.id = p.text("id")
+        if p.id.is_empty() { p.id = "$prefix-$i" }
+        p.title = p.text("title")
+        if out.any({ old => old.id == p.id }) { return .None }
+        p.at = (try std.json.decode<WhereOn>(p.value("at").encode())).ok() ?? WhereOn {}
+        p.at.columns = std.num.min(12, std.num.max(1, p.at.columns))
+        p.at.rows = std.num.min(100, std.num.max(1, p.at.rows))
+        out.push(p)
+    }
+    .Some(out)
+}
+fn Dashboard.read(d: Dashboard) -> Option<Layout> {
+    let whole: Map<str, std.json.Value> = if d.layout is .Null { Map.new() } else { (try std.json.decode<Map<str, std.json.Value>>(d.layout.encode())).ok() ?? return .None }
+    let tabs = read_pieces(whole.lookup("tabs") ?? .Null, "tab") ?? return .None
+    .Some(Layout { whole, tabs })
+}
+fn Layout.blocks(l: Layout, i: u64) -> Option<Vec<Piece>> {
+    let pieces = read_pieces(l.tabs[i].value("blocks"), "block-$i") ?? return .None
+    pieces.sort_by { a, b => if a.at.row == b.at.row { a.at.column.cmp(b.at.column) } else { a.at.row.cmp(b.at.row) } }
+    .Some(pieces)
+}
+fn Layout.layout(l: Layout) -> std.json.Value {
+    let tabs = l.tabs.clone()
+    for tab in mut tabs { tab.set("id", tab.id.clone()) }
+    let whole = l.whole.clone()
+    whole.insert("tabs", as_value([one.whole.clone() for one in tabs]))
+    as_value(whole)
+}
+
+/// A wrapping grid and an old reader should agree about the order. Repack only when
+/// someone moves, widens, adds or removes a block. Its height belongs to what it holds.
+fn Layout.place(mut l: Layout, i: u64, move blocks: Vec<Piece>, repack: bool) {
+    let (row, column, height) = (0u64, 0u64, 0u64)
+    for p in mut blocks {
+        p.set("id", p.id.clone())
+        if repack {
+            if column + p.at.columns > 12 { row += height; column = 0; height = 0 }
+            p.at.row = row
+            p.at.column = column
+            p.set("at", p.at.clone())
+            column += p.at.columns
+            height = std.num.max(height, p.at.rows)
+        }
+    }
+    l.tabs[i].set("blocks", [p.whole.clone() for p in blocks])
+}
+fn moved(all: Vec<Piece>, id: str, before: str) -> Vec<Piece> {
+    let .Some(i) = all.find_index({ p => p.id == id }) else { return all.clone() }
+    if before == id || !before.is_empty() && !all.any({ p => p.id == before }) { return all.clone() }
+    let out: Vec<Piece> = []
+    for p in all {
+        if p.id == before { out.push(all[i].clone()) }
+        if p.id != id { out.push(p.clone()) }
+    }
+    if before.is_empty() { out.push(all[i].clone()) }
+    out
+}
