@@ -54,10 +54,10 @@ fn for_kind(kind: str, words: str) -> str { "{\"name\":\"$kind\",\"words\":\"$wo
 fn enters(words: str, address: str = "/note") -> str needs { std.test.Asserts } {
     let p = before_line(address)
     looks_for(mut p, words)
-    p.keys_if("Find or do", "Enter")
+    p.keys_if("Search Scope", "Enter")
     p.settles()
     assert !p.sent.any({ one => one.contains("\"make\":true") || one.contains("\"trash\":true") })
-    for form in ["New customer", "New person", "New deal", "New task", "New job", "New mailing list"] { let holds = p.holds(form); if !holds.starts_with("there is no") { return "$form: $holds" } }
+    for form in ["New company", "New person", "New deal", "New task", "New job", "New mailing list"] { let holds = p.holds(form); if !holds.starts_with("there is no") { return "$form: $holds" } }
     p.address()
 }
 
@@ -67,8 +67,8 @@ test "the two that made a company of their own name lead where they did" {
 
 test "what somebody could go to or begin is found by the words that it had, in English and in Swedish" {
     for (words, to) in [
-        ("Skapa person", "New person: "), ("Create company", "New customer: "), ("Skapa företag", "New customer: "), ("Create deal", "New deal: "), ("Ny affär", "New deal: "), ("Skapa uppgift", "New task: "), ("Create job", "New job: "),
-        ("Go to people", "/people"), ("Gå till personer", "/people"), ("Companies", "/customers"), ("Företag", "/customers"), ("Delad inkorg", "/today?tray=team"), ("Reports", "/figures"), ("Rapporter", "/figures"), ("Go to dashboards", "/figures"), ("Go to tasks", "/task"),
+        ("Skapa person", "New person: "), ("Create company", "New company: "), ("Skapa företag", "New company: "), ("Create deal", "New deal: "), ("Ny affär", "New deal: "), ("Skapa uppgift", "New task: "), ("Create job", "New job: "),
+        ("Go to people", "/people"), ("Gå till personer", "/people"), ("Companies", "/customers"), ("Företag", "/customers"), ("Delad inkorg", "/today?tray=team"), ("Reports", "/figures"), ("Rapporter", "/figures"), ("Go to dashboards", "/figures"), ("Go to tasks", "/today?only=task"),
         ("Gå till anteckningar", "/note"), ("Go to settings: Profile", "/settings/you"), ("Go to Settings", "/settings"), ("Gå till inställningar", "/settings"), ("Change theme to dark", "/settings/look?at=look"), ("Inkorg", "/today"),
     ] { let got = enters(words, "/deal"); assert "$words: $got" == "$words: $to" }
 }
@@ -82,15 +82,15 @@ test "whoever writes what a place was called sees beside its name that this is i
 test "one that has nothing here yet says so by its name, and nothing else is offered in its place" {
     let p = a_line("/note")
     looks_for(mut p, "Mail sorting")
-    assert p.shows("Mail sorting") && p.shows("Not here yet") && !p.shows("New customer")
-    p.keys_if("Find or do", "Enter")
+    assert p.shows("Mail sorting") && p.shows("Not here yet") && !p.shows("New company")
+    p.keys_if("Search Scope", "Enter")
     assert p.address() == "/note" && p.has_attr("role", "dialog")
 }
 
 // ── What a second reader found before this was given out ──
 
 test "an ordinary word leads where it did before the old words were known" {
-    for (words, to) in [("mail", "/mailings"), ("new", "New customer: "), ("task", "New task: "), ("deals", "/deal"), ("setti", "/settings")] {
+    for (words, to) in [("mail", "/mailings"), ("new", "New company: "), ("task", "New task: "), ("deals", "/deal"), ("setti", "/settings")] {
         for address in ["/note", "/customers/$B?view=all"] { let got = enters(words, address); assert "$words at $address: $got" == "$words at $address: $to" }
     }
 }
@@ -102,30 +102,40 @@ test "whoever writes the whole name of a place gets that, and never throws away 
         for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
         looks_for(mut p, words)
         assert p.shows("Not here yet")
-        p.keys_if("Find or do", "Enter")
+        p.keys_if("Search Scope", "Enter")
         assert !p.sent.any({ one => one.contains("\"trash\":true") })
     }
     // Whoever writes what the deed is called does it.
     let p = before_line("/customers/$B?view=all")
     looks_for(mut p, "move to tr")
-    p.keys("Find or do", "Enter")
+    p.keys("Search Scope", "Enter")
     assert p.sent.any({ one => one.contains("\"trash\":true") })
 }
 
 test "of two places the one that is called just that comes first" {
     for words in ["Forms", "Go to forms", "Formulär"] { assert enters(words) == "/today?tray=forms" }
-    assert enters("Tasks") == "/task" && enters("News") == "/news"
+    assert enters("Tasks") == "/today?only=task" && enters("News") == "/news"
 }
 
 test "in Swedish the same words lead there too" {
-    let words = "New customer = Ny kund\nNews = Nyheter\nTasks = Uppgifter\nNew task = Ny uppgift\nFind or do = Sök eller gör\nMailings = Utskick"
-    for (typed, form) in [("ny", "Ny kund"), ("uppgift", "Ny uppgift")] {
+    let words = "New company = Nytt företag\nNews = Nyheter\nTasks = Uppgifter\nNew task = Ny uppgift\nSearch Scope = Sök i Scope\nMailings = Utskick"
+    for (typed, form) in [("nytt", "Nytt företag"), ("uppgift", "Ny uppgift")] {
         let p = before_line("/note", words)
         p.hits("Mod+k")
         p.settles()
-        p.types("Sök eller gör", typed)
+        p.types("Sök i Scope", typed)
         p.settles()
-        p.keys("Sök eller gör", "Enter")
+        p.keys("Sök i Scope", "Enter")
         assert p.holds(form) == ""
+    }
+}
+
+test "a place that is called just what somebody writes stands above a record of that name" {
+    let p = before_line("/note")
+    p.becomes("company", "[{\"id\":\"$A\",\"name\":\"Shared inbox\"},{\"id\":\"$B\",\"name\":\"Reports\"}]")
+    for (words, to) in [("Shared inbox", "/today?tray=team"), ("Reports", "/figures")] {
+        looks_for(mut p, words)
+        p.keys("Search Scope", "Enter")
+        assert p.address() == to
     }
 }
