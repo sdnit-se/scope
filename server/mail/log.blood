@@ -436,6 +436,32 @@ priv fn answered(note: scope.Id) -> Reply needs { scope.Records } fails { scope.
     Reply { subject: subject_in(all[0].subject), ..all[0].clone() }
 }
 
+/// An answer that a mail has had already: whose, and when.
+@derive(std.Json, scope.Row)
+pub struct HasAnswer { pub id: scope.Id, pub who: str, pub mine: bool, pub at: str }
+
+/// As it is told to whoever would answer too: `Kerstin answered this at 10:32.`
+pub fn HasAnswer.said(b: HasAnswer) -> str needs { scope.Records } {
+    let zone = scope.Records.by().zone
+    let (there, who) = (scope.clock_in(zone, b.at), if b.mine { "You" } else if b.who.is_empty() { "Somebody" } else { b.who.clone() })
+    let day = if there[..10] == scope.day_in(zone, scope.moment()) { "" } else { "on ${there[..10]} " }
+    "$who answered this ${day}at ${there[11..16]}."
+}
+
+/// Who has answered the mail in a note already: from here, or from their own Gmail when that mail is kept. When nobody knows when the mail came, any answer counts.
+priv fn answered_by(note: scope.Id) -> Option<HasAnswer> needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<HasAnswer> = scope.known_unseen("Whoever would answer a mail hears that it has an answer, and nothing of what that says.", sql"""
+        SELECT x.id, iif(x.went IS NULL, coalesce(x.sender, ''), coalesce((SELECT name FROM record WHERE id = m.by), m.via, '')) AS who,
+          iif(x.went IS NULL, EXISTS (SELECT 1 FROM member_all e WHERE e.id = ${me()} AND lower(e.email) = lower(x.sender)), coalesce(m.by = ${me()}, false)) AS mine,
+          coalesce(x.mailed_at, m.at) AS at
+        ${sql.frag(SENT)} JOIN note_mail y ON y.id = $note AND y.direction = 'received' AND x.id <> y.id
+        WHERE x.thread_id = coalesce(y.thread_id, y.message_id) AND x.direction = 'sent' AND x.went IS NOT 'not_sent' AND n.trashed = 0
+          AND (y.mailed_at IS NULL OR coalesce(x.mailed_at, m.at) > y.mailed_at)
+        ORDER BY 4 DESC LIMIT 1
+        """)?
+    found.get_cloned(0)
+}
+
 /// The links that a note still lacks to the records that were chosen.
 priv fn linked(note: scope.Id, to_these: Vec<scope.Id>) -> Vec<scope.Change>
     needs { scope.Records } fails { scope.Refusal }

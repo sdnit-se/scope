@@ -28,19 +28,18 @@ impl Row for Record {
     fn key(x: Self) -> str { x.id.clone() }
 }
 impl std.Json for Record {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(std.json.decode<std.json.Value>(x.raw) ?? .Null, mut out, mut at) }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_raw_or_null(mut out, mut at, x.raw) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         let start = at
-        std.json.skip_value_at(bytes, mut at, depth)?
-        let raw = std.text.from_utf8_lossy(bytes[start..at])
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
         Record { id: std.json.Cursor.new(bytes[start..at]).field("id")?.as_str()?, raw }
     }
     fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a record", found: .Missing } }
 }
 /// What a field holds, as JSON. One that was not asked for, or that is closed, is `null`.
 pub fn Record.field(r: Record, name: str) -> str {
-    let c = std.json.Cursor.new(std.bytes.of_str(r.raw).view_of())
+    let c = std.json.Cursor.new(r.raw)
     let .Some(one) = (c.get_field(name) catch { std.json.Bad { .. } => .None }) else { return "null" }
     std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return "null" })
 }

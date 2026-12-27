@@ -1,7 +1,7 @@
 namespace part
 
 const POPUP: web.Look = web.look("popup", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain)])
-const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None)])
+pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None)])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
 pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone())], body) }
@@ -30,11 +30,11 @@ pub struct Item {
 @derive(Copy, Eq)
 pub enum Marks { None, One, Any }
 /// A day to pick, which stands where the act has `TYPED`; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
-pub enum Body { None, Days(web.Act), Value { field: scope.Field, now: str, writes: web.Act }, Calls(str), Lines }
+pub enum Body { None, Days(web.Act), Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None }, Calls(str), Lines }
 /// What an action does when it is pressed: it, or it opens what it has to know first. `what` names it among all that can be open.
 pub fn Item.opens(one: Item) -> bool { !(one.body is .None) }
 pub fn is_open(v: web.View, what: str, words: web.Words) -> bool { v.open == "$what does ${words.key}" }
-fn Item.does(one: Item, what: str) -> web.Act { if !one.opens() { one.act.clone() } else { web.opens("$what does ${one.words.key}") } }
+fn Item.does(one: Item, what: str) -> web.Act { if !one.out.is_empty() { web.leaves(one.out) } else if !one.opens() { one.act.clone() } else { web.opens("$what does ${one.words.key}") } }
 fn bodied(mut v: web.View, what: str, one: Item) {
     if !one.opens() || v.open != "$what does ${one.words.key}" { return }
     if one.body is .Lines {
@@ -46,7 +46,7 @@ fn bodied(mut v: web.View, what: str, one: Item) {
     match one.body {
         .None | .Lines => (),
         .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, .None, web.shuts().and(act.clone())) },
-        .Value { field, now, writes } => changes(mut v, field, now, writes, one.words),
+        .Value { field, now, writes, makes } => changes(mut v, field, now, writes, one.words, makes),
         .Calls(company) => calls(mut v, company, one.words),
     }
 }
@@ -103,7 +103,7 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act) {
     v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
-        if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
+        if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
             .Attr("type", "button"), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
             if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), .Press(if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }),
         ]) { v => inside(mut v, one) } }
@@ -118,8 +118,8 @@ fn inside(mut v: web.View, one: Item) {
     if one.on && one.marks != .None { v.el("span", KEY, []) { v => sign(mut v, .Done, same: true) } }
 }
 /// The picture of whom or what a link leads to, before its name.
-pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None) {
-    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false), "person" => contact(mut v, web.or_empty(to.name), named: false), "company" => logo(mut v, web.or_empty(to.name), mark), _ => () } }
+pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None, large: bool = false) {
+    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false, large: large), "person" => contact(mut v, web.or_empty(to.name), named: false, large: large, picture: mark.clone()), "company" => logo(mut v, web.or_empty(to.name), mark, large), _ => () } }
 }
 /// Some things that are chosen, each with what takes it away, and what is done with rows that are picked.
 pub const CHIP: web.Look = web.look("chip", [.Row(.None), .Holds, .Round(.Corner), .Back(.Chosen), .Keep])

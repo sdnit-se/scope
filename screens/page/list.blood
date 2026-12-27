@@ -9,6 +9,8 @@ pub struct ListAt {
     pub columns: str = "", pub by: str = "",
     /// Tests beside those of the view, one for each field, as `find` takes them.
     pub only: str = "",
+    /// Whether the record that is open stands by itself, which part of what has happened with it is shown, and which part of it where there is one column.
+    pub full: str = "", pub told: str = "", pub side: str = "",
 }
 
 /// One of the lists of a kind: one that somebody has saved, or one that a page is made with.
@@ -46,10 +48,8 @@ pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
 @derive(std.Json)
 pub struct List {
     pub rows: web.Asked<web.Record> = web.Asked.none(), pub views: web.Asked<Saved> = web.Asked.none(), pub shown: part.Shown = part.Shown.none(),
-    /// The record that is open, with all of its fields, and what has been written about it.
-    pub whole: web.Asked<web.Record> = web.Asked.none(), pub notes: web.Asked<Note> = web.Asked.none(), pub texts: Texts = Texts {},
-    /// How many of these are read and drawn, since some have a hundred long letters.
-    pub reads: u64 = 12,
+    /// The record that is open.
+    pub one: Open = Open {},
     /// The rows as they stand under their headings, and what that was worked out from.
     pub order: Vec<u64> = [], pub groups: Vec<Grouped> = [], priv stamp: str = "",
     /// What the sums in it come to, by their fields, and whose most of it is.
@@ -60,8 +60,6 @@ pub struct List {
 }
 @derive(std.Json)
 pub struct Grouped { pub key: str, pub at: u64, pub count: u64 }
-@derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub at: Option<str> }
 
 /// The notes as they are read, worked out from them once and not kept with the state.
 pub struct Texts { pub all: Vec<part.Text> = [], pub stamp: u64 = 0 }
@@ -83,7 +81,7 @@ const MOST: u64 = 2_000
 /// What a list of a kind shows when nobody has said anything else. Of any other kind it is what it is called by and its first five fields.
 const USUAL: [(str, str); 9] = [
     ("company", "name owner city domain customer latest"), ("person", "name title company email phone latest"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last state"),
-    ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name opening stage made_at"), ("mailing", "name state sent_at people"), ("opening", "name company state owner"),
+    ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name opening stage made_at"), ("mailing", "name state goes_at people list"), ("opening", "name company state owner"),
 ]
 fn usual_of(k: scope.Kind) -> Vec<str> {
     for one in USUAL { if one.0 == k.name { return one.1.split(" ") } }
@@ -111,9 +109,14 @@ pub fn List.tabs(s: List, lay: Lay) -> Vec<Tab> {
 }
 pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     let all = s.tabs(lay)
-    for one in all { if one.key == at.view { return one.clone() } }
-    all[0].clone()
+    let now = all[0].clone()
+    for one in all { if one.key == at.view { now = one.clone() } }
+    // Whoever filters by the very field that a list of the page is made by, asks all of them that.
+    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && each_of([fits.clone()]).any({ one => tests_of(at).any({ it => is_on(it, web.or_empty(one.field)) }) }) { for one in lay.tabs { if one.key == "all" { now = one.clone() } } }
+    now
 }
+/// What the rows are grouped by. `none` in the address is by nothing, where the list by itself is by something.
+fn grouped_by(at: ListAt, tab: Tab) -> str { if at.by == "none" { "" } else if at.by.is_empty() { tab.by.clone() } else { at.by.clone() } }
 /// The names of what shows, without those that whoever sits here may not see.
 fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<str> {
     let all: Vec<str> = if !at.columns.is_empty() { at.columns.split(",") } else if !tab.columns.is_empty() { tab.columns.clone() } else if !lay.usual.is_empty() { lay.usual.clone() } else if kind is .Some(k) { usual_of(k) } else { [] }
@@ -141,7 +144,7 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     let sort = if !at.sort.is_empty() { at.sort.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let sorted: str = if sort.starts_with("-") { sort[1..].clone() } else { sort.clone() }
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "owner" | "picked" || f.name == "phone" && lay.kind != "company" || f.name == sorted) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
-    for list in [columns_of(at, tab, lay, kind), if at.by.is_empty() { [] } else { [at.by.clone()] }, if tab.by.is_empty() { [] } else { [tab.by.clone()] }] { for one in list { if !fields.contains(one) && !lay.extra.any({ x => x.key == one }) { fields.push(one.clone()) } } }
+    for list in [columns_of(at, tab, lay, kind), if grouped_by(at, tab).is_empty() { [] } else { [grouped_by(at, tab)] }] { for one in list { if !fields.contains(one) && !lay.extra.any({ x => x.key == one }) { fields.push(one.clone()) } } }
     let tests = tests_of(at)
     if tab.fits is .Some(fits) { tests.push(fits.clone()) }
     let (_, counted) = d.look<scope.Total, Counts>("total", scope.Total { kind: lay.kind.clone(), fits: all_of(tests), trashed: tab.trashed })
@@ -156,13 +159,8 @@ pub fn List.asks(mut s: List, at: ListAt, lay: Lay, mut d: web.Data) {
     s.shown.picks(s.rows, if is_large { "" } else { "$sort ${lay.stamp}" }, if is_large { "" } else { at.words }, { r, _name =>
         if is_large { "" } else if sorted == "latest" && lay.stands.get_view(r.id) is .Some(one) { one.latest.clone() } else { sorts_by(by, r) }
     }, { r => found_by(known, r, fields) })
-    s.stands(if at.by.is_empty() { tab.by } else { at.by }, "$sort ${at.words} ${lay.stamp}", lay, known)
-    if !lay.own && !at.open.is_empty() && (try scope.Id.parse(at.open)).ok() is .Some(id) {
-        d.find(mut s.whole, scope.Find { kind: lay.kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
-        d.find(mut s.notes, scope.Find { kind: "note", order: .Some(["-at"]), limit: .Some(100), fits: .Some(web.is("about", id)) })
-        let many = std.num.min(s.reads, s.notes.len())
-        if s.texts.stamp != s.notes.stamp() || s.texts.all.len() != many { s.texts = Texts { all: [part.read_text(web.or_empty(s.notes.row(i).title), web.or_empty(s.notes.row(i).body)) for i in 0..many], stamp: s.notes.stamp() } }
-    }
+    s.stands(grouped_by(at, tab), "$sort ${at.words} ${lay.stamp}", lay, known)
+    if !lay.own && !at.open.is_empty() { s.one.asks(lay.kind, at.open, mut d) }
 }
 
 fn named_in(known: Vec<scope.Field>, name: str) -> Option<scope.Field> {

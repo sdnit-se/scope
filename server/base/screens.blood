@@ -2,6 +2,12 @@
 /// the new screens lives among the files that everybody can have.
 namespace scope
 
+/// Only a name that begins with its content hash can outlive a release.
+pub fn marked_screen(file: str) -> bool {
+    let pieces = file.split(".")
+    pieces.len() == 3 && pieces[0].len() == 20 && std.bytes.of_str(pieces[0]).all({ c => std.enc.hex_nibble(c).is_some() })
+}
+
 priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
     let by = caller(book, head, "GET")?
     let no = Refusal.new(.Unknown, "There is nothing at this address.")
@@ -12,17 +18,21 @@ priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db,
           AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
         """)?.is_empty() { fail no }
     let file = if path.contains(".") { path.clone() } else { "index.html" }
-    let kind = match file {
+    let marked = marked_screen(file)
+    let name = if marked { file[21..].clone() } else { file.clone() }
+    let kind = match name {
         "index.html" => "text/html; charset=utf-8",
-        "words/sv.txt" => "text/plain; charset=utf-8",
+        "sv.txt" | "words/sv.txt" => "text/plain; charset=utf-8",
         "host.js" => "text/javascript; charset=utf-8",
         _ => {
             if !std.bytes.of_str(file).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '.' }) || file.contains("..") || file.starts_with(".") { fail no }
             if file.ends_with(".wasm") { "application/wasm" } else if file.ends_with(".woff2") { "font/woff2" } else if file.ends_with(".svg") { "image/svg+xml" } else { fail no }
         },
     }
+    if marked && (name == "index.html" || name.contains("/")) { fail no }
+    let cache = if marked { "private, max-age=31536000, immutable" } else if file == "index.html" { "private, no-cache" } else { "private, no-store" }
     host.Answer { head: [
-        ("x-scope-next", file), ("content-type", kind), ("cache-control", "private, no-store"), ("vary", "cookie, accept-encoding"),
-        ("x-content-type-options", "nosniff"), ("content-security-policy", "script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"),
+        ("x-scope-next", file), ("content-type", kind), ("cache-control", cache), ("vary", "cookie, accept-encoding"),
+        ("x-content-type-options", "nosniff"), ("content-security-policy", "script-src 'self' 'wasm-unsafe-eval' 'sha256-4HKFsXZiRUe0A+35SGLY0050+e3QqD2GUp1+DBiDKRI='; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"),
     ] }
 }

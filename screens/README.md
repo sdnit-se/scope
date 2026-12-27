@@ -33,6 +33,7 @@ fn sorry_shown(mut v: web.View) { sorry(mut v, "The address lacks its end, such 
 - **A state of its own** is `let open = v.own("open", false)`, asked for inside the part's element. `open.now` is what it is, `open.set(true)` something to give to a button. `v.kept("name", ..)` stays in the browser. One that is more than set, such as columns, has an `on` and is asked for with `v.part` (`part/table.blood`).
 - **What a button does is a value**: `web.say(Msg.Open { id })`, `web.go(address)`, `open.set(false).and(..)`. What is typed, picked or dropped comes where `web.TYPED` stands: `web.say(Msg.Rename { id, name: web.TYPED })`.
 - **What somebody writes is never lost.** A text is sent with `web.sends(draft, "", web.say(..))`: the field is free at once, this browser keeps the words until the server has them, and they stand there again with the reason when it says no. What goes along with it, such as a day, is `v.along(..)` and `web.sends_along(..)`. What is typed belongs to a record, so `part.panel` and `part.value` want its id. In a field Ctrl+Z is the field's.
+- **Files** are dropped or pasted in an element that has `.Files(web.say(Msg.Files { picked: web.TYPED }))`, or picked by a press on something in it that `.Chooses`. `d.sends_files(picked, record)` in `on` does the rest, and `v.files` are those on their way.
 - **Dragging, widening and menus** are set on an element (`web.drags`, `web.widens`, `.Menu`), and work by mouse, finger and keyboard.
 - Whatever takes a body is `@inline`, and calls it in one place.
 - `sorry_shown` puts it on the page `/parts`, by day and by night, at rest, under the pointer, pressed and with the keyboard.
@@ -60,6 +61,11 @@ A page with more to say gives a `Lay` to the same list. `page/customers.blood` i
     s.list.asks(at, lay, mut d, { r => which_heading(r) })
     s.list.draws(at, lay, mut v) { v, r, key => a_column_of_mine(mut v, r, key) }
 
+A record of any kind is `page/record.blood`, beside its list and with `full=yes` by itself. Under its name stands what says what it is, then the next step, a place to write, and all that has happened. At its side stands whatever leads to it from another kind, as the server's fields say it: a field `links` that reads `person.company`, or `about.item about.target` when a third record joins the two. In what order, and which fields first, comes from how the company has laid out the page of that kind. `part.address_of(kind, id)` is where it stands by itself. A page that opens records has an `Open` in its state and `One { said: OpenSaid }` among what is said in it, and gives a `Way` for where its presses lead:
+
+    s.one.asks("task", at.open, mut d)
+    s.one.draws(way, .None, [], mut v)
+
 Anything else is a file in `page/` and a line in `main.blood`, with four things, and every field in them something that it is from the beginning:
 
 - **rows**, `web.Record` or a struct with `@derive(std.Json, web.Row)`, whose fields are what the server is asked for and are called what they are there;
@@ -72,6 +78,8 @@ Anything else is a file in `page/` and a line in `main.blood`, with four things,
     Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. ..", sign: .Trash, undo: .Back, how: { k, on => .. } }
 
 `part.can(k, part.On { r, opens })` is all of it for one record, as menu lines, and `part.can_one("trash", k, on)` one of them. What it writes is said with `web.does(part.Do.Trash { .. })`. The site hears that and not the page, so it works wherever somebody is, and `scope.does({ Trash: { kind, ids } })` in the browser is the same. A `web.Site` says `does: .Some(part.does)`, in a test too.
+
+**The line** (Ctrl K, `page/line.blood`) lies over every page as `web.Site.over`. It holds the names of customers, people and deals while it is open, so a letter is answered without the server, and the server adds the rest below. A deed is in it by itself, and on the page of keys (`?`) when it has one. A page says what is open or picked with `v.about = [kind, id, ..]`, and `part.was_opened(mut v, link)` that somebody has opened a record, for "Recent".
 
 What a deed needs to know first, it opens: `How { body: .Days(act) }` is a calendar, and the act has `web.TYPED` where the day goes. What only one page has stays a `part.Item` there.
 
@@ -103,9 +111,13 @@ When the program ends by a mistake, of ours or of the browser, nobody is to noti
 
 ## Giving out a release
 
-Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. The worker keeps these files as private modules.
+Scope checks the colleague’s email against the company setting `screens.for` on every request under `/next/`, including for each file. The setting starts empty. For a server of your own set `SCOPE_NEXT` to the absolute path of `screens/dist` after `screens/make`. The image and `./deploy build` do this for you. A browser asks for the page each time. It can keep every other file of the release for a year, privately, since each has a hash of its content in its name. The page names its files so a tab stays on its release. On a server of your own the older files stay beside the database. At Cloudflare, deploy from the same folder and keep `cloud/.deployed` between releases. That is where `./deploy` keeps these private files for a day after they change, outside the public list of releases.
 
-The frame and the general list go together. End a page’s line in `main.blood` with `// area NAME` to send it with the other pages of that area. `make` writes each page a first file, `NAME.first`, which has the browser fetch that program at once. Keep one page per line and put the home page first. A release builds a program for each area, with the same framework and the same way of saving state. Pointing at a link or reaching it by keyboard starts fetching its program. Going there carries across what somebody would miss: the drafts, what is on its way to the server and how far each list was scrolled. The area that one leaves stays until the next one stands. `screens/make quick` builds one program for all pages.
+During a rollout the page can try both its script and program again. Its small opener in `host/open.ts` runs as written, so use only TypeScript that a browser reads as is. The build checks its exact hash against the script policy in `server/base/screens.blood`.
+
+One program serves every page. A new page gets a line in `main.blood`, the home page first. Only `screens/make quick` includes the examples at `/parts`. For a release, `make` asks the program for its first draw at each address. The browser shows that frame straight from the page while it fetches the program and the first answer. Going to another page needs no other program.
+
+See [what comes with a page](SIZE.md) for the sizes of the programs and how to find the functions that cost most.
 
 If a reply is lost, the call goes again with the same id. Writes wait in order in the open tab. After a 401 only a check of who is signed in may go out until the same colleague is back. A newer release leaves the tab alone. Keep anything that should survive closing it with `v.kept`, which is the same in all tabs of the browser.
 
@@ -128,6 +140,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `./start company -- screens/play.ts` | plays through all of it, with axe. `env BROWSER=webkit@1.60.0` before it is Safari 26.4, the oldest that is tried, `webkit` the newest, and `firefox@1.54.2` Firefox 140 |
+| `./start company -- screens/measure.ts visits` | cold and warm visits through the server itself, after `screens/make` and with the invented seller named in `screens.for` |
 | `env FELL=1` before `play` | writes down all that the program is told when it falls, for `page/fell_tests.blood`, which tells it again and says where |
 | `./start company -- screens/measure.ts` | how quick it is with the processor at a quarter, and the first page over "Fast 4G" |
 

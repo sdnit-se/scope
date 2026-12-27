@@ -21,8 +21,6 @@ const opens = async (address: string, how: How = {}) => {
   await page.waitForSelector(address === '/parts' ? 'h2' : address === '/today' ? '.today-row' : address.startsWith('/settings') ? 'h1' : '[role=row][tabindex]')
   return page
 }
-/** Customers has headings too, so it is one that only the parts have. */
-const parts_stand = (page: Page) => page.locator('h2', { hasText: /^calendar$/ }).waitFor()
 const heads = (page: Page) => page.$$eval('[role=columnheader] button', (all) => all.map((one) => one.textContent))
 const rows = (page: Page) => page.$$eval('[role=row][tabindex]', (all) => all.map((one) => one.querySelector('a')!.lastElementChild!.textContent))
 const tells = async (page: Page, what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')} at ${page.url()}`) } }
@@ -46,6 +44,32 @@ const reads = async (page: Page, where: string) => {
   if (!found.length) good++
 }
 
+/** A time that is set on another day is the one that the clock shows then, wherever the browser stands. The server says which moment it became. */
+const clocks = async () => {
+  await Promise.all(['Europe/Stockholm', 'America/New_York'].map(async (zone) => {
+    const mine = await colleague(browser, { zone }), page = await mine.newPage()
+    page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const does = async (name: string, input: object) => { const said = await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+    const id = crypto.randomUUID()
+    await tells(page, `a time in ${zone}`, async () => {
+      await does('change', { changes: [{ kind: 'task', id, make: true, set: { title: `Clock ${zone}` } }] })
+      await page.goto(`${at}/task/${id}?view=all`)
+      const due = value(page, 'Due date'), year = new Date().getUTCFullYear() + 1
+      for (const [day, moment] of [[`${year}-04-08`, '07:00'], [`${year}-11-08`, '08:00'], [`${year}-01-18`, '08:00']]) {
+        await due.click(); await page.getByRole('textbox', { name: /^A day/ }).fill(day!); await page.keyboard.press('Enter')
+        await page.getByRole('textbox', { name: /^Time/ }).fill('09:00'); await page.getByRole('button', { name: 'Save', exact: true }).click()
+        await page.waitForTimeout(500)
+        const { rows } = await does('find', { kind: 'task', fields: ['due'], where: { field: 'id', is: id } })
+        is(`nine on ${day} is nine there (${rows[0].due}, seen from ${zone})`, rows[0].due?.startsWith(`${day}T${moment}`))
+        await due.click(); const shows = await page.getByRole('textbox', { name: /^Time/ }).inputValue(); await page.keyboard.press('Escape')
+        is(`and is shown as that (${shows}, seen from ${zone})`, shows === '09:00')
+      }
+    })
+    await does('change', { changes: [{ kind: 'task', id, trash: true }] })
+    await mine.close()
+  }))
+}
+
 const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
@@ -64,12 +88,17 @@ const today = async () => {
     const task = value(page, 'Assignee')
     await task.waitFor()
     const here = page.url()
-    for (const key of ['j', 'k']) {
-      await task.focus()
-      await page.keyboard.type(key)
-      is(`the assignee receives ${key}`, await page.getByRole('combobox').inputValue() === key && page.url() === here)
-      await page.keyboard.press('Escape')
-    }
+    await task.focus()
+    await page.keyboard.type('j')
+    const picker = page.getByRole('combobox')
+    is('the assignee receives j', await picker.inputValue() === 'j' && page.url() === here)
+    // The next key may already be waiting when Escape gives focus back.
+    await picker.evaluate((input) => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }))
+    })
+    is('the assignee receives k even before the browser reports the close', await picker.inputValue() === 'k' && page.url() === here)
+    await page.keyboard.press('Escape')
   })
   await page.context().close()
 }
@@ -247,6 +276,10 @@ const record = async () => {
     is('Escape closes the menu and not the company', !(await page.$('[role=menu]')) && !!(await page.$('aside')))
     const was = page.url()
     await page.getByRole('link', { name: 'Settings' }).click(); await page.getByRole('link', { name: 'Look and language' }).click()
+    await page.route('**/*sv.txt', (route) => route.abort())
+    await page.getByRole('radio', { name: 'Svenska' }).click(); await page.waitForSelector('text=Scope cannot be reached')
+    is('Swedish that does not arrive says so, and the page stays English', (await page.evaluate(() => document.documentElement.lang)) === 'en' && (await page.getByRole('radio', { name: 'English' }).getAttribute('aria-checked')) === 'true')
+    await page.unroute('**/*sv.txt')
     await page.getByRole('radio', { name: 'Svenska' }).click(); await page.waitForSelector('text=Kunder')
     await page.goBack(); await page.goBack(); await page.waitForURL(was); await page.waitForSelector('aside')
     is('all of it is in Swedish after that, and whoever goes back finds it as it was', (await page.innerText('aside')).includes('Sigge') !== undefined && /^Namn,/.test((await heads(page)).join()) && !/City|Domain/.test((await heads(page)).join()) && page.url().includes('words=havsbris'))
@@ -260,7 +293,7 @@ const values = async () => {
   const [page, other] = await Promise.all([opens('/customers?view=all&words=rimfrost'), opens('/customers?view=all&words=rimfrost', { as: 'colleague' })]), city = `Trialby ${Date.now() % 100_000}`
   const active = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
   await tells(page, 'a value', async () => {
-    for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article') }
+    for (const one of [page, other]) { await one.locator('[role=row] a').first().click(); await one.waitForSelector('aside article'); await one.locator('aside').getByRole('link', { name: 'Details' }).click() }
     const [was, below] = [(await value(page, 'City').boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
     await value(page, 'City').click()
     const [field, now] = [(await page.getByRole('textbox', { name: 'City' }).boundingBox())!, (await value(page, 'Domain name').boundingBox())!]
@@ -279,8 +312,8 @@ const values = async () => {
     await page.getByRole('button', { name: 'Write mine' }).click(); await other.waitForFunction(() => document.querySelector('aside')!.textContent!.includes('Mine'), undefined, { timeout: 5_000 }); good++
   })
   await tells(page, 'a value by keyboard', async () => {
-    await value(page, 'City').focus(); await page.keyboard.press('Tab')
-    is(`Tab goes from one value to the next (${await active()})`, /^Account owner|^Domain/.test((await active())!))
+    await value(page, 'Type of customer').focus(); await page.keyboard.press('Tab')
+    is(`Tab goes from one value to the next (${await active()})`, /^City/.test((await active())!))
     await value(page, 'Account owner').focus(); await page.keyboard.type('ker'); await page.waitForSelector('[role=option]')
     is(`letters begin to look for a colleague (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'ker' && (await page.locator('[role=option]').allInnerTexts()).join().includes('Kerstin'))
     await reads(page, 'a picker')
@@ -349,6 +382,103 @@ const lists = async () => {
   await page.context().close()
 }
 
+/** A customer by itself: what is next, what has happened, what belongs to it, and files. */
+const whole = async () => {
+  const page = await opens('/customers?view=all&words=solg%C3%A5rden', { width: 952 }), aside = page.getByRole('complementary')
+  await tells(page, 'the record by itself', async () => {
+    await page.locator('[role=row] a').first().tap(); await page.waitForSelector('aside'); await page.getByRole('link', { name: 'By itself' }).or(page.getByRole('button', { name: 'By itself' })).tap()
+    await page.waitForSelector('text=What belongs to it', { state: 'attached' }).catch(() => {}); await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
+    const place = (await page.locator('text=/^\\d+ of \\d+$/').innerText()).split(' ')[0]
+    await page.getByRole('button', { name: 'The next one' }).tap(); await page.waitForFunction((was) => !document.body.innerText.includes(`${was} of`), place); good++
+    await page.keyboard.press('Alt+ArrowUp'); await page.waitForFunction((was) => document.body.innerText.includes(`${was} of`), place); good++
+    await page.waitForFunction(() => !document.body.innerText.includes('Fetching'))
+    is('nothing stands wider than its place', await page.evaluate(() => [...document.querySelectorAll('.middle,.aside,.reads,.plot-window')].every((one) => one.scrollWidth <= one.clientWidth + 1)))
+    await reads(page, 'a customer by itself')
+  })
+  await tells(page, 'the next step', async () => {
+    // One that an earlier round has left is done first.
+    while (await page.getByRole('button', { name: 'Done' }).count()) { const n = await page.locator('.next-step').first().innerText(); await page.getByRole('button', { name: 'Done' }).first().tap(); await page.waitForFunction((n) => document.querySelector<HTMLElement>('.next-step')?.innerText !== n, n); await page.waitForTimeout(300) }
+    await page.getByRole('button', { name: 'Set a date' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap(); await page.locator('.next-step').getByRole('button', { name: 'Done' }).waitFor()
+    is('a day that is picked is the next step at once', !(await page.innerText('.next-step')).includes('Nothing is planned'))
+    await page.waitForSelector('text=There is a task for that day.'); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForSelector('text=Nothing is planned'); good++
+  })
+  await tells(page, 'somebody new', async () => {
+    const name = `Trial Person${Date.now() % 100_000}`
+    await aside.getByRole('button', { name: 'Add to people' }).tap(); await page.getByRole('combobox').fill(name); await page.getByRole('option', { name: `New: ${name}` }).tap()
+    await page.waitForTimeout(60); is('somebody new stands there at once', (await aside.innerText()).includes(name))
+    await page.waitForSelector(`text=${name} is there now.`); await aside.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Take off here' }).tap()
+    await page.waitForFunction((name) => !document.querySelector<HTMLElement>('.aside')!.innerText.includes(name), name); good++
+  })
+  await tells(page, 'a file', async () => {
+    const name = `Trial ${Date.now()}.txt`, chooser = page.waitForEvent('filechooser')
+    await page.getByRole('button', { name: 'Add a file' }).tap(); await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.alloc(1_500_000, 'network ') })
+    await page.waitForSelector(`a.card:has-text("${name}")`); good++
+    await page.locator(`a.card:has-text("${name}")`).first().tap(); await page.waitForSelector('iframe')
+    is('what is in a file is shown on its page', (await page.frameLocator('iframe').locator('body').innerText()).includes('network network'))
+    await page.goBack(); await page.waitForSelector(`a.card:has-text("${name}")`)
+    await page.getByRole('button', { name: `More for ${name}` }).tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await page.waitForSelector(`a.card:has-text("${name}")`, { state: 'detached' }); good++
+  })
+  await tells(page, 'cells out of a sheet', async () => {
+    // They come as words with a picture of them beside, and the words are what is meant.
+    const text = page.getByRole('textbox', { name: 'Write a note' }), sent: string[] = []
+    page.on('request', (one) => { if (one.postData()?.includes('"file"')) sent.push(one.postData()!) }); await text.focus()
+    const left = await text.evaluate((it) => { const data = new DataTransfer(); data.setData('text/plain', 'Umeå\t12'); data.items.add(new File(['x'], 'image.png', { type: 'image/png' })); return it.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })) })
+    await page.waitForTimeout(150); is('cells that are pasted in a text are its words, and no file', left && !sent.some((one) => one.includes('image.png')))
+  })
+  await tells(page, 'what has happened', async () => {
+    await page.getByRole('navigation', { name: 'Show' }).getByRole('link', { name: /^Changes/ }).tap(); is('one sort of thing has an address', page.url().includes('told=changes'))
+    const line = page.locator('.quiet-line[role=button]').first(); await line.focus(); await page.keyboard.press('Enter')
+    is('a line opens by keyboard, and says so', (await line.getAttribute('aria-expanded')) === 'true')
+    await reads(page, 'what has happened')
+  })
+  await page.context().close()
+}
+
+/** Find or do: by the keyboard on a desk, and by a finger on an unfolded phone. */
+const line = async () => {
+  const page = await opens('/customers'), field = page.getByRole('combobox'), names = () => page.locator('#offers [role=row][id]').allInnerTexts(), here = () => new URL(page.url()).pathname
+  const active = () => page.evaluate(() => { const it = document.activeElement!, id = it.getAttribute('aria-activedescendant'); return id ? document.getElementById(id)!.innerText.split('\n')[0]! : it.tagName })
+  await tells(page, 'the line', async () => {
+    const first = (await page.locator('[role=row] a').first().innerText()).split('\n').at(-1)!, half = first.slice(0, 5)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await reads(page, 'the line before anything is written')
+    await page.keyboard.type(half); await page.waitForTimeout(400)
+    is(`half a word finds a customer (${half}: ${(await names())[0]})`, (await names())[0]!.includes(half)); await reads(page, 'the line with what it has found')
+    const box = await page.locator('#offers').boundingBox(); for (let n = 0; n < 9; n++) await page.keyboard.press('ArrowDown')
+    const on = (await page.locator('#offers [aria-selected=true]').boundingBox())!
+    is('what the arrows have come to is seen', on.y >= box!.y - 1 && on.y + on.height <= box!.y + box!.height + 1)
+    await page.keyboard.press('Escape'); await page.waitForTimeout(80); is('Escape closes it, and one is where one was', !(await page.$('#offers')) && here() === '/customers')
+    await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type(first); await page.waitForTimeout(300); await page.keyboard.press('Tab'); await page.getByText('Set a date').first().waitFor(); await reads(page, 'what can be done with one')
+    is('Tab shows what can be done with it, and the keyboard stays', /^Write a note/.test(await active()))
+    await page.keyboard.type('set'); await page.keyboard.press('Enter'); await page.waitForSelector('[role=grid][aria-label=Days]'); await page.keyboard.press('Escape'); await page.waitForTimeout(80)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type('deals'); await page.keyboard.press('Enter'); await page.waitForURL((url) => url.pathname.endsWith('/deal'))
+    is('a place is gone to by its name', true); await page.waitForSelector('[role=row][tabindex]')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.type(first); await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.waitForURL(/customers\/[0-9a-f-]{36}/)
+    is('Enter opens what was found', true); await page.waitForFunction((name) => document.querySelector('aside,section')!.parentElement!.innerText.includes(name), first); await page.waitForTimeout(200)
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.waitForTimeout(200); is('what is open can be worked with at once', (await names()).some((one) => one.startsWith('Move to trash'))); await page.keyboard.press('Escape'); await page.waitForTimeout(60)
+    // Somebody who is in the middle of a value has it saved, as when they leave it in any other way.
+    const city = `Linby ${Date.now() % 100_000}`; await written(page, 'City', city); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); is('Ctrl K in the middle of a value saves it', (await holds(page, 'City')) === city)
+    await page.keyboard.press('ControlOrMeta+k'); await page.waitForTimeout(100); is('and the same key closes the line', !(await page.$('#offers')))
+    // Whoever looks something up in the middle of a note goes on where they were in it.
+    const note = page.getByRole('textbox', { name: 'Write a note' }); await note.click(); await page.keyboard.type('before after'); for (let n = 0; n < 5; n++) await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape'); await page.waitForTimeout(100); await page.keyboard.type('and ')
+    is(`after the line one writes on where one was (${await note.inputValue()})`, (await note.inputValue()) === 'before and after'); await note.fill('')
+    const mail = `a${Date.now()}@example.test`; await page.goto(`${at}/people?columns=name,more_emails`); await page.locator('[role=row][tabindex]').nth(7).focus(); for (const key of ['ArrowRight', 'ArrowRight', 'Enter']) await page.keyboard.press(key)
+    await page.locator('[popover] textarea').waitFor(); await page.locator('[popover] textarea').fill(mail); await page.keyboard.press('ControlOrMeta+k'); await field.waitFor(); await page.keyboard.press('Escape')
+    is('and so is what stands in a box of several lines', await page.locator('[role=row]', { hasText: mail }).first().waitFor().then(() => true, () => false))
+    await page.locator('body').click({ position: { x: 2, y: 2 } }); await page.keyboard.press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); await reads(page, 'the page of keys')
+  })
+  await page.context().close()
+  const held = await opens('/customers', { width: 950 })
+  await tells(held, 'the line by a finger', async () => {
+    const press = (what: ReturnType<Page['locator']>) => engine === 'firefox' ? what.click() : what.tap()
+    await press(held.getByRole('button', { name: 'Find or do' })); await held.getByRole('combobox').waitFor(); await held.keyboard.type('bygg'); await held.waitForTimeout(300)
+    await press(held.locator('#offers').getByRole('button', { name: /^What to do with/ }).first()); await held.getByText('Set a date').first().waitFor(); await reads(held, 'what can be done, by a finger')
+    await press(held.getByRole('button', { name: 'Back' })); await held.waitForTimeout(100); is('and there is a way back', !(await held.getByText('Set a date').count()))
+    await press(held.getByRole('button', { name: 'Close', exact: true })); await held.waitForTimeout(100); is('and a way out', !(await held.$('#offers')))
+  })
+  await held.context().close()
+}
+
 /** What is half written stays with what it was written on, and nothing of it is lost. */
 const halves = async () => {
   const page = await opens('/customers?view=all&words=granlunda'), said: string[] = []
@@ -364,11 +494,16 @@ const halves = async () => {
     await page.waitForTimeout(50); await page.keyboard.press('ControlOrMeta+z')
     await page.waitForTimeout(50)
     is(`the field takes back its own letters (${await field.inputValue()})`, (await left) && (engine === 'webkit' || (await field.inputValue()) !== `${second} X`) && !said.some((one) => one.includes('"undo"')))
-    await field.fill(`${second} Y`); await page.goBack(); await page.waitForTimeout(100)
+    await field.fill(`${second} Y`); await page.goBack()
+    await page.getByText('Name is saved.', { exact: true }).waitFor()
     is('a name that is half typed does not come along to another company', (await holds(page, 'Name')) === first)
-    is('and is saved where it was typed', said.some((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`)))
-    await aside_of(page); await page.waitForTimeout(200); await page.keyboard.press('ControlOrMeta+z'); await page.waitForFunction((name) => [...document.querySelectorAll('[role=row] a')].some((one) => one.lastElementChild!.textContent === name), second).catch(() => {})
-    is('and outside of a field that key takes back what was saved', said.some((one) => one.includes('"undo"')) && (await rows(page)).includes(second))
+    const saved = said.find((one) => one.includes(`"set":{"name":"${second} Y"},"from":{"name":"${second}"}`))
+    is('and is saved where it was typed', !!saved)
+    await aside_of(page); await page.keyboard.press('ControlOrMeta+z')
+    await page.getByText('Undone.', { exact: true }).waitFor()
+    is('outside of a field that key takes back the saved change', saved && said.some((one) => one.includes(`"do":"undo","with":{"call":"${JSON.parse(saved).id}"}`)))
+    await page.waitForFunction((name) => [...document.querySelectorAll('[role=row] a')].some((one) => one.lastElementChild!.textContent === name), second)
+    is('the original name is back on its row', (await rows(page)).includes(second))
     // The line is cut while a note is on its way.
     const text = page.getByRole('textbox', { name: 'Write a note' })
     await page.route('**/do', (one) => one.abort()); await text.fill('A long note'); await page.getByRole('button', { name: 'Write', exact: true }).click()
@@ -415,7 +550,31 @@ const finger = async () => {
   await page.context().close()
 }
 
+const drawings = (page: Page) => page.waitForFunction(() => [...document.querySelectorAll('use')].every((one) => document.getElementById(one.getAttribute('href')!.slice(1))))
+const moreDrawings = (page: Page) => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('more.svg')).length)
+const firstDrawings = async (page: Page) => {
+  await drawings(page)
+  is('a list needs only the first drawings', await moreDrawings(page) === 0)
+}
+
 /** Nothing makes the page itself wider than the screen. */
+/** What each place in the menu shows first, and that nothing is cut beside something that is open. */
+const firsts = async () => {
+  const page = await opens('/people', { width: 950 })
+  await tells(page, 'what each place shows first', async () => {
+    for (const [kind, tab] of [['deal', 'Open'], ['assignment', 'Ongoing'], ['application', 'Open'], ['mailing', 'All']]) {
+      await page.goto(`${at}/${kind}`); const on = page.locator('header nav [aria-current=page]'); await on.waitFor()
+      is(`${kind} begins with ${tab} (${await on.innerText()})`, (await on.innerText()).startsWith(tab!)); await reads(page, `the first view of ${kind}`)
+    }
+    const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
+    await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
+    await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+    is('beside a customer no column is cut', await fits())
+  })
+  await page.context().close()
+}
+
 /** The head of a list at each width that an unfolded phone, a tablet and a small window have, with somebody open and not, in both languages, with five who own something, and with lists that somebody has saved beside ours. */
 const rooms = async () => {
   await Promise.all([false, true].map(async (sv) => {
@@ -467,6 +626,8 @@ const rooms = async () => {
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
+    await firstDrawings(page)
+    await reads(page, 'Customers at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
@@ -477,48 +638,144 @@ const narrow = async () => {
 }
 
 const looks = async (dark: boolean) => {
-  const [list, parts] = await Promise.all([opens('/customers', { dark }), opens('/parts', { dark })])
+  const list = await opens('/customers', { dark })
+  await firstDrawings(list)
   await reads(list, `the list, ${dark ? 'dark' : 'light'}`)
   is('every sign is drawn', await list.evaluate(() => { const all = [...document.querySelectorAll<SVGUseElement>('#page use')]; return all.length > 10 && all.every((one) => one.getBoundingClientRect().width > 0) }))
   await tells(list, 'the calendar', async () => {
     await list.locator('[role=row] a').nth(1).click(); await list.waitForSelector('aside'); await list.locator('aside').getByRole('button', { name: /^When/ }).click(); await list.waitForSelector('[popover]')
     await reads(list, `the calendar, ${dark ? 'dark' : 'light'}`)
   })
-  await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
-  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` }); await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
-  await Promise.all([list.context().close(), parts.context().close()])
+  await list.screenshot({ path: `${pictures}/open-${dark ? 'dark' : 'light'}.png` })
+  const writes = await list.evaluate(() => !document.documentElement.dataset.files)
+  await list.context().close()
+  if (writes) {
+    const parts = await opens('/parts', { dark })
+    await reads(parts, `the parts, ${dark ? 'dark' : 'light'}`)
+    await parts.screenshot({ path: `${pictures}/parts-${dark ? 'dark' : 'light'}.png` })
+    await parts.context().close()
+  }
+}
+
+const figures = async () => {
+  const page = await opens('/customers')
+  const id = crypto.randomUUID()
+  const change = async (how: object) => {
+    const changes = [{ kind: 'dashboard', id, ...how }]
+    const answer = await page.request.post(at + '/do', { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+    if (!answer.ok()) throw new Error(await answer.text())
+  }
+  const blocks = [
+    { type: 'chart', title: 'Deals by stage', looks: 'bars', ask: { kind: 'deal', by: 'stage' } },
+    { type: 'text', title: 'Target', body: 'Three meetings' },
+  ]
+  await change({ make: true, set: { name: 'Sales', layout: { tabs: [{ title: 'Today', blocks }, { title: 'Later', blocks: [] }] } } })
+  try {
+    await tells(page, 'a dashboard on paper and on the keyboard', async () => {
+      await page.emulateMedia({ media: 'print' })
+      is('printing the dashboard has left ordinary lists their rows', (await page.locator('[role=grid]').first().boundingBox())!.height > 100)
+      await page.goto(at + '/figures/' + id)
+      await page.locator('.plot-mark').first().waitFor()
+      is('the report stands without the side rail', !await page.locator('.side').isVisible())
+      await page.emulateMedia({ media: 'screen' })
+      const tabs = page.getByRole('navigation', { name: 'Dashboard tabs' })
+      await tabs.getByText('Later').click()
+      await page.getByText('No blocks on this tab').waitFor()
+      await tabs.getByText('Today').click()
+      const table = page.getByRole('button', { name: 'Show table' })
+      await table.click()
+      await page.getByRole('table', { name: 'Deals by stage' }).waitFor()
+      await reads(page, 'a dashboard')
+      await page.getByRole('button', { name: 'Show chart' }).click()
+      const bar = page.locator('.plot-mark').first()
+      await bar.focus()
+      await page.keyboard.press('Enter')
+      await page.waitForURL(/\/deal\?view=all&only=/)
+      const tests = JSON.parse(new URL(page.url()).searchParams.get('only')!)
+      is('a bar leads to its own stage', tests.length === 1 && tests[0].field === 'stage')
+    })
+  } finally {
+    await change({ trash: true })
+    await page.context().close()
+  }
+}
+
+const rollout = async () => {
+  const page = await opens('/customers')
+  if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
+    const old = await page.request.get(at + '/next/today.wasm')
+    is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    for (const width of [390, 950, 1440]) {
+      const mine = await colleague(browser, { width }), tab = await mine.newPage()
+      const release = Promise.withResolvers<void>()
+      await tab.route('**/*.screens.wasm', async (route) => { await release.promise; await route.continue().catch(() => {}) })
+      await tab.goto(at + '/customers', { waitUntil: 'commit' })
+      try {
+        await tab.waitForSelector('#waiting nav:visible', { timeout: 4_000 })
+        is(`the menu, head and quiet rows precede the program at ${width}`, await tab.locator('#waiting header:visible').count() > 0 && await tab.locator('#waiting .many:visible').count() === 1 && !await tab.$('#page > *'))
+      } finally { release.resolve() }
+      await tab.waitForSelector('[role=row][tabindex]')
+      is('the frame leaves when the page is ready', !await tab.$('#waiting'))
+      await mine.close()
+    }
+  }
+  await page.context().close()
+
+  const swedish = await colleague(browser, { sv: true }), retry = await swedish.newPage()
+  await tells(retry, 'the first attempt to bring the Swedish words fails', async () => {
+    let attempts = 0
+    await retry.route('**/*sv.txt', (route) => ++attempts === 1 ? route.abort() : route.continue())
+    await retry.goto(at + '/customers')
+    await retry.waitForSelector('[role=row][tabindex]')
+    is('Swedish comes through on the second attempt', attempts === 2 && await retry.locator('html').getAttribute('lang') === 'sv' && await retry.getByRole('link', { name: 'Kunder', exact: true }).isVisible())
+  })
+  await swedish.close()
+
+  await Promise.all(['host.js', 'screens.wasm'].map(async (name) => {
+    const mine = await colleague(browser), next = await mine.newPage()
+    await tells(next, `a page reaches a city ten seconds before ${name}`, async () => {
+      let attempts = 0
+      const until = Date.now() + 10_000
+      await next.route((url) => url.pathname.endsWith(name), (route) => {
+        attempts++
+        return Date.now() < until ? route.fulfill({ status: 404 }) : route.continue()
+      })
+      await next.goto(at + '/customers')
+      await next.getByText('Scope is trying again …').waitFor()
+      await next.waitForSelector('[role=row][tabindex]', { timeout: 24_000 })
+      is(`${name} was tried again and the page opened`, attempts > 1 && !await next.$('#waiting'))
+    })
+    await mine.close()
+  }))
 }
 
 const areas = async () => {
   const page = await opens('/customers', { width: 950, builds: true })
   await tells(page, 'changing areas', async () => {
-    const parts = page.getByRole('link', { name: 'Parts', exact: true })
-    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('parts.wasm')).length)
-    is('a list does without the program of another area', await programs() === 0)
+    const today = page.getByRole('link', { name: 'Today', exact: true })
+    const programs = () => page.evaluate(() => performance.getEntriesByType('resource').filter((e) => e.name.endsWith('.wasm')).length)
+    is('a list brings one program', await programs() === 1)
     await page.locator('[role=row] a').first().click()
     const field = page.getByRole('textbox', { name: 'Write a note' })
     await field.fill('Half written')
     const here = page.url()
-    if (existsSync(`${import.meta.dir}/dist/parts.wasm.br`)) {
-      const asked = page.waitForResponse((r) => r.url().endsWith('/parts.wasm'))
-      await parts.focus()
-      is('the keyboard brings the area before entering it', (await asked).ok() && page.url() === here)
-    }
-    await parts.click()
-    await parts_stand(page)
+    await today.click()
+    await page.waitForSelector('.today-row')
     await page.goBack()
     await page.waitForSelector('aside textarea')
     is('back from another area keeps the note', (await field.inputValue()) === 'Half written' && page.url() === here)
     await page.goForward()
-    await parts_stand(page)
-    is('a second visit needs no second copy', await programs() <= 1)
-    // Somebody comes back to a list far down, and presses before its rows are there.
+    await page.waitForSelector('.today-row')
+    is('a second visit needs no second copy', await programs() === 1)
+    await drawings(page)
+    is('the remaining drawings come just once', await moreDrawings(page) === 1)
+    // Somebody comes back to a list far down while the line is slow.
     await page.getByRole('link', { name: 'People', exact: true }).click(); await page.waitForSelector('[role=row][tabindex]')
     await page.evaluate(() => { document.querySelector('[role=grid]')!.scrollTop = 20_000 }); await page.waitForTimeout(150)
-    await parts.click(); await parts_stand(page)
+    await today.click(); await page.waitForSelector('.today-row')
     await page.route('**/do', async (route) => { await new Promise((go) => setTimeout(go, 600)); await route.continue().catch(() => {}) })
     await page.goBack(); await page.getByRole('textbox', { name: 'Filter' }).click()
-    is('the rows are not there yet', !(await page.$('[role=row][tabindex]')))
+    is('the rows are still there without a second answer', !!(await page.$('[role=row][tabindex]')))
     await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(100)
     is('and a window that somebody has pressed in meanwhile is full of rows', await page.evaluate(() => { const list = document.querySelector('[role=grid]')!.getBoundingClientRect(); return [60, 300, 500].every((y) => !!document.elementFromPoint(list.left + 100, list.top + y)?.closest('[role=row][tabindex]')) }))
     await page.unroute('**/do')
@@ -531,24 +788,25 @@ const areas = async () => {
 const ids = async () => {
   const page = await opens('/customers')
   await tells(page, 'ids', async () => {
-    const said = await page.evaluate(async (file) => {
+    const said = await page.evaluate(async () => {
+      const file = document.querySelector<HTMLLinkElement>('link[type="application/wasm"]')?.href ?? '/next/screens.wasm'
       const { exports } = (await WebAssembly.instantiateStreaming(fetch(file), {})).instance, it = exports as any, about = '0a0b0c0d-1122-4334-a556-677889900112'
       const lent = (what: object) => { const raw = new TextEncoder().encode(JSON.stringify(what)), at = it.blood_alloc(raw.length, 16) >>> 0; new Uint8Array(it.memory.buffer, at, raw.length).set(raw); return [at, raw.length] }
       it.__wasm_call_ctors?.()
-      const app = it.screens_begin(...lent({ address: '/customers', dice: { one: 1234567, two: 7654321 } }), 1), seen = new Map<string, number>(), wrong: string[] = []
+      const app = it.screens_begin(...lent({ address: `/customers/${about}`, dice: { one: 1234567, two: 7654321 } }), 1, 0, 0), seen = new Map<string, number>(), wrong: string[] = []
       const tell = (what: object, body: object) => {
         const size = it.screens_happened(app, ...lent({ now: 1, ...what }), ...lent(body)), out = it.blood_alloc(size, 16) >>> 0
         it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
         return (JSON.parse(text) as { then: { do: string; id: string; body: string }[] }).then.filter((one) => one.do === 'Fetch' && one.body.includes('"change"'))
       }
-      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ Write: { about, text: `Note ${n}`, day: '' } }) }, {})) {
+      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ One: { said: { Write: { text: `Note ${n}`, day: '' } } } }) }, {})) {
         const [note, link] = (JSON.parse(one.body) as { steps: { with: { changes: { id: string; set: Record<string, string> }[] } }[] }).steps[0]!.with.changes
         if (link!.set.target !== about || link!.set.item !== note!.id || note!.set.body !== `Note ${n}`) wrong.push(one.body.slice(0, 400))
         for (const id of [one.id, note!.id, link!.id]) { seen.set(id, (seen.get(id) ?? 0) + 1); if (/0{8}$|^0{8}/.test(id)) wrong.push(id) }
         tell({ what: 'came', text: one.id, status: 200 }, { answers: [{ touched: 1 }] })
       }
       return { ids: seen.size, wrong: [...wrong, ...[...seen].filter(([, n]) => n > 1).map(([id]) => `twice ${id}`)] }
-    }, `/next/${existsSync(`${import.meta.dir}/dist/customers.wasm`) ? 'customers' : 'screens'}.wasm`)
+    })
     is(`4,500 ids are whole, and none is there twice (${said.ids}, ${said.wrong.length} wrong, such as ${said.wrong[0]})`, said.ids === 4_500 && !said.wrong.length)
   })
   await page.context().close()
@@ -574,20 +832,10 @@ const fallen = async () => {
   })
   /** The next time that it begins, or hears of a press or a letter. */
   const ruins = (what: 'begin' | 'press' | 'type', times = 1) => page.evaluate(([what, times]) => { (globalThis as any).ruin[what] = times }, [what, times] as const)
-  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true }), parts = page.getByRole('link', { name: 'Parts', exact: true })
+  const text = page.getByRole('textbox', { name: 'Write a note' }), name = page.getByRole('textbox', { name: 'Name', exact: true })
   const caret = () => page.evaluate(() => { const at = document.activeElement as HTMLInputElement; return `${at.getAttribute('aria-label') ?? at.getAttribute('placeholder')} ${at.selectionStart}` })
   await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
-  await tells(page, 'a trap at a change of area', async () => {
-    await page.locator('[role=row] a').first().click(); await text.fill('Half written')
-    const here = page.url()
-    await ruins('begin'); await parts.click(); await parts_stand(page)
-    is('an area that falls as it begins is begun again', fell === 1 && page.url().endsWith('/parts'))
-    await page.goBack(); await text.waitFor()
-    is('and what was half written is there', (await text.inputValue()) === 'Half written' && page.url() === here)
-    await ruins('begin', 3); await parts.click(); await page.getByText('Scope cannot be reached.', { exact: false }).waitFor()
-    is('when it falls each time the old one goes on', page.url() === here && (await text.inputValue()) === 'Half written')
-    await text.fill('More'); is('and hears what is written', (await page.evaluate(() => JSON.stringify((globalThis as any).scope.state()))).includes('More')); await text.fill('')
-  })
+  await page.locator('[role=row] a').first().click(); await text.waitFor()
   await tells(page, 'a trap in a page that is open', async () => {
     const line = `Written once ${Date.now()}`, was = await holds(page, 'Name'), calls: string[] = []
     let lets = () => {}
@@ -632,8 +880,9 @@ const fallen = async () => {
 const interrupted = async () => {
   const page = await opens('/customers', { width: 950, dark: true })
   await tells(page, 'losing a reply and signing in again', async () => {
-    let version = 'one'
-    await page.route('**/version', (route) => route.fulfill({ json: { revision: version } }))
+    await firstDrawings(page)
+    let version = 'one', checks = 0
+    await page.route('**/version', (route) => { checks++; return route.fulfill({ json: { revision: version } }) })
     await Promise.all([page.waitForResponse((r) => r.url().endsWith('/version')), page.reload()])
     const calls: string[] = []
     const note = `One note ${Date.now()}`, text = page.getByRole('textbox', { name: 'Write a note' })
@@ -651,6 +900,7 @@ const interrupted = async () => {
     const again = page.getByText('Sign in to Scope again', { exact: false })
     await again.waitFor()
     await text.fill('Next draft')
+    is('opening the line needs no second version check', checks === 1)
     version = 'two'
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     await again.waitFor({ state: 'hidden' })
@@ -763,7 +1013,7 @@ const settings = async () => {
     is('and is taken back', true)
     await admin.goto(`${at}/colleagues/new`); await admin.getByRole('textbox', { name: /e-mail addresses/ }).fill(`new.${Date.now()}@aspvik.example`)
     await admin.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('button', { name: 'Invite', exact: true }).last().click()
-    await admin.getByText('The invitation is on its way.').waitFor(); await admin.getByRole('button', { name: 'Undo' }).waitFor()
+    await admin.getByText('The invitation is on its way.').waitFor()
     await admin.waitForURL(/view=invited/); await admin.locator('aside').getByRole('button', { name: 'Close' }).click(); await admin.getByText('Send again').first().waitFor()
     await reads(admin, 'who is invited')
     const many = await admin.getByRole('button', { name: 'Withdraw' }).count()
@@ -800,7 +1050,33 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 // `play.ts halves halves` is that part alone, twice.
-const named = Object.entries({ today, twice, desk, lists, record, values, halves, rooms, narrow, areas, ids, fallen, interrupted, light, dark, places, settings, finger }), only = process.argv.slice(2)
+// Each on a line of its own, so that two who add one do not meet.
+const named = Object.entries({
+  figures,
+  clocks,
+  today,
+  twice,
+  desk,
+  lists,
+  line,
+  record,
+  whole,
+  values,
+  halves,
+  rooms,
+  firsts,
+  narrow,
+  rollout,
+  areas,
+  ids,
+  fallen,
+  interrupted,
+  light,
+  dark,
+  places,
+  settings,
+  finger,
+}), only = process.argv.slice(2)
 const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => name !== 'finger' || engine === 'chromium')
 // The containers of the others draw on the processor, and for one page at a time.
 const plays = ([name, one]: [string, () => Promise<unknown>]) => one().catch((e) => bad.push(`${name} stopped after ${Math.round((performance.now() - began) / 1000)} s: ${(e as Error).message.split('\n')[0]}`))

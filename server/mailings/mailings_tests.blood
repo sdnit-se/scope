@@ -394,7 +394,9 @@ test "what somebody pressed is what they saw, and nothing goes when anything has
             let (list, people) = listed_people(olga, ["anna@acme.example", "bo@acme.example"])?
             let mail = mail_to(olga, list, "business")?
             let words = to("content", as_json(mail_of(heading("p", "Hejsan")))?)
+            // What is shown is the first one's mail, and what is pressed is the address of each.
             let changes: Vec<Changes> = [
+                these_changes([Change.to("person", people[1], [to("email", "another@acme.example")])]),
                 these_changes([on_the_list(list, new_person(olga, "cia@acme.example")?)]), blocking(people[1], "Asked"),
                 these_changes([Change.to("draft", mail, [to("ground", "newsletter")])]),
                 these_changes([Change.to("draft", mail, [to("ground", "business"), words.clone()])]),
@@ -562,6 +564,30 @@ test "when nobody hears whether Amazon took them, those that are known to have g
             due_now()?
             assert all_done()? == 1 && went_to()? == "anna bo bo" && copies(mailing)? == "anna:sent bo:sent"
             assert fields_of(olga, "mailing", uuid(mailing)?, "state gone")? == "sent 2"
+        }
+    }
+}
+
+test "a letter of a mailing that did not arrive waits to go again once, however many press, and each time after another look" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let olga = olga()?
+            let (list, _) = listed_people(olga, ["anna@acme.example"])?
+            let _ = pressed(olga, mail_to(olga, list, "business")?)
+            Posted.next(.Unsure)
+            let _ = all_done()?
+            let letter = uuid(Db.ask(sql"SELECT r.uid FROM letter_all l JOIN record r ON r.id = l.id")?)?
+            // Amazon may still be at it.
+            assert letter_settled(olga, letter, false).starts_with("busy: ")
+            Turned.it_is(moment_after(Db.now(), "+4 minutes"))
+            let again = Call { id: .Some(new_id()), steps: [step("letter.settle", scope.letters.SettleLetter { letter, arrived: false })] }
+            let seen = at(calls(olga, Call { preview: true, ..again.clone() })?, "seen")
+            assert letter_settled(olga, letter, false) == "done" && letter_settled(olga, letter, false) == "taken: It waits to go again already."
+            Posted.next(.Unsure)
+            assert all_done()? == 1 && went_to()? == "anna anna"
+            Turned.it_is(moment_after(Db.now(), "+4 minutes"))
+            assert (try calls(olga, Call { expect: .Some(seen), ..again })) is .Err(e) && e.code is .Moved
         }
     }
 }
@@ -858,6 +884,7 @@ test "a mailing that an agent sends to many waits its two minutes too, and is no
             Turned.it_is(moment_after(Db.now(), "+121 seconds"))
             Posted.next(.Unsure)
             assert all_done()? > 0
+            Turned.it_is(moment_after(Db.now(), "+4 minutes"))
             // One of its letters that the agent says did not arrive waits again, and does not go at once.
             let (letter, sent) = (uuid(Db.ask(sql"SELECT r.uid FROM letter t JOIN record r ON r.id = t.id WHERE t.sent_at IS NULL ORDER BY t.id LIMIT 1")?)?, Posted.posted().len())
             let again = refusal(claude, "letter.settle", scope.letters.SettleLetter { letter, arrived: false })

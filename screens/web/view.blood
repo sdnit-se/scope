@@ -28,6 +28,8 @@ pub enum Set {
     Near(Act),
     /// A press on a row with Ctrl or Command, which picks one more, and with Shift, which picks all as far as there.
     Pick(Act), Reach(Act),
+    /// Files are dropped or pasted in it, or picked by a press on something in it that `.Chooses`: `TYPED` is what `d.sends_files` takes.
+    Files(Act), Chooses,
     /// Keys, such as `Enter Mod+Enter ArrowDown`. The browser does nothing of its own with them. `Letter` is any letter where nothing is written in, and what is pasted there: that is `TYPED`.
     Keys(str, Act),
     /// Shown over the page beside what stands before it, until somebody presses elsewhere or on Escape. Then this is done.
@@ -67,7 +69,10 @@ pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
 pub enum Track { Px(u64), Hug, Share(u64), Least(u64) }
 
 @derive(Copy, Eq, std.Json)
-pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Near, Pick, Reach }
+pub enum On_ { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Files, Near, Pick, Reach }
+
+/// What somebody is at: records of a kind, where one of them opens on the page as it stands, with `TYPED` for its id, and where one goes when what is open is thrown away with them.
+pub struct About { pub kind: str = "", pub ids: Vec<str> = [], pub opens: str = "", pub leaves: str = "" }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
 
@@ -110,12 +115,15 @@ pub struct View {
     /// What is open on the page, and the text that it was opened with.
     pub open: str = "", pub open_text: str = "",
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
-    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub hears_turn: u64 = 0,
+    pub offline: bool = false,
+    pub kinds: Vec<scope.Kind> = [], pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub files: Vec<Sending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     /// The `.Name` of what has the keyboard, and of what Tab goes to from what is being drawn, where that is not the next thing on the page.
     pub has: str = "", pub next: str = "",
     /// What a value in a row is called for `focus`: `cell ID owner`. The arrows go from there, and it stays with its record when others pass that.
     pub cell: str = "",
+    /// What is open or picked. A page says so while it is drawn, and what lies over it knows what is meant.
+    pub about: About = About {},
     /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
     pub row: u64 = 36, pub touch: bool = false, pub narrow: bool = false,
     /// How wide the page is, in steps of fifty pixels.
@@ -129,6 +137,8 @@ pub struct View {
     /// What is kept and has become something else while this was drawn.
     pub changed: Vec<u64> = [],
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
+    /// The height of the page until a list has been measured.
+    pub high: f64 = 900.0,
     pub spare: u64 = SPARE,
     /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
     pub air: u64 = 0,
@@ -137,7 +147,7 @@ pub struct View {
     /// While parts are shown and not used, none of them takes the keyboard.
     pub still: bool = false,
     /// Where the page goes in what stands around it.
-    pub hole: u32 = NONE,
+    pub hole: u32 = NONE, over: u32 = NONE,
     priv at: u32 = NONE,
     priv counts: Vec<(u64, u64)> = [],
 }
@@ -156,24 +166,39 @@ pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
 pub enum Answer<T> { Waits, Sorry(str), Here(T) }
 
 pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Answer<T> {
+    let age = Age {}
+    match move v.refresh<I, T>(name, input, mut age) {
+        .Waits => .Waits, .Sorry(why) => .Sorry(why), .Here(value) => if age.updating || age.since > 0 { .Waits } else { .Here(value) },
+    }
+}
+
+/// Keep choices while the same question is asked again. Hide the old values
+/// while updating, or give their time if disconnected. When several answers
+/// make one figure they share an age and take the earliest time.
+@derive(Copy)
+pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
+pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
     let ask = step(name, input)
     uses(mut v.answers, ask, v.hears_turn)
     let .Some(k) = v.answers.get_view(ask) else { return .Waits }
-    if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
-    if k.version == 0 || k.old || k.flies { return .Waits }
+    if !k.sorry.is_empty() && !(v.offline && k.sorry == AWAY) { return .Sorry(k.sorry.clone()) }
+    if k.version == 0 { return .Waits }
     let reply = std.json.decode<T>(k.text) catch { bad => return .Sorry("The answer cannot be read: ${bad.format()}") }
+    if v.offline {
+        if age.since == 0 || age.since > k.came { age.since = k.came }
+    } else if k.old || k.flies { age.updating = true }
     .Here(reply)
 }
 
-/// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before. The first one is
-/// `true` while it waits.
+/// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before, and
+/// the first one is `true`. An answer that is only asked for anew stands meanwhile, or what somebody is about to press would come and go.
 pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) {
     let ask = step(name, input)
     let before = v.own("asked", ask.clone())
-    let (waits, now) = looked<T>(mut v.answers, ask, v.hears_turn)
+    let now = looked<T>(mut v.answers, ask, v.hears_turn).1
     if now is .Some(_) {
         v.slots.insert(before.slot, Slot { value: std.json.encode(ask), turn: v.turn })
-        return (waits, now)
+        return (false, now)
     }
     (true, if before.now == ask { .None } else { looked<T>(mut v.answers, before.now, v.hears_turn).1 })
 }
@@ -202,6 +227,8 @@ pub fn View.begin(mut v: View) {
     v.counts.clear()
     v.turn += 1
     v.hole = NONE
+    v.over = NONE
+    v.about = About {}
     v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
 }
 
@@ -243,6 +270,15 @@ pub fn View.here(mut v: View) { v.hole = v.at }
 pub fn View.into_hole(mut v: View) {
     if v.hole != NONE { v.at = v.hole }
     v.counts.push((0, 0))
+}
+
+/// What lies over the page goes here, after all else that stands in the same element.
+pub fn View.over(mut v: View) { v.over = v.at }
+fn View.into_over(mut v: View) -> bool {
+    if v.over == NONE { return false }
+    v.at = v.over
+    v.counts.push((0, 0))
+    true
 }
 
 /// One with nothing in it, such as a field.
@@ -335,6 +371,8 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Near(act) => v.hears(node, .Near, act, mut hears, "near"),
         .Pick(act) => v.hears(node, .Pick, act, mut hears, "pick"),
         .Reach(act) => v.hears(node, .Reach, act, mut hears, "reach"),
+        .Files(act) => v.hears(node, .Files, act, mut hears, "files"),
+        .Chooses => word(mut hears, "choose"),
         .Keys(keys, act) => {
             // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
             let writing: Vec<str> = []
@@ -393,7 +431,7 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
     }
 }
 
-fn is_of_writing(key: str) -> bool { key is "Mod+z" | "Mod+Shift+z" | "Mod+y" | "Mod+a" | "Mod+c" | "Mod+x" | "Mod+v" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End" | "Delete" | "Backspace" | "Space" | "Letter" }
+fn is_of_writing(key: str) -> bool { key is "Mod+z" | "Mod+Shift+z" | "Mod+y" | "Mod+a" | "Mod+c" | "Mod+x" | "Mod+v" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Alt+ArrowUp" | "Alt+ArrowDown" | "Home" | "End" | "Delete" | "Backspace" | "Space" | "Letter" }
 
 /// A state of its own for the part that is being drawn. It is asked for inside the element that the part is.
 pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
@@ -404,6 +442,21 @@ pub fn View.own<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
 
 /// One that stays in this browser, and is the same wherever it is asked for by this name.
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> { v.slot(mixed(7, name), name, first) }
+
+/// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.
+pub fn View.is_new(mut v: View, name: str) -> bool {
+    let own = v.own(name, false)
+    if own.now { return false }
+    v.slots.insert(own.slot, Slot { value: "true", turn: v.turn })
+    true
+}
+/// Puts something in what is kept by this name, while the page is drawn. Say it once, with `is_new`.
+pub fn View.keeps<T: std.Json>(mut v: View, name: str, value: T) {
+    let slot = mixed(7, name)
+    let was = v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone() }
+    v.slots.insert(slot, Slot { value: std.json.encode(value), turn: v.turn, ..was })
+    v.changed.push(slot)
+}
 
 /// One that goes along with a text that somebody writes, such as the day of a note: `v.along("day ..", draft, "")`. It stays for as long as there is a text, and begins anew when somebody comes to
 /// where none is.
@@ -473,7 +526,7 @@ const MANY: Look = look("many", [.Holds])
 priv fn View.scrolled(mut v: View) -> Scrolled {
     let at = v.at
     while !v.tree.nodes[at].scrolls && v.tree.nodes[at].parent != NONE { at = v.tree.nodes[at].parent }
-    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled {}).now
+    v.slot(scroll_slot(v.tree.nodes[at].id), "", Scrolled { high: v.high }).now
 }
 pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
 

@@ -21,6 +21,10 @@ pub struct Call {
     pub preview: bool = false,
     /// The `seen` of a preview with the same `id`. Refused as `moved` if anything else would happen now.
     @std.Json(omit_empty) pub expect: Option<str> = .None,
+    /// Until when it counts, by Scope's clock, which a preview tells in `at`. After that it is refused as `late`, and nothing with its id is ever begun, whatever
+    /// comes later. What was done in time is answered as it was. So whoever lost an answer sends the same again and knows: it is done, or it never will be. With
+    /// a moment that is over it is only that question, and takes back what has not come yet.
+    @std.Json(omit_empty) pub until: Option<str> = .None,
     /// Long texts whole. An agent otherwise reads the beginning of each, with how long all of it is.
     pub whole: bool = false,
 }
@@ -40,6 +44,8 @@ pub struct Answer {
     pub later: Vec<Later>,
     /// Stands for exactly these changes.
     @std.Json(omit_empty) pub seen: Option<str>,
+    /// When this was shown and not done, by Scope's clock. The `until` of the call that does it is reckoned from here.
+    @std.Json(omit_empty) pub at: Option<str> = .None,
     /// What of it has not happened yet, and how it is stopped until then.
     @std.Json(omit_empty) pub waits: Option<str> = .None,
 }
@@ -47,11 +53,15 @@ pub struct Answer {
 @derive(std.Json, Ts)
 pub struct Later { pub id: Id, @std.Json(raw) pub steps: str, pub due: str }
 
-/// Whatever is refused has written nothing, and neither has what was only to be shown. `asked` is what `w.by` said.
+/// Whatever is refused leaves nothing behind, but that a call came too late, which closes its id.
+priv fn undone_by(e: Refusal) needs { Db } { if !(e.code is .Late) { Db.ends(.Goes) } }
+
+/// What was only to be shown has written nothing either. `asked` is what `w.by` said.
 priv fn closed<T>(move result: Result<T, Refusal>, keep: bool, w: Work, asked: str) -> T
     needs { Db } fails { Refusal }
 {
-    if result.is_err() || !keep { Db.ends(.Goes) }
+    if result is .Err(e) { undone_by(e) }
+    if !keep { Db.ends(.Goes) }
     match move result {
         .Ok(value) => value,
         .Err(e) => fail fit_for(w, asked, e),
@@ -105,7 +115,11 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
         if !inside && !call.preview && earlier(w, asked)? is .Some(before) { return answer(w, before.answers, before.seen, lines(w.by, Stretch { acts: .Some(acts_in(w.call)?) })?)? }
         if call.part_of is .Some(whole) { own(w, whole)? }
     }
-    let (answers, seen, wrote, before): (Vec<str>, u64, Vec<Done>, u64) = ([], 0, [], Db.writes())
+    if is_late(call)? {
+        if writes && !inside && !call.preview { let _ = call_noted(w)?; kept(w, "late ${mark(w, asked)}", "{}")? }
+        fail late()
+    }
+    let (answers, seen, wrote, beside, before): (Vec<str>, u64, Vec<Done>, str, u64) = ([], 0, [], "", Db.writes())
     provide { Working.Live(w.clone()), Records.Live, Outside.WhenOut } {
         for step in call.steps {
             let does = allowed(book, step.name, w.by, inside)?
@@ -125,6 +139,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
         // A call that writes nothing leaves its act too, since its id is what says that it was done.
         if writes && !call.preview { let _ = call_act(w)? }
         wrote = Working.lines(0)
+        beside = Working.stood_for().replace(Db.now(), "")
     }
     let told = "[${std.text.join(answers, ",")}]"
     if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
@@ -132,7 +147,7 @@ priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool
     // The moment itself differs between looking and doing, so it is left out. What is closed to the caller is in it too, so nobody else can work
     // it out, or they could find by trying what that is.
     let lines = std.text.join(["${one.kind} ${one.record} ${std.json.encode(one.was)} ${std.json.encode(one.now).replace(Db.now(), "")}" for one in wrote], " ")
-    let seen = std.enc.hex_str(Vault.sign("seen $lines"))
+    let seen = std.enc.hex_str(Vault.sign("seen $lines$beside"))
     // A cheap model sent the `seen` of an earlier call along with every later one, and took the refusal for the record having changed. A look is not held against
     // it, since a look writes nothing and is what gives the right one.
     if !call.preview && call.expect is .Some(expected) && expected != seen {
@@ -194,7 +209,7 @@ priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>, sho
     let waits: Option<str> = if held.is_empty() { .None } else {
         .Some("What this sends waits two minutes from when it was written, and nothing has left. Until then job.stop throws it away before it leaves: ${std.text.join(held, ", ")}.")
     }
-    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), waits })
+    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), at: if shown { .Some(Db.now()) } else { .None }, waits })
 }
 
 @derive(std.Json, Row)
@@ -214,9 +229,20 @@ priv fn earlier(w: Work, asked: str) -> Option<Kept> needs { Db, Vault } fails {
         """)?
     let .Some(before) = found else { return .None }
     let said = (before.said ?? "").clone()
-    if !before.mine || before.asked != .Some(mark(w, asked)) || said.len() < 3 { fail Refusal.new(.Taken, "That id was used for something else, or so long ago that its answer is gone.") }
+    if before.mine && before.asked == .Some("late ${mark(w, asked)}") { fail late() }
+    if !before.mine || before.asked != .Some(mark(w, asked)) { fail Refusal.new(.Taken, "That id was used for something else.") }
+    if said.len() < 3 { fail Refusal.new(.Done, "This has been done already, and its answer is gone.") }
     .Some(decoded(said)?)
 }
+
+/// Whether it counted until a moment that is over.
+priv fn is_late(call: Call) -> bool needs { Db } fails { Refusal } {
+    let .Some(until) = call.until else { return false }
+    let last = moment_of(until) catch { _ => fail Refusal.on("until", "`until` takes a moment such as 2026-12-31T15:00:00Z.") }
+    last < Db.now()
+}
+
+priv fn late() -> Refusal { Refusal.new(.Late, "It came too late, so it was not done.") }
 
 /// Refuses to make a call a part of something that is not the caller's.
 priv fn own(w: Work, whole: Id) needs { Db } fails { Refusal } {
@@ -227,6 +253,8 @@ priv fn own(w: Work, whole: Id) needs { Db } fails { Refusal } {
 /// What a call asked, as something that says nothing but is the same for the same.
 priv fn mark(w: Work, asked: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash("${w.call} $asked")) }
 
-priv fn remember(w: Work, asked: str, kept: Kept) needs { Db, Vault } fails { Refusal } {
-    let _ = Db.ask(sql"INSERT INTO answer (act, asked, said) SELECT id, ${mark(w, asked)}, ${std.json.encode(kept)} FROM act WHERE uid = ${"${w.call}"} ON CONFLICT (act) DO UPDATE SET asked = excluded.asked, said = excluded.said")?
+priv fn remember(w: Work, asked: str, answers: Kept) needs { Db, Vault } fails { Refusal } { kept(w, mark(w, asked), std.json.encode(answers))? }
+
+priv fn kept(w: Work, asked: str, said: str) needs { Db } fails { Refusal } {
+    let _ = Db.ask(sql"INSERT INTO answer (act, asked, said) SELECT id, $asked, $said FROM act WHERE uid = ${"${w.call}"} ON CONFLICT (act) DO UPDATE SET asked = excluded.asked, said = excluded.said")?
 }
