@@ -8,7 +8,8 @@ case ${1:-} in
   "") exec ./try server ;;
   closed) exec ./try server -- "${closed[@]}" ;;
   others)
-    mapfile -t others < <(git ls-files --cached --others --exclude-standard 'server/*_tests.blood' | grep -vxF "$(printf '%s\n' "${closed[@]}")")
+    # Whatever has a test in it, and not only what is called so.
+    mapfile -t others < <(grep -rlE --include='*.blood' '^ *test "' server | sort | grep -vxF "$(printf '%s\n' "${closed[@]}")")
     [ ${#others[@]} -gt 50 ] || { echo "Only ${#others[@]} files with tests were found." >&2; exit 1; }
     exec ./try server -- "${others[@]}" ;;
   *) echo "It is: server/check.sh [closed | others]" >&2; exit 1 ;;

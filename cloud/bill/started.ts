@@ -6,11 +6,13 @@ import { laid, MODULES } from "../config.ts"
 import { started } from "../local.ts"
 
 const cloud = `${import.meta.dir}/..`, WORD = "a word that keeps nothing secret here"
+/** A port that nobody has, since several stand side by side. */
+const free = () => { const it = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }), port = it.port!; it.stop(true); return port }
 export type Office = Awaited<ReturnType<typeof office>>
 
 /** `more.port` and `more.keeps` have it stand where it stood and go on with what it had, and `more.settings` are what a place sets. */
 export const office = async (program: string, front?: string, more: { port?: number; keeps?: string; settings?: Record<string, string> } = {}) => {
-  const dir = mkdtempSync(`${tmpdir()}/office-`), port = more.port ?? 20_000 + Math.floor(Math.random() * 9_000), at = `http://127.0.0.1:${port}`
+  const dir = mkdtempSync(`${tmpdir()}/office-`), port = more.port ?? free(), at = `http://127.0.0.1:${port}`
   if (!front) { mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "<title>Scope</title>") }
   Object.assign(MODULES, { "real.js": "esm" })
   const own = Object.fromEntries(readdirSync(cloud).filter((one) => one.endsWith(".js") && one !== "main.js").map((one) => [one, `${cloud}/${one}`]))
