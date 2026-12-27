@@ -86,7 +86,64 @@ test "one thing that was changed is opened, and taken back" {
     let p = much()
     p.press("Kim Lind changed City from Umeå to Luleå Sat 26 Dec")
     p.press("Take this back")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$CALL\",\"also\":[]}}")
+    // It is asked first how much would go back, and what is about this record alone goes at once.
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"$CALL\",\"also\":[]}}],\"preview\":true")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") }) && p.shows("Undone.")
+}
+
+test "what was done to many records at once says how many go back before it does" {
+    let p = much()
+    p.answers.insert("undo", "{\"touched\":3}")
+    p.press("Kim Lind changed City from Umeå to Luleå Sat 26 Dec")
+    p.press("Take this back")
+    p.settles()
+    assert p.shows("This was done to 3 records at once, and all of them go back.") && !p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
+    p.press("Take back all 3")
+    assert p.sent.any({ one => one.contains("\"do\":\"undo\"") && !one.contains("preview") })
+}
+
+test "a mail in what has happened leads to the mail" {
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[${entry("2026-12-24T10:00:00Z", "linked", "message", T2, "Re: offer", "Nora")}],\"more\":null,\"rests\":[]}")
+    p.press("Nora wrote: Re: offer Thu 24 Dec")
+    assert p.address() == "/message/$T2?full=yes"
+}
+
+test "on a phone the details have what holds a case, and what can be added" {
+    let p = a_record("/customers/$B?full=yes&view=all&side=details", nothing_told())
+    p.happens(web.Happened { what: "narrow", text: "yes" })
+    assert in_order(p, ["Details", "Add", "Person"])
+}
+
+test "a key that goes on to the next record leaves whoever writes in a field alone" {
+    let p = much("?full=yes&view=all")
+    p.hits_in("Write a note", "Alt+ArrowDown")
+    assert p.address() == "/customers/$B?view=all&full=yes"
+}
+
+test "a photo that no browser draws has a card with its name" {
+    let files = "[{\"id\":\"$C\",\"name\":\"IMG_1.heic\",\"type\":\"image/heic\",\"size\":2100000,\"on\":{\"id\":\"$B\",\"name\":\"x\"},\"made_at\":\"2026-12-24T10:00:00Z\",\"picture\":null}]"
+    let p = a_record("/customers/$B?full=yes&view=all&told=files", nothing_told(), [("file", files)])
+    assert in_order(p, ["IMG_1.heic", "HEIC, 2.1 MB"])
+}
+
+test "Ctrl+Z after a file takes back the file, and not what was written before it" {
+    let p = much()
+    p.types("Write a note", "Before it")
+    p.press("Write")
+    p.settles()
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Wrong.pdf\",\"size\":5}]")
+    p.settles()
+    p.poured()
+    p.settles()
+    p.hits("Mod+z")
+    let sent = p.sent[p.sent.len() - 1]
+    assert sent.contains("\"kind\":\"file\"") && sent.contains("\"trash\":true") && !sent.contains("undo")
+}
+
+test "a note is not offered on a task, which has no place to write one" {
+    let p = a_record("/task", nothing_told(), [("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":null,\"state\":\"todo\",\"owner\":null}]")])
+    assert p.shows("Send the price") && !p.app.drawn.attrs.any({ one => one.value == "Write a note" })
 }
 
 test "somebody new is put there by the name that is typed, and taken off again" {

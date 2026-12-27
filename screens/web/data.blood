@@ -20,8 +20,8 @@ pub struct Known {
 @derive(std.Json)
 pub struct Flight {
     pub id: str, pub steps: str,
-    /// The questions in it, when it only looks.
-    pub asks: Vec<str> = [],
+    /// The questions in it, when it only looks. `preview` is what something would do that is not done.
+    pub asks: Vec<str> = [], pub preview: bool = false,
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
@@ -187,9 +187,12 @@ impl<T> std.Json for Learnt<T> {
     }
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
+const WOULD: str = "would "
+/// Asks what an operation would do, which does nothing.
+pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
 /// Asks an operation, and puts what it answers there when it comes.
-pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) {
-    let ask = step(name, input)
+pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
+priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     if into.ask != ask { into.now = .None; into.ask = ask.clone(); into.version = 0 }
     uses(mut d.known, ask, d.turn)
     let .Some(k) = d.known.get_view(ask) else { return }
@@ -323,16 +326,26 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let call = "${d.fresh()}"
     d.files[at].pours = false
     d.files[at].call = call.clone()
-    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture })}]", says: std.json.encode(t"${one.name} is there now.".kept()), turn: d.turn, back: true })
+    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture })}]", turn: d.turn, back: true })
 }
 /// The first of its two calls has come back, or the last.
 priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
     let .Some(at) = d.files.find_index({ one => one.call == call }) else { return }
-    if refused || d.files[at].out { let _ = d.files.try_remove(at) } else { d.files[at].pours = true }
+    let one = d.files[at].clone()
+    if !refused && !one.out { d.files[at].pours = true; return }
+    let _ = d.files.try_remove(at)
+    if refused { return }
+    // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
+    let back = if one.picture { "" } else { "$FILE${one.id}" }
+    d.past.push(back.clone())
+    d.tell(t"${one.name} is there now.".kept(), false, back)
 }
+const FILE: str = "file "
 
 /// An operation that does something, by its name. What it did is taken back like any other change, unless it is for good.
 pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for_good: bool = false) {
+    // Whoever wants this one back is not given the one before it.
+    if for_good { d.past.push("") }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says.kept()), turn: d.turn, back: for_good })
 }
@@ -491,7 +504,7 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
-        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}}" })
+        out.push(.Fetch { id: f.id.clone(), body: "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" })
     }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
     if !d.line.up && !d.line.begun && d.line.next <= now && !d.known.is_empty() {
@@ -513,6 +526,10 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
 }
 
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
+    // What something would do is asked in a call of its own, or all that goes with it would be a preview too.
+    for one in asks { if one.starts_with(WOULD) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn }) } }
+    asks.retain({ one => !one.starts_with(WOULD) })
+    if asks.is_empty() { return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${std.text.join(asks, ",")}]", asks, turn: d.turn })
 }
@@ -664,6 +681,7 @@ priv fn Data.hides(mut d: Data, call: str) {
 }
 /// Takes back what one call saved, once. One that has not been answered goes first, since the server may have done it already, and shows no more meanwhile.
 pub fn Data.takes_back(mut d: Data, call: str) {
+    if call.is_empty() { d.tell(t"This cannot be taken back.".key); return }
     if d.flights.find_index({ f => f.id == call && f.asks.is_empty() && !f.back }) is .Some(at) {
         d.flights[at].back = true
         d.flights[at].says = std.json.encode("")
@@ -671,6 +689,7 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     } else if !d.past.contains(call) { return }
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
+    if call.starts_with(FILE) { if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) { d.change([trash("file", file)], t"Moved to the trash.") }; return }
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
 }

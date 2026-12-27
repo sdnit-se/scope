@@ -12,6 +12,8 @@ fn files_of(s: Open) -> Vec<Filed> {
 const CARDS: web.Look = web.look("cards", [.Row(.S5), .Wrap, .Across(.Start), .PadSide(.Top, .S2)])
 const CARD: web.Look = web.look("card", [.Row(.S5), .Keep, .AtMost(.Beside), .LowAtLeast(.Place), .Pad(.S4, .S5), .Round(.Corner), .Edge(.All, .Edge), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 const THUMB: web.Look = web.look("thumb", [.LowAtMost(.Name), .AtMost(.Beside), .Round(.Corner), .Keep])
+/// The pictures that a browser draws, which are those that the server lets it show. Of any other, such as a photo from an iPhone, there is a card.
+fn is_drawn(holds: str) -> bool { holds is "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/avif" | "image/x-icon" }
 fn cards(mut v: web.View, all: Vec<Filed>) {
     if all.is_empty() { return }
     v.el("div", CARDS, []) { v => for one in all { card(mut v, one) } }
@@ -19,7 +21,7 @@ fn cards(mut v: web.View, all: Vec<Filed>) {
 /// A picture is its own card. Of all else it is said what it is and how large.
 fn card(mut v: web.View, one: Filed) {
     let (name, to) = (web.or_empty(one.name), part.address_of("file", "${one.id}"))
-    if web.or_empty(one.type).starts_with("image/") { v.el("a", web.PLAIN, [.Key("${one.id}"), .To(to), .Called(name.clone()), .Attr("title", name.clone())]) { v => v.leaf("img", THUMB, [.Attr("src", "/file/${one.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]) }; return }
+    if is_drawn(web.or_empty(one.type)) { v.el("a", web.PLAIN, [.Key("${one.id}"), .To(to), .Called(name.clone()), .Attr("title", name.clone())]) { v => v.leaf("img", THUMB, [.Attr("src", "/file/${one.id}"), .Attr("alt", ""), .Attr("loading", "lazy")]) }; return }
     v.el("a", CARD, [.Key("${one.id}"), .To(to)]) { v =>
         part.sign(mut v, .Files)
         v.el("span", TWO_LINES, []) { v =>
@@ -44,7 +46,7 @@ fn filed(mut v: web.View, e: scope.activity.Entry, one: Filed) {
             v.el("div", BY, []) { v =>
                 if e.who is .Some(who) { v.el("span", part.STRONG, []) { v => v.text(who) } }
                 // A card says its name itself, and a picture does not.
-                if web.or_empty(one.type).starts_with("image/") { v.el("span", ABOUT_IT, []) { v => v.text(web.or_empty(one.name)) } }
+                if is_drawn(web.or_empty(one.type)) { v.el("span", ABOUT_IT, []) { v => v.text(web.or_empty(one.name)) } }
                 v.leaf("span", part.GAP, [])
                 if web.moment(e.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
                 part.menu(mut v, "file ${one.id}", t"More for ${web.or_empty(one.name)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Down, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: one_of(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }])
@@ -62,7 +64,7 @@ fn shown_file(mut v: web.View, id: str, r: web.Record) {
     let (holds, name) = ((try std.json.decode<str>(r.field("type"))).ok() ?? "", (try std.json.decode<str>(r.field("name"))).ok() ?? "")
     if holds.is_empty() { return }
     let src = "/file/$id"
-    let seen = holds is "application/pdf" | "text/plain" || holds.starts_with("image/") && holds != "image/svg+xml" && holds != "image/tiff" || holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm"
+    let seen = holds is "application/pdf" | "text/plain" || is_drawn(holds) || holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" | "video/mp4" | "video/webm"
     v.el("div", NO_SIGHT, [.Key("file")]) { v =>
         part.sign(mut v, .Files)
         v.el("span", NEXT_WORDS, []) { v => if seen { v.text(what_and_how_large(v.tongue, Filed { id: scope.Id.parse(id) ?? return, name: .Some(name.clone()), type: .None, size: (try std.num.parse_f64(r.field("size"))).ok(), on: .None, made_at: .None, picture: .None })) } else { v.say(t"This cannot be shown here.") } }

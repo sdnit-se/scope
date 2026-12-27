@@ -34,13 +34,16 @@ fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field
 /// In the order in which they stand in a menu.
 pub fn deeds() -> Vec<Deed> {
     [
-        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) } } },
+        Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
+            // A text is not written about another, and nothing on what one may only see.
+            if on.many() || k.name is "note" | "task" | "file" | "message" | "reply" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(on.opens).and(web.focus("write")) }) }
+        } },
         Deed { name: "call", words: t"Call", says: t"Rings them, or shows whom one can call there.", sign: .Call, key: "C", quick: true, how: { k, on =>
             let phone = text_in(on.r, "phone")
             if on.many() { .None } else if k.name == "company" { .Some(How { body: .Calls(on.r.id.clone()) }) } else if phone.is_empty() { .None } else { .Some(How { out: "tel:$phone" }) }
         } },
         Deed { name: "date", words: t"Set a date", says: t"Makes a task of your own for that day.", sign: .Date, key: "D", quick: true, undo: .Back, how: { k, on =>
-            if on.many() || !(k.name is "company" | "person" | "deal") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
+            if on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }

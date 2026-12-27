@@ -38,7 +38,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         v.el("span", WHAT, []) { v => v.say(t"Sending ${one.name}") }
     } } }
     let all = lines_told(s, w.id)
-    if all.is_empty() {
+    if all.is_empty() && files_of(s).is_empty() {
         if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
         return
     }
@@ -72,7 +72,7 @@ fn key_of(line: Line) -> str { if line.entry is .Some(e) { "${e.id} ${std.json.e
 fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: Line) {
     if line.note is .Some(n) { note(mut v, s, w, line, n); return }
     if line.entry is .Some(e) && e.kind == "file" && e.did is .Linked && s.files.by(e.id) is .Some(it) { let one = it.to_owned(); filed(mut v, e, one); return }
-    if line.entry is .Some(e) { quiet(mut v, w, k, e) }
+    if line.entry is .Some(e) { quiet(mut v, s, w, k, e) }
 }
 
 const FOLD: web.Look = web.look("fold", [.Stack(.None), .Keep])
@@ -171,12 +171,14 @@ const QUIET_LINE: web.Look = web.look("quiet-line", [.Row(.S5), .LowAtLeast(.Cat
 const WHAT: web.Look = web.look("what", [.Grow, .Ink(.Soft), .OneLine])
 const OPENED: web.Look = web.look("told-opened", [.Stack(.S2), .Keep, .PadSide(.Left, .S7), .PadSide(.Left, .S7), .PadSide(.Bottom, .S5)])
 /// What was done, on one line. It opens when there is more to see of it, or something to take back.
-fn quiet(mut v: web.View, w: Way, k: scope.Kind, e: scope.activity.Entry) {
+fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entry) {
     v.el("div", web.PLAIN, [.Key("${e.id} ${std.json.encode(e.did)} ${e.at}")]) { v =>
         let open = v.own("open", false)
         let more = !e.fields.is_empty() || !e.calls.is_empty()
-        let press = if more { open.set(!open.now) } else { web.nothing() }
-        v.el("div", QUIET_LINE, [.IsIf("may", more), if more { .Role("button") } else { .None }, if more { .Attr("tabindex", "0") } else { .None }, if more { .Aria("expanded", "${open.now}") } else { .None }, .Press(press.clone()), .Keys("Enter Space", press.clone())]) { v =>
+        // A mail has no more to it here than where it stands, so its line leads there.
+        let leads = !more && e.kind is "message" | "reply"
+        let press = if more { open.set(!open.now) } else if leads { web.go(part.address_of(e.kind, "${e.id}")) } else { web.nothing() }
+        v.el("div", QUIET_LINE, [.IsIf("may", more || leads), if more { .Role("button") } else if leads { .Role("link") } else { .None }, if more || leads { .Attr("tabindex", "0") } else { .None }, if more { .Aria("expanded", "${open.now}") } else { .None }, .Press(press.clone()), .Keys("Enter Space", press.clone())]) { v =>
             v.el("span", part.LEVEL, []) { v => part.sign(mut v, sign_for(e)) }
             v.el("span", WHAT, []) { v => v.say(sentence(v, k, e, w.id)) }
             if web.moment(e.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
@@ -187,7 +189,16 @@ fn quiet(mut v: web.View, w: Way, k: scope.Kind, e: scope.activity.Entry) {
                 if "${e.id}" != w.id && !(e.did is .Unlinked | .Trashed) { v.el("a", part.STRONG, [.To(part.address_of(e.kind, "${e.id}"))]) { v => v.say(t"Open") } }
             }
             // The server says no when somebody has written there since, and who.
-            if !e.calls.is_empty() && !(e.did is .Made) { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Take this back", one(.TakeBack { calls: e.calls.clone() }), sign: .Reply) } }
+            if !e.calls.is_empty() && !(e.did is .Made) {
+                let n: u64 = if s.back == e.calls && s.goes_back.now is .Some(all) { all.touched } else { 0 }
+                if n > 1 { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(t"This was done to $n records at once, and all of them go back.") } }
+                v.el("div", PILLS, []) { v =>
+                    if n > 1 {
+                        part.button(mut v, t"Take back all $n", one(.TakeBack { calls: e.calls.clone(), sure: true }), sign: .Reply)
+                        part.button(mut v, t"Let it be", one(.TakeBack { calls: [], sure: false }), kind: .Bare)
+                    } else { part.button(mut v, t"Take this back", one(.TakeBack { calls: e.calls.clone(), sure: false }), sign: .Reply, waits: s.back == e.calls) }
+                }
+            }
         } }
     }
 }

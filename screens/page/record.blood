@@ -12,6 +12,8 @@ pub struct Open {
     pub files: web.Asked<Filed> = web.Asked.none(), pub enclosed: web.Asked<Filed> = web.Asked.none(),
     /// Confidential notes, for the few who may read them.
     pub sealed: web.Learnt<scope.recruitment.Notes> = web.Learnt.none(),
+    /// What somebody wants to take back, and how much that is.
+    pub back: Vec<scope.Id> = [], pub goes_back: web.Learnt<Goes> = web.Learnt.none(),
     pub holds: web.Asked<Held> = web.Asked.none(),
     pub sides: Vec<Side> = [], pub laid: web.Asked<Laid> = web.Asked.none(),
     /// How much of what has happened is shown, and of which record.
@@ -59,7 +61,8 @@ pub enum OpenSaid {
     Files { picked: str }, Picture { picked: str }, Throw { file: scope.Id },
     /// Nothing of it can be erased while it is held, and what is erased never comes back.
     Hold { why: str }, LetGo { hold: scope.Id }, Confirm, Erase, EraseNote { note: scope.Id },
-    TakeBack { calls: Vec<scope.Id> }, Restore, Older,
+    /// Asked for first, and done at once when it is about this record alone. `sure` is said when it is about more.
+    TakeBack { calls: Vec<scope.Id>, sure: bool }, Restore, Older,
 }
 @derive(std.Json)
 enum Carries { One { said: OpenSaid } }
@@ -75,6 +78,11 @@ pub fn Open.asks(mut s: Open, kind: str, open: str, mut d: web.Data) {
     d.find(mut s.whole, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
     if s.whole.at(open).is_none() && s.whole.state() is .Here { d.find(mut s.gone, scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)), trashed: true }) }
     d.asks(mut s.told, "timeline", scope.activity.Timeline { record: id })
+    if s.back.is_empty() { s.goes_back = web.Learnt.none() } else {
+        d.asks_before(mut s.goes_back, "undo", scope.Undo { call: s.back[0], also: [s.back[i] for i in 1..s.back.len()] })
+        let refused = s.goes_back.sorry.clone()
+        if !refused.is_empty() { d.tell(refused, true); s.back = [] } else if s.goes_back.now is .Some(all) && all.touched <= 1 { d.undoes(s.back); s.back = [] }
+    }
     // What stands beside it, and whether they may see notes at all, is known once the kinds are.
     let known: Option<scope.Kind> = if d.kind(kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     let .Some(k) = known else { return }
@@ -134,11 +142,13 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
         .Erase => d.does("erase", scope.Erase { id }, t"It is erased for good.", true),
         .EraseNote(note) => d.does("sealed.erase", scope.recruitment.EraseNote { note }, t"It is erased for good.", true),
         .Throw(file) => d.change([web.trash("file", file)], t"Moved to the trash."),
-        .TakeBack { calls } => d.undoes(calls),
+        .TakeBack { calls, sure } => if sure { d.undoes(calls); s.back = [] } else { s.back = calls.clone() },
         .Restore => d.change([web.restore(kind, id)], t"It is back from the trash."),
         .Older => s.many += FIRST * 2,
     }
 }
+@derive(std.Json)
+pub struct Goes { pub touched: u64 = 0 }
 @derive(std.Json)
 struct This { application: scope.Id }
 
@@ -215,7 +225,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     for side in s.sides { if side.rows.len() > 0 && side.kind != "month" { tabs.push(part.Tab { words: side_words(k, side), to: w.leads.replace(web.encoded(web.TYPED), side.name), count: .Some(side.rows.len()), on: w.side == side.name }) } }
     part.tabs(mut v, t"Parts of it", tabs)
     if w.side.is_empty() { happened(mut v, s, w, k, r, name, trashed); return }
-    if w.side == "details" { details(mut v, s, w, k, r); return }
+    if w.side == "details" { details(mut v, s, w, k, r); adds(mut v, s, k, r); return }
     for side in s.sides { if side.name == w.side { listed(mut v, w, k, side) } }
 }
 
@@ -276,7 +286,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
             part.button(mut v, if done { t"Do it again" } else { t"Done" }, one(.Tick { id, done: !done }), sign: if done { .Reply } else { .Done })
         }
     }
-    if k.name is "note" | "task" { if part.field_of(v, k.name, "body") is .Some(f) { v.el("div", WRITES, [.Key("body")]) { v => if r.field("body") == "null" { v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) } }; part.value(mut v, k.name, f, r) } } } else if !trashed && k.name != "file" {
+    if k.name is "note" | "task" | "message" | "reply" { if part.field_of(v, k.name, "body") is .Some(f) { v.el("div", WRITES, [.Key("body")]) { v => if r.field("body") == "null" { v.el("span", part.QUIET, []) { v => v.text(v.tongue.word(f.words)) } }; part.value(mut v, k.name, f, r) } } } else if !trashed && k.name != "file" {
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
         next_step(mut v, s, w, name, may)
