@@ -83,26 +83,28 @@ const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch)])
 
 /// The pages at the side, the one that is open, and what is said in passing.
 pub fn site(a: web.Around, mut v: web.View) {
-    v.el("div", SITE, [.Keys("Mod+z", web.Act { steps: [.Undo] })]) { v =>
+    v.el("div", SITE, [.Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("?", web.opens("keys"))]) { v =>
         v.el("nav", SIDE, [.Label(t"Pages")]) { v =>
             v.el("div", BRAND, []) { v =>
                 v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
                 v.el("span", ONLY_BROAD, []) { v => v.text("Scope") }
             }
-            let places: Vec<(str, web.Words, Sign)> = [("customers", t"Customers", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailing", t"Mailings", .Mailings)]
+            let places = places()
             if v.builds { places.push(("parts", t"Parts", .Board)) }
+            if !v.narrow { finder(mut v) }
             // A phone has room for four, and the rest is behind the fifth.
-            for i in 0..places.len() { if !v.narrow || i < 4 { place(mut v, a, places[i].0, places[i].1, places[i].2) } }
+            for i in 0..places.len() { if !v.narrow || i < 3 { place(mut v, a, places[i].0, places[i].1, places[i].2) } }
             let other = if v.tongue.language == .Swedish { "en" } else { "sv" }
             let (speaks, tongue): (web.Act, str) = (web.Act { steps: [.Speak(other.clone())] }, if other == "en" { "English" } else { "Svenska" })
             if v.narrow {
+                finder(mut v)
                 let open = v.open == "places"
                 v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "$open"), .Aria("haspopup", "menu"), .Press(if open { web.nothing() } else { web.opens("places") })]) { v =>
                     sign(mut v, .More, place: true)
                     v.say(t"More")
                 }
                 if open {
-                    let items = [Item { words: places[i].1.clone(), sign: places[i].2, act: web.go("/${places[i].0}") } for i in 4..places.len()]
+                    let items = [Item { words: places[i].1.clone(), sign: places[i].2, act: web.go("/${places[i].0}") } for i in 3..places.len()]
                     items.push(Item { words: t"$tongue", sign: .Web, act: speaks.clone(), apart: true })
                     popup(mut v, t"More", "menu", web.shuts()) { v => items_of(mut v, items, web.shuts()) }
                 }
@@ -119,6 +121,17 @@ pub fn site(a: web.Around, mut v: web.View) {
             // Another page is another thing, with a place of its own that it was scrolled to.
             v.el("div", PAGE, [.Key(a.page.clone())]) { v => v.here() }
         }
+        v.over()
+    }
+}
+/// The places at the side, in their order.
+pub fn places() -> Vec<(str, web.Words, Sign)> { [("customers", t"Customers", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailing", t"Mailings", .Mailings)] }
+const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Broad([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
+fn finder(mut v: web.View) {
+    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Find or do"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
+        sign(mut v, .Find, place: true)
+        v.el("span", web.PLAIN, []) { v => v.say(t"Find") }
+        v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
     }
 }
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign) {

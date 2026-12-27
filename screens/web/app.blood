@@ -57,8 +57,12 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json, M: std.Json>(n
 }
 
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
-/// `does` hears what is said with `web.does`, whichever page is open.
-pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None }
+/// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
+/// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
+pub struct Site { pub pages: Vec<PageOf>, pub elsewhere: Vec<str> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None }
+/// What the page that lies over the others knows of the rest: what is open, and where somebody is.
+@derive(std.Json)
+pub struct Over { pub open: str = "", pub address: str = "" }
 /// What stands around a page can show of the whole.
 pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub is_up: bool }
 
@@ -108,7 +112,7 @@ pub struct App {
     pub drawn: Tree = Tree {},
     made: u32 = 0,
     /// Which page is open, where its state lies, and the rest of its address.
-    page: u64 = 0, state: u64 = 0, at: str = "{}",
+    page: u64 = 0, state: u64 = 0, at: str = "{}", over: u64 = 0,
     /// As the browser shows it.
     address: str = "",
     typed: bool = false,
@@ -301,6 +305,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
             },
+            .Leave(to) => a.out.push(.Leave { to: to.clone() }),
             .Copy(text) => a.out.push(.Copy { text: text.clone() }),
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
@@ -392,6 +397,12 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let (asks, view, address) = (site.pages[a.page].asks, site.pages[a.page].view, site.pages[a.page].address)
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     asks(a.state, a.at, mut a.d)
+    let lies = std.json.encode(Over { open: a.v.open.clone(), address: a.address.clone() })
+    if site.over is .Some(over) {
+        let (open, wants) = (over.open, over.asks)
+        if a.over == 0 { a.over = open("{}") }
+        wants(a.over, lies, mut a.d)
+    }
     a.lends()
     a.v.begin()
     let now = address(site.pages[a.page].name, a.at).clone()
@@ -405,6 +416,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     around(Around { page: site.pages[a.page].name.clone(), address: now.clone(), notices, is_up: a.d.line.up || a.d.line.heard == 0 }, mut a.v)
     a.v.into_hole()
     view(a.state, a.at, mut a.v)
+    if site.over is .Some(over) && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
     for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.all() }) } }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
