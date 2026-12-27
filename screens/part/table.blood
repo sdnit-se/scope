@@ -49,6 +49,9 @@ fn arranged(columns: Vec<Column>, own: Columns) -> Vec<Column> {
 /// A heading over the row with this number, how many stand under it, and what puts somebody there.
 pub struct Group { pub at: u64, pub words: web.Words, pub count: u64, pub why: Option<web.Words> = .None }
 
+/// Only headings whose order the server understands.
+pub fn sortable(f: scope.Field) -> bool { !(f.holds is .Prose | .Data | .Links | .Any | .Choices | .Emails | .Phones | .Secret) }
+
 pub struct Table {
     /// What it is called where it is kept, and to whoever does not see it.
     pub name: str, pub label: web.Words,
@@ -60,6 +63,8 @@ pub struct Table {
     pub chosen: Option<u64> = .None,
     /// Where a row leads, with `TYPED` for its key.
     pub leads: str,
+    /// How wide it is, when only the columns that have room there are to show. Else it scrolls to the others.
+    pub room: Option<i64> = .None,
     /// Whether anything can be done with a row besides.
     pub menu: bool = false,
     /// The keys of the rows that somebody has picked, what picks one more or lets it go, what picks all as far as there, and what lets go of all.
@@ -72,7 +77,7 @@ const HEADS: web.Look = web.look("heads", [.Grid(.S6), .Sticks(.Top), .High(.Fie
 const HEAD: web.Look = web.look("head", [.Holds, .Row(.None), .Shrink, .High(.Whole), .Is("end", [.Along(.End)])])
 const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Pad(.None, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("by", [.Ink(.Ink)])])
 /// It lies in the middle of the space between two columns.
-const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S4, .S4), .Widens, .StillUnderFinger, .NoMarking, .Catch])
+const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S4, .S4), .Widens, .StillUnderFinger, .NoMarking, .Catch, .Is("last", [.Beyond(.S2)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Edge)])
 const LINE: web.Look = web.look("line", [
     .Over(.Top), .Grid(.S6), .Tall(.Row), .Pad(.None, .S4), .Round(.Corner), .Under, .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Ring(.ActInk)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("picked", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
@@ -88,6 +93,8 @@ const GROUP_WHY: web.Look = web.look("group-why", [.Ink(.Soft), .Type(.Small), .
 /// Over the face of a row that somebody has picked.
 const DONE: web.Look = web.look("picked-mark", [.Over(.Left), .Row(.None), .Centered, .Apart(.All, .S4), .Square(.Who), .Round(.Small), .Back(.Act), .Ink(.OnAct)])
 const FOOT: web.Look = web.look("foot-row", [.Grid(.S6), .Sticks(.Bottom), .High(.Field), .Back(.Sheet), .Pad(.None, .S4), .Edge(.Top, .Line), .Weight(.Firm)])
+/// Sums in several currencies are wider than their column, and go on over the empty ones before it.
+const SUM: web.Look = web.look("sum", [.Row(.None), .Along(.End), .OnOneLine])
 const QUICK: web.Look = web.look("quick", [.Over(.Right), .Apart(.All, .S1), .Row(.S1), .PadSide(.Right, .S2), .PadSide(.Left, .S7), .Round(.Corner), .Fades, .WhenNear])
 
 /// `key` says which record a row is, `items` where the one that is asked for stands, its key and what can be done with it, and `cell` draws one of its columns by the key of that. What can be done is behind the dots at its end, and under a right
@@ -116,14 +123,14 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
         if of.menu && !does.any({ it => it.0 == id }) { does.push((id, all)) }
     }
     let own = v.part<Columns, Shift>("${of.name}.columns", true, Columns {})
-    let columns = if v.narrow { on_a_phone(of.columns) } else { arranged(of.columns, own.now) }
+    let columns = if v.narrow { on_a_phone(of.columns) } else if of.room is .Some(px) { within(arranged(of.columns, own.now), px) } else { arranged(of.columns, own.now) }
     // Tab goes to the next that something can be written in.
     let next: Vec<str> = []
     for c in 0..columns.len() { let key: str = ""; for n in c + 1..columns.len() { if key.is_empty() && !columns[n].still { key = columns[n].key.clone() } }; next.push(key) }
     v.el("div", LIST, listens(v, of, hands, columns, ends, does)) { v =>
         v.el("div", BODY, [.Role("presentation"), .Tracks(tracks(v, columns)), .Least(if v.narrow { 0 } else { wide(columns) })]) { v =>
-            if v.narrow { sorted(mut v, of) } else { heads(mut v, of, own, columns) }
-            if of.count == 0 { stands(mut v, of.state, 0, of.nothing) }
+            if v.narrow { sorted(mut v, of) } else if !columns.is_empty() { heads(mut v, of, own, columns) }
+            if of.count == 0 { v.el("div", web.PLAIN, [.Role("row")]) { v => v.el("div", web.PLAIN, [.Role("gridcell")]) { v => stands(mut v, of.state, 0, of.nothing) } } }
             v.air = of.air() * (if of.groups.is_empty() { 0 } else { of.groups.len() - 1 })
             v.many(of.count + of.groups.len(), .Some(hands.now)) { v, at =>
                 match of.stands_at(at) {
@@ -146,7 +153,7 @@ pub fn table(mut v: web.View, of: Table, key: u64 -> str, items: Which -> (Optio
                     },
                 }
             }
-            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", CELL, [.Key(one.key.clone()), .Role("gridcell"), .IsIf("end", one.end), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => v.text(one.sum) } } } }
+            if !v.narrow && columns.any({ one => !one.sum.is_empty() }) { v.el("div", FOOT, [.Role("row")]) { v => for one in columns { v.el("div", SUM, [.Key(one.key.clone()), .Role("gridcell"), .Rides { list: of.name.clone(), key: one.key.clone() }]) { v => v.text(one.sum) } } } }
         }
     }
 }
@@ -244,6 +251,15 @@ fn tracks(v: web.View, columns: Vec<Column>) -> Vec<web.Track> {
 }
 /// With the space between them, and that at both ends.
 fn wide(columns: Vec<Column>) -> u64 { columns.fold(12u64, { sum, one => sum + one.px + 20 }) }
+/// As many of them from the first as have room, where the one that grows may be as narrow as it needs.
+fn within(columns: Vec<Column>, px: i64) -> Vec<Column> {
+    let out: Vec<Column> = []
+    for one in columns {
+        out.push(Column { px: if one.grows { std.num.min(one.px, 120) } else { one.px }, ..one.clone() })
+        if out.len() > 1 && wide(out).to_i64() > px { let _ = out.try_remove(out.len() - 1); break }
+    }
+    out
+}
 fn on_a_phone(columns: Vec<Column>) -> Vec<Column> { [one.clone() for one in columns if one.spot != .Nowhere] }
 
 fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>) {
@@ -256,7 +272,7 @@ fn heads(mut v: web.View, of: Table, own: web.Own<Columns>, columns: Vec<Column>
                 v.el("span", NAMED, []) { v => v.say(one.words) }
                 sign(mut v, if up { .Up } else if down { .Down } else { .None }, same: true)
             }
-            v.el("div", EDGE, [web.widens(list: of.name.clone(), key: one.key.clone(), now: one.px, least: 36, most: 1_200, called: v.tongue.says(t"Width of $said"), done: own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED }))]) { v => v.leaf("div", EDGE_LINE, []) }
+            v.el("div", EDGE, [web.widens(list: of.name.clone(), key: one.key.clone(), now: one.px, least: 36, most: 1_200, called: v.tongue.says(t"Width of $said"), done: own.tell(Shift.Widen { column: one.key.clone(), px: web.TYPED })), .IsIf("last", one.key == columns[columns.len() - 1].key)]) { v => v.leaf("div", EDGE_LINE, []) }
         }
     } }
 }
@@ -271,10 +287,10 @@ fn sorted(mut v: web.View, of: Table) {
         if up || down { by = one.words.clone() }
         items.push(Item { words: one.words.clone(), sign: if up { .Up } else if down { .Down } else { .None }, on: up || down, act: of.sorts.with(if up { "-${one.key}" } else { one.key.clone() }) })
     }
-    v.el("div", SORTED, []) { v =>
+    v.el("div", web.PLAIN, [.Role("row"), .Aria("rowindex", "1")]) { v => v.el("div", SORTED, [.Role("columnheader")]) { v =>
         v.say(by)
         menu(mut v, "sort ${of.name}", t"Sort", items, if of.sort.starts_with("-") { .Down } else { .Up })
-    }
+    } }
 }
 
 const TABLE_SHOWN: web.Look = web.look("table-shown", [.Wide(.Dialog), .High(.Menu), .Row(.None), .Across(.Stretch), .Clips])

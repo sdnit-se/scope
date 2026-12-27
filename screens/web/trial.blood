@@ -14,8 +14,6 @@ pub struct Trial {
     pub sent: Vec<str> = [],
     pub kept: Map<str, str> = Map.new(),
     says_no: str = "", says_code: str = "",
-    /// Which operation is refused, when it is not a change.
-    says_no_to: str = "",
     pub now: f64 = 1_798_372_800_000.0,
     /// How often the keyboard has been given back, or an event told again, since it fell.
     pub back: u64 = 0,
@@ -137,7 +135,7 @@ pub fn Trial.settles(mut t: Trial) {
         let all = std.mem.take(mut t.fetches)
         for (id, body) in all {
             let steps = (std.json.decode<Sent_>(body) ?? Sent_ { steps: [] }).steps
-            if !t.says_no.is_empty() && steps.len() == 1 && (steps[0].name is "change" | "undo" || steps[0].name == t.says_no_to) {
+            if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && f.asks.is_empty() }) {
                 let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}}"
                 t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
                 continue
@@ -166,11 +164,6 @@ pub fn Trial.falls(mut t: Trial, fell: u64 = 1, at: str = "") fails { std.json.B
 pub fn Trial.refuses(mut t: Trial, sentence: str, code: str = "invalid") {
     t.says_no = sentence.clone()
     t.says_code = code.clone()
-}
-/// The same of an operation with this name.
-pub fn Trial.says_no(mut t: Trial, name: str, sentence: str, code: str = "invalid") {
-    t.refuses(sentence, code)
-    t.says_no_to = name.clone()
 }
 /// A colleague has done something, and lists of this kind hold this from now on.
 pub fn Trial.becomes(mut t: Trial, kind: str, rows: str) {

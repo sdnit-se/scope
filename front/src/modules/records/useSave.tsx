@@ -211,7 +211,8 @@ const useSending = () => {
                 ? error.refusal
                 : { code: 'busy', field: undefined, record: undefined };
             // The call was used, so an earlier try got through and only its answer was lost.
-            if (code === 'taken' && !field && !record) return;
+            if (code === 'done' || (code === 'taken' && !field && !record))
+              return;
             if (code === 'busy') wait(error);
             // Somebody may have signed in anew in another tab.
             else if (code !== 'signed-out' || !(await isStillIn())) throw error;
