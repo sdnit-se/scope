@@ -49,7 +49,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         if n > 0 || w.told == it.0 { tabs.push(part.Tab { words: web.Words { key: it.1.clone() }, to: w.tells.replace(web.encoded(web.TYPED), it.0), count: .Some(n), on: w.told == it.0 }) }
     }
     // One sort of thing alone has nothing to be told from.
-    if tabs.len() > 2 { part.tabs(mut v, t"Show", tabs) }
+    if tabs.len() > 2 { part.tabs(mut v, t"Show", tabs, true) }
     if w.told == "files" { cards(mut v, files_of(s)); return }
     let shown = [line.clone() for line in all if w.told.is_empty() || line.part == w.told]
     let (this_year, year, i): (str, str, u64) = ("${v.tongue.today().year}", "", 0)
@@ -107,64 +107,30 @@ fn note(mut v: web.View, s: Open, w: Way, line: Line, n: Note) {
         let by: str = if n.made_by is .Some(it) && v.me.member == .Some(it.id) { v.tongue.word("You") } else { who }
         if !mail && n.made_by is .Some(it) { part.colleague(mut v, if who.is_empty() { web.Link { name: .Some(by.clone()), ..it.clone() } } else { it.clone() }, named: false) } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if mail { .Mail } else { sign_of_sort(sort) }) } }
         v.el("div", SPOKEN, []) { v =>
-            let (title, body) = (web.or_empty(n.title), web.or_empty(n.body))
+            let whole = v.own("whole", false)
+            let first = s.text_of(n)
+            let read = if whole.now { part.read_text(web.or_empty(n.title), web.or_empty(n.body), true) } else { first.clone() }
             v.el("div", BY, []) { v =>
                 if !mail && !by.is_empty() { v.el("span", part.STRONG, []) { v => v.text(by) } }
                 if !mail && n.made_by.is_some() { part.sign(mut v, sign_of_sort(sort)) }
-                // The first line of a text is its title, and is not said twice.
-                v.el("a", if mail { part.STRONG } else { ABOUT_IT }, [.To(part.address_of("note", "${n.id}"))]) { v => if starts_so(body, title) || title.is_empty() { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", "email" => t"Email", _ => t"Note" }) } else { v.text(title) } }
+                v.el("a", if mail { part.STRONG } else { ABOUT_IT }, [.To(part.address_of("note", "${n.id}"))]) { v => if mail && !read.title.is_empty() { v.text(read.title) } else { v.say(match sort { "call" => t"Call", "meeting" => t"Meeting", "email" => t"Email", _ => t"Note" }) } }
                 v.leaf("span", part.GAP, [])
                 if web.moment(line.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
             }
-            written_out(mut v, body, false)
+            // A short name over more words is their heading, and one alone is all that was said.
+            if !mail && !read.title.is_empty() { v.el("p", if read.title.char_count() < 80 && !read.lines.is_empty() { HEADING_OF } else { part.PROSE }, []) { v => v.text(read.title) } }
+            part.written_text(mut v, read.lines)
+            if first.is_cut { v.el("div", web.PLAIN, []) { v => part.button(mut v, if whole.now { t"Less" } else { t"All of it" }, whole.set(!whole.now), kind: .Bare, sign: if whole.now { .Up } else { .Down }) } }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id])
         }
     }
 }
 fn sign_of_sort(sort: str) -> part.Sign { match sort { "call" => .Call, "meeting" => .Date, _ => .Note } }
-fn starts_so(body: str, title: str) -> bool { let first = plain(body.trim().split("\n")[0]); first == title || title.ends_with("…") && first.starts_with(title[..title.len() - "…".len()]) }
-
-/// The words of a note, without the marks that make them bold or a list. All of a long one comes with a press.
-fn written_out(mut v: web.View, body: str, whole: bool) {
-    let all = body.trim().clone()
-    if all.is_empty() { return }
-    let open = v.own("all", whole)
-    let short = short_of(all)
-    v.el("p", part.PROSE, []) { v => v.text(std.text.join([plain(line) for line in (if open.now { all } else { short }).split("\n")], "\n")) }
-    if !whole && short.len() < all.len() { v.el("div", web.PLAIN, []) { v => part.button(mut v, if open.now { t"Less" } else { t"All of it" }, open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }) } }
-}
-/// Eight lines or 700 letters, to the end of a word.
-fn short_of(text: str) -> str {
-    let (lines, at): (u64, u64) = (0, 0)
-    while at < text.len() {
-        if text.byte(at) == '\n' { lines += 1; if lines == 8 { return text[..at].clone() } }
-        if at >= 700 && text.byte(at) == ' ' { return "${text[..at]} …" }
-        at += 1
-    }
-    text.clone()
-}
-/// A line as somebody reads it, until the writer draws what the marks mean.
-fn plain(line: str) -> str {
-    let rest = line.clone()
-    let marks: u64 = 0
-    while marks < rest.len() && rest.byte(marks) == '#' { marks += 1 }
-    if marks > 0 && marks <= 6 && marks < rest.len() && rest.byte(marks) == ' ' { rest = rest[marks + 1..].clone() } else if rest.starts_with("- [ ] ") || rest.starts_with("- [x] ") { rest = "${if rest.starts_with("- [x]") { "✓" } else { "○" }} ${rest[6..]}" } else if rest.starts_with("- ") || rest.starts_with("* ") { rest = "• ${rest[2..]}" }
-    let out: str = ""
-    rest = rest.replace("**", "").replace("__", "")
-    let at: u64 = 0
-    while (try rest.find_from("](", at)).ok() is .Some(close) {
-        // `[words](address)` is its words.
-        let end = (try rest.find_from(")", close)).ok() ?? break
-        let open = close
-        while open > at && rest.byte(open) != '[' { open -= 1 }
-        if rest.byte(open) != '[' { out.push(rest[at..close + 2]); at = close + 2; continue }
-        let before = if open > at && rest.byte(open - 1) == '!' { open - 1 } else { open }
-        out.push(rest[at..before])
-        out.push(rest[open + 1..close])
-        at = end + 1
-    }
-    out.push(rest[at..])
-    out
+const HEADING_OF: web.Look = web.look("heading-of", [.Weight(.Strong), .Lines])
+/// A note as it is read, which is worked out once.
+fn Open.text_of(s: Open, n: Note) -> part.Text {
+    for i in 0..s.notes.len() { if i < s.texts.all.len() && s.notes.row(i).id == n.id { return s.texts.all[i].clone() } }
+    part.read_text(web.or_empty(n.title), web.or_empty(n.body))
 }
 
 const QUIET_LINE: web.Look = web.look("quiet-line", [.Row(.S5), .LowAtLeast(.Catch), .Keep, .Edge(.Top, .Line), .Is("may", [.Hand, .Hover([.Back(.Point)])])])

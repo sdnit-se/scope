@@ -7,10 +7,10 @@ fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25") -> web.Tria
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("domain", "Domain name", "web"), field("latest", "Latest activity", "time", ",\"sets\":false"), field("customer", "Type of customer", "choice", choices)]
     let deal: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", ",\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"), field("amount", "Amount", "money"), field("closes", "Closes", "date"), field("starts", "Starts", "time"), field("others", "Others", "emails")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
+    web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
 }
 
 test "customers stand under headings that say why, in the order that matters" {
@@ -182,6 +182,7 @@ test "letters do something with the row that the arrows came to" {
 test "many saved lists leave room for the rest, and the open one is always seen" {
     let views = ["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"name\":\"List number ${i}.\",\"ask\":{\"kind\":\"company\"},\"columns\":null,\"groups\":null}" for i in 0..12u64]
     let p = a_list("/customers", "[${std.text.join(views, ",")}]")
+    p.happens(web.Happened { what: "wide", text: "750" })
     assert p.shows("Prospects") && !p.shows("List number")
     p.press("More lists")
     p.press("List number 7.")
@@ -346,4 +347,42 @@ test "nobody is an answer when one filters by whose they are" {
     p.press("Nobody")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"empty\":true}") }) && p.shows("Account owner: nothing")
+}
+
+// ── What the real company has, and the invented one had not ──
+
+fn with_note(title: str, body: str) -> web.Trial {
+    let p = a_list("/customers/$A")
+    p.becomes("note", "[{\"id\":\"$C\",\"title\":${std.json.encode(title)},\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\"}]")
+    p
+}
+
+test "an old letter is read without the signs that it is kept with" {
+    let p = with_note("Sv: Two more sites", "**From:** Kim Lind \\\n<kim@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\nHej!\n\n\u{a0}\n\n\\[a picture\\] [Our page](https://example.test) and [another](javascript:x)\n\n- one\n- two")
+    assert in_order(p, ["Sv: Two more sites", "From:", "Kim Lind", "kim@example.test", "Subject:", "Hej!", "[a picture]", "Our page", "another", "one", "two"])
+    for sign in ["**", "---", "\\", "](", "- one"] { assert !p.shows(sign) }
+    assert p.has_attr("href", "https://example.test") && !p.has_attr("href", "javascript:x")
+    // The name of a note has no marks, so what looks like some is a part of it.
+    for name in ["[External]: Offer", "Panel 10*20*30", "<urgent>"] { assert with_note(name, "Hej!").shows(name) }
+    let table = with_note("Prices", "| Place | Number | Price |\n| --- | --- | --- |\n| Umeå |  | 900 |\n\n[offer.pdf](/file/$C) [old](/object/x)")
+    assert table.app.drawn.nodes.filter({ one => one.tag == "td" }).len() == 3 && table.has_attr("href", "/file/$C") && !table.has_attr("href", "/object/x")
+}
+
+fn times(p: web.Trial, words: str) -> u64 { p.reads().split(words).len() - 1 }
+
+test "a note does not say its first line twice, and a long one opens" {
+    assert times(with_note("Hej!", "Hej!\n\nWe start in **March**."), "Hej!") == 1
+    assert times(with_note("Called them", "Called them"), "Called them") == 1
+    let line = "They want two more consultants after New Year, both of whom know the network well enough to begin alone"
+    let p = with_note("${line[..79]}…", "$line\n\nAnd a price.")
+    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.") && !p.shows("All of it")
+    let long = with_note("Minutes", std.text.join(["Point number ${i} of many, with some words after it." for i in 0..60u64], "\n\n"))
+    assert long.shows("Point number 3 ") && !long.shows("Point number 59 ")
+    long.press("All of it")
+    assert long.shows("Point number 59 ")
+    // Of a hundred letters the latest are drawn.
+    long.becomes("note", "[${std.text.join(["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"title\":\"Letter $i.\",\"body\":\"x\",\"at\":\"2026-12-24T10:00:00Z\"}" for i in 0..40u64], ",")}]")
+    assert long.shows("Letter 23.") && !long.shows("Letter 24.")
+    long.press("Show older")
+    assert long.shows("Letter 39.") && !long.shows("Show older")
 }

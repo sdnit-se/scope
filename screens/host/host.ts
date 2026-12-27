@@ -354,8 +354,10 @@ document.addEventListener('visibilitychange', () => tell({ what: document.visibi
 
 // ── Beginning, and beginning again with a new version ──
 
-const narrow = matchMedia('(max-width:599px)')
-narrow.onchange = () => tell({ what: 'narrow', text: narrow.matches ? 'yes' : '' })
+/** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
+const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
+let was_wide = wide()
+addEventListener('resize', () => { if (wide() !== was_wide) tell({ what: 'wide', text: `${was_wide = wide()}` }) })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch('words/sv.txt').then((r) => r.text()) : ''
@@ -394,7 +396,7 @@ const travel = async (to: string, push?: boolean) => {
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
   const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
-  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, narrow: narrow.matches, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const first = JSON.stringify({ address, language, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, wide: wide(), builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
   it.__wasm_call_ctors?.()
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
