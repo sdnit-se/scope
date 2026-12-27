@@ -100,8 +100,9 @@ const AWAY: str = "Scope cannot be reached. Try again."
 /// Asks for rows, and puts them there when they come. They stand until others do, also when the question has become another one.
 pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: scope.Find) {
     // A `Record` has the fields that the page itself names.
-    if !Row.names<T>().is_empty() { ask.fields = .Some(Row.names<T>()) }
-    let text = "{\"do\":\"find\",\"with\":${std.json.encode(ask)}}"
+    let fields = Row.names<T>()
+    if !fields.is_empty() { ask.fields = .Some(fields) }
+    let text = step("find", ask)
     if into.ask != text {
         let about = things(ask.fits)
         if into.about != about { into.rows = [] }
@@ -137,19 +138,22 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     into.turn = turn
     into.waits = false
 }
+
 @derive(std.Json)
 struct Rows<T> { rows: Vec<T> }
 
 /// The records that a question is about, by the ids in it. Another order or another word is still about the same.
 fn things(asked: Option<scope.Where>) -> str {
     let out: str = ""
-    let .Some(w) = asked else { return out }
-    if w.equals is .Some(value) {
-        let text = std.json.encode(value)
-        if (try scope.Id.parse(text.replace("\"", ""))).is_ok() { out.push(text) }
-    }
-    for one in [w.all.clone(), w.any.clone(), w.none.clone()] { for inner in one ?? [] { out.push(things(.Some(inner.clone()))) } }
+    if asked is .Some(w) { ids_in(w, mut out) }
     out
+}
+
+fn ids_in(w: scope.Where, mut out: str) {
+    if w.equals is .Some(.Str { value }) && (try scope.Id.parse(value)).is_ok() { out.push(value) }
+    if w.all is .Some(all) { for one in all { ids_in(one, mut out) } }
+    if w.any is .Some(any) { for one in any { ids_in(one, mut out) } }
+    if w.none is .Some(none) { for one in none { ids_in(one, mut out) } }
 }
 
 /// Has a question stay open for as long as somebody asks it.
@@ -157,6 +161,8 @@ fn uses(mut known: Map<str, Known>, ask: str, turn: u64) {
     if !known.contains(ask) { known.insert(ask.clone(), Known {}) }
     let _ = known.modify(ask, { mut k => k.used = turn })
 }
+/// Share the encoder for a find across every row type.
+@inline(never)
 fn step<I: std.Json>(name: str, input: I) -> str { "{\"do\":${std.json.encode(name)},\"with\":${std.json.encode(input)}}" }
 
 /// What an operation that only looks answers, when it has. The first one is `true` while a newer answer is on its way.
