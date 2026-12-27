@@ -1,16 +1,16 @@
 namespace page
 
 /// Customers, people and deals as the line holds them, and what the server finds besides.
-fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = []) -> web.Trial {
+fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data") -> web.Trial {
     let site = web.Site { around: part.site, aliases: [("companies", "customers")], does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
     let may = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[]}]"
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
-    web.trial(site, address, [("company", companies()), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies })
+    web.trial(site, address, [("company", companies().replace("Öberg Data", company_name)), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies })
 }
 fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Search Scope", words); p.settles() }
 
@@ -25,6 +25,16 @@ test "Inbox and Tasks go to Today from Search" {
         looks_for(mut p, words)
         p.keys("Search Scope", "Enter")
         assert p.address() == to
+    }
+}
+
+test "an exact place comes before a company of the same name, and both can be opened" {
+    for record in [false, true] {
+        let p = a_line(company_name: "Shared inbox")
+        looks_for(mut p, "shared inbox")
+        if record { p.keys("Search Scope", "ArrowDown") }
+        p.keys("Search Scope", "Enter")
+        if record { assert p.address().starts_with("/customers/$A") } else { assert p.address() == "/today?tray=team" }
     }
 }
 
