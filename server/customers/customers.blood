@@ -105,12 +105,57 @@ priv const PERSON_EMAIL: str = """
 priv struct Reached { id: i64, email: Option<str>, more_emails: Vec<str> }
 
 priv fn addresses_kept(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    index_addresses(scope.these([line.record for line in people]))?
+}
+
+/// Old people may still have only one spelling in the index. Complete just the rows reached through either
+/// spelling by this letter or consent, without changing the person, the evidence or anybody's links.
+pub fn recognise(emails: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let pairs: Vec<Vec<str>> = []
+    for email in emails {
+        let both = scope.mail_spellings(email)
+        if both.len() == 2 { pairs.push(move both) }
+    }
+    if pairs.is_empty() { return }
+    index_addresses(sql"""
+        (SELECT e.person FROM json_each(${std.json.encode(pairs)}) pair CROSS JOIN person_email e
+          ON e.email IN (pair.value ->> 0, pair.value ->> 1)
+        WHERE NOT EXISTS (SELECT 1 FROM person_email o WHERE o.person = e.person
+          AND o.email IN (pair.value ->> 0, pair.value ->> 1) AND o.email <> e.email)
+        )
+        """)?
+}
+
+priv fn index_addresses(ids: sql.Query) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let rows: Vec<Vec<sql.Val>> = []
-    for one in scope.known<Reached>(sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN ${scope.these([line.record for line in people])}")? {
-        let all = one.more_emails.clone()
+    let asks = sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN $ids"
+    let people: Vec<Reached> = scope.known(asks)?
+    let emails: Vec<str> = []
+    let owners: Vec<i64> = []
+    for one in people {
+        let all: Vec<str> = []
         if one.email is .Some(first) { all.push(first.clone()) }
+        all.append_cloned(one.more_emails)
         rows.push([sql.int(one.id)])
-        for email in scope.once_each(all) { rows.push([sql.int(one.id), sql.text(email), sql.text(scope.address_key(email))]) }
+        let seen: Set<str> = Set.new()
+        for email in all {
+            if !seen.insert(scope.mail_spellings(email)[0].clone()) { continue }
+            emails.push(email.clone())
+            owners.push(one.id)
+        }
+    }
+    let chosen = scope.audience.keys_for(emails)?
+    for i in 0..emails.len() {
+        let email = emails[i].clone()
+        let key = chosen[i].clone()
+        // The row of the address as written leads to its record, including one kept under the older hash.
+        rows.push([sql.int(owners[i]), sql.text(email), sql.text(key)])
+        let both = scope.mail_spellings(email)
+        if both.len() != 2 { continue }
+        let keys = scope.address_keys(email)
+        let other = if email == both[0] { both[1].clone() } else { both[0].clone() }
+        let opposite = if key == keys[0] { keys[1].clone() } else { keys[0].clone() }
+        rows.push([sql.int(owners[i]), sql.text(other), sql.text(opposite)])
     }
     scope.Records.keep("person_email", ["person", "email", "hash"], rows)?
 }

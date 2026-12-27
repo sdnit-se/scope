@@ -652,3 +652,23 @@ test "no thanks on the personal page also stops measuring newsletters" {
         }
     }
 }
+
+test "lifting a block on an old wire address frees both spellings and the person shows their answer" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (wire, local) = ("hello@xn--lvsj-koa6i.example", "hello@älvsjö.example")
+            let (list, people) = listed_people(by, ["first@acme.example"])?
+            let id = people[0]
+            let _ = Db.ask(sql"UPDATE person_all SET email = $wire WHERE id = $id")?
+            let _ = Db.ask(sql"UPDATE person_email SET email = $wire, hash = ${std.enc.hex_str(Vault.hash(wire))} WHERE person = $id")?
+            let _ = tried(by, "change", blocking(id, "Asked"))?
+            assert left_out(by, list, "business")? == "first:blocked"
+            wrote(by, [Change.to("person", id, [to("blocked_at", std.json.Value.Null), to("blocked_why", "Asked again")])])?
+            assert left_out(by, list, "business")? == "first:gets it"
+            assert says(by, id, local, false, "2026-03-01T10:00:00Z") == "done"
+            let no = asking("person", r#"{"fields":["name"],"where":{"field":"address.newsletters","is":"no"}}"#)
+            assert at(tried(by, "find", no)?, "rows.0.id") == "$id"
+        }
+    }
+}
