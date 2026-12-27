@@ -29,6 +29,8 @@ A find now shares its request encoder across row types. A record keeps its JSON,
 
 In a later trial the list, Today and the dashboards weighed 333,701, 271,724 and 363,652 packed bytes separately, or 469,638 together. Adding the examples brought this to 485,384. A release therefore has a single program without examples, and changing pages needs zero more bytes of program. Blood 0.0.25 emits a standalone WebAssembly module for each area, with its own memory, function table, allocator and reachable framework. Its WebAssembly target rejects `--emit dylib` and `--export-rt`. Sharing the framework needs a linkable area with imports for that runtime and its functions, or a compiler split at the page boundary that also routes indirect calls. Splitting on observed calls would leave unvisited actions in the wrong area.
 
+The named build for the 485,384-byte trial has 1,490 functions, 1,499,196 bytes in its code section and 121,925 in data. Of the function bodies, 91 callbacks account for 370,969 bytes. That includes the page work the compiler inlined into the callbacks. Generated JSON functions account for 108,784 bytes and the rest of JSON for 74,902. Among them are 18 vector codecs taking 34,566 bytes and 19 decoders taking 32,530. The next largest groups are other standard library functions (292,397), parts (193,921), the framework (144,812), pages (137,930) and the writer (74,181). Individual functions include `screens_begin` at 56,570 bytes, `List.asks` at 36,304, `draw_chart` at 26,091 and `List.on` at 21,982.
+
 ## From the answer to visible names
 
 To see what takes time inside the program, a measuring build supplied a Blood extern service whose only operation recorded a number with `performance.now()`. It marked the start and end of the steps of `App.draws` and `Data.came`. A separate Chromium trace measured style, layout and paint, with nested paint events counted once. No measuring code ships.
@@ -40,3 +42,11 @@ The first answer can now go into the program together with the address. It only 
 On the same invented company with 47 customers, five alternating cold visits with tracing reduced the time from the later of instantiation and the first answer to visible names from 869 to 565 ms. The warm interval went from 371 to 306 ms. On a quieter machine the first trial took 375 ms cold. The 300 ms goal remains open. Separating the decoder for saved state cost more code at the boundary and gave no reliable speedup, so it stayed as it was.
 
 The independent browser run with `./start company -- screens/measure.ts visits` had a median first paint of 356 ms cold and 340 ms warm. Names were visible at 1,370 and 831 ms. The first page took 498.2 KB cold, including its answer, and 18.2 KB warm. The browser transferred zero bytes for the program, script, drawings and typeface on the return visit.
+
+With Figures on the branch at 8efec20, the release program was 528,716 bytes packed. The same browser run took 601.4 KB cold, including 17.6 KB for the answer, and 18.2 KB warm. The first paint was at 436 ms cold and 460 ms warm, and the names at 2,034 and 1,659 ms on a busy machine. The time after the program and the answer were both there was 735 and 712 ms. It asked once for `/version` on each visit.
+
+## The check on every change
+
+`cloud/check.sh` counts the release files for a first visit to Customers in Swedish. These are the page, script, program, first drawings, words and typeface. At 8efec20 they took 591,748 bytes. The browser measures the replies to `/do` and `/version` and the time separately in `screens/measure.ts visits`.
+
+Each run on main keeps its count under the commit that was measured. When the base of the queue has one, the check reports the change and fails if it exceeds the limit in `cloud/check.sh`. With no earlier count it reports this release’s size alone. Nothing needs to open the earlier page under a later release’s policy.
