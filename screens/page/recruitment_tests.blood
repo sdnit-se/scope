@@ -137,6 +137,22 @@ test "the arrows come to how many have applied for a job, and Enter leads to the
     assert p.address().starts_with("/application?view=all&only=")
 }
 
+test "the arrows go past a job that nobody has applied for, to whose it is and back" {
+    let p = recruits("/application?view=jobs")
+    p.becomes("opening", "[{\"id\":\"$B\",\"name\":\"Technician\",\"state\":\"open\",\"applications\":{\"count\":0,\"first\":[]}}]")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 $B" })
+    // Each press is heard where the keyboard stands, and that has to be there.
+    let (went, dom): (Vec<str>, u32) = ([], 0)
+    for key in ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"] {
+        p.happens(web.Happened { what: "keys", node: p.node_of("grid"), key: key.clone(), focus: dom })
+        let at = [one.dom for one in p.app.drawn.nodes if one.name == p.focus]
+        assert at.len() == 1
+        dom = at[0]
+        went.push(p.focus.split(" ")[2].clone())
+    }
+    assert went == ["name", "state", "applications", "state"]
+}
+
 test "applicants stand by the name that one reads, and the server is asked for that when they are many" {
     assert in_order(recruits("/application?view=all&sort=name"), ["Kim Ek", "Nora Nykund"])
     let (k, lay) = (scope.Kind { name: "application", words: "Applications", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("person", "Person", .Link), scope.Field.plain("review", "Next review", .Time)] }, Lay { page: "application", kind: "application", whose: "person" })
