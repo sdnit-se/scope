@@ -97,7 +97,7 @@ const changes = (text: string) => {
     const what = page[i] as number, dom = page[i + 1] as number
     if (what === 0) {
       const tag = page[i + 2] as string
-      const node = tag === '#' ? document.createTextNode('') : ['svg', 'use', 'path', 'circle', 'rect'].includes(tag) ? document.createElementNS(svg, tag) : document.createElement(tag)
+      const node = tag === '#' ? document.createTextNode('') : ['svg', 'use', 'path', 'circle', 'rect', 'text'].includes(tag) ? document.createElementNS(svg, tag) : document.createElement(tag)
       nodes.set(dom, node); numbers.set(node, dom); i += 3
     } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
     else if (what === 2) {
