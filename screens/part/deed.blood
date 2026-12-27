@@ -51,14 +51,18 @@ pub fn deeds() -> Vec<Deed> {
             if on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None } else { .Some(How { body: .Days(web.does(Do.Plan { id: on.r.id.clone(), name: text_in(on.r, k.label), day: web.TYPED })) }) }
         } },
         Deed { name: "deal", words: t"New deal", says: t"Begins a deal with them, and opens it.", sign: .Deals, undo: .Back, how: { k, on =>
-            let field: str = match k.name { "person" => "contact", "company" => "company", _ => "" }
-            if on.many() || field.is_empty() || !on.makes.contains("deal") { return .None }
-            .Some(How { body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.does(Do.Deal { field, id: on.r.id.clone(), name: web.TYPED }) } })
+            if on.many() || !(k.name is "person" | "company") || !on.makes.contains("deal") { return .None }
+            .Some(How { body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: web.does(Do.MakeOn { kind: "deal", name: web.TYPED, of: k.name.clone(), on: on.r.id.clone(), called: text_in(on.r, k.label) }) } })
         } },
         Deed { name: "assign", words: t"Assign", says: t"Gives it to a colleague.", sign: .Assign, key: "A", quick: true, undo: .Back, how: { k, on =>
             if on.many() || !k.may.contains("change") { return .None }
             for f in k.fields { if f.name is "owner" | "picked" && f.sets { return .Some(How { body: .Value { field: f.clone(), now: on.r.field(f.name), writes: web.writes(k.name, on.r.id, f.name, on.r.field(f.name), "Saved.") } }) } }
             .None
+        } },
+        Deed { name: "runs_on", words: t"Runs on", says: t"Says that an assignment has no last day.", sign: .Time, key: "R", undo: .Back, how: { k, on =>
+            if k.name != "assignment" || !k.may.contains("change") || !k.fields.any({ f => f.name == "runs_on" && f.sets }) { return .None }
+            let runs = !on.many() && on.r.field("runs_on") == "true"
+            .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
         } },
         Deed { name: "open", words: t"Open beside", says: t"Shows all of it beside the list.", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "pick", words: t"Pick", says: t"Picks it, so that something is done with several at once.", sign: .Done, key: "X", how: { _k, on =>
@@ -89,7 +93,13 @@ pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str }, Deal { field: str, id: str, name: str } }
+pub enum Do {
+    Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str },
+    /// Something new from where one stands: `of` is the kind of that, `on` its id and `called` its name.
+    MakeOn { kind: str, name: str, of: str, on: str, called: str },
+    /// When some assignments end: on a day, or not at all, or nobody knows. `quiet` is for where it is seen at once.
+    Ends { ids: Vec<str>, day: str, runs_on: bool, quiet: bool },
+}
 
 /// All of it can be taken back, since each is one change.
 pub fn does(what: str, mut d: web.Data) {
@@ -101,6 +111,12 @@ pub fn does(what: str, mut d: web.Data) {
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
         },
+        .Ends { ids, day, runs_on, quiet } => {
+            let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
+            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("assignment", id, [web.put("until", until), web.put("runs_on", runs)])) } }
+            let n = writes.len()
+            if n > 0 { d.change(writes, if quiet { t"" } else { t"$n [record|records] changed." }) }
+        },
         .Plan { id, name, day } => {
             let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
             let puts: Vec<web.Put> = [web.put("title", name)]
@@ -109,21 +125,31 @@ pub fn does(what: str, mut d: web.Data) {
             if d.member is .Some(me) { puts.push(web.put_link("owner", web.Link { id: me, name: .Some("") })) }
             d.change([web.make("task", task, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", task), web.put("target", target)])], t"There is a task for that day.")
         },
-        // Whose it is, its stage, and the customer that a contact is at, the server knows.
-        .Deal { field, id, name } => {
-            let (deal, with) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
-            if name.trim().is_empty() { return }
-            d.change([web.make("deal", deal, [web.put("name", name.trim()), web.put_link(field, web.Link { id: with, name: .Some("") })])], t"${name.trim()} is there now.")
-            d.go(beside_of("deal", "$deal"))
-        },
-        .Make { kind, name } => {
-            if name.trim().is_empty() { return }
-            let (id, puts) = (d.fresh(), web.named(kind, if d.kind(kind) is .Some(k) { k.label.clone() } else { "name" }, name))
-            if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
-            d.change([web.make(kind, id, puts)], t"${name.trim()} is there now.")
-            d.go(beside_of(kind, "$id"))
-        },
+        .Make { kind, name } => makes(mut d, kind, name, "", "", ""),
+        .MakeOn { kind, name, of, on, called } => makes(mut d, kind, name, of, on, called),
     }
+}
+
+/// The field in which something new leads to what one stood on: the contact of a deal, the company of a person. A task and a note are about anything. The customer that a contact is at, the server knows.
+pub fn leads_back(k: scope.Kind, of: str) -> Option<str> {
+    if k.name is "task" | "note" { return .Some("about") }
+    if k.name == of { return .None }
+    for f in k.fields { if f.holds is .Link && f.sets && !f.common && f.links is .Some(to) && to == of { return .Some(f.name.clone()) } }
+    .None
+}
+fn makes(mut d: web.Data, kind: str, name: str, of: str, on: str, called: str) {
+    if name.trim().is_empty() { return }
+    let k: Option<scope.Kind> = if d.kind(kind) is .Some(it) { .Some(it.to_owned()) } else { .None }
+    let (id, puts) = (d.fresh(), web.named(kind, if k is .Some(it) { it.label.clone() } else { "name" }, name))
+    if kind == "task" && d.member is .Some(me) { puts.push(web.put("owner", me)) }
+    let with: Option<scope.Id> = (try scope.Id.parse(on)).ok()
+    let back: Option<str> = if k is .Some(it) { leads_back(it, of) } else { .None }
+    let says = t"${name.trim()} is there now."
+    if with is .Some(target) && back is .Some(field) {
+        if field == "about" { d.change([web.make(kind, id, puts).beside("about", target), web.make("about", d.fresh(), [web.put("item", id), web.put("target", target)])], says) }
+        else { puts.push(web.put_link(field, web.Link { id: target, name: .Some(called.clone()) })); d.change([web.make(kind, id, puts)], says) }
+    } else { d.change([web.make(kind, id, puts)], says) }
+    d.go(beside_of(kind, "$id"))
 }
 
 /// The keys that are the same wherever somebody is. What a row hears besides is said in `deeds`.
