@@ -65,6 +65,16 @@ try {
       assert(letter.to.includes(bo) && letter.to.includes(kim))
     } catch (e) { console.log((await page.innerText('body')).slice(-700)); throw e }
     await page.unrouteAll({ behavior: 'wait' })
+    if (!mine) {
+      await page.goto(at + '/today/thread%3A' + thread + '?tray=archive')
+      const next = page.getByRole('textbox', { name: 'Write one more thing' })
+      await next.click()
+      await page.keyboard.type('Bring boots.')
+      assert.equal(await page.getByRole('textbox', { name: 'Write a reply' }).inputValue(), 'Bring boots.')
+      await page.getByRole('button', { name: 'Review another reply' }).click()
+      await page.getByText(/You answered this/).waitFor()
+      assert.equal((await letters()).length, before + 1)
+    }
     await context.close()
   }
 } finally { await browser.close(); clearTimeout(timer) }

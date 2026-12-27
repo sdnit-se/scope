@@ -604,3 +604,52 @@ test "Team starts Send again with the original address, copies and enclosures" {
     let reply = std.json.decode<scope.mailbox.WriteReply>(preview.steps[0].input)?
     assert preview.preview && reply.from == "info@example.test" && reply.also == ["dee@example.test"] && reply.files == [scope.Id.parse(C)?]
 }
+
+test "Undo after a send stops before an earlier change" {
+    let p = team_trial()
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    let id = preview_for_kim(mut p)?
+    p.press("Send reply")
+    p.happens(web.Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[{}],\"changes\":[],\"later\":[]}")
+    p.hits("Mod+z")
+    assert p.shows("This cannot be taken back.") && !p.sent.any({ q => q.contains("\"do\":\"undo\"") })
+}
+
+test "taking a reply back after leaving the conversation restores the sender and Reply all" {
+    let b = web.Begins {}
+    b.kept.insert("reply $A $ME", "\"Sunday at noon\"")
+    b.kept.insert("from $A $ME", "\"info@example.test\"")
+    b.kept.insert("all $A $ME", "true")
+    let p = team_trial("needs_reply", "", true, b)
+    p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}]")
+    p.press("Team 2")
+    p.press("Kim, Weekends?")
+    p.settles()
+    p.press("Review reply")
+    let id = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Info\",\"address\":\"info@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[{\"name\":\"Dee\",\"address\":\"dee@example.test\"}],\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Sunday at noon\",\"html\":\"\",\"files\":[]}")?
+    p.press("Send reply")
+    p.loses()
+    p.hits("j")
+    p.waits(500)
+    p.hits("k")
+    p.press("Take it back")
+    p.happens(web.Happened { what: "came", text: id, status: 409 }, "{\"code\":\"late\",\"sentence\":\"It came too late, so it was not done.\"}")
+    assert p.holds("Write a reply") == "Sunday at noon" && p.shows("From info@example.test")
+    p.press("Review reply")
+    let check = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(check.steps[0].input)?
+    assert answer.from == "info@example.test" && answer.also == ["dee@example.test"]
+}
+
+test "from the archive a new follow-up names the earlier writer before it goes" {
+    let p = team_trial("replied")
+    p.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
+    p.settles()
+    assert p.holds("Write one more thing").is_empty() && !p.shows("Send another reply")
+    p.types("Write one more thing", "Bring boots.")
+    p.press("Review another reply")
+    let _ = looked_at(mut p, "{\"reply\":\"$B\",\"from\":{\"name\":\"Sara\",\"address\":\"seller@example.test\"},\"to\":{\"name\":\"Kim\",\"address\":\"kim@example.test\"},\"also\":[],\"answered\":\"Bo Holm answered this at 10:32.\",\"answers_go_to\":\"\",\"subject\":\"Re: A quote\",\"text\":\"Bring boots.\",\"html\":\"\",\"files\":[]}")?
+    assert p.shows("Bo Holm answered this at 10:32.") && p.shows("Send another reply")
+}

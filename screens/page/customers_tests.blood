@@ -335,3 +335,14 @@ test "only whoever writes the screens is shown what they are made of" {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers")] }
     assert !opens("/customers").shows("Parts") && web.trial(site, "/customers", [], begins: web.Begins { builds: true }).shows("Parts")
 }
+
+test "the first signed in colleague keeps a note and its day from before drafts had owners, once" {
+    let p = opens("/customers/$B", [("note $B", "\"An unfinished offer\""), ("day $B", "\"2026-12-22\"")])
+    assert p.holds("Write a note") == "An unfinished offer" && p.shows("22 Dec")
+    assert p.kept.lookup("note $B $ME") == .Some("\"An unfinished offer\"") && p.kept.lookup("day $B $ME") == .Some("\"2026-12-22\"")
+    assert p.kept.lookup("drafts claimed") == .Some("true") && (p.kept.lookup("note $B") ?? "").is_empty()
+    let later = opens("/customers/$B", [("drafts claimed", "true"), ("note $B", "\"A draft from an old tab\"")])
+    assert later.holds("Write a note").is_empty()
+    let current = opens("/customers/$B", [("note $B $ME", "\"Already mine\""), ("note $B", "\"Older\"")])
+    assert current.holds("Write a note") == "Already mine"
+}
