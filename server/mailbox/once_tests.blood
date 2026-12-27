@@ -30,7 +30,6 @@ test "whoever answers a letter that a colleague has answered hears who did and w
             assert worked_off()? == 1
             let sent = clock_in("Europe/Stockholm", Db.ask(sql"SELECT sent_at FROM letter")?)
             assert refusal(tove, "reply.write", ask) == "taken: Kerstin answered this at ${sent[11..16]}."
-                && refusal(kerstin, "reply.write", ask) == "taken: You answered this at ${sent[11..16]}."
             assert (try tried(tove, "reply.write", ask)) is .Err(e) && e.field == .Some("once_more") && e.record.is_some()
             let _ = Db.ask(sql"UPDATE letter_all SET sent_at = ${moment_after(Db.now(), "-1 day")}")?
             let day = day_in("Europe/Stockholm", moment_after(Db.now(), "-1 day"))
@@ -50,6 +49,57 @@ test "whoever answers a letter that a colleague has answered hears who did and w
             let own = plain_mail("Sven <sven@example.test>", "c2@example.test", "References: <a1@kund.test>\r\nCc: info@boats.test\r\n", "Yes.", 3)
             let _ = arrives(own.replace("To: info@boats.test", "To: Kim <kim@kund.test>"))?
             assert refusal(tove, "reply.write", ask).starts_with("taken: Sven answered this at ")
+        }
+    }
+}
+
+test "whoever answered last themselves writes one more thing with no word about it but in the look, until a colleague has answered" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, thread) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, kim_writes()?)
+            let claude = token_of(agent_in(sven)?)?
+            // As a page from before sends it: a look, and then the same steps with what that has seen.
+            assert after_a_look(sven, step("reply.write", reply_to(thread, "hello@boats.test", "On Friday.")), [])? == "done" && worked_off()? == 1
+            assert after_a_look(sven, step("reply.write", reply_to(thread, "hello@boats.test", "Bring boots.")), [])? == "done" && worked_off()? == 1 && letters_left() == 2
+            // An agent that writes for him is him, and is told as he is.
+            let look = calls(claude, Call { preview: true, steps: [step("reply.write", reply_to(thread, "hello@boats.test", "And a coat."))] })?
+            assert at(look, "answers.0.answered").starts_with("You answered this at ")
+            // Tove says so and answers in between, and then hers is the last.
+            assert refusal(tove, "reply.write", reply_to(thread, "hello@boats.test", "Or Monday.")).starts_with("taken: Sven answered this at ")
+            let _ = tried(tove, "reply.write", once_more(reply_to(thread, "hello@boats.test", "Or Monday.")))?
+            assert worked_off()? == 1
+            for by in [sven.clone(), claude] { assert refusal(by, "reply.write", reply_to(thread, "hello@boats.test", "And a coat.")).starts_with("taken: Tove answered this at ") }
+            assert after_a_look(tove, step("reply.write", reply_to(thread, "hello@boats.test", "In the morning.")), [])? == "done" && worked_off()? == 1 && letters_left() == 4
+            // From his own mail it is he as well.
+            let own = plain_mail("Sven <Sven@example.test>", "c2@example.test", "References: <a1@kund.test>\r\nCc: info@boats.test\r\n", "Yes.", 3)
+            let _ = arrives(own.replace("To: info@boats.test", "To: Kim <kim@kund.test>"))?
+            assert refusal(tove, "reply.write", reply_to(thread, "hello@boats.test", "And a hat.")).starts_with("taken: Sven answered this at ")
+                && refusal(sven, "reply.write", reply_to(thread, "hello@boats.test", "And a hat.")) == "done"
+        }
+    }
+}
+
+test "the very same text goes once in ten minutes, from whichever tab, unless somebody says that it is to go once more" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let ask = reply_to(thread, "hello@boats.test", "On Friday.")
+            // Two tabs with the same draft have both been looked at before either is sent.
+            let two = [Call { id: .Some(new_id()), steps: [step("reply.write", ask)] } for _ in 0u64..2]
+            let _ = [calls(sven, Call { preview: true, ..one.clone() })? for one in two]
+            let _ = calls(sven, two[0])?
+            assert worked_off()? == 1
+            assert (try calls(sven, two[1])) is .Err(e) && e.code is .Taken && e.field == .Some("once_more") && e.sentence.starts_with("You sent the same text at ")
+            assert refusal(sven, "reply.write", scope.mailbox.WriteReply { from: "sven@boats.test", ..ask.clone() }).starts_with("taken: You sent the same text at ")
+            // With the file that was forgotten it is another letter, and so it is when he says so, later, or when Kim has written again.
+            let file = sent_in(sven, "x.txt", std.slice.to_vec(std.bytes.of_str("hi")))?
+            let _ = tried(sven, "file.done", done_with(file, thread, 2))?
+            assert refusal(sven, "reply.write", scope.mailbox.WriteReply { files: [file], ..ask.clone() }) == "done" && worked_off()? == 1
+            assert refusal(sven, "reply.write", once_more(ask)) == "done" && worked_off()? == 1
+            let _ = Db.ask(sql"UPDATE letter_all SET sent_at = ${moment_after(Db.now(), "-11 minutes")}")?
+            assert refusal(sven, "reply.write", ask) == "done" && worked_off()? == 1
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "In-Reply-To: <a1@kund.test>\r\n", "When?", 1))?
+            assert refusal(sven, "reply.write", ask) == "done" && worked_off()? == 1 && letters_left() == 5
         }
     }
 }

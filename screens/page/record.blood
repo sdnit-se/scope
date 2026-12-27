@@ -176,7 +176,7 @@ const FACE: web.Look = web.look("face", [.Hand, .Keep, .Round(.Corner), .Hover([
 const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name)])
 const UNDER: web.Look = web.look("under", [.Row(.S6), .Ink(.Soft), .Wrap])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
-const DOES: web.Look = web.look("head-does", [.Row(.S2), .Keep, .Away])
+const HEAD_DOES: web.Look = web.look("head-does", [.Row(.S2), .Keep, .Away])
 const OWNED: web.Look = web.look("owned", [.Row(.S4), .Keep, .PadSide(.Left, .S4)])
 const PLACED: web.Look = web.look("placed", [.Ink(.Soft), .Type(.Small), .OneLine])
 const TRASHED: web.Look = web.look("trashed", [.Row(.S4), .Keep, .Back(.Point), .Round(.Large), .Pad(.S4, .S5)])
@@ -205,7 +205,8 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
     let nowhere = s.whole.at(w.id).is_none() && s.whole.state() is .Here && s.gone.at(w.id).is_none() && s.gone.state() is .Here
     let name = called(r, .Some(k))
     if w.alone {
-        v.el("section", ALONE, [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k), .Keys("Escape", web.go(w.shuts)), if w.before.is_empty() { .None } else { .Keys("Alt+ArrowUp", goes(w.before)) }, if w.after.is_empty() { .None } else { .Keys("Alt+ArrowDown", goes(w.after)) }]) { v =>
+        v.el("section", ALONE, [.Key(w.id.clone()), .Called(name.clone()), takes_files(v, k), .Keys("Escape", web.go(w.shuts)), if w.before.is_empty() { .None } else { .Keys("Alt+ArrowUp", goes_to(w.before)) }, if w.after.is_empty() { .None } else { .Keys("Alt+ArrowDown", goes_to(w.after)) }]) { v =>
+            opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does)
             if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
             if v.narrow { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; return }
@@ -217,17 +218,20 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         return
     }
     part.panel(mut v, w.id, name, w.shuts) { v => v.el("div", DROPS, [takes_files(v, k)]) { v =>
+        opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does)
         if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
         in_turn(mut v, s, w, k, r, name, trashed)
     } }
 }
+/// Ctrl K offers what was opened last.
+fn opened_last(mut v: web.View, w: Way, name: str, trashed: bool) { if !name.is_empty() && !trashed && w.id_() is .Some(id) { part.was_opened(mut v, web.Link { id, name: .Some(name.clone()), kind: .Some(w.kind.clone()) }) } }
 const DROPS: web.Look = web.look("drops", [.Stack(.S5), .Keep, .Dropped([.Ring(.ActInk), .Back(.Chosen)])])
 /// Whoever may change a record puts files on it, by dropping them anywhere on it.
 fn takes_files(v: web.View, k: scope.Kind) -> web.Set { if k.name != "file" && k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") { .Files(one(.Files { picked: web.TYPED })) } else { .None } }
 
 /// To another record, or to this one in another place. The keyboard goes to its name, so that it is heard and the next key is for it.
-fn goes(to: str) -> web.Act { web.go(to).and(web.focus("record")) }
+fn goes_to(to: str) -> web.Act { web.go(to).and(web.focus("record")) }
 
 /// One column: what has happened, or one of the things that belong to it.
 fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
@@ -257,16 +261,16 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
             v.el("span", PLACED, []) { v => v.text(v.tongue.word(f.words)) }
             part.value(mut v, k.name, f, r)
         } } }
-        v.el("div", DOES, []) { v =>
+        v.el("div", HEAD_DOES, []) { v =>
             if w.alone && w.count > 1 && !v.narrow {
                 v.el("span", PLACED, []) { v => v.say(t"${w.place + 1} of ${w.count}") }
-                part.button(mut v, t"The one before", goes(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
-                part.button(mut v, t"The next one", goes(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
+                part.button(mut v, t"The one before", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
+                part.button(mut v, t"The next one", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
             if w.alone && !v.narrow { part.actions(mut v, "head", w.calls, true) }
             let more: Vec<part.Item> = [it.clone() for it in does if !it.quick]
             if !more.is_empty() { part.menu(mut v, "record", t"More", more) }
-            if !v.narrow { part.button(mut v, if w.alone { t"Beside the list" } else { t"By itself" }, goes(w.turns), kind: .Bare, sign: .Beside, alone: true, on: false) }
+            if !v.narrow { part.button(mut v, if w.alone { t"Beside the list" } else { t"By itself" }, goes_to(w.turns), kind: .Bare, sign: .Beside, alone: true, on: false) }
             part.button(mut v, t"Close", web.go(w.shuts), kind: .Bare, sign: .Close, alone: true)
         }
     }

@@ -100,7 +100,8 @@ pub struct WriteReply {
     pub also: Vec<str> = [],
     /// Files that you have put on the conversation. They go with it, and stand on the reply from then on.
     pub files: Vec<scope.Id> = [],
-    /// Whether it goes though somebody has answered the message already. Without this it is refused as `taken`, with who that was and when.
+    /// Whether it goes though a colleague was the last to answer the message, or you have just sent the same text. Without this it is refused as `taken`, with
+    /// who that was and when.
     pub once_more: bool = false,
 }
 
@@ -123,7 +124,7 @@ pub struct WrittenReply {
     pub html: str,
     pub text: str,
     pub files: Vec<str>,
-    /// Who has answered already and when, in a sentence, when this goes all the same.
+    /// Who was the last to answer the message and when, in a sentence, when somebody has.
     @std.Json(omit_empty) pub answered: Option<str>,
 }
 
@@ -161,7 +162,15 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
     let (html, text) = drawn(body, from, scope.designer.brand()?, quoted(last, recipient, scope.Records.by().zone))
     let files = files_of(ask)?
     let before = answered_already(ask.thread, last.id)?
-    if before is .Some(one) && !ask.once_more { fail one.clone() }
+    if before is .Some(one) && !ask.once_more {
+        // Whoever was the last to answer knows that, and adds one thing more. But the same draft may lie in two tabs, and an agent that got no answer may begin again.
+        let just: Option<str> = if one.mine && files.is_empty() { sent_just_now(ask.thread, last.id, to, body)? } else { .None }
+        if !one.mine || just.is_some() {
+            let next = "Read that answer first. Only when your person wants to write once more all the same, send this with once_more true."
+            let why = if just is .Some(at) { "You sent the same text at $at." } else { one.said() }
+            fail scope.Refusal { code: .Taken, record: .Some(one.id), next: .Some(next), ..scope.Refusal.on("once_more", why) }
+        }
+    }
     // An answer to somebody's own address would come to them alone, and the others would never hear of it.
     let back = if from.address == last.address { "" } else { last.address.clone() }
     let subject = answered(if (last.subject ?? "").is_empty() { last.about ?? "" } else { last.subject ?? "" })
@@ -182,7 +191,7 @@ priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scop
         reply, from: scope.mail.Person { address: from.address.clone(), name: from.name.clone() }, to: recipient, also,
         answers_go_to: if back.is_empty() { from.address.clone() } else { back }, subject,
         html: html.replace("src=\"cid:", "src=\"${scope.designer.PICTURES}/"), text,
-        files: [one.name.clone() for one in files], answered: if before is .Some(one) { .Some(one.sentence.clone()) } else { .None },
+        files: [one.name.clone() for one in files], answered: if before is .Some(one) { .Some(one.said()) } else { .None },
     }
 }
 
@@ -215,19 +224,33 @@ priv fn answered_in(thread: scope.Id) -> Answers needs { scope.Records } fails {
     fail scope.Refusal.new(.Invalid, "Nobody has written in this conversation, so there is nothing to answer.")
 }
 
-/// The answer that the message has had since it came, from here or from a colleague's own mail, as whoever would answer it too is told of it.
-priv fn answered_already(thread: scope.Id, last: scope.Id) -> Option<scope.Refusal> needs { scope.Records } fails { scope.Refusal } {
+/// The last answer that the message has had since it came, from here or from a colleague's own mail.
+priv fn answered_already(thread: scope.Id, last: scope.Id) -> Option<scope.mail.HasAnswer> needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
     let found: Vec<scope.mail.HasAnswer> = scope.known_unseen(WITH_IT, sql"""
-        SELECT r.id, coalesce(o.name, a.via, '') AS who, a.by IS ${scope.it(scope.Records.by().member)} AS mine, l.sent_at AS at
+        SELECT r.id, coalesce(o.name, a.via, '') AS who, a.by IS $me AS mine, l.sent_at AS at
           FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
           LEFT JOIN record o ON o.id = a.by WHERE r.thread = $thread AND r.id > $last AND l.sent_at IS NOT NULL
-        UNION ALL SELECT m.id, coalesce(m.sender_name, m.sender, ''), false, m.at FROM message m
+        UNION ALL SELECT m.id, coalesce(m.sender_name, m.sender, ''),
+          EXISTS (SELECT 1 FROM member_all e WHERE e.id = $me AND lower(e.email) = lower(m.sender)), m.at FROM message m
           WHERE m.thread = $thread AND m.id > $last AND m.direction = 'sent' AND ${sql.frag(copy_of("m"))} IS NULL
         ORDER BY 4 DESC LIMIT 1
         """)?
-    let one = found.get_cloned(0)?
-    let next = "Read that answer first. Only when your person wants to write once more all the same, send this with once_more true."
-    .Some(scope.Refusal { code: .Taken, record: .Some(one.id), next: .Some(next), ..scope.Refusal.on("once_more", one.said()) })
+    found.get_cloned(0)
+}
+
+@derive(std.Json, scope.Row)
+priv struct JustNow { at: str }
+
+/// When the caller sent this very text to the same address, if that was within ten minutes and nobody has written from there since.
+priv fn sent_just_now(thread: scope.Id, last: scope.Id, to: str, body: str) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let by = scope.Records.by()
+    let found: Vec<JustNow> = scope.known_unseen(WITH_IT, sql"""
+        SELECT l.sent_at AS at FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
+        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) = ${to.lower()} AND a.by IS ${scope.it(by.member)}
+          AND l.sent_at > ${scope.moment_after(scope.moment(), "-10 minutes")} ORDER BY r.id DESC LIMIT 1
+        """)?
+    if found.is_empty() { .None } else { .Some(scope.clock_in(by.zone, found[0].at)[11..16].clone()) }
 }
 
 priv fn among(last: Answers, address: str) -> scope.mail.Person fails { scope.Refusal } {
