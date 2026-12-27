@@ -753,6 +753,40 @@ test "Reply all follows the latest people and an incoming message invalidates a 
     let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
     let reply = std.json.decode<scope.mailbox.WriteReply>(call.steps[0].input)?
     assert call.preview && reply.also == ["eva@example.test"] && !p.sent.any({ q => q.contains("\"expect\":") })
+    let _ = looked_at(mut p, QUICK_REPLY.replace("\"Yes\"", "\"Sunday at noon\"").replace("\"also\":[]", "\"also\":[{\"name\":\"Eva\",\"address\":\"eva@example.test\"}]"))?
+    assert p.shows("Review reply") && !p.has("send checked reply")
+    p.hits_in("Write a reply", "Mod+Enter")
+    p.hits_in("Write a reply", "Mod+Enter")
+    assert p.has("send checked reply") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Send")
+    assert p.sent.filter({ q => q.contains("\"expect\":") }).len() == 1
+}
+
+test "a held answer with only some copies requires review and Reply all selects the rest" {
+    let p = team_trial()
+    p.becomes("message", "[{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"others\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"},{\"name\":\"Eva\",\"address\":\"eva@example.test\"}],\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"Weekends?\",\"direction\":\"received\"}]")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    p.becomes("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"sender\":\"seller@example.test\",\"recipient\":\"kim@example.test\",\"copies\":[\"bo@example.test\"],\"state\":\"held\",\"body\":\"Yes\",\"made_at\":\"2026-12-27T10:00:00Z\"}]")
+    p.press("Send again")
+    p.press("Send")
+    let _ = looked_at(mut p, QUICK_REPLY.replace("\"also\":[]", "\"also\":[{\"name\":\"Bo\",\"address\":\"bo@example.test\"}]"))?
+    assert p.shows("Copies to") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Reply all")
+    p.waits(450)
+    let fresh = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let answer = std.json.decode<scope.mailbox.WriteReply>(fresh.steps[0].input)?
+    assert answer.also == ["bo@example.test", "eva@example.test"]
+}
+
+test "an answered conversation has Send from the first letter" {
+    let p = team_trial("replied")
+    p.happens(web.Happened { what: "go", text: "/today/thread%3A$A?tray=archive" })
+    p.settles()
+    p.types("Write one more thing", "Y")
+    p.press("Send")
+    assert p.shows("Sending…") && p.sent.any({ q => q.contains("reply.write") && q.contains("\"preview\":true") })
 }
 
 test "Undo after a send stops before an earlier change" {

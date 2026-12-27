@@ -41,7 +41,7 @@ try {
     const letters = async () => (await page.request.get(control + '/letters')).json() as Promise<{ raw: string; to: string[] }[]>
     const before = (await letters()).length
     const seen = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-    let delay = newer, attempts = 0
+    let delay = false, attempts = 0
     await page.route('**/do', async (route) => {
       const { id: call, steps, preview, until } = route.request().postDataJSON()
       if (delay && preview && steps[0]?.do === 'reply.write') {
@@ -80,7 +80,17 @@ try {
     try {
       if (newer) {
         await page.getByRole('button', { name: 'Reply all', exact: true }).click()
-        await page.getByRole('textbox', { name: 'Write a reply' }).fill(body)
+        const field = page.getByRole('textbox', { name: 'Write a reply' })
+        const action = page.getByRole('button', { name: 'Send', exact: true })
+        const original = (await action.boundingBox())!
+        await field.fill('Ready')
+        await page.getByRole('button', { name: 'Show quoted reply' }).waitFor()
+        const after = (await action.boundingBox())!
+        const later = (await page.getByRole('button', { name: 'Later', exact: true }).boundingBox())!
+        assert.equal(original.y, after.y)
+        assert(later.x - after.x - after.width > 24)
+        delay = true
+        await field.fill(body)
         await page.getByRole('button', { name: 'Send', exact: true }).click()
         await page.getByRole('button', { name: 'Sending…' }).waitFor()
         await seen.promise
@@ -91,7 +101,11 @@ try {
         await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
         release.resolve()
         await page.getByText(eva, { exact: false }).last().waitFor()
+        const review = page.getByRole('button', { name: 'Review reply', exact: true })
+        await review.waitFor()
+        await field.press('ControlOrMeta+Enter')
         await page.getByRole('button', { name: 'Edit', exact: true }).waitFor()
+        await field.press('ControlOrMeta+Enter')
         assert.equal(attempts, 0)
       } else if (!mine) {
         await again.click()
@@ -113,6 +127,7 @@ try {
         await text.waitFor()
         assert(checked && await text.inputValue() === body)
         assert.equal((await letters()).length, before)
+        await page.getByRole('button', { name: 'Edit', exact: true }).waitFor()
         await send.click()
       }
       let sent = await letters()

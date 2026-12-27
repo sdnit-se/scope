@@ -32,8 +32,12 @@ struct Uncertain {
 @derive(std.Json)
 struct Sending { call: str, open: str, withdrawing: bool = false }
 
+@derive(std.Json, web.Row)
+struct SignatureBrand { id: scope.Id, name: Option<str> }
+
 @derive(std.Json)
 struct Team {
+    brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
     opened: web.Asked<Conversation> = web.Asked.none(),
@@ -89,6 +93,9 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
     }
     if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
     if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
+    if !at.open.is_empty() && d.kind("brand").is_some() {
+        d.find(mut box.brand, scope.Find { kind: "brand", fields: .Some(["name"]), limit: .Some(1) })
+    }
     d.collect(mut box.review)
     box.sending = [Sending { call: f.id.clone(), open: f.subject.clone(), withdrawing: f.withdrawing }
         for f in d.flights if !f.subject.is_empty()]
@@ -472,7 +479,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         return
     }
     if c.state == "sending" { part.empty(mut v, t"Sending…") }
-    let composed = (web.nothing(), "")
+    let composed = ReplyControls {}
     let more = v.own("review quote", false)
     if c.state == "needs_reply" || c.state == "replied" && draft.now.text.is_empty() {
         composed = compose_reply(mut v, c, box, draft)
@@ -488,7 +495,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         } }
     }
     if v.waiting_to_send() { part.button(mut v, t"Sending…", web.nothing(), kind: .Main, off: true); return }
-    let (send, quote) = composed
+    let (send, quote) = (composed.send, composed.quote)
     if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
     if v.kind("thread") is .Some(k) && k.may.contains("change") {
         let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
@@ -496,9 +503,10 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
         if at.open.starts_with("reply:") { v.el("span", part.STRONG, []) { v => v.say(t"Shared conversation") } }
         v.el("div", ACTIONS, []) { v =>
-            if v.may_send() && (c.state == "needs_reply" || !send.is_nothing()) {
-                part.button(mut v, t"Send", send, kind: .Main, off: send.is_nothing(), name: if send.is_nothing() || send.awaits_preview() { "" } else { "send checked reply" })
+            if v.may_send() && !composed.open && (c.state == "needs_reply" || !send.is_nothing() || c.state == "replied" && !draft.now.text.is_empty()) {
+                part.button(mut v, if composed.review { t"Review reply" } else { t"Send" }, send, kind: .Main, off: send.is_nothing(), name: if composed.review || send.is_nothing() || send.awaits_preview() { "" } else { "send checked reply" })
             }
+            v.el("span", RIGHT, []) { _v => }
             if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
                 if c.later(v.tongue.now) {
                     part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Time, kind: .Bare)
@@ -521,11 +529,10 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 part.button(mut v, if more.now { t"Hide quoted reply" } else { t"Show quoted reply" }, more.set(!more.now), kind: .Bare, sign: .More, alone: true, on: more.now)
             }
             if c.state is "needs_reply" | "done" {
-                v.el("span", RIGHT, []) { _v => }
                 part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: .Done, kind: .Bare)
             }
         }
-    } else if !send.is_nothing() { part.button(mut v, t"Send", send, kind: .Main, name: "send checked reply") }
+    } else if !send.is_nothing() && !composed.open { part.button(mut v, if composed.review { t"Review reply" } else { t"Send" }, send, kind: .Main) }
 }
 
 const NOT_SENT: web.Look = web.look("today-not-sent", [.Ink(.Late), .Lines, .Keep])
@@ -591,7 +598,9 @@ fn follow_up(mut v: web.View, draft: web.Own<LetterDraft>, look: web.Act) {
     }
 }
 
-fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<LetterDraft>) -> (web.Act, str) {
+struct ReplyControls { send: web.Act = web.nothing(), quote: str = "", review: bool = false, open: bool = false }
+
+fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<LetterDraft>) -> ReplyControls {
     let draft = saved.clone()
     let source = draft.now.source.clone()
     let review: view web.Review = box.review
@@ -600,13 +609,13 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     let (waiting, choices) = v.looks<scope.Nothing, scope.mailbox.Senders>("reply.senders", scope.Nothing {})
     if c.state == "replied" && source.is_empty() && (draft.now.text.is_empty() || choices.is_none()) {
         follow_up(mut v, draft, web.nothing())
-        return (web.nothing(), "")
+        return ReplyControls {}
     }
     let .Some(senders) = choices else {
         part.empty(mut v, if waiting { t"Fetching ..." } else { t"No sending address available." })
-        return (web.nothing(), "")
+        return ReplyControls {}
     }
-    if senders.senders.is_empty() { part.empty(mut v, t"No sending address available."); return (web.nothing(), "") }
+    if senders.senders.is_empty() { part.empty(mut v, t"No sending address available."); return ReplyControls {} }
     let from = (draft.now.from ?? senders.senders[0].address).clone()
     draft.now.from = .Some(from.clone())
     if draft.now.subject.is_empty() { draft.now.subject = web.or_empty(c.subject) }
@@ -637,22 +646,29 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         let exact = draft.set(LetterDraft { all: false, copies: also.clone(), ..draft.now.clone() })
         web.sends_with(draft, review.id, exact.and(team_action(.Send { id: review.id.clone(), reply: reply.clone() })))
     } else { web.nothing() }
+    let all = !others.is_empty() && others.len() == also.len() && others.all({ address => also.contains(address) })
+    let moved = draft.now.began_on != latest
     let changed = if letter is .Some(it) {
-        !complete || draft.now.began_on != latest || web.or_empty(c.subject).trim().is_empty() || again || reply.once_more || it.answered.is_some() || !draft.sorry.is_empty()
+        !complete || moved || (!source.is_empty() || !also.is_empty()) && !others.is_empty() && !all || web.or_empty(c.subject).trim().is_empty() || again || reply.once_more || it.answered.is_some() || !draft.sorry.is_empty()
             || it.from.address != from || it.to.address.lower() != draft.now.to.lower()
             || it.also.any({ person => !others.contains(person.address) || !also.contains(person.address) }) || it.also.len() != also.len()
             || !(it.text == reply.text.trim() || it.text.starts_with("${reply.text.trim()}\n\n"))
     } else { false }
     let pending = !matching || !review.ready() && review.sorry.is_empty()
     let ask = if matching { web.nothing() } else { team_action(.Look(reply.clone())) }
-    let send = if filled && !recipient.is_empty() {
-        let seen: Vec<str> = [std.json.encode(reply), recipient.clone(), c.version(), std.json.encode(latest)]
-        let key = std.json.encode(seen)
+    let seen: Vec<str> = [std.json.encode(reply), recipient.clone(), c.version(), std.json.encode(latest)]
+    let key = std.json.encode(seen)
+    let opened = v.own("review latest reply", "")
+    if !opened.now.is_empty() && opened.now != key { v.becomes(opened, "") }
+    let open = moved && opened.now == key && letter.is_some()
+    let send = if moved && filled && v.may_send() {
+        if open { web.nothing() } else { opened.set(key.clone()).and(ask.clone()) }
+    } else if filled && !recipient.is_empty() {
         v.send_after(key, ask, checked, pending, changed)
     } else { checked.clone() }
     if v.waiting_to_send() {
         v.el("p", part.PROSE, [.Role("status")]) { v => v.text(reply.text.clone()) }
-        return (web.nothing(), "")
+        return ReplyControls {}
     }
     v.el("div", MAIL_TO, []) { v =>
         if senders.senders.len() > 1 {
@@ -661,7 +677,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
             part.menu(mut v, "from", t"From", items, .Down)
         }
         if !others.is_empty() || !also.is_empty() || draft.now.all {
-            let on = draft.now.all || !also.is_empty()
+            let on = all
             let switch = draft.set(LetterDraft { all: !on, copies: [], ..draft.now.clone() })
             part.button(mut v, t"Reply all", switch, on: on, kind: .Bare)
         }
@@ -677,7 +693,7 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
         }
     }
     if letter is .Some(it) {
-        if changed {
+        if changed && (!moved || open) {
             v.el("section", part.SAID, [.Label(t"Review reply")]) { v =>
                 if it.answered is .Some(said) { v.el("p", part.STRONG, []) { v => v.text(answered_words(v.tongue, said)) } }
                 v.el("div", ADDRESS, []) { v =>
@@ -689,7 +705,10 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
                 }
                 for name in it.files { v.el("span", part.PROSE, []) { v => v.text(name.clone()) } }
                 if !complete { part.sorry(mut v, t"A file is missing. Check the reply before sending.".key) }
-                part.button(mut v, t"Edit", web.focus("write"), kind: .Bare)
+                part.bar(mut v) { v =>
+                    if open && !checked.is_nothing() { part.button(mut v, t"Send", checked, kind: .Main, name: "send checked reply") }
+                    part.button(mut v, t"Edit", opened.set("").and(web.focus("write")), kind: .Bare)
+                }
             }
         }
         if !v.may_send() { part.empty(mut v, web.not_open()) }
@@ -697,14 +716,22 @@ fn compose_reply(mut v: web.View, c: Conversation, box: Team, saved: web.Own<Let
     if c.state == "replied" && source.is_empty() { follow_up(mut v, draft, send) }
     else { reply_field(mut v, draft, send) }
     if letter is .Some(it) {
-        return (send, reviewed_text(mut v, it.text, reply.text, true))
+        return ReplyControls { send, quote: reviewed_text(mut v, it.text, reply.text, true), review: moved, open }
     } else if matching && (review.ready() || !review.sorry.is_empty()) {
         if review.ready() { part.empty(mut v, t"Couldn’t read this preview. Review the reply again.") }
         part.sorry(mut v, answered_words(v.tongue, review.sorry))
         if refused { reply.once_more = true }
         part.button(mut v, if refused { t"Review another reply" } else { t"Review reply" }, team_action(.Look(reply)), kind: .Bare)
     }
-    (send, "")
+    // The own sender's plain signature is known before a preview, including
+    // while another word is being typed. A checked letter supplies its own.
+    if senders.senders.find({ one => one.address == from && one.own }) is .Some(who) {
+        if (try from.split_once("@")).ok() is .Some(pair) {
+            let brand = if box.brand.len() > 0 { web.or_empty(box.brand.row(0).name) } else { "" }
+            v.el("p", SIGNED, []) { v => v.text("—\n${who.name}\n$brand\n$from\n${pair.after}") }
+        }
+    }
+    ReplyControls { send, review: moved }
 }
 
 fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str) {
