@@ -36,6 +36,11 @@ const reads = async (page: Page, where: string) => {
 
 const desk = async () => {
   const page = await opens('/customers')
+  await tells(page, 'an agent', async () => {
+    await page.evaluate(() => { (globalThis as any).scope.say({ Filter: { words: 'granlunda' } }) })
+    is('an agent says what a hand would, and can read the state', (await rows(page)).every((one) => /Granlunda/.test(one!)) && (await page.evaluate(() => (globalThis as any).scope.state().address)) === '/customers?words=granlunda')
+    await page.goBack()
+  })
   await tells(page, 'the filter', async () => {
     const all = await page.locator('[role=grid]').first().getAttribute('aria-rowcount')
     await page.getByLabel('Filter').pressSequentially('energi vis')
