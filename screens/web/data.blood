@@ -220,6 +220,11 @@ pub fn trash(kind: str, id: scope.Id) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(true), set: .None, ..w.change }, shown: Pending { trash: true, ..w.shown } }
 }
+/// Out of the trash again. It goes from the list of what lies there.
+pub fn restore(kind: str, id: scope.Id) -> Write {
+    let w = trash(kind, id)
+    Write { change: scope.Change { trash: .Some(false), ..w.change }, shown: w.shown }
+}
 /// A new record shows at once in a list that is asked for by this too, though it stands in another record that is made with it.
 pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
@@ -250,6 +255,13 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     }
     let steps = "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]"
     d.flights.push(Flight { id: call, steps, says: std.json.encode(says.key), turn: d.turn })
+}
+/// These are gone for good, with their history. Nobody can take that back, so nothing offers to.
+pub fn Data.erases(mut d: Data, kind: str, ids: Vec<scope.Id>, says: Words) {
+    if ids.is_empty() { return }
+    let call = "${d.fresh()}"
+    for id in ids { d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: kind.clone(), id: "$id", trash: true }) }
+    d.flights.push(Flight { id: call, steps: "[${step("erase", scope.Erase { id: ids[0], also: ids[1..].to_vec() })}]", says: std.json.encode(says.key), turn: d.turn, back: true })
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }

@@ -10,6 +10,8 @@ pub struct Deed {
     pub sign: Sign, pub key: str = "", pub undo: Undo = .Nothing,
     /// It stands in the row itself, after a line in the menu, and in the colour of what is thrown away.
     pub quick: bool = false, pub apart: bool = false, pub bad: bool = false,
+    /// It is done with what lies in the trash, and all others with what does not. To open and to pick are for both.
+    pub in_trash: bool = false,
     /// How it is done with this one, or nothing when it cannot be done now.
     pub how: fn(scope.Kind, On) -> Option<How>,
 }
@@ -24,10 +26,15 @@ pub struct On {
     pub opens: str, pub leaves: str = "",
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
+    /// It lies in the trash. Then nothing else is done with it than what is done there.
+    pub trashed: bool = false,
 }
 /// What is pressed, or what it has to know first. `words` when it is called something else just now.
 pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
+/// All that it is done with, and what follows when what is open goes with them.
+fn On.all(on: On) -> Vec<str> { if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } }
+fn On.gone(on: On, move act: web.Act) -> web.Act { if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } }
 fn On.many(on: On) -> bool { on.ids.len() > 1 }
 fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field(field))).ok() ?? "" }
 
@@ -53,41 +60,59 @@ pub fn deeds() -> Vec<Deed> {
         } },
         Deed { name: "trash", words: t"Move to trash", says: t"Takes it away from all lists. It can be fetched back from the trash.", sign: .Trash, undo: .Back, bad: true, apart: true, how: { k, on =>
             if !k.may.contains("trash") { return .None }
-            let act = web.does(Do.Trash { kind: k.name.clone(), ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } })
-            .Some(How { act: if on.leaves.is_empty() { act } else { act.and(web.go(on.leaves)) } })
+            .Some(How { act: on.gone(web.does(Do.Trash { kind: k.name.clone(), ids: on.all() })) })
+        } },
+        Deed { name: "restore", words: t"Restore", says: t"Puts it back where it was.", sign: .Reply, key: "R", quick: true, undo: .Back, in_trash: true, how: { k, on =>
+            if !k.may.contains("trash") { .None } else { .Some(How { act: on.gone(web.does(Do.Restore { kind: k.name.clone(), ids: on.all() })) }) }
+        } },
+        Deed { name: "erase", words: t"Erase for good", says: t"Nobody can bring it back.", sign: .Trash, undo: .Never, bad: true, apart: true, in_trash: true, how: { k, on =>
+            if !k.may.contains("erase") { return .None }
+            let n = on.all().len()
+            .Some(How { body: .Sure { why: t"$n [record|records] will be gone for good, with all that was ever changed there. Nobody can bring that back.", act: on.gone(web.does(Do.Erase { kind: k.name.clone(), ids: on.all() })) } })
         } },
     ]
 }
 
+fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" }
 fn Deed.item(one: Deed, how: How) -> Item {
     Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, says: .Some(one.says.clone()), act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
 /// What can be done with this now.
 pub fn can(k: scope.Kind, on: On) -> Vec<Item> {
     let out: Vec<Item> = []
-    for one in deeds() { let how = one.how; if how(k, on) is .Some(it) { out.push(one.item(it)) } }
+    for one in deeds() { let how = one.how; if one.fits(on) && how(k, on) is .Some(it) { out.push(one.item(it)) } }
     out
 }
 /// One of them, by its name.
 pub fn can_one(name: str, k: scope.Kind, on: On) -> Option<Item> {
-    for one in deeds() { if one.name == name { let how = one.how; if how(k, on) is .Some(it) { return .Some(one.item(it)) } } }
+    for one in deeds() { if one.name == name && one.fits(on) { let how = one.how; if how(k, on) is .Some(it) { return .Some(one.item(it)) } } }
     .None
 }
 
 /// What the deeds write. It is said with `web.does`, and by an agent in the browser with `scope.does({ Trash: { kind, ids } })`.
 @derive(std.Json)
-pub enum Do { Trash { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str } }
+pub enum Do { Trash { kind: str, ids: Vec<str> }, Restore { kind: str, ids: Vec<str> }, Erase { kind: str, ids: Vec<str> }, Plan { id: str, name: str, day: str }, Make { kind: str, name: str } }
 
-/// All of it can be taken back, since each is one change.
+fn ids_of(all: Vec<str>) -> Vec<scope.Id> {
+    let out: Vec<scope.Id> = []
+    for one in all { if (try scope.Id.parse(one)).ok() is .Some(id) { out.push(id) } }
+    out
+}
+/// Each is one change and can be taken back, all but erasing.
 pub fn does(what: str, mut d: web.Data) {
     let said = std.json.decode<Do>(what) catch { std.json.Bad { .. } => return }
     match said {
         .Trash { kind, ids } => {
-            let writes: Vec<web.Write> = []
-            for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.trash(kind, id)) } }
+            let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
             if n > 0 { d.change(writes, if n == 1 { t"Moved to the trash." } else { t"$n moved to the trash." }) }
         },
+        .Restore { kind, ids } => {
+            let writes = [web.restore(kind, id) for id in ids_of(ids)]
+            let n = writes.len()
+            if n > 0 { d.change(writes, if n == 1 { t"It is back where it was." } else { t"$n are back where they were." }) }
+        },
+        .Erase { kind, ids } => d.erases(kind, ids_of(ids), t"Erased for good."),
         .Plan { id, name, day } => {
             let (task, target) = (d.fresh(), scope.Id.parse(id) catch { std.Malformed { .. } => return })
             let puts: Vec<web.Put> = [web.put("title", name), web.put("due", "${day}T09:00")]

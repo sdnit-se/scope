@@ -1,0 +1,53 @@
+namespace page
+
+fn trash_at(address: str) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Trash, TrashAt, str>("trash"), web.page<Any, ListAt, ListSaid>("*")] }
+    let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")]
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    web.trial(site, address, [("company", companies())], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3,\"least_trashed_at\":\"2026-11-02T09:00:00.000000Z\"}],\"rests\":[]}")])
+}
+
+test "the trash says what lies there, and leads to a list of it" {
+    let p = trash_at("/trash")
+    assert p.shows("Companies 3 the oldest since 2 Nov")
+    p.press("Companies 3 the oldest since 2 Nov")
+    p.settles()
+    assert p.address() == "/customers?view=all&trashed=yes" && p.shows("Trash 3") && !p.shows("New customer") && p.sent.any({ one => one.contains("\"do\":\"find\"") && one.contains("\"kind\":\"company\"") && one.contains("\"trashed\":true") })
+}
+
+test "what lies there is put back, and that can be taken back" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    assert !p.shows("Move to trash") && !p.shows("Write a note")
+    p.press("Restore")
+    assert p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":false}") && !p.shows("Stenvik Energi")
+    p.settles()
+    assert p.shows("It is back where it was. Undo")
+}
+
+test "erasing says that nobody can bring it back before it is done, and offers no way back after" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.press("Erase for good")
+    assert p.shows("2 records will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    p.press("Cancel")
+    assert !p.shows("gone for good") && p.shows("2 picked")
+    p.press("Erase for good")
+    // The button in the question is called what it does. The one that asked stands before it.
+    let last: u32 = 0
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == "Erase for good" { last = p.app.drawn.nodes[i].dom } }
+    p.happens(web.Happened { what: "press", node: last })
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\",\"also\":[\"$B\"]}}") && !p.shows("Stenvik Energi")
+    p.settles()
+    assert p.shows("Erased for good.") && !p.shows("Undo")
+    // Ctrl+Z after it does not try either.
+    let sent = p.sent.len()
+    p.hits("Mod+z")
+    assert p.sent.len() == sent
+}
+
+test "what is not in the trash is never offered to be erased" {
+    let p = trash_at("/customers?view=all")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    assert p.shows("Move to trash") && !p.shows("Erase for good") && !p.shows("Restore")
+}
