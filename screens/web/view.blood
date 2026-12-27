@@ -154,13 +154,22 @@ pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
 pub enum Answer<T> { Waits, Sorry(str), Here(T) }
 
 pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Answer<T> {
+    match move v.refresh<I, T>(name, input) {
+        .Waits | .Updating(_) => .Waits, .Sorry(why) => .Sorry(why.clone()), .Here(value) => .Here(value),
+    }
+}
+
+/// Keep an editor in place while the same question is asked again. The old rows
+/// identify the fields being edited. Never present their figures as a new answer.
+pub enum Refresh<T> { Waits, Updating(T), Sorry(str), Here(T) }
+pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Refresh<T> {
     let ask = step(name, input)
     uses(mut v.answers, ask, v.hears_turn)
     let .Some(k) = v.answers.get_view(ask) else { return .Waits }
     if !k.sorry.is_empty() { return .Sorry(k.sorry.clone()) }
-    if k.version == 0 || k.old || k.flies { return .Waits }
+    if k.version == 0 { return .Waits }
     let reply = std.json.decode<T>(k.text) catch { bad => return .Sorry("The answer cannot be read: ${bad.format()}") }
-    .Here(reply)
+    if k.old || k.flies { .Updating(reply) } else { .Here(reply) }
 }
 
 /// A part asks for itself, as a picker does for those that one can pick, and is drawn again when the answer comes. Until then it has the answer to what it asked before. The first one is

@@ -11,7 +11,7 @@ pub struct Point {
     /// A short name under the mark, such as the first letter of a month.
     pub tick: str = "", pub short: str = "", pub partial: bool = false, pub remainder: bool = false,
 }
-pub struct ChartOptions { pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
+pub struct ChartOptions { pub updating: bool = false, pub whole: str = "", pub lying: bool = false, pub unit: str = "", pub compact: bool = false, pub summary: str = "" }
 
 const CHART: web.Look = web.look("chart", [.Stack(.S2), .Wide(.Whole), .Shrink, .Keep])
 const CHART_HEAD: web.Look = web.look("chart-head", [.Row(.S3), .Weight(.Strong), .LowAtLeast(.Catch), .Is("compact", [.LowAtLeast(.Button)])])
@@ -31,18 +31,19 @@ pub fn chart(mut v: web.View, title: str, looks: Plot, points: Vec<Point>, more:
         let at = v.own("point", std.u64.MAX)
         let table = v.own("table", false)
         let pie = looks == .Pie && points.all({ p => p.value > 0.0 })
-        let reads = !table.now && looks != .Number && at.now < points.len()
+        let reads = !more.updating && !table.now && looks != .Number && at.now < points.len()
         v.el("figcaption", CHART_HEAD, [.IsIf("compact", more.compact || looks == .Number)]) { v =>
             v.el("span", PROSE, []) { v => v.text(if reads { points[at.now].label } else { title }) }
             if !more.unit.is_empty() && !reads { v.el("span", QUIET, []) { v => v.text(more.unit) } }
             v.el("span", READOUT, [.IsIf("reading", reads && !more.compact)]) { v =>
                 if reads { let p = points[at.now]; v.text(p.shown) }
-                else { v.text(more.summary) }
+                else if !more.updating { v.text(more.summary) }
             }
             if !points.is_empty() && looks != .Number {
                 v.el("div", web.PLAIN, [.Attr("data-screen", "")]) { v => button(mut v, if table.now { t"Show chart" } else { t"Show table" }, table.set(!table.now).and(at.set(std.u64.MAX)), kind: .Bare, sign: if table.now { .Figures } else { .List }, alone: true) }
             }
         }
+        if more.updating { v.el("div", PLOT, [.Aria("busy", "true"), .IsIf("compact", more.compact), .IsIf("number", looks == .Number)]) { v => waits(mut v) }; return }
         if points.is_empty() { empty(mut v, t"No data") }
         else if table.now { chart_table(mut v, title, points, at, false) }
         else if looks == .Number {

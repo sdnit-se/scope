@@ -54,15 +54,16 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
 }
 
 fn named(mut v: web.View, key: str, words: web.Words, first: str, act: web.Act, cancel: web.Act) {
-    let draft = v.kept("dashboard $key", "")
-    let save = web.sends(draft, "", act.with(draft.now)).and(cancel.clone())
-    let forget = draft.set("").and(cancel.clone())
-    v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", forget.clone()), if draft.now.trim().is_empty() { .None } else { .Keys("Enter", save.clone()) }]) { v =>
+    let draft = v.kept<Option<str>>("dashboard $key", .None)
+    let name = draft.now.clone() ?? first.clone()
+    let save = web.sends_along(draft, .None, act.with(name)).and(cancel.clone())
+    let forget = draft.set(.None).and(cancel.clone())
+    v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", forget.clone()), if name.trim().is_empty() { .None } else { .Keys("Enter", save.clone()) }]) { v =>
         v.el("span", part.STRONG, []) { v => v.say(words) }
-        part.field(mut v, words, if draft.now.is_empty() { first.clone() } else { draft.now.clone() }, draft.set(web.TYPED), first: true)
+        part.field(mut v, words, name, draft.set(.Some(web.TYPED)), first: true)
         part.bar(mut v) { v =>
             part.button(mut v, t"Cancel", forget, kind: .Bare)
-            part.button(mut v, t"Save", save, kind: .Main, off: draft.now.trim().is_empty())
+            part.button(mut v, t"Save", save, kind: .Main, off: name.trim().is_empty())
         }
     }
 }

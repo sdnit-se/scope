@@ -35,3 +35,85 @@ test "moving and widening on a dashboard go through change with the old layout" 
     p.press("Today")
     assert p.shows("Pipeline")
 }
+
+test "emptying the old name leaves an empty field until somebody types a new one" {
+    let p = dashboard(["see", "change"])
+    for pair in [("Dashboard settings", "Rename dashboard"), ("Tab settings", "Rename tab"), ("Settings for Target", "Rename block")] {
+        p.press(pair.0)
+        p.press(pair.1)
+        p.types(pair.1, "S")
+        p.types(pair.1, "")
+        assert p.holds(pair.1) == ""
+        p.types(pair.1, "Pipeline")
+        p.press("Empty it")
+        assert p.holds(pair.1) == ""
+        p.press("Cancel")
+    }
+}
+
+fn editable_figures() -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds: Vec<scope.Kind> = [
+        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
+        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field.plain("stage", "Stage", .Text)] },
+    ]
+    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Today","blocks":[{"type":"table","title":"Open deals","view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
+    let views = r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","city","stage"]}}]"#
+    let deals = r#"[{"id":"00000000-0000-4000-8000-000000000059","name":"Switches","city":"Mora","stage":"Requested"}]"#
+    let totals = r#"{"groups":[{"key":"Won","then":"Lund","count":11},{"key":"Won","then":"Umeå","count":22}],"rests":["deal"]}"#
+    web.trial(site, "/figures", [("dashboard", page), ("view", views), ("deal", deals)], kinds: std.json.encode(kinds), says: [("total", totals)])
+}
+
+test "typing in a list survives a refresh of the rows and of the view" {
+    let p = editable_figures()
+    p.press("Mora")
+    p.types("City", "Malmö")
+    for kind in ["deal", "view"] {
+        p.waits(10_000)
+        p.happens(web.Happened { what: "said", text: kind.clone() })
+        assert p.holds("City") == "Malmö"
+        p.settles()
+        assert p.holds("City") == "Malmö"
+    }
+}
+
+test "saving by Tab does not wipe the next cell" {
+    let p = editable_figures()
+    p.press("Mora")
+    p.types("City", "Malmö")
+    p.hits_in("City", "Tab")
+    p.press("Stage: Requested")
+    p.types("Stage", "Proposed")
+    p.settles()
+    assert p.holds("Stage") == "Proposed"
+    assert p.sent.any({ sent => sent.contains("Malmö") })
+}
+
+test "the name in an editable dashboard list opens its record" {
+    let p = editable_figures()
+    // A listener inside the link takes the press before the link itself.
+    for i in 0..p.app.drawn.nodes.len() {
+        let n = i.to_u32()
+        if p.called(n) == "Switches" { assert !(p.app.drawn.attr(n, "on") ?? "").contains("press") }
+    }
+    p.press("Switches")
+    assert p.address().starts_with("/deal/00000000-0000-4000-8000-000000000059")
+}
+
+test "the sort, series and table stay while totals are asked again and no old number is shown" {
+    let p = editable_figures()
+    p.press("City")
+    p.settles()
+    p.press("Lund")
+    p.press("Show table")
+    assert p.shows("Won 11") && !p.shows("Won 22")
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "deal" })
+    assert !p.shows("Won 11") && p.shows("Lund")
+    p.settles()
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "view" })
+    p.settles()
+    assert p.shows("Won 11") && !p.shows("Won 22")
+    assert p.has_attr("aria-sort", "ascending")
+}
